@@ -1663,6 +1663,7 @@
  (libraries
   masc_test_deps
   masc
+  masc.argument_shape
   masc.panel_core
   masc.runtime
   masc.masc_eio_context

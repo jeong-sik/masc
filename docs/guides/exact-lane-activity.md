@@ -27,6 +27,19 @@ The existing Required lanes, Board Attention and HITL auto-judge, cannot be
 disabled. Loading or saving such a declaration is refused. Librarian, Librarian
 Memory, Workspace Memory Curator, Verifier and Candle Appraiser are Optional.
 
+When a job asks for JSON syntax, its prompt includes the complete response
+schema. Codex and Claude Code also receive a native schema. The host leaves
+unsupported array constraints out of that channel. It keeps numeric bounds
+in the Codex schema and uses only empty or nonempty lower bounds on Claude
+arrays. When a list of choices exceeds an
+[OpenAI enum limit](https://developers.openai.com/api/docs/guides/structured-outputs),
+the native schema omits that list as a whole. The original choices remain
+in the prompt and the job checks the reply. For example, a World narration
+still needs to cite the selected record once. An explicit request for
+provider enforcement keeps its original schema. The
+[Claude schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)
+describe the provider's limits on array and number constraints.
+
 An edit of the whole file goes through the revision check, validation and commit
 receipt of the TOML editor. A saved file alone does not establish that the
 registry was replaced: read the application receipt. Activity is published in

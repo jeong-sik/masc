@@ -611,12 +611,14 @@ val make_output_requirement
   -> minimum_guarantee:minimum_guarantee
   -> output_requirement
 
+val minimum_guarantee : output_requirement -> minimum_guarantee
+(** A transport may adapt an optional native schema for [Json_syntax].
+    It must preserve an explicit [Provider_schema] requirement. *)
+
 val domain_schema : output_requirement -> Yojson.Safe.t
-(** The schema the requirement was built with, unbranded. Exported for the
-    same reason as {!schema_instruction_text}: an executor whose transport
-    carries a schema of its own — the official-client CLIs take one on the
-    command line — has to hand over the caller's schema rather than a local
-    copy that can drift from it. *)
+(** The schema the requirement was built with, unbranded. A transport
+    derives its native schema from the same value as {!schema_instruction_text}
+    and respects {!minimum_guarantee}. *)
 
 (** Project the exact serialized generation-body size for one catalog-admitted
     target without resolving credentials, allocating an attempt, measuring

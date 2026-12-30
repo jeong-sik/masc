@@ -230,6 +230,90 @@ let prompt_for_execution ~(execution : Runtime_execution.t) ~requirement ~prompt
   | Runtime_execution.Agent_core _ -> prompt_with_schema ~requirement ~prompt
 ;;
 
+(* Only visit positive subschemas. A key in a properties or definitions
+   map, a default value or an example is data, even when it looks like a
+   schema keyword. Shared definitions are visited once at their declaration. *)
+let map_channel_schema keyword initial schema =
+  let rec walk state (node : Yojson.Safe.t) =
+    match node with
+    | `Assoc fields ->
+      let field (state, kept) (name, value) =
+        let state, value = match name, value with
+          | ("properties" | "$defs" | "definitions"), `Assoc entries ->
+            let entry state (key, shape) =
+              let state, shape = walk state shape in
+              state, (key, shape)
+            in
+            let state, entries = List.fold_left_map entry state entries in
+            state, `Assoc entries
+          | "items", `Assoc _ -> walk state value
+          | ("anyOf" | "allOf"), `List branches ->
+            let state, branches = List.fold_left_map walk state branches in
+            state, `List branches
+          | _ -> state, value
+        in
+        match keyword state name value with
+        | state, None -> state, kept
+        | state, Some item -> state, (name, item) :: kept
+      in
+      let state, kept = List.fold_left field (state, []) fields in
+      state, `Assoc (List.rev kept)
+    | _ -> state, node
+  in
+  walk initial schema
+;;
+
+(* OpenAI counts names and string constants together with all string
+   choices. Reserve those fixed costs first, including after the last enum.
+   https://developers.openai.com/api/docs/guides/structured-outputs *)
+let codex_enum_budget schema =
+  let reserve left name value =
+    let left = match name, value with
+      | ("properties" | "$defs" | "definitions"), `Assoc entries ->
+        List.fold_left (fun n (key, _) -> n - String_util.utf8_length key) left entries
+      | "const", `String word -> left - String_util.utf8_length word
+      | _ -> left
+    in
+    left, Some value
+  in
+  `Codex (1_000, fst (map_channel_schema reserve 120_000 schema))
+;;
+
+(* For Json_syntax the prompt carries the full domain contract and the
+   caller validates the answer. Never present part of an enum as the
+   entire list. Claude supports only 0 and 1 as lower array bounds.
+   https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules *)
+let syntax_channel_schema (client : [ `Codex | `Claude ]) schema =
+  let chars total = function
+    | `String word -> total + String_util.utf8_length word
+    | _ -> total
+  in
+  let project budget name value =
+    match budget, name, value with
+    | _, ("uniqueItems" | "contains" | "minContains" | "maxContains"), _ -> budget, None
+    | `Claude, ("minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum"
+                | "multipleOf" | "maxItems"), _ -> budget, None
+    | `Claude, "minItems", `Int minimum when minimum > 1 -> budget, Some (`Int 1)
+    | `Codex (count, space), "enum", `List values ->
+      let size = List.length values in
+      let length = List.fold_left chars 0 values in
+      if size > count || length > space || (size > 250 && length > 15_000)
+      then budget, None
+      else `Codex (count - size, space - length), Some value
+    | _ -> budget, Some value
+  in
+  let budget = match client with `Codex -> codex_enum_budget schema | `Claude -> `Claude in
+  snd (map_channel_schema project budget schema)
+;;
+
+let runner_schema ~(execution : Runtime_execution.t) requirement =
+  let schema = Exact_output.domain_schema requirement in
+  match Exact_output.minimum_guarantee requirement, execution with
+  | Exact_output.Json_syntax, Codex_app_server _ -> syntax_channel_schema `Codex schema
+  | Json_syntax, Claude_code _ -> syntax_channel_schema `Claude schema
+  | Json_syntax, (Acp _ | Agent_core _) | Provider_schema, _ -> schema
+;;
+
 (* [Unknown_runtime] and [Not_an_official_client] used to be one case
    ([Official_client_oneshot.is_official_client] answers [false] for both: no
    such runtime, and a runtime that is not an official client), so every
@@ -268,7 +352,7 @@ let run_once ?runner ?observe ~base_dir ~runtime_id ~selected ~system_prompt ~re
           runner
             ~runtime
             ~system_prompt
-            ~output_schema:(Exact_output.domain_schema requirement)
+            ~output_schema:(runner_schema ~execution:runtime.execution requirement)
             ~prompt
         with
         | Error cause -> Error (Execution_failed { runtime_id; cause })

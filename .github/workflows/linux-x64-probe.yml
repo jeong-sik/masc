@@ -4702,7 +4702,7 @@ jobs:
           SCRIPT="$PWD/driver/scripts/ci/radio_endurance/opening.py"
           (cd previous && "$PY" -B -u "$SCRIPT" "$OUT" previous) 2>&1 | tee "$OUT/previous.txt"
           "$PY" -B -u "$SCRIPT" "$OUT" candidate 2>&1 | tee "$OUT/candidate.txt"
-          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk*.py' 2>&1 | tee "$OUT/tests.txt"
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/tests.txt"
           grep -E '^Ran [1-9][0-9]+ tests in' "$OUT/tests.txt"
           grep -Fx 'OK' "$OUT/tests.txt"
       - name: Save the exact script versions and desk results

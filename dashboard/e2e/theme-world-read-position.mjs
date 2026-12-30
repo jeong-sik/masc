@@ -1,6 +1,7 @@
 // A full archive with a long Korean record, delayed added-only notices
 // and a failed personal read. Compare the same DOM nodes on every frame.
 import assert from 'node:assert/strict'
+import { ROUTE } from '../src/routes/paths.ts'
 import { worldMemoryEventHref } from '../src/routes/world-memory-link.ts'
 import { claimChange } from '../src/test-support/world-log-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
@@ -26,7 +27,7 @@ function event(now, seq) {
   })
 }
 
-export async function checkReadingTools({ page, desk, size, capture, search, refreshCurrent }) {
+export async function checkReadingTools({ page, desk, size, capture, search, refreshCurrent, pauseObserver, tide }) {
   const tools = desk.getByRole('navigation', { name: '기억 도구' })
   const toggle = desk.getByRole('button', { name: '안내·도구' })
   const primary = desk.getByRole('navigation', { name: '기억 보기' })
@@ -58,7 +59,7 @@ export async function checkReadingTools({ page, desk, size, capture, search, ref
     const clock = el.querySelector('.wr-head .wl-live')
     const bounds = clock.getBoundingClientRect()
     const text = document.createRange()
-    text.selectNodeContents(clock)
+    text.selectNodeContents(clock.querySelector('span'))
     return {
       firstLine: text.getClientRects()[0].top,
       height: bounds.height, width: bounds.width,
@@ -81,8 +82,30 @@ export async function checkReadingTools({ page, desk, size, capture, search, ref
   await refreshCurrent(async () => {
     await sameClock('pending')
     await capture(page, 'phone-memory-clock-narrow')
-  })
+  }, { fail: true })
+  await sameClock('failed')
+  assert(await tide.isVisible())
+  await capture(page, 'phone-memory-clock-failed')
+  await refreshCurrent(() => sameClock('retry'), { retry: true })
   await sameClock('returned')
+  // Stop the real event stream. Reconnect can have missed a restriction,
+  // so keep the search but withdraw the row until the next read finishes.
+  const resume = pauseObserver()
+  try {
+    await desk.getByText('연결 끊김', { exact: true }).waitFor()
+    await sameClock('disconnected')
+    await capture(page, 'phone-memory-disconnected')
+    assert(await tide.isVisible())
+    await refreshCurrent(async () => {
+      await tide.waitFor({ state: 'detached' })
+      assert.equal(await search.inputValue(), query)
+      await sameClock('rechecking')
+    }, { resume })
+  } finally {
+    resume()
+  }
+  await tide.waitFor()
+  await sameClock('reconnected')
   await resizeDashboard(page, screen)
   await toggle.press('Enter')
   await tools.waitFor({ state: 'hidden' })
@@ -308,4 +331,77 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   assert.equal(writes.length, priorWrites)
   assert.deepEqual(log.faults, [])
   console.info(size, 'Withdrew the selected record and actions before the fresh permission check completed')
+}
+
+// Run last in this context. The phone uses the actual preference control.
+// On desktop also stress text at twice its size without changing pixels per CSS unit.
+export async function checkScaledRead({ page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent }) {
+  const phone = size === 'phone'
+  const visit = path => page.goto(origin + '/dashboard/#' + path)
+  await visit(ROUTE.accountProfile)
+  const slider = page.getByTestId('account-appearance').getByRole('slider', { name: '전체 크기' })
+  await slider.waitFor()
+  const scale = phone ? await slider.evaluate(node => Number(node.max)) : 2
+  if (phone) {
+    await slider.press('End')
+    await resizeDashboard(page, { width: 320, height: 568 })
+  }
+  await visit(ROUTE.knowledgeMemory)
+  const search = desk.getByRole('searchbox', { name: '현재 기억 검색' })
+  await search.waitFor()
+  if (!phone) await page.evaluate(value => document.documentElement.style.setProperty('--ui-scale', String(value)), scale)
+  await page.waitForFunction(value => Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) === value, scale)
+  await search.fill('mist')
+  await tide.waitFor()
+  await desk.getByRole('heading', { level: 1 }).scrollIntoViewIfNeeded()
+  await capture(page, size + '-memory-large-list')
+  assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
+  const baseline = await desk.locator('.wr-head .wl-live').boundingBox()
+  await refreshCurrent(async () => {
+    await capture(page, size + '-memory-large-rechecking')
+  }, { fail: true })
+  await capture(page, size + '-memory-large-failure')
+  const warning = await desk.locator('.wr-head .wl-live').boundingBox()
+  assert(Math.abs(warning.height - baseline.height) <= 1 && Math.abs(warning.y - baseline.y) <= 1,
+    'A wrapped lookup failure must fit in the same header')
+  assert.equal(await search.inputValue(), 'mist')
+  await tide.click()
+  await headline.waitFor()
+  const paper = desk.getByRole('region', { name: '기억 본문' })
+  const keep = paper.getByRole('button', { name: '나중에 보기' })
+  const link = paper.getByRole('link', { name: '이 판의 변경 보기 →' })
+  const enlarged = await headline.evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+  assert(enlarged >= normalFont * scale - 0.1, 'The selected sentence must follow the requested text scale')
+  assert(await paper.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.equal(await keep.getAttribute('aria-pressed'), 'true')
+  assert.equal(await keep.getAttribute('aria-disabled'), 'true')
+  await keep.evaluate(el => el.click())
+  const watch = await watchPaper(keep, headline, link)
+  await capture(page, size + '-memory-large-reading')
+  await refreshCurrent(async () => {
+    assert.equal(await keep.getAttribute('aria-disabled'), 'true')
+    assert(await headline.isVisible())
+  }, { marks: false })
+  await paper.getByText(/내 표시를 읽지 못했습니다/).waitFor()
+  assert.equal(await keep.getAttribute('aria-pressed'), null)
+  assert.equal(await keep.getAttribute('aria-disabled'), 'true')
+  await capture(page, size + '-memory-large-review-failed')
+  await refreshCurrent(async () => {
+    assert.equal(await keep.getAttribute('aria-disabled'), 'true')
+  })
+  await keep.and(page.locator('[aria-disabled="false"]')).waitFor()
+  const result = await watch.evaluate(stop => stop())
+  await watch.dispose()
+  console.info(size, 'Scaled memory recovery', JSON.stringify({ scale, normalFont, enlarged, header: warning.height, ...result }))
+  assert(!result.detached && result.focused && result.hit && result.moved <= 1 && result.clock <= 1)
+  // Follow a real link through to the very same edition at the enlarged size.
+  await link.click()
+  await desk.getByRole('link', { name: '← 현재 기억으로' }).waitFor()
+  assert.equal(new URL(page.url()).hash, worldMemoryEventHref(44))
+  await headline.waitFor()
+  await paper.getByRole('button', { name: '나중에 보기', pressed: true }).waitFor()
+  await desk.getByRole('link', { name: '← 현재 기억으로' }).click()
+  await tide.waitFor()
+  assert.equal(await search.inputValue(), 'mist')
+  assert(await tide.evaluate(node => node === document.activeElement))
 }

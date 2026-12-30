@@ -11,7 +11,7 @@ import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { makeKeepersTurnsGqlEnvelope } from '../src/test-support/keepers-graphql.ts'
 import { addedEdge, claimChange, fakeWorldLog } from '../src/test-support/world-log-graphql.ts'
 import { exampleObserverLimits, worldMemoryGraphqlBody } from '../src/test-support/world-memory-graphql.ts'
-import { checkLongRead, checkReadingTools } from './theme-world-read-position.mjs'
+import { checkLongRead, checkReadingTools, checkScaledRead } from './theme-world-read-position.mjs'
 
 // Aim once. Neither a pending network request nor its answer should move
 // the active control away from the pointer or replace the focused node.
@@ -37,10 +37,11 @@ async function aim(control) {
   }
 }
 
-export async function checkWorld({ page, origin, size, capture, choose, notify, streamPost }) {
+export async function checkWorld({ page, origin, size, capture, choose, notify, streamPost, pauseObserver }) {
+  const nextRead = operation => page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
+    && parseGraphqlRequest(req.url(), { body: req.postData() })?.op === operation)
   async function notifyAndRead(change, operation) {
-    const sent = page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
-      && parseGraphqlRequest(req.url(), { body: req.postData() })?.op === operation)
+    const sent = nextRead(operation)
     notify(change)
     await sent
   }
@@ -61,6 +62,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   let heldTurns
   let heldLog
   let heldMap
+  let mapOffline = false
   let heldDecision
   let marksAvailable = true
   const decisions = new Map()
@@ -101,9 +103,10 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
         mapReads++
         lastMapWriters = request.vars.includeWriters
         if (heldMap) await heldMap.promise
+        if (mapOffline) return route.fulfill({ status: 503, json: { message: 'Temporarily unavailable' } })
         return route.fulfill({ json: worldMemoryGraphqlBody({
           claims,
-          myReviews: claims.map(row => reviewAt(row.updatedSeq)),
+          myReviews: marksAvailable ? claims.map(row => reviewAt(row.updatedSeq)) : null,
           edges: [{ fromFactId: 'west-tide-limit', toFactId: 'west-tide', kind: 'CONTRADICTS', createdSeq: 45 }],
           log: { __typename: 'WorldMemoryLogAvailable', lastCommittedSeq: log.observedRev },
         }) })
@@ -213,17 +216,25 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
   const desk = page.getByRole('region', { name: '공유 기억', exact: true })
-  async function refreshCurrent(during) {
+  async function refreshCurrent(during, { fail = false, retry = false, resume, marks = true } = {}) {
     heldMap = Promise.withResolvers()
+    mapOffline = fail
+    marksAvailable = marks
     try {
-      await notifyAndRead({ dataset: 'world_memory', impact: 'added_only' }, 'MemoryTabWorldMemoryQuery')
-      await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+      const sent = nextRead('MemoryTabWorldMemoryQuery')
+      if (resume) resume()
+      else if (retry) await desk.getByRole('button', { name: '다시 읽기', exact: true }).click()
+      else notify({ dataset: 'world_memory', impact: 'added_only' })
+      await sent
+      if (!resume) await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
       await during()
     } finally {
       heldMap.resolve()
       heldMap = undefined
     }
-    await desk.getByText('조회 완료', { exact: true }).waitFor()
+    if (fail) await desk.getByText(/마지막 조회 .*갱신 실패/).waitFor()
+    else await desk.getByText('조회 완료', { exact: true }).waitFor()
+    mapOffline = false
   }
   const index = desk.getByRole('list', { name: '기록 목록' })
   const searchNow = desk.getByRole('searchbox', { name: '현재 기억 검색' })
@@ -241,7 +252,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await page.locator('html[data-dashboard-look="glass"]').waitFor()
   await capture(page, size + '-memory-glass')
   await searchNow.fill('mist')
-  await checkReadingTools({ page, desk, size, capture, search: searchNow, refreshCurrent })
+  await checkReadingTools({ page, desk, size, capture, search: searchNow, refreshCurrent, pauseObserver, tide })
   await tide.click()
   await headline.waitFor()
   const paperNow = desk.getByRole('region', { name: '기억 본문' })
@@ -251,6 +262,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     assert(await paperNow.evaluate(el => el === document.activeElement))
   } else assert(await searchNow.isVisible())
   await capture(page, size + '-memory-statement')
+  const normalFont = await headline.evaluate(el => parseFloat(getComputedStyle(el).fontSize))
   const titleNode = await headline.elementHandle()
   // Track every painted frame, including the time between the notice and
   // the request. An identical-looking replacement is still a lost document.
@@ -820,5 +832,16 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
       }
     },
   })
+  // The long archive deliberately excluded this older edition. Make it
+  // addressable by number when returning to the marked current sentence.
+  const earlier = claims.find(row => row.claimId === 'west-tide')
+  log.changes = [claimChange({
+    at: ago(90), seq: earlier.updatedSeq, revision: earlier.revision,
+    claimId: earlier.claimId, claim: earlier.claim, actor: 'mist',
+  }), ...log.changes]
+  const saved = writes.length
+  await checkScaledRead({ page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent })
+  assert.equal(writes.length, saved)
+  assert.deepEqual(log.faults, [])
   assert.equal(questions.length, 7)
 }

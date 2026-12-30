@@ -13,6 +13,10 @@ const status = {
   UNCERTAIN: '저장 여부가 불확실합니다. 다시 읽어 주세요.',
 }
 
+function personalStatus(decision: Decision) {
+  return `나만 보는 표시 · ${labels[decision]}${decision === 'UNREVIEWED' ? '' : ' · 다시 누르면 취소'}`
+}
+
 export function ReviewControls({ row }: { row: RecordView }) {
   const reviews = useContext(WorldReviews)
   const notice = useId()
@@ -26,7 +30,7 @@ export function ReviewControls({ row }: { row: RecordView }) {
   const blocked = !entry || !!phase || reviews.refreshing
   const message = !reviews.available ? '내 표시를 읽지 못했습니다. 다시 읽어 주세요.'
     : !entry ? '판을 대조할 수 없어 표시할 수 없습니다.'
-      : phase ? status[phase] : decision && `나만 보는 표시 · ${labels[decision]}${decision === 'UNREVIEWED' ? '' : ' · 다시 누르면 취소'}`
+      : phase ? status[phase] : decision && personalStatus(decision)
   function action(value: Decision, label: string) {
     const pressed = decision === value
     return html`<button type="button" className="btn-ghost btn-sm" aria-pressed=${entry ? pressed : undefined}
@@ -39,7 +43,8 @@ export function ReviewControls({ row }: { row: RecordView }) {
       ${action('CHECKED', row.state === 'current' ? '이 판 확인' : '이 변경 확인')}
       ${action('LATER', '나중에 보기')}
     </div>
-    <small id=${notice} role="status" data-warning=${!entry || (!!phase && phase !== 'saving')}>${message}</small>
+    <small id=${notice} role="status" data-warning=${!entry || (!!phase && phase !== 'saving')}
+      data-reserve=${personalStatus('LATER')}><span>${message}</span></small>
   </div>`
 }
 

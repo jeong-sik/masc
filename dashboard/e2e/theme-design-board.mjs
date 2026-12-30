@@ -1038,6 +1038,12 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   assert.equal(await board.getByRole('textbox').count(), 0)
   await capture(page, size + '-design-home')
+  await board.getByRole('link', { name: '쓰는 법', exact: true }).click()
+  const handbook = board.locator('.db-guide')
+  await handbook.getByRole('table').first().waitFor()
+  assert(await handbook.evaluate(text => text.scrollWidth <= text.clientWidth + 1), 'The handbook must not reach out of the window')
+  await capture(page, size + '-design-guide')
+  await board.getByRole('link', { name: '볼 것으로 돌아가기' }).click()
   await press('새 디자인 요청')
   const brief = '휴대폰에서 오늘 경기의 장소와 중계를 한눈에 보게 해 주세요.'
   await board.getByRole('textbox').fill(brief)

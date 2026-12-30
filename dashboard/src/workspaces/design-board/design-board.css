@@ -201,8 +201,25 @@
   line-height: 1.2;
 }
 
+/* They keep their words in one line, and go below the name where there is no room beside it. */
+.db-title:has(> .db-guide-link) {
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+}
+
+.db-title > .db-key {
+  flex: none;
+  white-space: nowrap;
+}
+
 .db-title > .db-guide-link {
   margin-left: auto;
+}
+
+@container db-room (width < 720px) {
+  .db-title > .db-key {
+    padding-inline: var(--sp-3);
+  }
 }
 
 .db-table > .db-key {

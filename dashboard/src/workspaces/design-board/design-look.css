@@ -185,6 +185,14 @@
   padding-inline: var(--sp-2);
 }
 
+/* All of them stay in one row there. */
+@container db-room (width < 720px) {
+  .db-sign-labeled,
+  .db-sign-text {
+    padding-inline: var(--sp-1);
+  }
+}
+
 @container db-room (width >= 720px) {
   .db-bar {
     gap: var(--sp-2) var(--sp-3);

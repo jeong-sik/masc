@@ -83,8 +83,10 @@ function fullyVisible(element) {
 }
 const inSight = target => target.evaluate(fullyVisible)
 
-/** A panel takes nothing while it comes up. */
-const settled = panel => panel.evaluate(async element => { await Promise.all(element.getAnimations().map(({ finished }) => finished)) })
+/** A panel takes nothing while it comes up, and neither do the ready words in it. */
+const settled = panel => panel.evaluate(async element => {
+  await Promise.all(element.getAnimations({ subtree: true }).map(({ finished }) => finished))
+})
 
 /** A strap cuts off what of its label stands out over the edge. */
 const wholeLabel = strap => strap.evaluate(element => {
@@ -231,6 +233,11 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     await press(named('요소 속성'))
     await press(named('그만두기'))
     await bigger.waitFor({ state: 'detached' })
+    await press(named('쓰는 법'))
+    const help = board.getByRole('region', { name: '쓰는 법', exact: true })
+    assert(await inSight(help.getByRole('listitem').last()), 'What to do on this screen must be in the window')
+    await keep('help')
+    await press(named('쓰는 법 닫기'))
 
     await press(named('다 별로입니다'))
     const hand = board.locator('.db-hand')

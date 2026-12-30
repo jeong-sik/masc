@@ -279,6 +279,19 @@ describe('<ExcelEditorModal>', () => {
     }
   })
 
+  it('stops at once when the page may not frame the editor', async () => {
+    open(server().fetchImpl)
+    await screen.findByTestId('excel-editor-frame')
+    const refuse = (effectiveDirective: string, blockedURI: string) => act(() => {
+      document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective, blockedURI }))
+    })
+    refuse('img-src', `${EDITOR}/picture.png`)
+    refuse('frame-src', 'http://elsewhere.example/')
+    expect(screen.queryByTestId('excel-editor-frame')).not.toBeNull()
+    refuse('frame-src', `${EDITOR}/web-apps/apps/api/documents/masc.html`)
+    expect(screen.queryByTestId('excel-editor-frame')).toBeNull()
+  })
+
   it('shows why an edit did not start', async () => {
     open(vi.fn<typeof fetch>(async () => json({ error: 'only .xlsx files open for editing' }, 415)))
     expect((await screen.findByTestId('excel-editor-error')).textContent)

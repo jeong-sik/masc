@@ -2,9 +2,10 @@ open Result.Syntax
 module Form = Update_submit_form
 
 let add_repository form =
-  Form.post form
-    (Cmd.Post_repo_add
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_repo_add
        {
+         modal_submission_id;
          url = Form.text form "url";
          branch = Form.optional_text form "branch";
        })

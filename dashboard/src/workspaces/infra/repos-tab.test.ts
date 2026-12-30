@@ -380,24 +380,9 @@ describe('settings: Git repositories', () => {
     expect(toasts()).toEqual([])
   })
 
-  it('says a registered repository in a toast and shows it', async () => {
-    let registered = false
-    stubServer((url, method) => {
-      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
-        registered = true
-        return jsonResponse({ id: 'gamma' })
-      }
-      if (isReposQuery(url, method) && registered) {
-        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('gamma')]))
-      }
-      if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'gamma') {
-        return jsonResponse(GIT.beta)
-      }
-      return undefined
-    })
+  const registerGamma = async () => {
     mount()
     await settled()
-
     buttonNamed('저장소 추가')!.click()
     await vi.waitFor(() => {
       expect(container.querySelector('.rp-form')).not.toBeNull()
@@ -410,10 +395,53 @@ describe('settings: Git repositories', () => {
     await type(name!, 'gamma')
     await type(address!, '/srv/gamma')
     container.querySelector('.rp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  }
 
+  const registeredGamma = {
+    id: 'gamma', name: 'gamma', url: '/srv/gamma', resolved_local_path: '/work/gamma',
+    default_branch: 'release', auto_sync: true, sync_interval: 60, status: 'active',
+  }
+
+  it('keeps an unconfirmed draft, rereads and never replays the write', async () => {
+    let reads = 0
+    const seen = stubServer((url, method) => {
+      if (isReposQuery(url, method)) reads++
+      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
+        return jsonResponse({ ...registeredGamma, url: '/srv/other' })
+      }
+      return undefined
+    })
+    await registerGamma()
+    await vi.waitFor(() => {
+      expect(container.querySelector('.rp-form [role=alert]')).not.toBeNull()
+      expect(reads).toBeGreaterThan(1)
+    })
+    expect(container.querySelector<HTMLInputElement>('.rp-form input')?.value).toBe('gamma')
+    expect(seen.filter(line => line === 'POST /api/v1/repositories')).toHaveLength(1)
+    expect(toasts()).toEqual([])
+  })
+
+  it('selects the registered id even if a different repository has the same name', async () => {
+    let registered = false
+    const seen = stubServer((url, method) => {
+      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
+        registered = true
+        return jsonResponse(registeredGamma)
+      }
+      if (isReposQuery(url, method) && registered) {
+        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('other', { name: 'gamma' }), repoRow('gamma')]))
+      }
+      if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'gamma') {
+        return jsonResponse(GIT.beta)
+      }
+      return undefined
+    })
+    await registerGamma()
     await vi.waitFor(() => {
       expect(shownRepo()).toBe('gamma')
+      expect(seen).toContain('GET /api/v1/git/status?repo_id=gamma')
     })
+    expect(seen).not.toContain('GET /api/v1/git/status?repo_id=other')
     expect(toasts()).toEqual(["success: 저장소 'gamma' 등록 완료."])
     expect(container.querySelector('.rp-form')).toBeNull()
   })

@@ -1071,6 +1071,37 @@ let decode_repository (row : Repositories_graphql_t.repository) =
       auto_sync = row.auto_sync;
     }
 
+type registered_repository = { registered_id : string; registered_branch : string }
+
+let requested_branch branch =
+  Option.bind branch (fun raw ->
+    match String.trim raw with "" -> None | name -> Some name)
+
+let encode_repo_add ~url ~branch =
+  let base = [ "url", `String (String.trim url); "auto_sync", `Bool false ] in
+  match requested_branch branch with
+  | Some name -> `Assoc (("default_branch", `String name) :: base)
+  | None -> `Assoc base
+
+let decode_repo_add ~url ~branch body =
+  let* () = require_string_value body "url" (String.trim url) in
+  let* () = require_string_value body "status" "active" in
+  let* registered_id = required_string_field body "id" in
+  let* registered_branch = required_string_field body "default_branch" in
+  let* _ = required_nonblank_string body "resolved_local_path" in
+  let* auto_sync = required_bool_field body "auto_sync" in
+  let* () = match requested_branch branch with
+    | None -> Ok ()
+    | Some name -> require_string_value body "default_branch" name
+  in
+  let valid value = value <> "" && String.equal (String.trim value) value in
+  if valid registered_id && valid registered_branch && not auto_sync
+     && not (List.exists (has_field body) [ "error"; "error_code"; "error_message" ])
+     && (not (has_field body "ok") || required_bool_field body "ok" = Ok true)
+     && (not (has_field body "success") || required_bool_field body "success" = Ok true)
+  then Ok { registered_id; registered_branch }
+  else Error "Unconfirmed repository registration"
+
 let decode_repositories json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Repositories_graphql_t.query_root) =

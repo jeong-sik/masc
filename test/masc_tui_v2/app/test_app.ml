@@ -4,6 +4,7 @@ let () =
        [ Test_app_music_launch.suites
        ; Test_app_cli_args.suites
        ; Test_app_scheduler.suites
+       ; Test_app_repositories.suites
        ; Test_app_schedules.suites
        ; Test_app_commands.suites
        ; Test_app_decisions.suites

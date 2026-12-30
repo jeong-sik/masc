@@ -5,6 +5,7 @@
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, type Observed } from '../../core'
+import { decodeRepositoryRegistration, type RegisteredRepository } from '../../api/repositories'
 import { formatTimestampKo } from '../../lib/format-time'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import {
@@ -22,7 +23,6 @@ import { Chip, StateWord, useNowSec } from './repos-sections'
 import { findSameValueColumns } from './same-value-columns'
 import type { InfraRepository } from './types'
 
-const NEW_REPO_SYNC_INTERVAL_S = 300
 const TABLE_SCROLL_AFTER = 8
 const TABLE_SCROLL_HEIGHT = 340
 const STATUS_COLUMN = 'status'
@@ -159,10 +159,13 @@ export function RepoTable(props: {
   `
 }
 
-export function RepoAddForm(props: { readonly onAdded: (name: string) => void }) {
+export function RepoAddForm(props: {
+  readonly onAdded: (repo: RegisteredRepository) => void
+  readonly onUnconfirmed: () => void
+}) {
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
-  const [branch, setBranch] = useState('main')
+  const [branch, setBranch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -190,19 +193,27 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
     setBusy(true)
     setError(null)
     try {
-      const res = await apiMutate<unknown>('POST', '/api/v1/repositories', {
+      const sent = {
         name: repoName,
         url: repoUrl,
-        default_branch: branch.trim() || 'main',
+        ...(branch.trim() ? { default_branch: branch.trim() } : {}),
         auto_sync: true,
-        sync_interval: NEW_REPO_SYNC_INTERVAL_S,
+      }
+      const res = await apiMutate('POST', '/api/v1/repositories', sent, {
+        decode: (raw: unknown) => decodeRepositoryRegistration(raw, sent),
       })
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
-        setError(`저장소 등록 실패: ${res.error.message}`)
+        const { status } = res.error
+        if (status !== null && status >= 400 && status < 500 && status !== 408) {
+          setError(`저장소 등록 실패 · ${res.error.message}`)
+        } else {
+          setError('등록 결과를 확인하지 못했습니다. 다시 제출하기 전에 저장소 목록을 확인하세요.')
+          props.onUnconfirmed()
+        }
         return
       }
-      props.onAdded(repoName)
+      props.onAdded(res.value)
     } finally {
       busyRef.current = false
       if (mountedRef.current) setBusy(false)
@@ -227,7 +238,7 @@ export function RepoAddForm(props: { readonly onAdded: (name: string) => void })
     <form className="rp-form" onSubmit=${submit}>
       ${field('이름', 'masc', name, setName, true)}
       ${field('Git URL 또는 로컬 경로', 'https://github.com/owner/repo.git', url, setUrl, true)}
-      ${field('기본 브랜치', 'main', branch, setBranch, false)}
+      ${field('기본 브랜치', '서버 기본값', branch, setBranch, false)}
       <button type="submit" className="btn-primary" disabled=${busy}>${busy ? '등록 중…' : '등록'}</button>
       <p className="rp-plain rp-form-wide">등록하면 서버가 저장소를 받아 두고, 새 커밋도 주기적으로 가져옵니다.</p>
       ${error !== null && html`<div className="rp-notice rp-form-wide" data-tone="bad" role="alert">${error}</div>`}

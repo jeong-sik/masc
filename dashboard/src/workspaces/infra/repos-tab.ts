@@ -20,6 +20,7 @@ function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' |
 }
 import {
   decodeRepositoryAdvance,
+  type RegisteredRepository,
   discoverRepositories,
   removeRepository,
   repositoryAdvanceSummary,
@@ -189,15 +190,16 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     ])
   }
 
-  const handleAdded = async (name: string) => {
+  const handleAdded = async ({ name, id }: RegisteredRepository) => {
     const startEpoch = currentSessionEpoch()
     pushShellToast(`저장소 '${name}' 등록 완료.`, 'success')
     setShowAddForm(false)
     void loadPulls('manual')
     const list = await loadRepos('manual')
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    const created = list.kind === 'value' ? list.data.find((repo) => repo.name === name) : undefined
-    if (created) setSelectedRepoId(created.id)
+    if (list.kind === 'value' && list.data.some((repo) => repo.id === id)) {
+      setSelectedRepoId(id)
+    }
   }
 
   const handleScan = async () => {
@@ -210,10 +212,10 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       pushShellToast(registered > 0 ? `작업 공간에서 저장소 ${registered}개를 찾아 등록했습니다.` : '작업 공간에 새로 등록할 저장소가 없습니다.', 'success')
-    } catch (err) {
+    } catch {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      const msg = err instanceof Error ? err.message : String(err)
-      pushShellToast(`작업 공간에서 저장소를 찾지 못했습니다: ${msg}`, 'error')
+      void loadRepos('manual')
+      pushShellToast('저장소 검색과 등록 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
       if (mountedRef.current) setScanning(false)
     }
@@ -232,10 +234,10 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       pushShellToast(`저장소 '${repo.name}' 등록을 해제했습니다.`, 'success')
-    } catch (err) {
+    } catch {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      const msg = err instanceof Error ? err.message : '등록 해제 실패'
-      pushShellToast(`등록 해제 실패: ${msg}`, 'error')
+      void loadRepos('manual')
+      pushShellToast('등록 해제 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
       if (mountedRef.current) setRemovingId(null)
     }
@@ -336,7 +338,13 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       </header>
 
       ${reposObs.kind === 'value' && none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
-      ${admin && (none || showAddForm) && html`<${RepoAddForm} onAdded=${(name: string) => void handleAdded(name)} />`}
+      ${admin && (none || showAddForm) && html`<${RepoAddForm}
+        onAdded=${(repo: RegisteredRepository) => void handleAdded(repo)}
+        onUnconfirmed=${() => {
+          setShowAddForm(true)
+          void loadRepos('manual')
+        }}
+      />`}
 
       ${reposObs.kind === 'loading' && html`<${WaitLine} what="저장소 목록" />`}
       ${reposObs.kind === 'failed' && html`

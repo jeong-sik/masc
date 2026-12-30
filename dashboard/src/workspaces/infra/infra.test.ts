@@ -1649,11 +1649,11 @@ describe('workspaces/infra', () => {
           })
       }
       if (url === '/api/v1/repositories/discover' && method === 'POST') {
-        return jsonResponse({ total: 0 })
+        return jsonResponse({ total: 0, repositories: [], discovered: true, registered: true })
       }
       if (url === '/api/v1/repositories/repo-1' && method === 'DELETE') {
         repos = []
-        return jsonResponse({ ok: true })
+        return jsonResponse({ id: 'repo-1', removed: true })
       }
       if (isReposGql(url)) {
         return gqlReposResponse(repos.map((r) => ({

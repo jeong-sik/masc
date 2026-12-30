@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { viewportWidth } from '../../shell/shell-state'
 import { ConnectorTimeline } from './connector-timeline'
@@ -384,5 +384,66 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     expect(view.container.querySelectorAll('[data-ct-nav-index]')).toHaveLength(50)
     fireEvent.keyDown(window, { key: 'Home', code: 'Home' })
     expect(view.container.querySelector('[data-ct-nav-index="0"]')?.getAttribute('data-kbd-cursor')).toBe('true')
+  })
+
+  it('offsets --ct-controls-h and jumps both Alt+ArrowDown and Alt+ArrowUp cleanly under sticky controls', () => {
+    const entries = [
+      makeCall(1, 1_700_400_000),
+      makeCall(2, 1_700_200_000),
+      makeCall(3, 1_700_000_000),
+    ]
+    const view = render(html`
+      <div className="ct-pane">
+        <${ConnectorTimeline}
+          sources=${[source]}
+          rows=${connectorCalls(source, entries)}
+          renderResult=${(row: { id: string }) => html`<div>${row.id}</div>`}
+        />
+      </div>
+    `)
+    const root = view.container.querySelector<HTMLElement>('.ct-view')!
+    const controls = view.container.querySelector<HTMLElement>('.ct-controls')!
+    const pane = view.container.querySelector<HTMLElement>('.ct-pane')!
+    const days = Array.from(view.container.querySelectorAll<HTMLElement>('.ct-day'))
+    expect(days).toHaveLength(3)
+
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}),
+    })
+    const originalComputed = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = originalComputed.call(window, el, pseudo)
+      if (el === controls) return { ...style, position: 'sticky' } as CSSStyleDeclaration
+      return style
+    })
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(rect(40, 800))
+    vi.spyOn(controls, 'getBoundingClientRect').mockReturnValue(rect(40, 96))
+    let dayTops = [136, 460, 780]
+    days.forEach((day, index) => {
+      vi.spyOn(day, 'getBoundingClientRect').mockImplementation(() => rect(dayTops[index]!, 28))
+    })
+
+    try {
+      fireEvent(window, new Event('resize'))
+      expect(root.style.getPropertyValue('--ct-controls-h')).toBe('96px')
+
+      recordScrolls(scrolls => {
+        // Day 0 sits at anchorTop (136); Alt+ArrowDown advances to Day 1.
+        fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown', altKey: true })
+        expect(scrolls).toEqual([days[1]])
+
+        // After scrolling to Day 1, Day 0 rests under sticky controls (90 < 136 - 4),
+        // Day 1 is stuck at anchorTop (136), and Day 2 is below (460).
+        dayTops = [90, 136, 460]
+        fireEvent.keyDown(window, { key: 'ArrowDown', code: 'ArrowDown', altKey: true })
+        expect(scrolls).toEqual([days[1], days[2]])
+
+        // Alt+ArrowUp finds Day 0 resting between pane.top (40) and anchorTop (136).
+        fireEvent.keyDown(window, { key: 'ArrowUp', code: 'ArrowUp', altKey: true })
+        expect(scrolls).toEqual([days[1], days[2], days[0]])
+      })
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })

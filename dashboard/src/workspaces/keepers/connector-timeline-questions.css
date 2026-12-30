@@ -7,7 +7,7 @@
   gap: var(--sp-2);
   min-width: 0;
 }
-.ct-approval-head { padding-block: var(--sp-2); gap: var(--sp-3); }
+.ct-approval-head { flex-wrap: wrap; padding-block: var(--sp-2); gap: var(--sp-3); }
 .ct-approval-head .ct-turn-toggle {
   flex: 1;
   flex-wrap: wrap;
@@ -155,7 +155,7 @@
 }
 .ct-ask-dialog svg { flex: none; }
 .ct-ask-head, .ct-ask-history, .ct-ask-compose { padding: var(--sp-4); }
-.ct-ask-head { border-bottom: 1px solid var(--line-1); }
+.ct-ask-head { flex-wrap: wrap; border-bottom: 1px solid var(--line-1); }
 .ct-ask-head h2 { margin: 0; font-size: var(--fs-16); font-weight: 650; word-break: keep-all; }
 .ct-ask-head bdi, .ct-ask-hint, .ct-ask-send small { font-size: var(--fs-13); color: var(--fg-2); }
 .ct-ask-head button { margin-inline-start: auto; flex: none; }
@@ -245,7 +245,7 @@
   .ct-approval-head .ct-turn-toggle { gap: var(--sp-1) var(--sp-2); }
   .ct-approval-keeper { margin-inline-start: 0; }
 }
-:where(:root[data-mobile="true"]) {
+:root[data-mobile="true"] {
   .ct-view :is(.ct-attach, .ct-approval-head button, .ct-ask-bar button) {
     min-height: var(--mobile-touch-target-min);
     min-width: var(--mobile-touch-target-min);

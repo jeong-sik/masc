@@ -138,6 +138,14 @@
   }
 }
 
+:root[data-mobile="true"] .kp-config-sections .kp-field-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-mobile="true"] .kp-config-card .kp-config-list label {
+  min-height: var(--mobile-touch-target-min, 44px);
+}
+
 .kp-config-list {
   display: grid;
   gap: var(--sp-1);
@@ -251,6 +259,17 @@
 
 .kp-secret-list code {
   overflow-wrap: anywhere;
+}
+
+:root[data-mobile="true"] .kp-secret-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+:root[data-mobile="true"] .kp-secret-list li > code {
+  flex: 1 0 100%;
 }
 
 .kp-secret-fields {

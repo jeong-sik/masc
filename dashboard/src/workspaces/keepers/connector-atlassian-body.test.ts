@@ -149,6 +149,87 @@ describe('Atlassian body', () => {
     expect(view.getByRole('cell', { name: 'A B' }).textContent).toBe('A B')
   })
 
+  it.each(['adf', 'markdown', 'html'] as const)('makes %s tables keyboard-scrollable only when expanded and overflowing', format => {
+    const body = format === 'adf'
+      ? {
+          format: 'adf' as const,
+          content: [{
+            type: 'table',
+            content: [{
+              type: 'tableRow',
+              content: [{
+                type: 'tableCell',
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Wide cell' }] }],
+              }],
+            }],
+          }],
+        }
+      : format === 'markdown'
+        ? { format: 'markdown' as const, text: '| Col 1 | Col 2 |\n| --- | --- |\n| Wide cell | Value |' }
+        : { format: 'html' as const, text: '<table><tbody><tr><td>Wide cell</td></tr></tbody></table>' }
+
+    const view = render(html`<${AtlassianBody} body=${body} href=${null} label="설명" />`)
+    const table = view.getByRole('table')
+    const wrapper = table.parentElement as HTMLDivElement
+    expect(wrapper.classList.contains('ca-table-scroll')).toBe(true)
+
+    // Non-overflowing expanded table: no Tab stop and no unnamed region.
+    expect(wrapper.hasAttribute('tabindex')).toBe(false)
+    expect(wrapper.hasAttribute('role')).toBe(false)
+    expect(wrapper.hasAttribute('aria-label')).toBe(false)
+
+    // Overflowing expanded table: keyboard-focusable named region.
+    let scrollWidth = 640
+    Object.defineProperty(wrapper, 'clientWidth', { configurable: true, get: () => 320 })
+    Object.defineProperty(wrapper, 'scrollWidth', { configurable: true, get: () => scrollWidth })
+    fireEvent(window, new Event('resize'))
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+    expect(wrapper.getAttribute('aria-label')).toBe('설명 표')
+
+    // Shrinking back to fit removes the Tab stop and region role.
+    scrollWidth = 320
+    fireEvent(window, new Event('resize'))
+    expect(wrapper.hasAttribute('tabindex')).toBe(false)
+    expect(wrapper.hasAttribute('role')).toBe(false)
+    expect(wrapper.hasAttribute('aria-label')).toBe(false)
+
+    // Collapsed preview never puts clipped tables into Tab order, even if wider than the card.
+    scrollWidth = 640
+    view.rerender(html`<${AtlassianBody} body=${body} href=${null} preview=${true} />`)
+    fireEvent(window, new Event('resize'))
+    const previewWrapper = view.getByRole('table').parentElement as HTMLDivElement
+    expect(previewWrapper.classList.contains('ca-table-scroll')).toBe(true)
+    expect(previewWrapper.hasAttribute('tabindex')).toBe(false)
+    expect(previewWrapper.hasAttribute('role')).toBe(false)
+    expect(previewWrapper.hasAttribute('aria-label')).toBe(false)
+  })
+
+  it('keeps collapsed Atlassian card preview tables out of Tab order and names expanded overflowing tables', () => {
+    const result = connectorResult('atlassian_getJiraIssue', JSON.stringify({
+      key: 'ART-9',
+      fields: { summary: 'Wide table issue', description: '| Col 1 | Col 2 |\n| --- | --- |\n| Wide cell | Value |' },
+    }))
+    if (!result) throw new Error('missing result')
+    const view = render(html`<${ConnectorOutput} result=${result}><pre>original</pre><//>`)
+    const collapsedWrapper = view.container.querySelector<HTMLDivElement>('.ca-body--preview .ca-table-scroll')!
+    expect(collapsedWrapper).not.toBeNull()
+    Object.defineProperty(collapsedWrapper, 'clientWidth', { configurable: true, get: () => 300 })
+    Object.defineProperty(collapsedWrapper, 'scrollWidth', { configurable: true, get: () => 620 })
+    fireEvent(window, new Event('resize'))
+    expect(collapsedWrapper.hasAttribute('tabindex')).toBe(false)
+
+    fireEvent.click(view.getByRole('button', { name: /여기서 보기/ }))
+    const expandedWrapper = view.container.querySelector<HTMLDivElement>('.ca-body:not(.ca-body--preview) .ca-table-scroll')!
+    expect(expandedWrapper).not.toBeNull()
+    Object.defineProperty(expandedWrapper, 'clientWidth', { configurable: true, get: () => 300 })
+    Object.defineProperty(expandedWrapper, 'scrollWidth', { configurable: true, get: () => 620 })
+    fireEvent(window, new Event('resize'))
+    expect(expandedWrapper.getAttribute('tabindex')).toBe('0')
+    expect(expandedWrapper.getAttribute('role')).toBe('region')
+    expect(expandedWrapper.getAttribute('aria-label')).toBe('설명 표')
+  })
+
   it('reuses a parsed string across new body objects and updates changed links', () => {
     const sanitize = vi.spyOn(sanitizer, 'sanitizeHtml')
     const text = '[Issue](/browse/ART-4)'

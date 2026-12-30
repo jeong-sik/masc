@@ -125,6 +125,14 @@
   }
 }
 
+/* In normal phone chat .kp-chat-stage shrinks to min-height: 0 so .kp-chat-list
+   is the sole active scroller, while overflow-y: auto stays a safety valve when
+   short landscape viewports, soft keyboards, or stacked bottom chrome overflow. */
+.ap-shell[data-mobile="true"] .kp-chat-main {
+  overflow-y: auto;
+  scroll-padding-bottom: 0;
+}
+
 /* The history's first row, the toolbar, brings its own space, so the history starts at its top
    edge and a section bar that sticks there hides everything scrolled under it. */
 .ap-shell[data-mobile="true"] .kp-chat-list {
@@ -254,8 +262,17 @@
 .ap-shell[data-mobile="true"] .kp-composer-meta,
 .ap-shell[data-mobile="true"] .kp-composer-actions {
   flex: none;
-  flex-wrap: nowrap;
   gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-meta {
+  flex-wrap: nowrap;
+}
+
+.ap-shell[data-mobile="true"] .kp-composer-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 /* Measure the actions as a group. Their middle column holds a touch
@@ -264,6 +281,8 @@
   display: grid;
   grid-template-columns: auto minmax(var(--mobile-touch-target-min), 1fr) auto;
   flex: 1 1 max-content;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--sp-1);
 }
 

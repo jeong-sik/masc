@@ -17,18 +17,20 @@
 
 .kp-ma-runtime-select {
   width: auto;
-  min-width: 220px;
-  max-width: 360px;
+  min-width: min(220px, 100%);
+  max-width: min(360px, 100%);
   flex: 1 1 220px;
 }
 
-.ap-shell[data-mobile="true"] .kp-hero[data-compact="true"] .kp-ma-runtime-bar {
+.ap-shell[data-mobile="true"] .kp-ma-runtime-bar {
   width: 100%;
 }
 
 /* Give the model name the space next to the action, even on a small phone. */
-.ap-shell[data-mobile="true"] .kp-hero[data-compact="true"] .kp-ma-runtime-select {
+.ap-shell[data-mobile="true"] .kp-ma-runtime-select {
   flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kp-ma-observer-strip {
@@ -137,7 +139,7 @@
 .kp-postcard-image {
   display: block;
   max-inline-size: 100%;
-  max-block-size: min(60vh, 32rem);
+  max-block-size: min(60dvh, 32rem);
   border-radius: var(--radius-sm);
   object-fit: contain;
 }

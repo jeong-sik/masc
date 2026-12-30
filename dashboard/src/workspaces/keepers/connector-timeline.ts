@@ -43,6 +43,12 @@ import './connector-timeline-message.css'
 import './connector-timeline-phone.css'
 import './connector-timeline-ux.css'
 
+function stickyControlsHeight(controls: HTMLElement | null): number {
+  return controls && getComputedStyle(controls).position === 'sticky'
+    ? Math.ceil(controls.getBoundingClientRect().height)
+    : 0
+}
+
 function isInteractiveControl(target: EventTarget | null): boolean {
   return target instanceof Element
     && Boolean(target.closest('audio, video, button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"], [role="slider"]'))
@@ -352,6 +358,27 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       document.removeEventListener('focusin', outside)
     }
   }, [panel])
+  useLayoutEffect(() => {
+    const root = start.current
+    const controls = bar.current
+    if (!root || !controls) return
+    const sync = () => {
+      const nextValue = `${stickyControlsHeight(controls)}px`
+      if (root.style.getPropertyValue('--ct-controls-h') === nextValue) return
+      root.style.setProperty('--ct-controls-h', nextValue)
+    }
+    sync()
+    window.addEventListener('resize', sync)
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', sync)
+    }
+    const observer = new ResizeObserver(sync)
+    observer.observe(controls)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', sync)
+    }
+  }, [focused, moreFilters, mode, panel])
   const { services, switches, keeperNames } = useMemo(() => {
     const list = new Map<string, string>()
     const switches = new Map<string, TimelineSource['connections']>()
@@ -560,7 +587,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         if (headers.length === 0) return
         event.preventDefault()
         const pane = start.current?.closest('.ct-pane')
-        const anchorTop = pane ? pane.getBoundingClientRect().top : 0
+        const anchorTop = (pane ? pane.getBoundingClientRect().top : 0) + stickyControlsHeight(bar.current)
         const forward = event.key === 'ArrowDown'
         const targetDay = forward
           ? headers.find((el) => el.getBoundingClientRect().top > anchorTop + 4) ?? headers[headers.length - 1]

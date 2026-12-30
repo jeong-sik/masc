@@ -62,9 +62,11 @@
 
 .kp-companion-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+  min-width: 0;
   min-height: 40px;
   flex: none;
   padding: var(--sp-2) var(--sp-3);
@@ -75,11 +77,13 @@
 .kp-companion-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  min-width: 0;
   border-bottom: 1px solid var(--line-1);
   background: var(--bg-2);
 }
 
 .kp-companion-tab {
+  min-width: 0;
   padding: var(--sp-1);
   border: none;
   border-bottom: 2px solid transparent;
@@ -88,6 +92,20 @@
   font-size: var(--fs-11);
   font-weight: 500;
   cursor: pointer;
+}
+
+:root[data-mobile="true"] .kp-companion-tabs {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+:root[data-mobile="true"] .kp-companion-tab {
+  flex: 1 0 auto;
+  padding-inline: var(--sp-2);
+  white-space: nowrap;
+  touch-action: manipulation;
 }
 
 .kp-companion-tab:focus-visible {

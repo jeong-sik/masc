@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ReactNode } from 'react'
+import { createElement, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Marked } from 'marked'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { html } from '../../lib/html'
@@ -54,7 +54,50 @@ function link(text: ReactNode, target: unknown, base: string | null, key: number
     title=${href}>${text}</a>` : text
 }
 
-function markup(source: string, base: string | null, preview = false): ReactNode {
+function ScrollableTable({ preview, label, children }: {
+  readonly preview: boolean
+  readonly label: string
+  readonly children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [overflows, setOverflows] = useState(false)
+
+  useLayoutEffect(() => {
+    if (preview) {
+      setOverflows(false)
+      return
+    }
+    const el = ref.current
+    if (!el) return
+    const sync = () => {
+      setOverflows(el.scrollWidth > el.clientWidth + 1)
+    }
+    sync()
+    window.addEventListener('resize', sync)
+    if (typeof ResizeObserver === 'undefined') {
+      return () => window.removeEventListener('resize', sync)
+    }
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    const table = el.firstElementChild
+    if (table) observer.observe(table)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', sync)
+    }
+  }, [preview, children])
+
+  const focusable = !preview && overflows
+  return html`<div
+    ref=${ref}
+    className="ca-table-scroll"
+    role=${focusable ? 'region' : undefined}
+    aria-label=${focusable ? label : undefined}
+    tabIndex=${focusable ? 0 : undefined}
+  >${children}</div>`
+}
+
+function markup(source: string, base: string | null, preview = false, tableLabel = '본문 표'): ReactNode {
   const fragment = document.createElement('template')
   fragment.innerHTML = sanitizeHtml(source, {
     ALLOWED_TAGS: allowed, ALLOWED_ATTR: ['href', 'rowspan', 'colspan', 'class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
@@ -82,6 +125,7 @@ function markup(source: string, base: string | null, preview = false): ReactNode
     }
     const children = Array.from(node.childNodes, render)
     if (tag === 'a') return link(children, element.getAttribute('href'), base, key)
+    if (tag === 'table') return html`<${ScrollableTable} key=${key} preview=${preview} label=${tableLabel}><table>${children}</table><//>`
     if (tag === 'th' || tag === 'td') {
       const spans = cellSpans(element.getAttribute('rowspan'), element.getAttribute('colspan'))
       return createElement(tag, { key, ...spans }, ...children)
@@ -97,7 +141,7 @@ const blockTags = new Map([
   ['tableHeader', 'th'], ['tableCell', 'td'], ['panel', 'aside'], ['taskList', 'ul'], ['taskItem', 'li'],
 ])
 
-function adf(nodes: readonly unknown[], base: string | null, preview = false): ReactNode {
+function adf(nodes: readonly unknown[], base: string | null, preview = false, tableLabel = '본문 표'): ReactNode {
   // Empty wrappers, formatting and media IDs do not make a readable body.
   let readable = false
   function show(text: string | undefined) {
@@ -144,7 +188,7 @@ function adf(nodes: readonly unknown[], base: string | null, preview = false): R
       return createElement('li', { key }, show(taskMark(attrs.state === 'DONE')), children)
     }
     const tag = node.type === 'heading' ? 'h3' : blockTags.get(asString(node.type, ''))
-    if (tag === 'table') return html`<table key=${key}><tbody>${children}</tbody></table>`
+    if (tag === 'table') return html`<${ScrollableTable} key=${key} preview=${preview} label=${tableLabel}><table><tbody>${children}</tbody></table><//>`
     if (tag === 'th' || tag === 'td') {
       return createElement(tag, { key, ...cellSpans(attrs?.rowspan, attrs?.colspan) }, children)
     }
@@ -164,18 +208,19 @@ export function AtlassianBody({ body, href, label, preview = false, children }: 
   const { format } = body
   const adfContent = format === 'adf' ? body.content : undefined
   const text = format === 'adf' ? '' : body.text
+  const tableLabel = label ? `${label} 표` : '본문 표'
   const content = useMemo(() => {
     try {
       switch (format) {
-        case 'adf': return adf(adfContent ?? [], href, preview)
-        case 'markdown': return markup(markdown.parse(text, { async: false }), href, preview)
+        case 'adf': return adf(adfContent ?? [], href, preview, tableLabel)
+        case 'markdown': return markup(markdown.parse(text, { async: false }), href, preview, tableLabel)
           ?? (!text.includes('<') ? text : null)
-        case 'html': return markup(text, href, preview)
+        case 'html': return markup(text, href, preview, tableLabel)
       }
     } catch {
       return null
     }
-  }, [format, text, adfContent, href, preview])
+  }, [format, text, adfContent, href, preview, tableLabel])
   if (!content) return children ?? (preview ? null : html`<small>본문은 결과 원문에서 확인하세요.</small>`)
   return html`${!preview && label && html`<small>${label}</small>`}<div className=${preview ? 'ca-body ca-body--preview' : 'ca-body'} dir="auto">${content}</div>`
 }

@@ -1,0 +1,275 @@
+"""Say what an Excel file still has after an editor saved it.
+
+    python3 -I scripts/harness/excel/kept.py <before.xlsx> <after.xlsx>
+
+Each feature is read as a set of facts ("this cell has this comment"), so a
+feature that moved, changed or lost one of two is seen, not only one that went.
+The parts of the file may be named and ordered differently: only facts count.
+"""
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+import hashlib
+from pathlib import Path, PurePosixPath
+import sys
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+Fact = tuple[str, ...]
+RELATION = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+# Excel writes these before functions that came after 2007.
+FUNCTION_MARKS = ("_xlfn.", "_xlws.", "_xlpm.")
+SIGNIFICANT = ".12g"
+
+
+def local(tag: str) -> str:
+    return tag.rpartition("}")[2]
+
+
+def under(node: ET.Element, *names: str) -> Iterator[ET.Element]:
+    return (found for found in node.iter() if local(found.tag) in names)
+
+
+def said(node: ET.Element) -> str:
+    return "".join(part.text or "" for part in under(node, "t"))
+
+
+def plain(formula: str) -> str:
+    for mark in FUNCTION_MARKS:
+        formula = formula.replace(mark, "")
+    return formula.replace(" ", "").removeprefix("=")
+
+
+def number(text: str) -> str:
+    try:
+        return format(float(text), SIGNIFICANT)
+    except ValueError:
+        return text
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """One XML file of the workbook, and the files it points to by id."""
+
+    path: str
+    root: ET.Element
+    links: dict[str, tuple[str, str]]  # id -> kind, path or address
+
+
+@dataclass(frozen=True, slots=True)
+class Sheet:
+    name: str
+    part: Part
+
+
+@dataclass(frozen=True, slots=True)
+class Book:
+    files: dict[str, bytes]
+    part: Part
+    sheets: tuple[Sheet, ...]
+    strings: tuple[ET.Element, ...]
+    styles: ET.Element
+
+
+def open_part(files: dict[str, bytes], path: str) -> Part:
+    place = PurePosixPath(path)
+    links = {}
+    relations = files.get(str(place.parent / "_rels" / f"{place.name}.rels"))
+    if relations is not None:
+        for link in under(ET.fromstring(relations), "Relationship"):
+            target = link.attrib["Target"]
+            if link.get("TargetMode") != "External":
+                target = resolve(place.parent, target)
+            links[link.attrib["Id"]] = (link.attrib["Type"].rpartition("/")[2], target)
+    return Part(path, ET.fromstring(files[path]), links)
+
+
+def resolve(folder: PurePosixPath, target: str) -> str:
+    if target.startswith("/"):
+        return target.removeprefix("/")
+    steps: list[str] = list(folder.parts)
+    for step in PurePosixPath(target).parts:
+        if step == "..":
+            steps.pop()
+        else:
+            steps.append(step)
+    return "/".join(steps)
+
+
+def linked(book: Book, part: Part, kind: str) -> Iterator[Part]:
+    return (open_part(book.files, path) for of, path in part.links.values() if of == kind)
+
+
+def read(path: Path) -> Book:
+    with ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist() if not name.endswith("/")}
+    start = next(target for kind, target in open_part_links(files) if kind == "officeDocument")
+    part = open_part(files, start)
+    sheets = tuple(Sheet(s.attrib["name"], open_part(files, part.links[s.attrib[RELATION + "id"]][1])) for s in under(part.root, "sheet"))
+    only = {kind: target for kind, target in part.links.values() if kind in ("sharedStrings", "styles")}
+    strings = tuple(under(ET.fromstring(files[only["sharedStrings"]]), "si")) if "sharedStrings" in only else ()
+    return Book(files, part, sheets, strings, ET.fromstring(files[only["styles"]]))
+
+
+def open_part_links(files: dict[str, bytes]) -> Iterator[tuple[str, str]]:
+    for link in under(ET.fromstring(files["_rels/.rels"]), "Relationship"):
+        yield link.attrib["Type"].rpartition("/")[2], resolve(PurePosixPath(""), link.attrib["Target"])
+
+
+def content(book: Book, cell: ET.Element) -> ET.Element | None:
+    """Where a cell's words are, when it has words."""
+    match cell.get("t"):
+        case "s":
+            return book.strings[int(next(under(cell, "v")).text or "")]
+        case "inlineStr":
+            return next(under(cell, "is"))
+        case _:
+            return None
+
+
+def values(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for cell in under(sheet.part.root, "c"):
+        words, value = content(book, cell), next(under(cell, "v"), None)
+        if words is not None:
+            yield cell.attrib["r"], said(words)
+        elif value is not None and value.text is not None:
+            yield cell.attrib["r"], number(value.text)
+
+
+def formulas(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for cell in under(sheet.part.root, "c"):
+        for formula in under(cell, "f"):
+            yield cell.attrib["r"], plain(formula.text or f"shared {formula.get('si')}")
+
+
+BUILT_IN_SHAPES = {"0": "General", "9": "0%", "10": "0.00%", "14": "mm-dd-yy"}
+
+
+def cell_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    shapes = BUILT_IN_SHAPES | {s.attrib["numFmtId"]: s.attrib["formatCode"] for s in under(book.styles, "numFmt") if "formatCode" in s.attrib}
+    lists = {name: list(next(under(book.styles, name), ET.Element(name))) for name in ("fonts", "fills", "borders", "cellXfs")}
+    for cell in under(sheet.part.root, "c"):
+        style = lists["cellXfs"][int(cell.get("s", "0"))]
+        font, fill = lists["fonts"][int(style.get("fontId", "0"))], lists["fills"][int(style.get("fillId", "0"))]
+        shape = shapes.get(style.get("numFmtId", "0"), style.get("numFmtId", "0")).replace("\\", "").replace('"', "")
+        found = [("shape", shape)] if shape != "General" else []
+        found += [("bold", "")] if any(b.get("val", "1") in ("1", "true") for b in under(font, "b")) else []
+        found += [("ink", c.attrib["rgb"][-6:]) for c in under(font, "color") if "rgb" in c.attrib and c.attrib["rgb"][-6:] != "000000"]
+        found += [("fill", c.attrib["rgb"][-6:]) for c in under(fill, "fgColor") if "rgb" in c.attrib]
+        found += [("align", a.attrib["horizontal"]) for a in under(style, "alignment") if a.get("horizontal", "general") != "general"]
+        yield from ((cell.attrib["r"], *what) for what in found)
+
+
+def mixed_text(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for cell in under(sheet.part.root, "c"):
+        words = content(book, cell)
+        for run in under(words, "r") if words is not None else ():
+            if any(True for _ in under(run, "b")):
+                yield cell.attrib["r"], said(run)
+
+
+def layout(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    root = sheet.part.root
+    yield from (("merged", m.attrib["ref"]) for m in under(root, "mergeCell"))
+    yield from (("frozen", number(p.get("xSplit", "0")), number(p.get("ySplit", "0"))) for p in under(root, "pane"))
+    yield from (("tab", next(iter(c.attrib.values()), "")[-6:]) for c in under(root, "tabColor"))
+    yield from (("hidden row", r.attrib["r"]) for r in under(root, "row") if r.get("hidden") in ("1", "true"))
+    yield from (("grouped row", r.attrib["r"], r.attrib["outlineLevel"]) for r in under(root, "row") if r.get("outlineLevel", "0") != "0")
+    yield from (("width", c.attrib["min"], str(round(float(c.attrib["width"])))) for c in under(root, "col") if c.get("customWidth") in ("1", "true"))
+
+
+def filters(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    return ((f.attrib["ref"],) for f in sheet.part.root if local(f.tag) == "autoFilter")
+
+
+def input_rules(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for rule in under(sheet.part.root, "dataValidation"):
+        yield rule.attrib["sqref"], rule.get("type", "none"), "".join(rule.itertext()).strip()
+
+
+def conditional_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for area in under(sheet.part.root, "conditionalFormatting"):
+        for rule in under(area, "cfRule"):
+            yield area.get("sqref") or "".join(s.text or "" for s in under(area, "sqref")), rule.get("type", "")
+
+
+def comments(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for part in linked(book, sheet.part, "comments"):
+        yield from ((c.attrib["ref"], said(c).strip()) for c in under(part.root, "comment"))
+
+
+def web_links(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for link in under(sheet.part.root, "hyperlink"):
+        address = sheet.part.links.get(link.get(RELATION + "id", ""), ("", link.get("location", "")))[1]
+        yield link.attrib["ref"], address
+
+
+def charts(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for drawing in linked(book, sheet.part, "drawing"):
+        for chart in linked(book, drawing, "chart"):
+            kinds = sorted({local(n.tag) for n in chart.root.iter() if local(n.tag).endswith("Chart")})
+            ranges = [(f.text or "").replace("'", "") for f in under(chart.root, "f")]
+            title = "".join(t.text or "" for heading in list(under(chart.root, "title"))[:1] for t in under(heading, "t"))
+            yield "+".join(kinds), title, *ranges
+
+
+def pictures(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for drawing in linked(book, sheet.part, "drawing"):
+        for kind, path in drawing.links.values():
+            if kind == "image":
+                yield (hashlib.sha256(book.files[path]).hexdigest(),)
+
+
+def sparklines(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for line in under(sheet.part.root, "sparkline"):
+        yield tuple((n.text or "").replace("'", "") for n in under(line, "f", "sqref"))
+
+
+def tables(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for part in linked(book, sheet.part, "table"):
+        yield part.root.get("displayName", ""), part.root.get("ref", ""), *(c.attrib["name"] for c in under(part.root, "tableColumn"))
+
+
+def printing(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    root = sheet.part.root
+    yield from (("orientation", p.attrib["orientation"]) for p in under(root, "pageSetup") if p.get("orientation", "default") not in ("default", "portrait"))
+    yield from (("header", h.text or "") for h in under(root, "oddHeader") if h.text)
+
+
+def protection(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    return ((p.attrib["sheet"].replace("true", "1"),) for p in under(sheet.part.root, "sheetProtection") if "sheet" in p.attrib)
+
+
+OF_A_SHEET: dict[str, Callable[[Book, Sheet], Iterator[Fact]]] = {
+    "values": values, "formulas": formulas, "cell formats": cell_formats, "bold inside a cell": mixed_text,
+    "layout": layout, "filters": filters, "input rules": input_rules, "conditional formats": conditional_formats,
+    "comments": comments, "links": web_links, "charts": charts, "pictures": pictures, "sparklines": sparklines,
+    "tables": tables, "printing": printing, "protection": protection,
+}
+
+
+def facts(book: Book) -> dict[str, frozenset[Fact]]:
+    found = {name: frozenset((sheet.name, *fact) for sheet in book.sheets for fact in look(book, sheet)) for name, look in OF_A_SHEET.items()}
+    names = under(book.part.root, "definedName")
+    found["names"] = frozenset((n.attrib["name"], (n.text or "").replace("'", "")) for n in names if not n.get("hidden"))
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    feature: str
+    had: int
+    lost: tuple[Fact, ...]
+
+
+def compare(before: Path, after: Path) -> tuple[Outcome, ...]:
+    """Only the features the first file has."""
+    had, has = facts(read(before)), facts(read(after))
+    return tuple(Outcome(name, len(old), tuple(sorted(old - has[name]))) for name, old in had.items() if old)
+
+
+if __name__ == "__main__":
+    for outcome in compare(Path(sys.argv[1]), Path(sys.argv[2])):
+        print(f"{outcome.feature}: kept {outcome.had - len(outcome.lost)} of {outcome.had}")
+        for fact in outcome.lost:
+            print("   lost", " | ".join(fact)[:200])

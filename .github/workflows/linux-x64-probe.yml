@@ -18,6 +18,7 @@ on:
           - dashboard-looks
           - page-frame
           - own-browser
+          - excel-keeps
 
       dashboard_browser:
         description: Browser for dashboard-looks and page-frame only
@@ -192,6 +193,33 @@ jobs:
       - name: As it is installed, with a window
         if: always()
         run: ../../scripts/build-masc-browser.sh && ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node test/contract.test.ts --built --window
+
+  excel-keeps:
+    if: inputs.target == 'excel-keeps'
+    name: Save Excel files with ONLYOFFICE and say what they lost
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the files, edit one cell of each, and compare
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet xlsxwriter==3.3.7
+          "$RUNNER_TEMP/venv/bin/python" scripts/harness/excel/workbooks.py excel/before
+          scripts/harness/excel/onlyoffice.sh excel/before excel/after
+          for file in excel/before/*.xlsx; do
+            echo "== $(basename "$file" .xlsx)"
+            python3 -I scripts/harness/excel/kept.py "$file" "excel/after/$(basename "$file")"
+          done | tee excel/kept.txt
+          { echo '```'; cat excel/kept.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: excel-keeps
+          path: excel
+          if-no-files-found: error
 
   exec-shim-probe:
     if: inputs.target == 'exec-shim-linux-arm64' || inputs.target == 'exec-shim-linux-amd64'

@@ -1,0 +1,72 @@
+"""What scripts/harness/excel/kept.py calls lost, on workbooks written by hand."""
+
+import importlib.util
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+SCRIPT = Path(__file__).parents[1] / "harness/excel/kept.py"
+spec = importlib.util.spec_from_file_location("excel_kept", SCRIPT)
+assert spec is not None and spec.loader is not None
+kept = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = kept
+spec.loader.exec_module(kept)
+
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def relations(*links: tuple[str, str, str]) -> str:
+    rows = "".join(f'<Relationship Id="{i}" Type="{OFFICE}/{kind}" Target="{target}"/>' for i, kind, target in links)
+    return f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rows}</Relationships>'
+
+
+def workbook(path: Path, cells: str, after: str = "", notes: tuple[str, str] | None = None) -> Path:
+    """`notes` is where the comments are kept, and the cell that has one."""
+    with ZipFile(path, "w") as archive:
+        archive.writestr("_rels/.rels", relations(("a", "officeDocument", "xl/workbook.xml")))
+        archive.writestr("xl/workbook.xml", f'<workbook xmlns="{MAIN}" xmlns:r="{OFFICE}"><sheets><sheet name="S" r:id="s"/></sheets></workbook>')
+        archive.writestr("xl/_rels/workbook.xml.rels", relations(("s", "worksheet", "worksheets/sheet1.xml"), ("t", "styles", "styles.xml")))
+        archive.writestr("xl/styles.xml", f'<styleSheet xmlns="{MAIN}"><fonts><font/></fonts><fills><fill/></fills><cellXfs><xf/></cellXfs></styleSheet>')
+        archive.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{MAIN}"><sheetData><row r="1">{cells}</row></sheetData>{after}</worksheet>')
+        if notes is not None:
+            place, cell = notes
+            archive.writestr("xl/worksheets/_rels/sheet1.xml.rels", relations(("n", "comments", f"../{place}")))
+            archive.writestr(f"xl/{place}", f'<comments xmlns="{MAIN}"><commentList><comment ref="{cell}"><text><t>note</t></text></comment></commentList></comments>')
+    return path
+
+
+CELLS = '<c r="A1"><v>1</v></c><c r="B1"><f>_xlfn.XLOOKUP(1, A1:A1, A1:A1)</f><v>0.30000000000000004</v></c>'
+RULE = '<dataValidations><dataValidation type="list" sqref="{}"><formula1>"a,b"</formula1></dataValidation></dataValidations>'
+
+
+class Kept(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.before = workbook(self.folder / "before.xlsx", CELLS, RULE.format("C1"), ("comments1.xml", "A1"))
+
+    def lost(self, *saved: object) -> dict[str, tuple[tuple[str, ...], ...]]:
+        after = workbook(self.folder / "after.xlsx", *saved)
+        return {o.feature: o.lost for o in kept.compare(self.before, after) if o.lost}
+
+    def test_another_way_to_write_the_same_file_loses_nothing(self) -> None:
+        cells = '<c r="A1"><v>1.0</v></c><c r="B1"><f>XLOOKUP(1,A1:A1,A1:A1)</f><v>0.3</v></c><c r="Z1"><v>1</v></c>'
+        self.assertEqual({}, self.lost(cells, RULE.format("C1"), ("comments/comment9.xml", "A1")))
+
+    def test_what_is_gone_is_named_with_its_place(self) -> None:
+        self.assertEqual({"comments": (("S", "A1", "note"),), "input rules": (("S", "C1", "list", '"a,b"'),)}, self.lost(CELLS))
+
+    def test_a_feature_on_another_cell_is_lost(self) -> None:
+        self.assertEqual({"comments", "input rules"}, set(self.lost(CELLS, RULE.format("C2"), ("comments1.xml", "A2"))))
+
+    def test_a_formula_turned_into_its_value_is_lost(self) -> None:
+        cells = '<c r="A1"><v>1</v></c><c r="B1"><v>0.3</v></c>'
+        self.assertEqual({"formulas"}, set(self.lost(cells, RULE.format("C1"), ("comments1.xml", "A1"))))
+
+
+if __name__ == "__main__":
+    unittest.main()

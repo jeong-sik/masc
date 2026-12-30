@@ -8,14 +8,13 @@ type connection = {
   authority_revision : string; configuration_revision : string;
 }
 type inbound = { connection : connection; output : string; deliver_when : Lane_webhook_condition.t;
-  event_key : Lane_webhook_event_key.t option; turn_context : Lane_webhook_turn_context.t option; key : string }
+  event_key : Lane_webhook_event_key.t option; key : string }
 type outbound = { connection : connection; action : string; url : string; key : string }
 let inbound_connection (x:inbound) = x.connection
 let outbound_connection (x:outbound) = x.connection
 let output_id x = x.output
 let deliver_when (x:inbound) = x.deliver_when
 let event_key (x:inbound) = x.event_key
-let turn_context (x:inbound) = x.turn_context
 let action_id x = x.action
 let destination x = x.url
 let identity_to_json = C.identity_to_json
@@ -87,7 +86,7 @@ let make_inbound_authorized ~allow_keeper ~declaration ~owner ~principal ~read_k
      | Installation | Keeper _ ->
        let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
        `Authorized {connection;output=output_id;deliver_when=item.deliver_when;
-                    event_key=item.event_key;turn_context=item.turn_context;key})
+                    event_key=item.event_key;key})
 let make_inbound ~declaration ~owner ~principal ~read_key ~binding_id =
   let* resolved = make_inbound_authorized ~allow_keeper:(fun _ -> true)
       ~declaration ~owner ~principal ~read_key ~binding_id in
@@ -125,6 +124,27 @@ let owner ~config (d:Lane_addon_config.declaration) =
 let resolve_inbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_inbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
+
+type turn_input = Whole_body | Project of Lane_webhook_turn_context.t
+type turn_policy =
+  | Evidence_only
+  | Inline of { authority_revision : string; input : turn_input }
+
+let resolve_turn_policy ~config ~installation_id ~binding_id =
+  let* declaration = load ~config ~installation_id in
+  let* item = selected declaration binding_id in
+  let inline input =
+    let+ connection, _ = materialize ~declaration ~owner:(owner ~config declaration)
+        ~principal ~read_key:(read_key ~base_path:config.base_path) item in
+    Inline {authority_revision = connection.authority_revision; input} in
+  match item.direction, item.turn_context, item.protocol with
+  | Outbound _, _, _ -> Error Direction_mismatch
+  | Inbound _, Some context, _ -> inline (Project context)
+  | Inbound _, None, Masc_v1 -> inline Whole_body
+  | Inbound _, None, (Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
+                    | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1) ->
+      Ok Evidence_only
+
 let resolve_inbound_authorized ~config ~installation_id ~binding_id ~expected_source_revision ~allow_keeper =
   let* declaration = load ~config ~installation_id in
   match expected_source_revision with

@@ -275,10 +275,6 @@ let git ~cwd args =
     (function Repo_git.Git_failed detail | Repo_git.Output_too_large detail -> detail)
     (Repo_git.run_git_read_only_raw ~cwd args)
 
-let commit_id_shaped value =
-  (String.length value = 40 || String.length value = 64)
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) value
-
 let checkout ~base_path ~repository_id =
   let* repository = Repo_store.find ~base_path repository_id in
   let* cwd = Repo_store.git_folder ~base_path repository in
@@ -379,7 +375,7 @@ let first_parent_commits ~cwd ~head start =
   let listed = function Ok output -> Commits (lines output) | Error detail -> Unreadable detail in
   match start with
   | From_beginning -> listed (git ~cwd [ "rev-list"; "--first-parent"; "--reverse"; head ])
-  | After after when commit_id_shaped after ->
+  | After after when Option.is_some (Repo_manager_types.Commit_id.of_string after) ->
     (match reached ~cwd ~head after with
      | Ok true -> listed (git ~cwd [ "rev-list"; "--first-parent"; "--reverse"; after ^ ".." ^ head ])
      | Ok false -> Not_on_branch
@@ -819,7 +815,7 @@ let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
     Not_allowed ("source " ^ source_id ^ " is GitHub pull requests; read_file reads a repository")
   | Some (Repository { repository_id; paths; _ }) ->
     if not (covers ~paths path) then Not_allowed ("path " ^ path ^ " is outside the grant's paths")
-    else if not (commit_id_shaped commit) then Not_allowed "commit must be a full commit id"
+    else if Option.is_none (Repo_manager_types.Commit_id.of_string commit) then Not_allowed "commit must be a full commit id"
     else
       (match checkout ~base_path ~repository_id with
        | Error detail -> Unavailable ("repository " ^ repository_id ^ " cannot be read: " ^ detail)

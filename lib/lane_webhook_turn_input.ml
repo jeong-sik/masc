@@ -1,29 +1,14 @@
 module Binding = Lane_webhook_binding
 module Store = Lane_webhook_ingress_store
 module Context = Lane_webhook_turn_context
-(* All optional lookups in one intake share one ordinary HTTP timeout.
-   There is no credential, redirect or retry, including on a rate limit. *)
-let public_get () =
-  let module Http = Tool_local_runtime_http in
-  let deadline = lazy (Monotonic_deadline.after ~seconds:(float_of_int Http.default_timeout_sec)) in
-  fun ~url ->
-    let timeout_sec = int_of_float (Monotonic_deadline.remaining_seconds (Lazy.force deadline)) in
-    if timeout_sec = 0 then None else
-    match Http.http_get_text_with_status_with_headers ~timeout_sec ~follow_redirects:false
-            ~headers:["Accept", "application/json"; "User-Agent", "MASC"]
-            ~max_response_bytes:Http.default_json_max_response_bytes url with
-    | Ok (Some status, body) -> Some (status, body)
-    | Ok (None, _) | Error _ -> None
-    | exception (Unix.Unix_error _ | Sys_error _ | Eio.Io _) -> None
 
 type batch = {
   observations : Context.batch;
-  get : Context.get;
-  policies : (string * string * string, (string * Context.t option) option) Hashtbl.t;
+  policies : (string * string * string, (Binding.turn_policy, Binding.error) result) Hashtbl.t;
 }
 
-let batch ?(get = public_get ()) () =
-  {observations = Context.batch (); get; policies = Hashtbl.create 1}
+let batch ?get () =
+  {observations = Context.batch ?get (); policies = Hashtbl.create 1}
 
 type content = Body of string | Facts of Yojson.Safe.t
 type t = { content : content; writers : Outside_text_writer.identity list }
@@ -41,23 +26,11 @@ let policy batch ~config (origin : Store.origin) =
   match Hashtbl.find_opt batch.policies key with
   | Some result -> result
   | None ->
-      let result = match Binding.resolve_inbound ~config ~installation_id ~binding_id with
-        | Error _ -> None
-        | Ok inbound ->
-            let connection = Binding.inbound_connection inbound in
-            Some (connection.authority_revision, Binding.turn_context inbound) in
+      let result = Binding.resolve_turn_policy ~config ~installation_id ~binding_id in
       Hashtbl.add batch.policies key result;
       result
 
-let original (origin : Store.origin) evidence =
-  match origin.protocol with
-  | Lane_webhook_config.Masc_v1 ->
-      let text = Yojson.Safe.to_string evidence in
-      if String.length text <= max_body_bytes then Some (Body text) else None
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
-  | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> None
-
-let selected batch context ~get (row : Store.row) evidence =
+let selected batch context ~after_read (row : Store.row) evidence =
   let event = match row.context with
     | Lane_webhook_wire.Github_event event -> Some event
     | Plain | Cloud_event _ -> None in
@@ -65,10 +38,10 @@ let selected batch context ~get (row : Store.row) evidence =
     | Store.Test_signal -> `Assoc ["status", `String "test_signal"]
     | Sender _ ->
         let payload = Yojson.Safe.Util.member "payload" evidence in
-        Context.describe batch.observations context ~get ~event ~payload in
+        Context.describe batch.observations context ~after_read ~event ~payload in
   (* The opaque delivery header, raw body and external prose stay behind the
      evidence tool. The host event ID is the join key even in a shared turn. *)
-  Facts (`Assoc ["event_id", `String row.event_id; "context", facts])
+  Facts (`Assoc ["event_id", `String row.event_id; "received_at", `Float row.observed_at; "context", facts])
 
 let read batch ~base_path ~keeper_name ~event_id =
   if not (Store.is_event_id event_id) then None else
@@ -83,30 +56,34 @@ let read batch ~base_path ~keeper_name ~event_id =
       None
   | Ok (Some (row, evidence)) ->
       let origin = row.origin in
+      let unavailable cause =
+        Log.Keeper.emit Log.Warn ~keeper_name
+          (Printf.sprintf "webhook %s: %s" event_id (Binding.error_to_string cause));
+        None in
       let current () = match policy batch ~config origin with
-        | Some (revision, context) when String.equal revision origin.authority_revision -> Some context
-        | None | Some _ -> None in
+        | Error cause -> unavailable cause
+        | Ok Binding.Evidence_only -> None
+        | Ok (Inline {authority_revision; input}) ->
+            if String.equal authority_revision origin.authority_revision then Some input
+            else unavailable Binding.Authority_changed in
       let content = match current () with
-        | Some None -> original origin evidence
-        | Some (Some context) ->
+        | None -> None
+        | Some Binding.Whole_body ->
+            let text = Yojson.Safe.to_string evidence in
+            if String.length text <= max_body_bytes then Some (Body text) else None
+        | Some (Project context) ->
             let looked_up = ref false in
-            let get ~url =
-              let answer = batch.get ~url in
+            let after_read () =
               looked_up := true;
-              Hashtbl.clear batch.policies;
-              answer in
-            let result = selected batch context ~get row evidence in
+              Hashtbl.clear batch.policies in
+            let result = selected batch context ~after_read row evidence in
             (* A remote read can suspend while the operator changes a grant
                or replaces the connection. Recheck both before handing over. *)
             if not !looked_up then Some result
             else if Option.is_none (current ()) then None
             else (match Store.owned_body ~config ~access ~event_id with
               | Ok (Some (same, _)) when String.equal same.revision row.revision -> Some result
-              | Ok _ | Error _ -> None)
-        | None ->
-            Log.Keeper.emit Log.Warn ~keeper_name
-              (Printf.sprintf "webhook %s: original binding no longer available" event_id);
-            None in
+              | Ok _ | Error _ -> None) in
       Option.map (fun content ->
         {content; writers = Outside_text_laws.addon_writers [origin.installation_id, origin.output_id]})
         content

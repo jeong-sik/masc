@@ -35,10 +35,10 @@ let to_json = function
 
 (* A field carrying arbitrary outside text must stay behind the evidence
    tool. A string can only select one of the operator's literal choices. *)
-let describe (batch : batch) context ~(get : get) ~event ~payload =
+let describe (batch : batch) context ~after_read ~event ~payload =
   match context with
   | Public_pull repo ->
-      `Assoc ["github_pull_request", Pull.describe batch repo ~get ~event ~payload]
+      `Assoc ["github_pull_request", Pull.describe batch repo ~after_read ~event ~payload]
   | Fields fields ->
       let describe_field {pointer; allowed} =
         let value = match Json_pointer.find pointer payload with

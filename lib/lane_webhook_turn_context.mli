@@ -9,11 +9,11 @@ val parse :
 
 val to_json : t -> Yojson.Safe.t
 
-type get = url:string -> (int * string) option
+type get = Github_http.public_get
 type batch
-val batch : unit -> batch
+val batch : ?get:get -> unit -> batch
 
 val describe :
-  batch -> t -> get:get ->
+  batch -> t -> after_read:(unit -> unit) ->
   event:Lane_webhook_github_event.t option -> payload:Yojson.Safe.t -> Yojson.Safe.t
 (** No raw fallback. Missing or unsupported fields are marked explicitly. *)

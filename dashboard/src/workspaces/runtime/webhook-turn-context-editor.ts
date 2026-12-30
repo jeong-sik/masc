@@ -20,10 +20,9 @@ export function WebhookTurnContextEditor({ value, disabled, protocol, identity, 
         <span className="pb-wiz-label">Keeper에 전달할 정보</span>
         <select value=${value?.kind ?? 'none'} disabled=${disabled}
           onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-            switch (e.currentTarget.value) {
-              case 'none': return onChange({ kind: 'none' })
-              case 'fields': return onChange({ kind: 'fields', paths: '' })
-              case 'github_public_pull_request': return onChange({ kind: 'github_public_pull_request' })
+            const kind = e.currentTarget.value
+            if (kind === 'none' || kind === 'fields' || kind === 'github_public_pull_request') {
+              onChange({ kind, paths: value?.paths ?? '' })
             }
           }}>
           <option value="none">기본 동작 유지</option>
@@ -40,7 +39,10 @@ export function WebhookTurnContextEditor({ value, disabled, protocol, identity, 
             value=${value.paths} placeholder=${'/number\n/action'}
             onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => onChange({ kind: 'fields', paths: e.currentTarget.value })} />
         </label>
-        <div className="rack-wh-key-note">정수, 참·거짓, 전달 조건에서 허용한 문자열만 보냅니다. 자유 작성 글은 제외합니다.</div>
+        <div className="rack-wh-key-note">
+          정수, 참·거짓, 전달 조건에서 허용한 문자열만 보냅니다. 자유 작성 글은 제외합니다.
+          끝에 공백이 있는 경로는 <code>"/order "</code>처럼 따옴표로 감싸세요.
+        </div>
       `}
       ${value?.kind === 'github_public_pull_request' && html`
         <div className="rack-wh-key-note">

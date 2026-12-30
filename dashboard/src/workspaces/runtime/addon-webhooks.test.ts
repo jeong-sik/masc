@@ -1232,6 +1232,24 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     return { view, form, saves, refresh, submit }
   }
 
+  it('기존 연결에서 보낼 정보를 바꿨다가 돌아와도 편집한 경로와 공백을 잃지 않는다', async () => {
+    const { form, saves, submit } = editShop({ turnContext: ['/orderId'] })
+    const mode = form.getByLabelText('Keeper에 전달할 정보')
+    const paths = () => form.getByLabelText<HTMLTextAreaElement>('본문 경로 · 한 줄에 하나씩')
+    expect(paths().value).toBe('/orderId')
+    fireEvent.input(paths(), { target: { value: '/status\n/order ' } })
+    await submit()
+    expect(saves).toEqual([])
+    fireEvent.change(mode, { target: { value: 'none' } })
+    fireEvent.change(mode, { target: { value: 'fields' } })
+    expect(paths().value).toBe('/status\n/order ')
+    fireEvent.input(paths(), { target: { value: '/status\n"/order "' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { kind: 'replace_webhook', webhook_id: 'shop',
+      fields: { turn_context: ['/status', '/order '], event_key: ['/orderId', '/status'] },
+    } }])
+  })
+
   it('수신 조건과 사건 번호를 함께 고치고 실제 저장 요청에 두 자료형을 담는다', async () => {
     const { form, saves, submit, refresh } = editShop()
     expect(form.getByLabelText<HTMLTextAreaElement>('비교할 문자열').value).toBe('paid')

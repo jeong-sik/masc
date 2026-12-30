@@ -4,9 +4,9 @@ import type { WebhookProtocol } from './webhook-protocols'
 
 export type TurnContext = 'github_public_pull_request' | readonly string[]
 export type ContextDraft =
-  | { kind: 'none' }
+  | { kind: 'none'; paths?: string }
   | { kind: 'fields'; paths: string }
-  | { kind: 'github_public_pull_request' }
+  | { kind: 'github_public_pull_request'; paths?: string }
 
 export function decodeTurnContext(value: unknown, source: string): TurnContext | null {
   if (value === null || value === undefined) return null
@@ -39,11 +39,10 @@ export function readTurnContext(
     case 'none': return ok(null)
     case 'fields': {
       const paths: string[] = []
-      for (const line of draft.paths.split('\n')) {
-        const field = line.trim()
-        if (!field) continue
+      for (const field of draft.paths.split('\n')) {
+        if (field === '') continue
         const path = readPointer(field)
-        if (path === null) return err('Keeper에게 보낼 각 경로는 /로 시작하는 JSON Pointer로 적어 주세요.')
+        if (path === null) return err('경로는 /로 시작해야 합니다. 끝에 공백이 있으면 경로 전체를 JSON 문자열로 적어 주세요.')
         if (paths.includes(path)) return err(`Keeper에게 보낼 경로가 겹칩니다. ${field}`)
         paths.push(path)
       }

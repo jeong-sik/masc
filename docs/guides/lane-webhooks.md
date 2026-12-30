@@ -260,8 +260,11 @@ turn_context = ["/order/id", "/action", "/retry"]
 ```
 
 The list names distinct JSON Pointers in the decoded payload. A
-`webhook_context` row carries the host `event_id` and `context.fields` keyed by
-these pointers. Integers and booleans keep their types. A string must match a
+`webhook_context` row carries the host `event_id`, the receipt time `received_at` in Unix
+seconds and `context.fields` keyed by these pointers. Booleans and integers
+that fit an OCaml `int` keep their types. Larger integers are withheld.
+In the editor, quote a path with a trailing space as a JSON string,
+for example `"/order "`. A string value must match a
 literal allowed by `deliver_when` at that path. Missing values have
 `{"status":"missing"}`. Other values have `{"status":"withheld"}`. No network
 request is made for this option. Use the same JSON Pointer syntax as for
@@ -279,11 +282,18 @@ projects, other hosts and forks.
 
 The `context.github_pull_request` object separates the signed `received`
 state from `current`. Only `current.status = "observed"` includes a verified
-comparison of both identities and the two commits. One intake shares the
-answer per project and PR number. A new intake reads again. The batch
-shares one HTTP timeout. After HTTP 429 other unread PRs report
-`rate_limited` for that batch. A missing or failed observation never confirms
-the received state. Recheck the head before posting a review.
+comparison of both identities and the two commits. `current.observed_at`
+is the time of that observation in Unix seconds. One intake shares a
+single HTTP timeout and one answer per project and PR number. A fresh
+intake can read again.
+
+[GitHub limits anonymous reads by IP](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+HTTP 429, an exhausted quota or a 403 with `Retry-After` stops new reads
+for that batch. The attempted request reports its own result, including
+`http_status` on failure. Other unread PRs report `rate_limited`. A plain
+403 reports `unavailable` and leaves other PRs eligible for a read.
+A failed observation never confirms the received state. Recheck the head
+before posting a review.
 
 The host checks access to the receipt and the connection revision. Changing
 the declaration or key can leave an older row with just its event ID.

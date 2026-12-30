@@ -187,7 +187,7 @@ let classify entry =
   | Playground -> excluded M.Repository_mirror name
   | Agents -> no_reference name
   | Workspace_state -> no_reference name
-  | Tasks_archive -> no_reference name
+  | Tasks_archive -> attachment_only name
   | Tasks -> attachment_only name
   | Message_mention_outbox -> no_reference name
   | Message_mention_outbox_quarantine -> no_reference name

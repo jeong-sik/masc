@@ -608,6 +608,22 @@ it('leaves an input, a drag and an ordinary button visit alone', async () => {
   expect(menu.open).toBe(false)
 })
 
+it('lets Space reopen a menu just closed with Escape when focus never left its summary', async () => {
+  const { field } = await studio([lead([note('a', 0, 67)])])
+  const menu = field('toolChoice'), trigger = menu.querySelector('summary')
+  // Simulate WebKit/Chromium pointer focus with no native focus ring.
+  const matches = trigger.matches.bind(trigger)
+  vi.spyOn(trigger, 'matches').mockImplementation(selector => selector === ':focus-visible' ? false : matches(selector))
+  trigger.focus()
+  trigger.click()
+  expect(menu.open).toBe(true)
+  trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(document.activeElement).toBe(trigger)
+  expect(menu.open).toBe(false)
+  const space = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })
+  expect(trigger.dispatchEvent(space)).toBe(true)
+})
+
 it('shows a button that somebody took out, also when the Studio is opened again', async () => {
   let kept = {}
   const buttons = { read: () => kept, write: chosen => { kept = chosen } }

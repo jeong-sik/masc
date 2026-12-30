@@ -98,7 +98,13 @@ async function checkChoice(app, { el, directory }) {
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
   await page.keyboard.press(option ? 'Alt+Tab' : 'Tab')
   await metronome.waitFor({ state: 'hidden' })
-  await el('toolChoice').locator('summary').click()
+  // A mouse can leave focus on the summary. Escape hands it to the
+  // keyboard even when focus itself never changed. Space opens the menu.
+  await choice.locator('summary').click()
+  await page.keyboard.press('Escape')
+  assert(!await choice.evaluate(menu => menu.open))
+  await page.keyboard.press('Space')
+  assert(await choice.evaluate(menu => menu.open))
   await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
   await el('toolChoice').locator('summary').click()
 }

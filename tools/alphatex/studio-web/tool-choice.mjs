@@ -94,12 +94,14 @@ export function toolChoice(menu, root, kept) {
   // A touch followed by a shortcut need not set :focus-visible. Also,
   // focus alone can leave half the button beyond the end of a short row.
   function focusByKey() {
-    trigger.classList.add('ms-key-focus')
+    // This summary is always available. Its keyboard ring need not change
+    // which put-away buttons (or their parents) are displayed.
+    trigger.setAttribute('data-key-focus', '')
     trigger.focus({ preventScroll: true })
-    if (document.activeElement !== trigger) trigger.classList.remove('ms-key-focus')
+    if (document.activeElement !== trigger) trigger.removeAttribute('data-key-focus')
     else trigger.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
-  trigger.addEventListener('blur', () => trigger.classList.remove('ms-key-focus'))
+  trigger.addEventListener('blur', () => trigger.removeAttribute('data-key-focus'))
   // In WebKit a mouse close can leave backward Tab on the summary.
   // Put focus there before the panel disappears. Click still toggles it.
   trigger.addEventListener('mousedown', event => {

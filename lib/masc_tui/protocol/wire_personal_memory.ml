@@ -225,6 +225,13 @@ let retraction_body { keeper = _; plan_id; memory_id; reason } =
           ] )
     ]
 
+let distinct_ids ids =
+  let sorted = List.sort_uniq String.compare ids in
+  if List.compare_lengths sorted ids = 0
+     && List.for_all (fun id -> String.equal id (String.trim id)) ids
+  then Ok sorted
+  else Error "invalid or repeated memory id in the retraction receipt"
+
 let invalidation_of_json json =
   let* _ =
     Fields.object_fields ~context:"support invalidation"
@@ -232,7 +239,9 @@ let invalidation_of_json json =
   in
   let* invalidated_memory_id = text json "memory_id" in
   let* missing_premise_ids = id_list json "missing_premise_ids" in
-  Ok { invalidated_memory_id; missing_premise_ids }
+  let* _ = distinct_ids missing_premise_ids in
+  if List.is_empty missing_premise_ids then Error "missing premise list is empty"
+  else Ok { invalidated_memory_id; missing_premise_ids }
 
 let row_outcome ~(request : retraction_request) json =
   let* outcome = Fields.required_string_field json "outcome" in
@@ -266,7 +275,15 @@ let row_outcome ~(request : retraction_request) json =
       let* support_invalidations =
         Fields.decode_list "support_invalidations" invalidation_of_json rows
       in
-      Ok (Retracted { revision; removed_memory_ids; support_invalidations })
+      (* A direct retraction removes one fact. Other removals in this
+         commit are exactly the facts that lost support. Missing premises
+         can include earlier losses as well as this one. *)
+      let invalidated = List.map (fun row -> row.invalidated_memory_id) support_invalidations in
+      let* expected = distinct_ids (request.memory_id :: invalidated) in
+      let* actual = distinct_ids removed_memory_ids in
+      if revision = 0 || not (List.equal String.equal expected actual)
+      then Error "retraction does not account for the removed memories"
+      else Ok (Retracted { revision; removed_memory_ids; support_invalidations })
   | _unknown -> Error "retraction row outcome is not one this client reads"
 
 let echoes_request ~(request : retraction_request) json =

@@ -316,12 +316,36 @@ let test_recovery_requires_matching_evidence () =
 
 let test_a_receipt_that_does_not_match_confirms_nothing () =
   let good = receipt [ retracted_row ] in
+  let removed ids =
+    receipt [ set "removed_memory_ids" (`List (List.map (fun id -> `String id) ids)) retracted_row ]
+  in
+  let loss id premises =
+    `Assoc [ "memory_id", `String id
+           ; "missing_premise_ids", `List (List.map (fun p -> `String p) premises) ]
+  in
+  let losses rows = receipt [ set "support_invalidations" (`List rows) retracted_row ] in
+  (match answered ~status:200 (removed [ "mem-c"; "mem-a" ]) with
+   | W.Retracted { removed_memory_ids; _ } ->
+       Alcotest.(check (list string)) "order is immaterial and preserved"
+         [ "mem-c"; "mem-a" ] removed_memory_ids
+   | _ -> Alcotest.fail "permuted receipt was not recognized");
   List.iter
     (fun (label, status, json) ->
       Alcotest.(check bool) label true (unconfirmed (answered ~status json)))
     [ ( "another fact"
       , 200
       , receipt [ set "memory_id" (`String "mem-b") retracted_row ] )
+    ; ("no revision committed", 200, receipt [ set "revision" (`Int 0) retracted_row ])
+    ; ("target absent", 200, removed [ "mem-c" ])
+    ; ("no removals", 200, removed [])
+    ; ("target twice", 200, removed [ "mem-a"; "mem-c"; "mem-a" ])
+    ; ("extra removal", 200, removed [ "mem-a"; "mem-c"; "mem-extra" ])
+    ; ("loss not removed", 200, removed [ "mem-a" ])
+    ; ("unrelated loss", 200, losses [ loss "mem-extra" [ "mem-a" ] ])
+    ; ("target marked as collateral", 200, losses [ loss "mem-a" [ "mem-c" ] ])
+    ; ("empty premise list", 200, losses [ loss "mem-c" [] ])
+    ; ("repeated premise", 200, losses [ loss "mem-c" [ "mem-a"; "mem-a" ] ])
+    ; ("repeated loss", 200, losses [ loss "mem-c" [ "mem-a" ]; loss "mem-c" [ "mem-a" ] ])
     ; ("another Keeper", 200, set "keeper" (`String "beta") good)
     ; ("another plan", 200, set "plan_id" (`String "tui-retract-2") good)
     ; ("not ok", 200, set "ok" (`Bool false) good)

@@ -22,6 +22,7 @@ import {
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { ArtifactsTab } from './artifacts-tab'
+import { artifactSaveInFlight, unsavedArtifactEdits } from './artifact-unsaved-edits'
 
 const PNG_1X1 = Uint8Array.from(atob(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
@@ -361,6 +362,20 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     let openDraftCalls = 0
     const heldSave: { answer: (response: Response) => void } = { answer: () => undefined }
     let savedRequest: string | undefined
+    const committed = {
+      mode: 'full', target: { artifact_id: artA, generation: genA },
+      base_publication: 1, base_sha256: 'a'.repeat(64), rev: 1,
+      blocks: [{
+        id: blockA,
+        parent: null,
+        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'saved while leaving' }] },
+        rev: 1,
+        edited_by: 'dashboard',
+        edited_at: '2026-12-01T00:00:01Z',
+      }],
+      content: 'saved while leaving', threads: [],
+      next_request_id: '01950000-0000-7000-8000-0000000000e2',
+    }
 
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -435,8 +450,12 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
         savedRequest = JSON.parse(String(init?.body)).request
         return new Promise<Response>((resolve) => { heldSave.answer = resolve })
       }
+      if (method === 'GET' && url.endsWith(`/api/v1/artifact-drafts/${artA}`) && savedRequest) {
+        return Promise.resolve(jsonResponse(committed))
+      }
       if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
         openDraftCalls += 1
+        if (savedRequest) return Promise.resolve(jsonResponse(committed))
         return Promise.resolve(jsonResponse({
           mode: 'full',
           target: { artifact_id: artA, generation: genA },
@@ -549,7 +568,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     window.dispatchEvent(leaveAgain)
     expect(leaveAgain.defaultPrevented).toBe(false)
 
-    // Leaving while a save is on its way: once it is saved, it no longer waits as an unsaved edit.
+    // Closing the tab still needs a warning until the saved body has been read.
     fireEvent.click(back.getByTestId('artifact-open-draft-btn'))
     await waitFor(() => { expect(back.queryByTestId(`draft-block-input-${blockA}`)).not.toBeNull() })
     fireEvent.input(back.getByTestId(`draft-block-input-${blockA}`), { target: { value: 'saved while leaving' } })
@@ -562,25 +581,25 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     window.dispatchEvent(leaveSaving)
     expect(leaveSaving.defaultPrevented).toBe(true)
     heldSave.answer(jsonResponse({
-      status: 'saved',
-      target: { artifact_id: artA, generation: genA }, expected: 0, request: savedRequest,
-      rev: 1,
-      blocks: [{
-        id: blockA,
-        parent: null,
-        body: { kind: 'paragraph', text: [{ kind: 'text', text: 'saved while leaving' }] },
-        rev: 1,
-        edited_by: 'dashboard',
-        edited_at: '2026-12-01T00:00:01Z',
-      }],
-      merged: [],
-      next_request_id: '01950000-0000-7000-8000-0000000000e2',
+      status: 'saved', target: committed.target, expected: 0, request: savedRequest,
+      rev: committed.rev, blocks: committed.blocks, merged: [], next_request_id: committed.next_request_id,
     }))
-    await waitFor(() => {
-      const leaveSaved = new Event('beforeunload', { cancelable: true })
-      window.dispatchEvent(leaveSaved)
-      expect(leaveSaved.defaultPrevented).toBe(false)
-    })
+    await waitFor(() => expect(artifactSaveInFlight(artA)).toBe(false))
+    expect(unsavedArtifactEdits().get(artA)?.[blockA]?.text).toBe('saved while leaving')
+    const notRead = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(notRead)
+    expect(notRead.defaultPrevented).toBe(true)
+
+    const again = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    const opened = await again.findByTestId(`draft-block-input-${blockA}`) as HTMLTextAreaElement
+    await waitFor(() => expect(unsavedArtifactEdits().has(artA)).toBe(false))
+    expect(opened.value).toBe(committed.content)
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/saves'))).toHaveLength(1)
+    const leaveSaved = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaveSaved)
+    expect(leaveSaved.defaultPrevented).toBe(false)
   })
 })
 

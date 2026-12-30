@@ -10,15 +10,25 @@
  */
 
 import { signal } from '@preact/signals-react'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { holdUnsaved } from '../../core/unsaved'
 import type { DraftDirtyBlockMap } from './unified-doc-editor'
 
 // Only artifacts that hold an edit have an entry.
 const edits = signal<ReadonlyMap<string, DraftDirtyBlockMap>>(new Map())
 
+const waitingSaves = new Map<string, SettledDraftSave>()
+const openEditors = new Map<string, TakeSettledSave>()
+const savesInFlight = signal<ReadonlyMap<string, number>>(new Map())
+
 holdUnsaved({
-  isHeld: () => edits.peek().size > 0,
-  forget: () => { edits.value = new Map() },
+  isHeld: () => edits.peek().size > 0 || waitingSaves.size > 0,
+  forget: () => {
+    edits.value = new Map()
+    waitingSaves.clear()
+    openEditors.clear()
+    savesInFlight.value = new Map()
+  },
 })
 
 /** Every artifact's unsaved edits. Read during render, it draws again when they change. */
@@ -47,10 +57,6 @@ export function forgetArtifactEdits(artifactId: string): void {
   keepArtifactEdits(artifactId, {})
 }
 
-// How many saves of each artifact are unanswered. A save goes on after its editor is
-// left, so the editor opened next reads this instead of a state of its own.
-const savesInFlight = signal<ReadonlyMap<string, number>>(new Map())
-
 /**
  * True while a save of this artifact is unanswered, also one its last editor
  * left behind. A second save would then name the revision before the first, and
@@ -62,7 +68,9 @@ export function artifactSaveInFlight(artifactId: string): boolean {
 
 /** Counts one save as unanswered until the returned function is called. */
 export function beginArtifactSave(artifactId: string): () => void {
+  const epoch = currentSessionEpoch()
   const add = (change: number) => {
+    if (!isEpochCurrent(epoch)) return
     const next = new Map(savesInFlight.peek())
     const count = (next.get(artifactId) ?? 0) + change
     if (count > 0) next.set(artifactId, count)
@@ -75,11 +83,16 @@ export function beginArtifactSave(artifactId: string): () => void {
 
 /** One save the server took, and the draft revision it made. */
 export interface SettledDraftSave {
+  readonly sessionEpoch: number
+  readonly generation: string
   readonly rev: number
   /** Blocks in which the server merged another person's edit. */
   readonly merged: readonly string[]
   /** The text sent, by block id. */
   readonly text: Readonly<Record<string, string>>
+  readonly changed: readonly string[]
+  readonly deleted: readonly string[]
+  readonly deletedEdits: DraftDirtyBlockMap
 }
 
 /**
@@ -105,20 +118,23 @@ export function withoutSaved(blocks: DraftDirtyBlockMap, save: SettledDraftSave)
 
 type TakeSettledSave = (save: SettledDraftSave) => Promise<void>
 
-const openEditors = new Map<string, TakeSettledSave>()
-
 /** The open editor holds its own copy of the edits, so it takes the saves of the one before it. */
 export function takeSettledSaves(artifactId: string, take: TakeSettledSave): () => void {
   openEditors.set(artifactId, take)
+  const waiting = waitingSaves.get(artifactId)
+  if (waiting && isEpochCurrent(waiting.sessionEpoch)) void take(waiting)
   return () => {
     if (openEditors.get(artifactId) === take) openEditors.delete(artifactId)
   }
 }
 
-/** A save that finished after its editor was gone. */
+/** Hold the receipt until an editor can check the saved body. */
 export async function settleSaveAfterLeaving(artifactId: string, save: SettledDraftSave): Promise<void> {
-  const take = openEditors.get(artifactId)
-  if (take) return take(save)
-  const blocks = edits.peek().get(artifactId)
-  if (blocks) keepArtifactEdits(artifactId, withoutSaved(rebaseOnSave(blocks, save), save))
+  if (!isEpochCurrent(save.sessionEpoch)) return
+  waitingSaves.set(artifactId, save)
+  await openEditors.get(artifactId)?.(save)
+}
+
+export function releaseSettledSave(artifactId: string, save: SettledDraftSave): void {
+  if (waitingSaves.get(artifactId) === save) waitingSaves.delete(artifactId)
 }

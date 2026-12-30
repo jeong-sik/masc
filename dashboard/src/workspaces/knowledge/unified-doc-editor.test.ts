@@ -2,10 +2,10 @@
 
 import { storedUpload } from '../../test-support/attachment-upload'
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateUuidV7 } from '../../api/artifact-drafts'
-import { authSession } from '../../core/auth'
+import { authSession, bumpSessionEpoch } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { sayYes } from '../../test-support/confirm'
@@ -258,7 +258,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
             })),
           }))
         }
-        return Promise.resolve(jsonResponse({ ...initialDraft, rev: saveCalls >= 2 ? 3 : 2 }))
+        const rev = saveCalls >= 2 ? 3 : 2
+        return Promise.resolve(jsonResponse({
+          ...initialDraft, rev, blocks: initialDraft.blocks.map(block => ({ ...block, rev })),
+        }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     })
@@ -542,7 +545,11 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         )
       }
       if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
-        return Promise.resolve(jsonResponse({ ...initialDraft, rev: 2 }))
+        return Promise.resolve(jsonResponse({
+          ...initialDraft, rev: 2, blocks: initialDraft.blocks.map(block => ({
+            ...block, rev: 2, body: { kind: 'code', language: 'txt', text: 'REMOTE1\nline2\nLOCAL3' },
+          })),
+        }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     })
@@ -2842,6 +2849,139 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
   })
 
+  it.each(['read failed', 'older block', 'another generation', 'late deletion',
+    'reopen after read failed', 'reopen during deletion',
+    'session switch during read', 'session switch while waiting'])(
+    'keeps edits until a read confirms a committed change (%s)', async fault => {
+      const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+      const id = generateUuidV7()
+      const remove = fault === 'late deletion' || fault === 'reopen during deletion'
+      const switchSession = fault.startsWith('session switch')
+      const reopen = switchSession || fault.startsWith('reopen')
+      let permitConfirmation = !reopen
+      const block = (rev: number) => ({
+        id, parent: null, rev, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
+        body: { kind: 'paragraph', text: rev ? [{ kind: 'text', text: 'submitted' }] : [] },
+      })
+      const full = (rev: number) => ({
+        target, mode: 'full', base_publication: 1, base_sha256: 'a'.repeat(64), rev,
+        blocks: rev && remove ? [] : [block(rev)], threads: [], content: rev && !remove ? 'submitted' : '',
+        next_request_id: generateUuidV7(),
+      })
+      let release!: () => void
+      const writes: Record<string, unknown>[] = []
+      const reads: string[] = []
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input), window.location.origin)
+        if (url.pathname.endsWith('/saves')) {
+          const command = JSON.parse(String(init?.body))
+          writes.push(command)
+          if (reopen && remove) await new Promise<void>(resolve => { release = resolve })
+          return jsonResponse({
+            ...savedCommand(command), status: 'saved', rev: 1, merged: [],
+            blocks: full(1).blocks, next_request_id: generateUuidV7(),
+          })
+        }
+        if (init?.method === 'POST') return jsonResponse(full(0))
+        reads.push(url.search)
+        if (reads.length === 1 && !(reopen && remove)) {
+          await new Promise<void>(resolve => { release = resolve })
+          if (fault === 'older block') return jsonResponse({ ...full(1), blocks: [block(0)] })
+          if (fault === 'another generation') {
+            return jsonResponse({ ...full(1), target: { ...target, generation: generateUuidV7() } })
+          }
+          if (!remove) return jsonResponse({ error: 'offline' }, 503)
+        }
+        return jsonResponse(permitConfirmation ? full(1) : full(0))
+      }))
+      const open = () => render(html`<${ArtifactDraftEditor}
+        artifactId=${ART_ID} artifactTitle="A draft" artifactRevision=${1}
+        initialDirtyBlocks=${reopen ? unsavedArtifactEdits().get(ART_ID) : undefined}
+        onDirtyBlocksChange=${reopen ? (blocks: DraftDirtyBlockMap, artifactId: string) =>
+          keepArtifactEdits(artifactId, blocks) : undefined}
+        onClose=${vi.fn()} onNavigate=${vi.fn()}
+      />`)
+      const view = open()
+      const box = await view.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+      const saveButton = view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement
+      if (remove) {
+        fireEvent.click(within(view.getByTestId(`draft-block-${id}`)).getByRole('button', { name: '블록 삭제' }))
+      } else {
+        fireEvent.input(box, { target: { value: 'submitted' } })
+        fireEvent.click(saveButton)
+      }
+      await waitFor(() => expect(typeof release).toBe('function'))
+      expect(box.value).toBe(remove ? '' : 'submitted')
+      if (remove) fireEvent.input(box, { target: { value: 'typed after deletion' } })
+      if (switchSession) {
+        const alreadyWaiting = fault === 'session switch while waiting'
+        if (alreadyWaiting) {
+          release()
+          await view.findByTestId('draft-read-saved')
+        }
+        await act(async () => {
+          bumpSessionEpoch()
+          view.unmount()
+          if (!alreadyWaiting) release()
+        })
+        const back = open()
+        const reopened = await back.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+        expect(reopened.value).toBe('')
+        expect(back.queryByTestId('draft-read-saved')).toBeNull()
+        expect(unsavedArtifactEdits().has(ART_ID)).toBe(false)
+        expect(reads).toHaveLength(1)
+        fireEvent.input(reopened, { target: { value: 'new session text' } })
+        expect((back.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(false)
+        back.unmount()
+        forgetArtifactEdits(ART_ID)
+        return
+      }
+      if (reopen) {
+        if (!remove) {
+          release()
+          await view.findByTestId('draft-read-saved')
+        }
+        view.unmount()
+        if (remove) release()
+        const back = open()
+        const retry = await back.findByTestId('draft-read-saved')
+        const reopened = await back.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+        expect(reopened.value).toBe(remove ? 'typed after deletion' : 'submitted')
+        expect((back.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(true)
+        expect((back.getByTestId('artifact-draft-publish-btn') as HTMLButtonElement).disabled).toBe(true)
+        permitConfirmation = true
+        fireEvent.click(retry)
+        await waitFor(() => expect(back.queryByTestId('draft-read-saved')).toBeNull())
+        if (remove) {
+          expect((await back.findByTestId(`orphaned-dirty-text-${id}`)).textContent).toBe('typed after deletion')
+        } else {
+          expect(unsavedArtifactEdits().get(ART_ID)?.[id]).toBeUndefined()
+        }
+        expect(writes).toHaveLength(1)
+        back.unmount()
+        forgetArtifactEdits(ART_ID)
+        return
+      }
+      release()
+      if (remove) {
+        const orphan = await view.findByTestId(`orphaned-dirty-text-${id}`)
+        expect(orphan.textContent).toBe('typed after deletion')
+        expect((view.getByTestId(`orphaned-reinsert-btn-${id}`) as HTMLButtonElement).disabled).toBe(false)
+      } else {
+        const retry = await view.findByTestId('draft-read-saved')
+        expect(box.value).toBe('submitted')
+        expect(saveButton.disabled).toBe(true)
+        fireEvent.click(saveButton)
+        fireEvent.click(retry)
+        await waitFor(() => expect(view.queryByTestId('draft-read-saved')).toBeNull())
+        expect(reads).toEqual(['', ''])
+        expect(box.value).toBe('submitted')
+        expect(saveButton.disabled).toBe(true)
+      }
+      expect(writes).toMatchObject([{ expected: 0, ops: [{ op: remove ? 'delete' : 'update', id }] }])
+    },
+  )
+
   it('asks before a paragraph with words goes, and not before an empty one', async () => {
     const written = generateUuidV7()
     const empty = generateUuidV7()
@@ -3049,9 +3189,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       fireEvent.input(box, { target: { value: original } })
       left.unmount()
       draft.answer()
-      await waitFor(() => expect(heldBase(draft.block)).toBe(1))
-
       const back = openEditor()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(1))
       expect((await input(back, draft.block)).value).toBe(original)
       await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(2))
@@ -3069,9 +3208,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       fireEvent.input(await input(left, draft.block), { target: { value: original } })
       left.unmount()
       draft.answer()
-      await waitFor(() => expect(heldBase(draft.block)).toBe(2))
-
       const back = openEditor()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(2))
       await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(3))
       expect(draft.saves[2]).toEqual({ expected: 2, text: original })

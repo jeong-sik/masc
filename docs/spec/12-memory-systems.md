@@ -733,6 +733,15 @@ together. Membership and order within each group come from the new
 eligible pool. Each search can still use the full readable inventory.
 Narrowed places and facts waiting for a tick keep their eligibility rules.
 
+An input withdrawal during a narrowed request leaves the entire place
+intact, including any unsent suffix. Other places waiting behind it get a
+turn before it is tried again. The position belongs to the place and
+survives intervening commits, including further splits. At a tick the
+fresh pool still goes first. The owner applies saved turns only to places
+that remain readable, pending and eligible. A newly unreadable part can
+wait separately without blocking a readable sibling. A generation change
+clears the places and their order together.
+
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points
 directly to that creator's request-local fact ID with `join_new_claim` or

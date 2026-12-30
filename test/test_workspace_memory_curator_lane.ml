@@ -2004,6 +2004,39 @@ let test_narrowed_halves_wait_as_they_are () =
       check int "nothing is set aside" 0 (set_aside base_path)))
 ;;
 
+(* A real refusal creates two places. Withdrawing the first half does
+   not consume that place, and a commit alone may ask neither half. *)
+let test_withdrawn_half_waits_its_turn () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let pending = [ "North pier"; "East dock"; "South jetty"; "West quay" ] in
+  let write () = commit_facts ~base_path ~keeper_id:"pilot" pending in
+  let first = Atomic.make true in
+  let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
+    if List.length claims = List.length pending then bad_request
+    else (
+      if Atomic.exchange first false then write ();
+      answered body))
+  in
+  publish_lane base_path [ server.base_url ];
+  write ();
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+  check (list int) "a commit cannot retry the withdrawn half or its sibling" [4; 2]
+    (List.map List.length (asked ()));
+  check int "no stale answer" 0 (claim_count base_path);
+  check bool "the places are still waiting" true (snapshot base_path).observation_retry;
+  tick ~clock base_path;
+  (match asked () with
+   | [full; interrupted; other; retry] ->
+     check (list string) "the unasked half receives the first turn" full (interrupted @ other);
+     check (list string) "the interrupted half stays together" interrupted retry
+   | _ -> fail "expected both original halves on the tick");
+  check int "all decisions made it to the ledger" 4 (claim_count base_path);
+  check int "no new refusal" 0 (set_aside base_path);
+  let log = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+      |> Result.map_error Log_store.error_to_string |> get in
+  check int "no duplicate publication" 4 (List.length log.committed_changes)
+;;
+
 (* The wide slot refuses and the other is unavailable. The next pass
    still has the same neighbor to compare with, but only the second
    slot's input budget can guide the request for that one fact. *)
@@ -2701,6 +2734,8 @@ let () =
             "narrowed halves that met a silent lane are asked as they are"
             `Quick
             test_narrowed_halves_wait_as_they_are
+        ; test_case "withdrawal gives the next half a turn on the tick"
+            `Quick test_withdrawn_half_waits_its_turn
         ; test_case
             "a fact waits for the slot that did not refuse it"
             `Quick

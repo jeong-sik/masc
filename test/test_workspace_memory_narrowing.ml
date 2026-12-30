@@ -397,6 +397,42 @@ let test_withdrawal_keeps_waiting_evidence () =
     (start ~wake:N.Tick observed [5; 1; 3; 4])
 ;;
 
+let test_place_turns () =
+  let refuse (memory, pass) rows =
+    accepted (N.unanswered memory pass ~sent:(facts rows) ~heard:["a", N.Unsized])
+  in
+  let withdraw (memory, pass) rows =
+    let sent = facts rows in
+    let memory, _ = accepted (N.input_changed memory pass ~sent ~affected:sent) in
+    Alcotest.(check bool) "withdrawal closes the old pass" false (N.live memory pass);
+    memory
+  in
+  let drive label expected (memory, pass) =
+    let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+    check_batches label expected sent
+  in
+  let pending = [1; 2; 3; 4; 5; 6] in
+  let split = refuse (start (fresh ()) pending) pending in
+  let memory = withdraw (refuse split [1; 2; 3]) [1] in
+  let pending = pending @ [7; 8] in
+  let memory = withdraw (refuse (start memory pending) [7; 8]) [7] in
+  let memory = N.reconcile_pending memory ~pending:(facts pending) in
+  drive "a commit cannot spend a turn" [[9]] (start memory (9 :: pending));
+  let tick = start ~wake:N.Tick memory pending in
+  drive "a second split cannot displace the earlier turns" [[2; 3]; [4; 5; 6]; [1]; [8]; [7]] tick;
+  let memory = withdraw tick [2] in
+  Alcotest.check size "a withdrawn prefix teaches no size" Request.Fill_frame (N.size memory);
+  drive "fresh work first, then the waiting places, then the intact place"
+    [[9]; [4; 5; 6]; [1]; [8]; [7]; [2; 3]] (start ~wake:N.Tick memory (9 :: pending));
+  drive "temporary absence and departure leave a readable sibling in its turn"
+    [[5; 6]; [1]; [8]; [2; 3]]
+    (N.start memory ~generation:first_lane ~slots:["a"] ~wake:N.Tick
+       ~unavailable:(fun f -> Ledger.compare_fact_ref f (fact 4) = 0)
+       ~pending:(facts [1; 2; 3; 4; 5; 6; 8]));
+  drive "a generation change resets places and order together" [pending]
+    (start ~generation:{first_lane with requests = 1} memory pending)
+;;
+
 let test_response_is_single_use () =
   let memory, stale = start (fresh ()) [ 1; 2 ] in
   let memory, current =
@@ -520,6 +556,7 @@ let () =
         ; Alcotest.test_case "interrupted quiet tick" `Quick test_interrupted_quiet_tick
         ; Alcotest.test_case "an input withdrawal preserves eligibility and generation boundaries" `Quick
             test_withdrawal_keeps_waiting_evidence
+        ; Alcotest.test_case "withdrawn places wait their turn" `Quick test_place_turns
         ; Alcotest.test_case "response is single use" `Quick test_response_is_single_use
         ; Alcotest.test_case "sent cannot exceed size" `Quick test_sent_cannot_exceed_size
         ; Alcotest.test_case "unique pending" `Quick test_unique_pending

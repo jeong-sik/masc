@@ -49,6 +49,7 @@ type group =
 type item =
   { group : group
   ; as_is : bool
+  ; tick_turn : int option
   }
 
 (* The ordinal is the position of a remaining group in this pass. It is
@@ -191,7 +192,7 @@ let unique_pending pending =
 
 let fresh_item = function
   | [] -> []
-  | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false } ]
+  | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false; tick_turn = None } ]
 ;;
 
 (* A busy first frame can retire the whole selection. Preserve the turn
@@ -254,6 +255,21 @@ let reconcile_pending ?(unavailable = fun _ -> false) memory ~pending =
   { memory with revision = ref () }
 ;;
 
+(* Only the already eligible places go through here. The ordinary order
+   remains the order of the new read for places without a saved turn. *)
+let in_tick_order places =
+  let compare left right =
+    match left.tick_turn, right.tick_turn with
+    | Some l, Some r -> Int.compare l r
+    | Some _, None -> -1
+    | None, Some _ -> 1
+    | None, None -> 0
+  in
+  if List.exists (fun place -> Option.is_some place.tick_turn) places
+  then List.stable_sort compare places
+  else places
+;;
+
 let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pending =
   let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
   let interrupted = memory.interrupted in
@@ -284,6 +300,7 @@ let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pendi
            | Some item when waits memory item.group -> Some item
            | Some _ | None -> None)
         pending
+      |> in_tick_order
   in
   issue memory (fresh_items ~interrupted ~pending:pending_set ~unavailable pool @ back)
 ;;
@@ -322,20 +339,47 @@ let take memory pass ~sent =
     match Laws.take_request equal cap sent item.group.members with
     | None -> Error Not_a_prefix_of_the_request
     | Some rest ->
-      let suffix = { group = { item.group with members = rest }; as_is = false } in
+      let suffix = { item with group = { item.group with members = rest }; as_is = false } in
       let later = match rest with
         | [] -> later
         | _ :: _ -> suffix :: later
       in
-      let fixed = Fact_map.mem first memory.places in
+      let place = Fact_map.find_opt first memory.places |> Option.map (fun original -> first, original) in
       let places =
-        if fixed then save suffix (Fact_map.remove first memory.places) else memory.places
+        if Option.is_some place then save suffix (Fact_map.remove first memory.places) else memory.places
       in
       let quiet = List.fold_left (fun acc fact -> Fact_set.remove fact acc) memory.quiet sent in
-      Ok ({ memory with places; quiet }, { item.group with members = sent }, later, fixed)
+      Ok ({ memory with places; quiet }, { item.group with members = sent }, later, place)
 ;;
 
 let ended pass = { pass with todo = [] }
+
+(* A commit may run between ticks and even narrow other facts. Keep turns
+   already promised, then the other places in this walk, then the withdrawn
+   place. The provisional suffix from [take] is not a separate place:
+   the entire original request still owns a single turn. *)
+let defer_place places (first, original) later =
+  let promised =
+    Fact_map.fold (fun key item acc ->
+      if Option.is_some item.tick_turn && Ledger.compare_fact_ref first key <> 0
+      then item :: acc else acc) places []
+    |> in_tick_order
+  in
+  let waiting = List.filter_map (fun item ->
+    match item.group.members with
+    | [] -> None
+    | head :: _ ->
+      (match Fact_map.find_opt head places with
+       | Some { tick_turn = None; _ } as place -> place
+       | Some _ | None -> None)) later
+  in
+  let enqueue (next, places) item =
+    next + 1, save { item with tick_turn = Some next } places
+  in
+  let queue = List.fold_left enqueue (0, places) promised in
+  let queue = List.fold_left enqueue queue waiting in
+  snd (enqueue queue original)
+;;
 
 (* Validate the issued prefix without consuming it. In particular, do
    not keep [take]'s changes to the quiet set or to any narrowed place. *)
@@ -344,10 +388,11 @@ let input_changed memory pass ~sent ~affected =
   then Ok (memory, ended pass)
   else
     Result.map
-      (fun (_, asked, later, fixed) ->
-         let interrupted =
-           if fixed then Fact_map.empty
-           else
+      (fun (_, asked, later, place) ->
+         match place with
+         | Some original ->
+           issue { memory with places = defer_place memory.places original later } []
+         | None ->
              let failed = Fact_set.of_list affected in
              let selected = List.fold_left (fun prior fact ->
                  let state = if Fact_set.mem fact failed then Needs_recheck else Unaffected in
@@ -356,9 +401,8 @@ let input_changed memory pass ~sent ~affected =
                let queue prior fact = Fact_map.add fact (Awaiting position) prior in
                position + 1, List.fold_left queue prior item.group.members
              in
-             snd (List.fold_left remember (0, selected) later)
-         in
-         issue { memory with interrupted } [])
+             let interrupted = snd (List.fold_left remember (0, selected) later) in
+             issue { memory with interrupted } [])
       (take memory pass ~sent)
 ;;
 
@@ -388,14 +432,15 @@ let word_of heard slot =
    again on its own. *)
 let narrow memory ~asked ~later ~chain =
   let left, right = Laws.halves asked.members in
-  let older = { group = { members = left; chain }; as_is = true }
-  and newer = { group = { members = right; chain }; as_is = false } in
+  let older = { group = { members = left; chain }; as_is = true; tick_turn = None }
+  and newer = { group = { members = right; chain }; as_is = false; tick_turn = None } in
   let places = memory.places |> save older |> save newer in
   issue { memory with places } (older :: newer :: later)
 ;;
 
 let place memory ~asked ~later ~refused =
-  issue { memory with places = save { group = asked; as_is = true } memory.places; refused } later
+  let placed = { group = asked; as_is = true; tick_turn = None } in
+  issue { memory with places = save placed memory.places; refused } later
 ;;
 
 let mark_refusals memory fact words =
@@ -416,7 +461,7 @@ let unanswered memory pass ~sent ~heard =
   then Ok (memory, ended pass)
   else
     Result.map
-      (fun (memory, asked, later, fixed) ->
+      (fun (memory, asked, later, original) ->
          let words = List.map (fun slot -> slot, word_of heard slot) (walked memory asked.members) in
          let single =
            match asked.members with
@@ -424,7 +469,7 @@ let unanswered memory pass ~sent ~heard =
            | [] | _ :: _ :: _ -> None
          in
          match
-           Laws.decide_unanswered (Option.is_some single) fixed asked.chain (List.map snd words)
+           Laws.decide_unanswered (Option.is_some single) (Option.is_some original) asked.chain (List.map snd words)
          with
          | Laws.Divide chain -> narrow memory ~asked ~later ~chain
          | Laws.Wait_for_tick ->

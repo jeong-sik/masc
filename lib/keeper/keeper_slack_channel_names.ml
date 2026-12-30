@@ -51,23 +51,30 @@ let remember app ~channel_id ~name =
   let name = Keeper_connector_names.sanitize_display_name name in
   update app.names (add ~channel_id:(String.trim channel_id) ~name ~confirmed:false)
 
-let confirms (info : Slack_rest_client.conversation_info_ok) =
-  Slack_identifier.channel info.channel_id
-  && info.is_im = Some false && info.is_mpim = Some false
+type channel_evidence = Excluded | Label_only | Confirmed
+
+let evidence (info : Slack_rest_client.conversation_info_ok) =
+  if not (Slack_identifier.channel info.channel_id) then Excluded
+  else
+    match info.is_im, info.is_mpim with
+    | Some true, _ | _, Some true -> Excluded
+    | Some false, Some false -> Confirmed
+    | None, _ | _, None -> Label_only
 
 let confirmed_channel app ~channel_id =
   Option.exists (fun entry -> entry.confirmed) (Names.find_opt channel_id (Atomic.get app.names))
 
 let confirm_channel app ~channel_id (info : Slack_rest_client.conversation_info_ok) =
-  let confirmed = String.equal info.channel_id channel_id && confirms info in
+  let confirmed = String.equal info.channel_id channel_id && evidence info = Confirmed in
   if confirmed then update app.names (add ~channel_id ~name:None ~confirmed);
   confirmed
 
 let learn_conversation names (info : Slack_rest_client.conversation_info_ok) =
-  if info.is_im = Some true || info.is_mpim = Some true then names
-  else
+  match evidence info with
+  | Excluded -> names
+  | (Label_only | Confirmed) as kind ->
     let name = Option.bind info.channel_name Keeper_connector_names.sanitize_display_name in
-    add ~channel_id:info.channel_id ~name ~confirmed:(confirms info) names
+    add ~channel_id:info.channel_id ~name ~confirmed:(kind = Confirmed) names
 
 let lookup app ~channel_id =
   Option.bind (Names.find_opt channel_id (Atomic.get app.names)) (fun entry -> entry.name)

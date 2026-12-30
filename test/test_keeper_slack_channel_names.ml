@@ -55,7 +55,8 @@ let test_an_app_learns_its_channel_names_and_only_it_reads_them () =
     let body =
       match types, cursor with
       | Slack_rest_client.Public_channel, None ->
-        ok_page ~channels:[ ("C1GENERAL", "general"); ("C2RANDOM", "random") ]
+        ok_page ~channels:[ ("C1GENERAL", "general"); ("C2RANDOM", "random")
+                          ; ("   ", "blank"); (" C1GENERAL ", "padded") ]
           ~next_cursor:"dGVhbTpDMkRFVg=="
       | Slack_rest_client.Public_channel, Some _ ->
         ok_page ~channels:[ ("C3DEV", "dev") ] ~next_cursor:""

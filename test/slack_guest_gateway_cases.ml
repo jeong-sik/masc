@@ -753,7 +753,12 @@ let late_channel_lookup_serves_redelivery () =
       ~send_ack:(fun id -> acks := id :: !acks) { envelope_id = Some id; event }
     |> Rig.receipt_label
   in
-  check string "deadline before the channel answer" "retryable" (receive "first");
+  let first, duplicate =
+    Eio.Fiber.pair (fun () -> receive "first") (fun () -> receive "overlapping")
+  in
+  check (pair string string) "both deliveries stop waiting before the channel answer"
+    ("retryable", "retryable") (first, duplicate);
+  check int "overlapping waiters share the unfinished request" 1 !calls;
   check (list string) "no premature ACK" [] !acks;
   check (pair int int) "nothing accepted" (0, 0) (rig.kept ());
   Eio.Promise.resolve answer ();

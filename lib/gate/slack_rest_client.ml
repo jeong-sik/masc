@@ -1009,7 +1009,7 @@ let conversation_type_to_string = function
   | Private_channel -> "private_channel"
 
 type users_conversations_ok = {
-  channels : (string * string) list;
+  channels : conversation_info_ok list;
   next_cursor : string option;
 }
 

@@ -1,4 +1,5 @@
 .rack-wh-conditions {
+  container-type: inline-size;
   display: grid;
   gap: var(--sp-2);
   min-width: 0;
@@ -7,7 +8,7 @@
 }
 
 .rack-wh-form-grid.rack-wh-condition {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) auto;
   align-items: end;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-sm);
@@ -24,4 +25,16 @@
 
 .rack-wh-condition button {
   justify-self: end;
+}
+
+.rack-wh-condition textarea {
+  field-sizing: content;
+  width: 100%;
+}
+
+/* The editor also appears in a narrow drawer on a wide screen. */
+@container (width < 44rem) {
+  .rack-wh-form-grid.rack-wh-condition {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

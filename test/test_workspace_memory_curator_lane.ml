@@ -79,7 +79,7 @@ let await_owner clock condition =
 
 let curator_lane_id = Standalone_lane.to_id Standalone_lane.Workspace_memory_curator
 
-let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations base_path urls =
+let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations ?body_timeouts base_path urls =
   let slots =
     List.mapi (fun i url -> { F.id = "candidate-" ^ string_of_int i; base_url = url }) urls
   in
@@ -88,7 +88,7 @@ let publish_lane ?(lane_id = curator_lane_id) ?runtime_observations base_path ur
        ?runtime_observations
        ~lane_id
        ~slot_ids:(List.map (fun (s : F.target_fixture) -> s.id) slots)
-       (F.resolver_snapshot ~source:base_path slots))
+       (F.resolver_snapshot ?body_timeouts ~source:base_path slots))
 ;;
 
 let with_fixture f =
@@ -393,6 +393,17 @@ let check_search_problems coverage subjects expected =
     (List.sort String.compare expected) seen
 ;;
 
+let usage_delta operation metric details =
+  let labels = [ "lane", "workspace_memory_curator"; "operation", operation ] @ details in
+  let now () = Otel_metric_store.metric_value_or_zero (Keeper_metrics.to_string metric) ~labels () in
+  let before = now () in
+  fun () -> now () -. before
+;;
+
+let refusal_delta operation coverage group =
+  usage_delta operation MemoryModelHttpRefusals [ "coverage", coverage; "status_group", group ]
+;;
+
 (* The first slot answers the wrong subject. The next finds an old claim
    with different words. An oversized classification then renumbers both
    subjects, without repeating the searches or applying either plan as data. *)
@@ -459,20 +470,11 @@ let test_cross_language_search_before_classification () =
     commit_facts ~base_path ~keeper_id:"pilot" ~personal:["mooring berthing"] [ berth; beacon ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check bool "no external peer needs a search yet" true (Atomic.get seen = []);
-      let delta operation metric details =
-        let labels = [ "lane", "workspace_memory_curator"; "operation", operation ] @ details in
-        let now () = Otel_metric_store.metric_value_or_zero (Keeper_metrics.to_string metric) ~labels () in
-        let before = now () in
-        fun () -> now () -. before
-      in
       let reading op outcome metric detail =
-        delta op metric [ "transport", "http"; "outcome", outcome; detail ]
+        usage_delta op metric [ "transport", "http"; "outcome", outcome; detail ]
       in
-      let refusals op coverage =
-        delta op MemoryModelHttpRefusals [ "coverage", coverage; "status_group", "other" ]
-      in
-      let search_refused = refusals "plan_search" "reported" in
-      let classify_refused = refusals "classify" "unreported" in
+      let search_refused = refusal_delta "plan_search" "reported" "other" in
+      let classify_refused = refusal_delta "classify" "unreported" "other" in
       let inputs op outcome = reading op outcome MemoryModelTokens ("field", "input") in
       let rejected = inputs "plan_search" "rejected" in
       let accepted = inputs "plan_search" "accepted" in
@@ -575,18 +577,20 @@ let test_search_reset_and_retry () =
       check int "all facts are available" 3 (claim_count base_path)))
 ;;
 
-(* Two distinct search failures can affect the same subjects. A 429 in
-   arbitrary provider text must not count. A quota body can change the
-   provider's failure class without changing its received HTTP status. *)
+(* Distinct failures can affect the same subject. The middle candidate
+   changes its response, then the last recovers. A refusal remains in
+   usage even when no subject has to fall back to the original. *)
 let test_failed_search_receipts () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
-  let quota = Atomic.make false in
   let missing _ = `OK, F.openai_response (`Assoc ["searches", `List []]) in
-  let unavailable _ =
-    if Atomic.get quota then
-      `Too_many_requests, {|{"error":{"message":"usage exhausted","code":"1308"}}|}
-    else
-      `Internal_server_error, {|{"error":{"message":"429","type":"server_error"}}|}
+  let response = Atomic.make None and recorded = Atomic.make None in
+  let recover = Atomic.make false in
+  let last subjects =
+    if Atomic.get recover then search_answer (fun _ -> []) subjects else missing subjects
+  in
+  let check_search coverage = function
+    | None -> check_search_problems coverage 0 []
+    | Some cause -> check_search_problems coverage 1 ["invalid_plan"; cause]
   in
   let reports = Atomic.make [] in
   let pilot = "Harbor depth yesterday" in
@@ -594,13 +598,12 @@ let test_failed_search_receipts () =
     let status = operator_status base_path in
     let coverage = status |> member "activity" |> member "visit" |> member "coverage" in
     let prior = status |> member "last_pass" |> member "coverage" in
-    if Atomic.get quota then check_search_problems prior 1 ["invalid_plan"; "busy"]
-    else check_search_problems prior 0 [];
+    check_search prior (Atomic.get recorded);
     let rows = classification_input (user_content body) |> member "new_facts" |> Yojson.Safe.Util.to_list in
-    List.iter (fun row ->
-      check bool "only the coverage flag enters the model input" true
-        (member "search_problems" row = `Null && member "expansion_unavailable" row = `Bool true)) rows;
-    Atomic.set reports ((claims, coverage) :: Atomic.get reports);
+    let unavailable = List.map (fun row ->
+      check bool "diagnostic details stay out of model input" true (member "search_problems" row = `Null);
+      member "expansion_unavailable" row |> Yojson.Safe.Util.to_bool) rows in
+    Atomic.set reports ((claims, coverage, unavailable) :: Atomic.get reports);
     answered body
   in
   let start search =
@@ -608,26 +611,49 @@ let test_failed_search_receipts () =
       if claims = [pilot] then answered body else classify claims body) in
     server.base_url
   in
-  let first = "Harbor depth today" and second = "Harbor depth tomorrow" in
-  publish_lane base_path [start missing; start missing; start unavailable];
+  let middle = F.start_server ~sw ~net ~clock (F.Reply_with_receipt (fun _ body ->
+    match member "subjects" (classification_input (user_content body)), Atomic.get response with
+    | `List _, Some reply -> reply
+    | _ -> fail "only a search should reach the middle candidate")) in
+  publish_lane ~body_timeouts:["candidate-1", 1.] base_path [start missing; middle.base_url; start last];
   commit_facts ~base_path ~keeper_id:"pilot" [pilot];
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
-  let add claims expected cause =
+  let facts = ref [] in
+  let add expected reply cause limited other =
+    let received = refusal_delta "plan_search" "unreported" "429" in
+    let rejected = refusal_delta "plan_search" "unreported" "other" in
+    Atomic.set response (Some reply);
+    facts := expected :: !facts;
     Atomic.set reports [];
-    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"harbor" claims);
+    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"harbor" !facts);
     let current = match Atomic.get reports with
-      | [selected, coverage] ->
+      | [selected, coverage, unavailable] ->
         check (list string) "only the new subject reached the classifier" [expected] selected;
+        check (list bool) "only unresolved searches lost expansion" [Option.is_some cause] unavailable;
         coverage
       | [] | _ :: _ :: _ -> fail "expected one classification for the new subject"
     in
-    List.iter (fun coverage -> check_search_problems coverage 1 ["invalid_plan"; cause])
-      [current; recorded_coverage base_path]
+    List.iter (fun coverage -> check_search coverage cause) [current; recorded_coverage base_path];
+    check (float 0.) "HTTP 429s charged to this search" limited (received ());
+    check (float 0.) "other HTTP refusals charged to this search" other (rejected ());
+    Atomic.set recorded cause
   in
-  add [first] first "busy";
-  Atomic.set quota true;
-  add [first; second] second "http_429";
-  check int "search failure does not retract or replay an assignment" 3 (claim_count base_path)
+  add "Harbor depth today"
+    (F.Complete_response (`Internal_server_error, {|{"error":{"message":"429","type":"server_error"}}|}))
+    (Some "busy") 0. 1.;
+  add "Harbor depth tomorrow"
+    (F.Complete_response (`Too_many_requests, {|{"error":{"message":"usage exhausted","code":"1308"}}|}))
+    (Some "http_429") 1. 0.;
+  add "Harbor depth at high tide"
+    (F.Complete_response (`OK, {|{"error":{"code":429,"message":"rate limited"}}|}))
+    (Some "busy") 0. 0.;
+  add "Harbor depth at low tide" (F.Refusal_without_body `Too_many_requests) (Some "http_429") 1. 0.;
+  Atomic.set recover true;
+  add "Harbor depth at midday"
+    (F.Complete_response (`Too_many_requests, {|{"error":{"message":"rate limited"}}|}))
+    None 1. 0.;
+  check int "reading diagnostics never dispatches another search" (List.length !facts) (F.post_count middle);
+  check int "each new subject is recorded once" (1 + List.length !facts) (claim_count base_path)
 ;;
 
 let with_readers base_path f =

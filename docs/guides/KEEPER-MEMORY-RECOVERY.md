@@ -34,13 +34,17 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   `true`일 때는 기억을 함께 보냈을 수도 있다. `refused_not_all_sized`는
   항상 한 항목을 물은 결과이며 `one_item`과 `silent` 필드가 없다.
   거절이 확인된 후보 중 하나 이상이 크기를 밝히지 않았다.
-- `busy`는 HTTP 429와 서버 오류 등 여러 경우에 나타난다. 같은 프로세스의
+- `busy`에는 속도 제한, 과부하, 서버 오류가 포함된다. 같은 프로세스의
   `memory_model_usage.http_refusals`에서 `lane`, `operation`, `coverage`별로
   `status_group`이 `429`인 행의 증가량을 본다. `other`는 크기 거절을 포함한
   그 밖의 HTTP 거절이다. 이 수는 `visits`의 HTTP 실패에 이미 들어 있다.
   한도 소진으로 분류된 HTTP 429도 429에 포함한다. HTTP 200 본문의
   오류가 429로 해석돼도 HTTP 거절에 넣지 않는다. 응답 상태가 없는 실패,
   대기 중인 요청, 다시 사용한 거절도 제외한다.
+  HTTP 429를 받고 본문을 읽지 못하면 `lost`로 분류돼도 429로 집계될
+  수 있다. `busy`의 수로 HTTP 429 횟수를 계산하지 않는다.
+  공유 기억 화면에서 원문만 검색한 사유와 집계는 같은 응답 판정을 쓴다.
+  다른 모델이 검색 계획을 주었다면 먼저 거절된 호출은 집계에만 남는다.
   같은 계정의 `librarian_exact` 실행 기록으로 일반 기억과 World의 실패 원인을
   채우지 않는다. 이전 서버에 집계가 없으면 원인은 알 수 없다.
 - `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.
@@ -53,9 +57,6 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   `echo_mismatch`는 답이 질문의 식별값과 맞지 않은 경우다. `empty_or_partial`은
   빈 답이나 완전하게 받지 못한 답을 나타낸다. 이 값만으로 출력 한도에
   닿았다고 판단하지 않는다. 이전 서버에 원인이 없으면 알 수 없다.
-- `busy`에는 속도 제한, 과부하, 서버 오류가 포함된다. HTTP 429를 받았어도
-  거절 응답의 본문을 받지 못하면 `lost`가 될 수 있다. `busy`의 수로 HTTP
-  429 횟수를 계산하지 않는다.
 - `lost`에는 전송 실패와 요청을 보내기 전의 시간 초과, 원인을 분류하지 못한
   실패 등이 포함된다. 제공자가 요청을 받았는지는 이 값만으로 확인할 수 없다.
 - [모델 호출 집계](../spec/12-memory-systems.md#background-model-usage)에서 같은

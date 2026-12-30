@@ -1,0 +1,65 @@
+{
+  "base": "20fcbc0e24019469ff13aaf0111246e3fec761b4",
+  "head": "2bc99c8127a542ad2f5fb1b067cf0257484f3174",
+  "files": {
+    "studio-web/studio-manual.mjs": {
+      "base": "9c3b9ebed5af20e33c13d745d27f54d93bfaae38",
+      "change": "7c2c458e4c1ace3c568c55655bd62b170ad19501",
+      "table": [
+        [
+          54,
+          1
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "e63fdb3f30a9ffab9fc324269ca709bca8279751",
+      "change": "45ee58e2884a9f834b9ac7dd0551e9be6a8ce151",
+      "table": [
+        [
+          3403,
+          1,
+          "  toolChoice(ui.toolChoice, host.querySelector('.music-studio'), bridge.buttons)"
+        ],
+        [
+          3301,
+          5
+        ],
+        [
+          3232,
+          1,
+          "  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }"
+        ]
+      ]
+    },
+    "studio-web/tool-choice.mjs": {
+      "base": "4cbefdb5e37b53c52e401814ea31ef2c98cd07eb",
+      "change": "6b81fa814b2b852abfb312f480c09b05910e82e3",
+      "table": [
+        [
+          110,
+          35
+        ],
+        [
+          109,
+          0,
+          "  root.addEventListener('pointerdown', event => { if (!menu.contains(event.target)) menu.open = false })"
+        ],
+        [
+          107,
+          1,
+          "    menu.querySelector('summary').focus()"
+        ],
+        [
+          86,
+          17
+        ],
+        [
+          62,
+          1,
+          "  menu.innerHTML = `<summary title=\"악보 둘레에 보일 버튼 고르기\">버튼 꺼내기</summary><div>"
+        ]
+      ]
+    }
+  }
+}

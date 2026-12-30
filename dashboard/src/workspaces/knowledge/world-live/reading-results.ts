@@ -14,11 +14,17 @@ function inOrder(rows: readonly RecordView[], order: readonly string[] | null) {
   return order.flatMap(key => latest.get(key) ?? [])
 }
 
+// Fold whitespace only for this local phrase filter. Keep the input, the
+// records, and the IDs selected for a question exactly as received.
+function phrase(value: string) {
+  return value.normalize().replace(/\p{White_Space}+/gu, ' ').trim()
+}
+
 function search(rows: readonly RecordView[], term: string, history: boolean) {
   if (!term) return rows
   if (history && /^r\d+$/i.test(term)) return rows.filter(row => row.key === 'memory:' + term.slice(1))
   return rows.filter(row => matchesSearchQuery(term,
-    [row.line, row.title, row.before, row.opposing, row.detail].map(text => text?.normalize())))
+    [row.line, row.title, row.before, row.opposing, row.detail].map(text => text && phrase(text))))
 }
 
 export interface ReadingPosition {
@@ -41,7 +47,7 @@ interface Options {
 export function useReadingResults({ district, focus, history, pinned, select, searchRef, initial }: Options) {
   const { records: rows, state } = district
   const [filter, setFilter] = useState(initial?.filter ?? '')
-  const term = filter.trim().normalize()
+  const term = phrase(filter)
   const reviews = useContext(WorldReviews)
   const [choice, setChoice] = useState<ReviewFilter>(initial?.reviewFilter ?? 'ALL')
   const reviewFilter = reviews?.enabled ? choice : 'ALL'
@@ -108,6 +114,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
 
   function filterBy(value: string) {
     setFilter(value)
+    if (phrase(value) === term) return
     setOrigin(null)
     setCount(READING_PAGE)
   }

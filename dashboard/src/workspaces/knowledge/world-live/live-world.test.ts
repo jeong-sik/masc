@@ -1372,16 +1372,27 @@ it('finds a change beyond the first page and crosses claim ids only for a record
     claimChange({ seq: 3, revision: 2, claimId: 'pier', at: '2026-12-02T09:03:00Z',
       kind: 'RETRACTED', claim: '부두 폐쇄', actor: '정비반' }),
     edge(4, 'pier', '동쪽 문 개방'), edge(5, 'other', '다른 항구'),
-    ...Array.from({ length: 8 }, (_, i) => claimChange({
-      seq: 6 + i, claimId: `extra-${i}`, at: `2026-12-02T09:1${i}:00Z`, claim: `일지 ${i}`,
+    ...Array.from({ length: 9 }, (_, i) => claimChange({
+      seq: 6 + i, claimId: `extra-${i}`, at: `2026-12-02T09:1${i}:00Z`,
+      claim: `운항${i % 2 ? '\n' : '\u202f'}일지 ${i}`,
     })),
   ]
-  log.observedRev = host.revision = 13
+  log.observedRev = host.revision = 14
   click('다시 읽기')
-  await view.findByRole('button', { name: /· 월드 메모리 · 13건/ })
+  await view.findByRole('button', { name: /· 월드 메모리 · 14건/ })
   const search = view.getByRole('searchbox', { name: '변경 목록 검색' })
   const find = (value: string) => fireEvent.change(search, { target: { value } })
   expect(view.queryByRole('button', { name: /정비반/ })).toBeNull()
+  find('운항\u3000일지')
+  click('기록 더 보기')
+  const queue = within(view.getByRole('list', { name: '기록 목록' }))
+  expect(queue.getAllByRole('button')).toHaveLength(9)
+  const oldest = queue.getByRole('button', { name: /일지 0.*r6/ })
+  find('운항  일지'.normalize('NFD'))
+  expect(search).toHaveProperty('value', '운항  일지'.normalize('NFD'))
+  expect(queue.getByRole('button', { name: /일지 0.*r6/ })).toBe(oldest)
+  find('일지 운항')
+  expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull()
   find('R1')
   const first = within(view.getByRole('list', { name: '기록 목록' })).getAllByRole('button')
   expect(first).toHaveLength(1)

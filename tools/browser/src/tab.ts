@@ -1,5 +1,6 @@
 // One tab of the browser and what the contract keeps about it: the dialog
 // that blocks it, the protocol events nobody has read yet, and its popups.
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Browser, CDPSession, Dialog, Page } from 'playwright-core'
 import { type Fields, type Json, SdkError } from './errors.ts'
 import type { Space } from './space.ts'
@@ -7,6 +8,14 @@ import type { Space } from './space.ts'
 export type Opener = 'agent' | 'unknown'
 /** masc reads a full buffer as one that may have lost its oldest events (`ego_buffer_events` in lib/browser_ego_page_events.ml). */
 const KEPT_EVENTS = 10_000
+/** How long the first window may take to show something. */
+const FIRST_FRAME_MS = 10_000
+
+// Chromium starts the process that draws with its first window. On a machine
+// that has not run it lately that takes seconds, and no page has a frame before
+// it. A click waits for its element to stand still from one frame to the next.
+const drawn = (tab: Tab): Promise<unknown> =>
+  Promise.race([tab.page.evaluate(() => new Promise<void>(done => { requestAnimationFrame(() => { done() }) })), delay(FIRST_FRAME_MS, undefined, { ref: false })]).catch(() => undefined)
 
 export class Tab {
   readonly page: Page
@@ -102,6 +111,7 @@ export class Tabs {
   readonly root: CDPSession
   readonly #placed: (tab: Tab) => void
   readonly #left: (tab: Tab) => void
+  #firstFrame: Promise<unknown> | undefined
 
   private constructor(root: CDPSession, placed: (tab: Tab) => void, left: (tab: Tab) => void) {
     this.root = root
@@ -197,6 +207,7 @@ export class Tabs {
     const targetId = await making.finally(() => this.#making.delete(making))
     const tab = await this.byTarget(targetId)
     if (tab === undefined) throw new SdkError('the new tab closed before it could be used')
+    await (this.#firstFrame ??= drawn(tab))
     return tab
   }
 

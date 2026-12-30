@@ -1,5 +1,5 @@
-(** Eval_harness — scenario, run and suite records, pass@k and the text report
-    of the coding evaluation.
+(** Eval_harness — scenario, run and suite records, pass@k / pass^k and the text
+    report of the coding evaluation.
 
     @since 2.73.0 *)
 
@@ -39,6 +39,7 @@ type eval_result = {
   run_pass_rate : float option;
   k : int;
   pass_at_k : float option;
+  pass_hat_k : float option;
   mean_score : float;       (** Mean weighted score across runs *)
   consistency : float;      (** Std dev of scores (lower = more consistent) *)
   total_cost_usd : float option;   (** Full cost of every run, or [None]. *)
@@ -90,6 +91,28 @@ let compute_pass_at_k ~k ~n ~c =
             (acc *. float_of_int (failing - i) /. float_of_int (n - i))
       in
       Some (1.0 -. ratio 0 1.0)
+
+(** Compute pass^k: the chance that all [k] runs in a [k]-run sample drawn
+    without replacement from [n] recorded runs, [c] of which passed, succeed.
+
+    [C(c, k) / C(n, k)] — strict multi-run reliability (Yao et al.,
+    ICML 2026). Evaluated as the running product [(c - i) / (n - i)] for [i]
+    in [0, k), which avoids materialising binomial coefficients and never
+    overflows. When [c < k] the passing runs cannot fill a size-[k] sample so
+    the result is [Some 0.0]; when [c = n] all runs passed so it is
+    [Some 1.0]. Outside [1 <= k <= n] and [0 <= c <= n] return [None]. *)
+let compute_pass_hat_k ~k ~n ~c =
+  if k <= 0 || k > n || c < 0 || c > n then None
+  else if c < k then Some 0.0
+  else if c = n then Some 1.0
+  else
+    let rec ratio i acc =
+      if i >= k then acc
+      else
+        ratio (i + 1)
+          (acc *. float_of_int (c - i) /. float_of_int (n - i))
+    in
+    Some (ratio 0 1.0)
 
 (** Compute standard deviation of scores (consistency metric). *)
 let score_std_dev (scores : float list) : float =
@@ -184,6 +207,7 @@ let summarize_runs ~(scenario : scenario) ~(k : int) (runs : eval_run list) : ev
     run_pass_rate = (if n = 0 then None else Some (float_of_int c /. float_of_int n));
     k;
     pass_at_k = compute_pass_at_k ~k ~n ~c;
+    pass_hat_k = compute_pass_hat_k ~k ~n ~c;
     mean_score = mean;
     consistency = std_dev;
     total_cost_usd = total_cost;
@@ -215,14 +239,18 @@ let report_to_string (r : eval_suite_result) : string =
       | Some rate -> Printf.sprintf "%.1f%%" (100. *. rate)
       | None -> "unavailable"
     in
-    let chance = match er.pass_at_k with
+    let format_sample_prob = function
       | Some p -> Printf.sprintf "%.2f" p
       | None -> "unavailable (requires 1 <= k <= runs)"
     in
+    let chance = format_sample_prob er.pass_at_k in
+    let reliability = format_sample_prob er.pass_hat_k in
     add (Printf.sprintf "%s (%s)\n" er.scenario.name er.scenario.category);
     add
-      (Printf.sprintf "  passed runs=%d/%d (%s)  pass@%d=%s  mean=%.2f  consistency=%.3f  cost=%s\n"
-         er.passed_runs (List.length er.runs) rate er.k chance er.mean_score er.consistency
+      (Printf.sprintf
+         "  passed runs=%d/%d (%s)  pass@%d=%s  pass^%d=%s  mean=%.2f  consistency=%.3f  cost=%s\n"
+         er.passed_runs (List.length er.runs) rate er.k chance er.k reliability
+         er.mean_score er.consistency
          (cost_to_string er.total_cost_usd));
     List.iter (fun (run : eval_run) ->
       let run_status = if run.passed then "ok" else "FAIL" in

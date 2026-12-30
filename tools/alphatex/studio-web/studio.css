@@ -106,6 +106,7 @@
 .ms-start-pane form {margin-bottom:8px}
 .ms-start-pane input {width:100%;font-size:15px;min-height:36px}
 .ms-start-pane button {width:100%}
+.ms-start-pane > button + button {margin-top:8px}
 .ms-start-pane button.ms-primary {min-height:34px}
 .ms-start-library {max-height:22rem;overflow:auto}
 .ms-start-library > div {color:var(--fg-3);font-size:13px;gap:3px}

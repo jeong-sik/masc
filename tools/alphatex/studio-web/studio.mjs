@@ -20,6 +20,7 @@ import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingerin
 import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
+import { scoreLesson } from './score-lesson.mjs'
 import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
 import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
@@ -103,6 +104,7 @@ export function mountStudio(host, bridge) {
       <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
           <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
+          <button data-el="learn" title="연습용 악보에서 음 찍기부터 조표까지 직접 해 봅니다">따라 하며 배우기</button>
           <button data-el="midiScore" aria-haspopup="dialog" hidden>MIDI에서 악보 만들기</button>
           <button data-el="textTab" aria-haspopup="dialog" hidden>텍스트 TAB 붙여넣기</button>
           <button data-el="batch" aria-haspopup="dialog" hidden>여러 악보 변환</button>
@@ -128,6 +130,7 @@ export function mountStudio(host, bridge) {
         <h3>새 프로젝트</h3>
         <form data-el="startForm"><label>곡 이름<input data-el="startTitle" type="text" placeholder="Untitled"></label>
           <button class="ms-primary" type="submit">새 MIDI 곡</button><button data-el="startGuitar" type="submit">새 기타 악보</button></form>
+        <button data-el="startLesson" title="연습용 악보에서 음 찍기부터 조표까지 직접 해 봅니다">따라 하며 배우기</button>
         <button data-el="startImport">파일에서 열기</button>
         <button data-el="startMidiScore" aria-haspopup="dialog" hidden>MIDI에서 악보 만들기</button>
       </div>
@@ -224,6 +227,7 @@ export function mountStudio(host, bridge) {
         <details class="ms-score-coach" data-el="coach" hidden></details>
         <details class="ms-arrange-panel" data-el="arrangePanel" hidden></details>
       </div>
+      <section class="ms-lesson" data-el="lesson" aria-label="따라 하며 배우기" hidden></section>
     </section>
   </section>`
   const ui = Object.fromEntries(Array.from(host.querySelectorAll('[data-el]'), (el) => [el.dataset.el, el]))
@@ -893,6 +897,7 @@ export function mountStudio(host, bridge) {
     stopSample: samples.stop,
     practice: {
       quiet() { stop(false); notePlayer.stop() },
+      began: () => lesson.did('practise'),
       preview: note => previewNote({ velocity: insertionPoint().velocity, ...note }),
       sound: () => soundAt(track(), track(), insertionPoint().tick),
       fail,
@@ -991,6 +996,11 @@ export function mountStudio(host, bridge) {
     song: timing, tracks: all(), track: track(), range, horizon: writtenEnd(timing, draft), profile: ui.profile.value,
   }), bridge.scoreFontUrl)
   const inputs = instrumentInput(ui.inputTools, { preview: previewNote, previewChord, insertChord })
+  const lesson = scoreLesson(ui.lesson, ui.document, { closed() {
+    // Anything that plays was started in the practice score, by a step or beside it.
+    stop(false)
+    ui.paper.focus({ preventScroll: true })
+  } })
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), songEnd, horizon: horizon(),
@@ -1001,6 +1011,7 @@ export function mountStudio(host, bridge) {
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
     notation.draw(state)
     inputs.update(state)
+    lesson.update({ ...state, undone: future.length })
   }
   function duplicateTrack() {
     const t = track(), notes = [], strings = stringsFor(draft.sheet, t), copied = new Map()
@@ -1418,6 +1429,7 @@ export function mountStudio(host, bridge) {
     commit(next.draft)
     if (edit.kind === 'delete' && next.start >= maxTick) seek(range.startTick)
     message(notices())
+    if (edit.kind === 'insert' || edit.kind === 'duplicate') lesson.did('insert')
   }
   // Notes for some tracks in the place of what sounds there between two ticks.
   // What a note held past them has left keeps its string.
@@ -1482,6 +1494,7 @@ export function mountStudio(host, bridge) {
     }
     message(notices())
     replaceBars(next, { startTick, endTick })
+    if (lanes.some(({ notes }) => notes.length)) lesson.did('paste')
   }
   const keepsStrings = (sheet, t, instrument) => !song.id.startsWith('native-') && t.channel !== 9 &&
     (staffFor(sheet, t) || ['treble8', 'bass8'].includes(instrument.clef))
@@ -1507,13 +1520,14 @@ export function mountStudio(host, bridge) {
     catch (error) { picked = before.picked; entry = before.entry; throw error }
     show(added[0].tick, added[0].pitch)
     drawRoll()
+    return true
   }
   function pasteNotes() {
     if (busy || !clipboard) return
     if (clipboard.kind === 'bars') return pasteBars()
     if (!track()) return message('붙여 넣을 파트가 없습니다. 파트를 먼저 추가하세요.')
     const { start, ticks } = beatAt(timing, tick)
-    putPhrase(clipboard.phrase, entry?.tick ?? (tick - start < ticks / 2 ? start : start + ticks))
+    if (putPhrase(clipboard.phrase, entry?.tick ?? (tick - start < ticks / 2 ? start : start + ticks))) lesson.did('paste')
   }
   function repeatNotes() {
     const notes = pickedNotes()
@@ -2160,7 +2174,7 @@ export function mountStudio(host, bridge) {
     ui.document.setAttribute('aria-busy', 'true')
     render()
     const id = ++owner
-    const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.import, ui.startImport, ui.cprImport, ui.library,
+    const commands = [ui.create, ui.createGuitar, ui.startGuitar, ui.learn, ui.startLesson, ui.import, ui.startImport, ui.cprImport, ui.library,
       ui.reload, ui.export, ui.exportGp, ui.exportWave, ui.gpEditor, ui.addTrack,
       ui.midiScore, ui.startMidiScore, ui.scoreFromProject]
     for (const el of commands) el.disabled = true
@@ -2365,10 +2379,12 @@ export function mountStudio(host, bridge) {
     ui.library.value = song?.id ?? ''
     if (id) void operation(() => open({ op: 'open', id }))
   }
-  async function newSong(title, guitar) {
+  // `find` gives the project to go on with, if there is one.
+  async function newSong(title, guitar, find) {
     ui.libraryMenu.open = false
     const created = await operation(async () => {
-      await open({ op: 'new', title: title.trim() || 'Untitled', ...(guitar && { instrument: 'guitar' }) })
+      const id = await find?.()
+      await open(id ? { op: 'open', id } : { op: 'new', title: title.trim() || 'Untitled', ...(guitar && { instrument: 'guitar' }) })
       if (guitar && active()) {
         view = 'score'
         ui.profile.value = 'score-tab'
@@ -2381,7 +2397,24 @@ export function mountStudio(host, bridge) {
     })
     // The editor is inert until the operation has finished rendering.
     if (created && active() && song === created) ui.paper.focus({ preventScroll: true })
+    return created
   }
+  // The lesson keeps to one practice score in each browser, and does not add one to the
+  // list each time. A score of the same name can be the musician's own.
+  const lessonKey = 'masc.music.lesson.project'
+  async function learn() {
+    const practice = await newSong('따라 하기 연습', true, async () => {
+      const kept = window.localStorage.getItem(lessonKey)
+      if (!kept) return
+      const { projects } = await bridge.command({ op: 'list' })
+      return projects.find(project => project.id === kept)?.id
+    })
+    if (!practice || !active() || song !== practice) return
+    window.localStorage.setItem(lessonKey, practice.id)
+    lesson.start(practice.id)
+  }
+  listen(ui.learn, learn)
+  listen(ui.startLesson, learn)
   ui.newForm.onsubmit = (e) => {
     e.preventDefault()
     void newSong(ui.title.value, e.submitter === ui.createGuitar)

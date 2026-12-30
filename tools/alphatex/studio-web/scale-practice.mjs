@@ -11,7 +11,7 @@ const minBpm = 30, maxBpm = 300
 const presets = { tonic: 'A', scale: 'minor pentatonic', bpm: 80 }
 
 // A scale to play along with: where to put the fingers, and in time what comes next.
-export function scalePractice(panel, { createPlayer, sound, quiet, preview, fail }) {
+export function scalePractice(panel, { createPlayer, sound, quiet, began, preview, fail }) {
   panel.innerHTML = `<summary>스케일 연습</summary>
     <section class="ms-scale-practice">
       <form novalidate>
@@ -85,7 +85,7 @@ export function scalePractice(panel, { createPlayer, sound, quiet, preview, fail
     quiet()
     compose()
     player ??= createPlayer({
-      began() {}, loading() {}, ended: idle,
+      began, loading() {}, ended: idle,
       place(tick) {
         heard = true
         if (playing) board.sound(exercise.order[Math.min(exercise.order.length - 1, Math.floor(Math.max(0, tick) / exercise.stepTicks))])

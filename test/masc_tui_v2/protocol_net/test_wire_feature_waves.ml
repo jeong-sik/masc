@@ -1233,6 +1233,83 @@ let test_browser_tab_inventory () =
     [ `Assoc ["ok", `Bool true; "data", `Assoc ["tabs", `List []]]
     ; `Assoc ["data", `Assoc ["clientId", `String "blue"; "tabs", `List []]] ]
 
+let test_journal_outcomes () =
+  let open Wire_keeper_memory_journal in
+  let decode = decode_keeper_memory_journal in
+  let fact = parse_json {|{"claim":"use result types","category":"fact"}|} in
+  let previous = parse_json {|{"claim":"old fact","category":"fact"}|} in
+  let change =
+    [ "added", `List [ fact ]; "removed", `List [ previous ]; "retained", `Null;
+      "invalidated", `List [ `Assoc [ "fact", previous; "missing_premise_ids", `List [ `String "p" ] ] ] ]
+  in
+  let fields =
+    [ "structural_id", `String "j-1"; "outcome", `String "committed";
+      "recorded_at", `Float 1795253900.; "revision", `Int 5;
+      "source", parse_json {|{"kind":"explicit_write","trace_id":"tr-1"}|} ]
+  in
+  let good = ("ok", `Bool true) :: ("change", `Assoc change) :: fields in
+  let bad = parse_json {|{"structural_id":"j-2","ok":false,"error":"invalid JSON"}|} in
+  let page ?(returned = 1) ?(errors = 0) ?(extra = []) entries =
+    `Assoc
+      (("keeper", `String "alpha") :: ("returned", `Int returned)
+       :: ("undecodable_lines", `Int errors) :: ("entries", `List entries) :: extra)
+  in
+  let activity =
+    parse_json
+      {|{"limit":50,"journal_lines":2,"events":[
+        {"identity":"ev-1","recorded_at":1795253900,"revision":5,
+         "kind":"relation_unavailable","before":[{"memory_id":"a","claim":"previous"}],
+         "after":[{"memory_id":"b","claim":null}],"reason":"successor unavailable"}
+      ],"notes":["unreadable commit"]}|}
+  in
+  let j =
+    expect_ok "a log can report unreadable lines alongside committed ones"
+      (decode (page ~returned:2 ~errors:1 ~extra:[ "activity", activity ] [ `Assoc good; bad ]))
+  in
+  (match j.entries, j.activity with
+   | [ Committed c; Undecodable u ], Some a ->
+       Alcotest.(check (triple int int int)) "counts come from arrays" (1, 1, 1)
+         (c.added, c.removed, c.invalidated);
+       Alcotest.(check (option int)) "unobserved retention" None c.retained;
+       Alcotest.(check (pair string string)) "damage is attributed to its own line"
+         ("j-2", "invalid JSON") (u.structural_id, u.error);
+       Alcotest.(check bool) "an unresolved successor remains a reference" true
+         (match a.events with
+          | [ { after = [ { memory_id = "b"; claim = None } ]; _ } ] -> true
+          | _ -> false)
+   | ([], _ | [ _ ], _ | _ :: _ :: _ :: _, _ | [ Undecodable _; _ ], _
+     | [ Committed _; Committed _ ], _ | [ Committed _; Undecodable _ ], None) ->
+       Alcotest.fail "lost the distinction between commits and damaged entries");
+  let empty = expect_ok "confirmed empty page" (decode (page ~returned:0 [])) in
+  Alcotest.(check bool) "no activity projection was requested" true
+    (Option.is_none empty.activity && empty.returned = 0);
+  let reject name response =
+    Alcotest.(check bool) name true (Result.is_error (decode response))
+  in
+  let replace key v xs = (key, v) :: List.remove_assoc key xs in
+  List.iter
+    (fun (name, row) -> reject name (page [ `Assoc row ]))
+    [ "missing outcome flag", List.remove_assoc "ok" good;
+      "untyped outcome flag", replace "ok" (`String "true") good;
+      "unconfirmed commit", replace "outcome" (`String "pending") good;
+      "success with error", ("error", `String "failure") :: good;
+      "unreadable row with commit fields", ("error", `String "failure") :: replace "ok" (`Bool false) good;
+      "missing ID", List.remove_assoc "structural_id" good;
+      "missing source", List.remove_assoc "source" good;
+      "no revision", List.remove_assoc "revision" good;
+      "invalid clock", replace "recorded_at" (`Float Float.nan) good;
+      "no change evidence", List.remove_assoc "change" good;
+      "missing list", replace "change" (`Assoc (List.remove_assoc "added" change)) good;
+      "numeric count", replace "change" (`Assoc (replace "added" (`Float 1.7) change)) good;
+      "invalid fact", replace "change" (`Assoc (replace "added" (`List [ `Null ]) change)) good;
+      "negative retained", replace "change" (`Assoc (replace "retained" (`Int (-1)) change)) good ];
+  reject "missing error" (page ~errors:1 [ parse_json {|{"structural_id":"j-1","ok":false}|} ]);
+  reject "invented empty page" (parse_json {|{"keeper":"alpha","read_error":"unavailable"}|});
+  reject "inconsistent returned" (page []);
+  reject "unreported damage" (page [ bad ]);
+  reject "duplicate entry" (page ~returned:2 [ `Assoc good; `Assoc good ]);
+  reject "unreadable activity" (page ~extra:[ "activity", `Assoc [] ] [ `Assoc good ])
+
 let test_wave3_live_wire_codecs () =
   (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)
   let valid_hash =
@@ -1632,7 +1709,7 @@ let test_wave3_live_wire_codecs () =
        (Wire_infra.decode_git_diff
           (parse_json {|{ "has_changes": true, "unified": [], "no_hunk_change": { "kind": "mode_changed", "old_mode": "100644" } }|})));
 
-  (* Surface 4: Memory Ledger, Context, Facts Tree, Journal *)
+  (* Surface 4: Memory Ledger, Context, Facts Tree *)
   let wml =
     expect_ok "decode_workspace_memory_ledger"
       (Wire_workspace_memory.decode_workspace_memory_ledger
@@ -1662,19 +1739,6 @@ let test_wave3_live_wire_codecs () =
     | Wire_keeper_memory.Memory_store_read_error _ -> 0
   in
   Alcotest.(check int) "1 ordinary fact" 1 ordinary_count;
-  let kmj =
-    expect_ok "decode_keeper_memory_journal (live List change fields)"
-      (Wire_keeper_memory_journal.decode_keeper_memory_journal
-         (parse_json {|{ "keeper": "alpha", "returned": 1, "undecodable_lines": 0, "entries": [{ "structural_id": "j-1", "ok": true, "outcome": "committed", "recorded_at": 1795253900.0, "revision": 5, "source": { "kind": "explicit_write", "trace_id": "tr-1" }, "change": { "added": [{ "memory_id": "m-1", "claim": "c1" }, { "memory_id": "m-2", "claim": "c2" }], "removed": [], "retained": 10, "invalidated": [{ "fact": { "memory_id": "m-0" }, "missing_premise_ids": ["p-1"] }] } }], "activity": { "events": [{ "identity": "ev-1", "recorded_at": 1795253900.0, "revision": 5, "kind": "fact_added", "before": [], "after": [{ "claim": "use result types" }] }], "notes": ["clean run"] } }|}))
-  in
-  Alcotest.(check int) "1 journal entry" 1 (List.length kmj.entries);
-  Alcotest.(check int) "journal change.added list length = 2" 2
-    (List.hd kmj.entries).added;
-  Alcotest.(check int) "journal change.invalidated list length = 1" 1
-    (List.hd kmj.entries).invalidated;
-  Alcotest.(check int) "1 journal activity event" 1
-    (List.length kmj.activity_events);
-
   (* Surface 5: Keeper Identity (OAuth + GitHub), Addon Package Catalog/Preview, Connector Names *)
   let op =
     expect_ok "decode_oauth_providers (live on_file)"
@@ -1885,6 +1949,8 @@ let suites =
             test_feature_wave1_wire_decoders
       ; Alcotest.test_case "Browser coverage, unread tabs and connection identity"
             `Quick test_browser_tab_inventory
+      ; Alcotest.test_case "Keeper journal distinguishes commits, unreadable lines and invalid pages"
+            `Quick test_journal_outcomes
       ; Alcotest.test_case "Feature Wave 3: Harness, Verification Evidence, Code/Git, Memory, Keeper Logs & Identity, Addons Catalog, Connector Names" `Quick
             test_wave3_live_wire_codecs
       ] )

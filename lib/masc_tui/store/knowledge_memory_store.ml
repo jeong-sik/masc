@@ -958,7 +958,7 @@ let memory_facts_for_keeper ~keeper t =
 
 let memory_journal_for_keeper ~keeper t =
   match Observed.to_option t.Knowledge_state.keeper_memory_journal with
-  | Some (k, j) when String.equal k keeper -> Some j
+  | Some (k, j) when String.equal k keeper && String.equal j.keeper keeper -> Some j
   | Some _ | None -> None
 
 let toggle_fact_category cat t =

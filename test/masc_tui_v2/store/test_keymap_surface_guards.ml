@@ -1101,8 +1101,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       returned = 0;
       undecodable_lines = 0;
       entries = [];
-      activity_events = [];
-      activity_notes = [];
+      activity = None;
     }
   in
   let ks_beta =
@@ -1328,10 +1327,61 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check int) "Reply_workspace_search matching Infra_code focuses pane_index=1" 1
     m_code_match_scope.nav.pane_index
 
+let test_journal_ownership () =
+  let base = populated_model ~with_attention:false () in
+  let model =
+    { base with
+      nav = { base.nav with workspace = Nav.Keepers; inspector = None };
+      fleet = { base.fleet with selected_keeper = Some "alpha" };
+      knowledge =
+        { base.knowledge with keeper_memory_subview = Knowledge_state.Kmem_journal } }
+  in
+  let journal : Wire_keeper_memory_journal.keeper_memory_journal =
+    { keeper = "alpha"; returned = 2; undecodable_lines = 1; activity = None;
+      entries =
+        [ Committed { structural_id = "j-1"; recorded_at = 10.; revision = 1;
+                      source_kind = "librarian"; added = 0; removed = 0;
+                      retained = None; invalidated = 0 };
+          Undecodable { structural_id = "j-2"; error = "damaged" } ] }
+  in
+  let deliver (m : Model.t) keeper result =
+    let reply = Msg.Reply_keeper_memory_journal { keeper; result } in
+    fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  let tones k =
+    Memory_detail_lines.keeper_memory_subview_lines ~width:110 ~name:"alpha" k
+    |> List.map (fun (l : Detail_text.styled_line) -> l.tone)
+  in
+  let alpha = deliver model "alpha" (Ok journal) in
+  let shown = tones alpha.knowledge in
+  Alcotest.(check bool) "commit and damage have separate presentations" true
+    (List.mem Detail_text.Line_ok shown && List.mem Detail_text.Line_error shown
+     && not (List.mem Detail_text.Line_warn shown));
+  let invalidated =
+    { alpha.knowledge with keeper_memory_journal = Observed.invalidate alpha.knowledge.keeper_memory_journal }
+  in
+  Alcotest.(check bool) "the held page is marked stale after invalidation" true
+    (List.mem Detail_text.Line_warn (tones invalidated));
+  let beta = { journal with keeper = "beta" } in
+  let late = deliver alpha "beta" (Ok beta) in
+  let late = deliver late "beta" (Error (Msg.Decode_error "bad page")) in
+  let selected k = Knowledge_memory_store.memory_journal_for_keeper ~keeper:"alpha" k in
+  Alcotest.(check bool) "other Keeper's late responses leave alpha's page alone" true
+    (selected late.knowledge = Some journal && late.toast = alpha.toast);
+  let wrong = deliver alpha "alpha" (Ok beta) in
+  Alcotest.(check bool) "a mismatched response fails the selected read" true
+    (Option.is_none (selected wrong.knowledge)
+     && List.mem Detail_text.Line_error (tones wrong.knowledge)
+     && not (List.mem Detail_text.Line_ok (tones wrong.knowledge)));
+  let restored = deliver wrong "alpha" (Ok journal) in
+  Alcotest.(check bool) "a new response for the selected Keeper restores the page" true
+    (selected restored.knowledge = Some journal)
+
 let suites =
   [ ( "surface_guards"
     , [ Alcotest.test_case
             "Wave 3: Scroll Bounds, Stale Guards, CanAdmin Notices, Masked PAT & Catalog/Names"
             `Quick test_wave3_surfaces_scroll_bounds_guards_and_secrets
+      ; Alcotest.test_case "Journal page ownership, damage and stale state" `Quick test_journal_ownership
       ] )
   ]

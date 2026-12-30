@@ -58,7 +58,7 @@ it('takes a line once the program has written something, the next one once that 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
   expect(field()).toBeNull()
 
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
   // It has asked for nothing yet.
   expect(field()).toBeNull()
   // The pipe of the program is cut anywhere, not at the end of a line.
@@ -83,7 +83,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   const { say, sends, close } = begin()
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
   await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
 
   await write('made-up-code')
@@ -111,7 +111,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
 it('sends the keys of a menu to the login one after the other, as they were pressed', async () => {
   const { say, sends, close } = begin()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
   await sends('screen', { text: 'A made-up menu' })
 
   await press('ArrowDown')
@@ -129,7 +129,7 @@ it('keeps an unconfirmed line, blocks another submission and resumes on delivery
   const { say, sends, close } = begin()
   say.mockResolvedValueOnce({ kind: 'unconfirmed' })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running' })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
   await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
   await write('first')
   expect(field()?.value).toBe('first')
@@ -149,7 +149,7 @@ it('lets go of the keys that wait once one was turned down', async () => {
   const { say, sends, close } = begin()
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
   await sends('screen', { text: 'A made-up menu' })
 
   await press('ArrowDown')

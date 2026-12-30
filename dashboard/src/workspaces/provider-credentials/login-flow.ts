@@ -9,14 +9,14 @@
 
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
-  apiGet,
   authSession,
   cancelSetupLogin,
   currentSessionEpoch,
   isEpochCurrent,
   sendSetupLoginInput,
   sessionEpoch,
-  setupLoginBasePath,
+  readSetupLoginReceipt,
+  type SetupLoginReceipt,
   streamSetupAccountLogin,
   type AuthSession,
 } from '../../core'
@@ -86,6 +86,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   optionsRef.current = options
   // The login whose completion the surface was told: the stream's frame and
   // a receipt read can both see it, and the surface hears it once.
+  const terminalStatus = useRef<SetupLoginReceipt['status'] | null>(null)
   const completedLoginRef = useRef<string | null>(null)
   const reportComplete = (integrationId: string, accountRef: string | null, loginId: string) => {
     if (loginId !== '' && completedLoginRef.current === loginId) return
@@ -141,6 +142,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     cancelReceiptRead()
     const stream: ActiveLogin = { controller: new AbortController(), controlsOpen: false, stopping: false, pending: null }
     streamRef.current = stream
+    terminalStatus.current = null
     openedUrlRef.current = null
     setCancelPending(false)
     setInputText('')
@@ -173,7 +175,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => (cur ? receiptScreen(cur, text) : cur))
         },
         onAuthUrl: (url) => {
-          if (!isActive()) return
+          if (!isActive() || !stream.controlsOpen) return
           let popupBlocked = false
           if (openedUrlRef.current !== url) {
             openedUrlRef.current = url
@@ -189,7 +191,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => (cur ? { ...cur, authUrl: url, popupBlocked } : cur))
         },
         onDeviceCode: (code) => {
-          if (!isActive()) return
+          if (!isActive() || !stream.controlsOpen) return
           setReceipt((cur) => (cur ? { ...cur, deviceCode: code } : cur))
         },
         onInputReady: () => {
@@ -205,15 +207,19 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           if (!isActive()) return
           finishControls()
           cancelReceiptRead()
+          if (terminalStatus.current !== null) return
+          terminalStatus.current = done.status
           setReceipt((cur) => receiptCompleted(cur, done, integrationId))
           optionsRef.current.onClearFailure()
           pushShellToast(`${integrationId} CLI OAuth 로그인이 완료되었습니다.`, 'success')
-          reportComplete(integrationId, done.accountRef ?? null, done.loginId || startedLoginId)
+          reportComplete(done.integrationId, done.accountRef, done.loginId)
         },
         onError: (message, failed) => {
           if (!isActive()) return
           finishControls()
           if (failed) cancelReceiptRead()
+          if (terminalStatus.current !== null) return
+          if (failed) terminalStatus.current = failed.status
           setReceipt((cur) => (cur ? receiptFailed(cur, message, failed) : null))
           // An interrupted connection with a receipt is explained by the
           // panel's live status. A separate banner could outlive recovery.
@@ -297,9 +303,8 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     cancelReceiptRead()
     const read = new AbortController()
     receiptReadRef.current = read
-    const res = await apiGet<Record<string, unknown>>(
-      `${setupLoginBasePath()}/${encodeURIComponent(loginId)}`,
-      { signal: read.signal },
+    const res = await readSetupLoginReceipt(
+      { scope: 'personal', integrationId: receipt.integrationId }, receipt, { signal: read.signal },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || receiptReadRef.current !== read) return
     receiptReadRef.current = null
@@ -308,12 +313,17 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
       return
     }
     const payload = res.value
-    if (typeof payload.status === 'string' && payload.status !== 'running') finishControls()
-    setReceipt((cur) => receiptRead(cur, loginId, payload))
+    if (terminalStatus.current !== null) return
+    if (payload.status !== 'running') {
+      terminalStatus.current = payload.status
+      finishControls()
+    }
+    setReceipt((cur) => receiptRead(cur, payload))
     // The stream can drop after the server saved the login complete; the
     // read then finishes the login for the surface, as the frame would have.
     if (payload.status === 'complete') {
-      reportComplete(receipt.integrationId, typeof payload.account_ref === 'string' ? payload.account_ref : null, loginId)
+      optionsRef.current.onClearFailure()
+      reportComplete(payload.integrationId, payload.accountRef, payload.loginId)
     }
   }
 

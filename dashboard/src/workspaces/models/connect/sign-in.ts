@@ -7,10 +7,12 @@
  */
 
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
-import { cancelSetupLogin, parseHttpsUrl, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
-import { apiGet } from '../../../core/transport'
+import {
+  cancelSetupLogin, readSetupLoginReceipt, sendSetupLoginInput, setupLoginBasePath,
+  type SetupLoginInputPayload, type SetupLoginReceipt,
+} from '../../../core/setup-login-stream'
+import { readLoginEvent, type LoginTarget } from '../../../core/setup-login-receipt'
 import { resolveCopy } from '../../../lib/copy'
-import { isRecord } from '../../../lib/type-guards'
 import { postStream, type StreamOptions } from './post-stream'
 import { OVERTAKEN } from './the-account-shown'
 
@@ -41,63 +43,22 @@ export type SignInEnd =
 /** What the server says of the end. */
 type SaidEnd = Extract<SignInEnd, { readonly kind: 'done' | 'failed' }>
 
-export type SignInRead = SignInEvent | SaidEnd
-
-const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null)
-
-/** One event of the stream. `null` for an event that says nothing here, or that this build cannot read. */
-export function readSignInEvent(name: string, data: string): SignInRead | null {
-  let raw: unknown
-  try {
-    raw = JSON.parse(data)
-  } catch {
-    return null
-  }
-  if (!isRecord(raw)) return null
-  switch (name) {
-    case 'started': {
-      const id = text(raw.login_id)
-      return id === null ? null : { kind: 'started', id }
-    }
-    case 'auth_url': {
-      const url = parseHttpsUrl(raw.url)
-      return url === null ? null : { kind: 'page', url }
-    }
-    case 'device_code': {
-      const code = text(raw.code)
-      return code === null ? null : { kind: 'code', code }
-    }
-    case 'output':
-    case 'screen': {
-      const written = text(raw.text)
-      return written === null ? null : { kind: name, text: written }
-    }
-    case 'input_ready':
-      return { kind: 'delivered' }
-    case 'complete': {
-      const id = text(raw.login_id)
-      return id === null ? null : { kind: 'done', id }
-    }
-    case 'error':
-      return { kind: 'failed', message: text(raw.message) ?? '' }
-    default:
-      return null
-  }
-}
-
-/** How a login ended whose stream did not say so. `null` while the server does not know either, or cannot be asked. */
-async function recordOf(id: string, { signal, fetchImpl }: StreamOptions): Promise<SaidEnd | null> {
-  const read = await apiGet<unknown>(`${setupLoginBasePath('host')}/${encodeURIComponent(id)}`, {
+/** A cut stream can be recovered only from the original login's record. */
+async function recordOf(
+  target: LoginTarget, started: SetupLoginReceipt, { signal, fetchImpl }: StreamOptions,
+): Promise<SaidEnd | null> {
+  const read = await readSetupLoginReceipt(target, started, {
     signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, ...(fetchImpl && { fetchImpl }),
   })
-  switch (read.ok && isRecord(read.value) && read.value.login_id === id ? read.value.status : null) {
+  if (!read.ok) return null
+  switch (read.value.status) {
     case 'complete':
-      return { kind: 'done', id }
+      return { kind: 'done', id: read.value.loginId }
     case 'failed':
     case 'cancelled':
     case 'interrupted':
       return { kind: 'failed', message: '' }
-    default:
+    case 'running':
       return null
   }
 }
@@ -106,10 +67,11 @@ async function recordOf(id: string, { signal, fetchImpl }: StreamOptions): Promi
 export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOptions & {
   readonly onEvent: (event: SignInEvent) => void
 }): Promise<SignInEnd> {
-  let running: string | null = null
+  const target: LoginTarget = { scope: 'host', integrationId: 'service' in who ? who.service : who.account }
+  let running: SetupLoginReceipt | null = null
   let end = null as SaidEnd | null
   // A proxy can hold the closed stream open, so the server is told as well.
-  const cancel = () => { if (running !== null) void cancelSetupLogin(running, 'host') }
+  const cancel = () => { if (running !== null) void cancelSetupLogin(running.loginId, 'host') }
   options.signal.addEventListener('abort', cancel, { once: true })
   const body = 'service' in who
     ? { service: who.service }
@@ -117,14 +79,26 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
   const stream = await postStream(setupLoginBasePath('host'), body, {
     ...options,
     onEvent: (name, data) => {
-      const read = readSignInEvent(name, data)
-      if (read === null || end !== null) return
-      if (read.kind === 'done' || read.kind === 'failed') {
-        end = read
-        return
+      if (end !== null) return
+      const read = readLoginEvent(name, data, target, running)
+      if (!read) return
+      switch (read.kind) {
+        case 'started':
+          running = read.receipt
+          onEvent({ kind: 'started', id: read.receipt.loginId })
+          return
+        case 'complete':
+          end = { kind: 'done', id: read.receipt.loginId }
+          return
+        case 'error':
+          end = { kind: 'failed', message: read.message }
+          return
+        case 'auth_url': return onEvent({ kind: 'page', url: read.url })
+        case 'device_code': return onEvent({ kind: 'code', code: read.code })
+        case 'input_ready': return onEvent({ kind: 'delivered' })
+        case 'output':
+        case 'screen': return onEvent({ kind: read.kind, text: read.text })
       }
-      if (read.kind === 'started') running = read.id
-      onEvent(read)
     },
     until: () => end !== null,
   })
@@ -135,7 +109,7 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
     if (stream.kind !== 'turned_down') return { kind: 'failed', message: '' }
     return { kind: 'failed', message: stream.code === 'runtime_account_changed' ? resolveCopy(OVERTAKEN) : stream.message }
   }
-  const said = await recordOf(running, options)
+  const said = await recordOf(target, running, options)
   return options.signal.aborted ? { kind: 'stopped' } : said ?? { kind: 'unheard' }
 }
 

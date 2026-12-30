@@ -396,7 +396,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(new TextEncoder().encode(
-              `event: started\ndata: ${JSON.stringify({ login_id: 'worker-login-1', integration_id: 'openai_codex', status: 'running' })}\n\n`,
+              `event: started\ndata: ${JSON.stringify({ login_id: 'worker-login-1', integration_id: 'openai_codex', status: 'running', invocation_verified: false })}\n\n`,
             ))
             signal.addEventListener('abort', () => controller.close(), { once: true })
           },
@@ -582,10 +582,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
         return jsonResponse({})
       }
       if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
-        const receipt = { login_id: 'nomodel-1', integration_id: 'codex', account_ref: 'pa-new' }
+        const receipt = { login_id: 'nomodel-1', integration_id: 'codex', invocation_verified: false }
         return new Response(
           `event: started\ndata: ${JSON.stringify({ ...receipt, status: 'running' })}\n\n`
-            + `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`,
+            + `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' })}\n\n`,
           { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
         )
       }
@@ -632,14 +632,15 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
   it('checks a finished login once when a receipt read and the stream both see it complete', async () => {
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-once' })
     const verifyBodies: unknown[] = []
-    const receipt = { login_id: 'login-once', integration_id: 'openai_codex', account_ref: 'pa-codex-01' }
+    const receipt = { login_id: 'login-once', integration_id: 'openai_codex', invocation_verified: false }
     let loginStream!: ReadableStreamDefaultController<Uint8Array>
+    let wrongLogin = true
     const encoder = new TextEncoder()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         verifyBodies.push(JSON.parse(String(init.body)))
-        return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
+        return jsonResponse(verifiedBody('login-once.gpt-5-codex'))
       }
       if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
         const body = new ReadableStream<Uint8Array>({
@@ -651,7 +652,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
         return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       if (url === '/api/v1/setup/accounts/login/login-once') {
-        return jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' })
+        if (wrongLogin) return jsonResponse({
+          ...receipt, login_id: 'other', status: 'complete', account: 'linked', authentication: 'authenticated',
+        })
+        return jsonResponse({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' })
       }
       const operation = graphqlOperation(url, init)
       if (operation === 'ProviderAccountsReadQuery') {
@@ -676,9 +680,17 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
     await vi.waitFor(() => expect(panel()?.textContent).toContain('running'))
 
-    panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!.click()
-    await vi.waitFor(() => expect(verifyBodies).toHaveLength(1))
-    loginStream.enqueue(encoder.encode(`event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`))
+    const refresh = () => panel()!.querySelector<HTMLButtonElement>('[data-label="영수증 상태 새로고침"]')!.click()
+    refresh()
+    await vi.waitFor(() => expect(container.textContent).toContain('로그인 영수증 조회 실패'))
+    expect(verifyBodies).toEqual([])
+    expect(panel()?.textContent).toContain('running')
+    wrongLogin = false
+    refresh()
+    await vi.waitFor(() => expect(verifyBodies).toEqual([
+      { provider_account_id: 'login-once', model: 'gpt-5-codex', effort: null, thinking: null },
+    ]))
+    loginStream.enqueue(encoder.encode(`event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' })}\n\n`))
     loginStream.close()
     await flushUi(50)
     expect(verifyBodies).toHaveLength(1)

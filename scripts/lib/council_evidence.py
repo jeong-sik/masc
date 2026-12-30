@@ -41,9 +41,9 @@ def encode(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False).replace("@", r"\u0040")
 
 
-def unix_time(value: object) -> float | None:
-    """Only a recorded, representable timestamp can delimit a usage query."""
-    if type(value) not in (int, float):
+def operation_time(value: object) -> float | None:
+    """Keeper_chat_operation.validate_timestamp plus a representable UTC day."""
+    if type(value) not in (int, float) or value < 0:
         return None
     try:
         datetime.fromtimestamp(value, timezone.utc)
@@ -63,8 +63,8 @@ class Submission:
 
     @classmethod
     def from_archive(cls, row: dict) -> Submission:
-        return cls(**{**row, "started_at": unix_time(row.get("started_at")),
-                      "completed_at": unix_time(row.get("completed_at"))})
+        return cls(**{**row, "started_at": operation_time(row.get("started_at")),
+                      "completed_at": operation_time(row.get("completed_at"))})
 
 
 def operation(exchange: Callable[[str], tuple[int, dict]], keeper: str,
@@ -119,8 +119,8 @@ def read_submission(get: Callable[[str], dict], keeper: str, op: dict) -> Submis
         params = {**params, "since_seq": str(after[0]), "since_offset": str(after[1])}
     require(len(replies) == 1 and replies[0]["turn_ref"] == turn
             and replies[0]["turn_outcome"] == "visible_reply", f"{keeper} has no unique visible reply")
-    return Submission(keeper, operation_id, turn, unix_time(op.get("created_at")),
-                      unix_time(op.get("completed_at")), nonempty(replies[0]["reply"]))
+    return Submission(keeper, operation_id, turn, operation_time(op.get("created_at")),
+                      operation_time(op.get("completed_at")), nonempty(replies[0]["reply"]))
 
 
 def packet(spec: dict, replies: tuple[Submission, ...]) -> str:

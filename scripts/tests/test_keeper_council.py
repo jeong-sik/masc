@@ -569,6 +569,14 @@ class CouncilTest(unittest.TestCase):
         self.assertIsNone(meter["reported_tokens"])
         self.assertEqual((meter["handoff_seconds"], meter["report_seconds"]), (5, 20))
         self.assertIn("tester.started_at", meter["unavailable_times"])
+        for stamp in (-1, True, "0"):
+            replies["tester"]["started_at"] = stamp
+            fixture(path, replies)
+            with self.subTest(started_at=stamp):
+                meter = council.Case.load(self.server, "C-1").status()["measurement"]
+                self.assertIsNone(meter["first_round_seconds"])
+                self.assertIsNone(meter["keepers"])
+                self.assertEqual(meter["report_seconds"], 20)
         replies = json.loads(saved)
         del replies["planner"]["completed_at"]
         fixture(path, replies)

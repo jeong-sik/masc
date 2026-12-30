@@ -20,8 +20,8 @@ export function PanelPreview({ panel, choice, row, ports }: {
     <section className="pb-recipe-panel-preview" aria-label="선택한 패널 배선" aria-live="polite"
       data-template=${panel.templateId} data-preset=${panel.preset}
       data-connected=${connected} data-total=${total} data-minimum=${minimum}>
-      <strong>${panel.label} · ${panel.preset}</strong>
-      ${panel.label !== panel.templateId && html`<small>예제 ID · ${panel.templateId}</small>`}
+      <strong>패널 · ${panel.preset}</strong>
+      <small>예제 · ${panel.example}</small>
       <span>응답 자리 ${total}개 중 ${connected}개 연결 · 종합에 필요한 답 ${minimum}개</span>
       ${connected < minimum
         ? html`<strong role="alert">연결된 응답 자리가 부족합니다. 꺼진 초안에서 배선이나 최소 응답 수를 조정하세요.</strong>`

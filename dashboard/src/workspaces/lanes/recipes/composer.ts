@@ -262,7 +262,7 @@ export function Composer(props: DraftOptions & {
                       <option value="">심의 없이 알림</option>
                       ${panel && !availablePanel && html`<option value=${panel.key} disabled>사용할 수 없는 심의</option>`}
                       ${isAdmin && panels.map(p => html`<option key=${p.key} value=${p.key}
-                        data-template=${p.templateId} data-preset=${p.preset}>${p.label} · ${p.preset} (${p.templateId})</option>`)}
+                        data-template=${p.templateId} data-preset=${p.preset}>${p.option}</option>`)}
                     </select>
                   </label>
                   ${panel && availablePanel && html`<label>심의를 거칠 연결

@@ -21,7 +21,18 @@ function choices({ templateId, patch }: PatchbayTemplate) {
 }
 
 export function panelsOf(templates: readonly PatchbayTemplate[]) {
-  return templates.flatMap(choices)
+  const panels = templates.flatMap(choices)
+  const occurrences = new Map<string, number>()
+  for (const { preset } of panels) occurrences.set(preset, (occurrences.get(preset) ?? 0) + 1)
+  return panels.map(panel => {
+    const { preset, label, templateId } = panel
+    const shared = occurrences.get(preset) !== 1
+    return {
+      ...panel,
+      option: shared ? `${preset} · 예제 ${templateId}` : preset,
+      example: shared && label !== templateId ? `${label} (${templateId})` : label,
+    }
+  })
 }
 
 export type Panel = ReturnType<typeof panelsOf>[number]

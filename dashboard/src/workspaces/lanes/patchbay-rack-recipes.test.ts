@@ -546,6 +546,9 @@ describe('choosing work recipes in the rack', () => {
     select('recipe-to-0', 'keeper:coordinator')
     click('recipe-include-1')
     const preview = () => sheet.getByRole('region', { name: '선택한 패널 배선' })
+    const choices = () => Array.from(sheet.getByTestId<HTMLSelectElement>('recipe-panel').options)
+      .filter(o => o.dataset.template).map(o => o.textContent)
+    expect(choices()).toEqual(expect.arrayContaining(['price · 예제 north', 'legal', 'price · 예제 south']))
     selectPanel('south', 'legal')
     expect(preview().dataset).toMatchObject({ preset: 'legal', connected: '2' })
     fireEvent.click(within(preview()).getByText(/자리별 연결과 모델 순서/))
@@ -563,6 +566,7 @@ describe('choosing work recipes in the rack', () => {
     await rack.send(patchbayChanged())
     await waitFor(() => expect(q('recipe-apply')).toHaveProperty('disabled', true))
     expect(sheet.queryByRole('region', { name: '선택한 패널 배선' })).toBeNull()
+    await waitFor(() => expect(choices()).toEqual(['price']))
     expect(rack.transport.savePatch).not.toHaveBeenCalled()
     next.current = { ...initial, templates: [] }
     await rack.send(patchbayChanged())

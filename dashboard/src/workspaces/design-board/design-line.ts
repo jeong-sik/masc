@@ -6,6 +6,7 @@ import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { WireParseError } from '../../lib/wire-schema'
 import { readers, type ElementSources, type Facet, type Results, type Word } from './design-answers'
+import type { forStudio } from './design-by-hand-changes'
 import type { FlowBody, FlowEntry } from './design-flow'
 
 export interface MixAmendEntry {
@@ -23,6 +24,12 @@ export interface MixFields {
   readonly facets?: readonly Facet[]
   readonly amend?: readonly MixAmendEntry[]
   readonly note?: string
+}
+
+interface HandFields {
+  readonly design: string
+  readonly draft: number
+  readonly changes: ReturnType<typeof forStudio>
 }
 
 interface ComparisonSide {
@@ -46,6 +53,8 @@ export interface Readings {
   readonly compare: { readonly design: string; readonly frame: string; readonly before: ComparisonSide; readonly after: ComparisonSide }
   readonly foundation: { readonly design: string; readonly draft: number; readonly render: string }
   readonly mix_preview: MixFields
+  /** A page as it is with these changes. None of it is kept. */
+  readonly hand_preview: HandFields & { readonly frame: string }
   readonly check_case: {
     readonly design: string
     readonly frame: string
@@ -67,6 +76,8 @@ export interface Acts {
   /** Lets a Keeper read and change a design, or no longer. */
   readonly reader: { readonly design: string; readonly keeper: string; readonly enabled: boolean }
   readonly mix_apply: MixFields
+  /** Makes a new draft with these changes. */
+  readonly hand_apply: HandFields & { readonly note: string }
 }
 
 /** What was read, or what to tell the person about why it was not. */

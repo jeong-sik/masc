@@ -43,15 +43,17 @@ export function useSheets(
     const words = wordsOn(pinning.words, before.n, frame).filter(({ way }) => way.kind === 'kept')
     return words.length > 0 ? { words, shot } : undefined
   }
+  // What the person changed by hand is on the page before anybody keeps it.
+  const shotNow = (draft: number) => pinning.sight(draft)?.shot ?? shotOf(lot, draft, frame)
   // A question shows the pictures that it was asked with. A draft that was drawn again since then has another page.
   const pageOf = (draft: number): DraftPage | undefined => {
     const now = drafts.find(({ n }) => n === draft)
-    const shown = shotOf(lot, draft, frame)
+    const shown = shotNow(draft)
     return now?.page !== undefined && now.shots.some(({ picture }) => picture === shown?.picture)
       ? { sha: now.page, design: lot.design, draft } : undefined
   }
   const sheets: Sheet[] = lot.order.map((draft, index) => ({
-    draft, ...named(draft, index), shot: shotOf(lot, draft, frame), page: pageOf(draft), before: beforeOf(draft),
+    draft, ...named(draft, index), shot: shotNow(draft), page: pageOf(draft), before: beforeOf(draft),
   }))
   if (reference) {
     // Device screenshots often use two or three pixels per CSS pixel. Fit to the draft width without cropping.

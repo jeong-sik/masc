@@ -6,7 +6,7 @@ import { isAtMostShifted, isDismissEscape } from '../../lib/keyboard'
 import type { MeasuredElement, Shot } from './design-answers'
 import { edgesFrom, openPull, type Pointer, type Pull } from './design-edge'
 import type { Point } from './design-elements'
-import { boxOn, nameOf, shiftedPixel, type Inspection } from './design-inspect'
+import { boxOn, nameOf, shiftedPixel, tidy, type Inspection } from './design-inspect'
 import { received } from './design-leaf'
 import { pointOn, type Reveal } from './design-pin-handle'
 import type { Shelf } from './design-pictures'
@@ -112,11 +112,11 @@ function move({ target, edit }: Arrangement, shot: Shot, by: Point) {
   if (x !== before.x || y !== before.y) edit.value = { ...before, x, y }
 }
 
-const STEP: Readonly<Record<string, Point>> = {
+export const STEP: Readonly<Record<string, Point>> = {
   ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
   ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
 }
-const LARGE_STEP = 10
+export const LARGE_STEP = 10
 
 interface Drag {
   readonly id: number
@@ -137,7 +137,7 @@ function pointer(piece: HTMLElement | null, shot: Shot, { clientX, clientY }: Pi
 const translation = ({ x, y }: Point, scale: number) => `${x * scale}px ${y * scale}px`
 
 /** The part of the picture that lies in this box, at some way from its place. */
-function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement, by?: Point) {
+export function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement, by?: Point) {
   const picture = received(shelf.picture(shot.picture))
   return {
     ...boxOn(shot, item),
@@ -148,9 +148,9 @@ function pieceOf(shelf: Shelf, shot: Shot, scale: number, item: MeasuredElement,
   }
 }
 
-/** What the pointer carries, before it is let go. */
-export function InTheAir({ shelf, item, shot, by, scale, preview }: {
-  shelf: Shelf; item: MeasuredElement; shot: Shot; by: ReadonlySignal<Point>; scale: number
+/** What the pointer carries, before it is let go. Its place is told from the box `around` it, or else from the page. */
+export function InTheAir({ shelf, item, around, shot, by, scale, preview }: {
+  shelf: Shelf; item: MeasuredElement; around?: MeasuredElement; shot: Shot; by: ReadonlySignal<Point>; scale: number
   preview?: Signal<Point | null>
 }) {
   const piece = useRef<HTMLSpanElement>(null)
@@ -165,20 +165,24 @@ export function InTheAir({ shelf, item, shot, by, scale, preview }: {
       box.style.translate = translation(shift, scale)
       label.style.left = `clamp(0px, ${x * scale}px, 100% - 12em)`
       label.style.top = `clamp(0px, ${y * scale}px - 2.4em, 100% - 2em)`
-      label.textContent = `X ${x}　Y ${y}`
+      label.textContent = `X ${tidy(x - (around?.x ?? 0))}　Y ${tidy(y - (around?.y ?? 0))}`
       if (preview) preview.value = { x, y }
     })
     return () => {
       stop()
       if (preview) preview.value = null
     }
-  }, [by, item, scale, preview])
+  }, [by, item, around, scale, preview])
   return html`
     <span className="db-move-preview db-in-the-air" aria-hidden="true">
       <span className="db-move-box" data-lifted="true" ref=${piece} style=${pieceOf(shelf, shot, scale, item)}></span>
       <span className="db-drag-at" ref=${position}></span>
     </span>`
 }
+
+/** The sign on a handle that moves an element. */
+export const MoveSign = () => html`
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4" /></svg>`
 
 export function MoveHandle({ shelf, arrangement, shot, at, scale, reveal }: {
   shelf: Shelf; arrangement: Arrangement; shot: Shot; at: Point; scale: number
@@ -279,7 +283,7 @@ export function MoveHandle({ shelf, arrangement, shot, at, scale, reveal }: {
         onPointerDown=${down} onPointerMove=${slide} onPointerUp=${drop}
         onPointerCancel=${cancel} onLostPointerCapture=${cancel} onKeyDown=${key}>
         <span ref=${grip} className="db-move-grip" style=${{ left: (at.x - target.x) * scale, top: (at.y - target.y) * scale }}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4" /></svg>
+          <${MoveSign} />
         </span>
       </button>
     </span>`

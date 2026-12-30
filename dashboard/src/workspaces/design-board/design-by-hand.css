@@ -1,0 +1,324 @@
+/* Changing a draft by hand: what lies over its page, the panel of the chosen element, and the row that keeps it all. */
+
+/* ── Over the page ── */
+
+/* What was moved is seen in its new place before the studio has drawn it there. */
+.db-asides {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.db-aside {
+  position: absolute;
+  background-repeat: no-repeat;
+}
+
+/* The line between two neighbours, or in a grid the box whose place would be taken. */
+.db-landing {
+  position: absolute;
+  z-index: 3;
+  border-radius: 2px;
+  background: rgb(255 206 71 / 0.4);
+  outline: 2px solid #ffce47;
+  box-shadow: 0 0 0 3px #251600;
+}
+
+.db-landing[data-axis] {
+  outline-offset: 1px;
+}
+
+.db-outer-box {
+  position: absolute;
+  outline: 1px dashed #096cdb;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7), inset 0 0 0 1px rgb(255 255 255 / 0.7);
+}
+
+/* From a side of the element to that side of the box around it, with its length in the middle. */
+.db-distance {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  outline: 1px solid #c2255c;
+}
+
+.db-distance > b {
+  position: absolute;
+  padding: 0 var(--sp-1);
+  background: #c2255c;
+  color: #ffffff;
+  border-radius: 3px;
+  font-size: var(--fs-12);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+/* It is there for the keys and for its handles. The pointer reaches the page through it. */
+.db-by-hand-frame {
+  position: absolute;
+  pointer-events: none;
+}
+
+.db-by-hand-frame[data-stretched] {
+  outline: 2px dashed #ffce47;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px #251600;
+}
+
+.db-by-hand-frame > .db-move-grip {
+  pointer-events: auto;
+}
+
+.db-stretch {
+  position: absolute;
+  translate: -50% -50%;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #096cdb;
+  border-radius: 3px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px #ffffff;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.db-stretch::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.db-stretch[data-edge="right"] {
+  cursor: ew-resize;
+}
+
+.db-stretch[data-edge="bottom"] {
+  cursor: ns-resize;
+}
+
+.db-stretch[data-edge="corner"] {
+  cursor: nwse-resize;
+}
+
+.db-stretch-at {
+  margin: 12px 0 0 12px;
+  white-space: nowrap;
+}
+
+@media (any-pointer: coarse) {
+  .db-stretch::after {
+    inset: -16px;
+  }
+}
+
+/* ── The panel ── */
+
+.db-room .db-by-hand {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-3);
+  color: var(--db-ink);
+  font-size: var(--fs-14);
+  animation: none;
+}
+
+.db-by-hand-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.db-pin-editor > .db-tools {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+/* One of several, side by side. */
+.db-tools {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--db-soft);
+}
+
+.db-tools > button {
+  min-height: 40px;
+  padding-inline: var(--sp-3);
+  border-radius: 4px;
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-tools > button[aria-pressed="true"] {
+  background: var(--db-key);
+  color: var(--db-on-key);
+}
+
+.db-tools > button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.db-fields {
+  display: grid;
+  gap: var(--sp-3) var(--sp-5);
+  align-items: start;
+}
+
+.db-field-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.db-field-group > strong {
+  width: 100%;
+  color: var(--db-quiet);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.db-field,
+.db-field-pair {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.db-field-pair {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.db-field {
+  gap: var(--sp-2);
+  min-height: 40px;
+  padding-inline: var(--sp-2);
+  border-radius: 4px;
+  background: var(--db-soft);
+  cursor: text;
+}
+
+.db-field > span {
+  color: var(--db-quiet);
+  white-space: nowrap;
+}
+
+.db-field:focus-within {
+  outline: 2px solid var(--db-focus);
+}
+
+/* The field itself has the ring. */
+.db-room .db-field input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.db-field input[type="text"] {
+  width: 4.5em;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  color: var(--db-ink);
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.db-field input[type="color"] {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--db-quiet);
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+}
+
+.db-fields select {
+  min-height: 40px;
+  max-width: 13em;
+  padding-inline: var(--sp-2);
+  border-radius: 4px;
+  color: var(--db-ink);
+  background-color: var(--db-soft);
+  font-size: var(--fs-14);
+}
+
+.db-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.db-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--db-focus);
+}
+
+/* ── The row of changes ── */
+
+.db-changes {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) clamp(var(--sp-2), 2cqi, var(--sp-5)) 0;
+  color: var(--db-ink);
+  font-size: var(--fs-14);
+}
+
+.db-changes > .db-note {
+  flex: 1 1 8em;
+}
+
+.db-changes > .db-key {
+  padding-inline: var(--sp-4);
+}
+
+@container db-room (width >= 720px) {
+  .db-fields {
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  }
+}
+
+/* A telephone makes a page larger under letters that are smaller than this. */
+@container db-room (width < 720px) {
+  .db-field input[type="text"],
+  .db-fields select {
+    font-size: var(--fs-16);
+  }
+
+  .db-changes > .db-key {
+    flex: 1 1 auto;
+    padding-inline: var(--sp-3);
+  }
+}
+
+@media (forced-colors: active) {
+  .db-tools > button[aria-pressed="true"],
+  .db-origin > button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .db-field {
+    border: 1px solid CanvasText;
+  }
+}

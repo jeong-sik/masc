@@ -1,12 +1,13 @@
 /** What lies at a place: the innermost box, and those around it. A new word is
  *  about the one that is chosen. Looking around changes nothing about a word that was left. */
-import { computed, signal, type ReadonlySignal } from '@preact/signals-react'
+import { computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type Ref } from 'react'
 import { html } from '../../lib/html'
 import { contrastRatio, type Rgb } from '../../lib/srgb-contrast'
 import type { MeasuredElement, Shot, Word } from './design-answers'
 import type { Board } from './design-board'
-import { pathTo, smallestAt, type Point } from './design-elements'
+import type { Origin } from './design-by-hand'
+import { outerOf, pathTo, smallestAt, type Measurements, type Point } from './design-elements'
 import type { Line, Readings } from './design-line'
 import { SourceButton } from './design-sources'
 import './design-inspect.css'
@@ -19,6 +20,8 @@ type Properties =
       readonly kind: 'found'
       readonly path: readonly MeasuredElement[]
       readonly item: MeasuredElement
+      /** All that was measured in that picture. */
+      readonly measured: Measurements
       readonly line: Line
       readonly fields: Readings['elements']
       choose(item: MeasuredElement): void
@@ -49,11 +52,12 @@ export function useInspection(
   const { draft, frame, x, y, picture, picked } = position ?? {}
   // The same drawing may have been made again since the vote opened.
   const changed = picture !== undefined && picture !== shown
+  // An element that is changed by hand stays the chosen one on the next drawing of its page, wherever it lies there.
+  const chosen = useMemo(() => signal(picked), [design, draft, frame, x, y, picked])
   const selection = useMemo(() => {
     if (changed || !picture || draft === undefined || frame === undefined || x === undefined || y === undefined) return null
     const fields = { design, draft, frame, picture }
     const measured = elements.of(fields)
-    const chosen = signal(picked)
     const choose = ({ mark }: MeasuredElement) => { chosen.value = mark }
     const view = computed<Properties>(() => {
       const now = measured.value
@@ -62,20 +66,22 @@ export function useInspection(
         case 'reading': return reading
         case 'failed': return { kind: 'failed', reason: now.say }
         case 'here': {
-          const path = pathAt(now.elements, { x, y, picked })
-          const item = aboutIn(path, { picked: chosen.value })
-          return item === undefined ? { kind: 'empty' } : { kind: 'found', path, item, line, fields, choose }
+          const here = pathAt(now.elements, { x, y, picked }), mark = chosen.value
+          const item = mark === undefined ? here.at(-1) : now.elements.find(one => one.mark === mark) ?? here.at(-1)
+          if (item === undefined) return { kind: 'empty' }
+          const path = here.includes(item) ? here : pathTo(now.elements, item)
+          return { kind: 'found', path, item, measured: now, line, fields, choose }
         }
       }
     })
     return { fields, view }
-  }, [line, elements, design, draft, frame, picture, x, y, picked, changed])
+  }, [line, elements, design, draft, frame, picture, x, y, picked, changed, chosen])
   useEffect(() => { if (selection !== null) elements.read(selection.fields) }, [elements, selection])
   return changed ? obsolete : selection?.view ?? none
 }
 
 /** Where a box lies on the sheet that its page is drawn on. */
-export const boxOn = (shot: Shot, { x, y, width, height }: MeasuredElement) => ({
+export const boxOn = (shot: Shot, { x, y, width, height }: Pick<MeasuredElement, 'x' | 'y' | 'width' | 'height'>) => ({
   left: `${x / shot.width * 100}%`, top: `${y / shot.height * 100}%`,
   width: `${width / shot.width * 100}%`, height: `${height / shot.height * 100}%`,
 })
@@ -152,6 +158,35 @@ function axis(label: string, field: Ref<HTMLDataElement>, start: number, delta =
   </div>`
 }
 
+const ORIGINS = ['page', 'around'] as const
+
+/** From where the numbers of an element count. One that lies in no other has the page alone. */
+export function OriginSwitch({ origin, outer }: { origin: Signal<Origin>; outer: MeasuredElement | undefined }) {
+  if (outer === undefined) return null
+  return html`
+    <div className="db-origin" role="group" aria-label="좌표 기준">
+      ${ORIGINS.map(one => html`
+        <button key=${one} type="button" aria-pressed=${origin.value === one} title=${one === 'page' ? '시안 왼쪽 위에서 잽니다' : `「${nameOf(outer)}」 왼쪽 위에서 잽니다`}
+          onClick=${() => { origin.value = one }}>${one === 'page' ? '시안 기준' : '부모 기준'}</button>`)}
+    </div>`
+}
+
+/** What the sides of a box keep from those of the one around it: at the top, the right, the bottom and the left. */
+export function distancesIn(outer: MeasuredElement, { x, y, width, height }: MeasuredElement) {
+  const [top, right, bottom, left] = [
+    y - outer.y, outer.x + outer.width - x - width, outer.y + outer.height - y - height, x - outer.x,
+  ].map(tidy) as [number, number, number, number]
+  return { top, right, bottom, left }
+}
+
+/** A length in px as a person reads it. */
+export const tidy = (px: number) => Number(px.toFixed(2))
+
+export function Distances({ outer, item }: { outer: MeasuredElement; item: MeasuredElement }) {
+  const { top, right, bottom, left } = distancesIn(outer, item)
+  return html`<div><dt>「${nameOf(outer)}」 테두리까지</dt><dd className="db-distances">위 ${top} · 오른쪽 ${right} · 아래 ${bottom} · 왼쪽 ${left}</dd></div>`
+}
+
 interface Placement {
   /** A proposed offset, in drawing pixels. */
   move?: ReadonlySignal<Point | null>
@@ -169,59 +204,74 @@ function display(field: HTMLDataElement, pixel: number) {
 
 // The two values follow the label in the same pointer sample. Leave the
 // rest of the inspector alone and restore the last placement on Escape.
-function Dimensions({ item, move, preview }: { item: MeasuredElement } & Placement) {
+function Dimensions({ item, outer, move, preview }: { item: MeasuredElement; outer: MeasuredElement | undefined } & Placement) {
   const by = move?.value
+  const from = { x: tidy(item.x - (outer?.x ?? 0)), y: tidy(item.y - (outer?.y ?? 0)) }
   const x = useRef<HTMLDataElement>(null)
   const y = useRef<HTMLDataElement>(null)
   useLayoutEffect(() => {
     const left = x.current, top = y.current
     if (!left || !top) return
     const show = (position: Point | null) => {
-      display(left, position?.x ?? shiftedPixel(item.x, by?.x ?? 0))
-      display(top, position?.y ?? shiftedPixel(item.y, by?.y ?? 0))
+      display(left, position ? tidy(position.x - (outer?.x ?? 0)) : shiftedPixel(from.x, by?.x ?? 0))
+      display(top, position ? tidy(position.y - (outer?.y ?? 0)) : shiftedPixel(from.y, by?.y ?? 0))
     }
     if (!preview) return show(null)
     return preview.subscribe(show)
-  }, [item, preview, by])
+  }, [item, outer, preview, by])
   return html`
     <dl className="db-geometry" aria-label="요소 위치와 크기">
-      ${axis('X', x, item.x, by?.x)}
-      ${axis('Y', y, item.y, by?.y)}
+      ${axis('X', x, from.x, by?.x)}
+      ${axis('Y', y, from.y, by?.y)}
       <div><dt>폭 × 높이</dt><dd>${item.width} × ${item.height}</dd></div>
+      ${outer && html`<${Distances} outer=${outer} item=${item} />`}
     </dl>`
 }
 
+/** The boxes around an element, and the element itself. Any of them can be chosen instead. */
+export function Ancestors({ inspection: { path, item, choose }, isStill, children }: {
+  inspection: Extract<Inspection, { kind: 'found' }>; isStill?: boolean; children?: ReactNode
+}) {
+  return html`
+    <div className="db-ancestors" role="group" aria-label="상위 요소와 선택한 요소">
+      ${path.map((box, index) => html`
+        <span key=${box.mark}>
+          ${index > 0 && html`<span aria-hidden="true">›</span>`}
+          <button type="button" aria-pressed=${box === item} title=${nameOf(box)} disabled=${isStill}
+            onClick=${() => choose(box)}>${nameOf(box)}</button>
+        </span>`)}
+      ${children}
+    </div>`
+}
+
 /** `word` was left here before. */
-export function ElementProperties({ inspection, word, move, preview, children }: {
-  inspection: Inspection; word?: Word; children?: ReactNode
+export function ElementProperties({ inspection, origin, word, move, preview, children }: {
+  inspection: Inspection; origin: Signal<Origin>; word?: Word; children?: ReactNode
 } & Placement) {
   if (!inspection) return null
   if (inspection.kind === 'changed') return html`<p className="db-inspect" role="status">다른 그림에 남긴 메모입니다.</p>`
   if (inspection.kind === 'reading') return html`<p className="db-inspect" role="status">요소를 찾고 있습니다.</p>`
   if (inspection.kind === 'failed') return html`<p className="db-inspect" role="status">${inspection.reason} 메모는 남길 수 있습니다.</p>`
   if (inspection.kind === 'empty') return html`<p className="db-inspect">이 위치에는 측정한 요소가 없습니다.</p>`
-  const { item, path, choose } = inspection
+  const { item, path } = inspection
   const { font } = item
   const ground = font ? background(path, item) : item.fill
   const about = word && aboutIn(path, word)
+  const outer = outerOf(inspection.measured.elements, item)
+  const from = origin.value === 'around' ? outer : undefined
   return html`
     <section className="db-inspect" aria-label="요소 속성">
       <div className="db-inspect-head">
         <h2>요소 속성</h2>
-        <span>시안 왼쪽 위 (0, 0) · X 오른쪽 · Y 아래 · px</span>
-        <${Dimensions} item=${item} move=${move} preview=${preview} />
+        <${OriginSwitch} origin=${origin} outer=${outer} />
+        <span>${from ? `「${nameOf(from)}」` : '시안'} 왼쪽 위 (0, 0) · X 오른쪽 · Y 아래 · px</span>
+        <${Dimensions} item=${item} outer=${from} move=${move} preview=${preview} />
       </div>
-      <div className="db-ancestors" role="group" aria-label="상위 요소와 선택한 요소">
-        ${path.map((box, index) => html`
-          <span key=${box.mark}>
-            ${index > 0 && html`<span aria-hidden="true">›</span>`}
-            <button type="button" aria-pressed=${box === item} title=${nameOf(box)} disabled=${!!move}
-              onClick=${() => choose(box)}>${nameOf(box)}</button>
-          </span>`)}
+      <${Ancestors} inspection=${inspection} isStill=${!!move}>
         ${!move && html`<${SourceButton} key=${JSON.stringify([inspection.fields, item.mark])}
           line=${inspection.line} fields=${inspection.fields} mark=${item.mark} name=${nameOf(item)} />`}
         ${children}
-      </div>
+      <//>
       ${!move && (font || ground || item.part) && html`<dl className="db-properties" aria-live="polite">
         ${font && html`
           <div><dt>지정 글꼴${font.style && ' · ' + (font.style === 'italic' ? '기울임' : font.style)}</dt><dd>${font.family}</dd></div>

@@ -8,11 +8,12 @@ import { designDraftLink, designStoryLink } from '../../routes/paths'
 import { navigate } from '../../routes/router'
 import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
+import { ByHandBars } from './design-by-hand-panel'
 import { DesignCases } from './design-cases'
 import { DesignDifference } from './design-difference'
 import { ElementPicker } from './design-element-picker'
 import { DesignFlow } from './design-flow-editor'
-import { whyNoPicture } from './design-frames'
+import { whyNoPicture, type Lot } from './design-frames'
 import { ImplementationEditor, ImplementationLink } from './design-implementation'
 import { DesignAlone, DesignFrames, DesignHelpToggle, DesignPinToggle, DesignThumbs, DesignZoom } from './design-look'
 import { revisionScrollTop, scaleFor } from './design-lie'
@@ -67,8 +68,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
   const { installationId, shelf } = board
   const alternatives = design.drafts.filter(one => one.n !== draft.n && (one.shots.length > 0 || one.n === before?.n))
   const drafts = before === undefined ? [draft] : [before, draft]
-  const lot = {
+  const lot: Lot = {
     design: design.design, order: drafts.map(({ n }) => n), shown: Object.fromEntries(drafts.map(({ n, shots }) => [n, shots])),
+    isChangeable: true,
   }
   const { sheets, frames, frame, setFrame, tall, stand, pinning } = useSheets(
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }), image, initialFrame,
@@ -96,6 +98,13 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     if (next !== view.scrollTop) view.scrollTop = next
   }, [open, stage, displayed, height, pane, zoom])
 
+  /** The studio made another draft of one that is on display. */
+  const goTo = async (made: number, from: number) => {
+    await board.store.readDesign(design.design)
+    setOpen(null)
+    pinning.point(null)
+    navigate(designDraftLink(installationId, design.design, made, { compare: from, frame }))
+  }
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!
@@ -159,11 +168,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           design=${design}
           draft=${draft}
           initialDonor=${before?.n ?? null}
-          onCreated=${async (created: MixApplied) => {
-            await board.store.readDesign(design.design)
-            setOpen(null)
-            navigate(designDraftLink(installationId, design.design, created.draft, { compare: draft.n, frame }))
-          }}
+          onCreated=${(created: MixApplied) => goTo(created.draft, draft.n)}
         />`}
       ${missing === null && pinning.pointed === null && open === 'findings' && html`
         <${Findings} draft=${draft} />
@@ -173,6 +178,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
           <${DesignDifference} key=${JSON.stringify([design.design, frame, before.n, previous.render, draft.n, displayed.render])}
             line=${board.line} design=${design.design} frame=${frame}
             before=${{ draft: before.n, render: previous.render }} after=${{ draft: draft.n, render: displayed.render }} />`}`}
+      <${ByHandBars} pinning=${pinning} drafts=${lot.order} onKept=${goTo} />
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designStoryLink(installationId, design.design)}`} aria-label="내력으로 돌아가기" title="내력">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>

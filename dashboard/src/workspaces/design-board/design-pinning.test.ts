@@ -105,30 +105,41 @@ function animationFrames() {
   }
 }
 
-const openDraft = () => {
+/** What the board asks about the elements of the pictures. */
+const readElements = () => {
   const readings: unknown[] = []
   between = async (_, body) => {
     if (kindOf(body) !== 'elements') return undefined
     readings.push(body.arguments)
     return measured()
   }
+  return readings
+}
+const openDraft = () => {
+  const readings = readElements()
   resetRouterForTests(designDraftLink(board, bread.design, 4))
   render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
   return readings
 }
+/** Draft 4 by itself, or as the first choice of a question. Nobody changes a choice by hand: what is drawn away there is proposed. */
+const PAGES = {
+  draft: { name: '시안 4 시안', open: openDraft },
+  question: { name: '1번 시안', open: () => { const readings = readElements(); openQuestion(); return readings } },
+}
 
 /** A draft whose picture has arrived before any element measurements. */
-const unloadedElements = async () => {
+const unloadedElements = async (on: keyof typeof PAGES = 'draft') => {
   const open = pictures.openShelf
   const here = signal<pictures.Picture>({ kind: 'here', url: 'blob:bread', points: 780 })
   vi.spyOn(pictures, 'openShelf').mockImplementation((line, decode) => ({ ...open(line, decode), picture: () => here }))
-  const readings = openDraft()
-  const page = await screen.findByAltText('시안 4 시안')
+  const { name, open: openPage } = PAGES[on]
+  const readings = openPage()
+  const page = await screen.findByAltText(name)
   const capture = vi.spyOn(page, 'setPointerCapture').mockImplementation(() => undefined)
   return { page, readings, capture }
 }
-const openPicture = async () => {
-  const { page, readings, capture } = await unloadedElements()
+const openPicture = async (on?: keyof typeof PAGES) => {
+  const { page, readings, capture } = await unloadedElements(on)
   fireEvent.pointerEnter(page)
   fireEvent.pointerMove(page, mouse(195, 550))
   await waitFor(() => expect(over()).toBeTruthy())
@@ -287,7 +298,7 @@ it.each(['hover', 'left', 'escaped'])('uses the last pointer state when the outl
 })
 
 it.each(['held', 'released', 'cancelled', 'dismissed', 'replaced'])('preserves the first press across a slow read (%s)', async phase => {
-  const { page } = await unloadedElements()
+  const { page } = await unloadedElements('question')
   let finish!: (reply: Response) => void
   const answer = new Promise<Response>(resolve => { finish = resolve })
   let reads = 0
@@ -405,7 +416,7 @@ it('keeps a second tap on the picture from activating the button that appeared t
 })
 
 it('carries an element from where it is pressed, and proposes the move only when it is let go', async () => {
-  const { page, readings } = await openPicture()
+  const { page, readings } = await openPicture('question')
   await press('확대 50%')
   fireEvent.pointerDown(page, mouse(195, 550, 1))
   fireEvent.pointerMove(page, mouse(201, 550, 1))
@@ -480,7 +491,7 @@ it('tracks a direct drag in the selected element’s coordinates and restores th
 })
 
 it('puts an element back on Escape, and leaves nothing where the button goes up', async () => {
-  const { page } = await openPicture()
+  const { page } = await openPicture('question')
   fireEvent.pointerDown(page, mouse(195, 550, 1))
   fireEvent.pointerMove(page, mouse(215, 562, 1))
   fireEvent.keyDown(document.body, { key: 'Escape' })
@@ -525,7 +536,7 @@ it('puts an element back on Escape, and leaves nothing where the button goes up'
 })
 
 it('scrolls on under an element that is held at the edge of the stage, until it is let go or given up', async () => {
-  const { page } = await openPicture()
+  const { page } = await openPicture('question')
   let offset = 0
   const sheet = () => new DOMRect(100, -100 - offset, 195, 450)
   page.getBoundingClientRect = sheet

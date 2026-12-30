@@ -209,6 +209,22 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
         return { elements: [], colours: [], sizes: [] }
       }
+      // It draws nothing. A test that looks at a changed page gives its picture and its boxes itself.
+      case 'hand_preview': {
+        const shots = designOf(action.design).drafts.find(({ n }) => n === action.draft)?.shots
+        const shot = shots?.find(({ frame }) => frame === action.frame)
+        if (shot === undefined) throw new Refused('이 크기로 그린 화면이 없습니다.')
+        const { picture, width, height } = shot
+        return { elements: [], colours: [], sizes: [], picture, width, height }
+      }
+      case 'hand_apply': {
+        const one = designOf(action.design)
+        const from = one.drafts.find(({ n }) => n === action.draft)
+        if (from === undefined) throw new Refused('그런 시안이 없습니다.')
+        const n = Math.max(...one.drafts.map(draft => draft.n)) + 1
+        one.drafts = [{ ...from, n, from: from.n, note: String(action.note ?? ''), at: Date.now() / 1000 }, ...one.drafts]
+        return { draft: n, from: from.n, state: 'drawn' }
+      }
       case 'element_sources':
       case 'set_element_sources': {
         const key = JSON.stringify([action.design, action.draft, action.mark])

@@ -17,6 +17,7 @@ import { readLaneAddons } from '../runtime/addon-address'
 import { askOperator } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DESIGN_STUDIO } from './design-ask'
+import { openHands, type Hands } from './design-by-hand'
 import { DesignChoose } from './design-choose'
 import { DesignDraft } from './design-draft'
 import { openElements, type Elements } from './design-elements'
@@ -40,6 +41,7 @@ export interface Board {
   readonly store: DesignStore
   readonly shelf: Shelf
   readonly elements: Elements
+  readonly hands: Hands
   readonly counter: Counter
   readonly mail: Mail
   readonly pins: Pins
@@ -86,6 +88,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   })
   const store = openStore(line)
   const shelf = openShelf(line)
+  const elements = openElements(line)
   const session = authSession.peek()
   const marksScope = JSON.stringify(session.kind === 'signed_in'
     ? [session.workspaceId, session.accountId, installationId]
@@ -100,7 +103,8 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   })
   const mail: Mail = openMail(store, counter, available)
   const board: OpenBoard = {
-    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, elements: openElements(line), counter, mail,
+    epoch, installationId, marksScope, met, use: 'new', line, store, shelf, elements, counter, mail,
+    hands: openHands({ line, shelf, elements, store }),
     pins: openPins(marksScope, line, store, mail.tell),
     refresh() { store.refresh(); shelf.retry() },
   }

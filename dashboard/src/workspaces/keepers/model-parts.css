@@ -19,3 +19,10 @@
 .kp-order-models { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); min-width: 0; }
 
 :where(:root[data-mobile="true"]) :is(.kp-order, .kp-orders > .mdl-fold) { min-block-size: var(--mobile-touch-target-min); }
+
+:root[data-mobile="true"] a.kp-models-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}

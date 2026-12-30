@@ -117,6 +117,12 @@
   border-color: var(--pb-blue);
 }
 
+:root[data-mobile="true"] .pb-lane-head {
+  min-width: var(--mobile-touch-target-min, 44px);
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
 .pb-lane-head-arch {
   padding-right: var(--sp-1);
   font-size: var(--fs-11);

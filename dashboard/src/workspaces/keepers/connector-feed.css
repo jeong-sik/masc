@@ -2,6 +2,7 @@
 
 .cf-tabs {
   display: flex;
+  flex: none;
   gap: var(--sp-5);
   padding-inline: var(--sp-4);
   border-bottom: 1px solid var(--line-1);
@@ -302,9 +303,16 @@ div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
    What the list opened goes back to the list by the pane's own button. */
 :root[data-mobile="true"] {
   .cf-tabs { gap: var(--sp-4); padding-inline: var(--sp-3); }
-  .cf-tabs a,
+  .cf-tabs :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--mobile-touch-target-min, 44px);
+    min-height: var(--mobile-touch-target-min, 44px);
+    touch-action: manipulation;
+  }
   .cf-view :is(button, .cf-foot a, .cf-subjects a, .cf-head a) { min-height: var(--mobile-touch-target-min); }
-  .cf-tabs a, .cf-view .cf-foot a { display: inline-flex; align-items: center; }
+  .cf-view .cf-foot a { display: inline-flex; align-items: center; }
   .cf-subjects a, .cf-controls button { min-width: var(--mobile-touch-target-min); align-items: center; justify-content: center; }
   .cf-body { gap: 0; }
   .cf-line { scroll-margin-top: 144px; }

@@ -201,8 +201,13 @@
 @container connector-feed (max-width: 22rem) {
   .ct-column-info { gap: var(--sp-1); }
   .ct-column-info > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ct-controls .ct-density button { font-size: 0; padding-inline: var(--sp-2); gap: 0; }
   .ct-grid-divider div { font-size: var(--fs-11); gap: var(--sp-1); }
+}
+
+:root[data-mobile="true"] .ct-density button {
+  min-width: var(--mobile-touch-target-min, 44px);
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
 }
 
 :root[data-mobile="true"] .ct-column-info button {

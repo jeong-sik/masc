@@ -61,6 +61,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     { claimId: 'west-tide', claim: '썰물 때도 서쪽 부두를 쓴다.', revision: 4, updatedSeq: 44, supportingKeepers: ['mist'] },
     { claimId: 'west-tide-limit', claim: '썰물 때 서쪽 부두를 비운다.', revision: 1, updatedSeq: 43, supportingKeepers: ['moon'] },
   ]
+  let usingTool = false
   let nextShift = false
   let heldTurns
   let heldLog
@@ -152,7 +153,8 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
             keeper_name: keeper, status: 'ok', turn: {
               lane: 'chat_operation', owner_key: keeper, turn_ref: 'sample-' + keeper + (nextShift && keeper === 'dawn' ? '-next' : ''),
               started_at_unix: instant / 1000 - 200,
-              preview: { activity: ['streaming', 'waiting', 'tool'][index % 3],
+              preview: { activity: usingTool && keeper === 'dawn' ? 'tool' : ['streaming', 'waiting', 'tool'][index % 3],
+                revision: usingTool && keeper === 'dawn' ? 2 : 1,
                 updated_at_unix: instant / 1000 - index * 20,
                 work_context: { task_id: index === 0 ? task.taskId : null, start_reasons: [] } },
             },
@@ -498,6 +500,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.equal(await progress.count(), 0)
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
   assert.deepEqual(questions[0].outside_view, [{ kind: 'task', read_gap: true }])
+  const goal = world.locator('.wl-report ol > li').first()
+  assert(await goal.evaluate(row => {
+    const title = [...row.querySelector('a').getClientRects()].at(-1)
+    const label = row.querySelector('small').getClientRects()[0]
+    return title && label && (label.top >= title.bottom || label.left > title.right)
+  }), 'The Goal caption runs into its title')
   await capture(page, size + '-world-guide')
   // A manually chosen second pin can disappear while the first stays
   // live. Keep the report open and return the marker to that live Goal.
@@ -507,9 +515,31 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   const evidence = world.locator('.wl-report details')
   await evidence.locator('summary').click()
   const openReport = await evidence.elementHandle()
+  const original = await dawn.locator('small').innerText()
+  const activity = world.locator('dl[aria-label="dawn 턴 활동"]')
+  const values = activity.locator('dd')
+  assert.deepEqual(await values.allInnerTexts(), [original])
+  const marker = world.getByRole('button', { name: '근거 2 지도에서 보기' })
+  await marker.focus()
+  const pinnedMarker = await marker.elementHandle()
+  usingTool = true
+  await notifyAndRead({ dataset: 'dashboard_observation', topic: 'keeper_turns' }, 'KeeperTurnsRelayQuery')
+  await values.nth(1).waitFor()
+  const latest = await dawn.locator('small').innerText()
+  assert.notEqual(latest, original)
+  assert.deepEqual(await values.allInnerTexts(), [original, latest])
+  assert(await pinnedMarker.evaluate(el => el.isConnected && el.matches(':focus')))
+  assert(await openReport.evaluate(el => el.isConnected && el.open))
+  assert.match(await keeperPin.getAttribute('aria-description'), /dawn/)
+  assert.equal(questions.length, 1)
+  assert(await activity.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await activity.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-world-activity')
   nextShift = true
   notify({ dataset: 'dashboard_observation', topic: 'keeper_turns' })
   await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor({ state: 'detached' })
+  assert.deepEqual(await values.allInnerTexts(), [original])
+  assert.equal(questions.length, 1)
   await keeperPin.waitFor()
   assert(await openReport.evaluate(node => node.isConnected && node.open), 'A roster refresh reset the open report')
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()

@@ -722,16 +722,7 @@ class LocalStudio(receiver.StationCase):
         assert isinstance(permission, Permit)
         return output, permission
 
-    async def test_panel_permission_follows_the_aired_invitation_reply_and_exact_recording(self) -> None:
-        data = b"ID3" + bytes(512)
-        digest = hashlib.sha256(data).hexdigest()
-        file = self.store.audio_dir / "test_guest.mp3"
-        file.write_bytes(data)
-        output, _ = self.grant(data)
-        directory = output.directory
-        assert directory is not None
-        profile = directory / "studio-output.toml"
-        original = profile.read_text()
+    def answered_panel(self, file: Path) -> tuple[dict, dict, dict]:
         channel = self.config.station.channel("main")
         key = self.air._programme_key(channel, self.at)
         question = self.store.enqueue_segment(
@@ -747,6 +738,19 @@ class LocalStudio(receiver.StationCase):
         self.assertTrue(self.store.resolve_panel_ask(
             ask["id"], AskState.ANSWERED, reply_segment_id=reply["id"], now=self.at,
         ))
+        return question, ask, reply
+
+    async def test_panel_permission_follows_the_aired_invitation_reply_and_exact_recording(self) -> None:
+        data = b"ID3" + bytes(512)
+        digest = hashlib.sha256(data).hexdigest()
+        file = self.store.audio_dir / "test_guest.mp3"
+        file.write_bytes(data)
+        output, _ = self.grant(data)
+        directory = output.directory
+        assert directory is not None
+        profile = directory / "studio-output.toml"
+        original = profile.read_text()
+        question, _, reply = self.answered_panel(file)
 
         def allow(segment: str, pin: str, *, alone: bool = False) -> None:
             base = '[channels.main]\napproved_sha256 = []\n' if alone else original
@@ -814,6 +818,52 @@ class LocalStudio(receiver.StationCase):
             self.store.finish_segment(question["id"], SegmentStatus.SKIPPED, now=self.at)
             await observe(Sound.NONE)
             self.assertEqual(len(recordings), 2)
+
+    async def test_withdrawal_during_first_decode_survives_cancelled_monitor_cleanup(self) -> None:
+        data = b"ID3" + bytes(512)
+        file = self.store.audio_dir / "test_guest.mp3"
+        file.write_bytes(data)
+        output, _ = self.grant(data)
+        question, ask, reply = self.answered_panel(file)
+        assert output.directory is not None
+        profile = output.directory / "studio-output.toml"
+        digest = hashlib.sha256(data).hexdigest()
+        profile.write_text(profile.read_text() + f'approved_panel_replies = {{"{reply["id"]}" = "{digest}"}}\n')
+        self.store.start_segment(question["id"], self.at)
+        self.at += 2
+        self.store.finish_segment(question["id"], now=self.at)
+        self.store.start_segment(reply["id"], self.at)
+
+        # Keep the real studio subscriber, publisher and store. Drive one
+        # encoder sample ourselves so the first decode straddles withdrawal.
+        with patch.object(Output, "permission", side_effect=output.permission), \
+                patch.object(Simulcast, "start", autospec=True) as start:
+            sender = await self.connect(SEND + "main&output=hls")
+            await sender.receive_json()
+            await sender.send_bytes(FIRST)
+            await sender.receive_json()
+            start.assert_called_once()
+            stream: Simulcast = start.call_args.args[0]
+            frame = stream.latest()
+            assert frame is not None and frame.programme.cue is not None
+            self.assertIsInstance(frame.programme.cue.source, PanelReply)
+
+            async def decode(cue: Cue | None, at: float) -> bytes:
+                if cue is None:
+                    return stream.sound.silence
+                self.assertEqual(cue.segment, reply["id"])
+                with self.assertRaises(asyncio.CancelledError):
+                    await self.air.panel_withdraw(actor="guest-c", ask_id=ask["id"])
+                return b"already decoded"
+
+            with patch.object(self.air.panel_mix, "retire", side_effect=asyncio.CancelledError) as retire, \
+                    patch.object(stream.sound, "block", side_effect=decode):
+                picture, block = await stream._sample(asyncio.get_running_loop().time(), None, True)
+            retire.assert_awaited_once_with(question["id"])
+            self.assertFalse(self.store.reply_origin_current(reply["id"], self.at, starting=True))
+            self.assertIsNone(picture)
+            self.assertEqual(block, stream.sound.silence)
+            self.assertTrue(stream.check_replies(lambda _: False))
 
     async def test_a_withdrawn_guest_stops_only_the_output_that_carried_the_answer(self) -> None:
         output, permit = self.grant(b"test")

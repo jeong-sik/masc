@@ -53,11 +53,13 @@ val find
   -> limit:int
   -> (page, World_memory_db.error) result
 (** Hits containing every literal term in their title, body or facets come
-    before partial hits. Within a group, short terms contribute their
-    FTS5 inverse document frequency among distinct visible indexed documents.
-    The trigram score remains SQLite's index-wide statistic. World search has
+    before partial hits. Within a group, SQLite FTS5 trigram BM25 and
+    short-term inverse document frequencies use the same distinct visible
+    indexed documents, including non-matches. World search has
     no separate whole-phrase tier. The best [limit]
     hits among what this reader gets: the shared facts
     ({!World_memory_snapshot.shared_facts}) and the index entries
     ({!World_memory_types.index_entry_readable}). A row the reader does not get
-    takes no place in [limit]. A private fact is never a hit. *)
+    takes no place in [limit]. A private fact is never a hit.
+    The read transaction closes before scoring and sorting the captured
+    rows as CPU work. A caller already on a pool worker runs inline. *)

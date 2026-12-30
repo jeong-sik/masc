@@ -243,11 +243,10 @@ for short ASCII words. The trigram tokenizer cannot score these terms.
 For each such match `Fts5_query` uses the inverse document frequency from
 [SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) for one
 occurrence in an average-length document. Repeating a word in the document
-does not increase this contribution. World search counts its short-term
-frequencies over distinct visible indexed documents before pagination.
-A duplicate of a match or a miss counts once. The trigram ranking still
-uses SQLite's index-wide statistics. Keeper search
-counts them over the indexed claims. If ranking fails, a partial scan keeps store order within each group
+does not increase this contribution. World search ranks both kinds of
+term over distinct visible indexed documents before pagination.
+A duplicate of a match or a miss counts once. Keeper search computes
+frequencies over the indexed claims. If ranking fails, a partial scan keeps store order within each group
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
 `query_terms` and `unfiltered`. A hit can share a term with an unrelated event.
@@ -768,6 +767,14 @@ earlier kind under one ID retires the previous search row. A World fact
 with the same ID occupies a separate namespace. Before the next refresh,
 identical copies of a document count once and take one place in the page.
 Each matching copy still has to agree with the visible record.
+
+Every indexed document can affect BM25 through its length and the size of
+the corpus, even if it does not match the query. When rows are excluded
+or repeated and a visible trigram hit needs a score, the reader replays
+the distinct verified rows into the same FTS5 schema in memory. The read
+transaction ends before this step. The table belongs to one request and
+is discarded afterwards. A failure cannot fall back to a broader score.
+Short-only queries and queries without a visible trigram hit need no copy.
 
 The Curator index refresh, queued at server startup, reconciles the FTS
 table inside its write transaction. It uses the complete shared inventory

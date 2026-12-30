@@ -48,6 +48,29 @@ def packet_set(file,stream):
     assert len(names)>1
     return dict(count=len(names),sha256=hashlib.sha256("".join(names).encode()).hexdigest())
 
+def verify_captions(movie, target, subtitles, directory):
+    data=subprocess.check_output(["ffmpeg","-nostdin","-loglevel","error","-xerror","-i",str(movie),
+        "-map","0:s","-f","webvtt","pipe:1"]).decode()
+    (directory/"readback.vtt").write_text(data)
+    def times(c):
+        def ms(token):
+            parts=token.split(":")
+            assert len(parts) in (2,3),parts
+            return round(sum(float(z)*k for z,k in zip(reversed(parts),(1,60,3600)))*1000)
+        return [ms(s) for line in c.splitlines() if " --> " in line for s in line.split(" --> ")]
+    got=[a for a in data.splitlines() if " · " in a]
+    assert got==[s["speaker"]+" · "+s["text"] for s in subtitles]
+    a,b=times(data),times(target.read_text())
+    assert len(a)==len(b)==len(subtitles)*2
+    differences=[x-y for x,y in zip(a,b)]
+    summary=dict(movie=digest(movie),source=digest(target),vtt=digest(directory/"readback.vtt"),
+                 subtitles=len(subtitles),matched_text=len(got),source_ms=b,readback_ms=a,
+                 shifts_ms=differences,max_abs_ms=max(map(abs,differences)))
+    store(directory/"subtitle-audit.json",summary)
+    print("subtitle audit",summary,flush=True)
+    assert max(map(abs,differences))<=2
+    return data
+
 def captions(out):
     folder=out/"recording"
     tv=folder/"tv.mp4"
@@ -119,12 +142,7 @@ def captions(out):
     captions=subprocess.check_output(["ffmpeg","-nostdin","-loglevel","error","-xerror","-i",str(movie),
         "-map","0:s","-f","webvtt","pipe:1"]).decode()
     if pause is None:
-        got=[a for a in captions.splitlines() if " · " in a]
-        assert got==[s["speaker"]+" · "+s["text"] for s in subtitles]
-        def times(c):
-            return [sum(float(z)*k for z,k in zip(s.split(":"),(3600,60,1))) for line in c.splitlines() if " --> " in line for s in line.split(" --> ")]
-        a,b=times(captions),times(target.read_text())
-        assert len(a)==len(b)==len(subtitles)*2 and max(abs(x-y) for x,y in zip(a,b))<=.002
+        verify_captions(movie,target,subtitles,out)
     else:
         assert all(s["text"] in captions for s in script) and "두 사람이 잠시" in captions
     (out/"readback.vtt").write_text(captions)

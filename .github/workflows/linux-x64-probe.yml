@@ -1276,6 +1276,20 @@ jobs:
           test "$(head -1 "$RUNNER_TEMP/desk/source.txt")" = "57c64d0c67bf7795402129604be8e8bc876c06ef"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: numpy==2.3.5
           "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18263003649" --jq .digest)" = "sha256:d4f9dc6f2677087768bcb32181c48b288257100fca32a26f3250856fac608636"
+          gh run download 52806657943 --repo "$GITHUB_REPOSITORY" --name "paths-42fb413dbc88e7819b4942bc989790aa8e38789e" --dir "$RUNNER_TEMP/early"
+          test "$(head -1 "$RUNNER_TEMP/early/source.txt")" = "42fb413dbc88e7819b4942bc989790aa8e38789e"
+          mkdir -p "$RUNNER_TEMP/proof/early"
+          "$RUNNER_TEMP/radio/bin/python" -B - <<'PY'
+          import os,json,sys
+          from pathlib import Path
+          sys.path.insert(0,"driver/scripts/ci/radio_endurance")
+          from edition import verify_captions
+          work=Path(os.environ["RUNNER_TEMP"])
+          before=work/"early"
+          verify_captions(before/"episode.ko.mp4",before/"episode.ko.vtt",
+                          json.loads((before/"phrases.json").read_text()),work/"proof"/"early")
+          PY
       - name: Prepare the station's speech model in the disposable runner
         if: inputs.target == 'radio-programme' || inputs.target == 'radio-feature'
         env:

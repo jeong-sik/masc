@@ -212,6 +212,7 @@ describe('Attachment session ownership', () => {
   })
 
   it.each([
+    { label: 'repeated code', body: '{"code":"forbidden","code":"csrf_invalid"}', retry: false },
     { label: 'plain text', body: { error: 'CSRF settings are unavailable' }, retry: false },
     { label: 'permission', body: { error: { code: 'forbidden', message: 'CSRF settings require an admin' } }, retry: false },
     { label: 'conflict', body: { code: 'forbidden', error: { code: 'csrf_missing' } }, retry: false },
@@ -231,7 +232,9 @@ describe('Attachment session ownership', () => {
       }
       if (init?.method !== 'POST') return Response.json({ data: { max_bytes: 8, max_video_bytes: 8 } })
       writes.push(new Headers(init.headers).get('x-masc-csrf-token'))
-      return Response.json(body, { status: 403 })
+      return typeof body === 'string'
+        ? new Response(body, { status: 403, headers: { 'Content-Type': 'application/json' } })
+        : Response.json(body, { status: 403 })
     })
     const result = await uploadAttachment(new File([bytes], file.filename, { type: file.mime_type }), { fetchImpl })
     expect(result).toMatchObject({ ok: false, error: { kind: retry ? 'csrf_rejected' : 'forbidden' } })
@@ -243,9 +246,10 @@ describe('Attachment session ownership', () => {
     const response = Response.json({ ok: true, data: {
       ...file, sha256: id.slice(4), kind: 'document', bytes: bytes.length,
     } })
-    const read = vi.spyOn(response, 'json').mockImplementation(async () => {
+    const readText = response.text.bind(response)
+    const read = vi.spyOn(response, 'text').mockImplementation(async () => {
       bumpSessionEpoch()
-      return JSON.parse(await response.text())
+      return readText()
     })
     const fetchImpl = vi.fn<typeof fetch>(async (_, init) =>
       init?.method === 'POST' ? response : Response.json({ data: { max_bytes: 8, max_video_bytes: 8 } }))

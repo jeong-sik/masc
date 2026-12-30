@@ -8,6 +8,7 @@
  * - Typed wire envelope unwrappers matching live OCaml serializers (V2, `{ ok, data }`, flat).
  */
 
+import { parseUniqueJson } from '../lib/json-unique'
 import { OBSERVER_INSTANCE_HEADER } from '../lib/observer-protocol'
 import { ok, err, type Result } from '../lib/result'
 import {
@@ -363,9 +364,15 @@ function httpFailure(status: number, body: unknown): ApiError {
   }
 }
 
+/** Inspect member names before a duplicate can change a receipt, or turn a
+ * refusal into permission to repeat a write. This also applies to uploads. */
+export async function readWriteJson(response: Response): Promise<unknown> {
+  return parseUniqueJson(await response.text())
+}
+
 /** Why the server turned a request down whose success would have been a stream. */
 export async function streamRefusal(response: Response): Promise<ApiError> {
-  const body: unknown = await response.json().catch(() => null)
+  const body = await readWriteJson(response).catch(() => null)
   return httpFailure(response.status, body)
 }
 
@@ -798,9 +805,12 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
       if (response.status !== 204 || (response.ok && readMutationBody)) {
         const contentType = response.headers.get('content-type') ?? ''
         try {
+          const json = contentType.includes('application/json') || contentType === ''
           const bodyRead = response.ok && readMutationBody
             ? readMutationBody(response, attemptController.signal)
-            : contentType.includes('application/json') || contentType === '' ? response.json() : response.text()
+            : !json ? response.text()
+            : opts.kind === 'mutation' || opts.kind === 'logout' ? readWriteJson(response)
+            : response.json()
           parsedBody = await Promise.race([
             bodyRead,
             deadlinePromise,
@@ -835,10 +845,13 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
         return err(httpFailure(response.status, parsedBody))
       }
 
-      if (opts.kind === 'mutation' || opts.kind === 'logout') bumpMutationGenFor(fetchImpl)
-
       return decodeWirePayload(response.status, parsedBody, opts, response.headers.get(OBSERVER_INSTANCE_HEADER))
     } finally {
+      // The server can commit even if the reply is lost or unreadable. A
+      // reconciliation GET must never join a read from before this attempt.
+      if ((opts.kind === 'mutation' || opts.kind === 'logout') && isEpochCurrent(startEpoch)) {
+        bumpMutationGenFor(fetchImpl)
+      }
       if (timeoutTimer !== null) clearTimeout(timeoutTimer)
       controller.signal.removeEventListener('abort', onParentAbort)
     }

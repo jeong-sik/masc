@@ -230,6 +230,11 @@ let suites =
                 | _ -> Alcotest.fail "expected an owned note save"
               in
               let first, first_id = open_note m_ws in
+              let consumed = { note with delivery = Consumed { at = note.created_at +. 1.; turn = 17 } } in
+              let history = receive first (read_result (Some first_id) (Ok consumed)) in
+              let stored = Keeper_context_store.get_keeper ~keeper:"alpha" history.keeper_context in
+              Alcotest.(check bool) "a delivered note remains in history without priming another send"
+                true (field history = Some "" && Observed.to_option stored.operator_note = Some consumed);
               Alcotest.(check (option string)) "passive read leaves the form alone"
                 (Some "") (field (receive first (loaded None)));
               let primed = receive first (loaded (Some first_id)) in

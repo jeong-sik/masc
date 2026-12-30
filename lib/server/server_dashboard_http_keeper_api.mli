@@ -111,13 +111,14 @@ type lifecycle_action = Server_dashboard_http_keeper_api_lifecycle_post.lifecycl
   | Lifecycle_clear
 
 val handle_keeper_lifecycle_post :
-  ?body_str:string ->
+  body_str:string ->
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Time.clock ->
   action:lifecycle_action ->
   Mcp_server.server_state ->
   string -> Httpun.Request.t -> Http_reqd.t -> unit
-(** Generic handler for boot / shutdown / reset / clear posts. Boot does not
+(** Every lifecycle action checks the optional workspace identity from the
+    original request body before dispatch. Boot does not
     resume an ordinary paused owner; callers must commit [Resume_owner] through
     the directive endpoint. *)
 

@@ -141,3 +141,16 @@ val respond_error :
   unit
 (** [respond_error ?status ?request ?ok reqd message] answers [reqd] with
     {!error_json} as the JSON body. [status] defaults to [`Bad_request]. *)
+
+type keeper_body_error
+
+val parse_keeper_workspace_body :
+  config:Workspace.config ->
+  allow_empty:bool ->
+  (Yojson.Safe.t -> ('a, string) result) ->
+  string -> ('a, keeper_body_error) result
+(** Validate and remove the optional workspace identity before decoding
+    tool arguments. The caller dispatches with this same captured config. *)
+
+val respond_keeper_body_error :
+  request:Httpun.Request.t -> Http_reqd.t -> keeper_body_error -> unit

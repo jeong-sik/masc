@@ -103,13 +103,6 @@ let is_transitioning (entry : Keeper_registry.registry_entry) =
   entry.phase = Keeper_state_machine.Draining
   || entry.phase = Keeper_state_machine.Restarting
 
-type up_workspace_error = Workspace.expected_workspace_error =
-  | Invalid_workspace_precondition
-  | Workspace_precondition_failed
-
-let validate_up_workspace ~(config : Workspace.config) args =
-  Workspace.validate_expected_workspace ~config args
-
 type lifecycle_action =
   | Lifecycle_boot
   | Lifecycle_up
@@ -175,7 +168,25 @@ let register_for_up ~config ~name args =
      | Error (Owner.Invalid_name detail) -> refuse `Bad_request detail
      | Error (Owner.Not_recorded detail) -> refuse `Service_unavailable detail)
 
-let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_action)
+let lifecycle_arguments ~action ~name ~tool_name = function
+  | `Assoc fields ->
+      let targets, options = List.partition (fun (key, _) -> String.equal key "name") fields in
+      if not (List.is_empty targets || targets = ["name", `String name]) then
+        Error "body name must match the Keeper in the path and appear at most once"
+      else
+        let args = `Assoc (("name", `String name) :: options) in
+        (match action with
+         | Lifecycle_clear ->
+             (* The preservation flag and audit reason belong to the tool.
+                Validate them only after consuming the HTTP condition. *)
+             Tool_input_validation.check_registered ~name:tool_name args
+         | Lifecycle_up -> Ok args
+         | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset ->
+             if List.is_empty options then Ok args
+             else Error "unexpected Keeper lifecycle arguments")
+  | _ -> Error "request body must be a JSON object"
+
+let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_action)
     state agent_name req reqd =
   let action_wire = lifecycle_action_to_string action in
   let tool_name = lifecycle_action_tool_name action in
@@ -253,71 +264,14 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
           Mcp_server.publication_recovery_availability_provider state;
       }
     in
-    let args_result =
-      match action with
-      | Lifecycle_clear -> (
-          match body_str with
-          | None ->
-              Error "request body is required for clear"
-          | Some raw -> (
-              try
-                let parsed = Yojson.Safe.from_string raw in
-                match parsed with
-                | `Assoc fields ->
-                    (* The check every other caller of the tool passes. The
-                       clear reads [preserve_system_prompt] as absent when it
-                       is misspelled or not a boolean, and what it then takes
-                       away does not come back. *)
-                    Tool_input_validation.check_registered
-                      ~name:tool_name
-                      (`Assoc (("name", `String name) :: List.remove_assoc "name" fields))
-                | _ ->
-                    Error "request body must be a JSON object"
-              with
-              | Yojson.Json_error err ->
-                  Error (Printf.sprintf "invalid json: %s" err)))
-      | Lifecycle_up -> (
-          (* The body carries the create-or-update settings (instructions,
-             mention_targets, ...). Empty body still dispatches name-only so
-             the contract's own validation — not this route — decides what a
-             bare up means. *)
-          match body_str with
-          | None | Some "" -> Ok (`Assoc [("name", `String name)])
-          | Some raw -> (
-              try
-                let parsed = Yojson.Safe.from_string raw in
-                match parsed with
-                | `Assoc fields ->
-                    Ok (`Assoc (("name", `String name) :: List.remove_assoc "name" fields))
-                | _ ->
-                    Error "request body must be a JSON object"
-              with
-              | Yojson.Json_error err ->
-                  Error (Printf.sprintf "invalid json: %s" err)))
-      | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset ->
-          Ok (`Assoc [("name", `String name)])
+    let allow_empty = match action with
+      | Lifecycle_clear -> false
+      | Lifecycle_boot | Lifecycle_up | Lifecycle_shutdown | Lifecycle_reset -> true
     in
-    match args_result with
-    | Error msg ->
-        respond_error ~ok:false reqd msg
+    match parse_keeper_workspace_body ~config ~allow_empty
+        (lifecycle_arguments ~action ~name ~tool_name) body_str with
+    | Error error -> respond_keeper_body_error ~request:req reqd error
     | Ok args ->
-      (* Use the same captured workspace config for admission and dispatch;
-         never resolve the global current workspace again between them. *)
-      match
-        (match action with
-         | Lifecycle_up -> validate_up_workspace ~config args
-         | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear -> Ok args)
-      with
-      | Error Invalid_workspace_precondition ->
-        respond_error ~request:req ~ok:false reqd "invalid expected_workspace precondition"
-      | Error Workspace_precondition_failed ->
-        Http.Response.json_value ~status:`Conflict ~request:req
-          (Server_refusal.json
-             ~code:Server_refusal.Code.(Workspace Workspace_precondition_failed)
-             ~fields:[ "ok", `Bool false ]
-             "workspace changed since identity probe; Keeper was not created")
-          reqd
-      | Ok args ->
         let started_at = Eio.Time.now clock in
         let duration_ms () =
           (Eio.Time.now clock -. started_at) *. 1000.0 |> int_of_float

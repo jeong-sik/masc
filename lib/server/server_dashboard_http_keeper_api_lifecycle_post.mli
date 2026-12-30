@@ -11,7 +11,7 @@ type lifecycle_action =
 val lifecycle_action_to_string : lifecycle_action -> string
 
 val handle_keeper_lifecycle_post :
-  ?body_str:string ->
+  body_str:string ->
   sw:Eio.Switch.t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Time.clock ->
   action:lifecycle_action ->
@@ -23,7 +23,9 @@ val handle_keeper_lifecycle_post :
     keeper instead of dispatching [masc_keeper_up]. Up skips both boot-only
     paths so the dispatch reaches [masc_keeper_up]'s own create-or-update
     contract: the body carries the TOML-level settings and a changed keeper is
-    intentionally stopped and restarted by that contract. *)
+    intentionally stopped and restarted by that contract. All actions check
+    an optional [expected_workspace] before dispatch. A missing body is
+    represented by the empty string and is allowed except for clear. *)
 
 type lifecycle_outcome =
   | Succeeded
@@ -67,16 +69,6 @@ val shutdown_outcome_of_data :
     the name has no lane and no metadata, so there is nothing to pause. Data
     without a matching name and valid operation id or a distinct absence
     receipt is an [Error]. *)
-
-type up_workspace_error =
-  | Invalid_workspace_precondition
-  | Workspace_precondition_failed
-
-val validate_up_workspace :
-  config:Workspace.config -> Yojson.Safe.t -> (Yojson.Safe.t, up_workspace_error) result
-(** Validate an optional canonical base/root precondition before Up dispatch,
-    stripping the HTTP-only field from tool arguments. A mismatched or
-    unreadable receiving workspace fails closed. Other Up clients may omit it. *)
 
 val complete_resume_missing_registry_lane :
   sw:Eio.Switch.t ->

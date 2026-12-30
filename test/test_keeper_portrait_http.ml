@@ -1229,6 +1229,53 @@ let test_pause_keeps_concurrent_phase () =
 
 (* Hold the registered lane while the owner is joining it. A retry in
    this interval is the same durable operation as the initial request. *)
+let test_lifecycle_workspace_before_dispatch () =
+  with_router ~install_owners:true (fun ~config ~fx router ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
+    let base_path = config.Workspace.base_path in
+    let entry = Option.get (Keeper_registry.get ~base_path keeper) in
+    Keeper_wake_flag.set entry.fiber_wakeup false;
+    let meta_path = Keeper_types_profile.keeper_meta_path config keeper in
+    let before = file_state meta_path in
+    let root = Unix.realpath (Workspace.masc_dir config)
+    and base = Unix.realpath base_path in
+    let workspace b r = "expected_workspace", `Assoc ["base_path", `String b; "masc_root", `String r] in
+    let bound = workspace base root in
+    let url action = "/api/v1/keepers/" ^ keeper ^ "/" ^ action in
+    List.iter (fun action ->
+      let payload = if action = "clear" then ["reason", `String "operator requested"] else [] in
+      let send fields = post ~router ~headers (url action) (`Assoc (payload @ fields)) in
+      List.iter (fun (label, status, fields) ->
+        let reply = send fields in
+        check int (action ^ " " ^ label) status reply.status;
+        check bool "rejection has no positive receipt" false
+          Yojson.Safe.Util.(Yojson.Safe.from_string reply.body |> member "ok" |> to_bool))
+        [ "changed root", 409, [workspace base (root ^ "/changed")]
+        ; "changed base", 409, [workspace (base ^ "/changed") root]
+        ; "partial identity", 400, ["expected_workspace", `Assoc ["base_path", `String base]]
+        ; "duplicate identity", 400, [bound; bound]
+        ; "conflicting Keeper", 400, [bound; "name", `String "other"]
+        ; "duplicate Keeper", 400, ["name", `String keeper; "name", `String keeper] ];
+      check int "an invalid body is never treated as an omitted condition" 400
+        (request ~router ~headers ~meth:"POST" ~body:"{" (url action)).status;
+      check int "non-object input is not a command" 400
+        (post ~router ~headers (url action) (`List [])).status;
+      check bool "refusal leaves the same owner" true
+        (Option.exists (fun current -> current == entry) (Keeper_registry.get ~base_path keeper));
+      check bool "refusal leaves the owner state alone" true (file_state meta_path = before);
+      check bool "refusal does not wake a turn" false (Keeper_wake_flag.get entry.fiber_wakeup))
+      ["boot"; "shutdown"; "reset"; "clear"; "up"];
+    (match Keeper_shutdown_store.list_for_keeper ~config ~keeper_name:keeper with
+     | Ok operations -> check int "no shutdown admitted" 0 (List.length operations)
+     | Error error -> fail (Keeper_shutdown_store.error_to_string error));
+    check int "a matching condition does not bypass validation of clear options" 400
+      (post ~router ~headers (url "clear")
+        (`Assoc [bound; "reason", `String "new"; "preserve_system_prompt", `String "yes"])).status;
+    check bool "a malformed clear cannot change metadata" true (file_state meta_path = before);
+    let boot = post ~router ~headers (url "boot") (`Assoc [bound; "name", `String keeper]) in
+    check int "correct workspace admits a live boot" 200 boot.status;
+    check bool "the bound Keeper was actually woken" true (Keeper_wake_flag.get entry.fiber_wakeup))
+
 let test_pending_shutdown_is_not_a_second_submission () =
   with_router ~install_owners:true (fun ~config ~fx router ->
     let headers = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
@@ -1258,17 +1305,20 @@ let test_pending_shutdown_is_not_a_second_submission () =
        ~run:(fun _ -> Eio.Cancel.protect (fun () -> Eio.Promise.await gate)) with
      | Ok () -> ()
      | Error error -> fail (Keeper_lane.start_error_to_string error));
-    let stop expected =
-      let response = post ~router ~headers ("/api/v1/keepers/" ^ keeper ^ "/shutdown") (`Assoc []) in
+    let stop expected body =
+      let response = request ~router ~headers ~meth:"POST" ~body ("/api/v1/keepers/" ^ keeper ^ "/shutdown") in
       check int "shutdown accepted" 200 response.status;
       let body = Yojson.Safe.from_string response.body in
       check string "admission of this request" expected
         Yojson.Safe.Util.(body |> member "shutdown_status" |> to_string);
       Yojson.Safe.Util.(body |> member "operation_id" |> to_string)
     in
-    let id = stop "submitted" in
+    let condition = `Assoc [
+      "base_path", `String (Unix.realpath base_path);
+      "masc_root", `String (Unix.realpath (Workspace.masc_dir config)) ] in
+    let id = stop "submitted" (Yojson.Safe.to_string (`Assoc ["expected_workspace", condition])) in
     check bool "the first lane is still registered" true (Option.is_some (Keeper_registry.get ~base_path keeper));
-    check string "same shutdown operation on retry" id (stop "already_pending");
+    check string "a bodyless retry sees the same shutdown" id (stop "already_pending" "");
     match Keeper_shutdown_store.list_for_keeper ~config ~keeper_name:keeper with
     | Ok [operation] ->
       check string "the one committed operation" id
@@ -1635,6 +1685,7 @@ let () =
       ; test_case "Keeper reads are answered on a worker" `Quick test_keeper_reads_are_answered_on_a_worker
       ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects
       ; test_case "pause preserves draining and restarting phases" `Quick test_pause_keeps_concurrent_phase
+      ; test_case "lifecycle binds both workspace paths before dispatch" `Quick test_lifecycle_workspace_before_dispatch
       ; test_case "a repeated shutdown joins the registered operation" `Quick test_pending_shutdown_is_not_a_second_submission ]
     (* The shared-ledger fixture case runs once under "router-ledger-export"; do not duplicate it here. *)
     (* A suite of its own for the remote TUI consumer: it selects by suite

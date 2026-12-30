@@ -1408,32 +1408,6 @@ let run_resume_owner ~sw ~clock state config ~name request =
           ~name
           ~request)
 
-type directive_request_error =
-  | Invalid_directive_request of string
-  | Directive_workspace_changed
-
-let parse_workspace_directive ~config parse body_str =
-  try
-    let json = Yojson.Safe.from_string body_str in
-    match Workspace.validate_expected_workspace ~config json with
-    | Error Workspace.Invalid_workspace_precondition ->
-      Error (Invalid_directive_request "invalid expected_workspace precondition")
-    | Error Workspace.Workspace_precondition_failed -> Error Directive_workspace_changed
-    | Ok json -> Result.map_error (fun detail -> Invalid_directive_request detail) (parse json)
-  with Yojson.Json_error detail ->
-    Error (Invalid_directive_request ("invalid json: " ^ detail))
-
-let respond_directive_request_error ~request reqd = function
-  | Invalid_directive_request detail ->
-    respond_error ~status:`Bad_request ~request ~ok:false reqd detail
-  | Directive_workspace_changed ->
-    Http.Response.json_value ~status:`Conflict ~request
-      (Server_refusal.json
-         ~code:Server_refusal.Code.(Workspace Workspace_precondition_failed)
-         ~fields:[ "ok", `Bool false ]
-         "workspace changed since identity probe; Keeper directive was not applied")
-      reqd
-
 let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str =
   match extract_keeper_name_for_suffix (Http.Request.path req) keeper_suffix_directive with
   | Error reason -> respond_error reqd reason
@@ -1441,8 +1415,8 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
     let name = Keeper_id.Keeper_name.to_string keeper in
     let config = Mcp_server.workspace_config state in
     (* Admission and every effect below use this same workspace snapshot. *)
-    match parse_workspace_directive ~config parse_keeper_directive_json body_str with
-    | Error error -> respond_directive_request_error ~request:req reqd error
+    match parse_keeper_workspace_body ~config ~allow_empty:false parse_keeper_directive_json body_str with
+    | Error error -> respond_keeper_body_error ~request:req reqd error
     | Ok (Resume_owner request) ->
       (match run_resume_owner ~sw ~clock state config ~name request with
        | Error error ->

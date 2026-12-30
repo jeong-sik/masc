@@ -24,6 +24,7 @@ import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
 import { checkRuntimeCache } from './runtime-cache-reading.mjs'
 import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkKeeperServices } from './keeper-services.mjs'
+import { checkModelAccounts } from './model-accounts.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignByHand } from './theme-design-by-hand.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
@@ -222,6 +223,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       })
     }
     if (journey === 'runtime-cache') return await checkRuntimeCache({ page, origin, size, capture })
+    if (journey === 'model-accounts') return await checkModelAccounts({ page, origin, size, capture })
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -454,6 +456,7 @@ try {
   const journeys = [
     'keeper-prompt',
     'keeper-services',
+    'model-accounts',
     'world',
     'constitution',
     'memory-jobs',

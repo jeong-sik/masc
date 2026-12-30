@@ -172,14 +172,16 @@ export function AccountRow(props: AccountRowProps) {
       <div className="mdl-account-line">
         ${isNumbered && html`<span className="mdl-account-no tnum">${place.index + 1}</span>`}
         <span className="mdl-dot" data-tone=${tone} aria-hidden="true" />
-        <span className="mdl-account-name">${account.label}</span>
-        ${account.login && account.login !== account.label && html`<span className="mdl-account-login" title=${account.login}>${account.login}</span>`}
-        <span className=${account.enabled && account.standing?.state === 'VERIFIED' ? 'sr-only' : 'mdl-account-state'}>
-          ${tone === 'bad' && typeof account.accountFactNotedAt === 'number' && html`<${RefusedAt} at=${account.accountFactNotedAt} />${' '}`}
-          ${(asked !== null && !isKeptOutside) || hasNoProgram(account)
-            ? html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(service.name, account.name)}>${state}</button>`
-            : state}
-        </span>
+        <div className="mdl-account-words">
+          <span className="mdl-account-name">${account.label}</span>
+          ${account.login && account.login !== account.label && html`<span className="mdl-account-login" title=${account.login}>${account.login}</span>`}
+          <span className=${account.enabled && account.standing?.state === 'VERIFIED' ? 'sr-only' : 'mdl-account-state'}>
+            ${tone === 'bad' && typeof account.accountFactNotedAt === 'number' && html`<${RefusedAt} at=${account.accountFactNotedAt} />${' '}`}
+            ${(asked !== null && !isKeptOutside) || hasNoProgram(account)
+              ? html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(service.name, account.name)}>${state}</button>`
+              : state}
+          </span>
+        </div>
         ${mayChange && html`
           <${PopoverMenu}
             align="right" fitViewport=${true} items=${menuItems(props, view, asking, setOpen)}

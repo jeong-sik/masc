@@ -33,25 +33,24 @@
 .mdl-account[data-drop="before"]::after { inset-block-start: -4px; }
 .mdl-account[data-drop="after"]::after { inset-block-end: -4px; }
 
-.mdl-account-line { display: flex; align-items: center; gap: var(--sp-2); min-block-size: 26px; }
+/* The number, the dot and the button stand beside the first line of the words, however many lines those take. */
+.mdl-account-line { --mdl-account-line-h: 26px; display: flex; align-items: flex-start; gap: var(--sp-2); min-block-size: var(--mdl-account-line-h); }
 .mdl-account-line:not(:has(.mdl-close)) { padding-inline-end: var(--sp-2); }
-/* The words give way, not the button at the end. */
 .mdl-account-line > .pm-wrap { flex: none; }
-.mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-/* A long sentence beside a short name breaks itself, not the name. */
-.mdl-account-name { flex: 0 0 auto; max-inline-size: 60%; font-weight: 600; overflow-wrap: anywhere; }
+.mdl-account-line > .mdl-dot { margin-block-start: calc((var(--mdl-account-line-h) - 8px) / 2); }
+.mdl-account-no { min-inline-size: 1ch; color: var(--fg-3); font-size: var(--fs-12); font-variant-numeric: tabular-nums; line-height: var(--mdl-account-line-h); }
+/* What is said of the account stands at the end of the line, and under the name where the two do not fit beside each other. */
+.mdl-account-words { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--sp-2); min-inline-size: 0; }
+.mdl-account-name { min-inline-size: 0; padding-block-start: calc((var(--mdl-account-line-h) - 1lh) / 2); font-weight: 600; overflow-wrap: anywhere; }
 /* Whose account it is. Where there is little room, this is what gives way. */
-.mdl-account-login { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; color: var(--fg-3); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
-.mdl-account-name:not(:has(+ .mdl-account-login)), .mdl-account-login { margin-inline-end: auto; }
-.mdl-account-state { color: var(--fg-3); font-size: var(--fs-12); text-align: end; }
-/* Beside a login there is no room left for a sentence, so it goes under the two. */
-.mdl-account-line:has(.mdl-account-login):has(.mdl-account-state) { flex-wrap: wrap; row-gap: 0; }
-.mdl-account-line:has(.mdl-account-state) > .mdl-account-login { flex: 1 1 0; }
-.mdl-account-login ~ .mdl-account-state { flex: 0 0 100%; order: 1; padding-inline-start: calc(8px + var(--sp-2)); text-align: start; }
-.mdl-account--numbered .mdl-account-login ~ .mdl-account-state { padding-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
-.mdl-account-when { margin-inline-end: var(--sp-1); color: var(--fg-3); white-space: nowrap; }
-.mdl-account .mdl-dot[data-tone="rest"] ~ .mdl-account-state { color: var(--warn-fg); }
-.mdl-account .mdl-dot[data-tone="bad"] ~ .mdl-account-state { color: var(--err-fg); }
+.mdl-account-name:has(+ .mdl-account-login) { flex: none; max-inline-size: 60%; }
+.mdl-account-login { flex: 1 1 0; min-inline-size: 0; overflow: hidden; color: var(--fg-3); font-size: var(--fs-12); text-overflow: ellipsis; white-space: nowrap; }
+.mdl-account-state { min-inline-size: 0; color: var(--fg-3); font-size: var(--fs-12); }
+/* Beside a login there is no room left for a sentence. */
+.mdl-account-login ~ .mdl-account-state { flex: 0 0 100%; }
+.mdl-account-when { margin-inline-end: var(--sp-1); color: var(--fg-3); }
+.mdl-account .mdl-dot[data-tone="rest"] ~ .mdl-account-words .mdl-account-state { color: var(--warn-fg); }
+.mdl-account .mdl-dot[data-tone="bad"] ~ .mdl-account-words .mdl-account-state { color: var(--err-fg); }
 /* What is said of an account stands under its name. */
 .mdl-account > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note, .mdl-answers) { margin-inline: calc(8px + var(--sp-2)) var(--sp-2); }
 .mdl-account--numbered > :is(.mdl-usages, .mdl-hint, .mdl-inline, .mdl-note, .mdl-answers) { margin-inline-start: calc(1ch + var(--sp-2) + 8px + var(--sp-2)); }
@@ -110,6 +109,7 @@
   .mdl-usage-back { grid-column: 1 / -1; }
   .mdl-usage-back:empty { display: none; }
 }
+:root[data-mobile="true"] .mdl-account-line:has(.mdl-close) { --mdl-account-line-h: var(--mobile-touch-target-min); }
 :where(:root[data-mobile="true"]) .mdl-job-side .btn-ghost { min-inline-size: var(--mobile-touch-target-min); }
 :root[data-mobile="true"] .mdl-usages { grid-template-columns: minmax(0, auto) minmax(32px, 1fr) auto; row-gap: var(--sp-1); }
 :root[data-mobile="true"] .mdl-usage { row-gap: 0; }

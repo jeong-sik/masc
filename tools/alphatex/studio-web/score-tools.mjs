@@ -13,7 +13,7 @@ const durationNames = ['온음표', '2분음표', '4분음표', '8분음표', '1
 // operate on the selection the musician sees, even without a Keeper.
 export function scoreTools(host, actions) {
   host.innerHTML = `
-    <div class="ms-group">
+    <div class="ms-group ms-joined">
       <button data-tool="prev" aria-label="이전 마디">‹</button>
       <details class="ms-popover" data-tool="jump">
         <summary title="마디 번호로 구간 선택"><span data-tool="scope"></span>⌄</summary>

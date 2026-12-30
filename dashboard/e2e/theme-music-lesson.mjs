@@ -1,6 +1,45 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
+// In a bar the buttons, fields and menus are equally high, those on one line have
+// one middle, and none lies over the next.
+const checkBars = (app, width) => app.evaluate((root, width) => {
+  for (const bar of root.querySelectorAll('.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-inspector')) {
+    const boxes = [...bar.querySelectorAll('button,summary,select,input:not([type=range])')]
+      .filter(el => el.checkVisibility() && !el.closest('.ms-popover > div'))
+      .map(el => ({ name: el.dataset.el ?? el.dataset.tool ?? el.dataset.edit ?? el.textContent.trim(), box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width && box.height)
+      .sort((a, b) => Math.abs(a.box.top - b.box.top) > 0.5 ? a.box.top - b.box.top : a.box.left - b.box.left)
+    const wrong = boxes.filter(({ box }, i) => {
+      const before = boxes[i - 1]?.box
+      if (Math.abs(box.height - boxes[0].box.height) > 0.5) return true
+      // A finger needs a phone's button to be as wide as it is high.
+      if (width < 480 && box.width < box.height - 0.5) return true
+      if (!before || box.top >= before.bottom) return false
+      return Math.abs(box.top - before.top) > 0.5 || box.left < before.right - 1.5
+    })
+    if (wrong.length) throw new Error(width + ' ' + bar.className + ' ' + JSON.stringify(wrong))
+  }
+}, width)
+
+// Each menu opens inside the screen, and what is in it stays in it and is not squeezed.
+const checkMenus = (app, width) => app.evaluate(async (root, width) => {
+  for (const menu of root.querySelectorAll('.ms-popover')) {
+    if (!menu.querySelector(':scope > summary')?.checkVisibility()) continue
+    menu.open = true
+    // It fills its fields once the browser has reported it open.
+    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)))
+    const panel = menu.querySelector(':scope > div').getBoundingClientRect()
+    const wrong = [...menu.querySelectorAll(':scope > div :is(button,select,input,label,output)')]
+      .filter(el => el.checkVisibility())
+      .map(el => ({ name: el.textContent.trim() || el.ariaLabel, box: el.getBoundingClientRect() }))
+      .filter(({ name, box }) => box.left < panel.left - 0.5 || box.right > panel.right + 0.5 || name?.length > 1 && box.width < 16)
+    menu.open = false
+    if (panel.left < 0 || panel.right > innerWidth + 0.5 || wrong.length)
+      throw new Error(width + ' ' + menu.textContent.trim().slice(0, 20) + ' ' + JSON.stringify({ panel, wrong }))
+  }
+}, width)
+
 // Follow the whole lesson with a real pointer and keyboard. It reaches note
 // entry, dragging a length, ties, bars, meter, keys, playback and the scales.
 export async function checkLesson(page, app, directory) {
@@ -95,16 +134,21 @@ export async function checkLesson(page, app, directory) {
   await shot('scale-practice')
   await app.locator('[data-scale=run]').click()
   await app.locator('[data-el=scalePractice] .is-sounding').waitFor({ state: 'detached' })
-  await page.setViewportSize({ width: 390, height: 844 })
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await checkBars(app, width)
+    await checkMenus(app, width)
+  }
   await tool('clear').click()
   // Between the row above the score and the lesson below it.
   await note(0).evaluate(el => el.scrollIntoView({ block: 'center' }))
-  // The row above the score takes more lines now. A click must not move the note.
+  // The row above the score has other buttons now. A click must not move the note.
   const pressed = await note(0).boundingBox()
   await page.mouse.click(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2)
   await edit('longer').waitFor()
   const held = await note(0).boundingBox()
   assert(Math.abs(held.y - pressed.y) < 2, JSON.stringify({ pressed, held }))
+  await checkBars(app, 390)
   await app.screenshot({ path: join(directory, 'phone-music-note-picked.png'), animations: 'disabled' })
   await lesson('close').click()
   await el('lesson').waitFor({ state: 'hidden' })

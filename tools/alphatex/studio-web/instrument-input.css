@@ -14,13 +14,6 @@
   --key-face:var(--bg-0);
   --key-ink:var(--fg-1);
 }
-.music-studio .ms-instrument > summary {
-  background:var(--bg-2);
-  border:0;
-  border-bottom:1px solid var(--line-1);
-  padding:7px 11px;
-  font-weight:600;
-}
 .ms-in-row {
   display:flex;
   flex-wrap:wrap;

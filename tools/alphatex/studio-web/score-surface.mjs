@@ -518,7 +518,10 @@ export function scoreSurface(host, actions) {
     if (e.ctrlKey || e.metaKey) {
       const edit = { a: () => actions.select(state.track.notes.map(n => n.id)),
         c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[key]
-      if (e.shiftKey || !edit) return
+      if (e.shiftKey) return
+      // The Studio saves. What is being typed belongs to it.
+      if (key === 's') keepTyped()
+      if (!edit) return
       e.preventDefault()
       edit()
       return

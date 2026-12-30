@@ -475,6 +475,11 @@ it('opens the manual beside the score, and tries one task from it on a practice 
   // The score has a use for Escape as well, and gets it once the manual is closed.
   ask(field('paper'), { key: 'Escape' })
   expect(field('manualMenu').open).toBe(false)
+  // After a click beside the controls the page holds the focus.
+  ask(document.body)
+  expect(field('manualMenu').open).toBe(true)
+  ask(document.body, { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
   ask(field('paper'))
   const name = field('manualMenu').querySelector('summary')
   field('learn').focus()
@@ -494,6 +499,57 @@ it('opens the manual beside the score, and tries one task from it on a practice 
   field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
   for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
   expect(at()).toBe(5)
+})
+
+it('takes back one thing for each press of Escape, however long it is held', async () => {
+  const { host, field, edit, bar } = await studio([lead([note('a', 0, 67)]), second([])])
+  const ask = (key, target = document.body, more) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  press(host, 'a')
+  ask('?')
+  ask('Escape')
+  ask('Escape', document.body, { repeat: true })
+  ask('Escape', field('paper'), { repeat: true })
+  expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '음 1개'])
+  ask('Escape')
+  expect(edit('scope').textContent).toBe('')
+  // A menu that has the focus goes before the manual does.
+  bar(1)
+  ask('?')
+  edit('meterMenu').open = true
+  ask('Escape', edit('beats'))
+  expect([edit('meterMenu').open, field('manualMenu').open]).toEqual([false, true])
+  ask('Escape')
+  expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '1마디'])
+})
+
+it('opens the numbers of a picked note in the score for one edit, and folds them again', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 67)])])
+  const ask = (key, target) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  press(host, 'a')
+  expect(field('noteValues').hidden).toBe(true)
+  ask('i', field('paper'))
+  expect([field('noteValues').hidden, document.activeElement]).toEqual([false, field('pitch')])
+  // Nothing has been typed yet. It can still be put away without a keyboard.
+  field('cancelProperties').click()
+  expect([field('noteValues').hidden, field('undo').disabled]).toEqual([true, true])
+  host.querySelector('[data-tool=properties]').click()
+  field('pitch').value = '69'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  ask('Enter', field('pitch'))
+  expect([field('noteValues').hidden, document.activeElement]).toEqual([true, field('paper')])
+  expect((await saved()).notes).toEqual({ Lead: [[0, 69, 480]] })
+})
+
+it('saves the fret that is being typed, without another key to put it in', async () => {
+  const { host, field, command } = await studio([lead([note('a', 0, 67)])])
+  const saves = () => command.mock.calls.filter(([request]) => request.op === 'save')
+  const ask = (key, more) => field('paper').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  press(host, 'a')
+  ask('5')
+  ask('s', { metaKey: true })
+  await vi.waitFor(() => expect(saves()).toHaveLength(1))
+  expect(saves()[0][0].parts[0].notes).toMatchObject([{ tick: 0, pitch: 69 }])
 })
 
 it('goes on with the practice score as it was left when another task is tried', async () => {

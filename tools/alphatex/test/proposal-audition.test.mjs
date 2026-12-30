@@ -81,6 +81,33 @@ test('auditions a saved range with the entering guitar, exact tempo changes and 
   }
 })
 
+test('hears new drums in the place of the drums of the file, which share their channel', async () => {
+  const stop = new AbortController(), heard = []
+  const audition = proposalAudition({ signal: stop.signal, createPlayer: listener => ({ stop() {}, close() {}, async play(make) {
+    heard.push(midiSourcePattern(importMidiSource(await make())))
+    listener.began()
+  } }) }, error => assert.fail(error))
+  const ch = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+  const root = await mkdtemp(join(tmpdir(), 'studio-audition-'))
+  try {
+    const original = Buffer.from(await encodeMidiFile({ division: 480, tracks: [
+      [ch(0, 0x90, 60, 80), ch(960, 0x80, 60, 0), { tick: 960, kind: 'meta', type: 0x2f, data: [] }],
+      [ch(0, 0x99, 38, 90), ch(240, 0x89, 38, 0), ch(480, 0x99, 38, 90), ch(720, 0x89, 38, 0), { tick: 960, kind: 'meta', type: 0x2f, data: [] }],
+    ] }))
+    const song = await studioCommand(root, { op: 'import', name: 'Beat.mid', data: original.toString('base64') })
+    const drums = song.tracks.find(track => track.channel === 9)
+    const proposal = { project_id: song.id, expected_revision: song.revision, part_id: drums.id, replace: true, start_tick: 0, end_tick: 960,
+      new_part: { name: 'Beat', percussion: true }, channel: 9, notes: [{ tick: 120, duration: 480, pitch: 38, velocity: 70 }] }
+    assert.equal(await audition.play({ song, proposal, proposed: true, sound: { program: 0 } }), true)
+    assert.deepEqual(heard[0].notes.map(n => [n.channel, n.pitch, n.start, n.duration]).sort((a, b) => a[0] - b[0]), [[0, 60, 0, 960], [9, 38, 120, 480]])
+    assert.equal(await audition.play({ song, proposal, proposed: false }), true)
+    assert.deepEqual(heard[1].notes.filter(n => n.channel === 9).map(n => n.start), [0, 480])
+  } finally {
+    stop.abort()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('says of each audition whether it began, and why it did not', async () => {
   const stop = new AbortController(), broken = []
   let host

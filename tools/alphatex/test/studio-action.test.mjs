@@ -286,6 +286,29 @@ test('a range is given back with its corrections, and the rest stays as it was',
   assert.deepEqual(pick(later, 'added', 'removed'), [1, 3])
 })
 
+test('a phrase for the bars of a track is tried where their notes were, on the channel of the track', async t => {
+  const { song, tracks, change, refusal, open } = await riff(t)
+  const [bass, drums] = await tracks(), draft_part_id = randomUUID()
+  const kit = { name: 'Beat', percussion: true }
+  const over = (track, start_tick, end_tick) => ({ part_id: track.id, start_tick, end_tick })
+  const beat = { draft_part_id, new_part: kit, notes: [note(0, 38, 240), note(480, 42)] }
+  // Beside the drums that stay, the same key would sound twice at once.
+  await refusal('validate_phrase', song.revision, beat)
+  assert.equal((await change('validate_phrase', song.revision, { ...beat, replaces: over(drums, 0, 1920) })).channel, 9)
+  assert.equal((await change('validate_phrase', song.revision,
+    { draft_part_id, new_part: { name: 'Bass', program: 33 }, notes: [note(0, 40, 1920)], replaces: over(bass, 0, 1920) })).channel, 1)
+  // What the bars do not hold stays, so a note cannot run into it.
+  await refusal('validate_phrase', song.revision,
+    { draft_part_id, new_part: { name: 'Bass', program: 33 }, notes: [note(0, 40, 2000)], replaces: over(bass, 0, 1920) })
+  const piano = { ...beat, new_part: { name: 'Piano', program: 0 }, replaces: over(drums, 0, 1920) }
+  assert.match((await refusal('validate_phrase', song.revision, piano)).message, /percussion:true/)
+  await refusal('validate_phrase', song.revision, { ...beat, replaces: over(bass, 0, 1920) })
+  // The musician can also add it as a part, which needs an instrument.
+  const unnamed = { draft_part_id, new_part: { name: 'Bass' }, notes: [note(0, 40, 1920)], replaces: over(bass, 0, 1920) }
+  assert.match((await refusal('validate_phrase', song.revision, unnamed)).message, /MIDI program/)
+  assert.equal((await open()).revision, song.revision)
+})
+
 test('only what is said is taken away, and an emptied track stays', async t => {
   const { song, tracks, change, refusal, open } = await riff(t)
   const lead = (await tracks())[2], barTwo = { part_id: lead.id, start_tick: 1920, end_tick: 3840 }

@@ -1,4 +1,4 @@
-import { movedTonic, semitonesTo, tonics } from './harmony.mjs'
+import { drumChannel, movedTonic, semitonesTo, tonics } from './harmony.mjs'
 import { keyLabel, signedKeys } from './key-signature.mjs'
 import { activeKeys } from './score-numbered.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
@@ -7,6 +7,7 @@ const units = [1, 2, 4, 8, 16, 32, 64]
 const meters = ['2/4', '3/4', '4/4', '6/8']
 const written = tonic => tonic.replace('b', '♭').replace('#', '♯')
 const ideas = ['리듬을 더 잘게', '멜로디를 꾸며서', '더 단순하게', '마지막 박에 필인을 넣어서', '분위기를 어둡게']
+const drumIdeas = ['리듬을 더 잘게', '고스트 노트를 넣어서', '더 단순하게', '마지막 박에 필인을 넣어서', '하프타임으로']
 const semitones = by => by === 0 ? '같은 조' : Math.abs(by) + '반음 ' + (by < 0 ? '아래' : '위')
 
 // What can be done to the notes or the bars that are picked. The row stays there
@@ -181,7 +182,7 @@ export function scoreEditBar(host, actions) {
     const key = keyAt(state.range.startTick)
     showKeys(key?.tonic ?? 'C', key?.scale ?? 'major')
   }
-  ui.ideas.append(...ideas.map(text => {
+  const showIdeas = drums => ui.ideas.replaceChildren(...(drums ? drumIdeas : ideas).map(text => {
     const button = document.createElement('button')
     button.type = 'button'
     button.textContent = text
@@ -200,6 +201,7 @@ export function scoreEditBar(host, actions) {
     roster?.abort()
     if (!ui.varyMenu.open || !state?.range) return
     only(ui.varyMenu)
+    showIdeas(state.track.channel === drumChannel)
     const read = roster = new AbortController()
     showKeepers([])
     writeLabel(ui.varyHint, '이 곡에 초대한 Keeper를 읽는 중입니다.')

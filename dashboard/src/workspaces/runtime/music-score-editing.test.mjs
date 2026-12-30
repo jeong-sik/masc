@@ -188,8 +188,8 @@ it('saves, asks a Keeper for a variation of the selected bars, and puts the answ
   edit('varyForm').requestSubmit()
   await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
   const request = notify.mock.calls[0][0]
-  expect(request).toMatchObject({ project_id: 'duo', expected_revision: 'r2', part_id: 'lead', start_tick: 0, end_tick: 1920, keeper: 'music-sensei' })
-  expect(request.instruction).toContain('셋잇단을 넣어 줘')
+  expect(request).toMatchObject({ project_id: 'duo', expected_revision: 'r2', part_id: 'lead', start_tick: 0, end_tick: 1920,
+    replace: true, keeper: 'music-sensei', instruction: '셋잇단을 넣어 줘' })
   expect(edit('varyMenu').open).toBe(false)
 
   record = { ...record, state: 'proposed', channel: 3, new_part: { name: 'Variation', program: 0 },
@@ -203,6 +203,32 @@ it('saves, asks a Keeper for a variation of the selected bars, and puts the answ
   field('redo').click()
   expect((await saved()).notes).toEqual({ Lead: [[0, 72, 960], [960, 71, 960]] })
   expect(action.mock.calls.some(([kind]) => kind === 'apply_arrangement')).toBe(false)
+})
+
+it('has a Keeper vary bars of drums, and offers the answer only in their place', async () => {
+  let record
+  const action = vi.fn(async (kind, fields) => {
+    if (kind === 'list_arrangements') return { items: record ? [record] : [], next_offset: null }
+    if (kind === 'request_arrangement') record = { ...fields, state: 'proposed', channel: 9, new_part: { name: 'Beat', percussion: true },
+      notes: [{ tick: 0, duration: 240, pitch: 38, velocity: 80 }, { tick: 480, duration: 240, pitch: 42, velocity: 80 }] }
+    return record
+  })
+  const kit = { id: 'kit', name: 'Kit', channel: 9, notes: [note('a', 0, 38), note('b', 960, 36), note('c', 1920, 38)] }
+  const { host, edit, bar, saved } = await studio([kit], {
+    arrangements: { action, notify: vi.fn() }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(1)
+  expect(edit('varyMenu').hidden).toBe(false)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  edit('wish').value = '마지막 박에 필인'
+  edit('varyForm').requestSubmit()
+  const panel = name => host.querySelector('[data-el=arrangePanel] [data-k=' + name + ']')
+  await vi.waitFor(() => expect(panel('put').closest('[hidden]')).toBeNull())
+  // A second set of drums would clash with the one that stays.
+  expect([panel('swap').hidden, panel('take').hidden, panel('apply').hidden]).toEqual([false, true, true])
+  panel('put').click()
+  expect((await saved()).notes).toEqual({ Kit: [[0, 38, 240], [480, 42, 240], [1920, 38, 480]] })
 })
 
 it('does not send the bars when the song could not be saved first', async () => {

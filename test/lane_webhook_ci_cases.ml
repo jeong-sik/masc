@@ -1,4 +1,4 @@
-(* Exercise the installed recipe, including its four real endpoint filters.
+(* Exercise the installed recipe, including its three real endpoint filters.
    A sender delivers the same workflow event to each configured endpoint. *)
 open Alcotest
 open Masc
@@ -71,16 +71,23 @@ let install_lane ~config ~base_path ~directory =
                      |> ok Edit.refusal_message);
   bindings
 
-let payload ?(repository = "example/project") ?(path = ".github/workflows/verify.yml")
-    ?(event = "pull_request") ?(status = "completed") ?(attempt = 1) conclusion =
+let payload ?(repository = "example/project") ?(head_repo = Some "example/project")
+    ?(path = ".github/workflows/verify.yml") ?(action = "completed")
+    ?(event = "pull_request") ?(status = "completed") ?(attempt = 1) ?(run = 581)
+    ?(sha = String.make 40 'a') conclusion =
+  let head_repository = match head_repo with
+    | Some name -> `Assoc ["full_name", `String name]
+    | None -> `Null
+  in
   `Assoc
-    [ "action", `String "completed"
+    [ "action", `String action
     ; "repository", `Assoc ["full_name", `String repository]
     ; "workflow", `Assoc ["path", `String path]
     ; "workflow_run", `Assoc
-        [ "id", `Int 581
+        [ "id", `Int run
         ; "run_attempt", `Int attempt
-        ; "head_sha", `String (String.make 40 'a')
+        ; "head_sha", `String sha
+        ; "head_repository", head_repository
         ; "event", `String event
         ; "status", `String status
         ; "conclusion", `String conclusion
@@ -121,37 +128,60 @@ let route ~config ~base_path ~await bindings =
   List.iter (fun (id,body) ->
       check (list string) id [] (deliver id body))
     [ "other-repo", payload ~repository:"example/elsewhere" "success"
+    ; "fork-pass", payload ~head_repo:(Some "outside/fork") "success"
+    ; "fork-failure", payload ~head_repo:(Some "outside/fork") "failure"
+    ; "fork-attention", payload ~head_repo:(Some "outside/fork") "action_required"
+    ; "missing-head", payload ~head_repo:None "success"
     ; "other-workflow", payload ~path:".github/workflows/stats.yml" "success"
     ; "unrelated-trigger", payload ~event:"push" "success"
+    ; "not-completed", payload ~action:"requested" "success"
     ; "incomplete", payload ~status:"in_progress" "success"
+    ; "bad-run", payload ~run:0 "success"
     ; "bad-attempt", payload ~attempt:0 "success"
     ; "no-verdict", payload "neutral"
+    ; "skip", payload "skipped"
+    ; "stale", payload "stale"
+    ; "new-conclusion", payload "unrecognized"
     ];
   let pass = transfer "passed" first in
   check string "redelivery names the original receipt" pass (transfer "passed" first);
   let failed = transfer "failed" (payload ~attempt:2 "failure") in
   let timeout = transfer "timeout" (payload ~attempt:3 "timed_out") in
   let cancelled = transfer "cancelled" (payload ~attempt:4 "cancelled") in
+  let approval = transfer "attention" (payload ~attempt:5 "action_required") in
+  let startup = transfer "startup" (payload ~attempt:6 "startup_failure") in
+  (* A different delivery of an older run is still evidence for that run.
+     The static wiring does not certify the current PR's head. *)
+  let previous = payload ~run:580 ~sha:(String.make 40 'b') "failure" in
+  let older = transfer "previous" previous in
+  let attention = List.sort String.compare [timeout; cancelled; approval; startup] in
   let queued keeper_name =
     Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name
     |> List.map (fun (id, _, _) -> id)
     |> List.sort String.compare
   in
-  await (fun () -> List.mem cancelled (queued coordinator));
+  await (fun () ->
+    List.mem pass (queued reviewer)
+    && List.for_all (fun id -> List.mem id (queued builder)) [failed; older]
+    && List.for_all (fun id -> List.mem id (queued coordinator)) attention);
   check (list string) "only the matching pass reaches the reseated group" [pass] (queued reviewer);
-  check (list string) "rerun failures reach one builder" [failed] (queued builder);
+  check (list string) "a rerun and a previous head reach the builder as distinct events"
+    (List.sort String.compare [failed; older]) (queued builder);
   check (list string) "indeterminate results reach the selected Keeper"
-    (List.sort String.compare [timeout; cancelled]) (queued coordinator);
-  let evidence keeper =
-    Ingress.read_evidence ~config ~access:(Keeper keeper) ~event_id:failed |> ok Fun.id
+    attention (queued coordinator);
+  let evidence keeper event_id =
+    Ingress.read_evidence ~config ~access:(Keeper keeper) ~event_id |> ok Fun.id
   in
-  check bool "the first recipient has no grant for the rerun" true (Option.is_none (evidence reviewer));
-  match evidence builder with
-  | None -> fail "the builder needs the rerun's evidence to compare it with the current head"
-  | Some receipt ->
-      let body = Yojson.Safe.Util.member "payload" receipt in
-      check bool "the builder can read the commit, run ID and attempt together" true
-        (Yojson.Safe.equal (Yojson.Safe.from_string (payload ~attempt:2 "failure")) body)
+  check bool "the first recipient has no grant for the rerun" true
+    (Option.is_none (evidence reviewer failed));
+  List.iter (fun (id, expected) ->
+    match evidence builder id with
+    | None -> fail "the builder needs the evidence to compare it with the current head"
+    | Some receipt ->
+        let body = Yojson.Safe.Util.member "payload" receipt in
+        check bool "the builder can read the commit, run ID and attempt together" true
+          (Yojson.Safe.equal (Yojson.Safe.from_string expected) body))
+    [failed, payload ~attempt:2 "failure"; older, previous]
 
 let check_installed ~await ~reconcile clock config directory base_path =
   ignore (Workspace.init config ~agent_name:None);

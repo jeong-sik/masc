@@ -1,7 +1,7 @@
 open Alcotest
 module Selection = Masc.Browser_selection
 module Lane = Browser_lane
-let empty : Selection.snapshot = {live_activity=Lane.Enabled;live_clients=[];live_space_presence=[]}
+let empty : Selection.snapshot = {live_activity=Lane.Enabled;live_clients=[];live_space_presence=[];doubts=[]}
 let client digit transport : Lane.client_info =
   let id="00000000-0000-4000-8000-00000000000" ^ digit in
   let client_id = match Lane.client_id_of_string id with Ok id -> id | Error error -> fail error in
@@ -44,6 +44,37 @@ let test_connections () =
   let second=client "3" Lane.Ego_task_space in
   check bool "connected identity ambiguity needs a browser choice" true
     (choose (present [listed;second])=Error (Selection.Ambiguous_browsers [route listed;route second]))
+(* ego lite has the operator's sign-ins. The turn passes to masc's own browser
+   when ego lite has nothing to give, and not while it is about to. *)
+let test_turns () =
+  let ego=client "1" Lane.Ego_task_space and other_ego=client "3" Lane.Ego_task_space in
+  let own={(client "2" Lane.Ego_task_space) with browser=Lane.Masc_browser} in
+  let choose clients doubts=choose {(present clients) with doubts} in
+  let gives name info observed=check bool name true
+    (observed=Ok {Selection.route=route info;reason=Selection.Existing_login}) in
+  let waits name observed=check bool name true (observed=Error Selection.Observations_incomplete) in
+  let ego_is doubt=[Lane.Ego_lite,doubt] and own_is doubt=[Lane.Masc_browser,doubt] in
+  gives "ego lite goes first" ego (choose [own;ego] []);
+  gives "without ego lite the other browser has the turn" own (choose [own] []);
+  gives "an ego lite that failed passes the turn on" own (choose [own] (ego_is Selection.Unread));
+  waits "a Space of ego lite that is opening keeps the turn" (choose [own] (ego_is Selection.Settling));
+  waits "an ego lite with a connection keeps the turn" (choose [own;ego] (ego_is Selection.Unread));
+  List.iter (fun doubt -> gives "what becomes of the other browser does not reach ego lite" ego
+    (choose [own;ego] (own_is doubt))) [Selection.Settling;Selection.Unread];
+  waits "nothing left to choose is not the same as no browser" (choose [] (ego_is Selection.Unread));
+  (* The live lane without a client takes the same turns. *)
+  let unnamed clients doubts=
+    let snapshot={(present clients) with doubts} in
+    Selection.choose ~bound:false ~snapshot (Selection.Exact (Lane.Live_route None))
+    |> Result.map (fun (chosen:Selection.selected) -> Selection.target ~verb:Lane.Tabs_list ~snapshot chosen.route) in
+  check bool "a Space of ego lite that is opening keeps the live lane" true
+    (unnamed [own] (ego_is Selection.Settling)=Error Selection.Observations_incomplete);
+  check bool "an ego lite that failed leaves the live lane to the other browser" true
+    (unnamed [own] (ego_is Selection.Unread)=Ok (Ok own));
+  check bool "with no connection the live lane says so" true
+    (unnamed [] (ego_is Selection.Settling)=Ok (Error Lane.No_live_client));
+  check bool "several ego connections are not settled by the other browser" true
+    (choose [own;ego;other_ego] []=Error (Selection.Ambiguous_browsers [route ego;route other_ego]))
 let test_explicit_binding () =
   let workflow=match Lane.Native_workflow.of_json (`Assoc ["tabId",`Int 1;
     "expectedUrl",`String "https://example.test/";"steps",`List [];"maxChars",`Int 1000]) with
@@ -242,7 +273,7 @@ let test_multi_worker_inventory () =
     let space_presence=List.filter_map (fun (client:Lane.client_info) ->
       Option.map (fun (space:Lane.ego_space) -> client.client_id,
         {Masc.Browser_ego_space_observation.space_id=space.id;observed_at=42.;state=Present}) client.space) clients in
-    {instance_id;published={Masc.Browser_addon_observation.clients;
+    {instance_id;browser=Lane.Ego_lite;published={Masc.Browser_addon_observation.clients;
       space_presence;
       client_rows=List.map (fun (client:Lane.client_info) -> Masc.Browser_addon_observation.publish_client client
         ~space_observation:None ~space_presence:(List.assoc_opt client.client_id space_presence)) clients;
@@ -275,7 +306,7 @@ let test_multi_worker_inventory () =
       (member "clients" unavailable |> Yojson.Safe.Util.to_list |> List.hd |> member "spacePresence"
        =Masc.Browser_ego_space_observation.presence_to_json presence))
     [Masc.Browser_ego_space_observation.Missing;Unknown (Transport_unavailable "offline")];
-  let issue=I.Source_unready {instance_id="starting";message="worker has not started"} in
+  let issue=I.Source_unready {instance_id="starting";browser=Lane.Ego_lite;reason=Masc.Lane_addon_unready.Starting;message="worker has not started"} in
   let partial=report ~issues:[issue] [first] in
   check (list string) "a failed sibling does not erase valid manual choices" [Lane.client_id_to_string ego.client_id] (ids partial);
   check bool "incomplete observations never offer no-browser fallback" true
@@ -289,7 +320,7 @@ let test_multi_worker_inventory () =
     [Lane.client_id_to_string another.client_id] (ids duplicated);
   check bool "duplicate issue carries the original owners" true
     (member "inventoryIssues" duplicated=I.issues_to_json [I.Duplicate_client {client_id=ego.client_id;instances=["duplicate";"first"]};
-      I.Duplicate_ego_space {space_id=51;instances=["duplicate";"first"]}]);
+      I.Duplicate_ego_space {browser=Lane.Ego_lite;space_id=51;instances=["duplicate";"first"]}]);
   let second_ego={(client "3" Lane.Ego_task_space) with browser=Lane.Ego_lite;space=Some {id=52;name="Second Goal"}} in
   let independent=report [first;observation "second Goal" [second_ego]] in
   check int "distinct Spaces retain both live clients" 2 (List.length (ids independent));
@@ -298,7 +329,7 @@ let test_multi_worker_inventory () =
   let aliased=report [first;observation "alias" [alias]] in
   check (list string) "native Space aliases exclude every conflicting client" [] (ids aliased);
   check bool "native Space conflict carries producer identities" true
-    (member "inventoryIssues" aliased=I.issues_to_json [I.Duplicate_ego_space {space_id=51;instances=["alias";"first"]}])
+    (member "inventoryIssues" aliased=I.issues_to_json [I.Duplicate_ego_space {browser=Lane.Ego_lite;space_id=51;instances=["alias";"first"]}])
 
 let test_ego_user_owned_inventory () =
   let module I=Masc.Browser_connection_inventory in
@@ -307,7 +338,7 @@ let test_ego_user_owned_inventory () =
      needs. *)
   let observation instance_id clients unavailable : I.observation =
     let presence = (present clients).live_space_presence in
-    {instance_id;published={Masc.Browser_addon_observation.clients;
+    {instance_id;browser=Lane.Ego_lite;published={Masc.Browser_addon_observation.clients;
       space_presence=presence;client_rows=List.map (fun (client:Lane.client_info) ->
         Masc.Browser_addon_observation.publish_client client ~space_observation:None
           ~space_presence:(List.assoc_opt client.client_id presence)) clients;
@@ -360,6 +391,7 @@ let () = run "browser selection" ["policy",[
   test_case "user-owned ego Space refusal surfaces as an inventory issue" `Quick test_ego_user_owned_inventory;
   test_case "Goal Space assignment and reconnect preserve browser identity" `Quick test_goal_space_default;
   test_case "connected login and connected browsers" `Quick test_connections;
+  test_case "browsers take turns" `Quick test_turns;
   test_case "exact browser binding" `Quick test_explicit_binding;
   test_case "native workflow retains its original browser" `Quick test_native_workflow_binding;
   test_case "activity eligibility" `Quick test_eligibility;

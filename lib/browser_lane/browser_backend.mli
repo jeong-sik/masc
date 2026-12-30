@@ -5,9 +5,13 @@
     The transport stays on the client. A new source is a new constructor,
     and every reader matches on [t] without a catch-all. *)
 
-(** [all] (derived) lists every source in constructor order. *)
+(** [all] (derived) lists every source in constructor order, which is the
+    order an automatic choice prefers them in. *)
 type t =
   | Ego  (** the ego lite task space masc opens *)
+  | Masc
+      (** a task space of the Chromium masc runs itself
+          (RFC-browser-of-mascs-own). It answers the same SDK as ego lite. *)
 [@@deriving enumerate]
 
 (** The lane a Keeper names for this source. *)

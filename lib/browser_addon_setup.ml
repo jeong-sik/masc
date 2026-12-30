@@ -62,6 +62,7 @@ let error_message = function
    manifest's own id and source must be the same; [apply] checks them. *)
 let package_folder = function
   | Browser_lane.Backend.Ego -> "ego"
+  | Browser_lane.Backend.Masc -> "masc"
 let package_name backend = "browser-" ^ package_folder backend
 let manifest_name = "lane.toml"
 let declaration_file_name backend = package_name backend ^ ".toml"
@@ -69,14 +70,24 @@ let declaration_file_name backend = package_name backend ^ ".toml"
 let package_directory ~base_path backend =
   Filename.concat (Config_dir_resolver.packages_dir ~base_path) (package_name backend)
 
+(* The Skill describes the task-space tools, which every source answers alike,
+   so each package carries the one text. *)
+let skills_prefix = "skills/"
+
 let embedded_files backend =
   let prefix = package_folder backend ^ "/" in
-  let carried =
+  let under ~prefix =
     List.filter_map
       (fun name -> if String.starts_with ~prefix name
         then Some (name, String.sub name (String.length prefix) (String.length name - String.length prefix))
         else None)
       Embedded_browser_addon.file_list
+  in
+  let carried = under ~prefix @ (match backend with
+    | Browser_lane.Backend.Ego -> []
+    | Browser_lane.Backend.Masc ->
+      under ~prefix:(package_folder Browser_lane.Backend.Ego ^ "/")
+      |> List.filter (fun (_, name) -> String.starts_with ~prefix:skills_prefix name))
   in
   if not (List.exists (fun (_, name) -> String.equal name manifest_name) carried)
   then Error (Embedded_package_invalid (Printf.sprintf "it carries no %s%s" prefix manifest_name))
@@ -248,7 +259,7 @@ let read_inventory ~packages ~workspace ~lane_directory =
 let browser_declaration backend (snapshot : Lane_addon_config.snapshot) =
   let declared = List.filter (fun declared -> Lane_addon_config.browser_source declared=Some backend) snapshot.declarations in
   let declared=match backend with
-    | Browser_lane.Backend.Ego ->
+    | Browser_lane.Backend.Ego | Browser_lane.Backend.Masc ->
         let defaults=List.filter (fun (declared:Lane_addon_config.declaration) ->
           Browser_ego_installation.target declared.binding=Ok Browser_ego_installation.Workspace_default) declared in
         (match defaults with

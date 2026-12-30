@@ -21,7 +21,7 @@ let test_required_actions_schema_lists_every_operation () =
 let test_bound_request_keeps_its_browser () =
   check bool "bound automatic request cannot be reselected by capabilities" true
     (Selection.choose ~required_actions:[Cap.Type_text] ~bound:true
-       ~snapshot:{live_activity=Lane.Enabled;live_clients=[];live_space_presence=[]}
+       ~snapshot:{live_activity=Lane.Enabled;live_clients=[];live_space_presence=[];doubts=[]}
        Selection.Automatic
       = Error Selection.Binding_required)
 
@@ -49,7 +49,7 @@ let with_browsers run = Eio_main.run (fun env ->
 (* An ego connection is chosen only while its task space is observed present. *)
 let snapshot () : Selection.snapshot =
   let clients=Lane.connected_clients () in
-  {live_activity=Lane.Enabled;live_clients=clients;
+  {live_activity=Lane.Enabled;live_clients=clients;doubts=[];
    live_space_presence=List.filter_map (fun (info:Lane.client_info) -> Option.map (fun (space:Lane.ego_space) ->
      info.client_id,{Masc.Browser_ego_space_observation.space_id=space.id;observed_at=0.;state=Present}) info.space) clients}
 let automatic names =
@@ -61,7 +61,7 @@ let chosen = function
 let live (info : Lane.client_info) = Some (Lane.Live_route (Some info.client_id))
 let none_serves = function
   | Error (Selection.Required_actions_unavailable _) -> true
-  | Ok _ | Error (Selection.Binding_required | No_available_browser | Ambiguous_browsers _
+  | Ok _ | Error (Selection.Binding_required | No_available_browser | Observations_incomplete | Ambiguous_browsers _
     | Unsupported_required_actions _) -> false
 (* The host admits an explicit browser, then checks the browser the snapshot
    names, in this order (lib/browser_addon_host.ml). The scripted Add-on the
@@ -77,7 +77,7 @@ let admitted names route =
      | Ok browser -> Selection.require (operations names) browser)
 let unsupported = function
   | Error (Selection.Unsupported_required_actions _) -> true
-  | Ok () | Error (Selection.Binding_required | No_available_browser | Ambiguous_browsers _
+  | Ok () | Error (Selection.Binding_required | No_available_browser | Observations_incomplete | Ambiguous_browsers _
     | Required_actions_unavailable _) -> false
 
 let test_task_choice () = with_browsers (fun ~ego ->
@@ -96,7 +96,7 @@ let test_impossible_and_explicit () = with_browsers (fun ~ego ->
    | Error (Selection.Required_actions_unavailable {required;candidates}) ->
      check bool "the refusal names what was required" true (required = operations ["page_zoom";"type_text"]);
      check int "it lists every connected browser as a candidate" 1 (List.length candidates)
-   | Ok _ | Error (Selection.Binding_required | No_available_browser | Ambiguous_browsers _
+   | Ok _ | Error (Selection.Binding_required | No_available_browser | Observations_incomplete | Ambiguous_browsers _
      | Unsupported_required_actions _) -> fail "no browser zooms and types, so none is chosen");
   (* An explicit route skips the capability filter in [choose] and reaches
      [Selection.require] for the missing set, so this is the one place that

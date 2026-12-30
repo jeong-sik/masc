@@ -353,13 +353,14 @@ let test_browser_screenshot_preserves_space () =
     let client_id="30000000-0000-4000-8000-000000000001" in
     let result=Masc.Browser_screenshot.persist ~base_path ~keeper_name:"space-screenshot"
       (`Assoc ["tabId",`Int 73;"url",`String "https://example.org";"title",`String "Page";
-        "data",`String encoded;"clientId",`String client_id;"transport",`String "ego_task_space";
+        "data",`String encoded;"clientId",`String client_id;"browser",`String "masc_browser";"transport",`String "ego_task_space";
         "browserSpace",Browser_lane.ego_space_to_json space]) in
     match result with
     | Error detail -> failwith detail
     | Ok (json, _) ->
       assert (Yojson.Safe.Util.member "browserSpace" json=Browser_lane.ego_space_to_json space);
       assert (assoc_string "clientId" json=client_id);
+      assert (assoc_string "browser" json="masc_browser");
       assert (assoc_string "transport" json="ego_task_space");
       assert (Yojson.Safe.Util.member "artifact" json<>`Null))
 

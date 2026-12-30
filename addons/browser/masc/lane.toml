@@ -1,0 +1,57 @@
+id = "browser-masc"
+revision = "0.1.0"
+title = "Browser masc task space"
+ui_category = "browser"
+runtime = "host_process"
+service = "browser"
+browser_backend = "masc"
+command = ["masc-browser-addon-worker"]
+contributions = ["observe"]
+
+[world.skills]
+directory = "skills"
+
+[world.tools]
+export = ["browser_command"]
+invocation = "host_context"
+hooks = ["validate_input", "validate_output"]
+
+[world.outputs.connections]
+all_lanes = true
+
+[resources]
+# One answer carries every picture a workflow took. A screen is about 0.1 to 1 MiB as PNG, and base64 makes it
+# a third longer. This is as much as the store keeps: past 20 MiB of a Keeper's looks it lets go of the oldest,
+# which could be the first pictures of the same answer. One that does not fit is left out and the answer says so.
+max_reply_bytes = 27262976
+
+[interface]
+presentation = '''{
+  "description": "masc 가 직접 띄운 브라우저 작업 공간의 실시간 탭·화면을 관측하고 브라우저 조작 도구를 제공합니다.",
+  "readings": [
+    {
+      "lane_id": "browser/connections",
+      "path": [
+        "state"
+      ],
+      "label": "브라우저 상태",
+      "format": "text"
+    }
+  ]
+}'''
+binding_schema = '''{
+  "type": "object",
+  "properties": {
+    "sources": {"type": "array", "items": {"type": "object", "properties": {}, "additionalProperties": false}, "maxItems": 0},
+    "space": {
+      "type": "object",
+      "oneOf": [
+        {"type": "object", "properties": {"name": {"type": "string"}, "profile": {"type": "string"}}, "required": ["name", "profile"], "additionalProperties": false},
+        {"type": "object", "properties": {"agent_space_id": {"type": "integer"}}, "required": ["agent_space_id"], "additionalProperties": false},
+        {"type": "object", "properties": {"operator_space_id": {"type": "integer"}}, "required": ["operator_space_id"], "additionalProperties": false}
+      ]
+    }
+  },
+  "required": ["sources"],
+  "additionalProperties": false
+}'''

@@ -83,7 +83,7 @@ val choose_document_service :
     already follows. *)
 
 val document_route_services :
-  services:'service list -> unready:Browser_lane.Backend.t list ->
+  services:'service list -> unready:(Browser_lane.Backend.t * Browser_selection.doubt) list ->
   backend:('service -> Browser_lane.Backend.t) ->
   clients:('service -> Browser_addon_observation.client_observation) ->
   Browser_lane.route -> ('service option, string) result

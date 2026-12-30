@@ -15,7 +15,7 @@ description = "connections: every observed live client with inventoryIssues and 
 name = "lane"
 type = "string"
 enum = ["live"]
-description = "Leave it out; clientId alone selects the browser. lane=live without clientId skips the Goal binding and works only when one browser is connected."
+description = "Leave it out; clientId alone selects the browser. lane=live without clientId skips the Goal binding and takes ego lite, or masc's own browser when ego lite has no connection; it works only while that browser has one connection."
 
 [[params]]
 name = "clientId"

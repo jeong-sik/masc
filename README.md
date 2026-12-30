@@ -639,7 +639,7 @@ MASC tools or APIs to modify tasks, records, and approval state.
 | `masc-tui --base-path <dir>` | Open the TUI explicitly |
 | `masc dashboard --base-path <dir>` | Open the browser dashboard on this machine, signed in |
 | `masc doctor --base-path <dir>` | Read-only check of workspace, model, and sandbox readiness |
-| `masc browser-lane-setup` | Configure the browser lane (`addon` or `ego`) |
+| `masc browser-lane-setup` | Configure the browser lane (`addon`, `ego` or `masc`) |
 | `masc web-search-setup --base-path <dir>` | Inspect or configure workspace web search (`searxng`, `zai`, etc.) |
 | `masc --help` | List commands; pass `<command> --help` for details |
 

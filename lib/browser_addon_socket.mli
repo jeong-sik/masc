@@ -1,11 +1,7 @@
 (** Host-selected socket resource of a native browser installation. Blocking
     filesystem operations must be offloaded by the server caller. *)
 type t
-(** The one browser source an allocation's worker serves. Ego's settings
-    ride the worker's arguments. *)
-type source =
-  | Ego
-val context : instance_id:string -> source:source -> (Yojson.Safe.t, string) result
+val context : instance_id:string -> source:Browser_lane.Backend.t -> (Yojson.Safe.t, string) result
 (** Selects a per-instance directory in {!Runtime_process_folder.private_dir}
     without creating it. The worker listens there, and the browser reads what a
     Keeper uploads and saves what it downloads there, so no Keeper's command may

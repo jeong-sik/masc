@@ -2,7 +2,10 @@
     connecting or a page being read: it says a program answers, not that
     runtime.toml names it or that the server has restarted since. *)
 
-type program = Ego_browser
+type program = Ego_browser | Masc_browser
+
+val of_backend : Browser_lane.Backend.t -> program
+(** The program that serves a browser source. *)
 
 val name : program -> string
 (** The name the program carries in the readiness JSON and in
@@ -11,7 +14,8 @@ val name : program -> string
 val candidates : program -> string list
 (** Executables tried in order. A bare name is looked up on [PATH]; a path is
     used as written. ego lite's onboarding
-    links [ego-browser] into [~/.local/bin], which is listed after [PATH]. A
+    links [ego-browser] into [~/.local/bin], and masc's own programs are
+    installed there, so it is listed after [PATH]. A
     [HOME] that is not an absolute path contributes no location. *)
 
 type check =
@@ -45,14 +49,14 @@ val probe : string -> check
     found on [PATH]. A program that needs a variable the scrub drops (such as
     [DISPLAY]) to print its version reports [Failed]. *)
 
-val ego_versions : string -> (string * string, string) result
-(** ego lite's version and its Chromium's, read from what
-    [ego-browser --version] printed. *)
+val versions : program -> string -> (string * string, string) result
+(** The program's own version and its Chromium's, read from what
+    [--version] printed. *)
 
 val probe_program : program -> string -> check
 (** {!probe}, and what [program]'s answer must say. An [ego-browser] must
     exit 0 and name ego lite's and
-    Chromium's versions ({!ego_versions}); one that exits 0 without them is
+    Chromium's versions ({!versions}); one that exits 0 without them is
     [Failed], as an ego lite whose onboarding is not finished is. *)
 
 val first_answer : label:string -> string list -> check

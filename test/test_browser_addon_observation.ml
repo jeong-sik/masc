@@ -147,7 +147,7 @@ let unavailable_reads_back () =
   let published = ok (Observation.read (ok (Observation.of_snapshot ~observed_at:1. snapshot))) in
   check bool "the unavailable backend and exact reason survive publication" true (published.unavailable=[unavailable]);
   let malformed = match snapshot with
-    | `Assoc fields -> `Assoc (("unavailable",`List [`Assoc ["backend",`String "ego"]]) :: List.remove_assoc "unavailable" fields)
+    | `Assoc fields -> `Assoc (("unavailable",`List [`Assoc ["space",`String "masc"]]) :: List.remove_assoc "unavailable" fields)
     | _ -> assert false in
   check bool "an incomplete unavailable reason is not accepted" true (Result.is_error (Observation.decode_snapshot malformed));
   List.iter (fun ids ->

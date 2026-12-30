@@ -41,6 +41,13 @@ val open_ego_space :
     failed and stays so: the host refuses every ego command until it is
     replaced, this Space's too.
 
+    With several browser sources, a name that an installation declares stays
+    with that installation's browser. A new name opens in the first source,
+    in [Browser_lane.Backend.all]'s order, that has an installation of the
+    operator's which serves or may serve, so a Space opens in masc's own
+    browser while ego lite has none. The rules here are applied to that one
+    source's installations.
+
     One name is one installation. Calls are served one at a time under the
     lock every Attach and Detach holds, so a second call for a name finds the
     first one's installation and waits for the same start. The lock is released
@@ -97,8 +104,8 @@ val await_ego_installations_settled : config:Workspace.config -> unit
     its own watcher has not done so yet. An installation that is failed and
     stays is not waited for. The caller's cancellation reaches the wait. *)
 
-val ego_space_declared_by_number : config:Workspace.config -> except:string -> int -> bool
-(** Whether an ego installation other than [except] is told to serve the
+val ego_space_declared_by_number : config:Workspace.config -> backend:Browser_lane.Backend.t -> except:string -> int -> bool
+(** Whether an installation of this browser source other than [except] is told to serve the
     Space of this number ([agent_space_id], [operator_space_id]), in its
     binding or by [runtime.toml]. Every installation is looked at, whoever
     reads it. The host asks this when a Space is opened by name. An

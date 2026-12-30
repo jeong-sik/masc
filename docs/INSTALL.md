@@ -678,9 +678,24 @@ below; run it after setup, once a Keeper needs the tool.
   acts as you on the sites you are logged in to. The server reads the table when it starts, so a server that is
   already running needs a restart, and the command says so.
 
+- **masc's own browser.** `masc browser-lane-setup --mode masc` connects a Chromium
+  that MASC starts itself, for a machine without ego lite or for when ego lite does
+  not answer. It is `tools/browser` of the masc sources and is not in the release:
+  run `pnpm install --prod` there, and name `cli.ts` with `--masc-command`. It needs
+  Node.js 22.18 or newer and Google Chrome or Chromium. The command writes
+  `[browser.live.masc]` with a Space of its own, so nothing else is to be declared.
+  The browser has its own profile. Sign in to a site once with
+  `tools/browser/cli.ts login <url>`, which opens that profile in an ordinary
+  window, and close the window afterwards. A profile is open in one browser at a
+  time: while the Keepers' browser runs, close it with `tools/browser/cli.ts quit`
+  first. The next browser command starts it again with its pages. A Keeper is given
+  ego lite while that has a connection, and this browser otherwise.
+
 ```bash
 # ego lite: a task space in your ego lite
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
+# masc's own browser, from a checkout of the masc sources
+masc browser-lane-setup --mode masc --masc-command "$PWD/tools/browser/cli.ts" --base-path "$HOME/masc-workspace"
 # Web search: which providers have a key (writes nothing)
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai: search with z.ai alone (reads ZAI_API_KEY from the server's environment)

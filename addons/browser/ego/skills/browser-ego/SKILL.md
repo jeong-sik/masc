@@ -1,6 +1,6 @@
 ---
 name: browser-ego
-description: "Operates an ego lite task space: reads pages through snapshots and refs, fills, types and runs several native steps as one workflow, uploads and downloads files, answers dialogs and stops a stuck navigation. Also covers the space itself: opening a task space of the Keeper's own in a chosen Profile, listing the browser's Profiles and spaces, reading who controls a space, handing a step to a person and taking the space back. Use whenever the selected browser connection's transport is ego_task_space."
+description: "Operates a task space of ego lite or of masc's own browser: reads pages through snapshots and refs, fills, types and runs several native steps as one workflow, uploads and downloads files, answers dialogs and stops a stuck navigation. Also covers the space itself: opening a task space of the Keeper's own in a chosen Profile, listing the browser's Profiles and spaces, reading who controls a space, handing a step to a person and taking the space back. Use whenever the selected browser connection's transport is ego_task_space."
 ---
 
 For assigned Task work, first call `BrowserTabs {}` without `mode`, `lane` or
@@ -11,6 +11,11 @@ calls and leave `lane` out; BrowserInteract and BrowserGoto refuse it. Preserve 
 current Task's Goal. Never pick its first listed client as a substitute for
 Task-aware discovery. An intentional `clientId` override selects
 that browser instead of consulting the Task's Goal.
+
+A client whose `browser` is `masc_browser` is the Chromium that MASC runs itself.
+Everything below holds for it too, wherever it says ego. It has one Profile,
+`Default`, with its own sign-ins: a site that shows a sign-in page there needs
+a person to sign in once (`masc-browser login URL` on the host).
 
 When the selected client's transport is `ego_task_space`, start with
 `BrowserRead` `mode = "snapshot"` (`snapshotScope = "viewport"`, the default),
@@ -133,8 +138,10 @@ in the Profile of the ego Space the operator declared, with the sign-ins you
 already use, and the answer names that Profile. Give it to work with another
 Profile's sign-ins. Where no single Profile can be chosen for you, the refusal
 says so and lists the Profiles the operator declared. The answer
-carries the new connection's `clientId`. One name is one Space: a name that is
-already open answers that connection with `alreadyOpen`. Names are shared
+carries the new connection's `clientId` and its `browser`. While ego lite has no
+live installation the Space opens in masc's own browser: a Space of the same
+name in ego lite is another one, with other tabs and sign-ins. One name is one
+Space: a name that is already open answers that connection with `alreadyOpen`. Names are shared
 between Keepers, so that Space may be one another Keeper opened: put your own
 Keeper name in the name of a Space only you use, and when a Space you were
 answered as `alreadyOpen` is not yours, close only the tabs you opened and do

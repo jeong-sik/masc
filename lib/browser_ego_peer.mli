@@ -114,7 +114,7 @@ val open_space
   -> run_native:(string -> (string, run_failure) result)
   -> now:(unit -> float)
   -> admission:Browser_configuration.admission
-  -> version:string
+  -> browser:Browser_lane.browser -> version:string
   -> capture_directory:string
   -> downloads:downloads
   -> (t, string) result

@@ -1,7 +1,12 @@
-type program = Ego_browser
+type program = Ego_browser | Masc_browser
 
 let name = function
   | Ego_browser -> "ego-browser"
+  | Masc_browser -> "masc-browser"
+
+let of_backend = function
+  | Browser_lane.Backend.Ego -> Ego_browser
+  | Browser_lane.Backend.Masc -> Masc_browser
 
 (* A relative HOME would name a place relative to wherever this runs, and the
    lane takes absolute paths only. *)
@@ -10,14 +15,15 @@ let absolute_home () =
   | Some home when (not (String.equal home "")) && not (Filename.is_relative home) -> Some home
   | Some _ | None -> None
 
-let candidates = function
-  | Ego_browser ->
-    (* ego lite's onboarding links ego-browser into ~/.local/bin, which a
-       shell started before it, or a service, may not have on PATH. *)
-    "ego-browser"
-    :: (match absolute_home () with
-        | Some home -> [ Filename.concat (Filename.concat (Filename.concat home ".local") "bin") "ego-browser" ]
-        | None -> [])
+(* ego lite's onboarding links ego-browser into ~/.local/bin, and masc's own
+   programs are installed there. A shell started before that, or a service, may
+   not have it on PATH. *)
+let candidates program =
+  let name = name program in
+  name
+  :: (match absolute_home () with
+      | Some home -> [ Filename.concat (Filename.concat (Filename.concat home ".local") "bin") name ]
+      | None -> [])
 
 type check =
   | Missing of string
@@ -75,19 +81,20 @@ let ego_answer_excerpt_bytes = 400
 
 (* ego-browser 0.6.0.16 prints its version on the first line and Chromium's
    on an indented "chromium" line. *)
-let ego_versions output =
+let versions program output =
   let lines = List.map String.trim (String.split_on_char '\n' output) in
   let after prefix = List.find_map (fun line ->
     if String.starts_with ~prefix line
     then Some (String.trim (String.sub line (String.length prefix) (String.length line - String.length prefix)))
     else None) lines in
-  match after "ego-browser ", after "chromium " with
+  match after (name program ^ " "), after "chromium " with
   | Some version, Some engine when version <> "" && engine <> "" -> Ok (version, engine)
   | (None | Some _), (None | Some _) ->
     let printed = String.trim output in
     let excerpt = String_util.utf8_prefix ~max_bytes:ego_answer_excerpt_bytes printed in
     Error
-      ("ego-browser --version named no ego lite and Chromium versions: "
+      (name program
+       ^ " --version named no version of its own and of Chromium: "
        ^ excerpt
        ^ if String.length excerpt < String.length printed then "..." else "")
 
@@ -96,11 +103,9 @@ let ego_versions output =
 let probe_program program command =
   match probe command with
   | Started { command; path; output } as check ->
-    (match program with
-     | Ego_browser ->
-       (match ego_versions output with
-        | Ok _ -> check
-        | Error detail -> Failed { command; path; status = Unix.WEXITED 0; detail }))
+    (match versions program output with
+     | Ok _ -> check
+     | Error detail -> Failed { command; path; status = Unix.WEXITED 0; detail })
   | (Missing _ | Failed _) as check -> check
 
 (* Candidates are tried in order and the first one that answers ends the walk:

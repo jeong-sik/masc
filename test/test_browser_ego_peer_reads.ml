@@ -617,7 +617,7 @@ const taskSpace = async () => ({ownership: 'agent',
     | Some options -> answered (obj ["label",str "p1";"path",str path;
         "before",observed_state;"after",observed_state;"captureOptions",options]) in
   let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:directory with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:directory with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let capture () = dispatch peer Live.Page_capture (obj ["tabId",`Int 1;"options",!expected]) in

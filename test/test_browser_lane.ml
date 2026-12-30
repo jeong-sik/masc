@@ -300,10 +300,10 @@ let test_answers_state_their_connection () = with_clients (fun sw connect ->
   let ego = connect Lane.Ego_lite in
   let stated (client : Lane.client_info) = Lane.target_connection_fields (target client.client_id) in
   let expected (client : Lane.client_info) transport =
-    ["clientId", `String (Lane.client_id_to_string client.client_id); "transport", `String transport]
+    ["clientId", `String (Lane.client_id_to_string client.client_id); "browser", `String "ego_lite"; "transport", `String transport]
     @ Option.to_list (Option.map (fun space -> "browserSpace", Lane.ego_space_to_json space) client.space) in
   check bool "an ego answer names its client and its transport" true (stated ego = expected ego "ego_task_space");
-  let supplied = ["transport", `String "carrier_pigeon"; "tabId", `Int 2; "clientId", `String "forged";
+  let supplied = ["transport", `String "carrier_pigeon"; "browser", `String "forged"; "tabId", `Int 2; "clientId", `String "forged";
     "browserSpace",`Assoc ["id",`Int 999;"name",`String "forged"]] in
   check bool "a value supplied under those names is replaced, not kept beside the route's" true
     (Lane.with_connection_fields (target ego.client_id) supplied = expected ego "ego_task_space" @ ["tabId", `Int 2]);
@@ -484,12 +484,12 @@ let test_space_connection_context () =
      `Assoc ["id",`Int 51;"id",`Int 52;"name",`String "x"];
      `Assoc ["id",`Int 51;"name",`String "x";"ownership",`String "agent"]];
   let client_id=(info Lane.Ego_lite).client_id in
-  let fields=Lane.live_connection_fields ~client_id ~transport:Lane.Ego_task_space ~space:(Some space) in
+  let fields=Lane.live_connection_fields ~client_id ~browser:Lane.Ego_lite ~transport:Lane.Ego_task_space ~space:(Some space) in
   check bool "an Ego connection preserves its bound Space" true
     (Lane.connection_fields_of_json fields=Ok fields);
   List.iter (fun fields -> check bool "Space context cannot cross transports or omit its binding" true
     (Result.is_error (Lane.connection_fields_of_json fields)))
-    [List.remove_assoc "browserSpace" fields;
+    [List.remove_assoc "browserSpace" fields; List.remove_assoc "browser" fields;
      ("browserSpace",json)::fields;
      ["browserSpace",json];["clientId",`Null;"browserSpace",json]]
 

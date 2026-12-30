@@ -3,12 +3,18 @@ type preference = Automatic | Exact of Lane.route
 type reason = Explicit_browser | Existing_login
 [@@deriving enumerate]
 type selected = { route : Lane.route; reason : reason }
-type error = Binding_required | No_available_browser | Ambiguous_browsers of Lane.route list
+type error = Binding_required | No_available_browser | Observations_incomplete | Ambiguous_browsers of Lane.route list
   | Required_actions_unavailable of { required : Browser_capabilities.operation list;
       candidates : (Lane.route * Browser_capabilities.operation list) list }
   | Unsupported_required_actions of { route : Lane.route; missing : Browser_capabilities.operation list }
+type doubt = Settling | Unread
+let doubt_of_unready = function
+  | Lane_addon_unready.Starting | Stopping | Detaching -> Settling
+  | Failed _ -> Unread
+type turn = Nobody | Unsettled | Theirs of Lane.client_info * Lane.client_info list
 type snapshot = { live_activity : Lane.activity; live_clients : Lane.client_info list
-  ; live_space_presence : (Lane.client_id * Browser_ego_space_observation.presence) list }
+  ; live_space_presence : (Lane.client_id * Browser_ego_space_observation.presence) list
+  ; doubts : (Lane.browser * doubt) list }
 
 let reason_to_wire = function
   | Explicit_browser -> "explicit_browser" | Existing_login -> "existing_login"
@@ -22,11 +28,12 @@ let operations_json actions = `List (List.map (fun action -> `String (Browser_ca
 let error_message = function
   | Binding_required -> "This tab or document belongs to a browser. Repeat its observed lane and clientId."
   | No_available_browser -> "No compatible browser is available. Connect a browser."
+  | Observations_incomplete -> "Browser worker observations are incomplete, so no browser was chosen and no command was dispatched. Inspect the inventory issues and choose an observed client explicitly."
   | Ambiguous_browsers _ -> "More than one browser is available. No command was dispatched; this is a selection refusal, not a browser outage. Repeat the same tool with lane and, for a live browser, clientId from one entry in the returned browsers list."
   | Required_actions_unavailable _ -> "No available browser implements all requiredActions. Inspect candidates and their missingActions; connect a compatible browser or change the task requirements."
   | Unsupported_required_actions _ -> "The selected browser does not implement all requiredActions. Its owner was preserved and no command was dispatched."
 let choice_case = function
-  | Binding_required -> Lane.Binding_required_case | No_available_browser -> Lane.No_available_browser_case
+  | Binding_required | Observations_incomplete -> Lane.Binding_required_case | No_available_browser -> Lane.No_available_browser_case
   | Ambiguous_browsers _ -> Lane.Ambiguous_browsers_case
   | Required_actions_unavailable _ -> Lane.Required_actions_unavailable_case
   | Unsupported_required_actions _ -> Lane.Unsupported_required_actions_case
@@ -41,14 +48,34 @@ let error_to_json error = `Assoc (["code",`String (Lane.choice_case_code (choice
         ["requiredActions",operations_json required;"candidates",`List (List.map (fun (route,missing) ->
           `Assoc (route_fields route @ ["missingActions",operations_json missing])) candidates)]
     | Unsupported_required_actions {route;missing} -> route_fields route @ ["missingActions",operations_json missing]
-    | Binding_required | No_available_browser -> [])
+    | Binding_required | No_available_browser | Observations_incomplete -> [])
 
+(* The first browser, in the sources' order, that has any of these clients. *)
+let of_preferred_browser clients =
+  List.find_map (fun backend ->
+    match List.filter (fun (info : Lane.client_info) -> info.browser = Lane.browser_of_backend backend) clients with
+    | [] -> None
+    | _ :: _ as theirs -> Some theirs) Lane.Backend.all
+  |> Option.value ~default:[]
 let enabled = function Lane.Enabled -> true | Lane.Disabled | Lane.Unobserved -> false
+(* The browsers take turns, ego lite first: it has the operator's own sign-ins.
+   The turn passes on only from a browser that has no ready connection and
+   none that may be on its way. Every Space that a Keeper opens or ends leaves
+   an installation that is not settled for a moment, and the other Keepers
+   would be sent to a browser without those sign-ins meanwhile. *)
+let turn ~doubts clients =
+  let rec from = function
+    | [] -> (match doubts with [] -> Nobody | _ :: _ -> Unsettled)
+    | backend :: later ->
+      let browser = Lane.browser_of_backend backend in
+      let theirs = List.filter (fun (info : Lane.client_info) -> info.browser = browser) clients in
+      let doubted = List.filter_map (fun (about, doubt) -> if about = browser then Some doubt else None) doubts in
+      (match theirs, doubted with
+       | [], _ when not (List.mem Settling doubted) -> from later
+       | first :: others, [] -> Theirs (first, others)
+       | ([] | _ :: _), _ -> Unsettled) in
+  from Lane.Backend.all
 let choose_candidates ~bound ~snapshot preference =
-  let one reason = function
-    | [] -> Error No_available_browser
-    | [route] -> Ok {route;reason}
-    | routes -> Error (Ambiguous_browsers routes) in
   let ready (info : Lane.client_info) = match info.transport with
     | Lane.Ego_task_space ->
       (match info.space,List.assoc_opt info.client_id snapshot.live_space_presence with
@@ -57,16 +84,23 @@ let choose_candidates ~bound ~snapshot preference =
        | None,Some {state=Present;_} -> false) in
   match preference with
   | Exact (Lane.Live_route None) when bound -> Error Binding_required
-  | Exact (Lane.Live_route (Some _ | None) as route) ->
-      Ok {route;reason=Explicit_browser}
+  (* The live lane without a client is the browser whose turn it is as well.
+     With no client at all, [target] says so. *)
+  | Exact (Lane.Live_route None as route) ->
+      (match turn ~doubts:snapshot.doubts snapshot.live_clients, snapshot.live_clients with
+       | Unsettled, _ :: _ -> Error Observations_incomplete
+       | Unsettled, [] | (Nobody | Theirs _), _ -> Ok {route;reason=Explicit_browser})
+  | Exact (Lane.Live_route (Some _) as route) -> Ok {route;reason=Explicit_browser}
   | Automatic when bound -> Error Binding_required
+  | Automatic when not (enabled snapshot.live_activity) -> Error No_available_browser
   | Automatic ->
-    (* An ego connection carries the operator's ego profile, whose cookies
-       every task space shares. *)
-    one Existing_login
-      (if enabled snapshot.live_activity then
-         List.map route_of_client (List.filter ready snapshot.live_clients)
-       else [])
+      (match turn ~doubts:snapshot.doubts (List.filter ready snapshot.live_clients) with
+       | Nobody -> Error No_available_browser
+       | Unsettled -> Error Observations_incomplete
+       (* A connection carries its browser's profile, whose cookies every task
+          space of that browser shares. *)
+       | Theirs (info, []) -> Ok {route=route_of_client info;reason=Existing_login}
+       | Theirs (first, (_ :: _ as others)) -> Error (Ambiguous_browsers (List.map route_of_client (first :: others))))
 let effective_missing (info : Lane.client_info) required =
   let missing=Browser_capabilities.missing_operations info.transport required in
   List.filter (fun operation -> List.mem operation missing) required
@@ -81,7 +115,7 @@ let choose ?(required_actions=[]) ~bound ~snapshot preference =
       live_clients=List.filter (fun info -> missing info=[]) snapshot.live_clients} in
     (match choose_candidates ~bound ~snapshot:filtered preference with
      | Error No_available_browser -> Error (Required_actions_unavailable {required=required_actions;candidates})
-     | (Ok _ | Error (Binding_required | Ambiguous_browsers _ | Required_actions_unavailable _ | Unsupported_required_actions _)) as result -> result)
+     | (Ok _ | Error (Binding_required | Observations_incomplete | Ambiguous_browsers _ | Required_actions_unavailable _ | Unsupported_required_actions _)) as result -> result)
 let require required info =
   match effective_missing info required with
   | [] -> Ok ()
@@ -95,7 +129,7 @@ let target ~verb ~snapshot route =
        | Some info -> Ok info
        | None -> Error (Lane.Selected_client_disconnected id))
     | Lane.Live_route None ->
-      match snapshot.live_clients with
+      match of_preferred_browser snapshot.live_clients with
       | [info] -> Ok info
       | [] -> Error Lane.No_live_client
       | _ :: _ :: _ as several ->

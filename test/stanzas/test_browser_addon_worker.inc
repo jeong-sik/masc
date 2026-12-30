@@ -32,7 +32,7 @@
 (test
  (name test_browser_addon_socket)
  (modules test_browser_addon_socket)
- (libraries masc masc.masc_process masc.native_addon_lease masc.fs_compat alcotest masc.agent_core.digest yojson uuidm unix)
+ (libraries masc masc.browser_lane masc.masc_process masc.native_addon_lease masc.fs_compat alcotest masc.agent_core.digest yojson uuidm unix)
  (deps (source_tree %{workspace_root}/config/prompts)))
 
 (test

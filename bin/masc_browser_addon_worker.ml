@@ -4,8 +4,8 @@ let () =
   Arg.parse [
     "--backend",Arg.String (fun value -> backend:=Some value),
       "The one browser source this worker serves: " ^ Browser_lane.Backend.expected;
-    "--live-ego-command",Arg.String (fun value -> live_ego_command:=Some value),"Serve an ego lite task space with this ego-browser";
-    "--live-ego-space",Arg.String (fun value -> live_ego_space:=Some value),"The ego lite Space declaration to serve, a JSON object";
+    "--live-ego-command",Arg.String (fun value -> live_ego_command:=Some value),"Serve a task space with this ego-browser or masc-browser";
+    "--live-ego-space",Arg.String (fun value -> live_ego_space:=Some value),"The Space declaration to serve, a JSON object";
     "--socket",Arg.String (fun value -> socket:=Some value),"Host-selected private Unix socket";
     "--incarnation",Arg.String (fun value -> incarnation:=Some value),"Host-selected worker UUID";
     "--max-message-bytes",Arg.Int (fun value -> bound:=Some value),"Native installation reply bound"]
@@ -25,22 +25,18 @@ let () =
          (match Browser_configuration.admission_of_json json with
           | Ok admission -> Some admission
           | Error detail -> raise (Arg.Bad ("--live-ego-space " ^ detail)))) in
-  let served_ego = match backend,!live_ego_command,ego_space with
-    | Browser_lane.Backend.Ego,Some executable,Some admission -> {Browser_configuration.executable;admission}
-    | Browser_lane.Backend.Ego,_,_ -> raise (Arg.Bad "the ego source needs --live-ego-command and --live-ego-space") in
-  (* The browser that reads upload copies and writes downloads is ego lite. *)
-  let transfers = match backend with
-    | Browser_lane.Backend.Ego -> true in
+  let served = match !live_ego_command,ego_space with
+    | Some executable,Some admission -> {Browser_configuration.executable;admission}
+    | (Some _|None),(Some _|None) -> raise (Arg.Bad "a browser source needs --live-ego-command and --live-ego-space") in
   Eio_main.run (fun env ->
     Time_compat.set_clock (Eio.Stdenv.clock env);
     Eio.Switch.run (fun sw ->
     let owner = match Masc.Browser_addon_owner.create ~incarnation with
       | Ok owner -> owner | Error message -> raise (Arg.Bad message) in
-    if transfers then (
-      let uploads=Eio_unix.run_in_systhread (fun () ->
-        Masc.Browser_addon_uploads.create ~directory:(Filename.dirname socket_path)) in
-      match Result.bind uploads (Masc.Browser_addon_owner.attach_uploads owner) with
-      | Ok () -> () | Error detail -> raise (Arg.Bad detail));
+    let uploads=Eio_unix.run_in_systhread (fun () ->
+      Masc.Browser_addon_uploads.create ~directory:(Filename.dirname socket_path)) in
+    (match Result.bind uploads (Masc.Browser_addon_owner.attach_uploads owner) with
+     | Ok () -> () | Error detail -> raise (Arg.Bad detail));
     Eio.Switch.on_release sw (fun () ->
       (* The owned source's scope has joined before this outer release.
          Cancellation may bypass the host's orderly Retire RPC; observe the same
@@ -51,11 +47,10 @@ let () =
       | Service_refusal {message;_} -> Printf.eprintf "browser cleanup unconfirmed: %s\n%!" message
       | Snapshot_result _|Download_reply _|Poll_result _|Issue_result _ ->
           Printf.eprintf "browser cleanup returned no settlement receipt\n%!");
-    if transfers then (
-      let downloads=Eio_unix.run_in_systhread (fun () ->
-        Masc.Browser_addon_downloads.create ~directory:(Filename.dirname socket_path)) in
-      match Result.bind downloads (Masc.Browser_addon_owner.attach_downloads owner) with
-      | Ok () -> () | Error detail -> raise (Arg.Bad detail));
+    let downloads=Eio_unix.run_in_systhread (fun () ->
+      Masc.Browser_addon_downloads.create ~directory:(Filename.dirname socket_path)) in
+    (match Result.bind downloads (Masc.Browser_addon_owner.attach_downloads owner) with
+     | Ok () -> () | Error detail -> raise (Arg.Bad detail));
     let revoke () = Masc.Browser_addon_owner.revoke owner in
     Eio.Switch.on_release sw revoke;
     let stopping = Atomic.make false and wake = Eio.Condition.create () in
@@ -82,9 +77,7 @@ let () =
         ~socket_path ~max_message_bytes)
       until_stop in
     let directory=Filename.dirname socket_path in
-    match backend with
-    | Browser_lane.Backend.Ego ->
-      Masc.Browser_addon_live_ego.run ~on_lane_ended:(fun () ->
-        Atomic.set stopping true; Eio.Condition.broadcast wake)
-        ~env ~owner
-        ~downloads:(Masc.Browser_addon_downloads.downloads_directory ~directory) served_ego serve))
+    Masc.Browser_addon_live_ego.run ~on_lane_ended:(fun () ->
+      Atomic.set stopping true; Eio.Condition.broadcast wake)
+      ~backend ~env ~owner
+      ~downloads:(Masc.Browser_addon_downloads.downloads_directory ~directory) served serve))

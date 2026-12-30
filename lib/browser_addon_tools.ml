@@ -440,6 +440,7 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
                  in
                  Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
                    "clientId",`String (B.client_id_to_string opened.client.client_id);
+                   "browser",`String (B.browser_name opened.client.browser);
                    "space",(match opened.client.space with
                      | Some (space:B.ego_space) -> `Assoc ["id",`Int space.id;"name",`String space.name]
                      | None -> `Null);

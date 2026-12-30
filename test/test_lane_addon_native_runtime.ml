@@ -495,7 +495,7 @@ let operator_retain () = with_fixture (fun clock root config ->
     Unix.mkdir slot 0o700;
     let lease result = result |> Result.map_error Native_addon_lease.error_to_string |> require in
     let context = require (Browser_addon_socket.context ~instance_id
-      ~source:Browser_addon_socket.Ego) in
+      ~source:Browser_lane.Backend.Ego) in
     let admission = lease (Native_addon_lease.prepare ~directories:[slot] ~instance_id ~cleanup_context:(Some context)) in
     let allocation = require (Browser_addon_socket.acquire ~admission ~directory:slot) in
     let root = Filename.dirname (Browser_addon_socket.socket_path allocation) in

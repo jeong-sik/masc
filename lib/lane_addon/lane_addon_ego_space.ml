@@ -9,6 +9,10 @@ open Result.Syntax
    the host is therefore the one the operator admitted, and the caller supplies
    only the Space name and the Profile id its binding carries, so
    [authorize_execution] is not asked again. *)
+(* Every browser source speaks to its Spaces the same way: ego lite, and the
+   browser masc runs itself (RFC-browser-of-mascs-own). Each has names, numbers
+   and failures of its own, so what is decided here for one source looks at
+   that source's installations only. The texts call all of them ego. *)
 type opened_ego_space = { ego_service : Lane_addon_browser_service.browser_service; attached : bool; ego_profile : string option }
 type ego_space_error = Ego_space_not_started of Lane_addon_operation.error | Ego_space_start_failed of string
 
@@ -18,12 +22,12 @@ type ego_space_error = Ego_space_not_started of Lane_addon_operation.error | Ego
    its name whatever the workspace configuration reads as now. *)
 let ego_space_of (e : Lane_addon_instance.entry) = match e.Lane_addon_instance.package.worker_service with
   | Lane_addon_types.Mcp_tools -> None
-  | Browser_service Browser_lane.Backend.Ego ->
+  | Browser_service backend ->
       (match Browser_ego_installation.target e.Lane_addon_instance.binding with
        | Ok (Browser_ego_installation.Installation_space admission) -> Some admission
        | Ok Browser_ego_installation.Workspace_default ->
            (match Lane_addon_worker_backend.browser_source_table (Runtime.browser_configuration ())
-                    ~backend:Browser_lane.Backend.Ego Browser_configuration.Live_ego with
+                    ~backend (Browser_ego_installation.table backend) with
             | Ok (default : Browser_configuration.live_ego) -> default.space
             | Error (_ : string) -> None)
        | Error (_ : string) -> None)
@@ -32,9 +36,10 @@ let ego_space_of (e : Lane_addon_instance.entry) = match e.Lane_addon_instance.p
 let declared_profile (e : Lane_addon_instance.entry) = match ego_space_of e with
   | Some (Browser_configuration.Profiled_space declared) -> Some declared.profile_id
   | Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None -> None
-let is_ego (e : Lane_addon_instance.entry) = match e.Lane_addon_instance.package.worker_service with
-  | Lane_addon_types.Browser_service Browser_lane.Backend.Ego -> true
-  | Mcp_tools -> false
+let backend_of (e : Lane_addon_instance.entry) = match e.Lane_addon_instance.package.worker_service with
+  | Lane_addon_types.Browser_service backend -> Some backend
+  | Mcp_tools -> None
+let serves backend e = Option.equal ( = ) (backend_of e) (Some backend)
 
 (* Where an installation stands for a caller that wants it to serve.
    [Failed] is two things. A failure a command reports while the worker
@@ -207,6 +212,24 @@ let why_not_opened ~name why =
       "open_space needs a profile here: the ego Spaces the operator declared are in Profiles %s; give the one whose sign-ins this Space should use; list_spaces on an ego connection lists every Profile with its name"
       (String.concat ", " (List.map (Printf.sprintf "%S") (List.sort String.compare declared)))
 
+(* The browser a Space of this name opens in. A name an installation here
+   declares stays with its browser. A new one goes to the first source, in
+   [Browser_lane.Backend.all]'s order, with an installation of the operator's
+   that serves or may serve. With none, ego's refusal says what is missing. *)
+let browser_for ~name entries =
+  let first holds = List.find_opt (fun backend ->
+    List.exists (fun e -> serves backend e && holds e) entries) Browser_lane.Backend.all in
+  let declares e = match ego_space_of e with
+    | Some (Browser_configuration.Profiled_space declared) -> String.equal declared.name name
+    | Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None -> false in
+  let the_operators_and_alive (e : Lane_addon_instance.entry) = not e.Lane_addon_instance.caller_opened
+    && (match standing e with
+        | Serving _ | Coming_up | Recovering _ -> true
+        | Ended _ | Leaving | Removed -> false) in
+  match first declares with
+  | Some backend -> backend
+  | None -> Option.value (first the_operators_and_alive) ~default:Browser_lane.Backend.Ego
+
 let open_ego_space ~replacing ~config ~access ~name ~profile =
   let refused detail = Error (Ego_space_not_started (Lane_addon_operation.Request_rejected detail)) in
   let checked profile_id = Browser_configuration.validate_admission (Profiled_space { name; profile_id })
@@ -248,8 +271,10 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      name at once are served one after the other: the second finds the
      installation the first attached and waits for the same start. *)
   let step () = Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
+    let entries = Lane_addon_instance.entries m in
+    let backend = browser_for ~name entries in
     let known = List.filter_map (fun (e : Lane_addon_instance.entry) ->
-      if is_ego e then Some (known_ego ~access ~replacing e) else None) (Lane_addon_instance.entries m) in
+      if serves backend e then Some (known_ego ~access ~replacing e) else None) entries in
     let attach (source : Lane_addon_instance.entry) ~profile_id =
       let* () = checked profile_id in
       let binding = `Assoc ["sources", `List [];
@@ -365,7 +390,7 @@ let await_ego_installations_settled ~config =
       | None -> ()
       | Some m ->
           let rec settle ~unretired =
-            let unsettled (e : Lane_addon_instance.entry) = if not (is_ego e) then None else match standing e with
+            let unsettled (e : Lane_addon_instance.entry) = if Option.is_none (backend_of e) then None else match standing e with
               | Coming_up | Recovering _ | Leaving -> Some (Awaited e)
               | Ended _ when e.Lane_addon_instance.caller_opened && not (List.mem e.Lane_addon_instance.instance_id unretired) -> Some (Retired_here e)
               | Serving _ | Ended _ | Removed -> None in
@@ -382,11 +407,11 @@ let await_ego_installations_settled ~config =
    number. The runtime does not know such a Space's name, and its worker
    lists the Space only to callers that read that installation, so a caller
    that opened the Space by name may not see its second controller. *)
-let ego_space_declared_by_number ~config ~except id = Eio_context.run_on_owner_domain (fun () ->
+let ego_space_declared_by_number ~config ~backend ~except id = Eio_context.run_on_owner_domain (fun () ->
   match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
   | None -> false
   | Some m -> List.exists (fun (e : Lane_addon_instance.entry) ->
-      is_ego e && not (String.equal e.Lane_addon_instance.instance_id except)
+      serves backend e && not (String.equal e.Lane_addon_instance.instance_id except)
       && (match standing e with
           | Serving _ | Coming_up | Recovering _ | Ended _ | Leaving -> true
           | Removed -> false)

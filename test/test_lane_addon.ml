@@ -623,11 +623,22 @@ let test_a_document_read_goes_to_the_service_of_its_source () =
   check bool "unreadable live sibling cannot hide a native Space controller from an Ego read" true
     (Result.is_error (read [ego_worker;hidden B.Backend.Ego] (route ego)));
   check bool "an unready live sibling also blocks an Ego read" true
-    (Result.is_error (read ~unready:[B.Backend.Ego] [ego_worker] (route ego)));
+    (Result.is_error (read ~unready:[B.Backend.Ego,Browser_selection.Settling] [ego_worker] (route ego)));
   check bool "unreadable single live source is not empty-client success" true
     (Result.is_error (read [hidden B.Backend.Ego] (B.Live_route None)));
   check bool "a read without a client cannot choose between workers" true
-    (Result.is_error (read all (B.Live_route None)))
+    (Result.is_error (read all (B.Live_route None)));
+  (* The two browsers number their Spaces apart, and one that is not read says
+     nothing of the other's. *)
+  let own={(info (client 4) 51) with browser=B.Masc_browser} in
+  let own_worker=service "own" B.Backend.Masc [own] in
+  check bool "the same number in another browser is another Space" true (read [ego_worker;own_worker] (route own)=Ok (Some "own"));
+  check bool "an unreadable masc browser does not hide an ego controller" true
+    (read ~unready:[B.Backend.Masc,Browser_selection.Settling] [ego_worker] (route ego)=Ok (Some "ego"));
+  check bool "an unnamed read goes where an unnamed command goes" true
+    (read [own_worker;ego_worker] (B.Live_route None)=Ok (Some "ego")
+     && read [own_worker;hidden B.Backend.Ego] (B.Live_route None)=Ok (Some "own")
+     && Result.is_error (read ~unready:[B.Backend.Ego,Browser_selection.Settling] [own_worker] (B.Live_route None)))
 
 (* A failed DOS installation may still hold the controller in its state, so a
    release is not reported as done, and a shared call names the installation. *)

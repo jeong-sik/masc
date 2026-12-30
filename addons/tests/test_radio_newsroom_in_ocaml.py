@@ -484,10 +484,14 @@ class Pages:
     def __init__(self) -> None:
         self.open: list[tuple[str, asyncio.Future[str | None], asyncio.Task]] = []
         self.opened = asyncio.Event()
+        self.editions: dict[str, tuple[str, datetime]] = {}
 
     async def read(self, url: str) -> bytes:
         task = asyncio.current_task()
         assert task is not None
+        # Capture the requested edition before waiting. A correction can
+        # open another reader at this address while the page is in flight.
+        headline, published = self.editions[url]
         page = (url, asyncio.get_running_loop().create_future(), task)
         self.open.append(page)
         self.opened.set()
@@ -497,7 +501,10 @@ class Pages:
             self.open = [other for other in self.open if other is not page]
         if text is None:
             raise ValueError("the page is gone")
-        return text.encode()
+        return (f'<head><meta property="og:url" content="{html.escape(url)}">'
+                f'<meta property="og:title" content="{html.escape(headline)}">'
+                f'<meta property="article:published_time" content="{published.isoformat()}">'
+                f'<meta property="og:description" content="{html.escape(text)}"></head>').encode()
 
     async def answers(self, steps: list[list[object]]) -> list[object]:
         previews = PublisherPreviews()
@@ -508,10 +515,15 @@ class Pages:
             said: object = None
             match step:
                 case ["look", [feed, url, published, until, title, replaces], float() as now]:
+                    assert isinstance(url, str) and isinstance(title, str) and isinstance(published, float)
+                    stamp = datetime.fromtimestamp(published, timezone.utc)
+                    self.editions[url] = (title, stamp)
                     source = {"source_id": feed, "url": url, "published_at": published, "expires_at": until}
                     item = {"title": title, "source": source, **({"replaces": replaces} if replaces else {})}
-                    ready, summary = previews.lookup(item, now)
-                    said = "checking" if not ready else "unavailable" if summary is None else [summary]
+                    ready, preview = previews.lookup(item, now)
+                    if preview is not None:
+                        assert preview.published == stamp, (preview, step)
+                    said = "checking" if not ready else "unavailable" if preview is None else [preview.summary]
                 case ["answer", str() as url, text]:
                     if page := next((page for page in self.open if page[0] == url), None):
                         page[1].set_result(text if isinstance(text, str) else None)
@@ -773,8 +785,7 @@ class NewsroomInOcaml(unittest.TestCase):
                     steps = page_steps(random.Random(68_000 + number))
                     pages = Pages()
                     with (mock.patch.object(news_wire, "_publisher_bytes", pages.read),
-                          mock.patch.object(news_wire.asyncio, "to_thread", at_once),
-                          mock.patch.object(news_wire, "article_summary", lambda raw, *_: raw.decode())):
+                          mock.patch.object(news_wire.asyncio, "to_thread", at_once)):
                         wanted = asyncio.run(pages.answers(steps))
                     said = driver.ask(["pages", steps])["ok"]
                     for step, ours, theirs in zip(steps, said, wanted, strict=True):

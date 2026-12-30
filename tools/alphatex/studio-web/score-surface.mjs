@@ -55,7 +55,7 @@ export function scoreMove(page, state, start, to) {
   return { tick: moved.tick - note.tick, pitch: moved.pitch - note.pitch, ...(string ? { string } : {}) }
 }
 
-export function scoreSurface(host, actions) {
+export function scoreSurface(host, actions, inspector) {
   host.classList.add('ms-score-surface')
   host.tabIndex = 0
   host.setAttribute('role', 'application')
@@ -89,6 +89,16 @@ export function scoreSurface(host, actions) {
   let view
   const look = () => view?.width ? view
     : view = { left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight }
+  // On a phone the controls can stick over the bottom of the paper. A
+  // playback tick must not measure the DOM again until the view changes.
+  function readableHeight(seen) {
+    if (!inspector || inspector.hidden) return seen.height
+    const room = inspector.getBoundingClientRect().top - host.getBoundingClientRect().top
+    return room > 0 ? Math.min(room, seen.height) : seen.height
+  }
+  inspector?.closest('[data-el=document]')?.addEventListener('scroll', () => {
+    if (view) view.readable = undefined
+  }, { signal: lifetime.signal, passive: true })
   function scrollTo(top) {
     look()
     host.scrollTop = top
@@ -100,6 +110,7 @@ export function scoreSurface(host, actions) {
       : staffY(row, note ? page.written(note).degree : 4))
   function reveal(left, row, note) {
     const { scale } = state, seen = look()
+    const height = seen.readable ??= readableHeight(seen)
     const padding = 20, x = left * scale, top = row.top * scale, bottom = row.bottom * scale
     const aside = x < seen.left + padding ? x - padding
       : x > seen.left + seen.width - padding ? x + padding - seen.width : seen.left
@@ -107,13 +118,13 @@ export function scoreSurface(host, actions) {
       host.scrollLeft = aside
       seen.left = host.scrollLeft
     }
-    if (bottom - top <= seen.height) {
-      if (top < seen.top || bottom > seen.top + seen.height) scrollTo(top)
+    if (bottom - top <= height) {
+      if (top < seen.top || bottom > seen.top + height) scrollTo(top)
     } else {
       // On a short screen the complete system may not fit. Stay on the
       // chosen staff when the player or the insertion point changes rows.
       const y = heightOf(row, note)
-      if (y < seen.top + padding || y > seen.top + seen.height - padding) scrollTo(y - seen.height / 2)
+      if (y < seen.top + padding || y > seen.top + height - padding) scrollTo(y - height / 2)
     }
   }
   function showHead() {
@@ -274,7 +285,11 @@ export function scoreSurface(host, actions) {
   on('scroll', scroll)
   // A taller pane reveals more rows without changing the line breaks.
   // Use the same window of rows as a wheel gesture at this position.
-  const viewport = new ResizeObserver(() => {
+  const viewport = new ResizeObserver(changes => {
+    if (inspector && changes.every(change => change.target === inspector)) {
+      if (view) view.readable = undefined
+      return
+    }
     const before = view
     view = undefined
     if (width !== look().width) return
@@ -287,6 +302,7 @@ export function scoreSurface(host, actions) {
     if (y > view.top + view.height && y < before.top + before.height) followTick(note.tick, note)
   })
   viewport.observe(host)
+  if (inspector) viewport.observe(inspector)
   lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   function cancel() {
     const before = drag

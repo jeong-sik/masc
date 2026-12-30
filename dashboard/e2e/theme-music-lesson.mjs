@@ -76,6 +76,13 @@ async function checkChoice(app, { el, directory }) {
   await metronome.press('Enter')
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
   assert(await metronome.evaluate(button => button === document.activeElement))
+  // Enter used the keyboard even when the preceding focus came from a script.
+  // Space on that button keeps toggling it. The transport stays still.
+  for (const state of ['true', 'false']) {
+    await metronome.press('Space')
+    assert.equal(await metronome.getAttribute('aria-pressed'), state)
+    assert(await metronome.evaluate(button => button === document.activeElement))
+  }
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
   await el('toolChoice').locator('summary').click()
@@ -198,11 +205,15 @@ export async function checkLesson(page, app, directory) {
   await shot('note-picked')
   // The toolbar button starts put away. The selected note itself opens the fields.
   assert(!await tool('properties').isVisible())
+  // Leave TAB for the fields without pressing Enter after the fret.
+  await page.keyboard.press('5')
   await el('noteName').click()
-  assert(await el('pitch').evaluate(input => input === document.activeElement && input.valueAsNumber === 67))
+  assert(await el('pitch').evaluate(input => input === document.activeElement && input.valueAsNumber === 69))
   await el('cancelProperties').click()
   assert(await el('paper').evaluate(node => node === document.activeElement))
   assert(!await el('noteValues').isVisible())
+  await page.keyboard.press('Control+z')
+  assert.equal(await el('pitch').inputValue(), '67')
   const grip = await el('paper').locator('[data-grip]').first().boundingBox()
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
   await page.mouse.down()
@@ -284,10 +295,28 @@ export async function checkLesson(page, app, directory) {
   await edit('longer').waitFor()
   const held = await note(0).boundingBox()
   assert(Math.abs(held.y - pressed.y) < 2, JSON.stringify({ pressed, held }))
+  // The note and its action must both be in reach without a second scroll.
+  for (const target of [note(0), el('noteDetails'), el('pickedTime')]) {
+    assert(await target.evaluate(node => {
+      const rect = node.getBoundingClientRect()
+      const view = node.closest('[data-el=document]').getBoundingClientRect()
+      return rect.top >= view.top && rect.bottom <= view.bottom &&
+        node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    }))
+  }
   await checkBars(app, 390)
   await app.screenshot({ path: join(directory, 'phone-music-note-picked.png'), animations: 'disabled' })
   await lesson('close').click()
   await el('lesson').waitFor({ state: 'hidden' })
+  // The bottom navigation used to intercept the second line on a short phone.
+  await page.setViewportSize({ width: 320, height: 568 })
+  await note(0).evaluate(node => node.scrollIntoView({ block: 'center' }))
+  await note(0).click()
+  const time = await el('pickedTime').boundingBox()
+  await page.mouse.click(time.x + time.width / 2, time.y + time.height / 2)
+  assert(await el('pitch').evaluate(input => input === document.activeElement))
+  await el('pitch').press('Escape')
+  await page.setViewportSize({ width: 390, height: 844 })
   // The manual fits the screen of a phone, and one task of it can be tried.
   await el('manualMenu').locator('summary').click()
   const sheet = await el('manualMenu').locator(':scope > div').boundingBox()

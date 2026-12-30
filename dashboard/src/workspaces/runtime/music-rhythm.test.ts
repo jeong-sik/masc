@@ -339,6 +339,36 @@ it('updates the current bar in place and restores editable fields after clearing
   expect(field('undo').disabled).toBe(true)
 })
 
+it('moves a group by the displayed note across a meter change and keeps the old location until Apply', async () => {
+  const track = source.tracks[0]!
+  const notes = [{ ...track.notes[0]!, tick: 600 }, { ...track.notes[1]!, tick: 2520 }]
+  const { field, clickNote, roll, key, select, command } = await editor({
+    ...source, ticks: 3360, tracks: [{ ...track, notes }],
+    meters: [...source.meters, { tick: 1920, numerator: 6, denominator: 8 }],
+  })
+  // Start on the roll, 120 ticks into the second quarter note.
+  clickNote(320)
+  pointer(roll, 'pointerup', 320, 150)
+  field('scoreView').click()
+  const at = () => field('pickedTime').textContent
+  expect(at()).toBe('1마디 2박 +120틱')
+  field('rollView').click()
+  key('a', { ctrlKey: true })
+  field('scoreView').click()
+  // The last note is 120 ticks into the third eighth note of bar two.
+  field('pickedTime').click()
+  select('timeUnit', 'tick')
+  expect([at(), field('tick').valueAsNumber]).toEqual(['기준 2마디 3박 +120틱', 2520])
+  field('tick').value = '2760'
+  field('tick').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(at()).toBe('기준 2마디 3박 +120틱')
+  expect(field('notePosition').textContent).toContain('2마디 4박 +120틱')
+  field('apply').click()
+  expect(at()).toBe('기준 2마디 4박 +120틱')
+  field('save').click()
+  expect(savedBy(command)).toMatchObject({ edits: [{ id: 'a', tick: 840 }, { id: 'b', tick: 2760 }] })
+})
+
 it('keeps earlier measures readable while an inexact MIDI bar remains editable in the roll', async () => {
   const { field } = await editor({
     ...source, ppq: 100, ticks: 4925,

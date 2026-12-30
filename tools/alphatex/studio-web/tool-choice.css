@@ -2,7 +2,7 @@
    while the lesson asks for it and while the keyboard is on it. */
 .music-studio .is-away:not(
   [aria-pressed=true], .is-on, [open], .is-lesson-target, :has(.is-lesson-target),
-  :focus-visible, :has(:focus-visible),
+  :focus-visible, .ms-key-focus:focus, :has(:focus-visible, .ms-key-focus:focus),
   :is([data-el=speedLabel], [data-el=copyTracks]):has(option:checked:not(:first-child)),
   [data-el=practice]:has([aria-pressed=true])
 ) { display: none }

@@ -977,7 +977,14 @@ runs only during an explicitly selected transmission.
    nonempty reply table. A general digest cannot clear a panel answer.
    Clearing a reply does not clear another segment using the same audio.
    Set the grants before starting output. Editing a grant stops that
-   transmission and invalidates its playlists.
+   transmission and invalidates its playlists. Editing a different
+   channel's valid grant leaves this one alone.
+
+   A malformed entry anywhere in the file disables HLS for all channels.
+   Before rolling back to a version without panel support, remove every
+   `approved_panel_replies` entry and remove channel tables that have
+   no ordinary recordings left. Older versions reject unknown fields
+   and empty approval lists.
 
 2. In **Station studio**, choose **Check up to 1s of input** to measure
    the current item without opening a transmitter or playing audio.
@@ -1097,8 +1104,11 @@ voice paired with an answered invitation whose host has spoken can use
 its reply grant. Prepared answers, overlapping responses, stage media
 and ineligible recordings stay out of the output. An approved local file that
 changes mid-track goes silent. A mute block lasts one video frame.
-Prepared media may still be in a player's buffer when a permission
-changes. Already downloaded files remain with their recipient.
+Withdrawing an answer stops an HLS transmission that has carried that
+answer, including access to older fragments from the same transmission.
+Start a new transmission without the withdrawn recording. The independent
+picture monitor can stay open. A receiver may still have buffered or
+downloaded media. The station cannot recall those bytes.
 
 To record a sample from the start of the available live window, choose a
 new output directory. The following example uses the private listener

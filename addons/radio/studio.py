@@ -141,6 +141,7 @@ def install(
     origin: str,
     direct: Callable[[web.Request], bool],
     read: Callable[[str, Permit | None], Programme],
+    reply_current: Callable[[str], bool],
     file: Callable[[str], bytes | None],
     resolve: Callable[[str | None], str],
     clock: Callable[[], float],
@@ -275,7 +276,10 @@ def install(
                 or request.headers.get("Sec-Fetch-Site") == "cross-site"):
             raise web.HTTPNotFound()
         chunk = await room.output.read(request.match_info["file"])
-        if not chunk or room.ended or studios.active.get(channel) is not room:
+        # Consent can be withdrawn while a playlist or an older fragment
+        # is being read. Check the station again before releasing its bytes.
+        if (not chunk or room.ended or studios.active.get(channel) is not room
+                or not room.output.check_replies(reply_current)):
             raise web.HTTPNotFound()
         body, mime = chunk
         return web.Response(body=body, content_type=mime, headers={"Cache-Control": "no-store"})

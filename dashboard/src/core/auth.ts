@@ -586,12 +586,12 @@ export async function localOperatorLogin(
       }
     }
     const session = await bootstrapAuthSessionInternal({ fetchImpl, timeoutMs }, true)
-    if (session.kind === 'signed_in') {
+    if (session?.kind === 'signed_in') {
       return { ok: true, session }
     }
     return {
       ok: false,
-      error: session.kind === 'unavailable'
+      error: session?.kind === 'unavailable'
         ? session.reason
         : '로그인 후 세션을 확인하지 못했습니다.',
     }
@@ -611,13 +611,19 @@ export async function localOperatorLogin(
 export async function bootstrapAuthSession(
   opts: BootstrapAuthOptions = {},
 ): Promise<AuthSession> {
-  return bootstrapAuthSessionInternal(opts, false)
+  return await bootstrapAuthSessionInternal(opts, false) ?? authSession.peek()
+}
+
+/** An action needs its own observation. A bootstrap superseded by
+ * another login or workspace did not confirm the action's result. */
+export async function recheckAfterLogout(epoch: number): Promise<AuthSession | null> {
+  return isEpochCurrent(epoch) ? bootstrapAuthSessionInternal({}, false) : null
 }
 
 async function bootstrapAuthSessionInternal(
   opts: BootstrapAuthOptions,
   expectSession: boolean,
-): Promise<AuthSession> {
+): Promise<AuthSession | null> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS
   const prev = authSession.peek()
@@ -656,13 +662,13 @@ async function bootstrapAuthSessionInternal(
     if (whoamiPromise) void whoamiPromise.catch(() => undefined)
 
     let healthRes = await healthPromise
-    if (!isCurrent()) return authSession.peek()
+    if (!isCurrent()) return null
     if (healthRes.status === 401 || healthRes.status === 403) {
       // The server refuses the session cookie, an expired one for example,
       // before it answers this public route. It is up: ask without the cookie,
       // and /auth/session below says that nobody is signed in.
       healthRes = await requestHealth('omit')
-      if (!isCurrent()) return authSession.peek()
+      if (!isCurrent()) return null
     }
     if (!healthRes.ok) {
       const next: AuthSession = { kind: 'unavailable', reason: `GET /health failed (${healthRes.status})` }
@@ -670,7 +676,7 @@ async function bootstrapAuthSessionInternal(
       return next
     }
     const rawHealth = await healthRes.json().catch(() => null)
-    if (!isCurrent()) return authSession.peek()
+    if (!isCurrent()) return null
     if (typeof rawHealth !== 'object' || rawHealth === null || Array.isArray(rawHealth)) {
       const next: AuthSession = { kind: 'unavailable', reason: 'GET /health returned malformed payload' }
       authSession.value = next
@@ -703,10 +709,10 @@ async function bootstrapAuthSessionInternal(
         cancelWhoami: () => whoamiCancel?.abort(),
       },
     )
-    if (!isCurrent()) return authSession.peek()
+    if (!isCurrent()) return null
     const whoamiAnswer = next.kind === 'signed_in' ? await whoamiPromise : undefined
     const observerCursor = whoamiAnswer ? readObserverCursor(whoamiAnswer.headers) : null
-    if (!isCurrent()) return authSession.peek()
+    if (!isCurrent()) return null
 
     applySessionTransition(prev, next, shouldBumpEpoch => {
       if (fetchImpl === globalThis.fetch) {
@@ -723,7 +729,7 @@ async function bootstrapAuthSessionInternal(
     })
     return next
   } catch (error) {
-    if (!isCurrent()) return authSession.peek()
+    if (!isCurrent()) return null
     const next: AuthSession = {
       kind: 'unavailable',
       reason: error instanceof Error ? error.message : String(error),

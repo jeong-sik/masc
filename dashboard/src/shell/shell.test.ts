@@ -218,12 +218,19 @@ describe('Proposal A+ Shell components', () => {
     vi.restoreAllMocks()
   })
 
-  it('withdraws an open inspector and its notices and actions when the selected workspace changes', () => {
+  it.each(['before', 'after'])('keeps a warning reported %s the shell handles a workspace change and drops old actions', order => {
     registerWorkspaceTargets([
       { id: 'default', label: 'Current' },
       { id: 'other', label: 'Other', baseUrl: '/ws/other' },
     ])
+    const initial = sessionEpoch.peek()
+    let warning: number | undefined
+    const subscribe = () => sessionEpoch.subscribe(epoch => {
+      if (epoch !== initial) warning = pushShellToast('Write outcome unknown', 'warning', 0)
+    })
+    const early = order === 'before' ? subscribe() : null
     const stopObserving = installShellObservers()
+    const stopWriting = early ?? subscribe()
     try {
       openInspectDrawer({ title: 'Workspace log', kind: 'log', data: { source: 'previous workspace' } })
       const old = pushShellToast('Workspace log', 'info', 0, { label: 'Open log', run: vi.fn() })
@@ -233,7 +240,57 @@ describe('Proposal A+ Shell components', () => {
       expect(currentShellOverlay.value).toBeNull()
       expect(activeOverlay.value).toBeNull()
       expect(shellToasts.peek().some(item => item.id === old)).toBe(false)
-    } finally { stopObserving() }
+      expect(shellToasts.peek().some(item => item.id === warning)).toBe(true)
+    } finally {
+      stopWriting()
+      stopObserving()
+    }
+  })
+
+  it.each(['still signed in', 'workspace changed'])('does not announce a logout with an unconfirmed result: %s', async outcome => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const command = buildPaletteCommands(session).find(c => c.id === 'account:sign-out')!
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const writes: string[] = []
+    const check = vi.fn()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      switch (String(input)) {
+        case '/auth/logout':
+          writes.push(String(input))
+          return new Response(null, { status: 204 })
+        case '/health': return Response.json({ account_mode: 'Multi_account' })
+        case '/auth/session':
+          check()
+          await hold
+          return outcome === 'workspace changed'
+            ? new Response(null, { status: 401 })
+            : Response.json({ user_id: session.accountId, csrf_token: 'renewed' })
+        case '/api/v1/auth/whoami':
+          return Response.json({ principal: { kind: 'human', id: session.accountId }, role: session.role })
+        default: throw new Error('unexpected request')
+      }
+    })
+    const original = command.run()
+    try {
+      await vi.waitFor(() => expect(check).toHaveBeenCalled())
+      expect(shellToasts.peek()).toHaveLength(0)
+      await command.run()
+      if (outcome === 'workspace changed') {
+        selectWorkspace('other')
+        authSession.value = { kind: 'signed_out', authMethods: session.authMethods }
+      }
+    } finally { release() }
+    await original
+    if (outcome === 'workspace changed') {
+      expect(shellToasts.peek()).toHaveLength(0)
+      authSession.value = makeSignedInSession({ workspaceId: 'other', accountId: 'next' })
+      await command.run()
+    } else {
+      expect(shellToasts.peek().map(item => item.tone)).toEqual(['warning'])
+    }
+    expect(writes).toEqual(['/auth/logout'])
   })
 
   it('withdraws the queue drawer and refuses a saved command when its reader loses access', async () => {

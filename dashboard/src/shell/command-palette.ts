@@ -28,10 +28,12 @@ import {
   canAccessAdmin,
   canAccessMemberWorkspace,
   canManageWorkspaceContent,
+  currentSessionEpoch,
   type AuthSession,
 } from '../core/auth'
 import { rereadMountedViews, startObserverStream } from '../core/observer'
-import { apiGet, apiMutate } from '../core/transport'
+import { apiGet } from '../core/transport'
+import { signOut } from './sign-out'
 import {
   createCommandSearcher,
   type CommandSearchItem,
@@ -230,22 +232,14 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   })
 
   if (session.kind === 'signed_in') {
+    const epoch = currentSessionEpoch()
     cmds.push({
       id: 'account:sign-out',
       label: '로그아웃',
       category: menuName('account'),
       keywords: ['account', 'sign out', 'logout', 'signout', '로그아웃'],
       group: 'Account',
-      run: async () => {
-        const res = await apiMutate('POST', '/auth/logout')
-        if (!res.ok && res.error.kind !== 'unauthorized') {
-          pushShellToast(`로그아웃 실패: ${res.error.message}`, 'error')
-          return
-        }
-        await bootstrapAuthSession()
-        navigate(ROUTE.account)
-        pushShellToast('로그아웃되었습니다.', 'info')
-      },
+      run: () => signOut(epoch, () => navigate(ROUTE.account)),
     })
   }
 

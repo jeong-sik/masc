@@ -39,7 +39,7 @@ async function capture(name, fullPage = false) {
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
-    utilities { id kind panelPreset modelSeat { order minAnswered } }
+    utilities { id kind panelPreset minAnswered modelSeat { order } }
   } }
   refusedTemplates { reason }
   patches { id revision enabled outsideText { keeper writers ask } cables { id fromJack toJack } }
@@ -104,11 +104,20 @@ async function measureFields(editor, phase, width) {
 }
 
 function panelChoices(catalog) {
-  return catalog.templates.flatMap(template =>
-    template.patch.utilities.filter(seat => seat.kind === 'PANEL_FINAL').map(final => ({
-      template, final, panels: template.patch.utilities.filter(seat =>
-        seat.kind === 'PANEL_ANSWER' && seat.panelPreset === final.panelPreset),
-    })))
+  return catalog.templates.flatMap(template => {
+    const { utilities, cables } = template.patch
+    return utilities.filter(u => u.kind === 'PANEL_INPUT').flatMap(({ panelPreset: preset }) => {
+      const steps = utilities.filter(u => u.panelPreset === preset)
+      if (!steps.some(u => u.kind === 'PANEL_OUTPUT')) return []
+      const models = steps.filter(u => u.kind === 'MODEL' || u.kind === 'COMPARE')
+      const collections = steps.filter(u => u.kind === 'COLLECT').map(step => {
+        const sources = new Set(cables.filter(c => c.toJack === `utility:${step.id}.in.trigger`).map(c => c.fromJack))
+        const connected = models.filter(u => sources.has(`utility:${u.id}.out.fire`)).length
+        return { step, connected }
+      })
+      return [{ template, preset, models, collections }]
+    })
+  })
 }
 
 async function rehearse(key, source) {
@@ -139,9 +148,8 @@ async function checkRecipePanels(baseline, source) {
   assert.ok(choices.length > 0)
   assert.equal(available.length, choices.length)
   receipt.recipePanels = []
-  for (const { template, final, panels } of choices) {
+  for (const { template, preset, models, collections } of choices) {
     check = 'recipe-panels'
-    const preset = final.panelPreset
     const option = available.find(o => o.template === template.templateId && o.preset === preset)
     assert.ok(option, 'Missing panel in ' + template.templateId)
     await picker.selectOption(option.value)
@@ -153,8 +161,11 @@ async function checkRecipePanels(baseline, source) {
     await preview.waitFor()
     assert.equal(await preview.getAttribute('data-template'), template.templateId)
     assert.equal(await preview.getAttribute('data-preset'), preset)
-    assert.equal(await preview.getAttribute('data-total'), String(panels.length))
-    assert.equal(await preview.getAttribute('data-minimum'), String(final.modelSeat.minAnswered))
+    assert.equal(await preview.getAttribute('data-total'), String(models.length))
+    const actual = await preview.locator('[data-collector]').evaluateAll(rows => rows.map(row => ({
+      id: row.dataset.collector, connected: Number(row.dataset.connected), minimum: Number(row.dataset.minimum),
+    })))
+    assert.deepEqual(actual, collections.map(({ step, connected }) => ({ id: step.id, connected, minimum: step.minAnswered })))
     const toml = await page.locator('.pb-recipe-section').filter({ has: page.locator('.pb-recipe-wires') })
       .locator('pre').textContent()
     const draft = parse(toml)
@@ -409,9 +420,13 @@ async function checkCourse(baseline, readback) {
 async function checkPanels(baseline, readback) {
   stage = 'panel-editor'
   check = 'panel-template'
-  const choice = panelChoices(baseline).find(({ panels }) => panels.length > 0)
-  assert.ok(choice, 'The operator catalog needs an editable panel with an answer and a final judge')
-  const { template: selected, final, panels } = choice
+  const choice = panelChoices(baseline).find(({ models, collections }) =>
+    models.length && collections.some(({ step, connected }) => connected >= step.minAnswered))
+  assert.ok(choice, 'Choose an editable flow with a wired collection')
+  const { template: selected, models, collections } = choice
+  const template = catalog => catalog.templates.find(item => item.templateId === selected.templateId)
+  const { step: collection, connected } = collections.find(({ step, connected }) => connected >= step.minAnswered)
+  const model = models[0]
   assert.equal(selected.patch.enabled, false)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.reload({ waitUntil: 'domcontentloaded' })
@@ -419,14 +434,14 @@ async function checkPanels(baseline, readback) {
   await page.getByTestId(`pb-template-${selected.templateId}`).click()
   const editor = page.getByTestId('pb-model-seats')
   await editor.locator('summary').click()
-  const first = editor.getByTestId(`pb-model-seat-${panels[0].id}`)
+  const first = editor.getByTestId(`pb-model-seat-${model.id}`)
   const order = first.getByTestId('pb-judge-order')
-  const name = first.getByRole('textbox', { name: '자리 이름' })
-  const judge = editor.getByTestId(`pb-model-seat-${final.id}`)
-  const quorum = judge.getByLabel('심의에 필요한 답')
-  const original = await name.inputValue()
-  const minimum = String(final.modelSeat.minAnswered)
-  assert.equal(await order.inputValue(), panels[0].modelSeat.order ?? '')
+  const flow = editor.getByTestId(`pb-model-flow-${collection.panelPreset}`)
+  const name = flow.getByRole('textbox', { name: '모듈 ID' })
+  const collector = editor.getByTestId(`pb-model-seat-${collection.id}`)
+  const quorum = collector.getByLabel('최소 응답 수')
+  const minimum = String(collection.minAnswered)
+  assert.equal(await order.inputValue(), model.modelSeat.order ?? '')
   assert.equal(await quorum.inputValue(), minimum)
   receipt.panelLayouts = {}
   for (const [width, height] of [[1440, 900], [390, 844], [320, 784]]) {
@@ -436,32 +451,31 @@ async function checkPanels(baseline, readback) {
   }
   await capture('panel-320')
   check = 'panel-keyboard'
-  await name.fill(original + '-edit')
+  await name.fill('cost-review')
   await name.press('Tab')
-  assert.equal(await name.inputValue(), original + '-edit')
-  const focused = await order.evaluate(el => el === document.activeElement)
+  const add = flow.getByTestId(`pb-add-model-${collection.panelPreset}`)
+  const focused = await add.evaluate(el => el === document.activeElement)
   verify(check, () => assert.ok(focused))
-  await name.fill(original)
-  assert.equal(await name.inputValue(), original)
+  await add.press('Enter')
+  await editor.getByTestId('pb-model-seat-cost-review').waitFor()
+  assert.equal(await name.inputValue(), '')
   check = 'panel-quorum'
-  await editor.getByTestId(`pb-add-panel-${final.panelPreset}`).click()
-  await quorum.selectOption(String(panels.length + 1))
+  await quorum.fill(String(connected + 1))
   assert.equal(await quorum.getAttribute('aria-invalid'), 'true')
   const id = await quorum.getAttribute('aria-describedby')
   assert.ok(id)
-  const warning = judge.locator(`[role="status"][id="${id}"]`)
+  const warning = collector.locator(`[role="status"][id="${id}"]`)
   await warning.waitFor()
   await warning.evaluate(el => el.scrollIntoView({ block: 'center' }))
   await measureFields(editor, 'panel-unwired', 320)
   await capture('panel-unwired')
   check = 'panel-recovery'
-  await quorum.selectOption(minimum)
+  await quorum.fill(minimum)
   assert.equal(await quorum.getAttribute('aria-invalid'), 'false')
-  assert.equal(await quorum.getAttribute('aria-describedby'), null)
-  assert.equal(await warning.count(), 0)
+  assert.equal(await quorum.getAttribute('aria-describedby'), id)
   const after = await readback()
   verify('panel-recovery', () => {
-    assert.deepEqual(after.templates.find(item => item.templateId === selected.templateId), selected)
+    assert.deepEqual(template(after), selected)
     assert.deepEqual(after.patches, baseline.patches)
   })
 }

@@ -104,7 +104,7 @@ it('fills the screen with the running page, which then takes the keys', () => {
   fireEvent.click(screen.getByRole('button', { name: '전체 화면' }))
   expect(asked).toEqual([frame()])
   expect(document.activeElement).toBe(frame())
-  expect(frame()!.hasAttribute('allow')).toBe(false)
+  expect(['allow', 'allowfullscreen'].filter(name => frame()!.hasAttribute(name))).toEqual([])
 
   fireEvent.click(screen.getByRole('button', { name: '멈추기' }))
   expect(screen.queryByRole('button', { name: '전체 화면' })).toBeNull()

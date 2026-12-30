@@ -141,6 +141,7 @@ document.querySelector('button').onclick = async () => {
   try { await document.documentElement.requestFullscreen(); said = 'filled the screen' } catch { said = 'refused' }
   top.postMessage({ said }, '*')
 }
+addEventListener('keydown', event => top.postMessage({ said: event.key }, '*'))
 </script>`
 
 const loop = '<!doctype html><body><script>setTimeout(() => { for (;;) {} }, 500)</script>'
@@ -160,7 +161,7 @@ frame.src = '/dashboard/page-frame#' + id
 document.body.append(frame)
 const fill = document.querySelector('[data-fill]')
 fill.hidden = !document.fullscreenEnabled
-fill.onclick = () => frame.requestFullscreen()
+fill.onclick = () => { frame.focus(); frame.requestFullscreen() }
 </script>`
 
 /** A shared page, as in lib/server/server_shared_scripted_page.ml, that a reader has started. */
@@ -251,6 +252,8 @@ async function fillScreen(page) {
   if (await button.isHidden()) return 'is not offered'
   await button.click()
   await wait(ANSWER_MS)
+  await page.keyboard.press('ArrowRight')
+  await wait(ANSWER_MS)
   return await page.evaluate(() => document.fullscreenElement === document.querySelector('iframe'))
     ? 'fills the screen' : 'does nothing'
 }
@@ -296,11 +299,13 @@ if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], '
 assert.equal(sharedAsked.heard?.length, 1, 'the page did not run in the shared page')
 assert.equal(popped.heard?.length, 1, 'the page in the frame did not try to open a window')
 assert.equal(sharedPopped.heard?.length, 1, 'the shared page did not try to open a window')
-assert.deepEqual([filled.heard, sharedFilled.heard], [['refused'], ['refused']], 'the page filled the screen by itself')
 // A browser without full screen shows no button. Where the button shows, it works.
 const offered = values.browser === 'chrome' ? ['fills the screen'] : ['fills the screen', 'is not offered']
 assert(offered.includes(filled.acted), 'the dashboard did not fill the screen with the page')
 assert(offered.includes(sharedFilled.acted), 'the shared page did not fill the screen with the page')
+// The page may not fill the screen by itself. Once the reader fills it, the keys reach the page.
+for (const { heard, acted } of [filled, sharedFilled])
+  assert.deepEqual(heard, acted === 'fills the screen' ? ['refused', 'ArrowRight'] : ['refused'])
 // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
 const accepted = values.browser === 'chrome' ? [] : ['webrtc']
 assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')

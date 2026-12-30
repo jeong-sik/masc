@@ -655,7 +655,7 @@ let test_connection_failure_then_check () =
        { message = "could not resolve"; kind = Llm_provider.Http_error.Dns_failure }) in
   let busy = Agent_core.Error.Api
     (Agent_core.Retry.ServerError { status = 503; message = "busy" }) in
-  let exercise ~contact ~failure ~check start ids =
+  let exercise ?(first_unopened = false) ~contact ~failure ~check start ids =
     let input = ref [] in
     with_quota_lane_rests_reset ~config:(runtime_toml_quota_lane_of ids) (fun () ->
       let operation_id = Keeper_operation_id.of_string "kmsg-dns-check" |> Result.get_ok in
@@ -671,7 +671,8 @@ let test_connection_failure_then_check () =
           ~contact_of:(fun ~attempt ->
             let id = List.nth ids attempt in
             if String.equal id dns then contact
-            else if String.equal id sent then Dispatch.Turn_request
+            else if String.equal id sent then
+              (if first_unopened then Dispatch.Local else Dispatch.Turn_request)
             else check)
           ~attempt_continuation:(fun ~dispatch _ ->
             input := dispatch :: !input;
@@ -685,12 +686,13 @@ let test_connection_failure_then_check () =
                 (Keeper_internal_error.core_error_of_masc_internal_error
                    (Provider_paths_waiting { runtime_id; release_at = Unix.gettimeofday () +. 600. }))
             else if String.equal runtime_id dns then attempt_without_effect (Error failure) None
+            else if first_unopened then attempt_rejected_before_dispatch network
             else attempt_without_effect (Error busy) None)
           ids
       in
       Alcotest.(check bool) "a count or a check did not send the turn" true
         (List.rev !input = List.map (fun id ->
-           if String.equal id sent then Dispatch.Dispatched
+           if String.equal id sent && not first_unopened then Dispatch.Dispatched
            else if String.equal id dns then Dispatch.turn contact
            else Dispatch.Rejected_before_dispatch) ids);
       let now = Unix.gettimeofday () in
@@ -742,6 +744,12 @@ let test_connection_failure_then_check () =
     ; Dispatch.Input_count, Agent_core.Error.Api (Agent_core.Retry.Timeout
         { message = "count deadline"; phase = None })
     ];
+  (* The failed count demotes its runtime below the first one, which did
+     not open a connection. Neither is an untried alternative. *)
+  let failure, retry = exercise ~first_unopened:true ~contact:Dispatch.Input_count
+      ~failure:dropped ~check:Dispatch.Local Keeper_walk_deferral.From_runtime_retry [sent; dns] in
+  Alcotest.(check bool) "the second stall ended the walk" true (failure = Error dropped);
+  Alcotest.(check (list string)) "the exhausted walk keeps the interrupted count" [dns] retry;
   let _, resumed = exercise ~contact:Dispatch.Turn_request ~failure:dropped ~check:Dispatch.Local
       Keeper_walk_deferral.From_runtime_retry [dns; waiting] in
   Alcotest.(check (list string)) "a lost generation reply cannot be replayed" [] resumed

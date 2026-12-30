@@ -692,7 +692,7 @@ let rec ask walk progress ~idx candidate rest =
               ; resumed = Keeper_walk_order.Not_resumed
               ; retry_pacing =
                   (if Keeper_walk_deferral.stalled_before_input failed.path
-                   then Keeper_walk_order.Stall_on_same_path else Follow_standing)
+                   then Keeper_walk_order.Stalled_handoff else Follow_standing)
               ; stated_paths = waiting_paths failed.progress waiting
               })
          walk.retry_deferral;

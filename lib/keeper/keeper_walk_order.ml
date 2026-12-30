@@ -14,7 +14,8 @@ type resumed_order =
 
 type retry_pacing =
   | Follow_standing
-  | Stall_on_same_path
+  | Stall_before_retry
+  | Stalled_handoff
 
 type deferred_runtime_lane =
   { assignment_id : string
@@ -153,13 +154,13 @@ let resumed_runtime_lane ?keeper_name ~spill ~now hint =
      appear first, even though the check itself supplied a release date.
      Keep that evidence when looking for a genuinely callable alternative. *)
   let order = match hint.retry_pacing, hint.stated_paths with
-    | Stall_on_same_path, (_ :: _ as waits) ->
+    | (Stall_before_retry | Stalled_handoff), (_ :: _ as waits) ->
       let held runtime_id =
         List.exists (Runtime_candidate_standing.holds_runtime ~now ~runtime_id) waits
       in
       let waiting, ready = List.partition held order in
       ready @ waiting
-    | Follow_standing, _ | Stall_on_same_path, [] -> order
+    | Follow_standing, _ | (Stall_before_retry | Stalled_handoff), [] -> order
   in
   match order with
   | head :: rest -> { hint with resumed = Resumed { head; rest } }

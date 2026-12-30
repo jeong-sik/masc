@@ -117,9 +117,9 @@ let defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred ~stated_pa
     ; resumed = Keeper_walk_order.Not_resumed
     ; retry_pacing =
         (match basis with
-         | Request_not_sent -> Keeper_walk_order.Stall_on_same_path
+         | Request_not_sent -> Keeper_walk_order.Stall_before_retry
          | Checkpoint_saved ->
-           if stalled_before_input failed then Stall_on_same_path else Follow_standing)
+           if stalled_before_input failed then Stall_before_retry else Follow_standing)
     ; stated_paths
     }
 ;;

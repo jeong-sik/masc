@@ -371,8 +371,8 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
          waits the heartbeat's stall interval instead of being claimed again
          at once; a suffix headed by another candidate is claimable at once,
          as the heartbeat continues on it. *)
-      let stalled (lane : Keeper_walk_order.deferred_runtime_lane) =
-        { lane with retry_pacing = Keeper_walk_order.Stall_on_same_path }
+      let stalled retry_pacing (lane : Keeper_walk_order.deferred_runtime_lane) =
+        { lane with retry_pacing }
       in
       Alcotest.(check string) "a connection that did not open waits the stall interval"
         (Printf.sprintf "after the stall interval in %.0fs"
@@ -380,10 +380,11 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
         (not_before
            (Keeper_turn_driver.For_testing.make_deferred_runtime_lane
               ~assignment_id:"quota_lane" ~failed_runtime_id:"other.test_model"
-              ~next_runtime_id:"other.test_model" ~later_runtime_ids:[] ~failure:not_opened |> stalled));
+              ~next_runtime_id:"other.test_model" ~later_runtime_ids:[] ~failure:not_opened |> stalled Keeper_walk_order.Stall_before_retry));
       Alcotest.(check string) "a suffix headed by another candidate is claimable at once"
         "claimable now"
-        (not_before (stalled (quota_lane_suffix ~failure:not_opened [ "other.test_model" ])))))
+        (not_before (stalled Keeper_walk_order.Stalled_handoff
+                       (quota_lane_suffix ~failure:not_opened [ "other.test_model" ])))))
 ;;
 
 let test_rate_limit_candidate_survives_unchanged_reload_only () =

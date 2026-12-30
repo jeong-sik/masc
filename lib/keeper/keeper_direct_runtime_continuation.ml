@@ -231,7 +231,8 @@ let consume ~base_path ~keeper_name ~operation_id admission =
    same path immediately callable. The walk marks those unsent stalls at
    deferral. Each repeat waits the configured stall interval, as long as
    the operation owns its checkpoint. There is no separate retry limit for
-   a count. A serving alternative can still take the turn at once. *)
+   a count. After a handoff only an explicitly untried path can take
+   the turn at once. A new head after demotion can be an earlier failure. *)
 type retry_start =
   | Claimable_now
   | After_path_rest of float
@@ -255,11 +256,17 @@ let retry_start_walking ?keeper_name ~spill ~now (lane : Keeper_walk_order.defer
   | Some (Keeper_walk_rest.Wait_until { release_at; waiting_on = _; basis = _ }) ->
     After_path_rest release_at
   | Some (Keeper_walk_rest.Dispatch_now { runtime_id }) ->
+    let stall () =
+      After_stall_interval
+        (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())
+    in
     (match lane.retry_pacing with
-     | Keeper_walk_order.Stall_on_same_path when String.equal runtime_id lane.failed_runtime_id ->
-       After_stall_interval
-         (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())
-     | Stall_on_same_path | Follow_standing -> Claimable_now)
+     | Keeper_walk_order.Follow_standing -> Claimable_now
+     | Stall_before_retry -> stall ()
+     | Stalled_handoff ->
+       (match Keeper_walk_order.resumed_member lane runtime_id with
+        | Untried -> Claimable_now
+        | Retry_of_tried | Failed_last -> stall ()))
   | None -> Claimable_now
 
 (* A Keeper's deferred retry walks as that Keeper: its spread order and, for an

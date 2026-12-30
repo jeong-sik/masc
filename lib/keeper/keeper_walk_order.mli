@@ -12,7 +12,8 @@ type resumed_order =
 
 type retry_pacing =
   | Follow_standing
-  | Stall_on_same_path
+  | Stall_before_retry
+  | Stalled_handoff
 
 (** Where the next walk of a failed turn starts. A walk that cannot retry the
     turn's input on its next candidate records the candidates of the chain it
@@ -30,9 +31,10 @@ type deferred_runtime_lane =
   ; failure : Agent_core.Error.t
   ; resumed : resumed_order
   ; retry_pacing : retry_pacing
-    (** On deferral, a stalled preflight or unopened connection needs an
-        interval before the same path runs again. The durable retry stores
-        the resulting [not_before]. A restored hint does not schedule again. *)
+    (** [Stall_before_retry] repeats an interrupted walk, even if candidate
+        ordering changes. Only [Stalled_handoff] names untried candidates
+        that may proceed immediately. The stored [not_before] carries the
+        decision across a restart. *)
   ; stated_paths : Runtime_candidate_standing.stated_path list
     (** Paths held by a check or by a provider date, including siblings
         of an interrupted count. Restored hints have no live observations. *)

@@ -4,12 +4,12 @@ import { useEffect, useId, useRef, type KeyboardEvent, type SyntheticEvent } fro
 import { html } from '../../../lib/html'
 import { isImeComposing } from '../../../lib/keyboard'
 import { say } from '../words'
-import { CopyPress, isFocusLost, OutcomeLines, PageLink, Press } from './connect-parts'
+import { CopyPress, isFocusLost, OutcomeLines, Press } from './connect-parts'
 import { shownOf, takesLine, type LoginView } from './login-view'
 import type { RowOutcome } from './row-state'
 import type { LoginInput } from './sign-in'
 
-/** Where a person signs in. A program that writes a code, or draws a terminal, does not say that it opened the page. */
+/** The server reports an address. Only the person signing in knows whether a browser opened it. */
 function LoginPage({ login }: { readonly login: LoginView }) {
   const { page, code, drawsScreen } = login
   if (page === null) {
@@ -17,19 +17,13 @@ function LoginPage({ login }: { readonly login: LoginView }) {
       : drawsScreen || shownOf(login) !== '' ? say('아래 안내에 따라 로그인하세요.', 'Sign in as it says below.')
       : say('로그인을 여는 중입니다.', 'Opening the login.')}</p>`
   }
-  if (code === null && !drawsScreen) {
-    return html`
-      <p>${say('브라우저에 로그인 페이지를 열었습니다. 거기서 로그인하세요.', 'The login page is open in the browser. Sign in there.')}</p>
-      <p className="mdl-hint">
-        ${say('다른 컴퓨터에서 보고 있으면 이 링크로 여세요:', 'On another computer, open it from here:')}${' '}
-        <${PageLink} href=${page}>${say('로그인 페이지', 'Login page')}<//>
-      </p>
-    `
-  }
   return html`
-    <p>${code === null ? say('이 페이지를 열어 로그인하세요.', 'Open this page and sign in.') : say('이 페이지를 열어 코드를 넣으세요.', 'Open this page and type the code.')}</p>
+    <p>${code === null ? say('로그인 페이지가 열리지 않았다면 아래 링크를 여세요.', 'If the login page did not open, use the link below.')
+      : say('로그인 페이지에서 코드를 입력하세요.', 'Type the code on the login page.')}</p>
     <div className="mdl-form-acts">
-      <a className="btn-primary btn-sm" href=${page} target="_blank" rel="noopener noreferrer">${say('로그인 페이지 열기', 'Open the login page')}</a>
+      <a className="btn-primary btn-sm" href=${page} target="_blank" rel="noopener noreferrer">
+        ${say('로그인 페이지 열기', 'Open the login page')} (${new URL(page).host})
+      </a>
     </div>
   `
 }
@@ -63,7 +57,7 @@ function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
     <form className="mdl-key-form" autoComplete="off" onSubmit=${(event: SyntheticEvent) => { event.preventDefault(); send() }}>
       <label className="mdl-hint" htmlFor=${id}>${drawsScreen
         ? say('위에서 물으면 여기에 적으세요.', 'If it asks for something above, write it here.')
-        : say('브라우저가 코드를 보여 주면 여기에 붙여 넣으세요.', 'If the browser shows a code, paste it here.')}</label>
+        : say('로그인 도구가 코드를 요청할 때만 여기에 붙여 넣으세요.', 'Paste a code here only if the login program asks for one.')}</label>
       <div className="mdl-key-line">
         <input
           id=${id}

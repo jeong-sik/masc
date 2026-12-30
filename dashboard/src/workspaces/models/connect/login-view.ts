@@ -37,14 +37,10 @@ export function shownOf({ written, drawsScreen }: LoginView): string {
   return drawsScreen ? text : text.split(/\r?\n/).filter((line) => line.trim() !== '').slice(-LINES_SHOWN).join('\n')
 }
 
-/**
- * Whether the program can be sent a line. The server takes one from the start, and never says that the program waits
- * for one. A program that has shown nothing yet has asked for nothing. A login that gave a code goes on at its page,
- * and only one that draws a terminal can still ask for a key.
- */
-export function takesLine(login: LoginView): boolean {
-  const { id, page, code, drawsScreen } = login
-  return id !== null && (drawsScreen || (code === null && (page !== null || shownOf(login) !== '')))
+/** The server takes input from the start. Output is for display and can be silent, cleared or overwritten.
+ * A device code goes on the page. An interactive terminal can still ask for input there. */
+export function takesLine({ id, code, drawsScreen }: LoginView): boolean {
+  return id !== null && (drawsScreen || code === null)
 }
 
 export function afterEvent(login: LoginView, event: SignInEvent): LoginView {

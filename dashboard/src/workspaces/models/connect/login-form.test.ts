@@ -58,25 +58,58 @@ const press = (name: string, more = {}) => act(async () => { fireEvent.keyDown(s
 
 afterEach(cleanup)
 
-it('takes a line once the program has written something, the next one once that has reached the program, and none after a device code', async () => {
+it('offers a reported page as a manual link without sending a line or opening a window', async () => {
+  const { say, sends, close } = begin()
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  try {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
+    await sends('started', started)
+    const url = 'https://login.example.test/start?state=example'
+    await sends('output', { stream: 'stdout', text: url })
+    expect(screen.queryByRole('link')).toBeNull()
+    await sends('auth_url', { login_id: 'l1', url })
+    const link = screen.getByRole<HTMLAnchorElement>('link', { name: /login\.example\.test/ })
+    expect(link.href).toBe(url)
+    expect(link.target).toBe('_blank')
+    expect(link.relList.contains('noreferrer')).toBe(true)
+    expect(link.relList.contains('noopener')).toBe(true)
+    await sends('device_code', { login_id: 'l1', code: 'AB-12' })
+    expect(screen.getByRole<HTMLAnchorElement>('link').href).toBe(url)
+    expect(field()).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+    expect(say).not.toHaveBeenCalled()
+  } finally {
+    open.mockRestore()
+    close()
+  }
+})
+
+it('takes one line from start even if the program is silent and keeps typed input when its output disappears', async () => {
   const { say, sends, close } = begin()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
   expect(field()).toBeNull()
 
   await sends('started', started)
-  // It has asked for nothing yet.
-  expect(field()).toBeNull()
+  await write('first')
+  expect(say.mock.calls).toEqual([text('first')])
+  await sends('input_ready', {})
   // The pipe of the program is cut anywhere, not at the end of a line.
   await sends('output', { stream: 'stdout', text: 'Opening the browser\nPaste the co' })
   await sends('output', { stream: 'stdout', text: 'de here > ' })
   expect(screen.getByText(/Opening the browser/).textContent).toBe('Opening the browser\nPaste the code here > ')
 
-  await write('made-up-code')
+  const input = screen.getByRole<HTMLInputElement>('textbox')
+  fireEvent.input(input, { target: { value: 'made-up-code' } })
+  await sends('output', { stream: 'stdout', text: ' '.repeat(8100) })
+  expect(field()?.value).toBe('made-up-code')
+  const form = input.form
+  if (!form) throw new Error('there is no form')
+  await act(async () => { fireEvent.submit(form) })
   await write('too-early')
-  expect(say.mock.calls).toEqual([text('made-up-code')])
+  expect(say.mock.calls).toEqual([text('first'), text('made-up-code')])
   await sends('input_ready', {})
   await write('another-code')
-  expect(say.mock.calls).toEqual([text('made-up-code'), text('another-code')])
+  expect(say.mock.calls).toEqual([text('first'), text('made-up-code'), text('another-code')])
 
   await sends('device_code', { login_id: 'l1', code: 'WDJB-MJHT' })
   expect(field()).toBeNull()

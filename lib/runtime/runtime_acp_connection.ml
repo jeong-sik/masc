@@ -262,15 +262,33 @@ let append_stderr t chunk =
 
 let wire_line json = Runtime_acp_protocol.wire_text (Yojson.Safe.to_string json)
 
-let send_json ?before_send ?request_method t json =
+let send_json ?before_send ?on_write_start ?request_method t json =
   let line = wire_line json in
   let write () =
     if Atomic.get t.closed
     then Error Runtime_acp_error.Client_closed
     else (
-      Option.iter (fun name -> note_activity t (Runtime_acp_error.Request_sent name)) request_method;
+      let writing =
+        Option.map
+          (fun name ->
+             let started =
+               { seen = Runtime_acp_error.Request_write_started name
+               ; seen_at_ns = monotonic_now_ns ()
+               }
+             in
+             Atomic.set t.activity started;
+             name, started)
+          request_method
+      in
+      Option.iter (fun start -> start ()) on_write_start;
       try
         Process_eio.write_line t.to_stdin line;
+        (* A response or tool event may already have superseded the write. *)
+        Option.iter
+          (fun (name, started) ->
+             ignore (Atomic.compare_and_set t.activity started
+               { seen = Runtime_acp_error.Request_sent name; seen_at_ns = monotonic_now_ns () }))
+          writing;
         Ok ()
       with
       | (Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _) as exn -> raise exn
@@ -637,6 +655,7 @@ let log_host_error t err =
 let rpc_call_with_wait
       (type a)
       ?before_send
+      ?on_write_start
       ?on_sent
       ?on_write_unknown
       ?on_result
@@ -678,7 +697,7 @@ let rpc_call_with_wait
            })
     in
     let remove_pending () = with_state_lock t (fun () -> Hashtbl.remove t.pending id) in
-    match send_json ?before_send ~request_method:method_name t request with
+    match send_json ?before_send ?on_write_start ~request_method:method_name t request with
     | exception exn ->
       let bt = Printexc.get_raw_backtrace () in
       remove_pending ();

@@ -76,7 +76,7 @@ let history_item (message : Runtime_codex_turn.history_message) =
 ;;
 
 let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_result ~on_tool_response_confirmed ~protocol_cwd ~dynamic_tools ~reasoning_effort
-    ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent
+    ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_write_start ~on_prompt_sent
     ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved ~on_speed_resolved =
   Runtime_codex_wire.send_control_request io ~id:1 ~method_:"initialize"
@@ -283,7 +283,7 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
   let* () =
     try
       Runtime_codex_wire.send_context_request io Runtime_codex_wire.Start_turn ~id:turn_request_id
-        ~on_write_start:(fun () -> writing := true)
+        ~on_write_start:(fun () -> writing := true; on_prompt_write_start ())
         ~params:
           (`Assoc
              ([ "threadId", `String thread_id
@@ -365,7 +365,7 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
 
 let run_spawned ~on_protocol_result ~authorize_input ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_tool_result ~on_tool_response_confirmed ~dynamic_tools ~on_context_submission
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
-    ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
+    ~on_turn_starting ~on_turn_dispatched ~on_prompt_write_start ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
     ~on_reasoning_effort_resolved ~on_speed_resolved =
   Runtime_codex_process.with_spawned_client ~on_context_submission
@@ -399,6 +399,7 @@ let run_spawned ~on_protocol_result ~authorize_input ~mgr ~clock ~cwd ~account ~
       ~on_turn_starting:(fun ~thread_id ->
         with_admission_timeout (fun () -> on_turn_starting ~thread_id))
       ~on_turn_dispatched
+      ~on_prompt_write_start
       ~on_prompt_sent
       ~on_terminal_http_failure
       ~on_turn_started:(fun ~thread_id ~turn_id ->
@@ -488,6 +489,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(history = [])
     ?(developer_context = [])
     ?(on_context_submission = fun _ -> ())
+    ?(on_prompt_write_start = fun () -> ())
     ?(on_prompt_sent = fun () -> ())
     ?(on_terminal_http_failure = fun ~status:_ ~received_at:_ -> ())
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
@@ -591,6 +593,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_thread_ready
               ~on_turn_starting
               ~on_turn_dispatched:(fun () -> turn_accepted := true)
+              ~on_prompt_write_start
               ~on_prompt_sent
               ~on_terminal_http_failure
               ~on_turn_started

@@ -15,12 +15,13 @@
 
 type t =
   | Dispatched
-      (** The candidate's provider or client was invoked. An error may be a
+      (** The candidate's provider was invoked or its client began writing
+          the turn input. An interrupted write still counts. An error may be a
           complete refusal or an unknown outcome; invocation alone does not
           prove that a response was received. *)
   | Rejected_before_dispatch
-      (** The walk refused the candidate without invoking it. The attempt
-          error names the refusal; no provider saw the request. *)
+      (** The provider was not invoked or the official client never began
+          writing this turn input. Client setup alone is not a turn. *)
 
 (** Log rendering: ["dispatched"] or ["rejected_before_dispatch"]. *)
 val to_string : t -> string

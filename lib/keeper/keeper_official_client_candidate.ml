@@ -112,7 +112,7 @@ let client_events turn candidate =
    terminal. Otherwise a complete prompt handoff permits reporting the gap,
    while a pre-transmission refusal has no execution observation. *)
 let observation ~keeper_name ?turn_id ~runtime_id
-    ~prompt_sent_at ?failed_execution ~execution_result result =
+    ~handoff ?failed_execution ~execution_result result =
   let accept observation =
     let acceptance = match result with
       | Ok _ -> Runtime_observation.Accepted
@@ -123,13 +123,13 @@ let observation ~keeper_name ?turn_id ~runtime_id
   | Ok (execution : Runtime_agent.run_result) ->
     Option.map accept execution.runtime_observation
   | Error error ->
-    (match failed_execution with
-     | Some observation -> Some (accept observation)
-     | None ->
-       Option.map (fun _ -> Runtime_observation.observe_uncaptured_failure
-         ~handoff:Client_prompt_sent
-         ~runtime_id ~keeper_name ?turn_id ~error:(Agent_core.Error.to_string error) ())
-         prompt_sent_at)
+    (match failed_execution, handoff with
+     | Some observation, _ -> Some (accept observation)
+     | None, Runtime_observation.Handoff_unobserved -> None
+     | None, Runtime_observation.Client_prompt_sent ->
+       Some (Runtime_observation.observe_uncaptured_failure
+         ~handoff ~runtime_id ~keeper_name ?turn_id
+         ~error:(Agent_core.Error.to_string error) ()))
 ;;
 
 let apply_accept ~runtime_id ~accept ~terminal_effect_state
@@ -169,7 +169,7 @@ let observe turn candidate window (outcome : Attempt.outcome) result =
       ~keeper_name:turn.keeper_name
       ?turn_id:turn.keeper_turn_id
       ~runtime_id:(runtime_id candidate)
-      ~prompt_sent_at:(Window.sent_at window)
+      ~handoff:(Window.handoff window)
       ?failed_execution:outcome.failed_execution
       ~execution_result:outcome.result
       result
@@ -266,7 +266,7 @@ let finish turn candidate window guidance ~accept ~publish (outcome : Attempt.ou
   { result
   ; settled_session = outcome.settled_session
   ; effect_disposition = outcome.effect_disposition
-  ; dispatch = Attempt.dispatch_evidence outcome ~finalized:result
+  ; dispatch = outcome.dispatch
   ; returned_at
   ; quota_reset_at = outcome.quota_reset_at
   }

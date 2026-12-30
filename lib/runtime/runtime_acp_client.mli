@@ -187,6 +187,7 @@ val prompt
   -> session_id:string
   -> blocks:Runtime_acp_protocol.prompt_block list
   -> ?before_send:(unit -> (unit, string) result)
+  -> ?on_prompt_write_start:(unit -> unit)
   -> ?on_prompt_sent:(unit -> unit)
   -> ?on_prompt_delivery_unknown:(unit -> unit)
   -> ?permission_policy:Runtime_acp_permission.permission_policy
@@ -194,7 +195,9 @@ val prompt
   -> ?prior_context_used:int
   -> unit
   -> (prompt_result, Runtime_acp_error.error) result
-(** [before_send] can refuse the prompt under the writer lock. The
+(** [before_send] can refuse the prompt under the writer lock.
+    [on_prompt_write_start] runs under that lock after admission and just
+    before writing the line. It must neither raise nor yield. The
     [on_prompt_sent] notification follows a completed line write.
     [on_prompt_delivery_unknown] runs if the write started and failed.
 

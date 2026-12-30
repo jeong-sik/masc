@@ -69,6 +69,9 @@ val run_turn :
   ?session_mode:Runtime_claude_turn.session_mode ->
   ?admitted_subscription:Runtime_claude_account.subscription ->
   ?on_spawned:(unit -> unit) ->
+  ?on_prompt_write_start:(unit -> unit) ->
+  (* Runs after admission, immediately before the turn input write. May
+     precede an interrupted write. Must neither raise nor yield. *)
   ?on_prompt_sent:(unit -> unit) ->
   (* Called after the complete turn-input message is written to the CLI.
       This is transport evidence, not provider acceptance. Never called for

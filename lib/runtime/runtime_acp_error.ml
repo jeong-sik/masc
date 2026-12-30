@@ -5,6 +5,8 @@ open Runtime_acp_driver
    operator learns where the agent stopped: the last frame it sent, or the last
    MASC tool call it was waiting on. *)
 type agent_activity =
+  | Client_started
+  | Request_write_started of string
   | Request_sent of string
   | Agent_message
   | Agent_media_output
@@ -40,6 +42,9 @@ let tool_call_status_to_string = function
 ;;
 
 let agent_activity_to_string = function
+  | Client_started -> "the ACP client started"
+  | Request_write_started method_name ->
+    Printf.sprintf "MASC began writing %s" method_name
   | Request_sent method_name ->
     Printf.sprintf "nothing since MASC sent %s" method_name
   | Agent_message -> "the agent sent answer text"

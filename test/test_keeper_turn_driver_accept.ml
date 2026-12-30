@@ -1548,13 +1548,13 @@ let test_official_failure_observation_reaches_receipt () =
     (Llm_provider.Error.ProviderReportedError
        { provider = "acp"; error_type = Some "turn_failed";
          detail = "successful result response has no deliverable content" }) in
-  let observe prompt_sent_at =
+  let observe handoff =
     Masc.Keeper_official_client_candidate.observation
       ~keeper_name:"test-keeper" ~runtime_id:"antigravity.test"
-      ~prompt_sent_at ~execution_result:(Error error) (Error error) in
+      ~handoff ~execution_result:(Error error) (Error error) in
   Alcotest.(check bool) "pre-admission error invents no invocation" true
-    (Option.is_none (observe None));
-  let observation = observe (Some 10.0) in
+    (Option.is_none (observe Runtime_observation.Handoff_unobserved));
+  let observation = observe Runtime_observation.Client_prompt_sent in
   Alcotest.(check bool) "failed invocation is visible in receipt" true
     (Masc.Keeper_agent_error.runtime_outcome_of_observation
        ~lane_failover_applied:false observation = Masc.Keeper_execution_receipt.Runtime_failed);
@@ -1583,7 +1583,7 @@ let test_official_success_observation_is_preserved () =
   let result = { (run_result ()) with Runtime_agent.runtime_observation = Some observed } in
   let actual = Masc.Keeper_official_client_candidate.observation
     ~keeper_name:"test-keeper" ~runtime_id:"official.test"
-    ~prompt_sent_at:(Some 10.0) ~execution_result:(Ok result) (Ok result) in
+    ~handoff:Runtime_observation.Client_prompt_sent ~execution_result:(Ok result) (Ok result) in
   Alcotest.(check bool) "successful provider observation stays authoritative" true
     (actual = Some { observed with host_acceptance = Some Runtime_observation.Accepted })
 
@@ -1604,7 +1604,7 @@ let test_host_rejection_keeps_execution_identity_and_outcome () =
   Alcotest.(check bool) "host refused the deliverable" true (Result.is_error rejected);
   let observed = Keeper_official_client_candidate.observation
     ~keeper_name:"test-keeper" ~turn_id:73 ~runtime_id:"official.test"
-    ~prompt_sent_at:(Some 10.0) ~execution_result:(Ok result) rejected
+    ~handoff:Runtime_observation.Client_prompt_sent ~execution_result:(Ok result) rejected
     |> Option.get in
   Alcotest.(check string) "host stage keeps execution identity"
     execution.observation_id observed.observation_id;
@@ -1650,7 +1650,7 @@ let test_lost_capture_failure_does_not_log_another_execution () =
   let error = Agent_core.Error.Internal "session commit rejected" in
   let observed = Keeper_official_client_candidate.observation
     ~keeper_name:"test-keeper" ~turn_id:73 ~runtime_id:"official.test"
-    ~prompt_sent_at:(Some 10.) ~execution_result:(Error error) (Error error)
+    ~handoff:Runtime_observation.Client_prompt_sent ~execution_result:(Error error) (Error error)
     |> Option.get in
   Alcotest.(check int) "no replacement provider attempt" 0 (List.length observed.attempts);
   Alcotest.(check bool) "the failed boundary remains visible to the receipt" true

@@ -226,8 +226,7 @@ let run_without_lifecycle
       ~continuation_channel
       ~on_guidance_prepared
       ~on_official_execution_ready
-      ~on_input_never_sent
-      ~input_started
+      ~on_prompt_write_start
       ~result_scope
       ~capacity_bytes
       ~unbounded_capacity_bytes
@@ -288,8 +287,6 @@ let run_without_lifecycle
   let* () =
     Runtime_account_access.recheck_host host (Acp_client config.driver)
     |> Result.map_error Keeper_turn_account.account_refused
-    |> Keeper_official_client_attempt.before_input
-         ~input_started:!input_started ~on_input_never_sent
   in
   let native_client = Keeper_native_posture.acp config in
   let runtime_label = Keeper_native_posture.label native_client in
@@ -314,8 +311,6 @@ let run_without_lifecycle
   in
   let* { Keeper_native_posture.posture = native_posture; _ } =
     Keeper_native_posture.resolve ~base_path ~keeper_name ~posture_source native_client
-    |> Keeper_official_client_attempt.before_input
-         ~input_started:!input_started ~on_input_never_sent
   in
   (* Built-in reads do not pass masc: their writers go on the session
      record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
@@ -368,12 +363,7 @@ let run_without_lifecycle
             ~field:Prompt_names.keeper_antigravity_native_none)
   in
   let* () = on_guidance_prepared () in
-  let before_send =
-    Keeper_request_source.before_fork_write input_source on_guidance_prepared
-    |> Option.map (fun check () ->
-        check ()
-        |> Keeper_official_client_attempt.before_input
-             ~input_started:!input_started ~on_input_never_sent) in
+  let before_send = Keeper_request_source.before_fork_write input_source on_guidance_prepared in
   let* () =
     match official_client_continuation with
     | None -> Ok ()
@@ -829,17 +819,11 @@ let run_without_lifecycle
       in
       let* () =
         on_official_execution_ready ()
-        |> Keeper_official_client_attempt.before_input
-             ~input_started:!input_started ~on_input_never_sent
         |> Claim.before_dispatch claim
       in
       let record_input () =
-        input_started := true;
         results.record_delivery transmitted;
         on_transmitted_model_input transmitted in
-      let on_prompt_sent = match before_send with
-        | None -> record_input (); None
-        | Some _ -> Some record_input in
       (* Under Native_full, built-in CLI tools can perform side effects outside
          MASC's host handlers before a crash or timeout, so fence same-turn
          retry immediately prior to dispatch. *)
@@ -873,7 +857,8 @@ let run_without_lifecycle
           ; permission_policy
           ; stream
           ; before_send
-          ; on_sent = on_prompt_sent
+          ; on_prompt_write_start
+          ; on_sent = record_input
           }
       with
       | Exchange.Stopped { stop; answer; resumable } ->
@@ -1198,11 +1183,9 @@ let run
          { Keeper_official_client_attempt.on_session_settled
          ; on_results_ready
          ; response_clock
-         ; on_input_never_sent
+         ; on_prompt_write_start
          ; _
          } ->
-       (* Spans local-fit and provider capacity retries of this candidate. *)
-       let input_started = ref false in
        let same_run_retry_authorized () =
          Keeper_official_client_attempt.may_start_smaller
            ~input_source ~official_client_continuation effect_cell
@@ -1255,8 +1238,7 @@ let run
              ~continuation_channel
              ~on_guidance_prepared
              ~on_official_execution_ready
-             ~on_input_never_sent
-             ~input_started
+             ~on_prompt_write_start
              ~result_scope
              ~capacity_bytes
              ~unbounded_capacity_bytes:Keeper_acp_compaction.unbounded_start_capacity_bytes

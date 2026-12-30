@@ -289,12 +289,15 @@ let test_routed_credentials_reach_probe_and_turn () =
 ;;
 
 let test_prompt_transmission_boundary () =
+  let writes = ref 0 in
+  let run_fixture = run_fixture ~on_prompt_write_start:(fun () -> incr writes) in
   let sent = ref 0 in
   let report () = incr sent in
   let missing = Filename.temp_file "missing-claude-" ".sh" in
   Sys.remove missing;
   check bool "missing client fails" true
     (Result.is_error (run_fixture ~on_prompt_sent:report missing));
+  check int "setup is not a prompt write" 0 !writes;
   check int "spawn failure emits no input" 0 !sent;
   with_fixture [ Expect_user_message_contains "must-stay-local"; Emit assistant; Emit result ]
     (fun path ->
@@ -310,6 +313,7 @@ let test_prompt_transmission_boundary () =
         | Ok _ -> fail "a retired request reached the client");
        check (list bool) "check at spawn and at the user line" [false; true] (List.rev !checks);
        check int "a refused message was never written" 0 !unknown;
+       check int "authorization refusal precedes the write" 0 !writes;
        check int "refusal emits no input" 0 !sent);
   with_fixture [ Emit assistant; Emit result ] (fun path ->
     let started = ref false and unknown = ref 0 in
@@ -328,12 +332,14 @@ let test_prompt_transmission_boundary () =
          { stage = "user message write"; _ }) -> ()
      | Error error -> fail (Runtime_claude_error.error_to_string error)
      | Ok _ -> fail "incomplete user message completed");
+    check int "an interrupted write started" 1 !writes;
     check int "incomplete write emits no input" 0 !sent;
     check int "an incomplete write reports its unknown delivery once" 1 !unknown);
   with_fixture [ Expect_user_message_contains "transmission-marker";
                  Emit assistant; Emit result ] (fun path ->
     check bool "complete turn succeeds" true
       (Result.is_ok (run_fixture ~prompt:"transmission-marker" ~on_prompt_sent:report path));
+    check int "one more write started" 2 !writes;
     check int "complete write emits once" 1 !sent);
   let rejection =
     {|{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"__SESSION__","uuid":"rejected-turn","result":"fixture rejected","errors":["fixture rejected"]}|}

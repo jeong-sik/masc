@@ -1,8 +1,10 @@
 (** How a call to an ACP host fails, what the agent was last seen doing, and the text of both. *)
 
-(** What was last seen on an ACP client: the last frame the agent sent, the
-    last request MASC sent it, or the last MASC tool call it waited on. *)
+(** Most recent client, agent or tool activity. Only a completed request
+    write counts as a sent frame. *)
 type agent_activity =
+  | Client_started
+  | Request_write_started of string
   | Request_sent of string
       (** MASC sent this request (method name) and has heard nothing since. *)
   | Agent_message

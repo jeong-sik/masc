@@ -450,7 +450,7 @@ let terminate_spawned_process ~sw ~clock proc stdin_w =
 ;;
 
 let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~session_id
-    ~prompt ~images ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
+    ~prompt ~images ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_write_start ~on_prompt_sent
     ~on_prompt_delivery_unknown ~on_stream_event ~turn_admitted =
   let mcp_session = Runtime_official_client_mcp.create_session () in
   let initialize_id = Random_id.prefixed ~prefix:"masc-init-" ~bytes:12 in
@@ -481,7 +481,7 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
   let* () =
     try
       let* () =
-        try io.Runtime_claude_tool_calls.send_context ~on_write_start:(fun () -> writing := true)
+        try io.Runtime_claude_tool_calls.send_context ~on_write_start:(fun () -> writing := true; on_prompt_write_start ())
             (Runtime_claude_frame.user_message
                ~content:(List.map Runtime_claude_frame.image_block images @
                  [`Assoc ["type", `String "text"; "text", `String prompt]]))
@@ -589,7 +589,7 @@ let with_system_prompt_file ~with_admission_timeout prompt use = match prompt wi
 
 let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cwd ~account config ~dynamic_tools
     ~reasoning_effort ~session_mode ~session_id ~subscription ~prompt ~images
-    ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
+    ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_write_start ~on_prompt_sent
     ~on_prompt_delivery_unknown ~on_stream_event =
   let turn_admitted = ref false in
   let with_admission_timeout callback =
@@ -706,6 +706,7 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
           ~on_terminal_received
           ~on_turn_started:(fun ~session_id ~turn_id ->
             with_admission_timeout (fun () -> on_turn_started ~session_id ~turn_id))
+          ~on_prompt_write_start
           ~on_prompt_sent
           ~on_prompt_delivery_unknown
           ~on_stream_event
@@ -810,6 +811,7 @@ let recording_usage ~account on_stream_event =
 
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort
     ?(session_mode = Runtime_claude_turn.Start_unsaved) ?admitted_subscription ?on_spawned
+    ?(on_prompt_write_start = fun () -> ())
     ?(on_prompt_sent = fun () -> ()) ?(on_prompt_delivery_unknown = fun () -> ()) ~mgr ~clock ~cwd
     ?(on_session_ready = fun ~session_id:_ -> Ok ())
     ?(on_turn_starting = fun ~session_id:_ -> Ok ()) ?authorize_input
@@ -871,6 +873,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_eff
         ~on_turn_starting
         ~on_terminal_received
         ~on_turn_started
+        ~on_prompt_write_start
         ~on_prompt_sent
         ~on_prompt_delivery_unknown
         ~on_stream_event

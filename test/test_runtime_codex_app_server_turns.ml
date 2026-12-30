@@ -241,7 +241,10 @@ let test_chatgpt_subscription_turn () =
 ;;
 
 let test_prompt_transmission_boundary ?(worker_pool = false) () =
-  let run_fixture = run_fixture ~worker_pool in
+  let writes = ref 0 in
+  let run_fixture =
+    run_fixture ~worker_pool ~on_prompt_write_start:(fun () -> incr writes)
+  in
   let owner = Domain.self () in
   let sent = ref 0 in
   let report () =
@@ -253,6 +256,7 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
   Sys.remove missing;
   check bool "missing client fails" true
     (Result.is_error (run_fixture ~on_prompt_sent:report missing));
+  check int "setup is not a prompt write" 0 !writes;
   check int "spawn failure emits no input" 0 !sent;
   let lines = [ init_result; account_chatgpt; thread_result; turn_result;
                 item_completed; turn_completed ] in
@@ -264,6 +268,7 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
           = Keeper_official_client_session_store.(Recovery Transport_interrupted))
      | Error error -> fail (Runtime_codex_error.error_to_string error)
      | Ok _ -> fail "incomplete turn input completed");
+    check int "an interrupted write started" 1 !writes;
     check int "incomplete write emits no input" 0 !sent);
   let captured = Filename.temp_file "codex-transmitted-input-" ".jsonl" in
   (* Exercise escaping and multibyte text across a pipe-sized request; the
@@ -277,6 +282,7 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
       let result = run_fixture ~prompt:transmitted_prompt ~on_prompt_sent:report
         ~reasoning_effort:Llm_provider.Reasoning_effort.Ultra path in
       check bool "complete turn succeeds" true (Result.is_ok result);
+      check int "one more write started" 2 !writes;
       check int "complete write emits once" 1 !sent;
       let open Yojson.Safe.Util in
       let request = In_channel.with_open_bin captured In_channel.input_all

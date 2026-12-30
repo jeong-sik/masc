@@ -1,16 +1,11 @@
-(** One official-client candidate attempt as the lane walk receives it.
-
-    The official-client adapters (Antigravity, Claude Code, Codex, ACP)
-    return this one outcome and record into this one effect cell. What makes a
-    client's reading an effect stays in its adapter; [Runtime_walk_laws]
-    decides how readings combine. *)
-
-type invocation
-(** Whether the official client's run callback was entered, and whether it
-    reported that the turn input never left this process. *)
+(** The lane walk receives one outcome per official-client candidate.
+    Each adapter reports the start of a prompt write separately from its
+    completed transmission, provider result and any effects. *)
 
 type outcome = private
-  { invocation : invocation
+  { dispatch : Keeper_attempt_dispatch.t
+      (** Whether any write of this attempt's turn input began, including
+          an interrupted write. Later retries and acceptance cannot undo it. *)
   ; provider_returned_at : float option
       (** Wall time of the selected response in the last capacity
           attempt, before client cleanup. If the ACP host stops the turn,
@@ -37,26 +32,6 @@ val result_time : now:(unit -> float) -> outcome -> float
 val refused_before_dispatch : Agent_core.Error.t -> outcome
 (** An attempt that ended before the client was reached: no settled session,
     no receipts, and [No_effect_observed]. *)
-
-val before_input
-  :  input_started:bool
-  -> on_input_never_sent:(unit -> unit)
-  -> ('a, 'error) result
-  -> ('a, 'error) result
-(** Report a local admission failure before writing the input. A prior
-    write on this attempt, including on a capacity retry, takes precedence.
-    This judgment depends on the adapter's evidence, never the error text. *)
-
-val dispatch_of_client_result :
-  ('a, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
-(** Classify a client result using its explicit local preparation markers. *)
-
-val dispatch_evidence :
-  outcome -> finalized:('a, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
-(** An attempt refused by local admission never reached the client, and a
-    failed attempt that reported {!recorder.on_input_never_sent} never sent it
-    the turn. Both are [Rejected_before_dispatch]. Otherwise use the finalized
-    result, including guidance preparation. *)
 
 module Effect_cell : sig
   type t
@@ -139,11 +114,13 @@ type recorder =
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; response_clock : Response_clock.t
-  ; on_input_never_sent : unit -> unit
-      (** The attempt failed and no write of the turn input ever started, so
-          the client cannot have acted on it. *)
+  ; on_prompt_write_start : unit -> unit
+      (** Pass to the client writer. Only the prompt's write calls it, after
+          admission, before touching the pipe. This operation is idempotent,
+          does not yield and cannot raise. A completed transmission has its
+          own, later notification. *)
   }
-(** Where one attempt reports what {!outcome} carries. The last report wins. *)
+(** Where one attempt reports what {!outcome} carries. A write start applies across all retries. *)
 
 val run :
   event_bus:Agent_core.Event_bus.t option ->

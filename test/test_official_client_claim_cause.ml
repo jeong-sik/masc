@@ -201,7 +201,7 @@ let check_missing_declaration client_kind label () =
   Alcotest.(check bool) "no effects" true
     (outcome.effect_disposition = Keeper_provider_attempt_effect.No_effect_observed);
   Alcotest.(check bool) "adapter refused before dispatch" true
-    (Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+    (outcome.Keeper_official_client_attempt.dispatch
      = Keeper_attempt_dispatch.Rejected_before_dispatch)
 ;;
 
@@ -212,12 +212,12 @@ let check_admission_after_input () =
   Eio_main.run @@ fun _ ->
   let outcome =
     A.run ~event_bus:None ~keeper_name:"retry-probe" ~effect_cell:(A.Effect_cell.create ())
-      (fun ~result_scope:_ { A.on_input_never_sent; _ } ->
-        let _ = A.before_input ~input_started:false ~on_input_never_sent (Ok ()) in
-        A.before_input ~input_started:true ~on_input_never_sent (Error refusal))
+      (fun ~result_scope:_ recorder ->
+         recorder.on_prompt_write_start ();
+         Error refusal)
   in
   Alcotest.(check bool) "later refusal cannot retract a previous transmission" true
-    (A.dispatch_evidence outcome ~finalized:outcome.result = Keeper_attempt_dispatch.Dispatched)
+    (outcome.dispatch = Keeper_attempt_dispatch.Dispatched)
 ;;
 
 let check_remote_fence () =

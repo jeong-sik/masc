@@ -616,8 +616,7 @@ let claude_error_to_core_error ?response_clock ?account = function
    provider and nothing every candidate would hit, so it is this binding
    refusing the turn before dispatch: [Attempt_rejected]. The walk moves to
    the next candidate ([Keeper_turn_driver_try_runtime.attempt_rejected_should_try_next]),
-   [Keeper_official_client_attempt.dispatch_of_client_result] records
-   [Rejected_before_dispatch], and no standing evidence outlives the turn
+   the prompt writer has never been entered, and no standing evidence outlives the turn
    (#47787). Fusion makes the same split with [Claude_admission_failure].
    A CLI that reports it is not logged in keeps its typed credential class
    ([AuthError]), and an invalid binding configuration keeps
@@ -969,7 +968,7 @@ let effect_evidence_of_error : Runtime_claude_error.error -> effect_evidence = f
   | Timeout _ -> Says_nothing
 ;;
 
-let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_prompt_write_start ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
@@ -1007,8 +1006,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.claude_code config)
-      |> Keeper_official_client_attempt.before_input
-           ~input_started:!input_write_started ~on_input_never_sent
     in
     (* Claude Code reads without asking inside its cwd and, under
        [--permission-mode dontAsk], refuses a read outside it. The base path
@@ -1136,8 +1133,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let* () =
       Runtime_claude_code.validate_turn_inputs ~dynamic_tools ~images
       |> Result.map_error (claude_error_to_core_error ~account)
-      |> Keeper_official_client_attempt.before_input
-           ~input_started:!input_write_started ~on_input_never_sent
     in
     (* A signed-out home cannot take this input. Check it after the host
        has validated the hook result, before projecting history or loading
@@ -1194,8 +1189,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        with
        | Ok subscription -> Ok subscription
        | Error error -> Error (admission_probe_error_to_core_error ~account error))
-      |> Keeper_official_client_attempt.before_input
-           ~input_started:!input_write_started ~on_input_never_sent
     in
     let* prepared =
       Host.project_turn_history
@@ -1344,8 +1337,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let* () =
       Runtime_claude_code.validate_prompt client_config ~session_mode ~prompt
       |> Result.map_error (claude_error_to_core_error ~account)
-      |> Keeper_official_client_attempt.before_input
-           ~input_started:!input_write_started ~on_input_never_sent
     in
     (* Claude Code owns the native vocabulary. The prepared intent reaches
        that admission directly, independent of a bare HTTP catalog row.
@@ -1460,19 +1451,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let prompt_sent_at = ref None in
     let terminal_received_at = ref None in
     let settle_failure error =
-      let never_sent_unless_written () =
-        if not !input_write_started then on_input_never_sent ()
-      in
       (match effect_evidence_of_error error with
-       | Refused_before_start ->
-         Effect_cell.quiet effect_cell;
-         never_sent_unless_written ()
-       | Proven_quiet -> Effect_cell.quiet effect_cell
+       | Refused_before_start | Proven_quiet -> Effect_cell.quiet effect_cell
        | Transport_uncertain -> note_uncertain_delivery ()
-       | Says_nothing ->
-         (* Without a write of the turn input the client cannot have acted on
-            it, so a retained review may move to its next slot (#59302). *)
-         never_sent_unless_written ());
+       | Says_nothing -> ());
       Claim.fails_as claim
         (session_failure_of_attempt
            ~session_mode
@@ -1537,8 +1519,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         in
         let* () =
           on_official_execution_ready ()
-          |> Keeper_official_client_attempt.before_input
-               ~input_started:!input_write_started ~on_input_never_sent
           |> Claim.before_dispatch claim
         in
         match
@@ -1554,8 +1534,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~session_mode
              ~admitted_subscription
              ~on_session_ready:(Claim.mark_active claim)
+             ~on_prompt_write_start
              ~on_prompt_sent:(fun () ->
-               input_write_started := true;
                prompt_sent_at := Some (Mtime_clock.now ());
                note_uncertain_delivery ();
                report_transmitted_input ())
@@ -1565,7 +1545,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                   posture whose effects can bypass MASC ([Client_default]) that
                   delivery is safety evidence; under [Granted _] no mutating
                   built-in can run without MASC interception. *)
-               input_write_started := true;
                note_uncertain_delivery ())
              ~on_turn_starting:(Claim.mark_turn_starting claim)
              ~on_turn_started:(Claim.mark_turn_started claim)
@@ -1648,10 +1627,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
   Keeper_official_client_attempt.run ~event_bus ~keeper_name ~effect_cell
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-           on_failed_execution; response_clock; on_input_never_sent } ->
-      (* Set by the first write of the turn input, finished or not. It spans
-         the capacity retries of this attempt. *)
-      let input_write_started = ref false in
+           on_failed_execution; response_clock; on_prompt_write_start } ->
       Keeper_context_overflow.retry
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->
@@ -1692,7 +1668,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
           Keeper_official_client_attempt.Response_clock.restart response_clock;
-          run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~input_write_started ~on_input_never_sent ~retained_results ~rollover ~official_client_continuation
+          run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~on_prompt_write_start ~retained_results ~rollover ~official_client_continuation
             ~configured_reasoning_effort
           ~required_native_posture
             ~runtime_id

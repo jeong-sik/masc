@@ -27,8 +27,9 @@ val handed_over :
     nobody reads one. *)
 
 val transmitted : t -> Keeper_official_client_host.transmitted_model_input -> unit
-val sent_at : t -> float option
-(** When the client last said that it sent its input. *)
+val handoff : t -> Runtime_observation.prompt_handoff
+(** A completed client write. A partially written input prevents a blind
+    resend but cannot establish a completed handoff. *)
 
 val refused : t -> Turn_record.model_input_refusal -> unit
 

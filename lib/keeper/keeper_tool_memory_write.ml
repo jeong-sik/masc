@@ -80,12 +80,13 @@ let removal_receipt (commit : Librarian_log.commit) =
   let effects = commit.effects in
   let summary =
     match commit.cause with
-    | Direct { write = (Retract { id; _ } | Supersede { old = id; _ }); _ }
-      when Os_types.is_ordinary_memory_id id ->
-      let retained = Option.is_some (Librarian_log.stated_working_state commit.working_state) in
-      [ Receipt_key.working_state_retained, `Bool retained ]
-    | Direct _ | Read _ | Adopt _ | Make_room _ | Skip _ | Molt_and_synthesize _ | Checkpoint _ ->
-      []
+    | Direct { write = (Retract { id; _ } | Supersede { old = id; _ }); _ } ->
+      if Os_types.is_ordinary_memory_id id then
+        let work = Librarian_log.stated_working_state commit.working_state in
+        [ Receipt_key.working_state_retained, `Bool (Option.is_some work) ]
+      else []
+    | Direct { write = Remember _; _ }
+    | Read _ | Adopt _ | Make_room _ | Skip _ | Molt_and_synthesize _ | Checkpoint _ -> []
   in
   let lost_support
         ((fact : Os_types.fact), (removal : Librarian_effects.removal))

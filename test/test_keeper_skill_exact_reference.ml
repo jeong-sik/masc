@@ -567,9 +567,19 @@ plugins = ["authoring"]
   let reference = Snapshot.entries snapshot |> List.hd |> Snapshot.entry_reference in
   let module Skill = Masc.Keeper_instruction_skill in
   let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot snapshot in
+  let available_list =
+    match Snapshot.config_state snapshot with
+    | Configured { config; _ } -> config.available_list
+    | Config_rejected _ | Config_unreadable _ -> fail "missing Marketplace list mode"
+  in
   let tool = Skill.make_instruction_skill_tool ~config:(Masc.Workspace.default_config base_path)
       ~available_list ~instruction_skills:(Skill.instruction_skills_of_catalog catalog) ()
     |> Result.get_ok in
+  check bool "the marketplace instructions stay out of the tool schema" false
+    (String_util.contains_substring tool.schema.description "Read the file.");
+  let body = run_skill_tool tool (Reference.to_yojson reference) in
+  check string "keeper_skill returns the selected instructions on demand"
+    "Read the file." (String.trim body);
   let read () =
     let fields = Reference.to_yojson reference |> Yojson.Safe.Util.to_assoc in
     run_skill_tool tool (`Assoc (("file", `String "references/PROOF.md") :: fields))

@@ -57,13 +57,16 @@ plugins = ["paint"]
       {"name":"paint","source":{"source":"local","path":"./plugins/paint"}},
       {"name":"other","source":{"source":"local","path":"./plugins/other"}},
       {"name":"remote","source":{"source":"git","url":"https://example.invalid/repo"}},
+      {"name":"nested","source":{"source":"git-subdir","path":"docs"}},
       {"name":"denied","source":{"source":"local","path":"./plugins/paint"},"policy":{"installation":"NOT_AVAILABLE"}},
       {"name":"escape","source":{"source":"local","path":"../outside"}},
       {"name":"link","source":{"source":"local","path":"./plugins/link"}}
     ]}|};
   let plugin dir name =
     write (dir / ".codex-plugin/plugin.json")
-      (Printf.sprintf {|{"name":%S,"skills":"./skills/"}|} name)
+      (Printf.sprintf
+         {|{"name":%S,"skills":"./skills/","interface":{"displayName":"Art\u0000tools","shortDescription":"Draw\na picture"}}|}
+         name)
   in
   plugin (root / "plugins/paint") "paint";
   skill (root / "plugins/paint/skills") "draw";
@@ -72,7 +75,11 @@ plugins = ["paint"]
   write (root / "plugins/paint/skills/oversized/SKILL.md")
     ("---\nname: oversized\ndescription: Beyond the file limit\n---\n"
      ^ String.make Skill_source_config.skill_file_max_bytes 'x');
-  plugin (root / "plugins/other") "other";
+  let repeated n = String.concat "" (List.init n (fun _ -> "그")) in
+  write (root / "plugins/other/.codex-plugin/plugin.json")
+    (Printf.sprintf
+       {|{"name":"other","interface":{"displayName":"%s"},"description":"%s"}|}
+       (repeated 65) (repeated 1025));
   skill (root / "plugins/other/skills") "unselected";
   plugin (base_path / "outside") "escape";
   skill (base_path / "outside/skills") "secret";
@@ -83,7 +90,7 @@ plugins = ["paint"]
     (Yojson.Safe.to_string (`Assoc [ "notes", `Assoc [ "installLocation", `String notes ] ]));
   write (notes / ".claude-plugin/marketplace.json")
     {|{"name":"notes","plugins":[
-        {"name":"writing","source":"./","strict":false,"skills":["./skills/draw","./skills/write"]},
+        {"name":"writing","source":"./","description":"Write notes","strict":false,"skills":["./skills/draw","./skills/write"]},
         {"name":"private","source":"./","strict":false,"skills":["./skills/private"]},
         {"name":"../invalid","source":"./"}
       ]}|};
@@ -116,9 +123,16 @@ plugins = ["paint"]
   let writing = List.find (fun row -> field row "name" = "writing") (rows shared "plugins") in
   check (list string) "only the two named folders are offered"
     [ "draw"; "write" ] (Json.filter_string (rows writing "packages"));
-  let state name =
-    rows preview "plugins" |> List.find (fun p -> field p "name" = name) |> fun p -> field p "state"
-  in
+  check string "catalog description" "Write notes" (field writing "description");
+  let by_name name = rows preview "plugins" |> List.find (fun p -> field p "name" = name) in
+  let offered = by_name "paint" in
+  check string "manifest display name keeps its selection key" "Art tools" (field offered "display_name");
+  check string "short listing from local manifest" "Draw a picture" (field offered "description");
+  let other = by_name "other" in
+  check string "display name ends on a Unicode boundary" (repeated 63 ^ "…") (field other "display_name");
+  check string "description preview is bounded" (repeated 1023 ^ "…") (field other "description");
+  let state name = field (by_name name) "state" in
+  check string "git subdirectory stays remote" "remote" (state "nested");
   check string "non-local plugin" "remote" (state "remote");
   check string "policy" "disabled" (state "denied");
   check string "inspection leaves file untouched" text (on_disk ());
@@ -132,6 +146,14 @@ plugins = ["paint"]
       ; "plugins", `List (List.map (fun name -> `String name) names) ]
   in
   let initial = field inventory "revision" in
+  let vacant = base_path / "empty-install" in
+  Fs_compat.mkdir_p vacant;
+  let empty_preview = send inspect 200
+      [ "provider", `String "antigravity"; "path", `String vacant ] in
+  check (list string) "an empty installed directory has no selectable plugins" []
+    (List.map (fun p -> field p "name") (rows empty_preview "plugins"));
+  ignore (register 400 initial "antigravity" vacant [] : Yojson.Safe.t);
+  check string "empty directory was not registered" text (on_disk ());
   List.iter (fun name ->
     ignore (register 400 initial "codex" root [ "paint"; name ] : Yojson.Safe.t);
     check string "unavailable sibling rejects the entire transaction" text (on_disk ()))

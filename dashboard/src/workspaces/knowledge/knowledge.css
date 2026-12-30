@@ -21,6 +21,25 @@
   overflow: hidden;
 }
 
+/* Both skill views share this switch. The marketplace loads its own styles on demand. */
+.sm-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  align-self: flex-start;
+  padding: var(--sp-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+}
+.sm-switch > [role="status"] { align-self: center; padding-inline: var(--sp-1); color: var(--warn-fg); font-size: var(--fs-12); }
+.sm-switch .btn-ghost { border-color: transparent; }
+.sm-switch .btn-ghost[aria-pressed="true"] {
+  color: var(--info-fg);
+  border-color: var(--info-border);
+  background: var(--info-soft);
+}
+
 .kn-scroll-body {
   flex: 1 1 auto;
   min-width: 0;

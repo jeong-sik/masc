@@ -1,32 +1,66 @@
 import assert from 'node:assert/strict'
 import { ROUTE } from '../src/routes/paths.ts'
 
-// Exercise the real dashboard with local-only fixture catalogs. The HTTP suite
-// covers the provider files, persistence and published Keeper Skill identities.
+// A large listing on the built dashboard, with synthetic local paths and
+// responses. The HTTP suite publishes to a real temporary Keeper catalog.
+function examplePlugins() {
+  const plugin = (name, display_name, description, packages) =>
+    ({ name, display_name, description, packages, state: 'available', reason: null })
+  const folders = (prefix, count) => Array.from({ length: count }, (_, i) => prefix + '-' + (i + 1))
+  const plugins = [
+    plugin('figma', 'Figma', '디자인을 코드로 옮기고 컴포넌트와 디자인 시스템을 연결합니다.',
+      ['design-to-code', 'code-connect', 'component-library', 'prototype', 'design-tokens',
+        'figjam', 'export-assets', 'layout', 'icons', 'typography', 'spec', 'slides']),
+    plugin('notion', 'Notion', '페이지를 검색하고 회의 내용을 문서로 정리합니다.',
+      ['meeting-notes', 'project-wiki', 'research', 'actions']),
+    plugin('linear', 'Linear', '이슈를 분류하고 스프린트 계획을 세웁니다.',
+      ['sprint-planning', 'triage', 'milestones', 'roadmap', 'issues', 'backlog']),
+    plugin('canva', 'Canva', '브랜드 자료로 발표 자료와 소셜 이미지를 만듭니다.', ['presentation', 'social']),
+    plugin('atlassian', 'Atlassian', 'Jira 이슈와 Confluence 문서를 함께 조회합니다.', folders('team', 7)),
+    plugin('sentry', 'Sentry', '배포 이후 발생한 오류를 조사합니다.', folders('issue', 3)),
+    plugin('stripe', 'Stripe', '결제 흐름과 구독 상태를 확인합니다.', folders('billing', 3)),
+    plugin('vercel', 'Vercel', '프로젝트의 배포 상태와 로그를 확인합니다.', folders('deploy', 5)),
+  ]
+  // Search the last package across hundreds of folders without opening each plugin.
+  for (let n = 1; n <= 38; n++) {
+    const id = 'studio-' + n
+    plugins.push(plugin(id, 'Studio ' + n, '팀별 작업 도구', folders(id + '-package', n === 38 ? 21 : 12)))
+  }
+  plugins.push({ name: 'remote', state: 'remote', packages: [], reason: '외부 저장소의 플러그인입니다.' })
+  for (let i = 1; i <= 18; i++) {
+    plugins.push({ name: 'tools-' + i, state: 'no_skills', packages: [], reason: '로컬 스킬 폴더가 없습니다.' })
+  }
+  return plugins
+}
+
 export async function checkSkillMarketplaces({ page, origin, size, capture, choose }) {
   const endpoint = '/api/v1/skills/marketplaces'
   const discovered = [
     { provider: 'codex', label: 'openai-curated', path: '/home/operator/.codex/.tmp/plugins' },
-    { provider: 'claude', label: 'team-workflows', path: '/home/operator/.claude/plugins/marketplaces/team-workflows' },
+    ...['team-workflows', 'claude-plugins-official', 'document-skills', 'design-studio', 'product', 'engineering']
+      .map(label => ({ provider: 'claude', label, path: '/home/operator/.claude/plugins/marketplaces/' + label })),
     { provider: 'antigravity', label: '사용자 플러그인', path: '/home/operator/.gemini/config/plugins' },
   ]
-  const plugin = (name, ...packages) => ({ name, packages, state: 'available', reason: null })
+  const available = (name, ...packages) => ({ name, packages, state: 'available', reason: null })
   const catalogs = {
-    codex: { title: 'openai-curated', plugins: [
-      plugin('docs', 'read-document', 'write-document'),
-      plugin('sheets', 'sheets'), plugin('planning', 'issue-triage', 'sprint-planning'),
-      plugin('review', 'review-pr'), plugin('calendar', 'schedule-meeting'),
-      { name: 'remote', state: 'remote', packages: [], reason: '외부 저장소의 플러그인입니다.' },
-    ] },
-    claude: { title: 'team-workflows', plugins: [plugin('releases', 'release-notes')] },
-    antigravity: { title: 'design', plugins: [plugin('studio', 'layout', 'palette')] },
+    codex: { title: 'openai-curated', plugins: examplePlugins() },
+    claude: { title: 'team-workflows', plugins: [available('releases', 'release-notes')] },
+    antigravity: { title: 'design', plugins: [available('studio', 'layout', 'palette')] },
   }
   const writes = []
+  const previews = []
+  let listings = 0
+  const resources = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (request.resourceType() === 'script' || request.resourceType() === 'stylesheet') resources.push(url.pathname)
+  })
   const revision = () => String(writes.length + 1).repeat(64)
   const registered = new Map()
   await page.route(url => url.pathname === endpoint, route => {
     const request = route.request()
     if (request.method() === 'GET') {
+      listings++
       const items = [...registered.values()]
       return route.fulfill({ json: {
         registered: items, revision: revision(), warnings: [],
@@ -45,7 +79,11 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
     } })
   })
   await page.route(url => url.pathname === endpoint + '/inspect', route => {
-    const { provider } = route.request().postDataJSON()
+    const { provider, path } = route.request().postDataJSON()
+    previews.push(path)
+    if (path === discovered.at(-1).path) {
+      return route.fulfill({ json: { title: 'plugins', plugins: [], warnings: [] } })
+    }
     return route.fulfill({ json: { warnings: provider === 'antigravity'
       ? [{ entry: 'archive', reason: '매니페스트 JSON 형식이 올바르지 않습니다.' }] : [], ...catalogs[provider] } })
   })
@@ -56,8 +94,29 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   const box = name => tab.getByRole('checkbox', { name, exact: true })
   await button('마켓플레이스').waitFor()
   await choose('glass')
+  assert.equal(listings, 0)
+  assert.deepEqual(previews, [])
+  const asset = /\/skill-marketplaces-[^/]+\.(?:js|css)$/
+  assert.deepEqual(resources.filter(name => asset.test(name)), [])
+  const before = resources.length
+  // Lose one split stylesheet on desktop. The editor and view switch must
+  // survive, and retry must load the styles and open the same marketplace.
+  if (size === 'desktop') {
+    await page.route(url => asset.test(url.pathname) && url.pathname.endsWith('.css'),
+      route => route.abort('failed'), { times: 1 })
+  }
   await press(button('마켓플레이스'))
-  await box('docs').waitFor()
+  if (size === 'desktop') {
+    await button('다시 시도').waitFor()
+    assert.equal(listings, 0)
+    assert.equal(await button('마켓플레이스').getAttribute('aria-pressed'), 'true')
+    await press(button('다시 시도'))
+  }
+  await box('figma').waitFor()
+  assert.equal(listings, 1)
+  assert(resources.slice(before).some(name => asset.test(name) && name.endsWith('.js')))
+  assert.deepEqual(previews, [discovered[0].path])
+  console.info('Resources fetched on marketplace open', size, resources.slice(before))
   const visit = async name => {
     const picker = tab.getByRole('combobox', { name: '출처 선택' })
     if (await picker.isVisible()) {
@@ -65,57 +124,113 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
       assert(value)
       await picker.selectOption(value)
     } else {
-      await press(tab.getByRole('button').filter({ hasText: name }))
+      await press(tab.locator('.sm-source').filter({ hasText: name }))
     }
   }
-  await visit('team-workflows')
-  await box('releases').waitFor()
-  await visit('openai-curated')
-  await press(box('docs'))
   const search = tab.getByRole('searchbox')
-  await search.fill('sprint-planning')
-  await press(box('planning'))
+  assert.equal(await tab.getByRole('list', { name: '포함된 스킬 폴더' }).count(), 0)
+  await search.fill('studio-38-package-21')
+  await box('studio-38').waitFor()
+  await box('figma').waitFor({ state: 'detached' })
   await search.clear()
-  assert(await box('docs').isChecked())
-  assert.equal(await box('remote').count(), 0)
+  await press(box('figma'))
+  await search.fill('sprint-planning')
+  await box('figma').waitFor({ state: 'detached' })
+  await press(box('linear'))
+  await search.clear()
+  await box('figma').waitFor()
+  assert(await box('linear').isChecked())
+  assert(await box('figma').isChecked())
   assert.equal(writes.length, 0)
-  await press(tab.locator('.sm-packages summary').first())
   const geometry = await tab.evaluate(root => {
     const surface = root.querySelector('.sm-detail')
     const inputs = surface.querySelectorAll('input[type=checkbox]')
+    const actions = surface.querySelector('.sm-actions')
     return {
       fits: root.scrollWidth <= root.clientWidth + 1 && surface.scrollWidth <= surface.clientWidth + 1,
-      columns: [...new Set([...inputs].map(el => Math.round(el.getBoundingClientRect().left)))],
+      actionsVisible: actions.getBoundingClientRect().bottom <= root.getBoundingClientRect().bottom + 1,
+      columns: [...new Set([...inputs].map(el => Math.round(el.getBoundingClientRect().right)))],
     }
   })
-  assert(geometry.fits && geometry.columns.length === 1, JSON.stringify(geometry))
   console.info('Skill marketplace layout', size, geometry)
   await capture(page, size + '-skill-marketplaces')
+  assert(geometry.fits && geometry.actionsVisible, JSON.stringify(geometry))
+  await press(button(/^figma 스킬 폴더/))
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('listitem').first().waitFor()
+  await capture(page, size + '-skill-marketplace-packages')
+  await dialog.getByRole('searchbox').fill('design-to-code')
+  assert.equal(await dialog.getByRole('listitem').count(), 1)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await press(button(/^선택\s+2$/))
+  assert.equal(await box('notion').count(), 0)
+  await press(button(/^linear 스킬 폴더/))
+  await press(button('선택 해제'))
+  await box('linear').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement === document.querySelector('.sm-browser [type="search"]'))
+  await press(button(/^연결 가능\s+46$/))
+  await press(box('linear'))
+  await visit('team-workflows')
+  await press(button('계속 편집'))
+  assert.deepEqual(previews, [discovered[0].path])
+  assert(await box('linear').isChecked())
+  await press(button('출처 정보'))
+  await tab.getByLabel('출처 ID').fill('codex-studio')
+  await press(button('완료'))
+  await press(button('스킬 목록'))
+  await tab.locator('button[data-skill-key]').first().waitFor()
+  await press(button('마켓플레이스'))
+  await box('figma').waitFor()
+  assert(await box('figma').isChecked() && await box('linear').isChecked())
+  await press(button('출처 정보'))
+  assert.equal(await tab.getByLabel('출처 ID').inputValue(), 'codex-studio')
+  await press(button('완료'))
   await press(button('등록하고 연결'))
   await button('스킬 다시 적용').waitFor()
-  assert.deepEqual(writes[0], { action: 'register', id: 'codex-openai-curated',
-    provider: 'codex', path: discovered[0].path, expected_revision: '1'.repeat(64), plugins: ['docs', 'planning'] })
-  await press(box('docs'))
+  assert.deepEqual(writes[0], { action: 'register', id: 'codex-studio',
+    provider: 'codex', path: discovered[0].path, expected_revision: '1'.repeat(64), plugins: ['figma', 'linear'] })
+  await press(box('figma'))
   await press(button('선택 저장'))
   await button('스킬 다시 적용').waitFor()
-  assert.deepEqual(writes[1].plugins, ['planning'])
+  assert.deepEqual(writes[1].plugins, ['linear'])
+  await visit('team-workflows')
+  await box('releases').waitFor()
+  await visit('사용자 플러그인')
+  await button('다시 확인').waitFor()
+  assert.equal(await button('출처만 등록').count(), 0)
+  await capture(page, size + '-skill-marketplace-empty')
   await press(button('직접 등록'))
   await press(button('Antigravity'))
   await tab.getByLabel('MASC 서버의 폴더 경로').fill('/srv/team/design')
+  await capture(page, size + '-skill-marketplace-folder')
   await press(button('목록 확인'))
   await press(box('studio'))
-  await press(tab.locator('.sm-warnings summary'))
-  await capture(page, size + '-skill-marketplace-folder')
+  await tab.locator('details.sm-issue summary').click()
   await press(button('등록하고 연결'))
   await button('스킬 다시 적용').waitFor()
-  assert.deepEqual(writes[2], { action: 'register', id: 'antigravity-design',
-    provider: 'antigravity', path: '/srv/team/design', expected_revision: '3'.repeat(64), plugins: ['studio'] })
+  await press(button('출처 정보'))
   await press(button('등록 해제'))
+  await button('해제 확인').waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement === document.querySelector('.sm-info'))
   assert.equal(writes.length, 3)
+  await press(button('출처 정보'))
+  await press(button('등록 해제'))
   await press(button('해제 확인'))
-  await box('planning').waitFor()
-  assert(await box('planning').isChecked())
-  assert.deepEqual([...registered.keys()], ['codex-openai-curated'])
+  // The removed folder was manual, so the first registered source resumes.
+  await box('linear').waitFor()
+  assert(await box('linear').isChecked())
+  assert.deepEqual([...registered.keys()], ['codex-studio'])
+  const holdsFocus = () => tab.evaluate(root => root.contains(document.activeElement))
+  assert(await holdsFocus())
+  // Reading the sources again removes the button that asked for it.
+  const listed = page.waitForResponse(response => new URL(response.url()).pathname === endpoint)
+  await press(button('다시 불러오기'))
+  await listed
+  await box('linear').waitFor()
+  assert(await holdsFocus())
   await press(button('스킬 목록'))
   await tab.locator('button[data-skill-key]').first().waitFor()
 }

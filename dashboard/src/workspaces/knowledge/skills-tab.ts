@@ -10,7 +10,7 @@ import { html } from '../../lib/html'
 import { canManageWorkspaceContent } from '../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { Suspense, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { BookOpen, Store } from 'lucide-react'
 import { graphql } from 'relay-runtime'
 import type { SkillsTabQuery, SkillsTabQuery$data } from '../../__generated__/SkillsTabQuery.graphql'
@@ -33,8 +33,15 @@ import {
   sessionEpoch,
 } from '../../core'
 import { SkillRejections, type SkillRejectionRow } from './skill-rejections'
-import { SkillMarketplaces } from './skill-marketplaces'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { hasUnsavedMarketWork, marketWork } from './skill-marketplace-session'
+import type { MarketplaceProps } from './skill-marketplaces'
 import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
+
+const market = createPreloadableLazy<MarketplaceProps>(
+  async () => (await import('./skill-marketplaces')).SkillMarketplaces,
+)
 
 const SKILLS_KEY = 'knowledge:skills'
 /** The list reads again only when a notice names it. */
@@ -216,7 +223,8 @@ export function SkillsTab() {
   const canReadMember = canAccessMemberWorkspace(session)
   const canEdit = canAccessAdmin(session)
   const epoch = sessionEpoch.value
-  const [marketEpoch, setMarketEpoch] = useState<number | null>(null)
+  const [marketEpoch, setMarketEpoch] = useState<number | null>(() =>
+    marketWork.peek().kind === 'idle' ? null : epoch)
   const canManageMarkets = canManageWorkspaceContent(session)
   const marketsOpen = canManageMarkets && marketEpoch === epoch
   const errId = useId()
@@ -293,9 +301,18 @@ export function SkillsTab() {
             onClick=${() => setMarketEpoch(null)}><${BookOpen} size=${16} aria-hidden="true" /> 스킬 목록</button>
           <button type="button" className="btn-ghost" aria-pressed=${marketsOpen}
             onClick=${() => setMarketEpoch(epoch)}><${Store} size=${16} aria-hidden="true" /> 마켓플레이스</button>
+          ${!marketsOpen && hasUnsavedMarketWork(marketWork.value) && html`
+            <span role="status">${marketWork.value.kind === 'saving' ? '저장 중' : '미저장 변경'}</span>
+          `}
         </div>
       `}
-      ${marketsOpen && html`<${SkillMarketplaces} key=${epoch} epoch=${epoch} refreshSkills=${refreshSkills} />`}
+      ${marketsOpen && html`
+        <${ErrorBoundary} label="마켓플레이스" severity="recoverable" resetKey=${epoch}>
+          <${Suspense} fallback=${html`<p role="status">마켓플레이스를 여는 중…</p>`}>
+            <${market.Component} key=${epoch} epoch=${epoch} refreshSkills=${refreshSkills} />
+          <//>
+        <//>
+      `}
 
       ${canEdit && unpublishedSkills.map(({ key, skill, reason, history }) => html`
         <div key=${key} role="alert" className="ap-error sev-warn">

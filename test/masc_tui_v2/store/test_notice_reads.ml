@@ -1291,7 +1291,10 @@ let test_shell_notice_reads_the_shell () =
     Nav.all_workspaces
 
 let repository_detail : Wire_infra.repository_observation =
-  { repo_id = "repo-1"; git_status = None; sync_currency = None }
+  { repo_id = "repo-1"
+  ; git_status = Wire_infra.Worktree_clean
+  ; sync_currency = Compared_with_ref { target_ref = "origin/main"; ahead = 0; behind = 0 }
+  }
 
 let empty_repository_pulls : Wire_infra.repository_pulls_snapshot =
   { reader_problem = None; repositories_error = None; entries = [] }
@@ -1314,6 +1317,25 @@ let detail_is_stale (m : Model.t) =
   match Infra_store.String_map.find_opt "repo-1" m.infra.repository_details with
   | Some slot -> Observed.is_stale slot
   | None -> false
+
+let test_repository_observation_wrong_identity () =
+  let m = on_repositories_tab (on_workspace Nav.Infra) in
+  let changed = Wire_infra.Worktree_changed { changed_files = 1; conflicted_files = 0 } in
+  let reply id = Msg.Reply_repository_detail {
+      repo_id = "repo-1"; result = Ok { repository_detail with repo_id = id; git_status = changed }
+    } in
+  let failed, _ = receive m (reply "another") in
+  let slot (model : Model.t) =
+    Infra_store.repository_detail_for ~repo_id:"repo-1" model.infra in
+  (match slot failed with
+   | Observed.Value { data = { repo_id = "repo-1"; git_status = Worktree_clean; _ };
+                      freshness = Stale; reading = Read_failed _; _ } -> ()
+   | _ -> Alcotest.fail "another repository's observation replaced this one or looked current");
+  let updated, _ = receive failed (reply "repo-1") in
+  match slot updated with
+  | Observed.Value { data = { git_status = Worktree_changed { changed_files = 1; _ }; _ };
+                     freshness = Fresh; reading = Idle; _ } -> ()
+  | _ -> Alcotest.fail "the matching answer must replace the stale one"
 
 let test_repositories_notice_rereads_the_list_only () =
   let m = on_repositories_tab (on_workspace Nav.Infra) in
@@ -2437,6 +2459,8 @@ let () =
             test_account_emails_notice_reads_where_they_are_drawn;
           Alcotest.test_case "account emails elsewhere only mark stale" `Quick
             test_account_emails_notice_elsewhere_only_marks_stale;
+          Alcotest.test_case "a different repository cannot refresh Git state" `Quick
+            test_repository_observation_wrong_identity;
           Alcotest.test_case "repositories re-read the list and stale every detail" `Quick
             test_repositories_notice_rereads_the_list_only;
           Alcotest.test_case "repositories on another tab wait for the tab" `Quick

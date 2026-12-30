@@ -117,6 +117,58 @@ let empty_preview_text ~lang (fc : Wire_infra.file_change) =
       Say.resolve lang
         (Say.make ~ko:"기록된 내용이 비어 있음" ~en:"The recorded text is empty")
 
+let repository_parts ~lang (obs : Wire_infra.repository_observation) =
+  let git, git_tone =
+    match obs.git_status with
+    | Wire_infra.Worktree_clean ->
+        Say.resolve lang (Say.make ~ko:"작업트리 깨끗함" ~en:"clean"), Theme.Status_ok
+    | Worktree_changed { changed_files; conflicted_files } ->
+        if conflicted_files > 0 then
+          Say.resolve lang (Say.make
+            ~ko:(Printf.sprintf "충돌 %d · 변경 %d" conflicted_files changed_files)
+            ~en:(Printf.sprintf "%d conflicts · %d changed" conflicted_files changed_files)),
+          Theme.Status_critical
+        else
+          Say.resolve lang (Say.make
+            ~ko:(Printf.sprintf "작업트리 변경 %d파일" changed_files)
+            ~en:(Printf.sprintf "dirty (%d files)" changed_files)),
+          Theme.Status_attention
+    | Worktree_unavailable reason ->
+        Say.resolve lang (Say.make ~ko:"작업트리 조회 실패" ~en:"worktree unavailable")
+        ^ " · " ^ reason, Theme.Status_attention
+  in
+  let sync, sync_tone =
+    match obs.sync_currency with
+    | Wire_infra.Compared_with_ref { target_ref; behind = 0; ahead = 0 } ->
+        Say.resolve lang
+          (Say.make ~ko:(Printf.sprintf "가져온 %s와 동일" target_ref)
+                    ~en:(Printf.sprintf "same as fetched %s" target_ref)), Theme.Status_ok
+    | Compared_with_ref { target_ref; behind; ahead } ->
+        Printf.sprintf "%s ↓%d ↑%d" target_ref behind ahead,
+        (if behind > 0 then Theme.Status_attention else Theme.Status_active)
+    | Comparison_unavailable { target_ref; error } ->
+        Say.resolve lang (Say.make ~ko:(target_ref ^ " 비교 실패") ~en:(target_ref ^ " unavailable"))
+        ^ " · " ^ error, Theme.Status_attention
+  in
+  let tone =
+    match git_tone with
+    | Theme.Status_critical | Theme.Status_attention -> git_tone
+    | Theme.Status_ok | Theme.Status_active | Theme.Status_ai | Theme.Status_historical -> sync_tone
+  in
+  git ^ " · " ^ sync, tone
+
+let repository_summary ~lang (slot : Wire_infra.repository_observation Observed.t) =
+  match slot with
+  | Observed.Value { freshness = Fresh; data; _ } -> Some (repository_parts ~lang data)
+  | Observed.Value { freshness = Stale; _ } ->
+      (match Observed.read_failure slot with
+       | Some failure -> Some (failure.reason, Theme.Status_critical)
+       | None ->
+           Some (Say.resolve lang (Say.make ~ko:"변경 후 재조회 필요" ~en:"Needs a new read"),
+                 Theme.Status_attention))
+  | Observed.Failed failure -> Some (failure.reason, Theme.Status_critical)
+  | Observed.Loading _ | Observed.Absent | Observed.Unreported -> None
+
 let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
@@ -180,17 +232,15 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                 | None -> ""
               in
               let dirty_suffix =
-                match
-                  Observed.to_option
-                    (Infra_store.repository_detail_for ~repo_id:r.id inf)
-                with
-                | Some obs -> (
-                    match obs.git_status with
-                    | Some gs when gs.available && gs.conflicted_files > 0 ->
-                        " !"
-                    | Some gs when gs.available && gs.dirty -> " *"
-                    | Some _ | None -> "")
-                | None -> ""
+                match Infra_store.repository_detail_for ~repo_id:r.id inf with
+                | Observed.Value { data; freshness = Fresh; _ } ->
+                    (match data.git_status with
+                     | Wire_infra.Worktree_changed { conflicted_files; _ } ->
+                         if conflicted_files > 0 then " !" else " *"
+                     | Worktree_unavailable _ -> " ?"
+                     | Worktree_clean -> "")
+                | Observed.Value { freshness = Stale; _ } | Observed.Failed _ -> " ?"
+                | Observed.Absent | Observed.Loading _ | Observed.Unreported -> ""
               in
               {
                 Table.id = r.id;
@@ -370,82 +420,13 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
              ~w:(Int.max 0 (diff_inner.w - (2 * pad_x)))
              ~h:1
          in
-         (match Infra_store.repository_detail_for ~repo_id:r.id inf with
-          | Observed.Value { data = obs; _ } when !y < bot ->
-              let git_part, git_tone =
-                match obs.git_status with
-                | Some gs when gs.available ->
-                    if gs.conflicted_files > 0 then
-                      ( Say.resolve lang
-                          (Say.make
-                             ~ko:(Printf.sprintf "충돌 %d · 변경 %d" gs.conflicted_files gs.changed_files)
-                             ~en:(Printf.sprintf "%d conflicts · %d changed" gs.conflicted_files gs.changed_files))
-                      , Theme.Status_critical )
-                    else if gs.dirty then
-                      ( Say.resolve lang
-                          (Say.make
-                             ~ko:(Printf.sprintf "작업트리 변경 %d파일" gs.changed_files)
-                             ~en:(Printf.sprintf "dirty (%d files)" gs.changed_files))
-                      , Theme.Status_attention )
-                    else
-                      ( Say.resolve lang (Say.make ~ko:"작업트리 깨끗함" ~en:"clean")
-                      , Theme.Status_ok )
-                | Some gs ->
-                    ( Printf.sprintf "git %s"
-                        (Option.value gs.error ~default:"unavailable")
-                    , Theme.Status_attention )
-                | None -> ("", Theme.Status_historical)
-              in
-              let sync_part, sync_tone =
-                match obs.sync_currency with
-                | Some sc when sc.available ->
-                    let ref_s = Option.value sc.target_ref ~default:r.default_branch in
-                    if sc.behind > 0 || sc.ahead > 0 then
-                      ( Printf.sprintf "%s ↓%d ↑%d" ref_s sc.behind sc.ahead
-                      , if sc.behind > 0 then Theme.Status_attention
-                        else Theme.Status_active )
-                    else
-                      ( Printf.sprintf "%s %s" ref_s
-                          (Say.resolve lang (Say.make ~ko:"최신" ~en:"up to date"))
-                      , Theme.Status_ok )
-                | Some sc ->
-                    ( Printf.sprintf "sync %s"
-                        (Option.value sc.error ~default:"unavailable")
-                    , Theme.Status_attention )
-                | None -> ("", Theme.Status_historical)
-              in
-              let parts =
-                List.filter (fun s -> not (String.equal s "")) [ git_part; sync_part ]
-              in
-              if parts <> [] then begin
-                let tone_rank = function
-                  | Theme.Status_critical -> 4
-                  | Theme.Status_attention -> 3
-                  | Theme.Status_active | Theme.Status_ai -> 2
-                  | Theme.Status_ok -> 1
-                  | Theme.Status_historical -> 0
-                in
-                let line_tone =
-                  if tone_rank git_tone >= tone_rank sync_tone then git_tone
-                  else sync_tone
-                in
-                ignore
-                  (H.put_clipped ~grid ~clip:obs_rect ~x:obs_rect.x ~y:!y
-                     ~max_w:obs_rect.w ~style:(H.status_style ~theme line_tone)
-                     ("Git: " ^ String.concat " · " parts));
-                incr y
-              end
-          | Observed.Failed { reason; _ } when !y < bot ->
+         (match repository_summary ~lang (Infra_store.repository_detail_for ~repo_id:r.id inf) with
+          | Some (text, tone) when !y < bot ->
               ignore
                 (H.put_clipped ~grid ~clip:obs_rect ~x:obs_rect.x ~y:!y
-                   ~max_w:obs_rect.w
-                   ~style:(H.status_style ~theme Theme.Status_critical)
-                   (Printf.sprintf "%s Git: %s"
-                      (Glyph.to_utf8 Glyph.Live_failing) reason));
+                   ~max_w:obs_rect.w ~style:(H.status_style ~theme tone) ("Git: " ^ text));
               incr y
-          | Observed.Value _ | Observed.Loading _ | Observed.Absent
-          | Observed.Unreported | Observed.Failed _ ->
-              ());
+          | Some _ | None -> ());
          (* Open GitHub Pull Requests (from Query.repositoryPulls) *)
          (match inf.repository_pulls with
           | Observed.Value { data = snap; _ } when !y < bot ->

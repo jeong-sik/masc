@@ -745,27 +745,24 @@ val pull_states_text : repository_pull_row -> string
 (** The checks, the review and the merge state of a pull request, as in
     ["passing/approved/mergeable"]. *)
 
-type repo_git_status = {
-  available : bool;
-  dirty : bool;
-  changed_files : int;
-  conflicted_files : int;
-  error : string option;
-}
+type repo_git_status =
+  | Worktree_clean
+  | Worktree_changed of { changed_files : int; conflicted_files : int }
+  | Worktree_unavailable of string
 
-type repo_sync_currency = {
-  available : bool;
-  target_ref : string option;
-  behind : int;
-  ahead : int;
-  error : string option;
-}
+type repo_sync_currency =
+  | Compared_with_ref of { target_ref : string; behind : int; ahead : int }
+  | Comparison_unavailable of { target_ref : string; error : string }
 
 type repository_observation = {
   repo_id : string;
-  git_status : repo_git_status option;
-  sync_currency : repo_sync_currency option;
+  git_status : repo_git_status;
+  sync_currency : repo_sync_currency;
 }
 
 val decode_repository_observation :
-  Yojson.Safe.t -> (repository_observation, string) result
+  repo_id:string -> Yojson.Safe.t -> (repository_observation, string) result
+(** Accept only the requested repository's observation. An explicit Git
+    failure is displayable alongside the other probe. Incomplete counts,
+    unknown states and inconsistent summaries fail the read. The comparison
+    is against the fetched reference, with no claim of remote freshness. *)

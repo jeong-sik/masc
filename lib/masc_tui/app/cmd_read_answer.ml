@@ -544,7 +544,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_repository_pulls ->
       reply (Reply_repository_pulls (read Wire_infra.decode_repository_pulls))
   | Get_repository_detail { repo_id } ->
-      let result = read Wire_infra.decode_repository_observation in
+      let result = read (Wire_infra.decode_repository_observation ~repo_id) in
       reply (Reply_repository_detail { repo_id; result })
   | Get_repository_activity { repo_id } ->
       let result = read (Wire_infra.decode_repository_activity ~repo_id) in

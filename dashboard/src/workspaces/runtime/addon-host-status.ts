@@ -3,7 +3,7 @@ import { isServingWorker, type LaneAddonInstanceRow } from './types'
 import { authSession, canAccessAdmin, canManageWorkspaceContent } from '../../core/auth'
 import { modelJobPath, ROUTE } from '../../routes/paths'
 import { hostWaits, type ModelWait } from './addon-host-wait'
-import { focusAskCard } from './addon-ask-focus'
+import { focusAskCard, type WaitingAskCards } from './addon-ask-focus'
 import './addon-overview.css'
 import { isRecord } from '../../lib/type-guards'
 
@@ -71,7 +71,7 @@ export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
 interface HostStatusProps {
   readonly instance: LaneAddonInstanceRow
   readonly refresh: () => void
-  readonly askCards?: { readonly anchors: ReadonlyMap<string, string>; readonly refreshing: boolean }
+  readonly askCards?: { readonly targets: WaitingAskCards; readonly refreshing: boolean }
   readonly retryBinding?: () => void
   readonly retrying?: boolean
 }
@@ -121,14 +121,14 @@ export function AddonHostStatus({ instance, refresh, askCards, retryBinding, ret
             · ${caption} <${WaitTime} seconds=${common} />`}</summary>
           ${serving && group[0]?.onNextEvent && html`<${NextEvent} />`}
           <ul aria-label="요청 번호">${group.map(({ id, until, job }, i) => {
-            const anchor = id && askCards?.anchors.get(id)
+            const target = id && askCards?.targets.get(id)
             return html`<li key=${i}>
               ${job && html`<${ModelJob} job=${job} live=${serving} /> · `}
               <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`
                 · ${caption} <${WaitTime} seconds=${until} />`}
-              ${anchor && html`<button type="button" className="btn-ghost" aria-controls=${anchor}
+              ${target && html`<button type="button" className="btn-ghost" aria-controls=${target.anchor}
                 aria-label=${`질문으로 이동 · ${id}`} aria-disabled=${askCards?.refreshing}
-                onClick=${askCards?.refreshing ? undefined : () => focusAskCard(anchor, 'start')}>질문으로 이동</button>`}
+                onClick=${askCards?.refreshing ? undefined : () => focusAskCard(target.anchor, target.block)}>질문으로 이동</button>`}
             </li>`
           })}</ul>
         </details>`

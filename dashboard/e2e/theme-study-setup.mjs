@@ -237,8 +237,18 @@ export async function withStudyAccount({ page, size, installation, address, capt
       const queue = page.getByRole('region', { name: 'Add-on 요청', exact: true })
       await queue.locator('summary').click()
       await queue.getByRole('button', { name: '질문으로 이동 · ' + invite.ask_id }).click()
-      const title = page.getByTestId('lane-addon-asks-panel').locator('.study-invite h2')
-      assert(await title.evaluate(el => document.activeElement === el))
+      const invitation = page.getByTestId('lane-addon-asks-panel').locator('.study-invite')
+      const title = invitation.getByRole('heading')
+      assert(await title.evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        return document.activeElement === el && [rect.top + 1, rect.bottom - 1].every(y =>
+          el.contains(document.elementFromPoint(x, y)))
+      }), 'Keep the focused heading clear of the schedule notification')
+      assert(await invitation.getByRole('button').evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+      }), 'The operator can reach the start button without scrolling again')
       assert.equal(await page.locator('.study-overlay[data-state="open"]').count(), 0)
       await capture(page, size + '-study-invite-focus')
       assert.deepEqual(posted, [])

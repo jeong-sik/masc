@@ -230,7 +230,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
 .la-host-status code { white-space: normal; }
 .la-host-status li button { margin-block: var(--sp-1); margin-inline-start: var(--sp-2); }
 .la-host-status li button[aria-disabled="true"] { color: var(--fg-2); cursor: progress; }
-.la-detail [data-answering], .la-detail .study-invite h2 { scroll-margin-block-start: var(--sp-2); }
+.la-detail [data-answering] { scroll-margin-block-start: var(--sp-2); }
 .la-overview h2 { margin: 0; font-size: clamp(var(--fs-20), 5cqi, var(--fs-28)); line-height: 1.25; letter-spacing: -.035em; }
 .la-overview p, .la-body > p { margin: 0; color: var(--fg-2); max-width: 76ch; }
 .la-state {

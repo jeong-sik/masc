@@ -1754,7 +1754,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // card mounted, but never navigate on that reading until both are current.
   const askCards = playerTarget && selectedInstance && canAdminAddons
     && addonsObs.kind === 'value' && asksObs.kind === 'value' && !asksObs.refreshError
-    ? { anchors: waitingAskCards(selectedInstance, shownAsks), refreshing: addonsObs.stale || asksObs.stale }
+    ? { targets: waitingAskCards(selectedInstance, shownAsks), refreshing: addonsObs.stale || asksObs.stale }
     : undefined
   const queue = !rackError && selectedInstance && html`
     <${AddonHostStatus} instance=${selectedInstance} askCards=${askCards} refresh=${() => void loadAddons('manual')}
@@ -1797,7 +1797,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
-        const anchor = askCards?.anchors.get(ask.ask_id)
+        const anchor = askCards?.targets.get(ask.ask_id)?.anchor
         if (ask.study) return html`
           <${StudyInvite} key=${key} ask=${ask} anchor=${anchor} disabled=${!canAdminAddons || asksObs.stale} />
         `

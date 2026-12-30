@@ -2849,11 +2849,14 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
   })
 
-  it.each(['read failed', 'older block', 'another generation', 'late deletion'])(
+  it.each(['read failed', 'older block', 'another generation', 'late deletion',
+    'reopen after read failed', 'reopen during deletion'])(
     'keeps edits until a read confirms a committed change (%s)', async fault => {
       const target = { artifact_id: ART_ID, generation: generateUuidV7() }
       const id = generateUuidV7()
-      const remove = fault === 'late deletion'
+      const remove = fault === 'late deletion' || fault === 'reopen during deletion'
+      const reopen = fault.startsWith('reopen')
+      let permitConfirmation = !reopen
       const block = (rev: number) => ({
         id, parent: null, rev, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
         body: { kind: 'paragraph', text: rev ? [{ kind: 'text', text: 'submitted' }] : [] },
@@ -2871,6 +2874,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         if (url.pathname.endsWith('/saves')) {
           const command = JSON.parse(String(init?.body))
           writes.push(command)
+          if (reopen && remove) await new Promise<void>(resolve => { release = resolve })
           return jsonResponse({
             ...savedCommand(command), status: 'saved', rev: 1, merged: [],
             blocks: full(1).blocks, next_request_id: generateUuidV7(),
@@ -2878,7 +2882,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         }
         if (init?.method === 'POST') return jsonResponse(full(0))
         reads.push(url.search)
-        if (reads.length === 1) {
+        if (reads.length === 1 && !(reopen && remove)) {
           await new Promise<void>(resolve => { release = resolve })
           if (fault === 'older block') return jsonResponse({ ...full(1), blocks: [block(0)] })
           if (fault === 'another generation') {
@@ -2886,12 +2890,16 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           }
           if (!remove) return jsonResponse({ error: 'offline' }, 503)
         }
-        return jsonResponse(full(1))
+        return jsonResponse(permitConfirmation ? full(1) : full(0))
       }))
-      const view = render(html`<${ArtifactDraftEditor}
+      const open = () => render(html`<${ArtifactDraftEditor}
         artifactId=${ART_ID} artifactTitle="A draft" artifactRevision=${1}
+        initialDirtyBlocks=${reopen ? unsavedArtifactEdits().get(ART_ID) : undefined}
+        onDirtyBlocksChange=${reopen ? (blocks: DraftDirtyBlockMap, artifactId: string) =>
+          keepArtifactEdits(artifactId, blocks) : undefined}
         onClose=${vi.fn()} onNavigate=${vi.fn()}
       />`)
+      const view = open()
       const box = await view.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
       const saveButton = view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement
       if (remove) {
@@ -2900,9 +2908,35 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         fireEvent.input(box, { target: { value: 'submitted' } })
         fireEvent.click(saveButton)
       }
-      await waitFor(() => expect(reads).toHaveLength(1))
+      await waitFor(() => expect(typeof release).toBe('function'))
       expect(box.value).toBe(remove ? '' : 'submitted')
       if (remove) fireEvent.input(box, { target: { value: 'typed after deletion' } })
+      if (reopen) {
+        if (!remove) {
+          release()
+          await view.findByTestId('draft-read-saved')
+        }
+        view.unmount()
+        if (remove) release()
+        const back = open()
+        const retry = await back.findByTestId('draft-read-saved')
+        const reopened = await back.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+        expect(reopened.value).toBe(remove ? 'typed after deletion' : 'submitted')
+        expect((back.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(true)
+        expect((back.getByTestId('artifact-draft-publish-btn') as HTMLButtonElement).disabled).toBe(true)
+        permitConfirmation = true
+        fireEvent.click(retry)
+        await waitFor(() => expect(back.queryByTestId('draft-read-saved')).toBeNull())
+        if (remove) {
+          expect((await back.findByTestId(`orphaned-dirty-text-${id}`)).textContent).toBe('typed after deletion')
+        } else {
+          expect(unsavedArtifactEdits().get(ART_ID)?.[id]).toBeUndefined()
+        }
+        expect(writes).toHaveLength(1)
+        back.unmount()
+        forgetArtifactEdits(ART_ID)
+        return
+      }
       release()
       if (remove) {
         const orphan = await view.findByTestId(`orphaned-dirty-text-${id}`)
@@ -3130,9 +3164,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       fireEvent.input(box, { target: { value: original } })
       left.unmount()
       draft.answer()
-      await waitFor(() => expect(heldBase(draft.block)).toBe(1))
-
       const back = openEditor()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(1))
       expect((await input(back, draft.block)).value).toBe(original)
       await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(2))
@@ -3150,9 +3183,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       fireEvent.input(await input(left, draft.block), { target: { value: original } })
       left.unmount()
       draft.answer()
-      await waitFor(() => expect(heldBase(draft.block)).toBe(2))
-
       const back = openEditor()
+      await waitFor(() => expect(heldBase(draft.block)).toBe(2))
       await save(back)
       await waitFor(() => expect(draft.saves).toHaveLength(3))
       expect(draft.saves[2]).toEqual({ expected: 2, text: original })

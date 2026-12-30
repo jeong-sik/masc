@@ -16,9 +16,14 @@ import type { DraftDirtyBlockMap } from './unified-doc-editor'
 // Only artifacts that hold an edit have an entry.
 const edits = signal<ReadonlyMap<string, DraftDirtyBlockMap>>(new Map())
 
+const waitingSaves = new Map<string, SettledDraftSave>()
+
 holdUnsaved({
-  isHeld: () => edits.peek().size > 0,
-  forget: () => { edits.value = new Map() },
+  isHeld: () => edits.peek().size > 0 || waitingSaves.size > 0,
+  forget: () => {
+    edits.value = new Map()
+    waitingSaves.clear()
+  },
 })
 
 /** Every artifact's unsaved edits. Read during render, it draws again when they change. */
@@ -81,6 +86,9 @@ export interface SettledDraftSave {
   readonly merged: readonly string[]
   /** The text sent, by block id. */
   readonly text: Readonly<Record<string, string>>
+  readonly changed: readonly string[]
+  readonly deleted: readonly string[]
+  readonly deletedEdits: DraftDirtyBlockMap
 }
 
 /**
@@ -111,15 +119,19 @@ const openEditors = new Map<string, TakeSettledSave>()
 /** The open editor holds its own copy of the edits, so it takes the saves of the one before it. */
 export function takeSettledSaves(artifactId: string, take: TakeSettledSave): () => void {
   openEditors.set(artifactId, take)
+  const waiting = waitingSaves.get(artifactId)
+  if (waiting) void take(waiting)
   return () => {
     if (openEditors.get(artifactId) === take) openEditors.delete(artifactId)
   }
 }
 
-/** A save that finished after its editor was gone. */
+/** Hold the receipt until an editor can check the saved body. */
 export async function settleSaveAfterLeaving(artifactId: string, save: SettledDraftSave): Promise<void> {
-  const take = openEditors.get(artifactId)
-  if (take) return take(save)
-  const blocks = edits.peek().get(artifactId)
-  if (blocks) keepArtifactEdits(artifactId, withoutSaved(rebaseOnSave(blocks, save), save))
+  waitingSaves.set(artifactId, save)
+  await openEditors.get(artifactId)?.(save)
+}
+
+export function releaseSettledSave(artifactId: string, save: SettledDraftSave): void {
+  if (waitingSaves.get(artifactId) === save) waitingSaves.delete(artifactId)
 }

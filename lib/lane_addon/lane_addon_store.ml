@@ -1063,9 +1063,11 @@ let read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid he
       let* read = settle_verified_record ?scratch ~sync_file ~sync_parent path file stat bytes parent in
       changed_during_verification read)) |> owned_result in
   result
-let read_owned_tool_request ?scratch ~sync_file ~sync_parent ~owner_uid held name =
-  let* bytes = read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid held name in
+let decode_tool_request bytes =
   protect (fun () -> Ok (Llm_provider.Compact_json.from_string bytes))
+let read_owned_tool_request ~sync_file ~sync_parent ~owner_uid held name =
+  let* bytes = read_owned_tool_request_bytes ~sync_file ~sync_parent ~owner_uid held name in
+  decode_tool_request bytes
 let tool_request_owner_record t ~scope ~request_id =
   let name = Agent_core_sha256.hex request_id ^ ".json" in
   let* result = read_tool_request_scope ~namespace:tool_request_owners_directory ~sync_parent:Unix.fsync t ~scope
@@ -1158,18 +1160,28 @@ let fold_tool_request_owner_inventory t ~scope ~init ~f =
    directory is inventoried once for the whole read; [load_tool_request]
    inventories both again for every record. A record whose body is not there
    comes back with [None]; what that means is the reader's to decide. *)
+type 'a request_contents = Read_records of 'a | Invalid_record of string
+
 let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
   let scratch = Bytes.create Sys.io_buffer_size in
   let read_records ~owner_uid held names =
     let* chosen = choose names in
     let rec read acc = function
-      | [] -> Ok (List.rev acc)
+      | [] -> Ok (Read_records (List.rev acc))
       | name :: rest ->
-        let* json =
-          read_owned_tool_request ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
+        let* bytes =
+          read_owned_tool_request_bytes ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
         in
-        let* request_digest = request_digest_of json in
-        read ((name, json, request_digest) :: acc) rest
+        let decoded =
+          let* json = decode_tool_request bytes in
+          let+ request_digest = request_digest_of json in
+          name, json, request_digest
+        in
+        (* Return a value so that the held inventory must still settle.
+           A failed or unstable read cannot establish damage to the bytes. *)
+        match decoded with
+        | Error detail -> Ok (Invalid_record detail)
+        | Ok record -> read (record :: acc) rest
     in
     read [] chosen
   in
@@ -1195,9 +1207,10 @@ let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
         read_records
     in
     match records with
-    | None -> Ok None
-    | Some [] -> Ok (Some [])
-    | Some records ->
+    | None -> Ok (Read_records None)
+    | Some (Invalid_record detail) -> Ok (Invalid_record detail)
+    | Some (Read_records []) -> Ok (Read_records (Some []))
+    | Some (Read_records records) ->
       let* bodies =
         match
           read_tool_request_scope ~namespace:tool_request_bodies_directory ~sync_parent:Unix.fsync t ~scope
@@ -1207,7 +1220,8 @@ let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
         | Ok None -> Ok (List.map (fun _ -> None) records)
         | (Error _ as error) -> error
       in
-      Ok (Some (List.map2 (fun (name, json, _) body -> name, json, body) records bodies)))
+      let rows = List.map2 (fun (name, json, _) body -> name, json, body) records bodies in
+      Ok (Read_records (Some rows)))
 
 let tool_request_scope_with_bodies t ~scope ~request_digest_of =
   let choose names = List.fold_right (fun name records ->
@@ -1217,7 +1231,10 @@ let tool_request_scope_with_bodies t ~scope ~request_digest_of =
     | Staged_entry -> Ok records
     | Unknown_entry -> Error "unknown entry in original request namespace") names (Ok [])
   in
-  tool_requests_with_bodies t ~scope ~request_digest_of ~choose
+  let* contents = tool_requests_with_bodies t ~scope ~request_digest_of ~choose in
+  match contents with
+  | Read_records rows -> Ok rows
+  | Invalid_record detail -> Error detail
 
 let tool_request_chain_with_bodies t ~scope ~request_id_at ~request_digest_of =
   let choose names =

@@ -1105,7 +1105,7 @@ let check_mismatched_completion ~config ~store ~attempt ~load =
   Alcotest.(check bool) "the fixture has no body at the substituted key" true
     (Option.is_none (get (Owners.load_tool_request_body store ~scope ~request_digest:missing)));
   save (("request_digest",`String missing)::List.remove_assoc "request_digest" owner);
-  check_unverifiable ~issue:"store_unavailable" config;
+  check_unverifiable ~issue:"record_invalid" config;
   save owner
 
 let submit_history_row config ~id ~time ~origin links =
@@ -1117,23 +1117,25 @@ let submit_history_row config ~id ~time ~origin links =
 
 (* Replace one fixture file or directory while the Task ledger stays readable.
    No assumptions about permission bits or the UID running this test. *)
-let with_unreadable_input path f =
+let with_unreadable_input ?(contents=Some "invalid fixture input") path f =
   let held=path ^ ".held" in
   Unix.rename path held;
-  Fun.protect ~finally:(fun () -> Sys.remove path; Unix.rename held path) (fun () ->
-    Out_channel.with_open_bin path (fun out -> output_string out "invalid fixture input");
+  Fun.protect ~finally:(fun () ->
+    if Sys.file_exists path then Sys.remove path;
+    Unix.rename held path) (fun () ->
+    Option.iter (fun text -> Out_channel.with_open_bin path (fun out -> output_string out text)) contents;
     f ())
 
 let test_submission_outlives_review_read_failure () =
   let open Yojson.Safe.Util in
   with_observed_host (fun ~config ~store ~clock:_ ~sw:_ ~task:_ ~first:_ ~authority:_ ~calls ->
-    let check_page ~limit ~submitted =
+    let check_page ~issue ~limit ~submitted =
       let page=read_history ~keeper:(limit=0) config ~task_id limit in
       let info=member "verification" page in
+      let observed=member "review_issue" info |> to_string in
       Alcotest.(check (triple string string string)) "the known correction survives a store failure"
-        ("indeterminate","store_unavailable","later")
-        (history_state page, member "review_issue" info |> to_string,
-         member "followed_by_verification_id" info |> to_string);
+        ("indeterminate",issue,"later")
+        (history_state page, observed, member "followed_by_verification_id" info |> to_string);
       let time,previous = if submitted then Some "2026-10-23T00:01:00Z",Some "earlier" else None,None in
       Alcotest.(check (pair (option string) (option string))) "only the ledger supplies time and predecessor"
         (time,previous) (member "submitted_at" info |> to_string_option,
@@ -1146,17 +1148,45 @@ let test_submission_outlives_review_read_failure () =
       let own=if submitted then 1 else 0 in
       Alcotest.(check (pair int int)) "only the original submission contributes to pagination"
         (min limit own,max 0 (own-limit))
-        (member "changes" page |> to_list |> List.length, member "older_changes" page |> to_int)
+        (member "changes" page |> to_list |> List.length, member "older_changes" page |> to_int);
+      observed
     in
-    let before=P.events (O.progress (load_host store)) in
+    let module Owners=Masc.Lane_addon_store in
+    let root=Owners.root store in
+    let captured=load_host store in
+    let before=P.events (O.progress captured) in
+    let check_failure cause issue =
+      let summary=check_page ~issue ~limit:0 ~submitted:true in
+      let detail=check_page ~issue ~limit:1 ~submitted:true in
+      (* The read-only diagnosis must not change how the worker recovers
+         an unrestorable chain, or let it treat a broken link as absence. *)
+      match O.frontier_retained ~store ~verification_id
+              ~installation_id:host_installation ~package_id:host_package with
+      | Error (O.Load_store_unavailable _) ->
+        Printf.printf "history failure: %s summary=%s detail=%s recovery=unavailable\n%!"
+          cause summary detail
+      | Error (Not_found | Corrupt_original _) | Ok _ ->
+        Alcotest.fail "inspection changed the execution frontier error"
+    in
     submit_history_row config ~id:"later" ~time:"2026-10-23T00:04:00Z" ~origin:"in_progress"
       ["follows_rejected_verification_id",`String verification_id];
-    with_unreadable_input (Masc.Lane_addon_store.root store) (fun () ->
-      check_page ~limit:0 ~submitted:false;
+    with_unreadable_input root (fun () ->
+      ignore (check_page ~issue:"store_unavailable" ~limit:0 ~submitted:false);
       submit_history_row config ~id:verification_id ~time:"2026-10-23T00:01:00Z"
         ~origin:"awaiting_verification" ["supersedes_verification_id",`String "earlier"];
-      check_page ~limit:0 ~submitted:true;
-      check_page ~limit:1 ~submitted:true);
+      check_failure "store_blocked" "store_unavailable");
+    let file directory name =
+      Filename.concat root (Filename.concat directory
+        (Filename.concat (Agent_core_sha256.hex O.scope) (name ^ ".json"))) in
+    let request_id=get (O.attempt_request_id ~verification_id ~attempt:0) in
+    let record=file Owners.tool_request_owners_directory (Agent_core_sha256.hex request_id) in
+    let body=file Owners.tool_request_bodies_directory (get (V.digest (O.original captured))) in
+    List.iter (fun (cause,path,contents) ->
+      with_unreadable_input ~contents path (fun () -> check_failure cause "record_invalid"))
+      ["malformed_json",record,Some "{";
+       "invalid_metadata",record,Some "{}";
+       "missing_body",body,None;
+       "body_mismatch",body,Some "{}"];
     let page=read_history config ~task_id 0 in
     Alcotest.(check string) "the next read observes the restored store" "submission_only" (history_state page);
     Alcotest.(check bool) "no stale issue, new review or progress" true

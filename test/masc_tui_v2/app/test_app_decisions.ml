@@ -101,6 +101,81 @@ let decisions () =
                 && String.equal d.target_id "q" && toast Model.Toast_success answered
      | _ -> false)
 
+let gate_writes () =
+  with_writes @@ fun post ->
+  let open Wire_gate_mutation in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let check request refresh body expected level =
+    let reply, after, cmds = post m request body in
+    Alcotest.(check bool) "the result determines the toast and the read, never a replay" true
+      (match reply, after.toast with
+       | Msg.Reply_gate_mutation { result; _ }, Some notice ->
+           Result.to_option result = expected && notice.level = level
+           && List.mem (Cmd.Http_get { epoch = m.epoch; req = refresh }) cmds
+           && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
+       | _ -> false)
+  in
+  let change = Cmd.Post_gate_mode { external_lane = true; mode = Gate_auto_judge } in
+  let gate = check change Cmd.Get_gate_pending in
+  let mode ?(requested = "auto_judge") ?(failures = []) ?(count = 0) ?(queued = 0)
+      ?(error = `Null) status =
+    `Assoc [ "ok", `Bool true; "mode", `String requested; "actor", `String "operator";
+             "changed_at", `String "2026-10-07T02:15:46Z"; "previous_mode", `String "manual";
+             "recovery_status", `String status; "recovery_error", error;
+             "started", `Int 0; "queued", `Int queued; "recovery_blockers", `List [];
+             "recovery_failure_count", `Int count; "recovery_failures", `List failures ]
+  in
+  let changed recovery = Some (Mode_changed { recovery; replaced_unreadable = false }) in
+  let progress queued failed = changed (Recovery_progress { started = 0; queued; failed; blockers = 0 }) in
+  gate (mode "completed") (progress 0 0) Model.Toast_success;
+  gate (mode ~requested:"manual" "not_requested") None Toast_warning;
+  gate (mode ~queued:4 "completed") (progress 4 0) Toast_warning;
+  let failure = `Assoc [ "keeper_name", `String "alpha"; "approval_id", `Null;
+                         "operator_detail", `String "no capacity" ] in
+  gate (mode ~count:1 ~failures:[ failure ] "partial") (progress 0 1) Toast_warning;
+  gate (mode ~count:1 "partial") (changed Recovery_unconfirmed) Toast_warning;
+  gate (mode ~error:(`String "offline") "failed") (changed Recovery_failed) Toast_warning;
+  let rule = check (Cmd.Post_gate_rule_delete { id = "r" }) Cmd.Get_gate_pending in
+  let removed event recorded =
+    `Assoc [ "ok", `Bool true; "id", `String "r";
+             "audit", `Assoc [ "event", `String event; "recorded", `Bool recorded ] ]
+  in
+  rule (removed "rule_deleted" true) (Some (Audited_change No_audit_issue)) Toast_success;
+  rule (removed "rule_deleted" false) (Some (Audited_change Audit_write_failed)) Toast_warning;
+  rule (removed "rule_added" true) (Some (Audited_change Audit_unconfirmed)) Toast_warning;
+  let meta : Wire_gate.gate_retry_meta =
+    { id = "gate-2"; input_hash = String.make 64 'a'; sequence = 1; exact_attempt = `Null;
+      summary_attempt_disposition = `String "identity_unbound"; summary = Summary_pending }
+  in
+  let retry = check (Cmd.Post_gate_retry { meta; expected_workspace = None }) Cmd.Get_gate_pending in
+  retry (`Assoc [ "ok", `Bool true; "id", `String "gate-2" ]) (Some Retry_requested) Toast_success;
+  retry (`Assoc [ "ok", `Bool true; "id", `String "gate-3" ]) None Toast_warning;
+  let keeper = check (Cmd.Post_keeper_tool_approval_mode { keeper = "alpha"; mode = Approval_yolo })
+      Cmd.Get_tool_approval_modes in
+  let saved extras = `Assoc ([ "keeper", `String "alpha"; "mode", `String "yolo" ] @ extras) in
+  keeper (saved []) (Some (Audited_change No_audit_issue)) Toast_success;
+  keeper (saved [ "audit_error", `String "disk full" ])
+    (Some (Audited_change Audit_write_failed)) Toast_warning;
+  keeper (saved [ "ok", `Bool false ]) None Toast_warning;
+  keeper (`Assoc [ "keeper", `String "beta"; "mode", `String "yolo" ]) None Toast_warning;
+  let ack = check (Cmd.Post_hitl_ack_uncertain { keeper = "alpha"; consume_id = "c" })
+      Cmd.Get_late_approval_attempts in
+  let acknowledged name id =
+    `Assoc [ "ok", `Bool true; "keeper_name", `String name; "approval_id", `String "c";
+             "consume_id", `String id; "action", `String "ack_uncertain"; "acked", `Bool true;
+             "late_uncertain", `Int 2 ] in
+  ack (acknowledged "alpha" "c") (Some (Late_uncertain_remaining 2)) Toast_warning;
+  ack (acknowledged "alpha" "wrong") None Toast_warning;
+  ack (acknowledged "beta" "c") None Toast_warning;
+  let restore = check Cmd.Post_hitl_late_approval_restore Cmd.Get_late_approval_attempts in
+  let restored skipped =
+    `Assoc [ "ok", `Bool true; "restored", `Bool true; "late_uncertain", `Int 0;
+             "skipped_rows", `Int skipped ] in
+  restore (`Assoc [ "ok", `Bool true ]) None Toast_warning;
+  restore (restored 0) (Some (Journal_restored { uncertain = 0; skipped = 0 })) Toast_success;
+  restore (restored 1) (Some (Journal_restored { uncertain = 0; skipped = 1 })) Toast_warning
+
 let suites =
   [ "decision_receipts",
-    [ Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions ] ]
+    [ Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions;
+      Alcotest.test_case "Gate and recovery writes distinguish commitment, audit and skipped rows" `Quick gate_writes ] ]

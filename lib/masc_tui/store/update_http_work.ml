@@ -459,6 +459,12 @@ let work_mutation ?(level = Model.Toast_success) ~now
               | Decision_verification_approved | Decision_verification_rejected) ->
            failed, cmds)
 
+let gate_audit_note = function
+  | Wire_gate.No_audit_issue -> None
+  | Audit_unconfirmed -> Some (Say.make ~ko:"감사 기록 미확인" ~en:"Audit status unavailable")
+  | Audit_write_failed -> Some (Say.make ~ko:"감사 기록 저장 실패" ~en:"Audit write failed")
+  | Audit_cleanup_failed -> Some (Say.make ~ko:"감사 기록 정리 실패" ~en:"Audit cleanup failed")
+
 let gate_resolution ~now ~id ~approved
     (result : (Wire_gate.resolution, Msg.http_error) result) (m : Model.t) =
   let attention_id = Some ("gate:" ^ id) in
@@ -483,13 +489,7 @@ let gate_resolution ~now ~id ~approved
         | Rule_confirmed _ -> Some (Say.make ~ko:"승인 규칙 확인됨" ~en:"Approval rule confirmed")
         | Rule_unconfirmed -> Some (Say.make ~ko:"승인 규칙 확인 필요" ~en:"Check the approval rule")
       in
-      let audit_note =
-        match audit with
-        | Wire_gate.No_audit_issue -> None
-        | Audit_unconfirmed -> Some (Say.make ~ko:"감사 기록 미확인" ~en:"Audit status unavailable")
-        | Audit_write_failed -> Some (Say.make ~ko:"감사 기록 저장 실패" ~en:"Audit write failed")
-        | Audit_cleanup_failed -> Some (Say.make ~ko:"감사 기록 정리 실패" ~en:"Audit cleanup failed")
-      in
+      let audit_note = gate_audit_note audit in
       let level =
         if Option.is_some audit_note || rule = Wire_gate.Rule_unconfirmed
         then Model.Toast_warning else Model.Toast_success
@@ -833,27 +833,79 @@ let late_approval_attempts ~now
             ~source:Health.Source_client_http ~ko:"늦은 승인 시도 조회"
             ~en:"Late-approval attempts fetch" err m)
 
-let gate_mutation ~now
-    ~(label : Say.t)
-    ~(reread : Msg.gate_read)
-    (result : (unit, Msg.http_error) result)
-    (m : Model.t) =
-  match result with
-  | Ok () ->
-      let m, req =
-        match reread with
-        | Gate_requests ->
-            ({ m with work = Work_store.invalidate_gate m.work }, Cmd.Get_gate_pending)
-        | Approval_modes -> (m, Cmd.Get_tool_approval_modes)
-        | Late_approvals -> (m, Cmd.Get_late_approval_attempts)
+let gate_receipt_notice label (receipt : Wire_gate_mutation.mutation_receipt) =
+  let open Wire_gate_mutation in
+  let note ~warn detail =
+    ( (if warn then Model.Toast_warning else Model.Toast_success)
+    , Say.concat ~sep:" · " [ detail; label ] )
+  in
+  let remaining count =
+    Say.make ~ko:(Printf.sprintf "결과 미확인 %d건" count)
+      ~en:(Printf.sprintf "%d uncertain" count)
+  in
+  match receipt with
+  | Retry_requested -> Model.Toast_success, label
+  | Audited_change audit ->
+      (match gate_audit_note audit with
+       | Some warning -> note ~warn:true warning
+       | None -> Model.Toast_success, label)
+  | Late_uncertain_remaining n ->
+      if n = 0 then Model.Toast_success, label else note ~warn:true (remaining n)
+  | Journal_restored { uncertain; skipped } ->
+      if uncertain = 0 && skipped = 0 then Model.Toast_success, label
+      else
+        note ~warn:true
+          (Say.concat ~sep:" · "
+             [ Say.make ~ko:(Printf.sprintf "건너뜀 %d행" skipped)
+                 ~en:(Printf.sprintf "%d rows skipped" skipped)
+             ; remaining uncertain ])
+  | Mode_changed { recovery; replaced_unreadable } ->
+      let warning, notes =
+        match recovery with
+        | Recovery_not_requested -> false, []
+        | Recovery_failed -> true, [ Say.make ~ko:"대기 요청 복구 실패" ~en:"Recovery failed" ]
+        | Recovery_unconfirmed ->
+            true, [ Say.make ~ko:"대기 요청 복구 미확인" ~en:"Recovery unconfirmed" ]
+        | Recovery_progress { started; queued; failed; blockers } ->
+            ( failed > 0 || blockers > 0 || queued > 0
+            , [ Say.make
+                  ~ko:(Printf.sprintf "복구 실패 %d · 대기 %d · 차단 %d · 시작 %d" failed queued blockers started)
+                  ~en:(Printf.sprintf "Recovery: %d failed, %d queued, %d blocked, %d started"
+                         failed queued blockers started) ] )
       in
-      ( Model.with_toast ~now ~level:Model.Toast_success label m
-      , [ Cmd.Http_get { epoch = m.epoch; req } ] )
+      let notes =
+        if replaced_unreadable then
+          Say.make ~ko:"이전 모드 읽기 실패" ~en:"Previous mode unreadable" :: notes
+        else notes
+      in
+      ( (if warning || replaced_unreadable then Model.Toast_warning else Model.Toast_success)
+      , Say.concat ~sep:" · " (notes @ [ label ]) )
+
+let gate_mutation ~now ~(label : Say.t) ~(reread : Msg.gate_read) result (m : Model.t) =
+  let refresh (m : Model.t) cmds =
+    let next, req =
+      match reread with
+      | Gate_requests -> ({ m with work = Work_store.invalidate_gate m.work }, Cmd.Get_gate_pending)
+      | Approval_modes -> (m, Cmd.Get_tool_approval_modes)
+      | Late_approvals -> (m, Cmd.Get_late_approval_attempts)
+    in
+    next, cmds @ [ Cmd.Http_get { epoch = next.epoch; req } ]
+  in
+  match result with
+  | Ok receipt ->
+      let level, notice = gate_receipt_notice label receipt in
+      refresh (Model.with_toast ~now ~level notice m) []
   | Error err ->
+      let context = Say.make ~ko:"Gate 변경 확인" ~en:"Check Gate change" in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:label err m
+          ~context err m
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      if decision_needs_refresh err then
+        let notice =
+          Say.make ~ko:"Gate 변경 결과 미확인 · 다시 보내기 전에 현재 상태를 확인하세요"
+            ~en:"Gate change unconfirmed. Check the current state before submitting again."
+        in
+        refresh (Model.with_toast ~now ~level:Model.Toast_warning notice next) cmds
+      else
+        (Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds)

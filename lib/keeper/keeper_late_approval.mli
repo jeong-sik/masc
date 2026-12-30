@@ -77,7 +77,7 @@ val restore : ?now:float -> base_path:string -> t -> unit
 (** The explicit un-fence the fencing contract names: the same synchronous
     rebind-and-re-restore {!bind_to_journal} performs at boot, callable while
     the store is up. The operator-facing surface for this is the CanAdmin
-    journal-restore endpoint (design D4); corrupt rows are never rewritten or
+    journal-restore endpoint (design D4). Corrupt current-schema rows are never rewritten or
     skipped by the library — a moved-aside journal file is what a successful
     restore reads after {b Corrupt_journal}, and an again-readable journal is
     what it reads after {b Journal_unavailable}. *)
@@ -91,6 +91,13 @@ val journal_stats : t -> (int64 * int) option
     pays for it. *)
 
 type journal_error = Corrupt_journal of string | Journal_unavailable of string
+type restore_report = { uncertain_count : int; skipped_count : int }
+
+val restore_with_report :
+  ?now:float -> base_path:string -> t -> (restore_report, journal_error) result
+(** Restore and capture the result under the same lock, before another
+    restore or acknowledgement can change the observed journal. *)
+
 val journal_error : t -> journal_error option
 (** A restore error fences all journal mutations; no uncertain count establishes health. *)
 val journal_skipped : t -> int

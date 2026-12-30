@@ -1105,7 +1105,7 @@ let test_a_consumed_answer_is_never_reoffered_after_a_restart () =
         true)
 
 let test_a_consume_without_deliver_reads_as_uncertain () =
-  with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
+  with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
       let approval_id = Random_id.uuid_v7 () in
       let first = make () in
       Late.note_timed_out first ~approval_id ~base_path:workspace ~keeper_name:keeper
@@ -1151,6 +1151,9 @@ let test_a_consume_without_deliver_reads_as_uncertain () =
         "the consume whose deliver never landed is the uncertain count"
         (Late.journal_uncertain second = 1)
         true;
+      let report = Late.restore_with_report ~base_path second in
+      check bool "receipt reports the interrupted attempt before the ack" true
+        (report = Ok { Late.uncertain_count = 1; skipped_count = 0 });
       (* The D4 ack: the operator has seen the outcome-unknown warning. The
          ack drops the count, stands in the journal across a restart, and
          never turns into a re-offered decision. *)
@@ -1159,6 +1162,8 @@ let test_a_consume_without_deliver_reads_as_uncertain () =
         (Late.ack_uncertain second ~base_path:workspace ~keeper_name:keeper ~consume_id:"fixture-interrupted-consume" ()
         = Late.Acked)
         true;
+      check bool "later acknowledgements do not change the restore receipt" true
+        (report = Ok { Late.uncertain_count = 1; skipped_count = 0 });
       check bool "the acked tail leaves the uncertain count"
         (Late.journal_uncertain second = 0)
         true;
@@ -1300,7 +1305,7 @@ let test_pre_id_schema_rows_are_skipped_not_fatal () =
   (* A row from before the schema tag existed names no current identity, so it
      cannot settle or fence anything: restore skips it, reports it, and the
      store keeps working. *)
-  with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
+  with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path ->
     let approval_id = Random_id.uuid_v7 () in
     Fs_compat.mkdir_p (Filename.dirname journal);
     Out_channel.with_open_bin journal (fun out ->
@@ -1309,6 +1314,9 @@ let test_pre_id_schema_rows_are_skipped_not_fatal () =
     check bool "an old-schema row is not an explicit fault" true
       (Late.journal_error store = None);
     check int "the unreadable row is reported" 1 (Late.journal_skipped store);
+    check bool "receipt distinguishes a skipped row from a clean restore" true
+      (Late.restore_with_report ~base_path store =
+         Ok { Late.uncertain_count = 0; skipped_count = 1 });
     Late.note_timed_out store ~approval_id ~base_path:workspace ~keeper_name:keeper
       ~tool_call_id:"new" ~tool_name:"Edit" ~args:(edit_input "lib/a.ml") ();
     check bool "a new late answer still stands" true
@@ -1449,7 +1457,10 @@ let test_corrupt_journal_survives_restart_until_operator_moves_it_aside () =
        | _ -> false);
     (* Restore alone must NOT lift this fence: the library never skips or
        rewrites rows. *)
-    Late.restore ~base_path:dir fenced;
+    check bool "the restore request gets the current journal error" true
+      (match Late.restore_with_report ~base_path:dir fenced with
+       | Error (Late.Corrupt_journal _) -> true
+       | Error (Late.Journal_unavailable _) | Ok _ -> false);
     check bool "restore keeps the corrupt fence" true
       (match Late.journal_error fenced with
        | Some (Late.Corrupt_journal _) -> true
@@ -1458,7 +1469,9 @@ let test_corrupt_journal_survives_restart_until_operator_moves_it_aside () =
        row's evidence is preserved in the moved file; the fence lifts on
        the next explicit restore, and the store keeps answering. *)
     Sys.rename journal (journal ^ ".corrupt");
-    Late.restore ~base_path:dir fenced;
+    check bool "restoring the repaired journal gives a clean receipt" true
+      (Late.restore_with_report ~base_path:dir fenced =
+         Ok { Late.uncertain_count = 0; skipped_count = 0 });
     check bool "moving the corrupt journal aside lifts the fence" true
       (Late.journal_error fenced = None);
     check bool "the repaired store writes again" true

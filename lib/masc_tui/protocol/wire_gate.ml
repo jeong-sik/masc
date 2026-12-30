@@ -64,22 +64,22 @@ let rule_result ~approved ~remember_rule ~rule_expires_at body =
       Rule_confirmed id
   | (Ok _ | Error _), (Ok _ | Error _) -> Rule_unconfirmed
 
+let audit_receipt row =
+  match required_nonblank_string row "event", required_bool_field row "recorded" with
+  | _, Ok false -> Audit_write_failed
+  | Ok _, Ok true when has_field row "cleanup_failure" ->
+      (match required_object_field row "cleanup_failure" with
+       | Error _ -> Audit_unconfirmed
+       | Ok failure ->
+           (match required_string_field failure "stage", required_nonblank_string failure "detail" with
+            | Ok "append_cleanup", Ok _ -> Audit_cleanup_failed
+            | (Ok _ | Error _), (Ok _ | Error _) -> Audit_unconfirmed))
+  | Ok _, Ok true when not (has_field row "stage" || has_field row "detail") -> No_audit_issue
+  | (Ok _ | Error _), (Ok true | Error _) -> Audit_unconfirmed
+
 (* An idempotent decision may require no new append. Empty receipts are
    legitimate, but a missing list is not evidence that every append succeeded. *)
 let audit_result body =
-  let check row =
-    match required_nonblank_string row "event", required_bool_field row "recorded" with
-    | _, Ok false -> Audit_write_failed
-    | Ok _, Ok true when has_field row "cleanup_failure" ->
-        (match required_object_field row "cleanup_failure" with
-         | Error _ -> Audit_unconfirmed
-         | Ok failure ->
-             (match required_string_field failure "stage", required_nonblank_string failure "detail" with
-              | Ok "append_cleanup", Ok _ -> Audit_cleanup_failed
-              | (Ok _ | Error _), (Ok _ | Error _) -> Audit_unconfirmed))
-    | Ok _, Ok true when not (has_field row "stage" || has_field row "detail") -> No_audit_issue
-    | (Ok _ | Error _), (Ok true | Error _) -> Audit_unconfirmed
-  in
   let combine a b =
     match a, b with
     | Audit_write_failed, _ | _, Audit_write_failed -> Audit_write_failed
@@ -89,7 +89,7 @@ let audit_result body =
   in
   match required_list_field body "audit_receipts" with
   | Error _ -> Audit_unconfirmed
-  | Ok rows -> List.fold_left (fun result row -> combine result (check row)) No_audit_issue rows
+  | Ok rows -> List.fold_left (fun result row -> combine result (audit_receipt row)) No_audit_issue rows
 
 let decision_name ~approved = if approved then "approve" else "reject"
 

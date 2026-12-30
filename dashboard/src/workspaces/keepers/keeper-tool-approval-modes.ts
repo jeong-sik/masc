@@ -6,7 +6,7 @@ import type {
   KeeperToolApprovalModesQuery$data,
 } from '../../__generated__/KeeperToolApprovalModesQuery.graphql'
 import { err, ok, type Result } from '../../lib/result'
-import { authSession, canAccessMemberWorkspace } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import { followReads } from '../../core/observer-notice'
@@ -14,6 +14,7 @@ import { type FetchReason, type Observed, observedAbsent, resourceCache } from '
 import type { KeeperToolApprovalMode, KeeperToolApprovalModesData } from './types'
 import { asNonEmptyString } from '../../lib/json-coerce'
 import { isRecord } from '../../lib/type-guards'
+import { failureOutcome } from '../runtime/write-outcome'
 
 const keeperToolApprovalModesQuery = graphql`
   query KeeperToolApprovalModesQuery {
@@ -120,18 +121,33 @@ export function toolApprovalModeOf(keeper: string): KeeperToolApprovalMode | nul
   return modes.kind === 'value' ? modes.data.overrides[keeper] ?? modes.data.defaultMode : null
 }
 
+/** Successful responses name the Keeper and mode. audit_error is present
+ * only when the mode was applied and its audit entry could not be saved. */
+function readModeChange(raw: unknown, keeper: string, mode: KeeperToolApprovalMode) {
+  if (!isRecord(raw) || raw.keeper !== keeper || raw.mode !== mode
+    || ('ok' in raw && raw.ok !== true) || ('success' in raw && raw.success !== true)
+    || 'error' in raw || 'error_code' in raw) {
+    throw new Error('승인 모드 변경 응답에서 요청한 Keeper와 모드를 확인할 수 없습니다.')
+  }
+  if (!('audit_error' in raw)) return { unlogged: null }
+  const detail = asNonEmptyString(raw.audit_error)
+  if (!detail) throw new Error('승인 모드 변경의 감사 기록 상태를 읽을 수 없습니다.')
+  return { unlogged: detail }
+}
+
 /** Saves the choice and reads it back. The answer says why the change is not in the audit log, when it is not. */
 export async function setKeeperToolApprovalMode(
   keeper: string,
   mode: KeeperToolApprovalMode,
 ): Promise<Result<{ readonly unlogged: string | null }, ApiError>> {
+  const epoch = currentSessionEpoch()
   const saved = await apiMutate<{ readonly unlogged: string | null }>(
     'POST',
     '/api/v1/keepers/tool-approval-mode',
     { name: keeper, mode },
-    { decode: (raw) => ({ unlogged: isRecord(raw) ? asNonEmptyString(raw.audit_error) : null }) },
+    { decode: raw => readModeChange(raw, keeper, mode) },
   )
-  if (saved.ok) {
+  if (isEpochCurrent(epoch) && (saved.ok || failureOutcome(saved.error.kind) !== 'refused')) {
     resourceCache.invalidateKey(TOOL_APPROVAL_MODES_KEY)
     await loadKeeperToolApprovalModes('manual')
   }

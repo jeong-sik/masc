@@ -178,6 +178,6 @@ val gate_mutation :
   now:Clock.Mono.t ->
   label:Say.t ->
   reread:Msg.gate_read ->
-  (unit, Msg.http_error) result ->
+  (Wire_gate_mutation.mutation_receipt, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

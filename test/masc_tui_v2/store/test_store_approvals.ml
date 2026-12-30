@@ -531,7 +531,7 @@ let suites =
                            {
                              label = Say.make ~ko:"ok" ~en:"ok";
                              reread = Msg.Gate_requests;
-                             result = Ok ();
+                             result = Ok Wire_gate_mutation.Retry_requested;
                            };
                      })
               in

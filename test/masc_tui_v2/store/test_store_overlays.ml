@@ -69,14 +69,11 @@ let test_ux_batch2_modals_settings_overlays () =
   Alcotest.(check bool) "UX-10 Ack_close_modal_and_refresh refreshes current view"
     true (cmds_submit <> []);
   let keeper = "alpha" in
-  let m_fleet, request =
-    Update_memory_recovery.begin_request ~keeper ~act:Wire_world_memory.Act_resume m_fleet
-  in
-  let submission_id =
-    match request with Cmd.Post_memory_act { submission_id; _ } -> submission_id | _ -> assert false
-  in
+  let submission_id, awaiting = Model.next_modal_submission_id m_fleet in
+  let pending_memory_acts = Knowledge_state.String_map.singleton keeper submission_id in
+  let awaiting = { awaiting with knowledge = { awaiting.knowledge with pending_memory_acts } } in
   let m_mem_err, _ =
-    Update.step ~now:t0 m_fleet
+    Update.step ~now:t0 awaiting
       (Msg.Http_reply
          {
            epoch = m_fleet.epoch;

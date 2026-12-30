@@ -108,6 +108,28 @@ let disconnect () =
   check ~reset:"unconfirmed" (Some [ Wire_keeper_oauth.Registration_reset_unconfirmed ]);
   check ~revoke:"revoked" (Some [ Wire_keeper_oauth.Revocation_unconfirmed ])
 
+(* Submit through the actual form so command and pending state must carry
+   the same identity, including when a second request supersedes it. *)
+let submit_recovery ~keeper (m : Model.t) =
+  let open Masc_tui_keymap in
+  let now = Clock.Mono.zero in
+  let knowledge =
+    m.knowledge
+    |> Knowledge_store.set_tab Nav.Knowledge_memory
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some keeper)
+  in
+  let m = { m with knowledge; nav = { m.nav with workspace = Nav.Knowledge; pane_index = 1 } } in
+  let opened, _ = Update.execute_action ~now m Keymap.Open_memory_recovery in
+  let press : Keymap.Input.key_event = { key = Enter; mods = Keymap.Input.no_mods } in
+  let pending, commands = Update.step ~now opened (Msg.Key_event press) in
+  let submitted = List.filter_map (function
+      | Cmd.Http_post { req = (Cmd.Post_memory_act { keeper = who; act = Act_resume; _ } as request); _ }
+        when String.equal keeper who -> Some request
+      | _ -> None) commands in
+  match submitted with
+  | [ request ] -> pending, request
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected a single recovery for the selected Keeper"
+
 let memory_recovery () =
   let open Wire_world_memory in
   let keeper = "chosen" in
@@ -115,7 +137,7 @@ let memory_recovery () =
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let knowledge = Knowledge_memory_store.record_memory_act_answer ~keeper previous initial.knowledge in
   let model, request =
-    Update_memory_recovery.begin_request ~keeper ~act:Act_resume { initial with knowledge }
+    submit_recovery ~keeper { initial with knowledge }
   in
   let request_id = match request with
     | Cmd.Post_memory_act { submission_id; _ } -> submission_id
@@ -167,7 +189,7 @@ let memory_recovery () =
 
 let latest_memory_recovery () =
   let keeper = "chosen" in
-  let submit = Update_memory_recovery.begin_request ~keeper ~act:Wire_world_memory.Act_resume in
+  let submit = submit_recovery ~keeper in
   let answer =
     `Assoc [ "ok", `Bool true; "keeper", `String keeper; "action", `String "resume"; "store", `String "open" ]
   in

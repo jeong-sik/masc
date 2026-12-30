@@ -568,10 +568,13 @@ let test_failed_search_receipts () =
       `Internal_server_error, {|{"error":{"message":"429","type":"server_error"}}|}
   in
   let reports = Atomic.make [] in
+  let pilot = "Harbor depth yesterday" in
   let classify claims body =
-    let coverage =
-      operator_status base_path |> member "activity" |> member "visit" |> member "coverage"
-    in
+    let status = operator_status base_path in
+    let coverage = status |> member "activity" |> member "visit" |> member "coverage" in
+    let prior = status |> member "last_pass" |> member "coverage" in
+    if Atomic.get quota then check_search_problems prior 1 ["invalid_plan"; "busy"]
+    else check_search_problems prior 0 [];
     let rows = classification_input (user_content body) |> member "new_facts" |> Yojson.Safe.Util.to_list in
     List.iter (fun row ->
       check bool "only the coverage flag enters the model input" true
@@ -580,14 +583,12 @@ let test_failed_search_receipts () =
     answered body
   in
   let start search =
-    let server, _ = scene_server ~sw ~net ~clock ~search classify in
+    let server, _ = scene_server ~sw ~net ~clock ~search (fun claims body ->
+      if claims = [pilot] then answered body else classify claims body) in
     server.base_url
   in
-  let pilot = "Harbor depth yesterday" in
   let first = "Harbor depth today" and second = "Harbor depth tomorrow" in
-  let prior, _ = scene_server ~sw ~net ~clock ~search:missing (fun claims body ->
-      if claims = [pilot] then answered body else classify claims body) in
-  publish_lane base_path [prior.base_url; start missing; start unavailable];
+  publish_lane base_path [start missing; start missing; start unavailable];
   commit_facts ~base_path ~keeper_id:"pilot" [pilot];
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
   let add claims expected cause =

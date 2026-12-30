@@ -363,8 +363,10 @@ let test_a_revised_fact_names_its_previous_claims () =
   Alcotest.check json "the revised fact names its previous claim" (`List [ `String local_claim ])
     (member "previous_claims" (row_of changed));
   Alcotest.check json "another fact names none" (`List []) (member "previous_claims" (row_of second));
-  let smallest, step = get (Request.next
-      ~plans:(Search.originals ~because:(Search.Walk_stopped, []) [changed; second])
+  let plans = Ledger.Fact_map.union (fun _ _ _ -> Alcotest.fail "expected distinct subjects")
+      (Search.originals ~because:(Search.Walk_stopped, []) [changed])
+      (Search.originals ~because:(Search.Http_429, []) [second]) in
+  let smallest, step = get (Request.next ~plans
       ~render_search:render ~render ~ledger ~current ~pending:[changed; second]
       ~window_tokens:(Some (String.length changed.claim)) ~previous_claims ~size:(Request.Up_to 2)) in
   Alcotest.(check bool) "ranked context can shrink without dropping the revised source or its support" true

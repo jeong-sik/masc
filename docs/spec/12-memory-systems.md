@@ -620,6 +620,28 @@ dashboard reports fallback subjects and omitted references during the
 request and for committed answers in the last pass. A cancellation or loss
 of read authority cannot take this fallback.
 
+The operator's `coverage.search_problems` gives the distinct outcomes of
+those failed searches. It travels with the search plan by source identity
+through batch splits and reductions. Each affected subject contributes
+once to `original_only`, even if several candidates failed. The list
+does not count attempts or assign an outcome to a particular subject.
+The active classification describes its current inputs. The last pass
+includes only answers recorded in the ledger. An accepted plan has no
+search problems, even if another candidate failed first.
+
+| Code | What was observed during search planning |
+| --- | --- |
+| `template`, `walk_unavailable`, `walk_stopped`, `no_candidate` | The host could not prepare the prompt, start the walk, finish it or find a candidate, respectively. |
+| `http_429` | A dispatched generation's own receipt records HTTP 429. Neither provider text nor a shared account's standing establishes this. |
+| `input_limit`, `output_limit`, `context_limit`, `refused` | A candidate refused the input size, reached the output or context limit, or refused without size evidence. |
+| `not_called`, `unavailable`, `busy`, `timeout`, `lost` | An Exact candidate was not called, was unusable, was busy or out of quota, exceeded its deadline or gave no confirmed result. Busy includes server errors. |
+| `incomplete`, `not_json`, `invalid_plan` | A response was missing or incomplete, could not be read as one JSON value or failed plan validation. |
+
+No observations are sent to the classifier beyond the existing
+`expansion_unavailable` flag. Phase-only reads omit coverage. Servers
+can omit the optional list. An absent or malformed list leaves coverage
+counts available without a diagnosis.
+
 A plan survives a batch split by source identity within a pass. It cannot
 create a ledger entry or set a fact aside. A commit always queues a new
 read. If the request uses that store it also withdraws the pending answer

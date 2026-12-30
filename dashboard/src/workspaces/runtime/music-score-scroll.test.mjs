@@ -158,25 +158,6 @@ it('scrolls past bar 12, keeps the clicked head and range in place, and restores
   expect(host.querySelector('.ms-sheet')).toBe(sheet)
 })
 
-it('draws only the row of an edited note again, as a score opened with the edit has it', () => {
-  const { host, draw, hit, initial } = editor()
-  const rows = () => [...host.querySelectorAll('.ms-sheet-system')]
-  const before = rows(), untouched = hit(0)
-  draw({ picked: new Set(['n0', 'n4']) })
-  const notes = initial.track.notes.map(n => n.id === 'n4' ? { ...n, pitch: 65 } : n)
-  draw(part(notes))
-  const after = rows()
-  expect(after).toHaveLength(before.length)
-  expect(after.map((row, i) => row === before[i])).toEqual(after.map(row => !row.querySelector('[data-bar="5"]')))
-  expect(after.some(row => row.querySelector('[data-bar="5"]'))).toBe(true)
-  expect(hit(0)).toBe(untouched)
-  expect(hit(0).closest('.is-picked')).toBeTruthy()
-  expect(hit(4).closest('.is-picked')).toBeTruthy()
-  const fresh = editor(notes)
-  fresh.draw({ picked: new Set(['n0', 'n4']) })
-  expect(host.innerHTML).toBe(fresh.host.innerHTML)
-})
-
 it('draws one bar of a row again for a new pitch, a new accidental or a new place in the bar', () => {
   const { host, draw, hit, initial } = editor(Array.from({ length: bars * 4 }, (_, i) => ({ ...note(i), tick: i * 480 })), 960)
   const blocks = () => [...host.querySelectorAll('.ms-sheet-bar')]

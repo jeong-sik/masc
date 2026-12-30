@@ -40,6 +40,17 @@ before(async () => {
     '/next': '<title>Next</title><h1>Next page</h1>',
     '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
+    '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 100%; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
+      <div style="height:3000px"></div><div style="position:absolute;left:0;top:700px">${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:70px;width:300px;height:180px">menu<div id="list"></div></div>
+      ${button('end', "document.title = 'pressed'", 'style="left:350px;top:330px"')}</div><script>
+      scrollTo(0, 700)
+      window.trail = []; addEventListener('pointermove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,
+    '/redraws': `<title>untouched</title>${button('start', '', 'style="position:absolute;left:10px;top:10px"')}
+      <button id="end" style="position:absolute;left:400px;top:300px" onclick="document.title = 'pressed'" onmouseenter="this.innerHTML = '<b>over</b>'" onmouseleave="this.innerHTML = '<b>away</b>'"><b>away</b></button>`,
+    '/leaves': `<title>leaves</title>${button('start', '', `style="position:absolute;left:10px;top:10px" onmouseleave="location.href = '/arrived'"`)}`,
+    '/arrived': `<title>arrived</title>${button('all', "document.title = 'pressed'", 'style="position:absolute;inset:0;width:100%;height:100%"')}`,
+    '/asks': `<title>untouched</title>${button('start', '', `style="position:absolute;left:10px;top:10px" onmouseleave="if (!window.asked) { window.asked = true; prompt('On the way?') }"`)}
+      ${button('end', "document.title = 'pressed'", 'style="position:absolute;left:560px;top:330px"')}`,
     '/popup': `${button('open', "window.open('/next')")}<a id="blank" target="_blank" href="/file">file</a>`,
     '/dialog': `<title>before</title>${button('ask', "document.title = String(prompt('Your name?', 'nobody'))")}`,
     '/files': `<input id="one" type="file" onchange="document.title = this.files[0].name"><button id="pick" onclick="document.querySelector('#one').click()">pick</button><a id="get" href="/file">get</a>`,
@@ -178,6 +189,49 @@ test('a target that cannot be pressed is refused, and says whether trying again 
   }, pages.at)
   assert.deepEqual(refused, { covered: 'ElementResolutionError transient', title: 'untouched', missing: 'ElementResolutionError transient',
     many: 'ElementResolutionError permanent', stale: 'ElementResolutionError permanent' })
+})
+
+test('the mouse passes what lies between, and what opens on its way does not keep it from the target', async t => {
+  if (!browser.own) { t.skip('ego lite sets the mouse down on the target'); return }
+  const seen = await visit('/way', async page => {
+    await page.click('#start')
+    await page.evaluate('trail.splice(0).length')
+    await page.click('#end')
+    return { title: await page.title(), trail: await page.evaluate('trail') as { x: number; y: number; open: boolean }[] }
+  }, null)
+  const down = seen.trail.filter(({ y }) => y > 60 && y < 325), told = JSON.stringify(seen.trail)
+  assert.equal(seen.title, 'pressed', told)
+  assert.ok(down.length > 2 && down.every(({ y }, place) => place === 0 || y > (down[place - 1]?.y ?? 0)), `not a way down from one to the other: ${told}`)
+  assert.ok(down.some(({ open }) => open), `the menu on the way did not open: ${told}`)
+})
+
+test('a button that draws itself anew under the mouse is pressed', async () => {
+  assert.equal(await visit('/redraws', async page => { await page.click('#start'); await page.click('#end'); return page.title() }, null), 'pressed')
+})
+
+test('the mouse is not set down in a page that came while it moved', async t => {
+  if (!browser.own) { t.skip('ego lite sets the mouse down on the target'); return }
+  const seen = await visit('/leaves', async (page, url) => {
+    await page.click('#start')
+    const pressed = await page.mouse.click(560, 330).then(() => true, () => false)
+    await page.waitForURL(url)
+    await page.waitForLoadState()
+    return { pressed, title: await page.title() }
+  }, `${pages.at}/arrived`)
+  assert.deepEqual(seen, { pressed: false, title: 'arrived' })
+})
+
+test('a dialog that opens on the way of the mouse keeps it from the target until it is answered', async t => {
+  if (!browser.own) { t.skip('ego lite sets the mouse down on the target'); return }
+  const seen = await visit('/asks', async page => {
+    await page.click('#start')
+    const receipt = await page.click('#end')
+    await page.dismissDialog()
+    const title = await page.title()
+    await page.click('#end')
+    return { receipt, title, after: await page.title() }
+  }, null) as { receipt: { dialog?: { message: string } }; title: string; after: string }
+  assert.deepEqual([seen.receipt.dialog?.message, seen.title, seen.after], ['On the way?', 'untouched', 'pressed'])
 })
 
 test('a press names the popup that it opened', async () => {

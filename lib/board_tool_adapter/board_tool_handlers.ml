@@ -53,6 +53,18 @@ let missing_vote_direction ~tool_name ~start_time : Tool_result.result =
     "vote direction required; expected up or down"
 ;;
 
+(* The message remains readable to a tool caller. The REST client can tell
+   a new vote from the same vote observed twice without parsing that text. *)
+let vote_metadata target direction ~changed =
+  let field, id =
+    match target with
+    | `Post id -> "post_id", id
+    | `Comment id -> "comment_id", id
+  in
+  let direction = match direction with Board.Up -> "up" | Board.Down -> "down" in
+  `Assoc [ "vote", `Assoc [ field, `String id; "direction", `String direction; "changed", `Bool changed ] ]
+;;
+
 let handle_vote ~reader ~tool_name ~start_time args =
   let post_id = get_string args "post_id" "" in
   let voter = get_string args "voter" "anonymous" in
@@ -68,6 +80,7 @@ let handle_vote ~reader ~tool_name ~start_time args =
           Tool_result.make_ok
             ~tool_name
             ~start_time
+            ~metadata:(vote_metadata (`Post post_id) direction ~changed:true)
             ~data:
               (`String
                  (Printf.sprintf
@@ -85,6 +98,7 @@ let handle_vote ~reader ~tool_name ~start_time args =
              Tool_result.make_ok
                ~tool_name
                ~start_time
+               ~metadata:(vote_metadata (`Post post_id) direction ~changed:false)
                ~data:
                  (`String
                     (Printf.sprintf
@@ -96,6 +110,7 @@ let handle_vote ~reader ~tool_name ~start_time args =
              Tool_result.make_ok
                ~tool_name
                ~start_time
+               ~metadata:(vote_metadata (`Post post_id) direction ~changed:false)
                ~data:(`String "Already voted (idempotent). Score unchanged.")
                ())
         | Error
@@ -264,6 +279,7 @@ let handle_comment_vote ~reader ~tool_name ~start_time args : Tool_result.result
       match Board_dispatch.vote_comment ~reader ~voter ~comment_id ~direction with
       | Ok score ->
         Tool_result.make_ok
+          ~metadata:(vote_metadata (`Comment comment_id) direction ~changed:true)
           ~tool_name
           ~start_time
           ~data:
@@ -275,6 +291,7 @@ let handle_comment_vote ~reader ~tool_name ~start_time args : Tool_result.result
           ()
       | Error (Board.Already_voted _) ->
         Tool_result.make_ok
+          ~metadata:(vote_metadata (`Comment comment_id) direction ~changed:false)
           ~tool_name
           ~start_time
           ~data:

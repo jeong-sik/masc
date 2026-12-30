@@ -282,8 +282,10 @@ let board_post id : Wire_board.board_post =
 let board_form_reply commands result =
   match commands with
   | [Cmd.Http_post { req = Cmd.Post_board_comment { post_id; modal_submission_id; _ }; _ }] ->
+      let result = Result.map (fun () -> Wire_board_mutation.Published { id = "reply"; unresolved = [] }) result in
       Msg.Reply_board_comment { post_id; modal_submission_id; result }
   | [Cmd.Http_post { req = Cmd.Post_board_delete { post_id; modal_submission_id }; _ }] ->
+      let result = Result.map (fun () -> Wire_board_mutation.Deleted) result in
       Msg.Reply_board_delete { post_id; modal_submission_id; result }
   | _ -> Alcotest.fail "expected one Board form POST"
 

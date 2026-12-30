@@ -48,6 +48,10 @@ val require_write_ok : Yojson.Safe.t -> (unit, string) result
 (** The field must contain exactly the nonblank value sent on the wire. *)
 val require_string_value : Yojson.Safe.t -> string -> string -> (unit, string) result
 
+(** An HTTP tool reply confirms this tool completed. The operation-specific
+    decoder must still validate its returned data or metadata. *)
+val completed_tool_result : tool_name:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+
 val decode_enum :
   field:string -> (string -> 'a option) -> Yojson.Safe.t -> ('a, string) result
 

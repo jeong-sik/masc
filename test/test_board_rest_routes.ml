@@ -754,6 +754,46 @@ let test_dashboard_task_delete_rejects_invalid_task_id () =
   | Error message -> fail ("read_backlog_r failed after invalid delete: " ^ message)
 ;;
 
+let test_board_pin_receipt () =
+  with_authenticated_activity_router
+    ~prefix:"board-pin-"
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_post ~worker:_ ~worker_actor:_ ->
+  with_board_store ~base_path @@ fun () ->
+  let router = Server_dashboard_http_delete_actions.add_delete_action_routes router in
+  let create content =
+    match
+      Masc.Board_dispatch.create_post ~author:"board-delete-author" ~content
+        ~post_kind:Masc.Board.Human_post ()
+    with
+    | Ok post -> Masc.Board.Post_id.to_string post.id
+    | Error error -> fail (Masc.Board.Post_publication_failure.to_string error)
+  in
+  let pinned_id = create "pin receipt" in
+  let pin fields =
+    dispatch_json ~router ~headers:admin_post ~path:"/api/v1/dashboard/board/pin"
+      ~extra_headers:[]
+      ~body:(Yojson.Safe.to_string (`Assoc (("post_id", `String pinned_id) :: fields))) () in
+  let is_pinned () =
+    match Masc.Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pinned_id with
+    | Ok post -> post.pinned
+    | Error error -> fail (Masc.Board.show_board_error error)
+  in
+  List.iter (fun input ->
+    let status, _ = pin input in
+    check int "malformed pin request" 400 status;
+    check bool "invalid input never pins" false (is_pinned ()))
+    [ ["pinned", `Null]; ["pinned", `String "true"];
+      ["pinned", `Bool true; "pinned", `Bool false] ];
+  List.iter (fun (fields, expected) ->
+    let status, receipt = pin fields in
+    check int "pin response" 200 status;
+    check bool "pin receipt matches the stored post state" true
+      (is_pinned () = expected &&
+       Yojson.Safe.Util.member "post_id" receipt = `String pinned_id &&
+       Yojson.Safe.Util.member "pinned" receipt = `Bool expected))
+    [ [], true; ["pinned", `Bool false], false ]
+;;
+
 let test_dashboard_delete_preserves_applied_pending_and_refused () =
   with_authenticated_activity_router
     ~prefix:"board-delete-persistence-"
@@ -922,8 +962,39 @@ let test_board_write_routes_reject_foreign_workspace () =
    | Ok (Some _) -> fail "refused workspace changed the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   List.iter (fun (path, status, fields) ->
-    let actual, _ = post path current fields in
-    check int (path ^ " accepts matching workspace") status actual) writes;
+    let actual, response = post path current fields in
+    check int (path ^ " accepts matching workspace") status actual;
+    let open Yojson.Safe.Util in
+    let result = member "result" response in
+    check string "successful handler completed" "completed"
+      (member "disposition" result |> to_string);
+    let data = member "data" result in
+    match member "tool_name" result |> to_string with
+    | "masc_board_post" ->
+        let saved = match board_post_by_title "workspace guarded write" with
+          | Some post -> post | None -> fail "post not stored" in
+        check string "returned post" (Masc.Board.Post_id.to_string saved.id)
+          (member "id" data |> to_string);
+        check string "digest describes the committed body" (Agent_core_sha256.hex saved.body)
+          (member "body_sha256" data |> to_string)
+    | "masc_board_comment" ->
+        check string "returned comment target" post_id (member "post_id" data |> to_string);
+        check string "digest describes submitted comment" (Agent_core_sha256.hex "guarded comment")
+          (member "content_sha256" data |> to_string)
+    | ("masc_board_vote" | "masc_board_comment_vote") as tool ->
+        let field, id = if tool = "masc_board_vote" then "post_id", post_id
+            else "comment_id", comment_id in
+        let voted changed response =
+          let vote = response |> member "result" |> member "metadata" |> member "vote" in
+          check string "the voted object" id (vote |> member field |> to_string);
+          check string "direction" "up" (vote |> member "direction" |> to_string);
+          check bool "only the first vote changes the score" changed (vote |> member "changed" |> to_bool)
+        in
+        voted true response;
+        let again, duplicate = post path current fields in
+        check int "repeating the same vote is idempotent" 200 again;
+        voted false duplicate
+    | name -> fail ("unexpected tool " ^ name)) writes;
   (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
    | Ok (Some Masc.Board.Up) -> ()
    | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store post vote"
@@ -1531,6 +1602,7 @@ let () =
             test_tool_routes_refuse_a_field_the_tool_does_not_declare
         ; test_case "Board post HTTP keeps publication proof and structured receipt" `Quick
             test_board_post_route_preserves_publication_evidence
+        ; test_case "pin rejects malformed input and reports the saved state" `Quick test_board_pin_receipt
         ; test_case "Dashboard deletion preserves pending and refused outcomes" `Quick
             test_dashboard_delete_preserves_applied_pending_and_refused
         ; test_case "HTTP Board attachments use typed input" `Quick

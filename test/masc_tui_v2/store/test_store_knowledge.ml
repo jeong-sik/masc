@@ -1570,7 +1570,7 @@ let test_uncached_knowledge_jumps () =
       (Msg.Http_reply
          {
            epoch = shown.epoch;
-           reply = Msg.Reply_board_vote { post_id = "post-far"; result = Ok () };
+           reply = Msg.Reply_board_vote { post_id = "post-far"; result = Ok Wire_board_mutation.Recorded };
          })
   in
   Alcotest.(check (list string)) "Reply_board_vote refetches the uncached target thread"
@@ -1591,12 +1591,26 @@ let test_uncached_knowledge_jumps () =
   in
   Alcotest.(check bool) "Enter zooms an uncached target once loaded even before the feed loads" true
     zoomed_absent.nav.zoomed;
+  let pending outcome =
+    let reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok outcome } in
+    let after, cmds = Update.step ~now:t0 zoomed_absent (Msg.Http_reply { epoch = zoomed_absent.epoch; reply }) in
+    Alcotest.(check bool) "pending receipts warn without repeating a delete" true
+      (Option.exists (fun (t : Model.toast) -> t.level = Model.Toast_warning) after.toast &&
+       not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds));
+    after
+  in
+  let undecided = pending Wire_board_mutation.Decision_pending in
+  Alcotest.(check bool) "an undecided deletion keeps the visible thread" true
+    (undecided.nav.zoomed && undecided.knowledge.active_thread_target = Some "post-far");
+  let applied = pending Wire_board_mutation.Persistence_pending in
+  Alcotest.(check bool) "an applied deletion removes the thread while persistence is pending" true
+    (not applied.nav.zoomed && Option.is_none applied.knowledge.active_thread_target);
   let deleted_absent, _ =
     Update.step ~now:t0 zoomed_absent
       (Msg.Http_reply
          {
            epoch = zoomed_absent.epoch;
-           reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok () };
+           reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok Wire_board_mutation.Deleted };
          })
   in
   Alcotest.(check bool) "Reply_board_delete unzooms and clears the deleted uncached target" true

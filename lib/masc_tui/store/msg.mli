@@ -290,7 +290,7 @@ type http_reply =
       modal_submission_id : int;
       result : (Wire_board.Direct.receipt, http_error) result;
     }
-  | Reply_board_create of { modal_submission_id : int; result : (unit, http_error) result }
+  | Reply_board_create of { modal_submission_id : int; result : (Wire_board_mutation.publication, http_error) result }
   | Reply_goal_measure of {
       modal_submission_id : int;
       target : Nav.goal_measure_target;
@@ -300,14 +300,14 @@ type http_reply =
       modal_submission_id : int;
       result : (Wire_goals.mcp_tool_ack, http_error) result;
     }
-  | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
-  | Reply_board_vote of { post_id : string; result : (unit, http_error) result }
+  | Reply_board_comment of { post_id : string; modal_submission_id : int; result : (Wire_board_mutation.publication, http_error) result }
+  | Reply_board_vote of { post_id : string; result : (Wire_board_mutation.vote, http_error) result }
   | Reply_board_author of {
       post_id : string;
       modal_submission_id : int;
       result : (Wire_board.author_receipt, http_error) result;
     }
-  | Reply_board_delete of { post_id : string; modal_submission_id : int; result : (unit, http_error) result }
+  | Reply_board_delete of { post_id : string; modal_submission_id : int; result : (Wire_board_mutation.deletion, http_error) result }
   | Reply_wiki_index of (Wire_wiki.wiki_index, http_error) result
   | Reply_wiki_page of {
       page : string;

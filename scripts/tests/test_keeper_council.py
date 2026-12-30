@@ -19,7 +19,7 @@ council = importlib.util.module_from_spec(loader)
 sys.modules[loader.name] = council
 loader.loader.exec_module(council)
 
-from council_evidence import operation, read_submission, route, usage_by_turn
+from council_evidence import event_turns, operation, read_submission, route, turn_calls, usage_by_turn
 
 
 def reported(i: int, o: int) -> dict:
@@ -165,7 +165,7 @@ class Workspace:
             "subject_key": "p-review", "phase": {"state": "emitted", "port": "degraded" if failed else "settled",
             "evidence_revision_digest": sha256(evidence.read_bytes()).hexdigest()}})
         fixture(root / "tool_calls/2026-03/02.001.jsonl", {
-            "keeper": actor, "disposition": "completed", "tool_observation": {"turn_ref": actor + "#2"},
+            "keeper": actor, "disposition": "completed", "trace_id": actor, "keeper_turn_id": 2,
             "board_action_evidence": {"schema": "masc.board-action-evidence/v1", "kind": "comment_added",
                                       "post_id": "p-review", "comment_id": "c-final",
                                       "parent_id": None, "author": actor}})
@@ -425,6 +425,149 @@ class CouncilTest(unittest.TestCase):
         fixture(log, {**opened, "stimuli": [*opened["stimuli"], {"kind": "chat"}]},
                 {"line": "closed", "turn": 0, "outcome": "completed", "at": 1772409670})
         self.assertIsNone(case.status()["measurement"]["reported_tokens"])
+
+    def handoff(self, port: str = "settled") -> dict:
+        actor = "ops" if port == "settled" else "planner"
+        evidence = self.server.base / ".masc/fusion/evidence" / (self.server.run + ".json")
+        event = "pb-fusion-" + self.server.identity
+        return {
+            "patch_id": "team", "from": "fusion:debate.out." + port,
+            "to": "keeper:" + actor + ".in.inbox", "receiver": {"kind": "keeper", "name": actor},
+            "outcome": {"kind": "delivered", "row_id": "patchbay-event:" + event},
+            "event": {"event_id": event, "subject_key": "p-review", "source": "fusion:debate",
+                      "fact": {"kind": "fusion_" + port},
+                      "refs": [{"kind": "fusion_run", "id": self.server.run,
+                                "revision_digest": sha256(evidence.read_bytes()).hexdigest()}]}}
+
+    def test_read_receipt_uses_only_this_handoff_and_no_telemetry(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        root = self.server.base / ".masc"
+        path = root / "fusion/evidence" / (self.server.run + ".json")
+        data = json.loads(path.read_bytes())
+        evidence = data["body"]["evidence"]
+        del evidence["seat_routes"], evidence["panel_usage"]
+        fixture(path, data)
+        ledger = root / "patchbay/fusion-receipts" / (self.server.identity + ".json")
+        record = json.loads(ledger.read_bytes())
+        record["phase"]["evidence_revision_digest"] = sha256(path.read_bytes()).hexdigest()
+        fixture(ledger, record)
+        ledger.with_name("unrelated.json").write_text("{")
+        passage = root / "patchbay-passages/2026-03/02.jsonl"
+        row = self.handoff()
+        fixture(passage, {**row, "patch_id": "another"}, row,
+                {**row, "outcome": {**row["outcome"], "kind": "already_held"}})
+        recorded = council.Case.recorded(self.server, "C-1")
+        result = recorded.receipt()
+        self.assertEqual(result["fusion"]["event_id"], row["event"]["event_id"])
+        self.assertEqual(result["fusion"]["reporter"], "ops")
+        self.assertEqual(result["fusion"]["answer"], "hold")
+        self.assertFalse(self.server.closures)
+        for field, value in (("id", "patchbay-fusion:../../outside"), ("revision_digest", "unrelated")):
+            row = self.handoff()
+            row["event"]["refs"][0][field] = value
+            fixture(passage, row)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                recorded.receipt()
+        self.server.finish(failed=True)
+        fixture(passage, self.handoff("degraded"))
+        failure = recorded.receipt()["fusion"]
+        self.assertEqual((failure["outcome"], failure["reason"]), ("degraded", "invalid_seat_graph"))
+
+    def test_recorded_never_collects_or_rebuilds_missing_data(self) -> None:
+        case = self.prepare()
+        for name in ("review.json", "replies.json"):
+            path = case.work / name
+            original = path.read_bytes()
+            path.unlink()
+            with self.subTest(name=name), self.assertRaises(FileNotFoundError):
+                council.Case.recorded(self.server, "C-1")
+            self.assertFalse(path.exists())
+            path.write_bytes(original)
+
+    def test_delivery_can_precede_the_sender_mark_and_requires_a_real_passage(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        root = self.server.base / ".masc"
+        ledger = root / "patchbay/fusion-receipts" / (self.server.identity + ".json")
+        record = json.loads(ledger.read_bytes())
+        record["phase"].update(state="terminal_pending_emit", ended_at=1772409630)
+        fixture(ledger, record)
+        self.assertIsNone(case.status()["fusion"])
+        row = self.handoff()
+        store = root / "patchbay-passages"
+        for name in ("backup/old.jsonl", "2026-02/30.jsonl", "2026-03/02.0001.jsonl"):
+            fixture(store / name, row)
+        with self.assertRaises(ValueError):
+            case.receipt()
+        segment = store / "2026-03/02.001.jsonl"
+        fixture(segment, row)
+        segment.write_bytes(segment.read_bytes().removesuffix(b"\n"))
+        with self.assertRaises(ValueError):
+            case.receipt()
+        fixture(segment, row)
+        received = case.receipt()["fusion"]
+        self.assertEqual(received["emission_state"], "terminal_pending_emit")
+        self.assertEqual(received["reporter"], "ops")
+        self.assertIsNone(case.status()["fusion"])
+
+    def test_closure_uses_the_event_turn_across_utc_midnight(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        root = self.server.base / ".masc"
+        self.server.comment.update(createdAtIso="2026-03-02T23:59:59Z")
+        self.server.published[0]["comments"] = [self.server.comment]
+        log = root / "keepers/ops/turns.jsonl"
+        opened, closed = [json.loads(line) for line in log.read_bytes().splitlines()]
+        fixture(log, {**opened, "at": 1772495998}, {**closed, "at": 1772496002})
+        journal = root / "tool_calls/2026-03/02.001.jsonl"
+        journal.rename(journal.with_name("03.jsonl"))
+        self.assertEqual(case.close(verdict())["measurement"]["final_turn"], "ops#2")
+
+    def test_unreadable_unrelated_turn_does_not_erase_a_proven_comment(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        log = self.server.base / ".masc/keepers/ops/turns.jsonl"
+        opened, closed = [json.loads(line) for line in log.read_bytes().splitlines()]
+        prefix = b"{broken earlier row\n"
+        fixture(log, opened, {**closed, "turn": len(prefix)})
+        log.write_bytes(prefix + log.read_bytes() + b"broken later row\n")
+        self.assertEqual(case.close(verdict())["measurement"]["final_outcome"], "completed")
+        self.assertEqual(case.status()["measurement"]["final_turn"], "ops#2")
+        log.write_bytes(prefix)
+        with self.assertRaises(ValueError):
+            case.status()
+
+    def test_conflicting_tool_turn_cannot_close_the_review(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        log = self.server.base / ".masc/tool_calls/2026-03/02.001.jsonl"
+        original = json.loads(log.read_bytes())
+        publication = {"keeper": "ops", "trace_id": "ops", "keeper_turn_id": 2, "execution_id": "publication",
+                       "tool": "keeper_artifact_publish", "record_kind": "tool_call", "disposition": "completed"}
+        fixture(log, original, {**original, "trace_id": "other-chat"}, publication)
+        turns = event_turns(self.server.base, "ops", "pb-fusion-" + self.server.identity)
+        calls = turn_calls(self.server.base, "ops", turns, "p-review", tools=("keeper_artifact_publish",))
+        self.assertEqual([(turn.ref, call["execution_id"]) for turn, call in calls.executions()],
+                         [("ops#2", "publication")])
+        with self.assertRaises(ValueError):
+            list(calls.comments())
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        for invalid in ({"turn_ref": "other#2"}, {}, [], False, "ops#2"):
+            with self.subTest(observation=invalid), self.assertRaises(ValueError):
+                fixture(log, {**original, "tool_observation": invalid})
+                case.close(verdict())
+        for invalid in ("a#b", "operator with spaces", "a" * 65):
+            with self.subTest(trace=invalid), self.assertRaises(ValueError):
+                fixture(log, {**original, "trace_id": invalid})
+                case.close(verdict())
+        self.assertFalse(self.server.closures)
 
     def test_foreign_degraded_event_never_closes_the_post(self) -> None:
         case = self.prepare()

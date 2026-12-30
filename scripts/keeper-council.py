@@ -23,7 +23,7 @@ from masc_operator import LocalOperator
 from mcp_http_wire import sse_data
 from council_evidence import (
     Submission, encode, final_turn, fusion, measurement, nonempty, operation, packet, read_submission,
-    require, route, slug,
+    recipient_receipt, require, route, slug,
 )
 
 
@@ -158,7 +158,6 @@ def invitation(base: Path, spec: dict, name: str, operation: str) -> dict:
 
 def folder(base: Path, case_id: str) -> Path:
     parent = base / "artifacts/keeper-councils"
-    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(parent.resolve() == parent and parent.stat().st_uid == os.geteuid()
             and not parent.stat().st_mode & 0o077, "Use a private local council directory")
     path = parent / slug(case_id)
@@ -170,6 +169,7 @@ def folder(base: Path, case_id: str) -> Path:
 
 def start(client: Operator, spec: dict) -> dict:
     validate(spec)
+    (client.base / "artifacts/keeper-councils").mkdir(mode=0o700, parents=True, exist_ok=True)
     work = folder(client.base, spec["case_id"])
     operations = {name: "council-" + uuid4().hex for name in spec["assignments"]}
     actor = nonempty(client.user_id)
@@ -201,8 +201,8 @@ class Case:
     replies: tuple[Submission, ...]
     body: str
 
-    @classmethod
-    def load(cls, client: Operator, case_id: str) -> Case | Incomplete:
+    @staticmethod
+    def request(client: Operator, case_id: str) -> tuple[Path, dict]:
         work = folder(client.base, case_id)
         require((work / "request.json").is_file(), "No recorded request for this case ID")
         request = read(work / "request.json")
@@ -210,6 +210,29 @@ class Case:
         validate(spec)
         require(spec["case_id"] == case_id and request["operator"] == nonempty(client.user_id),
                 "Wrong case or operator")
+        return work, request
+
+    @classmethod
+    def from_replies(cls, client: Operator, work: Path, request: dict) -> Case:
+        replies = tuple(Submission(**row) for row in read(work / "replies.json").values())
+        require({s.keeper: s.operation_id for s in replies} == request["operations"], "Reply identity changed")
+        spec = request["spec"]
+        return cls(client, work, spec, request["route"], replies, packet(spec, replies))
+
+    def check_preview(self) -> None:
+        require((self.work / "review.json").read_bytes() == self.body.encode(),
+                "Preview differs from the original submissions")
+
+    @classmethod
+    def recorded(cls, client: Operator, case_id: str) -> Case:
+        """Only consume existing records. Never create a directory, fetch replies or rebuild a preview."""
+        case = cls.from_replies(client, *cls.request(client, case_id))
+        case.check_preview()
+        return case
+
+    @classmethod
+    def load(cls, client: Operator, case_id: str) -> Case | Incomplete:
+        work, request = cls.request(client, case_id)
         archive = work / "replies.json"
         if not archive.exists():
             operations = {name: operation(client.exchange, name, key, request["operator"])
@@ -221,14 +244,12 @@ class Case:
                     for name, op in operations.items()))
             answers = tuple(read_submission(client.http, name, op) for name, op in operations.items())
             record(archive, encode({s.keeper: asdict(s) for s in answers}))
-        replies = tuple(Submission(**row) for row in read(archive).values())
-        require({s.keeper: s.operation_id for s in replies} == request["operations"], "Reply identity changed")
-        body = packet(spec, replies)
+        case = cls.from_replies(client, work, request)
         preview = work / "review.json"
         if not preview.exists():
-            record(preview, body)
-        require(preview.read_bytes() == body.encode(), "Preview differs from the original submissions")
-        return cls(client, work, spec, request["route"], replies, body)
+            record(preview, case.body)
+        case.check_preview()
+        return case
 
     @property
     def digest(self) -> str:
@@ -268,6 +289,15 @@ class Case:
     def outcome(self, post_id: str) -> dict | None:
         return fusion(self.client.base / ".masc", self.spec, self.wiring["cable"], post_id,
                       nonempty(self.client.user_id), self.body)
+
+    def receipt(self) -> dict:
+        """Return the verified post and its handoff, without calculating usage or assuming a reply."""
+        post_id = slug(read(self.work / "post.json")["post_id"])
+        post = self.thread(post_id)
+        signal = recipient_receipt(self.client.base / ".masc", self.spec, self.wiring, post_id,
+                                   nonempty(self.client.user_id), self.body)
+        return {"case_id": self.spec["case_id"], "post_id": post_id,
+                "fusion": signal, "comments": post["comments"]}
 
     def status(self) -> dict:
         info = {"case_id": self.spec["case_id"], "packet": str(self.work / "review.json"),
@@ -332,6 +362,7 @@ def main() -> None:
     parser.add_argument("--masc-port", type=int, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("start", help="Send private requests once").add_argument("spec", type=Path)
+    commands.add_parser("receipt", help="Read the recorded handoff to the designated Keeper").add_argument("case_id")
     for verb, extra in (("status", None), ("publish", "sha256"), ("adopt", "post_id"), ("close", "verdict")):
         cmd = commands.add_parser(verb)
         cmd.add_argument("case_id")
@@ -342,6 +373,8 @@ def main() -> None:
     client = Operator(base, args.masc_port)
     if args.action == "start":
         result = start(client, read(args.spec))
+    elif args.action == "receipt":
+        result = Case.recorded(client, args.case_id).receipt()
     else:
         case = Case.load(client, args.case_id)
         match args.action:
@@ -365,6 +398,9 @@ if __name__ == "__main__":
         main()
     except FileExistsError:
         sys.exit("Already recorded. Check status before taking any further action.")
+    except FileNotFoundError as error:
+        name = Path(error.filename).name if error.filename else "unknown file"
+        sys.exit(f"Local council record {name} was not found. Check the existing case before taking another action.")
     except (OSError, HTTPException):
         sys.exit("I/O interrupted. Check the original operation or post. Do not resend.")
     except (KeyError, TypeError, IndexError, json.JSONDecodeError):

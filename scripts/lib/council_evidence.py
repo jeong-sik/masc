@@ -9,10 +9,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import quote, urlencode
 
 from masc_operator import OperatorError
-from tool_call_log_paths import tool_call_log_paths
+from tool_call_log_paths import dated_log_paths, tool_call_log_paths
 
 
 def require(condition: bool, message: str) -> None:
@@ -229,7 +230,26 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     require(len(matches) <= 1, "Ambiguous Fusion receipt")
     if not matches:
         return None
-    path, receipt = matches[0]
+    # A status read has no independent observation from the receiving side.
+    if matches[0][1]["phase"]["state"] == "terminal_pending_emit":
+        return None
+    result = terminal(root, spec, cable, post_id, author, body, *matches[0])
+    if result is None:
+        return None
+    proof, version, evidence = result
+    if evidence is None:
+        return {**proof, "usage": None}
+    return {**proof, "usage": fusion_usage(version, evidence),
+            "routes": [{"order": r["route"], "answered_by": r.get("answered_by"),
+                        "failed_attempts": len(r["failed_attempts"])} for r in evidence["seat_routes"]]}
+
+
+def terminal(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str,
+             path: Path, receipt: dict) -> tuple[dict, int, dict | None] | None:
+    """Verify the source, evidence and outcome without reading usage or seat routing."""
+    route_id = (spec["patch"], cable, spec["preset"], post_id)
+    require((receipt["patch_id"], receipt["cable_id"], receipt["preset_slug"], receipt["subject_key"])
+            == route_id, "Fusion receipt belongs to another route or subject")
     run_id, phase = receipt["request_id"], receipt["phase"]
     # The host commits to the five fields by UTF-8 byte length. In particular
     # a degraded result has no prompt we can use to check the subject.
@@ -239,8 +259,12 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     require(type(receipt["schema_version"]) is int and receipt["schema_version"] == 2
             and path.name == digest + ".json"
             and run_id == "patchbay-fusion:" + digest, "Invalid Fusion receipt")
-    if phase["state"] != "emitted":
+    if phase["state"] == "dispatched":
         return None
+    if phase["state"] == "terminal_pending_emit":
+        require(type(phase["ended_at"]) in (float, int), "Missing terminal timestamp")
+    else:
+        require(phase["state"] == "emitted", "Unknown Fusion receipt phase")
     raw = (root / "fusion/evidence" / (run_id + ".json")).read_bytes()
     require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Fusion evidence changed")
     record = json.loads(raw)
@@ -253,7 +277,7 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     proof = {"run_id": run_id, "digest": phase["evidence_revision_digest"], "outcome": phase["port"]}
     if phase["port"] == "degraded":
         require(result["kind"] == "degraded_terminal", "Inconsistent unsuccessful receipt")
-        return {**proof, "usage": None, "reason": result["reason"]["kind"]}
+        return {**proof, "reason": result["reason"]["kind"]}, version, None
     require(phase["port"] == "settled" and result["kind"] == "settled_evidence", "Unknown Fusion outcome")
     evidence = result["evidence"]
     # The Board brief carries one headline, then its title line and the body.
@@ -262,10 +286,53 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
     require(bool(separator) and content == expected, "Fusion received different or additional material")
     require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    return {**proof, "usage": fusion_usage(version, evidence),
-            "routes": [{"order": r["route"], "answered_by": r.get("answered_by"),
-                        "failed_attempts": len(r["failed_attempts"])} for r in evidence["seat_routes"]],
-            "answer": nonempty(evidence["judge"][1]["resolved_answer"])}
+    return {**proof, "answer": nonempty(evidence["judge"][1]["resolved_answer"])}, version, evidence
+
+
+def recipient_receipt(root: Path, spec: dict, wiring: dict, post_id: str, author: str, body: str) -> dict:
+    """A delivered passage identifies the exact receipt. Only that receipt proves the outcome."""
+    source = "fusion:" + spec["preset"]
+    paths = dated_log_paths(root / "patchbay-passages")
+    deliveries = set()
+    for row in rows(paths, (post_id.encode(),)):
+        event = row["event"]
+        if (row["patch_id"], event["source"], event["subject_key"]) != (spec["patch"], source, post_id):
+            continue
+        match event["fact"]:
+            case {"kind": "fusion_settled"}:
+                port = "settled"
+            case {"kind": "fusion_degraded"}:
+                port = "degraded"
+            case _:
+                raise ValueError("Unknown Fusion fact")
+        receiver, result = row["receiver"], row["outcome"]
+        if receiver.get("kind") != "keeper" or receiver.get("name") != wiring[port]:
+            continue
+        if result["kind"] not in ("delivered", "already_held"):
+            continue
+        require(row["from"] == source + ".out." + port
+                and row["to"] == "keeper:" + wiring[port] + ".in.inbox", "Wrong recipient route")
+        pointer, = event["refs"]
+        require(pointer["kind"] == "fusion_run", "Missing run reference")
+        run_id = nonempty(pointer["id"])
+        prefix, separator, key = run_id.partition(":")
+        require(prefix == "patchbay-fusion" and separator and len(key) == sha256().digest_size * 2
+                and bytes.fromhex(key).hex() == key, "Invalid Fusion request ID")
+        require(event["event_id"] == "pb-fusion-" + key
+                and result["row_id"] == "patchbay-event:" + event["event_id"], "Wrong recipient event")
+        deliveries.add((key, event["event_id"], pointer["revision_digest"], port))
+    require(len(deliveries) == 1, "Missing or ambiguous handoff to the designated Keeper")
+    (key, event_id, digest, port), = deliveries
+    path = root / "patchbay/fusion-receipts" / (key + ".json")
+    # Patchbay_fusion_host publishes to receivers before recording mark_emitted.
+    # A recipient can have the correct event while the sender is still pending.
+    receipt = json.loads(path.read_bytes())
+    verified = terminal(root, spec, wiring["cable"], post_id, author, body, path, receipt)
+    require(verified is not None, "No stored Fusion terminal")
+    proof, _, _ = verified
+    require((proof["digest"], proof["outcome"]) == (digest, port), "Handoff and Fusion receipt disagree")
+    return {**proof, "event_id": event_id, "reporter": wiring[port],
+            "emission_state": receipt["phase"]["state"]}
 
 
 def days(start: float, end: float) -> Iterator[date]:
@@ -282,7 +349,7 @@ def rows(paths: Iterable[Path], needles: tuple[bytes, ...]) -> Iterator[dict]:
         if path.is_file():
             with path.open("rb") as stream:
                 for line in stream:
-                    if any(key in line for key in needles):
+                    if line.endswith(b"\n") and any(key in line for key in needles):
                         yield json.loads(line)
 
 
@@ -295,51 +362,127 @@ class FinalTurn:
     outcome: str | None
 
 
-def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
-    # The Board entry alone names the writer, not which turn filed it.
-    post_id = comment["postId"]
-    day = datetime.fromisoformat(comment["createdAtIso"]).astimezone(timezone.utc)
-    path = base / ".masc/tool_calls" / day.strftime("%Y-%m/%d.jsonl")
-    expected = {
-        "schema": "masc.board-action-evidence/v1", "kind": "comment_added",
-        "post_id": post_id, "comment_id": comment["commentId"],
-        "parent_id": None, "author": comment["author"],
-    }
-    refs = {
-        row["tool_observation"]["turn_ref"]
-        for row in rows(tool_call_log_paths(base, path), (comment["commentId"].encode(),))
-        if row.get("board_action_evidence") == expected and row.get("keeper") == comment["author"]
-        and row.get("disposition") == "completed"
-    }
-    require(len(refs) == 1, "No unique comment turn in the tool journal")
-    ref = nonempty(next(iter(refs)))
-    # The comment id proves the write. The input event proves *why* this
-    # Keeper wrote it. Do not attribute a concurrent chat to the review.
-    event = {"kind": "patchbay_event", "event": "pb-fusion-" + run_id.split(":", 1)[1]}
-    turns = base / ".masc/keepers" / slug(comment["author"]) / "turns.jsonl"
-    # A close names the byte offset of its open, not the previous row.
-    with turns.open("rb") as stream:
+def tool_turn_ref(row: dict) -> str:
+    """Keeper_tool_call_log_context.turn_ref_of_ids owns the attribution. Observation is optional."""
+    trace, number = nonempty(row["trace_id"]), row["keeper_turn_id"]
+    # Keeper_id.Trace_id.of_string accepts 1 to 64 bytes of this ASCII alphabet.
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", trace) is not None, "Invalid Keeper trace identifier")
+    require(type(number) is int, "Missing numeric Keeper turn")
+    ref = f"{trace}#{number}"
+    observed = row.get("tool_observation")
+    if observed is not None:
+        require(isinstance(observed, dict) and observed.get("turn_ref") == ref,
+                "Missing or conflicting tool observation turn")
+    return ref
+
+
+def event_turns(base: Path, keeper: str, event_id: str) -> dict[str, FinalTurn]:
+    """Index only admissions of this event. A retry can open another turn."""
+    event = {"kind": "patchbay_event", "event": event_id}
+    path = base / ".masc/keepers" / slug(keeper) / "turns.jsonl"
+    turns: dict[str, FinalTurn] = {}
+    offsets: dict[int, str] = {}
+    with path.open("rb") as stream:
         offset = 0
-        shared = False
-        opened: tuple[int, float] | None = None
-        token = ref.encode()
         for line in stream:
             if not line.endswith(b"\n"):
                 break
-            if opened is None and token in line:
-                row = json.loads(line)
-                if row["line"] == "opened" and row["turn_ref"] == ref:
-                    require(event in row["stimuli"], "Comment does not belong to this Fusion event")
-                    opened = (offset, float(row["at"]))
-                    shared = len(row["stimuli"]) > 1
-            elif opened is not None:
-                row = json.loads(line)
-                if row["line"] == "closed" and row["turn"] == opened[0]:
-                    return FinalTurn(ref, opened[1], shared, float(row["at"]), nonempty(row["outcome"]))
+            at = offset
             offset += len(line)
-    if opened is None:
-        raise ValueError("Comment turn is missing")
-    return FinalTurn(ref, opened[1], shared, None, None)
+            try:
+                row = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # Preserve the log's byte coordinates. This line cannot attest
+                # to either an admission or a closure of any particular turn.
+                print(f"Unreadable Keeper turn record at byte {at}", file=sys.stderr)
+                continue
+            if not isinstance(row, dict):
+                print(f"Invalid Keeper turn record at byte {at}", file=sys.stderr)
+                continue
+            if row.get("line") == "opened" and isinstance(row.get("stimuli"), list) and event in row["stimuli"]:
+                ref = nonempty(row["turn_ref"])
+                require(ref not in turns, "Duplicate turn reference for the same event")
+                turns[ref] = FinalTurn(ref, float(row["at"]), len(row["stimuli"]) > 1, None, None)
+                offsets[at] = ref
+            elif row.get("line") == "closed" and type(row.get("turn")) is int and row["turn"] in offsets:
+                ref = offsets[row["turn"]]
+                first = turns[ref]
+                require(first.closed_at is None, "Duplicate closure for the same admission")
+                turns[ref] = FinalTurn(ref, first.opened_at, first.shared, float(row["at"]), nonempty(row["outcome"]))
+    return turns
+
+
+@dataclass(frozen=True, slots=True)
+class TurnCalls:
+    """One journal read, with independent attribution of tool effects and Board writes."""
+    turns: dict[str, FinalTurn]
+    tools: tuple[dict, ...]
+    board_claims: tuple[tuple[dict, ...], ...]
+
+    def source(self, row: dict) -> FinalTurn | None:
+        trace, number = row.get("trace_id"), row.get("keeper_turn_id")
+        if type(number) is not int or f"{trace}#{number}" not in self.turns:
+            return None
+        return self.turns[tool_turn_ref(row)]
+
+    def executions(self) -> Iterator[tuple[FinalTurn, dict]]:
+        for row in self.tools:
+            turn = self.source(row)
+            if turn is not None:
+                yield turn, row
+
+    def comments(self) -> Iterator[tuple[FinalTurn, dict]]:
+        for entries in self.board_claims:
+            for row in entries:
+                turn = self.source(row)
+                if turn is not None:
+                    require(len(entries) == 1, "Conflicting receipts for the same Board comment")
+                    yield turn, row
+
+
+def turn_calls(base: Path, keeper: str, turns: dict[str, FinalTurn], post_id: str, *,
+               comment_id: str | None = None, tools: tuple[str, ...] = ()) -> TurnCalls:
+    """Read named calls and comment receipts once.
+
+    The workspace's empirical-council skill consumes executions() and all
+    top-level comments to verify a linked report. Closure needs one comment.
+    """
+    dates = set()
+    now = datetime.now(timezone.utc).timestamp()
+    for turn in turns.values():
+        dates.update(days(turn.opened_at, turn.closed_at if turn.closed_at is not None else now))
+    paths = (file for day in sorted(dates)
+             for file in tool_call_log_paths(base, base / ".masc/tool_calls" / day.strftime("%Y-%m/%d.jsonl")))
+    # A second claimant on the same comment may have used another trace.
+    needles = [(post_id if comment_id is None else comment_id).encode()]
+    if tools:
+        needles.extend(ref.rpartition("#")[0].encode() for ref in turns)
+    calls: list[dict] = []
+    claims: dict[str, list[dict]] = {}
+    for row in rows(paths, tuple(needles)):
+        if row.get("keeper") != keeper or row.get("record_kind", "tool_call") != "tool_call":
+            continue
+        if row.get("tool") in tools:
+            calls.append(row)
+        receipt = row.get("board_action_evidence")
+        if row.get("disposition") != "completed" or not isinstance(receipt, dict):
+            continue
+        cid = receipt.get("comment_id")
+        if not isinstance(cid, str) or (comment_id is not None and cid != comment_id):
+            continue
+        if receipt == {"schema": "masc.board-action-evidence/v1", "kind": "comment_added",
+                       "post_id": post_id, "comment_id": cid, "parent_id": None, "author": keeper}:
+            claims.setdefault(cid, []).append(row)
+    return TurnCalls(turns, tuple(calls), tuple(tuple(entries) for entries in claims.values()))
+
+
+def final_turn(base: Path, comment: dict, run_id: str) -> FinalTurn:
+    event_id = "pb-fusion-" + run_id.split(":", 1)[1]
+    turns = event_turns(base, comment["author"], event_id)
+    calls = turn_calls(base, comment["author"], turns, comment["postId"], comment_id=comment["commentId"])
+    matches = [turn for turn, _ in calls.comments()]
+    require(len(matches) == 1, "No unique comment receipt for this Fusion event")
+    return matches[0]
 
 
 def totals(parts: Iterable[dict | None]) -> dict | None:

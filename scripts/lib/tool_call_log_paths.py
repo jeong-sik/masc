@@ -1,8 +1,30 @@
-"""Resolve a manifest's mutable Tool_calls day link after segment rotation."""
+"""Resolve the canonical day and segment files written by Dated_jsonl."""
 
 from datetime import date
 from pathlib import Path
 import re
+
+
+def dated_log_paths(root: Path) -> list[Path]:
+    """Enumerate a store, excluding copied journals and noncanonical segments."""
+    if root.is_symlink() or not root.is_dir():
+        return []
+    paths = []
+    for folder in root.iterdir():
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        days = {p.name.partition(".")[0] for p in folder.glob("*.jsonl")}
+        for day in days:
+            if not re.fullmatch("[0-9]{2}", day):
+                continue
+            try:
+                date.fromisoformat(f"{folder.name}-{day}")
+            except ValueError:
+                continue
+            current = folder / (day + ".jsonl")
+            if not current.is_symlink():
+                paths.extend(day_files(current))
+    return paths
 
 
 def tool_call_log_paths(base_path: Path, path: Path) -> list[Path]:
@@ -27,6 +49,11 @@ def tool_call_log_paths(base_path: Path, path: Path) -> list[Path]:
         return [path] if path.is_file() else []
     if path.is_symlink() or path.parent.resolve() != root.resolve() / month:
         return [path] if path.is_file() else []
+    return day_files(path)
+
+
+def day_files(path: Path) -> list[Path]:
+    """Expand a validated day using the store's numbered segments."""
     if path.exists() and not path.is_file():
         return []
 

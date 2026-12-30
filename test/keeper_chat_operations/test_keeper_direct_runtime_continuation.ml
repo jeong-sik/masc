@@ -325,7 +325,9 @@ let test_a_resumed_reply_keeps_an_earlier_failure ~delivered () = with_path (fun
       check (list string) what
         (List.map Operation.Operation_id.to_string expected)
         (List.map (fun (reply : Operation.t) -> Operation.Operation_id.to_string reply.operation_id)
-           (Keeper_chat_operation_store.undelivered_replies store |> ok)) in
+           (Keeper_chat_operation_store.undelivered_replies store
+              ~in_conversation:(fun ~source:row -> Ok (Yojson.Safe.equal row source))
+            |> ok)) in
     let claim_id now expected =
       let row = Keeper_chat_operation_queue.claim_next store ~now |> ok |> Option.get in
       check bool "queue order" true (Operation.Operation_id.equal expected row.operation_id) in

@@ -440,7 +440,9 @@ let test_a_reply_is_undelivered_until_a_later_one_settles () =
     check (list string) what expected
       (List.map
          (fun (operation : Operation.t) -> Id.to_string operation.operation_id)
-         (store_ok (Keeper_chat_operation_store.undelivered_replies store)))
+         (store_ok
+            (Keeper_chat_operation_store.undelivered_replies store
+               ~in_conversation:(fun ~source:row -> Ok (Yojson.Safe.equal row (source "same"))))))
   in
   submit "overtaken" ~now:1.;
   submit "delivered" ~now:2.;

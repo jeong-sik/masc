@@ -657,59 +657,75 @@ let persist_and_readback store persist =
        | Native_call_unsettled ) -> Error error)
 ;;
 
-(* A requeued operation can settle after input admitted later, so completion
-   gives the order. A failure of another kind can carry the reference of a
-   turn that wrote no reply. A batch settles as one execution, which its head
-   stands for.
-
-   One operation runs at a time, and the record of an execution that stops to
-   wait is made during its first run. So a reply that settled after that time
-   settled while the execution waited: the input of its first run could not say
-   so, and a run that goes on from a checkpoint sends no new input. An execution
-   without a record ran once, after every reply that settled before it. *)
-let undelivered_replies store =
+(* Ask for failed deliveries first. If none belongs to this conversation,
+   the state index answers the query without reading successful operations.
+   Keep the first cursor open while reading subsequent deliveries so the two
+   reads share one SQLite snapshot. A batch settles as its head. *)
+let undelivered_replies store ~in_conversation =
   let* () = ensure_open store in
+  let db = store.db in
   let operation = "read the undelivered replies" in
-  with_statement store.db ~operation
-    ("SELECT " ^ Rows.operation_columns ^ " FROM operations \
-      WHERE (state = 'succeeded' OR (failure_kind = ? AND outcome_ref IS NOT NULL)) \
-      AND NOT EXISTS (SELECT 1 FROM operation_batch_members b \
-      WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) \
-      ORDER BY completed_at DESC, sequence DESC")
-    (fun stmt ->
-      let* () =
-        bind_text store.db stmt ~operation:"bind the delivery failure kind" 1
-          (Operation.failure_kind_to_string Operation.Delivery_failed)
+  let failure = "state = 'failed' AND failure_kind = ? AND outcome_ref IS NOT NULL" in
+  let read condition order f =
+    with_statement db ~operation
+      ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE " ^ condition
+       ^ " AND NOT EXISTS (SELECT 1 FROM operation_batch_members b \
+          WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) \
+          ORDER BY " ^ order)
+      (fun stmt ->
+        let* () =
+          bind_text db stmt ~operation:"bind the delivery failure kind" 1
+            (Operation.failure_kind_to_string Operation.Delivery_failed)
+        in
+        f stmt)
+  in
+  let rec next stmt replies =
+    let rc = Sqlite3.step stmt in
+    if rc = Sqlite3.Rc.DONE then Ok None
+    else if rc = Sqlite3.Rc.ROW then
+      let* row = Rows.operation stmt in
+      let* here =
+        in_conversation ~source:row.source
+        |> Result.map_error (fun detail -> Integrity_error ("delivery source: " ^ detail))
       in
-      (* From the last one back. A later input could name what settled up to
-         [told], so the first reply that is not after it ends the search. *)
-      let rec unsaid ~told replies =
-        let rc = Sqlite3.step stmt in
-        if rc = Sqlite3.Rc.DONE then Ok replies
-        else if rc = Sqlite3.Rc.ROW then
-          let* (settled : Operation.t) = Rows.operation stmt in
-          let* settled_at, more =
-            match settled.state with
-            | Operation.Succeeded { completed_at; outcome_ref = _ } -> Ok (completed_at, replies)
-            | Operation.Failed { completed_at; failure = _ } -> Ok (completed_at, settled :: replies)
-            | Operation.Queued | Operation.Running _ | Operation.Cancelled _ ->
-              Error (Integrity_error "a settled delivery is not terminal")
+      if not here then next stmt replies
+      else
+        match row.state with
+        | Operation.Succeeded { completed_at; _ } ->
+          Ok (Some (row.operation_id, completed_at, replies))
+        | Operation.Failed { completed_at; _ } ->
+          Ok (Some (row.operation_id, completed_at, row :: replies))
+        | Operation.Queued | Operation.Running _ | Operation.Cancelled _ ->
+          Error (Integrity_error "a settled delivery is not terminal")
+    else Error (Store_unavailable (Sqlite_file.failure db operation rc))
+  in
+  read failure "completed_at, sequence" (fun failures ->
+    let* first = next failures [] in
+    match first with
+    | None -> Ok []
+    | Some (_, since, _) ->
+      (* A requeue can reverse admission order. A later reply can only cover
+         failures already known when its first input ran: resuming a saved
+         checkpoint does not send a new input. Without a semantic execution
+         the operation ran once, after all earlier deliveries settled. *)
+      read ("(state = 'succeeded' OR (" ^ failure ^ ")) AND completed_at >= ?")
+        "completed_at DESC, sequence DESC" (fun stmt ->
+          let* () = bind_float db stmt ~operation:"bind the first failed delivery" 2 since in
+          let rec unsaid ~told replies =
+            let* delivery = next stmt replies in
+            match delivery with
+            | None -> Ok replies
+            | Some (_, at, _) when at <= told -> Ok replies
+            | Some (operation_id, _, more) ->
+              let* execution =
+                semantic_get_with_db db (Keeper_execution_scope_id.direct_operation operation_id)
+              in
+              (match execution with
+               | None -> Ok more
+               | Some (execution : Semantic.t) ->
+                 unsaid ~told:(Float.max told execution.created_at) more)
           in
-          if settled_at <= told then Ok replies
-          else
-            let* execution =
-              semantic_get_with_db store.db
-                (Keeper_execution_scope_id.direct_operation settled.operation_id)
-            in
-            let first_run =
-              match execution with
-              | Some (execution : Semantic.t) -> execution.created_at
-              | None -> Float.infinity
-            in
-            unsaid ~told:(Float.max told first_run) more
-        else Error (Store_unavailable (Sqlite_file.failure store.db operation rc))
-      in
-      unsaid ~told:Float.neg_infinity [])
+          unsaid ~told:Float.neg_infinity []))
 ;;
 
 module For_testing = struct

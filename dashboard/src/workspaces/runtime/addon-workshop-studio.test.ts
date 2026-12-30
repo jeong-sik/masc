@@ -175,8 +175,21 @@ it('compares the active request with its own deadline and drops a stale warning 
   expect(times()).toEqual([iso(until), iso(until)])
   expect(risk()?.querySelector('a')?.getAttribute('href')).toBe('#/models')
   expect(view.container.textContent).not.toContain('private diagnostic')
+  const named = { ...instance, configuration: { id: 'gallery', revision: '2' }, package: { exact_outputs: { review: {} } } }
+  const limit = { request_id: 'opaque-1', model: { job: 'gallery/review', http_429_observed: true },
+    reason: { reason: 'provider_unavailable', until, detail: 'private diagnostic' } }
+  view.rerender(show([request], [limit], coverage, named))
+  expect(times()).toEqual([iso(until)])
+  expect(risk()).toBeNull()
+  expect(screen.getByRole('link', { name: /gallery\/review/ }).getAttribute('href')).toBe('#/models?job=gallery%2Freview')
+  expect(view.container.textContent).toContain('HTTP 429')
+  expect(view.container.textContent).not.toContain('private diagnostic')
+  view.rerender(show([request], [limit, limit], coverage, named))
+  expect(view.container.textContent).not.toContain('HTTP 429')
+  expect(screen.queryByRole('link', { name: /gallery\/review/ })).toBeNull()
   const pair = [request, row('two', 'opaque-2', until - 100)]
   const both = [held('opaque-1'), held('opaque-2')]
+  view.rerender(show(pair, both))
   // The second card mounts its details only when the operator expands it.
   const summary = view.container.querySelector<HTMLElement>('.lw-run-summary')!
   await open(summary)

@@ -740,7 +740,11 @@ host가 호출하지 않는다.
   않고 전달만 거절한다. 권한 복구 후에는 원래 답을 현재 baseline과 원래 부분 구조로
   다시 검사하며, 결과가 불확실했던 호출은 재전송하지 않는다.
 - 지금 host 가 아는 종류는 `exact_output`, `read_records`, `read_file`, `read_result`, `ask`, `withdraw_ask`, `web_search`, `storage_list`, `storage_files`, `storage_read`, `storage_add` 다. 모르는 종류가 하나라도 있거나, 같은 `request_id` 가 두 번 나오면 그 목록 전체를 읽지 않고 instance 에 `listing_refused` 를 보인다.
-- host 는 다섯 사건에만 묻고 시계로 묻지 않는다. 지금 걸린 사건은 넷이다: worker 초기화가 끝났을 때, 그 instance 의 action 이 끝난 receipt 를 남겼을 때, 그 설치의 add-on lane 표가 바뀌어 게시됐을 때, 설치 질문에 운영자가 답했을 때. 선언이 바뀌면 worker 가 다시 떠서 첫 사건이 된다.
+- 워커 초기화, 해당 인스턴스의 동작 완료, 워커 도구의 응답, 해당 설치의 모델 연결 변경 게시, 설치 질문에 대한 운영자 답변이 호스트의 요청 처리를 깨운다. 선언 변경으로 워커가 교체되면 초기화부터 시작한다.
+- 지금 호출할 수 있는 모델이 없고 공급자가 대기 시각을 명시한 연결이 있으면
+  `every_slot_held`의 `until`에 가장 이른 시각을 Unix 초 단위로 기록한다.
+  그 시각을 지난 뒤 설정 서비스의 다음 점검에서 요청 처리를 깨운다.
+  `provider_unavailable`에는 별도의 재시도 시각이 없다. 상태를 다시 읽어도 모델을 호출하지 않는다.
 - 한 주기는 목록을 받아 순서대로 처리한다. host 가 이미 최종 결과를 가진 요청은 모델을 부르지 않고 그 결과를 준다. 없으면 한 번 시도하고, 결과가 최종이면 준다. 최종이 아니면 다음 사건까지 기다린다. 목록의 요청이 모두 끝난 뒤, 결과를 준 목록이면 다시 목록을 받고 아무것도 주지 않은 목록이면 끝난다. 끝나면 관측을 한 번 한다.
 - `exact_output` 요청은 걷는 자리 옆에서 실행한다. 실행 중인 exact 요청이 설치 선언의 `max_exact_in_flight` 개면 하나가 끝날 때까지 다음 요청으로 가지 않는다. 1이면 요청마다 끝나기를 기다린다. 그 밖의 요청은 걷는 자리에서 처리한다.
 - 같은 주기에 이미 준 요청이 다시 나오면 주기를 끝내고 `relisted_delivered_request` 를 보인다.
@@ -756,6 +760,10 @@ host가 호출하지 않는다.
 - Inspect의 `host_requests`에서 주기 수와 대기·중단 사유를 볼 수 있다.
   `waiting_complete = false`이면 아직 다음 장이 남았거나 이전 대기 일부를 생략했거나
   조회에 문제가 생긴 상태다. 이때 `waiting`의 길이는 전체 대기 건수로 쓸 수 없다.
+- 모델 연결을 조회한 요청에는 `waiting[].model.job`에 실제로 조회한 `설치 ID/출력 이름`이 들어간다.
+  `provider_unavailable`과 함께 `model.http_429_observed = true`가 오면 이번 실행에서
+  HTTP 429 응답이 적어도 한 건 있었다. 이 값으로 모든 연결의 상태나 재시도 시각을 판단할 수 없다.
+  연결 조회에 도달하지 않은 요청과 이전 서버 응답에는 `model`이 없을 수 있다.
 
 큰 결과는 다음 요청으로 이어 읽는다. `source_id` 는 원래 기록·파일 요청의 값이고 `exact_output`, `ask`, `withdraw_ask` 이면 `null` 이다. SHA만 아는 것으로 다른 주인이나 요청의 결과를 읽을 수 없다. persistent 패키지는 서버 재시작 등으로 worker 가 바뀌어도 나머지를 이어 읽는다. 그래서 persistent 패키지는 worker 가 바뀐 뒤에도 이미 쓴 `request_id` 를 다른 요청에 다시 쓰지 않아야 한다.
 

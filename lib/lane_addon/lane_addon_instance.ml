@@ -107,7 +107,13 @@ type host_issue =
   | Ask_record_failed of { request_id : string; detail : string }
   | No_exact_runner
   | No_web_search_runner
-type exact_wait = { request_id : string; output : string; reason : Lane_addon_exact.not_final }
+type model_attempt = { job : string; http_429_observed : bool }
+type exact_wait = {
+  request_id : string;
+  output : string;
+  reason : Lane_addon_exact.not_final;
+  model_attempt : model_attempt option;
+}
 let exact_retry_at (wait : exact_wait) =
   match wait.reason with
   | Lane_addon_exact.Lane_unavailable (Every_slot_held {until}) -> Some until

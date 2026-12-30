@@ -55,6 +55,15 @@ let host_wait_reason_json = function
       `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
   | Lane_addon_instance.Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.Lane_addon_instance.reason
 
+(* Keep the observation beside the wait, outside the durable exact outcome.
+   No provider text or request body is needed to name the job or status. *)
+let host_wait_json request_id reason =
+  let model = match reason with
+    | Lane_addon_instance.Exact_waiting { model_attempt = Some { job; http_429_observed }; _ } ->
+        ["model", `Assoc ["job", `String job; "http_429_observed", `Bool http_429_observed]]
+    | Exact_waiting { model_attempt = None; _ } | Awaiting_operator | Source_unavailable _ -> [] in
+  `Assoc (("request_id", `String request_id) :: ("reason", host_wait_reason_json reason) :: model)
+
 let host_status_json (entry : Lane_addon_instance.entry) =
   let status = entry.host_status in
   let observed = not (uses_host_requests entry.package) || Option.is_some status.observed_at in
@@ -69,8 +78,7 @@ let host_status_json (entry : Lane_addon_instance.entry) =
     "waiting_complete", `Bool (observed && entry.host_listing = Lane_addon_instance.From_start &&
                                 not status.omitted_waits && Option.is_none status.issue);
     "waiting", `List (List.filter_map (fun (request_id, reason) ->
-      Option.map (fun live ->
-        `Assoc ["request_id", `String request_id; "reason", host_wait_reason_json live]) (current reason)) status.waiting);
+      Option.map (host_wait_json request_id) (current reason)) status.waiting);
     "issue", Option.fold ~none:`Null ~some:host_issue_to_json status.Lane_addon_instance.issue]
 
 let record_resolved_host_ask e ask_id =
@@ -176,6 +184,9 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
         Ok (Wait (Lane_addon_instance.Source_unavailable detail)) in
   let produce ~running_at_start = function
     | Lane_addon_host_request.Exact_output exact ->
+        (* Each concurrent request owns its own observation. A wait without
+           a new call cannot inherit an older request's HTTP response. *)
+        let model_attempt = ref None in
         let attempt = match e.Lane_addon_instance.configuration, !exact_runner with
           | None, _ ->
               (* A manual Attach has no declaration id, so it owns no add-on lane. *)
@@ -202,9 +213,19 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
              (* A routine reread may find the very same hold. Keep the notice
                 stable through resolution and retire it only on a callable path. *)
              let runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request =
+               let model = { Lane_addon_instance.job = lane_key; http_429_observed = false } in
+               model_attempt := Some model;
                let+ call = runner ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request in
                revise_wait exact.request_id None;
-               call in
+               fun ~validate ->
+                 let execution = call ~validate in
+                 (match execution.Lane_addon_exact.outcome with
+                  | Call_refused (Provider_unavailable _) ->
+                      if Keeper_exact_walk_receipt.response_observations execution.receipt
+                         |> List.exists (fun observed -> observed.Keeper_exact_walk_receipt.http_status = Some 429)
+                      then model_attempt := Some { model with http_429_observed = true }
+                  | Call_refused (Provider_auth_refused _ | Provider_configuration_refused _) | Call_ended _ -> ());
+                 execution in
              let result =
                try Eio.Cancel.sub (fun cancellation ->
                  Hashtbl.replace e.Lane_addon_instance.cancel_exact exact.request_id (Eio.Cancel.cancel cancellation);
@@ -245,7 +266,9 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
         Result.map (function
           | Lane_addon_exact.Final final -> Deliver (Lane_addon_exact.final_to_json final)
           | Lane_addon_exact.Not_final reason ->
-              Wait (Lane_addon_instance.Exact_waiting {Lane_addon_instance.request_id=exact.request_id;output=exact.output;reason})) attempt
+              Wait (Lane_addon_instance.Exact_waiting {
+                request_id = exact.request_id; output = exact.output; reason; model_attempt = !model_attempt
+              })) attempt
     | Lane_addon_host_request.Read_records {request_id; source_id; start} ->
         (match Lane_addon_records.grants ~operator_owned:(Lane_addon_operator_authority.operator_owned ~configuration:e.Lane_addon_instance.configuration
             ~source_access:e.Lane_addon_instance.source_access) e.Lane_addon_instance.binding with

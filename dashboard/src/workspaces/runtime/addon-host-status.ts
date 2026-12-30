@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
-import type { LaneAddonInstanceRow } from './types'
-import { authSession, canManageWorkspaceContent } from '../../core/auth'
-import { ROUTE } from '../../routes/paths'
+import { isServingWorker, type LaneAddonInstanceRow } from './types'
+import { authSession, canAccessAdmin, canManageWorkspaceContent } from '../../core/auth'
+import { modelJobPath, ROUTE } from '../../routes/paths'
 import { hostWaits, type ModelWait } from './addon-host-wait'
 import './addon-overview.css'
 import { isRecord } from '../../lib/type-guards'
@@ -39,14 +39,24 @@ function WaitTime({ seconds }: { seconds: number }) {
   })}</time>`
 }
 
+const nextEvent = '재시도 시각은 정해지지 않았습니다. 다음 요청 처리 때 다시 확인합니다. 상태 조회만으로 모델을 호출하지 않습니다.'
+
+function ModelJob({ job, live }: { job: string; live: boolean }) {
+  return live && canAccessAdmin(authSession.value)
+    ? html`<a className="lw-link" href=${'#' + modelJobPath(job)}>${job} 모델 연결 확인 →</a>`
+    : html`<code>${job}</code>`
+}
+
 export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
   return html`
     <div className="lw-host-wait" role="status" data-risk=${wait.atRisk || undefined}>
       ${wait.atRisk && html`<b>${wait.label}</b>`}
+      ${wait.onNextEvent && html`<p>${nextEvent}</p>`}
       ${wait.until !== null && html`<div>재시도 가능 · <${WaitTime} seconds=${wait.until} /></div>`}
       ${wait.deadline !== null && html`<div>응답 기한 · <${WaitTime} seconds=${wait.deadline} /></div>`}
       ${wait.atRisk && html`<p className="lw-warning">현재 연결로는 기한 안에 답을 받기 어렵습니다.</p>`}
-      ${wait.atRisk && canManageWorkspaceContent(authSession.value) && html`<a className="lw-link" href=${'#' + ROUTE.models}>모델 연결 확인 →</a>`}
+      ${wait.job ? html`<${ModelJob} job=${wait.job} live=${true} />`
+        : wait.atRisk && canManageWorkspaceContent(authSession.value) && html`<a className="lw-link" href=${'#' + ROUTE.models}>모델 연결 확인 →</a>`}
     </div>`
 }
 
@@ -61,6 +71,7 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
   const host = instance.host_requests
   const stopping = instance.runtime_presence === 'live' && instance.stopping === true
   const live = instance.runtime_presence === 'live' && !instance.stopping
+  const serving = isServingWorker(instance)
   const failed = live && instance.phase.kind === 'failed'
   const notice = failed
     ? 'Add-on 실행 중 오류가 발생했습니다. 실행 상태가 돌아오면 기존 작업의 마지막 단계를 확인해 주세요.'
@@ -90,8 +101,7 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
       <div role="status">
         <strong>${scope} · ${heading}</strong>
         ${notice && html`<p>${notice}</p>`}
-        ${unlisted && html`<p>${unlistedNotice}
-          ${retry && '관측 오류를 해결한 뒤 다시 관측을 요청하세요.'}</p>`}
+        ${unlisted && html`<p>${unlistedNotice}${retry && ' 관측 오류를 해결한 뒤 다시 관측을 요청하세요.'}</p>`}
         ${partial && !unlisted && html`<p>요청 목록의 일부만 확인했습니다. 표시된 건수는 전체 대기 건수와 다를 수 있습니다.</p>`}
       </div>
       ${Array.from(groups, ([label, group]) => {
@@ -100,7 +110,9 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
         return html`<details key=${label}>
           <summary>${failed ? '마지막 확인 · ' : ''}${label} · ${group.length}건${common !== null && html`
             · ${caption} <${WaitTime} seconds=${common} />`}</summary>
-          <ul aria-label="요청 번호">${group.map(({ id, until }, i) => html`<li key=${i}>
+          ${serving && group[0]?.onNextEvent && html`<p>${nextEvent}</p>`}
+          <ul aria-label="요청 번호">${group.map(({ id, until, job }, i) => html`<li key=${i}>
+            ${job && html`<${ModelJob} job=${job} live=${serving} /> · `}
             <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`
               · ${caption} <${WaitTime} seconds=${until} />`}</li>`)}</ul>
         </details>`

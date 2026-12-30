@@ -81,7 +81,9 @@ val web_search_runner :
   (access:Lane_addon_sources.access -> query:string -> limit:int option -> (Lane_addon_search_result.result, string) result) option ref
 
 val host_status_json : Lane_addon_instance.entry -> Yojson.Safe.t
-(** An installation with host requests has no complete list until its first successful walk. *)
+(** An installation with host requests has no complete list until its first
+    successful walk. A wait's optional [model] describes just the resolution
+    and HTTP observation of that attempt. Inspect never reruns it. *)
 
 val run_host_cycle :
   Lane_addon_instance.manager -> Lane_addon_instance.entry -> Lane_addon_instance.host_port ->

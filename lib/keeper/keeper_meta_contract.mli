@@ -52,15 +52,15 @@ type usage_metrics = {
 
 val with_last_reported_usage :
   usage_metrics ->
-  usage_reported:bool ->
-  input_tokens:int ->
-  output_tokens:int ->
-  total_tokens:int ->
+  usage:Turn_record.usage ->
   observed_at:float ->
   usage_metrics
-(** Replace the last provider-usage observation only when the provider
-    reported usage. Missing usage preserves the three token fields and their
-    timestamp as one observation. *)
+(** Save one complete provider-reported pair and compute the total from it.
+    The pair can describe a measured request, a client turn total or a
+    conversation counter. These fields do not store the scope. For request
+    size or context occupancy use the scoped turn record.
+    A partial observation, an estimate or a session occupancy leaves the
+    last complete pair and its timestamp together. *)
 
 (** {1 Agent runtime state record} *)
 

@@ -1127,6 +1127,11 @@ val usage_model_id : api_response -> string option
 (** Also accept an unpaired model observed on a parsed stream frame for
     usage diagnostics. Conflicting observations never identify a model. *)
 
+val reported_tokens_of_usage :
+  usage:api_usage option -> telemetry:inference_telemetry option -> reported_token_usage
+(** The independent counters of {!reported_tokens} for a stored response
+    whose usage and telemetry are kept separately. *)
+
 val reported_tokens : api_response -> reported_token_usage
 (** Nonnegative input and output observations, independently. A decoder's
     capture takes precedence even when it recorded neither direction. For

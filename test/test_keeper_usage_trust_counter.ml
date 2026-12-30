@@ -135,10 +135,7 @@ let prior_usage : KMC.usage_metrics =
 let test_missing_usage_preserves_last_provider_observation () =
   let actual =
     KMC.with_last_reported_usage prior_usage
-      ~usage_reported:false
-      ~input_tokens:0
-      ~output_tokens:0
-      ~total_tokens:0
+      ~usage:Turn_record.usage_unavailable
       ~observed_at:60.0
   in
   Alcotest.(check int)
@@ -162,10 +159,11 @@ let test_missing_usage_preserves_last_provider_observation () =
 let test_reported_usage_replaces_whole_provider_observation () =
   let actual =
     KMC.with_last_reported_usage prior_usage
-      ~usage_reported:true
-      ~input_tokens:202
-      ~output_tokens:22
-      ~total_tokens:224
+      ~usage:
+        { Turn_record.usage_unavailable with
+          input_tokens = Some 202; output_tokens = Some 22
+        ; scope = Runtime_usage_scope.Per_request
+        ; input_provenance = Some Turn_input_provenance.Measured_request }
       ~observed_at:60.0
   in
   Alcotest.(check int) "input replaced" 202 actual.last_input_tokens;

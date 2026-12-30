@@ -42,6 +42,24 @@ type usage =
            recorded, and a reader reports the doubt instead of guessing. *)
   }
 
+let usable_count = function Some n when n >= 0 -> Some n | Some _ | None -> None
+
+let usable_counts (usage : usage) =
+  let input_tokens = usable_count usage.input_tokens in
+  let output_tokens = usable_count usage.output_tokens in
+  let cache_creation_input_tokens, cache_read_input_tokens =
+    let negative = function Some n -> n < 0 | None -> false in
+    if negative usage.cache_read_input_tokens || negative usage.cache_creation_input_tokens
+    then None, None
+    else usage.cache_creation_input_tokens, usage.cache_read_input_tokens
+  in
+  let input_provenance =
+    match input_tokens with Some _ -> usage.input_provenance | None -> None
+  in
+  { input_tokens; output_tokens; cache_creation_input_tokens; cache_read_input_tokens
+  ; input_provenance; scope = usage.scope }
+;;
+
 type request_wire_observation =
   { runtime_profile : string
   ; body_bytes : int
@@ -826,7 +844,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
         ; raw_trace_run_ref
         ; request_observations
         ; sampling = { temperature; top_p; max_tokens; enable_thinking }
-        ; usage =
+        ; usage = usable_counts
             { input_tokens
             ; output_tokens
             ; cache_creation_input_tokens
@@ -834,7 +852,7 @@ let of_json (json : Yojson.Safe.t) : (t, string) result =
             ; scope = usage_scope
             ; input_provenance
             }
-        ; turn_output_tokens
+        ; turn_output_tokens = usable_count turn_output_tokens
         ; ts
         }
   | _ -> Error "turn_record: row is not an object"
@@ -902,21 +920,30 @@ let usage_unavailable : usage =
 
 let usage_of_reported_counts
     ~scope
-    ~(usage : Llm_provider.Types.api_usage)
+    ~(usage : Llm_provider.Types.api_usage option)
     ~(telemetry : Llm_provider.Types.inference_telemetry option)
   : usage
   =
+  let counts = Llm_provider.Types.reported_tokens_of_usage ~usage ~telemetry in
+  let input_tokens = counts.reported_input_tokens and output_tokens = counts.reported_output_tokens in
   let cache_creation_input_tokens, cache_read_input_tokens =
     match telemetry with
     | Some { reported_cache_usage = Some reported; _ } ->
-        reported.cache_creation_input_tokens, reported.cache_read_input_tokens
-    | Some { reported_cache_usage = None; _ } | None ->
-        None, None
+      reported.cache_creation_input_tokens, reported.cache_read_input_tokens
+    | Some { reported_cache_usage = None; _ } | None -> None, None
   in
-  { input_tokens = Some usage.input_tokens
-  ; output_tokens = Some usage.output_tokens
-  ; cache_creation_input_tokens
-  ; cache_read_input_tokens
-  ; scope
-  ; input_provenance = Some Turn_input_provenance.Measured_request
-  }
+  let input_provenance =
+    match scope with
+    | Runtime_usage_scope.Per_request ->
+      Option.map (fun _ -> Turn_input_provenance.Measured_request) input_tokens
+    | Turn_total | Conversation_cumulative | Usage_scope_unavailable -> None
+  in
+  let counts = usable_counts
+      { input_tokens; output_tokens; cache_creation_input_tokens; cache_read_input_tokens
+      ; scope; input_provenance }
+  in
+  match counts with
+  | { input_tokens = None; output_tokens = None; cache_creation_input_tokens = None
+    ; cache_read_input_tokens = None; _ } -> usage_unavailable
+  | _ -> counts
+;;

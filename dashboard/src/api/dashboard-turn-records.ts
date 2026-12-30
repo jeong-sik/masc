@@ -144,11 +144,9 @@ export type TurnRecordEntry = {
   max_tokens?: number
   enable_thinking?: boolean
   usage_scope: (typeof TURN_USAGE_SCOPES)[number]
-  // lib/types/turn_record.ml writes input_provenance as an optional field
-  // (#47694): present on rows written after the provenance field landed,
-  // absent on older rows. Same absent-means-absent contract as the
-  // neighbours: the inspector renders absence rather than a fabricated
-  // provenance.
+  // Only a single request has input provenance. Older requests may lack it.
+  // A client turn total is identified by its scope. Earlier writers also
+  // tagged those totals as measured requests.
   input_provenance?: TurnInputProvenance
   input_tokens?: number
   output_tokens?: number

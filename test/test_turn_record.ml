@@ -123,6 +123,32 @@ let test_dashboard_writer_fixture_roundtrip () =
         | Ok record ->
           check bool "writer fixture keeps its exact JSON shape" true
             (Yojson.Safe.equal json (Turn_record.to_json record));
+          let fields = Yojson.Safe.Util.to_assoc json in
+          let read_negative name =
+            let invalid = `Assoc ((name, `Int (-1)) :: List.remove_assoc name fields) in
+            match Turn_record.of_json invalid with
+            | Error detail -> failf "legacy %s hid the turn: %s" name detail
+            | Ok row ->
+              check turn_ref_t "turn identity survives a bad counter" record.turn_ref row.turn_ref;
+              check bool "the same trace still backs this turn" true
+                (Option.is_some row.raw_trace_run_ref && row.raw_trace_run_ref = record.raw_trace_run_ref);
+              row
+          in
+          let input = read_negative "input_tokens" and output = read_negative "output_tokens" in
+          check (option int) "negative input unavailable" None input.usage.input_tokens;
+          check (option int) "independent output retained" record.usage.output_tokens input.usage.output_tokens;
+          check (option int) "negative output unavailable" None output.usage.output_tokens;
+          check (option int) "independent input retained" record.usage.input_tokens output.usage.input_tokens;
+          check (option int) "negative total unavailable" None
+            (read_negative "turn_output_tokens").turn_output_tokens;
+          List.iter
+            (fun name ->
+               let row = read_negative name in
+               check bool "invalid split cannot be reported as a hit" true
+                 (row.usage.cache_read_input_tokens = None && row.usage.cache_creation_input_tokens = None);
+               check (option int) "valid input survives a bad split"
+                 record.usage.input_tokens row.usage.input_tokens)
+            [ "cache_creation_input_tokens"; "cache_read_input_tokens" ];
           Runtime_usage_scope.to_string record.usage.scope)
       lines
   in

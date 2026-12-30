@@ -859,15 +859,14 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                   id=${`kp-cache-hit-${keeperName}`}
                   title="최근 60턴 캐시 적중률 (%)"
                   subtitle=${html`
-                    <span className="kp-pill" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
-                      ${cacheHitChart.avgHitPct !== null
-                        ? cacheHitChart.scopeKind === 'mixed'
-                          ? `토큰 가중 평균 ${formatSharePercent(cacheHitChart.avgHitPct)} (${cacheHitChart.sampleCount}턴 · 혼합 범위)`
-                          : cacheHitChart.scopeKind === 'turn_total'
-                            ? `가중 평균 ${formatSharePercent(cacheHitChart.avgHitPct)} (${cacheHitChart.sampleCount}턴 · 턴 합산)`
-                            : `가중 평균 ${formatSharePercent(cacheHitChart.avgHitPct)} (${cacheHitChart.sampleCount}턴 · 마지막 요청 기준)`
-                        : turns ? '캐시 데이터 없음' : UNREAD_TEXT[contextUnread]}
-                    </span>
+                    ${cacheHitChart.averages.length
+                      ? cacheHitChart.averages.map(({ scope, avgHitPct, sampleCount }) => html`
+                          <span key=${scope} className="kp-pill" data-tone=${avgHitPct === null ? 'muted' : turnCacheHitPillTone(avgHitPct)}>
+                            ${scope === 'turn_total' ? '턴 합계' : '마지막 요청'} · 가중 평균
+                            ${avgHitPct === null ? '미확인' : formatSharePercent(avgHitPct)} (${sampleCount}턴)
+                          </span>
+                        `)
+                      : html`<span className="kp-pill" data-tone="muted">${turns ? '캐시 데이터 없음' : UNREAD_TEXT[contextUnread]}</span>`}
                   `}
                   data=${cacheHitChart.data}
                   series=${CACHE_HIT_SERIES}

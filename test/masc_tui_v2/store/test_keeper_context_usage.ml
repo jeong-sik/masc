@@ -21,7 +21,7 @@ let test_scope () =
     (window { measured with input_tokens = Some 160 });
   List.iter
     (fun (scope, hit) ->
-       let usage = { measured with scope } in
+       let usage = { measured with scope; input_provenance = None } in
        check (option (pair int int)) "no aggregate occupancy" None (window usage);
        check (option int) "no aggregate request trend" None (Usage.request_input usage);
        check ratio "only a measured turn total has a weighted ratio" hit
@@ -32,6 +32,13 @@ let test_scope () =
     ]
 
 let test_provenance () =
+  check ratio "legacy client totals remain totals" (Some 0.4)
+    (Usage.cache_hit_ratio { measured with scope = Turn_total });
+  List.iter
+    (fun source ->
+       let held = { measured with scope = Turn_total; input_provenance = Some source } in
+       check ratio "occupancy cannot serve as a client total" None (Usage.cache_hit_ratio held))
+    [ Turn_input_provenance.Context_estimate; Agent_held_context ];
   List.iter
     (fun input_provenance ->
        let usage = { measured with input_provenance } in

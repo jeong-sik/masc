@@ -57,7 +57,7 @@ function InputBlocks({ record }: { readonly record: TurnComposition }) {
     <section aria-label="턴 입력 구성">
       <header>
         <strong>구성한 프롬프트 ${blocks.length ? count(total) + ' B' : '크기 미확인'}</strong>
-        <span>${record.input_provenance && origins[record.input_provenance]} · ${record.selected_model ?? '모델 미확인'}</span>
+        <span>${record.usage_scope === 'per_request' ? (record.input_provenance ? origins[record.input_provenance] : '출처 미확인') : scopeNames[record.usage_scope]} · ${record.selected_model ?? '모델 미확인'}</span>
       </header>
       <dl>
         <div><dt>토큰 집계</dt><dd>${scopeNames[record.usage_scope]}</dd></div>

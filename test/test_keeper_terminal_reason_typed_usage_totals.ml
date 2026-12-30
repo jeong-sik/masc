@@ -304,6 +304,105 @@ let test_a_second_conversation_keeps_the_first () =
   check "the earlier cursor" (has "antigravity" "conversation-1")
 ;;
 
+let test_context_and_spend_keep_their_own_counts () =
+  let before =
+    KMC.map_usage
+      (fun usage ->
+        { usage with last_input_tokens = 101; last_output_tokens = 11
+        ; last_total_tokens = 112; last_usage_reported_at = Some 10. })
+      keeper_with_totals
+  in
+  let spend = usage ~input:900 ~output:80 ~cost:0.5 in
+  let usage_resolution, usage_cursor =
+    Usage.resolve_in ~cursor:before.runtime.usage_cursor ~basis:Usage.Turn_total
+      ~observation:(Some (reported_sample spend)) ~observed_at:40.
+  in
+  let run = run_result ~usage:spend ~usage_scope:Runtime_usage_scope.Turn_total () in
+  let apply provenance ~output_tokens =
+    let request_context : Runtime_observation.request_context =
+      { input_tokens = 240
+      ; output_tokens
+      ; cache = Some { cache_read_input_tokens = Some 200; cache_creation_input_tokens = None }
+      ; provenance }
+    in
+    let capture = Runtime_observation.create_attempt_capture ~runtime_id:"test-runtime" () in
+    let observation =
+      Runtime_observation.runtime_observation_of_capture ~selected_model:None ~capture
+        ~attempt_details_source:"test" ~usage_scope:Runtime_usage_scope.Turn_total ~request_context ()
+    in
+    let result = { run with runtime_observation = Some observation } in
+    let recorded, turn_output = Masc.Keeper_agent_result.recorded_usage result in
+    check "the turn output is separate" (turn_output = Some 80);
+    check "the input remains attributable to its own source"
+      (recorded.input_tokens = Some 240 && recorded.input_provenance = Some provenance);
+    let updated =
+      Masc.Keeper_unified_metrics.update_metrics_from_result before
+        ~latency_ms:1 ~observation:addressed_board_post ~usage_resolution ~usage_cursor
+        ~is_autonomous_turn:false result
+    in
+    let last = updated.runtime.usage in
+    check "the actual turn amount is counted once"
+      (last.total_input_tokens = 1_000 && last.total_output_tokens = 100 && last.total_tokens = 1_100);
+    recorded, last
+  in
+  let preserves (usage : KMC.usage_metrics) =
+    check "the prior complete pair retains its own time"
+      (usage.last_input_tokens = 101 && usage.last_output_tokens = 11
+       && usage.last_total_tokens = 112 && usage.last_usage_reported_at = Some 10.)
+  in
+  let request, unchanged = apply Turn_input_provenance.Measured_request ~output_tokens:None in
+  check "an assistant snapshot supplies no final output"
+    (request.output_tokens = None && request.cache_read_input_tokens = Some 200);
+  preserves unchanged;
+  List.iter
+    (fun provenance ->
+       let held, last = apply provenance ~output_tokens:(Some 17) in
+       check "occupancy carries no response or cache split"
+         (held.output_tokens = None && held.cache_read_input_tokens = None);
+       preserves last)
+    [ Turn_input_provenance.Agent_held_context; Context_estimate ];
+  let request, latest = apply Turn_input_provenance.Measured_request ~output_tokens:(Some 0) in
+  check "measured zero replaces the whole previous observation"
+    (request.output_tokens = Some 0 && latest.last_input_tokens = 240
+     && latest.last_output_tokens = 0 && latest.last_total_tokens = 240
+     && latest.last_usage_reported_at = Some latest.last_turn_ts);
+  let _, overflow = apply Turn_input_provenance.Measured_request ~output_tokens:(Some max_int) in
+  preserves overflow
+;;
+
+let test_turn_record_preserves_scope_and_partial_axes () =
+  let report = usage ~input:900 ~output:80 ~cost:0.5 in
+  let record ?inference_telemetry ~usage_reported usage_scope =
+    let result = run_result ~usage:report ~usage_scope () in
+    Masc.Keeper_agent_result.recorded_usage { result with usage_reported; inference_telemetry }
+    |> fst
+  in
+  List.iter
+    (fun scope ->
+       let raw = record ~usage_reported:true scope in
+       check "a broader total never attests a request"
+         (raw.scope = scope && raw.input_provenance = None
+          && raw.input_tokens = Some 900 && raw.output_tokens = Some 80))
+    [ Runtime_usage_scope.Turn_total; Conversation_cumulative; Usage_scope_unavailable ];
+  let captured input output =
+    let inference_telemetry =
+      { Agent_core.Types.default_inference_telemetry with
+        reported_token_usage = Some { reported_input_tokens = input; reported_output_tokens = output } }
+    in
+    record ~inference_telemetry ~usage_reported:false Runtime_usage_scope.Per_request
+  in
+  let observed = captured (Some 0) None in
+  check "a real zero is a measured input without a made-up output"
+    (observed.input_tokens = Some 0 && observed.output_tokens = None
+     && observed.input_provenance = Some Turn_input_provenance.Measured_request);
+  let observed = captured None (Some 4) in
+  check "output alone makes no input claim"
+    (observed.input_tokens = None && observed.output_tokens = Some 4
+     && observed.input_provenance = None);
+  check "a missing capture is not evidence of request size"
+    (captured None None = Turn_record.usage_unavailable)
+;;
+
 let test_per_request_usage () =
   check_totals
     "each reading is added"
@@ -323,6 +422,8 @@ let suites =
       ; case "a counter without a usable baseline" test_a_counter_without_a_usable_baseline
       ; case "a second conversation" test_a_second_conversation_keeps_the_first
       ; case "usage per request" test_per_request_usage
+      ; case "context and spend have separate measurement scopes" test_context_and_spend_keep_their_own_counts
+      ; case "turn records keep partial axes without guessing scope" test_turn_record_preserves_scope_and_partial_axes
       ] )
   ]
 ;;

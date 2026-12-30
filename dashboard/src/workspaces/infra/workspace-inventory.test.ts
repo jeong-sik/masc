@@ -169,6 +169,22 @@ describe('VM inventory on the administrator screen', () => {
   }
 
   it('requires a measured operator VM and new consent after an assignment or generation change', async () => {
+    // Keep the observation request open until the user leaves watch mode.
+    // A pool JSON response would disconnect the reader and schedule retries.
+    const readers = new Set<AbortSignal>()
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      expect(String(url)).toContain('/dashboard/execute-output/alpha')
+      calls.push(init?.method ?? 'GET')
+      const signal = init?.signal
+      if (!signal) throw new Error('expected an abortable output stream')
+      readers.add(signal)
+      return new Promise<Response>((_, reject) => {
+        signal.addEventListener('abort', () => {
+          readers.delete(signal)
+          reject(new DOMException('closed', 'AbortError'))
+        }, { once: true })
+      })
+    })
     channel.attach.mockClear().mockImplementation((_host: HTMLElement, _target: Target, update: (s: TerminalStatus) => void) => {
       update({ kind: 'ready' })
       return channel
@@ -180,6 +196,7 @@ describe('VM inventory on the administrator screen', () => {
     expect(screen.queryByRole('button', { name: /VM 터미널 열기/ })).toBeNull()
     ui.rerender(inventoryWith({}, false))
     await click(open)
+    expect(readers.size).toBe(1)
     const start = () => screen.getByRole<HTMLButtonElement>('button', { name: '직접 입력' })
     expect(start().disabled).toBe(true)
     ui.rerender(inventoryWith({ terminal: true }))
@@ -196,6 +213,7 @@ describe('VM inventory on the administrator screen', () => {
     ui.rerender(inventoryWith())
     await click('이 VM에서 입력 허용')
     await screen.findByText('직접 입력 중')
+    expect(readers.size).toBe(0)
     expect(channel.attach).toHaveBeenCalledWith(expect.any(HTMLElement), {
       keeper: alpha.keeper, worker: managed.name, generation: alpha.generation, revision: base.revision,
     }, expect.any(Function))
@@ -220,6 +238,7 @@ describe('VM inventory on the administrator screen', () => {
     expect(channel.dispose).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(calls.every(method => method === 'GET')).toBe(true)
+    expect(readers.size).toBe(0)
   })
 
   it('only links exact managed requests and makes the matching Task, Goal and tool searchable', async () => {

@@ -202,14 +202,9 @@ export function outputMonitor(t) {
     const reading = output?.playlists ? output.stereo_input : undefined;
     const feed = reading && output.playlists.radio;
     if (lastWindow?.feed === feed && lastWindow?.end === reading?.end_frame) return;
-    // A quiet pause in speech tells us nothing about recovery. Carry the
-    // last warning only across contiguous windows on the same live feed.
-    // The nearest nonzero peaks at the threshold are −60.2 and −59.9 dBFS.
-    const pause = reading && output.sound === "air" && lastWindow?.feed === feed
-      && lastWindow.end + output.fps / 2 === reading.end_frame
-      && reading.peak_dbfs.slice(0, 2).every(v => v === null || v < -60);
-    const low = pause ? lastWindow.low : reading?.low;
-    lastWindow = reading && { feed, end: reading.end_frame, low };
+    lastWindow = reading && { feed, end: reading.end_frame };
+    // A second desk polls less often than the encoder meters the signal.
+    const low = reading?.low ?? reading?.low_before_pause;
     panel.hidden = !reading;
     const channels = { left: t("Left", "왼쪽"), right: t("Right", "오른쪽"), mono: t("Mono", "모노") };
     Object.keys(channels).forEach((id, i) => {

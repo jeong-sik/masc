@@ -54,8 +54,16 @@ class StereoMeter:
         self.left = self.right = self.summed = self.count = 0
         self.last_low: dict[str, object] | None = None
         self.latest: dict[str, object] | None = None
+        self._cue: Cue | None = None
+        self._first_frame = 0
+        self._reminder: str | None = None
 
-    def add(self, block: bytes | None, end_frame: int) -> float | None:
+    def add(self, block: bytes | None, end_frame: int, cue: Cue | None) -> float | None:
+        # The encoder sees every block, including those between two status
+        # reads. Only the same uninterrupted recording can keep a reminder.
+        if cue != self._cue:
+            self._cue, self._first_frame = cue, end_frame
+            self._reminder = None
         # None is one complete block of digital silence. Compute the mono
         # sum in Python integers, retaining the half sample until display.
         peak = 0
@@ -89,6 +97,9 @@ class StereoMeter:
                 low = "right"
             elif self.summed < 2 * floor:
                 low = "mono"
+            # A window straddling a cut can describe more than one source.
+            single = self._cue is not None and self._first_frame <= end_frame - self.window + 1
+            self._reminder = low if single else None
         if low:
             self.count += 1
             self.last_low = {"input": low, "end_frame": end_frame}
@@ -97,6 +108,8 @@ class StereoMeter:
             "peak_dbfs": [_level(self.left), _level(self.right), _level(self.summed / 2)],
             "low": low, "low_windows": self.count, "last_low": self.last_low,
         }
+        if low is None and self._reminder:
+            self.latest["low_before_pause"] = self._reminder
         self.left = self.right = self.summed = 0
 
 

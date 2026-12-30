@@ -1082,6 +1082,42 @@ class LocalStudio(receiver.StationCase):
                 "low_windows": 5, "last_low": {"input": "left", "end_frame": 6 * window},
             })
             self.assertEqual(anti["low_windows"], 3)
+
+            # A second console can miss several complete windows. It
+            # should learn whether a recovery happened between its reads.
+            stream.sound.state = Sound.AIR
+            stream.sound.cue = Cue("one", Speech("first.mp3"), self.at, self.at + 60)
+            feed(1000, 0)
+            warning = reading()
+            feed(0, 0, 2 * window)
+            feed(32, -32)
+            pause = reading()
+            self.assertEqual(pause["low_before_pause"], "right")
+            self.assertIsNone(pause["low"])
+            self.assertEqual((pause["low_windows"], pause["last_low"]), (6, warning["last_low"]))
+            feed(1000, 1000)
+            feed(0, 0)
+            self.assertNotIn("low_before_pause", reading())
+            feed(-8192, 8192)
+            feed(0, 0)
+            self.assertEqual(reading()["low_before_pause"], "mono")
+            stream.sound.state = Sound.UNAPPROVED
+            feed(0, 0, 1)
+            stream.sound.state = Sound.AIR
+            feed(0, 0, window - 1)
+            self.assertNotIn("low_before_pause", reading())
+            feed(0, 1000, window - 1)
+            stream.sound.cue = Cue("two", Speech("second.mp3"), self.at, self.at + 60)
+            feed(0, 0, 1)
+            self.assertEqual(reading()["low"], "left")
+            feed(0, 0)
+            self.assertNotIn("low_before_pause", reading())
+            feed(0, 1000)
+            feed(0, 0, 3 * window)
+            self.assertEqual(reading()["low_before_pause"], "left")
+            stream._delivered(None, 1, stream.sound.silence, 0)
+            feed(0, 0, window - 1)
+            self.assertNotIn("low_before_pause", reading())
             stream.state = State.REVOKED
             self.assertNotIn("stereo_input", stream.report())
 

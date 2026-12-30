@@ -753,6 +753,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         const observer = new MutationObserver(() => {});
         observer.observe(banner, { childList: true, subtree: true, characterData: true });
         const quiet = { ...fail, low: null, peak_dbfs: [null, -60.2, -66.2] };
+        const pause = { ...quiet, low_before_pause: fail.low };
         const ok = output.stereo_input, feed = output.playlists.radio;
         let end = fail.end_frame;
         function show(peaks, sound = "air", radio = feed, windows = 1) {
@@ -763,8 +764,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
           return [!!banner.textContent, observer.takeRecords().length > 0];
         }
         const rows = [
-          show(fail), show(quiet), show(quiet), show(fail), show(ok),
-          show(fail), show(quiet, "unapproved"), show(fail), show(quiet, "air", feed, 2),
+          show(fail), show(pause), show(pause, "air", feed, 3), show(fail), show(ok),
+          // A healthy interval may have gone by between two quiet reads.
+          show(fail), show(quiet, "unapproved"), show(fail), show(quiet, "air", feed, 3),
           show(fail), show(quiet, "air", feed + "?other"),
         ];
         observer.disconnect();

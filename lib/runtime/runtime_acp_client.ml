@@ -29,12 +29,15 @@ type usage_source =
 type compaction_unknown =
   | Occupancy_decreased
   | Muse_journal_unreadable of Runtime_muse_session_log.error
+  | Kimi_application_unconfirmed
   | Kimi_session_record_unreadable of Runtime_kimi_session_log.error
 
 let compaction_unknown_to_string = function
   | Occupancy_decreased -> "context occupancy fell without a compaction report"
   | Muse_journal_unreadable err ->
     "Muse journal: " ^ Runtime_muse_session_log.error_to_string err
+  | Kimi_application_unconfirmed ->
+    "Kimi Code logged compaction activity without a confirmed main-agent application"
   | Kimi_session_record_unreadable err ->
     "Kimi Code session record: " ^ Runtime_kimi_session_log.error_to_string err
 ;;
@@ -125,7 +128,7 @@ let prompt_block_to_json = function
 (* What a prompt's answer leaves to read in the host's own record. *)
 type host_record_count =
   | No_host_record  (** The host keeps no record, or the prompt answered with an error. *)
-  | Host_record_read of { compactions : int }
+  | Host_record_read of Runtime_kimi_session_log.compactions
   | Host_record_unreadable of Runtime_kimi_session_log.error
 
 type host_record_reading =
@@ -700,7 +703,7 @@ let read_kimi_prompt_until_it_ends ~clock { Runtime_acp_connection.since; carrie
       read_after_answer ~name:__FUNCTION__ (fun () ->
         Runtime_kimi_session_log.read_prompt mark)
     in
-    let compactions = counted + record.compactions in
+    let compactions = Runtime_kimi_session_log.combine_compactions counted record.compactions in
     match record.turn_end with
     | None when Runtime_kimi_session_log.can_still_end next && began < deadline ->
       Eio.Time.sleep clock kimi_turn_end_poll_s;
@@ -713,7 +716,7 @@ let read_kimi_prompt_until_it_ends ~clock { Runtime_acp_connection.since; carrie
       let carried_compactions =
         match turn_end with
         | Some (Runtime_kimi_session_log.Turn_failed _) -> compactions
-        | Some (Turn_completed | Turn_cancelled) | None -> 0
+        | Some (Turn_completed | Turn_cancelled) | None -> Runtime_kimi_session_log.No_compactions
       in
       Ok (turn_end, compactions, { Runtime_acp_connection.since = next; carried_compactions })
   in
@@ -760,7 +763,7 @@ let mark_compaction_journal t ~session_id ~blocks =
       let carried_compactions =
         match last with
         | Some cursor -> cursor.Runtime_acp_connection.carried_compactions
-        | None -> 0
+        | None -> Runtime_kimi_session_log.No_compactions
       in
       let cursor = { Runtime_acp_connection.since; carried_compactions } in
       Hashtbl.replace counted_to session_id cursor;
@@ -1132,7 +1135,7 @@ let prompt
          (match turn_end with
           | Some (Runtime_kimi_session_log.Turn_failed failure) -> Host_recorded_failure failure
           | Some (Turn_completed | Turn_cancelled) | None ->
-            Host_record_counted (Host_record_read { compactions }))
+            Host_record_counted (Host_record_read compactions))
        | Error err ->
          (* A record that could not be read is marked afresh at the next prompt. *)
          Hashtbl.remove counted_to session_id;
@@ -1195,10 +1198,10 @@ let prompt
     let context_compaction =
       match host_count with
       | No_host_record -> usage_compaction
-      | Host_record_read { compactions } ->
-        either_compaction
-          usage_compaction
-          (if compactions = 0 then No_compaction_observed else Compacted)
+      | Host_record_read No_compactions -> usage_compaction
+      | Host_record_read Unconfirmed ->
+        either_compaction (Compaction_unknown Kimi_application_unconfirmed) usage_compaction
+      | Host_record_read (Applied _) -> Compacted
       | Host_record_unreadable err ->
         either_compaction
           (Compaction_unknown (Kimi_session_record_unreadable err))

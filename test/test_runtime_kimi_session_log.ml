@@ -2,9 +2,7 @@
    [agents/main/wire.jsonl]: the [metadata] record that opens the file, and the
    three records of one automatic compaction, with the fields they carried on
    2026-11-27. The summary text of [context.apply_compaction] is replaced,
-   because the reader reads only [type]. The reader counts
-   [full_compaction.begin] and [context.apply_compaction], so one whole
-   compaction is two records. *)
+   because the application event and its agent identify the replacement. *)
 
 open Alcotest
 module Log = Runtime_kimi_session_log
@@ -90,9 +88,18 @@ let mark_of home =
   | Error err -> failf "mark failed: %s" (Log.error_to_string err)
 ;;
 
+let compactions_t =
+  testable
+    (fun ppf -> function
+       | Log.No_compactions -> Format.pp_print_string ppf "none"
+       | Log.Unconfirmed -> Format.pp_print_string ppf "unconfirmed"
+       | Log.Applied n -> Format.fprintf ppf "applied %d" n)
+    ( = )
+;;
+
 let check_compactions name expected mark =
   check
-    (result int error_t)
+    (result compactions_t error_t)
     name
     (Ok expected)
     (Result.map (fun (record, _) -> record.Log.compactions) (Log.read_prompt mark))
@@ -168,6 +175,13 @@ let test_protocol_version_is_checked () =
       "another version"
       (Error (Log.Unsupported_protocol { path; found = Some "1.6"; supported = "1.5" }))
       (mark ());
+    write_file path
+      (text_of [ {|{"type":"metadata","protocol_version":"1.5","protocol_version":"1.6"}|} ]);
+    check
+      (result unit error_t)
+      "ambiguous protocol"
+      (Error (Log.Unsupported_protocol { path; found = None; supported = "1.5" }))
+      (mark ());
     write_file path (text_of [ binding_record ]);
     check
       (result unit error_t)
@@ -191,11 +205,11 @@ let test_counts_the_compactions_after_the_mark () =
       path
       (text_of ((metadata_record ~version:"1.5" :: binding_record :: compaction_records) @ [ prompt_record ]));
     let mark = mark_of home in
-    check_compactions "nothing written since the mark" 0 mark;
+    check_compactions "nothing written since the mark" Log.No_compactions mark;
     append_file path (text_of (prompt_record :: compaction_records));
-    check_compactions "one compaction's begin and apply records" 2 mark;
+    check_compactions "one compaction's begin and apply records" (Log.Applied 1) mark;
     append_file path (text_of compaction_records);
-    check_compactions "two compactions' records since the mark" 4 mark)
+    check_compactions "two compactions' records since the mark" (Log.Applied 2) mark)
 ;;
 
 let test_a_record_still_being_written_is_left_out () =
@@ -205,9 +219,9 @@ let test_a_record_still_being_written_is_left_out () =
     let mark = mark_of home in
     let began = List.nth compaction_records 0 in
     append_file path began;
-    check_compactions "a record without its newline" 0 mark;
+    check_compactions "a record without its newline" Log.No_compactions mark;
     append_file path "\n";
-    check_compactions "the same record once it ends" 1 mark)
+    check_compactions "the same record once it ends" Log.Unconfirmed mark)
 ;;
 
 let test_a_record_cut_by_the_mark_is_earlier_activity () =
@@ -218,9 +232,9 @@ let test_a_record_cut_by_the_mark_is_earlier_activity () =
     write_file path (text_of [ metadata_record ~version:"1.5" ] ^ String.sub began 0 half);
     let mark = mark_of home in
     append_file path (String.sub began half (String.length began - half) ^ "\n");
-    check_compactions "the rest of a record begun before the mark" 0 mark;
+    check_compactions "the rest of a record begun before the mark" Log.No_compactions mark;
     append_file path (text_of [ began ]);
-    check_compactions "a whole record after it" 1 mark)
+    check_compactions "a whole record after it" Log.Unconfirmed mark)
 ;;
 
 (* Each count returns where the next one starts, so consecutive counts see
@@ -234,19 +248,19 @@ let test_the_next_count_starts_where_this_one_stopped () =
     let began = List.nth compaction_records 0 in
     append_file path began;
     let second = next_of mark in
-    check_compactions "the first count" 2 mark;
-    check_compactions "nothing whole since the first count" 0 second;
+    check_compactions "the first count" (Log.Applied 1) mark;
+    check_compactions "nothing whole since the first count" Log.No_compactions second;
     append_file path "\n";
     let third = next_of second in
-    check_compactions "the record that ended after the first count" 1 second;
-    check_compactions "nothing since the second count" 0 third)
+    check_compactions "the record that ended after the first count" Log.Unconfirmed second;
+    check_compactions "nothing since the second count" Log.No_compactions third)
 ;;
 
 (* With [compaction_trigger_ratio] below the block ratio, Kimi Code runs the
    compaction after a step without waiting for it, so the apply and complete
-   records can land after the prompt's response. The prompt that started the
-   compaction counts it; the next prompt does not count it again. *)
-let test_a_compaction_counts_where_it_began () =
+   records can land after the prompt's response. Only the prompt that saw the
+   application reports a confirmed compaction. *)
+let test_a_compaction_counts_where_applied () =
   with_home (fun home ->
     let path = record_path home ~workspace ~id:session_id in
     write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
@@ -258,11 +272,41 @@ let test_a_compaction_counts_where_it_began () =
     in
     append_file path (text_of [ prompt_record; began ]);
     let next = next_of mark in
-    check_compactions "the prompt that began the compaction" 1 mark;
+    check_compactions "the prompt that began the compaction" Log.Unconfirmed mark;
     append_file path (text_of (rest @ [ prompt_record ]));
     (* The apply landed after the response. The compaction may summarize the
-       next prompt's input too, so that prompt counts it as well. *)
-    check_compactions "the apply after the response counts for the next prompt" 1 next)
+       next prompt's input too, so that prompt must invalidate retained context. *)
+    check_compactions "the apply after the response counts for the next prompt" (Log.Applied 1) next)
+;;
+
+let test_compaction_ownership () =
+  with_home (fun home ->
+    let path = record_path home ~workspace ~id:session_id in
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let slice label line expected =
+      let mark = mark_of home in
+      append_file path (text_of [ line ]);
+      check_compactions label expected mark
+    in
+    slice "a child does not replace the main context"
+      {|{"type":"context.apply_compaction","agentId":"child"}|} Log.No_compactions;
+    slice "unattributed application"
+      {|{"type":"context.apply_compaction"}|} Log.Unconfirmed;
+    slice "a completion without an application"
+      {|{"type":"full_compaction.complete","agentId":"main"}|} Log.Unconfirmed;
+    slice "application without a start"
+      {|{"type":"context.apply_compaction","agentId":"main"}|} (Log.Applied 1);
+    List.iter (fun line ->
+      let mark = mark_of home in
+      append_file path (text_of [ line ]);
+      match Log.read_prompt mark with
+      | Error (Log.Malformed_record _) -> ()
+      | Error err -> fail (Log.error_to_string err)
+      | Ok _ -> fail "ambiguous evidence was accepted")
+      [ {|{"type":"context.apply_compaction","type":"full_compaction.begin","agentId":"main"}|}
+      ; {|{"type":"context.apply_compaction","agentId":"main","agentId":"child"}|}
+      ; {|{"type":"turn.ended","reason":"completed","reason":"failed","agentId":"main"}|}
+      ])
 ;;
 
 let test_unreadable_slices () =
@@ -275,20 +319,20 @@ let test_unreadable_slices () =
     (match Log.read_prompt mark with
      | Error (Log.Malformed_record { byte_offset; _ }) ->
        check int "the bad record's offset" (String.length start) byte_offset
-     | Ok (record, _) -> failf "a record that is not JSON was read, count %d" record.Log.compactions
+     | Ok _ -> fail "a record that is not JSON was read"
      | Error err -> failf "expected a malformed record, got %s" (Log.error_to_string err));
     write_file path start;
     append_file path {|{"agentId":"main"}|};
     append_file path "\n";
     (match Log.read_prompt mark with
      | Error (Log.Malformed_record _) -> ()
-     | Ok (record, _) -> failf "a record without a type was read, count %d" record.Log.compactions
+     | Ok _ -> fail "a record without a type was read"
      | Error err -> failf "expected a malformed record, got %s" (Log.error_to_string err));
     write_file path (text_of [ metadata_record ~version:"1.5" ]);
     match Log.read_prompt mark with
     | Error (Log.Record_shrank { marked_at; _ }) ->
       check int "the length at the mark" (String.length start) marked_at
-    | Ok (record, _) -> failf "a shrunk record was read, count %d" record.Log.compactions
+    | Ok _ -> fail "a shrunk record was read"
     | Error err -> failf "expected a shrunk record, got %s" (Log.error_to_string err))
 ;;
 
@@ -307,7 +351,7 @@ let test_replacement_rejects_an_old_mark () =
      | Ok _ -> fail "the old mark was read against a different file");
     let settled = mark_of home in
     append_file path (text_of compaction_records);
-    check_compactions "a fresh mark follows the replacement" 2 settled)
+    check_compactions "a fresh mark follows the replacement" (Log.Applied 1) settled)
 ;;
 
 let turn_end_name = function
@@ -382,8 +426,8 @@ let test_failure_does_not_settle_the_next_prompt () =
     check string "a late ending needs its own start" "none" (read_turn_end current);
     append_file path (text_of [ prompt_record; completed_record ]);
     check string "the new prompt succeeds" "completed" (read_turn_end current);
-    check_compactions "keep the failed prompt's compactions" 2 current;
-    check_compactions "count them only once" 0 (next_of current))
+    check_compactions "keep the failed prompt's compactions" (Log.Applied 1) current;
+    check_compactions "count them only once" Log.No_compactions (next_of current))
 ;;
 
 let test_numbered_endings () =
@@ -401,7 +445,7 @@ let test_numbered_endings () =
     in
     append_file path (text_of [ second; weekly_limit_record ]);
     check string "old quota does not end the new turn" "none" (read_turn_end current);
-    check_compactions "count prior compactions" 2 current;
+    check_compactions "count prior compactions" (Log.Applied 1) current;
     let waiting = next_of current in
     append_file path (text_of
       [ {|{"type":"turn.ended","agentId":"sibling","turnId":1,"reason":"cancelled"}|}
@@ -411,7 +455,7 @@ let test_numbered_endings () =
     append_file path (text_of [ completed_record ]);
     check string "matched completion across reads" "completed" (read_turn_end still_waiting);
     check string "matched completion in one read" "completed" (read_turn_end current);
-    check_compactions "no prior compactions twice" 0 still_waiting;
+    check_compactions "no prior compactions twice" Log.No_compactions still_waiting;
     let fresh = next_of still_waiting in
     append_file path (text_of [ first; weekly_limit_record ]);
     (match Log.read_prompt fresh with
@@ -440,7 +484,7 @@ let test_unnumbered_overlap () =
     append_file path (text_of (prompt_record :: compaction_records @ [ weekly_limit_record ]));
     check string "overlapping unnumbered start cannot prove a failure" "none" (read_turn_end next);
     check string "overlap in one read" "none" (read_turn_end before);
-    check_compactions "overlap does not hide compactions" 2 next;
+    check_compactions "overlap does not hide compactions" (Log.Applied 1) next;
     let after = next_of next in
     check bool "waiting longer cannot identify an unnumbered overlap"
       false (Log.can_still_end after);
@@ -522,11 +566,11 @@ let test_numbered_turn_between_unnumbered_starts () =
     append_file path (text_of [ weekly_limit_record; completed_record ]);
     check string "a late failure cannot reach the third prompt" "none" (read_turn_end waiting);
     check string "reading both endings with the third start" "none" (read_turn_end third);
-    check_compactions "the overlap still has both compaction records" 2 third;
+    check_compactions "the overlap still has one application" (Log.Applied 1) third;
     let last = submit (next_of waiting) "last" in
     append_file path (text_of [ start "last"; completed_record ]);
     check string "the next isolated prompt completes" "completed" (read_turn_end last);
-    check_compactions "the earlier compaction stays counted" 0 last)
+    check_compactions "the earlier compaction stays counted" Log.No_compactions last)
 ;;
 
 let test_numbered_quota_with_late_unnumbered_start () =
@@ -605,7 +649,7 @@ let test_reattached_prompt () =
     let before = Log.expect_prompt (mark_of home) ~text:None in
     append_file path (text_of [ prompt_record; weekly_limit_record; completed_record ]);
     check string "a pre-existing prompt can still be waiting" "none" (read_turn_end before);
-    check_compactions "old compactions stay outside the mark" 0 before;
+    check_compactions "old compactions stay outside the mark" Log.No_compactions before;
     let drained = mark_of home in
     append_file path (text_of [ prompt_record; completed_record ]);
     check string "closed history is harmless" "completed" (read_turn_end drained))
@@ -638,6 +682,17 @@ let test_incomplete_agent_id () =
       check string label expected (read_turn_end before);
       check string (label ^ " across slices") expected (read_turn_end pending)
     in
+    check_pair "a child pair cannot own a main submission" binding_record other
+      {|{"type":"turn.ended","agentId":"sibling","turnId":0,"reason":"completed"}|} "none";
+    check_pair "an unidentified pair cannot own a main submission" binding_record unnamed
+      missing_agent_end "none";
+    write_file path (text_of [ metadata_record ~version:"1.5"; binding_record ]);
+    let mark = Log.expect_prompt (mark_of home) ~text:None in
+    append_file path (text_of [ other; named; weekly_limit_record ]);
+    (match Log.read_prompt mark with
+     | Ok ({ turn_end = Some (Log.Turn_failed { quota_evidence = Log.Non_retryable_quota; _ }); _ }, _) -> ()
+     | Ok _ -> fail "a child consumed the pending main submission"
+     | Error err -> fail (Log.error_to_string err));
     check_pair "late named failure after an unidentified start" unnamed prompt_record
       weekly_limit_record "none";
     check_pair "same number with unknown earlier agent" unnamed named weekly_limit_record "none";
@@ -655,7 +710,7 @@ let test_history_hole_around_open_key () =
       let before = Log.expect_prompt (mark_of home) ~text:None in
       append_file path (text_of (started :: compaction_records @ [ weekly_limit_record ]));
       check string "a damaged row cannot hide a duplicate key" "none" (read_turn_end before);
-      check_compactions "only new compactions count" 2 before;
+      check_compactions "only new compactions count" (Log.Applied 1) before;
       let next = match Log.mark_next_prompt (next_of before) with
         | Ok m -> Log.expect_prompt m ~text:(Some "B")
         | Error err -> fail (Log.error_to_string err)
@@ -673,7 +728,7 @@ let test_unreadable_history () =
     append_file path (text_of (prompt_record :: weekly_limit_record :: compaction_records));
     check string "incomplete history cannot settle an unnumbered turn" "none"
       (read_turn_end before);
-    check_compactions "read new compactions even with an incomplete history" 2 before;
+    check_compactions "read new compactions even with an incomplete history" (Log.Applied 1) before;
     let next = next_of before in
     append_file path (text_of [ text_b; completed_record ]);
     check string "numbered turns can still settle" "completed" (read_turn_end next))
@@ -695,7 +750,7 @@ let test_input_attribution () =
     let late, waiting = read before in
     check string "a different input cannot prove quota" "none" (turn_end_name late.turn_end);
     check int "keep the late start" 1 late.starts;
-    check int "keep the late compactions" 2 late.compactions;
+    check compactions_t "keep the late application" (Log.Applied 1) late.compactions;
     append_file path (text_of [ current; old; weekly_limit_record ]);
     let still_pending, started = read waiting in
     check string "old pair cannot settle a confirmed start" "none"
@@ -704,7 +759,7 @@ let test_input_attribution () =
     let accepted, _ = read started in
     check string "the matching ending settles across reads" "completed" (turn_end_name accepted.turn_end);
     check bool "input confirmation survives the split" true (Log.can_still_end started);
-    check int "compactions are not counted twice" 0 accepted.compactions;
+    check compactions_t "compactions are not counted twice" Log.No_compactions accepted.compactions;
     let submit previous text =
       match Log.mark_next_prompt previous with
       | Ok m -> Log.expect_prompt m ~text:(Some text)
@@ -887,6 +942,10 @@ for line in sys.stdin:
             answer_then_record(mid, current + completed)
             continue
         append(current)
+        if "begin-only" in text:
+            append(COMPACTION.splitlines(keepends=True)[0])
+        if "apply-only" in text:
+            append(COMPACTION.splitlines(keepends=True)[1])
         if "compact" in text:
             append(COMPACTION)
         if "fail" in text:
@@ -982,6 +1041,23 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
               | Ok result -> result.Runtime_acp_client.context_compaction
               | Error err -> failf "prompt failed: %s" (Runtime_acp_error.error_to_string err)
             in
+            (match
+               Runtime_acp_client.prompt client ~session_id:session.session_id
+                 ~blocks:[ Runtime_acp_protocol.Text_block "weekly begin-only" ]
+                 ~prior_context_used:20000 ()
+             with
+             | Error (Runtime_acp_error.Host_turn_failed _) -> ()
+             | Error err -> fail (Runtime_acp_error.error_to_string err)
+             | Ok _ -> fail "the host refused this turn");
+            (match prompt ~prior:20000 "carry on used=30000" with
+             | Runtime_acp_client.Compaction_unknown Runtime_acp_client.Kimi_application_unconfirmed -> ()
+             | other -> failf "carrying a start must preserve uncertainty: %s" (compaction_name other));
+            (match prompt ~prior:30000 "begin-only used=40000" with
+             | Runtime_acp_client.Compaction_unknown Runtime_acp_client.Kimi_application_unconfirmed -> ()
+             | other -> failf "a start cannot prove application: %s" (compaction_name other));
+            (match prompt ~prior:40000 "apply-only used=50000" with
+             | Runtime_acp_client.Compacted -> ()
+             | other -> failf "the delayed application was lost: %s" (compaction_name other));
             (* The count rose past the previous prompt's: only the record shows
                the compaction. *)
             check
@@ -1145,9 +1221,10 @@ let () =
             `Quick
             test_the_next_count_starts_where_this_one_stopped
         ; test_case
-            "a compaction counts where it began and where it was applied"
+            "only the application confirms a split compaction"
             `Quick
-            test_a_compaction_counts_where_it_began
+            test_a_compaction_counts_where_applied
+        ; test_case "only an unambiguous main application counts" `Quick test_compaction_ownership
         ; test_case "another file cannot reuse the old mark" `Quick test_replacement_rejects_an_old_mark
         ; test_case "slices that cannot be read" `Quick test_unreadable_slices
         ; test_case "how the prompt ended" `Quick test_reads_how_the_prompt_ended

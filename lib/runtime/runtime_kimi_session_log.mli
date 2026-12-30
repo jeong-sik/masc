@@ -16,15 +16,17 @@
     [metadata] record carrying the format's [protocol_version]. Each compaction
     writes [full_compaction.begin] when it starts, [context.apply_compaction]
     when the summary replaces the context, and [full_compaction.complete].
-    [read_prompt] counts begin and apply records after the file observation
-    made by {!mark}. The apply record can arrive after a prompt responds,
-    during the next prompt. The reader includes it because that prompt can
-    already have sent input against the old context. The returned mark
+    [read_prompt] counts only main-agent applications after {!mark}. An
+    incomplete sequence still calls for resending held input. The apply
+    record can arrive during the next prompt. The reader includes it
+    because the prompt can already have sent input against the old context.
+    The returned mark
     advances to the end of the last complete line in the same file.
 
     The format is the host's own and has no published schema. This module
     requires the [protocol_version] it was checked against and reports
-    anything else as an {!error}. *)
+    anything else as an {!error}. Duplicate JSON keys are ambiguous and
+    cannot supply evidence. *)
 
 type error =
   | Home_unavailable
@@ -127,18 +129,29 @@ type turn_end =
   | Turn_cancelled
   | Turn_failed of turn_failure
 
+(** Evidence about the main agent's context since the mark. A start, a
+    completion without an observed application, or a missing agent ID can
+    invalidate held inputs without proving a replacement. *)
+type compactions =
+  | No_compactions
+  | Unconfirmed
+  | Applied of int  (** Number of main-agent [context.apply_compaction] rows. *)
+
+(** Combine disjoint journal slices. A confirmed application remains
+    confirmed across an inconclusive read. *)
+val combine_compactions : compactions -> compactions -> compactions
+
 type prompt_record =
   { starts : int
       (** Complete [turn.prompt] rows in this slice, including those left
           uncounted by earlier calls. Only a fresh start can supply an ending. *)
-  ; compactions : int
-      (** [full_compaction.begin] and [context.apply_compaction] records. One
-          compaction can count twice, or once in each of two prompts when its
-          apply record lands after the prompt's response. *)
+  ; compactions : compactions
   ; turn_end : turn_end option
       (** The [turn.ended] record of the last prompt that started after the
-          mark ([turn.prompt]). A numbered start accepts only the same
-          [turnId] and [agentId]. An unrelated end leaves that start pending.
+          mark ([turn.prompt]). Only an explicit [agentId] of [main] can
+          own the submission. An unidentified start still participates in
+          overlap checks. A numbered start accepts only the same [turnId]
+          and [agentId]. An unrelated end leaves that start pending.
           A matching numbered end takes precedence over an unnumbered
           start in the same agent. A missing agent ID cannot distinguish
           overlapping starts or establish a match to a named agent.

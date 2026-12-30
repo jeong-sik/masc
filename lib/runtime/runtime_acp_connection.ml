@@ -40,7 +40,7 @@ type usage_journal =
 
 type kimi_prompt_cursor =
   { since : Runtime_kimi_session_log.mark
-  ; carried_compactions : int
+  ; carried_compactions : Runtime_kimi_session_log.compactions
   }
 
 (* Where a host that counts usage too rarely to show its compactions records

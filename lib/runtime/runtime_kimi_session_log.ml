@@ -117,6 +117,22 @@ let locate root ~session_id =
     | paths -> Error (Session_record_ambiguous { session_id; paths }))
 ;;
 
+module Journal_json = Runtime_official_client_json.Make (struct
+    type t = string
+    let protocol ~stage:_ ~detail = detail
+  end)
+
+let parse_record ~byte_offset line =
+  match Yojson.Safe.from_string line with
+  | exception Yojson.Json_error detail -> Error (Malformed_record { byte_offset; detail })
+  | json ->
+    let* () =
+      Journal_json.validate_unique_object_keys ~stage:"Kimi journal" ~path:"record" json
+      |> Result.map_error (fun detail -> Malformed_record { byte_offset; detail })
+    in
+    Ok json
+;;
+
 let string_field key json = Json_util.get_string json key
 
 let int_field key = function
@@ -155,9 +171,9 @@ let check_protocol path ic =
   match In_channel.input_line ic with
   | None -> unsupported None
   | Some first ->
-    (match Yojson.Safe.from_string first with
-     | exception Yojson.Json_error _ -> unsupported None
-     | json ->
+    (match parse_record ~byte_offset:0 first with
+     | Error _ -> unsupported None
+     | Ok json ->
        (match string_field "type" json, string_field "protocol_version" json with
         | Some "metadata", Some version when String.equal version supported_protocol_version ->
           Ok ()
@@ -337,10 +353,24 @@ type turn_end =
   | Turn_cancelled
   | Turn_failed of turn_failure
 
+type compactions =
+  | No_compactions
+  | Unconfirmed
+  | Applied of int
+
+let combine_compactions a b =
+  match a, b with
+  | Applied n, Applied m -> Applied (n + m)
+  | (Applied _ as count), (Unconfirmed | No_compactions)
+  | (Unconfirmed | No_compactions), (Applied _ as count) -> count
+  | Unconfirmed, (Unconfirmed | No_compactions)
+  | No_compactions, Unconfirmed -> Unconfirmed
+  | No_compactions, No_compactions -> No_compactions
+;;
+
 type record =
   | Prompt_started of turn_key * string option
-  | Compaction_began
-  | Compaction_applied
+  | Compaction of compactions
   | Turn_ended of turn_key * turn_end
   | Other_event
 
@@ -390,6 +420,7 @@ let turn_key ~byte_offset json =
   | `Assoc fields ->
     let* agent = match List.assoc_opt "agentId" fields with
       | None -> Ok None
+      | Some (`String s) when String.trim s = "" -> Ok None
       | Some (`String s) -> Ok (Some s)
       | Some _ -> invalid "turn record has a non-string agentId"
     in
@@ -413,22 +444,29 @@ let single_text_input = function
   | _ -> None
 ;;
 
+let compaction_for_main json evidence =
+  match string_field "agentId" json with
+  | Some "main" -> Compaction evidence
+  | None -> Compaction Unconfirmed
+  | Some agent when String.trim agent = "" -> Compaction Unconfirmed
+  | Some _ -> Other_event
+;;
+
 let decode_record ~byte_offset line =
-  match Yojson.Safe.from_string line with
-  | exception Yojson.Json_error detail -> Error (Malformed_record { byte_offset; detail })
-  | json ->
-    (match string_field "type" json with
-     | Some "turn.prompt" ->
-       let* key = turn_key ~byte_offset json in
-       Ok (Prompt_started (key, single_text_input json))
-     | Some "full_compaction.begin" -> Ok Compaction_began
-     | Some "context.apply_compaction" -> Ok Compaction_applied
-     | Some "turn.ended" ->
-       let* key = turn_key ~byte_offset json in
-       let* turn_end = decode_turn_end ~byte_offset json in
-       Ok (Turn_ended (key, turn_end))
-     | Some _ -> Ok Other_event
-     | None -> Error (Malformed_record { byte_offset; detail = "no string \"type\" field" }))
+  let* json = parse_record ~byte_offset line in
+  match string_field "type" json with
+  | Some "turn.prompt" ->
+    let* key = turn_key ~byte_offset json in
+    Ok (Prompt_started (key, single_text_input json))
+  | Some "context.apply_compaction" -> Ok (compaction_for_main json (Applied 1))
+  | Some ("full_compaction.begin" | "full_compaction.complete") ->
+    Ok (compaction_for_main json Unconfirmed)
+  | Some "turn.ended" ->
+    let* key = turn_key ~byte_offset json in
+    let* turn_end = decode_turn_end ~byte_offset json in
+    Ok (Turn_ended (key, turn_end))
+  | Some _ -> Ok Other_event
+  | None -> Error (Malformed_record { byte_offset; detail = "no string \"type\" field" })
 ;;
 
 (* The next count starts after the last newline read, so a record the host
@@ -443,7 +481,7 @@ let next_mark m ~start slice =
 
 type prompt_record =
   { starts : int
-  ; compactions : int
+  ; compactions : compactions
   ; turn_end : turn_end option
   }
 
@@ -532,7 +570,7 @@ let recover_open_turns m ~before =
             (match decode_record ~byte_offset line with
              | Ok (Prompt_started (key, _)) -> read history (add_start open_turns key)
              | Ok (Turn_ended (key, _)) -> read history (fst (close_start open_turns key))
-             | Ok (Compaction_began | Compaction_applied | Other_event) -> read history open_turns
+             | Ok (Compaction _ | Other_event) -> read history open_turns
              | Error _ -> read Incomplete open_turns)
       in
       read Recovered Open_turns.empty)
@@ -542,7 +580,13 @@ let recover_open_turns m ~before =
    A numbered start owns its exact key. An unnumbered one needs to be
    the only open turn for this agent for its entire lifetime. *)
 let begin_turn m record ~byte_offset key text =
-  let m, eligible = attribute_start m ~byte_offset text in
+  (* Rows for another agent cannot consume a pending main submission,
+     even with identical input. Keep unnamed starts for overlap checks. *)
+  let m, eligible =
+    match key.agent with
+    | Some "main" -> attribute_start m ~byte_offset text
+    | Some _ | None -> m, false
+  in
   let awaiting_end =
     if eligible then
       let ambiguous =
@@ -584,17 +628,14 @@ let read_prompt m =
                else Ok m
              in
              Ok (begin_turn m record ~byte_offset key text)
-           (* Kimi compacts after a step without waiting when
-              compaction_trigger_ratio is below the block ratio, so the apply
-              record can land after the prompt's response and be read with
-              the next prompt. Both records count: a compaction begun in one
-              prompt and applied in the next may summarize the next one's
-              input too, and counting both costs one more whole World State. *)
-           | Compaction_began | Compaction_applied ->
-             Ok (m, { record with compactions = record.compactions + 1 })
+           (* Kimi can apply a summary during the next prompt. The earlier
+              start can invalidate retention but only the apply counts. *)
+           | Compaction observed ->
+             let compactions = combine_compactions record.compactions observed in
+             Ok (m, { record with compactions })
            | Turn_ended (key, turn_end) -> Ok (end_turn m record key turn_end)
            | Other_event -> Ok state))
-      (Ok (m, { starts = 0; compactions = 0; turn_end = None }))
+      (Ok (m, { starts = 0; compactions = No_compactions; turn_end = None }))
       (complete_lines ~start ~offset:m.offset slice)
   in
   Ok (record, next_mark m ~start slice)

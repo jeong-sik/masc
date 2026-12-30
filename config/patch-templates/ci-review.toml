@@ -1,0 +1,33 @@
+# docs/examples/lane-addons/ci-runs.toml의 Webhook 설치와 짝을 이룬다.
+# 그룹과 Keeper 이름은 패치베이에서 바꿀 수 있다.
+[patch]
+name = "GitHub Actions · 검사 결과별 인계"
+description = "성공은 검토 그룹, 실패는 개발 그룹, 취소·시간 초과·조치 요청·시작 오류는 담당자에게 알려요. 작업 전 PR의 현재 커밋과 실행 차수를 확인하세요."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "data-prism"
+
+[[cables]]
+id = "ci-passed"
+from = "addon:review-pipeline/ci-runs.out.passed"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "ci-failed"
+from = "addon:review-pipeline/ci-runs.out.failed"
+to = "group:builders.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "ci-undecided"
+from = "addon:review-pipeline/ci-runs.out.undecided"
+to = "keeper:coordinator.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false

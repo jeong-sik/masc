@@ -175,7 +175,7 @@
 .ms-loop.is-on summary {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 /* A and B have their own rows. Leave the number and its native spinner the rest of each row. */
 .ms-loop input {width:4em;flex:auto;padding-inline:4px}
-.ms-practice [aria-pressed=true],.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
+.ms-practice [aria-pressed=true],.ms-loop [aria-pressed=true],.ms-edit-row [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 .ms-arrangement {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);background:var(--bg-1);border-bottom:1px solid var(--line-2);flex:none}
 .ms-arr-title,.ms-arr-ruler {height:32px;background:var(--bg-2);position:relative}
 .ms-arr-title {display:flex;align-items:center;gap:7px;border-right:1px solid var(--line-2);padding:0 8px 0 11px}

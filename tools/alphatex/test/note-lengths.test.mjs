@@ -38,11 +38,11 @@ test('written lengths halve, double and take a dot, and a tie goes to the next b
 
 test('copied bars hold what sounds in them, keep their rests and strings, and fit another resolution', () => {
   const track = { id: 'lead', channel: 0, notes: [note('before', 0, 60, 2400), note('in', 2400, 64, 480), note('held', 3360, 67, 960)] }
-  const clip = barClip(480, { startTick: 1920, endTick: 3840 }, [track], () => new Map([['in', 2]]))
+  const clip = barClip(480, { startTick: 1920, endTick: 3840 }, [track], () => new Map([['in', 2]]), () => new Map([['in', 'slide']]))
   assert.equal(clipLength(clip, 960), 3840)
-  assert.deepEqual(laneNotes(clip, clip.lanes[0], 0, 960).map(n => [n.tick, n.duration, n.pitch, n.string]),
-    [[0, 960, 60, undefined], [960, 960, 64, 2], [2880, 960, 67, undefined]])
-  assert.deepEqual(barClip(480, { startTick: 9600, endTick: 11520 }, [track], () => new Map()).lanes[0].notes, [])
+  assert.deepEqual(laneNotes(clip, clip.lanes[0], 0, 960).map(n => [n.tick, n.duration, n.pitch, n.string, n.join]),
+    [[0, 960, 60, undefined, undefined], [960, 960, 64, 2, 'slide'], [2880, 960, 67, undefined, undefined]])
+  assert.deepEqual(barClip(480, { startTick: 9600, endTick: 11520 }, [track], () => new Map(), () => new Map()).lanes[0].notes, [])
 })
 
 test('room for other bars leaves what sounds on either side of them', () => {
@@ -58,7 +58,7 @@ test('room for other bars leaves what sounds on either side of them', () => {
 
 test('bars of every track go back to their own, also when only one could be copied', () => {
   const lead = { id: 'lead', name: 'Lead', channel: 0, notes: [note('a', 0, 60, 480)] }, other = { ...lead, id: 'other' }
-  const clip = barClip(960, { startTick: 0, endTick: 3840 }, [lead], () => new Map())
+  const clip = barClip(960, { startTick: 0, endTick: 3840 }, [lead], () => new Map(), () => new Map())
   const to = clip => landing(clip, [lead, other], other).map(({ t }) => t.id)
   assert.deepEqual([to(clip), to({ ...clip, every: true })], [['other'], ['lead']])
   assert.equal(landing({ ...clip, every: true }, [other], other)[0].t, undefined)

@@ -30,6 +30,8 @@ const notes = [
     entry('짧게', '[data-edit=shorter]', '+', { score: true }),
     entry('점', '[data-edit=dot]', '.', { score: true }),
     entry('다음 박까지 잇기', '[data-edit=hold]', 'L'),
+    entry('슬라이드', '[data-edit=slide]', 'S', { score: true }),
+    entry('해머온 · 풀오프', '[data-edit=hammer]', 'H', { score: true }),
     entry('쉼표로 바꾸기', '[data-edit=rest]', 'R'),
   ],
   [

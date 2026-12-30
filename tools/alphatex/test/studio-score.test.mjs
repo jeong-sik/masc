@@ -47,7 +47,7 @@ test('a copied chord keeps each string at a different destination resolution and
   const run = await workspace(t)
   const song = await run({ op: 'new', title: 'Paste', instrument: 'guitar' })
   const source = [note('upper', 480, 64, 240), note('lower', 480, 60, 480)]
-  const phrase = phraseOf(source, 480, () => ({ start: 480, ticks: 480 }), new Map([['upper', 2], ['lower', 3]]))
+  const phrase = phraseOf(source, 480, () => ({ start: 480, ticks: 480 }), new Map([['upper', 2], ['lower', 3]]), new Map())
   const copies = placed(phrase, song.ppq, song.ppq)
   const notes = copies.map(({ string, ...copy }, index) => ({ ...copy, id: 'copy-' + index }))
   const lead = { ...song.parts[0], notes }

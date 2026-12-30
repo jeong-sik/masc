@@ -34,18 +34,50 @@ function markTime(parent, x, y, value) {
   if (value.triplet) label(parent, x, y, '3', 'ms-sheet-tuplet')
   if (value.exactTicks) label(parent, x, y, value.ticks + 't', 'ms-sheet-fine')
 }
-function arc(parent, x, y, right, side) {
+function arc(parent, x, y, right, side, end = y) {
   const bend = side * Math.min(staffSpace, (right - x) / 3)
-  const cx = (x + right) / 2
-  svg(parent, 'path', { d: 'M' + x + ' ' + y + 'Q' + cx + ' ' + (y + bend) + ' ' + right + ' ' + y +
-    'Q' + cx + ' ' + (y + bend + side * 3) + ' ' + x + ' ' + y })
+  const cx = (x + right) / 2, cy = (y + end) / 2 + bend
+  svg(parent, 'path', { d: 'M' + x + ' ' + y + 'Q' + cx + ' ' + cy + ' ' + right + ' ' + end +
+    'Q' + cx + ' ' + (cy + side * 3) + ' ' + x + ' ' + y })
 }
-function noteTarget(parent, { note, name }, state, part, x, y, detail, members = [note]) {
+// A slide or a hammer up to this note. Its half before a bar line belongs to the bar
+// there, so that each bar can be drawn alone. `at` gives the height of a degree.
+const slant = 3
+function joinTo(parent, bar, { note, from }, right, end, at, tab) {
+  if (!from) return
+  const within = from.note.tick + from.note.duration > bar.startTick
+  const up = note.pitch > from.note.pitch ? 1 : -1, start = at(from.degree)
+  const origin = bar.columns.findLast(({ tick, heads }) => tick < note.tick && heads.some(head => head.note === from.note))
+  const x = within && origin ? xAt(bar, origin.tick) + 9 + (tab ? 0 : origin.heads.find(head => head.note === from.note).dots * 5)
+    : bar.left + bar.signature + 2
+  const y = within && origin ? start : (start + end) / 2
+  joinInk(parent, from.kind, up, x, y, right, end, tab, !within || !origin)
+}
+function joinFrom(parent, bar, { note, to }, left, start, at, tab) {
+  if (!to) return
+  if (!to.note) {
+    // Nothing follows on this string yet.
+    if (tab) joinInk(parent, to.kind, 1, left, start, left + 9, start, tab, true)
+    return
+  }
+  if (to.note.tick < bar.endTick) return
+  const up = to.note.pitch > note.pitch ? 1 : -1
+  joinInk(parent, to.kind, up, left, start, bar.right - 2, (start + at(to.degree)) / 2, tab, false)
+}
+function joinInk(parent, kind, up, x, y, right, end, tab, isRest) {
+  const ink = group(parent, 'ms-sheet-join')
+  ink.dataset.join = kind
+  if (kind === 'slide') return void line(ink, x, y + (tab ? up * slant : 0), right, end - (tab ? up * slant : 0), 1.4)
+  arc(ink, x, y - 7, right, -1, end - 7)
+  if (tab && !isRest) label(ink, (x + right) / 2, y - 13, up > 0 ? 'H' : 'P', 'ms-sheet-fine')
+}
+const joinNames = { slide: '슬라이드', hammer: '해머온·풀오프' }
+function noteTarget(parent, { note, name, to }, state, part, x, y, detail, members = [note]) {
   const target = group(parent, 'ms-sheet-note')
   state.targets.push({ target, members })
   target.dataset.noteId = note.id
   target.dataset.part = part
-  const title = name + ' · ' + detail + note.duration + ' ticks'
+  const title = name + ' · ' + detail + note.duration + ' ticks' + (to ? ' · ' + joinNames[to.kind] : '')
   svg(target, 'title', {}, title)
   target.setAttribute('aria-label', title)
   box(target, x - 10, y - 8, 20, 16, 'ms-sheet-hit', 4)
@@ -72,6 +104,9 @@ function staffHead(parent, page, state, bar, row, x, head, up) {
   const side = up ? 1 : -1, tieY = y + side * 7
   if (head.incoming && bar.startTick === head.tick) arc(target, bar.left + bar.signature + 2, tieY, left - 7, side)
   if (head.outgoing) arc(target, left + 7, tieY, xAt(bar, head.tick + head.ticks) - 6, side)
+  const at = degree => staffY(row, degree)
+  joinTo(target, bar, head, left - (head.sign ? 21 + head.column * staffSpace : 8), y, at)
+  joinFrom(target, bar, head, left + 8 + head.dots * 5, y, at)
 }
 
 function tabHeads(parent, page, state, bar, row, column, x) {
@@ -88,6 +123,8 @@ function tabHeads(parent, page, state, bar, row, column, x) {
     const text = head.incoming ? '(' + finger.fret + ')' : finger.fret
     label(target, x, y + 4.5, text, 'ms-sheet-number')
     if (!page.staff && head.outgoing) arc(target, x + 7, y + 3, xAt(bar, column.tick + head.ticks) - 6, 1)
+    joinTo(target, bar, head, x - 9, y, () => y, true)
+    joinFrom(target, bar, head, x + 9, y, () => y, true)
   }
 }
 

@@ -1,8 +1,8 @@
 // The same bars in up to three versions, to hear them one after the other in one place.
 // One version is in the song at a time, and what is edited there belongs to it. Each of
 // the others is the state that the song was in when it was left, as a step to undo is.
-import { emptySheet, instrumentFor, playable, sameScoreValue, stringsFor, withSection } from '../studio-sheet.mjs'
-import { fields, fingering, keptNotation, notesIn, rewritten } from './score-draft.mjs'
+import { emptySheet, instrumentFor, joinsFor, playable, sameScoreValue, stringsFor, withSection } from '../studio-sheet.mjs'
+import { fields, fingering, keptNotation, notesIn, rewritten, withJoins } from './score-draft.mjs'
 import { joined } from './section-keys.mjs'
 import { isSameState } from './song-merge.mjs'
 
@@ -39,15 +39,19 @@ export function withBarsOf(draft, state, range) {
     })
     for (const note of left.values()) changes.push([undefined, note])
     if (changes.length) edits.set(track, changes)
-    if (then.length) strung.push({ id: track.id, notes: then, strings: stringsFor(state.sheet ?? emptySheet, other) })
+    if (then.length) strung.push({ id: track.id, notes: then, strings: stringsFor(state.sheet ?? emptySheet, other),
+      joins: joinsFor(state.sheet ?? emptySheet, other) })
   }
   let next = edits.size ? keptNotation(rewritten(draft, edits)) : draft
-  for (const { id, notes, strings } of strung) {
+  for (const { id, notes, strings, joins } of strung) {
     const track = lanes(next).find(item => item.id === id), instrument = instrumentFor(next.sheet ?? emptySheet, track)
     const now = stringsFor(next.sheet ?? emptySheet, track)
     const positions = notes.filter(note => strings.get(note.id) !== now.get(note.id) && playable(instrument, strings.get(note.id), note.pitch))
       .map(note => ({ id: note.id, string: strings.get(note.id) }))
     if (positions.length) next = fingering(next, track, positions)
+    const before = joinsFor(next.sheet ?? emptySheet, track)
+    const choices = notes.filter(note => joins.get(note.id) !== before.get(note.id)).map(note => [note.id, joins.get(note.id)])
+    if (choices.length) next = withJoins(next, track, choices)
   }
   const sections = sectionsIn(state.sheet, range)
   if (sameScoreValue(sectionsIn(next.sheet, range), sections)) return next
@@ -57,8 +61,8 @@ export function withBarsOf(draft, state, range) {
 
 // Whether these bars hold the same notes, strings, keys and chords in both states.
 const written = (state, range) => ({ sections: sectionsIn(state.sheet, range), notes: Object.fromEntries(lanes(state).flatMap(track => {
-  const strings = stringsFor(state.sheet ?? emptySheet, track)
-  return notesIn(track, range).map(note => [track.id + ' ' + note.id, [...fields.map(name => note[name]), strings.get(note.id)]])
+  const strings = stringsFor(state.sheet ?? emptySheet, track), joins = joinsFor(state.sheet ?? emptySheet, track)
+  return notesIn(track, range).map(note => [track.id + ' ' + note.id, [...fields.map(name => note[name]), strings.get(note.id), joins.get(note.id)]])
 })) })
 export const isSameIn = (range, a, b) => sameScoreValue(written(a, range), written(b, range))
 

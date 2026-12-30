@@ -4,6 +4,9 @@ const softest = 15, increment = 16
 export const dynamics = ['ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff']
   .map((mark, index) => ({ mark, index, velocity: softest + index * increment }))
 
+// What the fretting hand sounds is one mark softer than a pick.
+export const unpicked = velocity => Math.max(1, velocity - increment)
+
 // GP gives a chord one mark. A tied note belongs to an earlier attack.
 export function attackDynamic(notes, tick) {
   let loudest = 0

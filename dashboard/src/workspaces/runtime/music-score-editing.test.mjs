@@ -1018,3 +1018,18 @@ it('strikes a note just written again with C, also when another one waits right 
   const { notes: { Lead } } = await saved(), [[, pitch]] = Lead
   expect(Lead).toEqual([[0, pitch, 480], [480, pitch, 480]])
 })
+
+it('slides from the note just typed into the one behind it, on one string, until the key says otherwise', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 71)])])
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  press(host, 'a')
+  type(field, 'Delete', '5', 's')
+  expect(host.querySelector('[data-el=paper] [data-join=slide]')).toBeTruthy()
+  type(field, 's')
+  expect(host.querySelector('[data-el=paper] [data-join]')).toBeNull()
+  type(field, 's', 'h')
+  const { positions } = (await saved()).sheet.staves.find(staff => staff.id === 'lead')
+  expect(positions.map(({ id, join }) => [id === 'b', join]).sort()).toEqual([[false, 'hammer'], [true, undefined]])
+  expect(new Set(positions.map(({ string }) => string)).size).toBe(1)
+})

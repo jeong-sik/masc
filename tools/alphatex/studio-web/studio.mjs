@@ -8,12 +8,13 @@ import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { keepMenusInside } from './menu-place.mjs'
-import { contextMenu, isMenuKey } from './context-menu.mjs'
+import { contextMenu, isMenuKey, onMac } from './context-menu.mjs'
 import { playbackPreparation } from './playback.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName, rollRows } from './piano-roll.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { trackPanel, trackChoice } from './track-panel.mjs'
+import { joining } from './note-joins.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
@@ -21,13 +22,13 @@ import { barTakes, isSameIn, takeKeys, takeNames } from './bar-takes.mjs'
 import { takeButtons } from './take-buttons.mjs'
 import { toolChoice } from './tool-choice.mjs'
 import { lengthSteps, lengthened, untilNextBeat } from './note-lengths.mjs'
-import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, rewritten, transformed } from './score-draft.mjs'
-import { emptySheet, instrumentFor, playable, sameScoreValue, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
+import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, rewritten, transformed, withJoins } from './score-draft.mjs'
+import { emptySheet, instrumentFor, joinedStaves, joinsFor, playable, sameScoreValue, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { scoreLesson, steps } from './score-lesson.mjs'
 import { manual } from './studio-manual.mjs'
-import { fretAt } from './score-fingering.mjs'
+import { fingersFor, fretAt } from './score-fingering.mjs'
 import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
 import { beatFrom, beatUntil, spanOf, struckAt, struckBefore, struckIn, withoutBeats, withRoom } from './note-beats.mjs'
 import { noteTime } from './roll-readout.mjs'
@@ -741,7 +742,7 @@ export function mountStudio(host, bridge) {
     // the source and pending edits are needed to rebuild its MIDI tracks.
     const { kind, sheet, trackNames } = timing
     return playback.make({
-      doc: { kind, trackNames, sheet: sheet && { clock: sheet.clock, endTick: sheet.endTick } },
+      doc: { kind, trackNames, sheet: sheet && { clock: sheet.clock, endTick: sheet.endTick, staves: joinedStaves(sheet) } },
       source: song.midi, edits: sourceEdits(), parts: draft.parts, tracks,
       sounds: trackSounds(draft.tracks), lasts: maxTick,
     })
@@ -909,6 +910,7 @@ export function mountStudio(host, bridge) {
     inspect: inspectNote,
     command: name => name === 'insert' ? ui.insert.click()
       : editFromRoll({ rest: enterRest, tie: tieNotes, quantize: quantizeNotes, again: repeatBeat, room: insertBeat,
+        slide: () => joinNext('slide'), hammer: () => joinNext('hammer'),
         delete: () => picked.length ? removeNotes() : removeHere(), deleteBefore: () => picked.length ? removeNotes() : removeBefore(),
         close: () => removeBeat(), closeBefore: () => removeBeat(!picked.length) }[name]),
     copy: copySelection,
@@ -1145,12 +1147,14 @@ export function mountStudio(host, bridge) {
     lesson.update({ ...state, undone: future.length })
   }
   function duplicateTrack() {
-    const t = track(), notes = [], strings = stringsFor(draft.sheet, t), copied = new Map()
+    const t = track(), notes = [], strings = stringsFor(draft.sheet, t), joins = joinsFor(draft.sheet, t)
+    const copied = new Map(), copiedJoins = new Map()
     for (const note of t.notes) {
       if (!note.duration) throw new Error('길이가 0인 음은 새 파트에 복제할 수 없습니다.')
       const id = crypto.randomUUID()
       notes.push({ id, tick: note.tick, pitch: note.pitch, duration: note.duration, velocity: note.velocity })
       if (strings.has(note.id)) copied.set(id, strings.get(note.id))
+      if (joins.has(note.id)) copiedJoins.set(id, joins.get(note.id))
     }
     const sound = soundAt(t, t, 0)
     const part = { id: crypto.randomUUID(), name: t.name + ' (사본)', notes,
@@ -1159,7 +1163,7 @@ export function mountStudio(host, bridge) {
     const next = { ...draft, parts: [...draft.parts, part] }
     validatePartRoutes(next.parts, next.tracks)
     if (draft.sheet?.staves.some(s => s.id === t.id))
-      next.sheet = withStaff(draft.sheet, part, instrumentFor(draft.sheet, t), copied)
+      next.sheet = withStaff(draft.sheet, part, instrumentFor(draft.sheet, t), copied, copiedJoins)
     commit(next)
     chooseTrack(part.id)
     message(notices('음표와 시작할 때의 악기 설정을 복제했습니다.'))
@@ -1639,10 +1643,10 @@ export function mountStudio(host, bridge) {
     if (!notes.length) return message('되풀이할 음이 앞에 없습니다. 음을 먼저 넣으세요.')
     const { startTick, endTick } = spanOf(notes), at = under.length ? endTick : here.tick, until = at + endTick - startTick
     if (!addressable(at)) return
-    const strings = stringsFor(draft.sheet, t), positions = [], own = draft.tracks.includes(t)
+    const strings = stringsFor(draft.sheet, t), joins = joinsFor(draft.sheet, t), positions = [], own = draft.tracks.includes(t)
     const added = notes.map(({ id, tick, duration, pitch, velocity, release }) => {
       const note = newNote(t, { tick: tick - startTick + at, duration, pitch, velocity, ...(own && release && { release }) })
-      if (strings.has(id)) positions.push({ id: note.id, string: strings.get(id) })
+      if (strings.has(id)) positions.push({ id: note.id, string: strings.get(id), join: joins.get(id) })
       return note
     })
     if (!rewriteNotes([...struckIn(t.notes, at, until).map(note => [note, undefined]), ...added.map(note => [undefined, note])],
@@ -1701,6 +1705,26 @@ export function mountStudio(host, bridge) {
     if (gone.length && !rewriteNotes(gone.map(note => [note, undefined]))) return
     placeEntry(startTick, here.pitch, here.velocity, here.string)
   }
+  const joinProblems = {
+    elsewhere: '다음 음이 다른 줄에 있습니다. TAB에서 같은 줄로 옮긴 뒤(' + (onMac ? '⌥' : 'Alt+') + '↑↓) 누르세요.',
+    same: '다음 음의 높이가 같습니다. 그대로 이어서 울리려면 L을 누르세요.',
+    unplaced: '지판에 놓을 수 없는 음입니다. 튜닝과 겹친 음을 확인하세요.',
+  }
+  // The picked beat, the one at the cursor or the one before it goes on to the next without a pick.
+  function joinNext(kind) {
+    if (busy || !track() || sourceOnly()) return
+    const t = track(), here = cursor(), instrument = instrumentFor(draft.sheet, t)
+    if (song.id.startsWith('native-')) return message('「편집용 MIDI 사본 만들기」로 연 곡에서 쓸 수 있습니다.')
+    if (!keepsStrings(draft.sheet, t, instrument)) return message('슬라이드와 해머온은 기타나 베이스처럼 줄이 있는 트랙에서 씁니다.')
+    const under = picked.length ? pickedNotes() : here.isBehind ? [] : struckAt(t.notes, here.tick)
+    const chosen = under.length ? under : struckBefore(t.notes, here.tick)
+    if (!chosen.length) return message('이을 음이 앞에 없습니다. 음을 먼저 넣으세요.')
+    const strings = stringsFor(draft.sheet, t), { choices, positions, problem } = joining({ notes: t.notes, instrument, strings,
+      fingers: fingersFor(t.notes, instrument, strings), joins: joinsFor(draft.sheet, t), ppq: song.ppq }, chosen, kind)
+    if (problem) return message(joinProblems[problem])
+    message(notices())
+    mutate(next => { next.sheet = withJoins(fingering(next, t, positions), t, choices).sheet })
+  }
   function quantizeNotes() {
     if (busy || !picked.length || sourceOnly()) return
     const { changes, stuck } = quantized(draft, track(), pickedNotes(), step())
@@ -1714,7 +1738,7 @@ export function mountStudio(host, bridge) {
     try { setNotes(track().notes.filter((n) => !removed.has(n))) }
     catch (error) { picked = previous; throw error }
   }
-  const clip = notes => phraseOf(notes, song.ppq, at => beatAt(timing, at), stringsFor(draft.sheet, track()))
+  const clip = notes => phraseOf(notes, song.ppq, at => beatAt(timing, at), stringsFor(draft.sheet, track()), joinsFor(draft.sheet, track()))
   function copyNotes() {
     const notes = pickedNotes()
     if (busy || !notes.length) return
@@ -1731,7 +1755,7 @@ export function mountStudio(host, bridge) {
     // Every track goes back to its own, so only those that take notes are copied.
     const tracks = everyTrack ? all().filter(t => writableTrack(t)) : [track()]
     if (!tracks.length) return sourceOnly()
-    clipboard = { kind: 'bars', every: everyTrack, ...barClip(song.ppq, range, tracks, t => stringsFor(draft.sheet, t)) }
+    clipboard = { kind: 'bars', every: everyTrack, ...barClip(song.ppq, range, tracks, t => stringsFor(draft.sheet, t), t => joinsFor(draft.sheet, t)) }
     message(notices(barsOf(range) + '마디를 복사했습니다. 붙이면 고른 마디부터 덮어씁니다.'))
     drawRoll()
   }
@@ -1783,20 +1807,24 @@ export function mountStudio(host, bridge) {
   // Notes for some tracks in the place of what sounds there between two ticks.
   // What a note held past them has left keeps its string.
   function inPlace({ startTick, endTick }, lanes, within = draft) {
-    const edits = new Map(), positions = new Map()
+    const edits = new Map(), positions = new Map(), cutShort = []
     for (const { t, notes, fingers = [] } of lanes) {
-      const strings = stringsFor(within.sheet, t), held = []
+      const strings = stringsFor(within.sheet, t), joins = joinsFor(within.sheet, t), held = []
       const cleared = clearing(t, startTick, endTick).map(([before, after, source]) => {
         if (!source) return [before, after]
         const note = newNote(t, after, within)
-        if (strings.has(source.id)) held.push({ id: note.id, string: strings.get(source.id) })
+        // What is left of the note before these bars no longer leads to the next one.
+        if (joins.has(source.id)) cutShort.push([t.id, source.id])
+        if (strings.has(source.id)) held.push({ id: note.id, string: strings.get(source.id), join: joins.get(source.id) })
         return [undefined, note]
       })
       edits.set(t, [...cleared, ...notes.map(note => [undefined, note])])
       if (fingers.length + held.length) positions.set(t.id, [...fingers, ...held])
     }
     let next = keptNotation(rewritten(within, edits))
-    for (const [id, fingers] of positions) next = fingering(next, [...next.tracks, ...next.parts].find(t => t.id === id), fingers)
+    const trackOf = id => [...next.tracks, ...next.parts].find(t => t.id === id)
+    for (const [id, fingers] of positions) next = fingering(next, trackOf(id), fingers)
+    for (const [id, note] of cutShort) next = withJoins(next, trackOf(id), [[note, undefined]])
     return next
   }
   // One step that changes whole bars, which stay selected.
@@ -1828,10 +1856,10 @@ export function mountStudio(host, bridge) {
     if (missing.length) throw new Error('복사한 트랙 가운데 ' + missing.join(', ') + '에는 붙일 수 없어 아무것도 바꾸지 않았습니다. 트랙 하나만 복사해서 붙여 넣으세요.')
     const lanes = targets.map(({ lane, t }) => {
       const instrument = instrumentFor(within.sheet, t), fingers = [], keepStrings = keepsStrings(within.sheet, t, instrument)
-      const added = laneNotes(clipboard, lane, startTick, song.ppq).map(({ string, release, ...fields }) => {
+      const added = laneNotes(clipboard, lane, startTick, song.ppq).map(({ string, join, release, ...fields }) => {
         const note = newNote(t, fields, within)
         if (release && within.tracks.includes(t)) note.release = release
-        if (keepStrings && playable(instrument, string, note.pitch)) fingers.push({ id: note.id, string })
+        if (keepStrings && playable(instrument, string, note.pitch)) fingers.push({ id: note.id, string, join })
         return note
       })
       return { t, notes: added, fingers }
@@ -1851,10 +1879,10 @@ export function mountStudio(host, bridge) {
     if (sourceOnly()) return
     const t = track(), positions = [], instrument = instrumentFor(draft.sheet, t)
     const keepStrings = keepsStrings(draft.sheet, t, instrument)
-    const added = placed(copied, at, song.ppq).map(({ string, release, ...fields }) => {
+    const added = placed(copied, at, song.ppq).map(({ string, join, release, ...fields }) => {
       const note = newNote(t, fields)
       if (release && draft.tracks.includes(t)) note.release = release
-      if (keepStrings && playable(instrument, string, note.pitch)) positions.push({ id: note.id, string })
+      if (keepStrings && playable(instrument, string, note.pitch)) positions.push({ id: note.id, string, join })
       return note
     })
     if (editOverlaps(draft, t, added.map((n) => [undefined, n]))) {

@@ -1,10 +1,11 @@
 // Write a new score from the editable performance. GP source bytes and
 // the original MIDI events stay in Studio, including controller automation.
 import { midiSourcePattern, tempoEvent } from './midi-source.mjs'
-import { scorePerformance } from './score-performance.mjs'
+import { scorePerformance, ticksPerQuarter } from './score-performance.mjs'
 import { attackDynamic } from './studio-dynamics.mjs'
+import { linksOf, strokesOf } from './studio-joins.mjs'
 import { beatStream, gpDurations, gpTimeline, voicesFor } from './studio-gp-rhythm.mjs'
-import { instrumentFor, staffFor, stringsFor } from './studio-sheet.mjs'
+import { instrumentFor, joinsFor, staffFor, stringsFor } from './studio-sheet.mjs'
 import { readStudioScore, studioGp } from './studio-web/gp-staff-input.mjs'
 import { notationFlags } from './studio-web/gp-track-views.mjs'
 import { drumChannel } from './studio-web/harmony.mjs'
@@ -109,10 +110,12 @@ function playableStaff(model, score, sheet, source) {
 
 function writeTrack(model, score, sheet, source, bars) {
   const part = playableStaff(model, score, sheet, source)
-  const { staff, clef, noteOf } = part
+  const { staff, clef, noteOf, fingers } = part
   const durations = gpDurations(source.transcription)
-  const streams = voicesFor(source, staff.isPercussion, staff.isStringed)
-    .map(notes => ({ beats: beatStream(notes, durations), dynamic: null }))
+  // GP looks for the next note of a string in the same voice.
+  const joins = joinsFor(sheet, source)
+  const streams = voicesFor(source, staff.isPercussion, staff.isStringed).map(notes => ({ beats: beatStream(notes, durations), dynamic: null, last: new Map(),
+    notes, links: fingers ? linksOf(notes, fingers, joins, ticksPerQuarter) : new Map() }))
   for (const [index, timing] of bars.entries()) {
     const bar = new model.Bar()
     bar.clef = clef
@@ -132,11 +135,18 @@ function writeTrack(model, score, sheet, source, bars) {
           // Score.finish joins adjacent beats using string or pitch.
           head.isTieDestination = tick > note.tick
           beat.addNote(head)
+          stream.last.set(note.id, head)
         }
       }
     }
   }
-  return part
+  // A held note goes on from the last of its tied heads.
+  for (const { links, last } of streams) for (const [id, { kind }] of links) {
+    if (kind === 'slide') last.get(id).slideOutType = model.SlideOutType.Legato
+    else last.get(id).isHammerPullOrigin = true
+  }
+  return { ...part, struck: streams.flatMap(({ notes, links }) => strokesOf(notes, links, ticksPerQuarter)),
+    hammers: streams.flatMap(({ links }) => [...links.values()]).filter(({ kind }) => kind === 'hammer').length }
 }
 
 function sameVoice(voice, read) {
@@ -148,7 +158,7 @@ function sameVoice(voice, read) {
   })
 }
 
-function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
+function checkStaff({ staff, fingers, noteOf, hammers }, read, source, bars) {
   // GP7 also stores strings and frets for piano notes. PartConfiguration
   // records which notation was selected. Check explicit fingerings below.
   if (!read || read.isPercussion !== staff.isPercussion || notationFlags(read) !== notationFlags(staff) ||
@@ -167,8 +177,10 @@ function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
   if (read.capo !== staff.capo || read.tuning.length !== staff.tuning.length ||
     read.tuning.some((pitch, i) => pitch !== staff.tuning[i])) fail(source.name + ' 튜닝')
   const actual = new Map()
+  let hammered = 0
   for (const [index, bar] of read.bars.entries()) for (const voice of bar.voices) for (const beat of voice.beats) {
     const tick = bars[index].tick + beat.playbackStart
+    for (const note of beat.notes) if (note.isHammerPullOrigin) hammered++
     for (const note of beat.notes) if (!note.isTieDestination) {
       if (!actual.has(tick)) actual.set(tick, new Map())
       actual.get(tick).set(note.string, note.fret)
@@ -178,6 +190,7 @@ function checkStaff({ staff, fingers, noteOf }, read, source, bars) {
     const { string, fret } = noteOf(note)
     if (actual.get(note.tick)?.get(string) !== fret) fail(source.name + ' 운지')
   }
+  if (hammered !== hammers) fail(source.name + ' 해머온')
 }
 
 // Reopen through the same GP reader and MIDI generator used for imports.
@@ -202,7 +215,8 @@ function verify({ score, bars, midi }, timeline, parts) {
   for (const { track, start, duration, pitch } of performance.notes) actual[track].push({ tick: start, duration, pitch })
   for (const [i, source] of timeline.tracks.entries()) {
     checkStaff(parts[i], score.tracks[i].staves[0], source, bars)
-    const expected = source.notes.toSorted(byTime), received = actual[i].sort(byTime)
+    // A slide is one note as long as all that it goes through.
+    const expected = parts[i].struck.toSorted(byTime), received = actual[i].sort(byTime)
     if (received.length !== expected.length) fail(source.name + ' 트랙의 음표')
     for (const [index, note] of expected.entries()) {
       if (byTime(note, received[index]) !== 0) fail(source.name + ' 트랙 ' + (index + 1) + '번째 음의 높이·시작·길이')

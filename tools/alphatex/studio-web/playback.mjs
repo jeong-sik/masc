@@ -1,5 +1,6 @@
 import { applySourceEdits, performanceMidi, trackId } from '../studio-performance.mjs'
 import { independentMidiTracks } from '../midi-source.mjs'
+import { joinedStaves } from '../studio-sheet.mjs'
 
 // Only the sequence is prepared here. The audio context and playback clock
 // stay with the player that received the user's play request.
@@ -14,7 +15,7 @@ export function playbackMix() {
   const encoded = independentMidiTracks()
   return async request => {
     const { doc, source, edits, parts, tracks, sounds, lasts } = request
-    if (doc.kind === 'midi' && !doc.sheet?.clock && Array.isArray(parts) && !parts.length &&
+    if (doc.kind === 'midi' && !doc.sheet?.clock && !joinedStaves(doc.sheet).length && Array.isArray(parts) && !parts.length &&
         Array.isArray(tracks) && tracks.every(id => typeof id === 'string') &&
         (sounds === undefined || sounds && !Object.keys(sounds).length) && Array.isArray(edits)) {
       const bytes = encoded(source, edits, Math.max(lasts ?? 0, doc.sheet?.endTick ?? 0),

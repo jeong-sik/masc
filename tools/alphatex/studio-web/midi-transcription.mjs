@@ -1,6 +1,6 @@
 import { ticksPerQuarter as ppq } from '../score-performance.mjs'
 import { scoreTick } from '../studio-clock.mjs'
-import { checkedInstrument, instrumentFor, keepStaves, staffFor, stringsFor } from '../studio-sheet.mjs'
+import { checkedInstrument, instrumentFor, joinsFor, keepStaves, staffFor, stringsFor } from '../studio-sheet.mjs'
 import { integer } from './gp-tree.mjs'
 import { drumChannel } from './harmony.mjs'
 import { noteTiming, scoreKeys, timingChanged, transcriptionClock } from './midi-transcription-time.mjs'
@@ -67,7 +67,7 @@ function copyNotes({ row, inputs }, source, meters, changes) {
   const place = noteTiming(row, source.ppq, meters)
   const entries = [], positions = []
   for (const track of inputs) {
-    const strings = stringsFor(source.sheet, track)
+    const strings = stringsFor(source.sheet, track), joins = joinsFor(source.sheet, track)
     for (const [index, original] of track.notes.entries()) {
       const id = copyId(track, original, index)
       const pitch = integer(original.pitch, 0, 127, 'MIDI 음높이')
@@ -76,7 +76,7 @@ function copyNotes({ row, inputs }, source, meters, changes) {
       const tick = place(start), end = place(finish, tick)
       if (end <= tick) throw new Error(row.name + ' 트랙 ' + start + '틱의 음 길이가 0입니다. 격자를 선택하세요.')
       entries.push({ original, note: { id, pitch, velocity, tick, duration: end - tick } })
-      if (strings.has(original.id)) positions.push({ id, string: strings.get(original.id) })
+      if (strings.has(original.id)) positions.push({ id, string: strings.get(original.id), join: joins.get(original.id) })
     }
   }
   entries.sort((a, b) => a.note.tick - b.note.tick || a.original.tick - b.original.tick || a.note.pitch - b.note.pitch)

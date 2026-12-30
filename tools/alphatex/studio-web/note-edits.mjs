@@ -229,7 +229,7 @@ export function quantized(song, track, notes, step) {
 // Notes to put elsewhere, counted from the beat the first one starts in, and
 // the whole beats they fill. The copy plays on one channel, so a key struck
 // again while it sounds ends there.
-export function phraseOf(notes, ppq, beatAt, strings) {
+export function phraseOf(notes, ppq, beatAt, strings, joins) {
   const ordered = notes.toSorted((a, b) => a.tick - b.tick || b.duration - a.duration)
   const { start, ticks } = beatAt(ordered[0].tick), sounding = new Map(), phrase = []
   for (const { id, tick, duration, pitch, velocity, release } of ordered) {
@@ -237,7 +237,7 @@ export function phraseOf(notes, ppq, beatAt, strings) {
     if (held?.tick === at) continue
     if (held) held.duration = Math.min(held.duration, at - held.tick)
     const note = { tick: at, duration, pitch, velocity, ...(release && { release }),
-      ...(strings.has(id) && { string: strings.get(id) }) }
+      ...(strings.has(id) && { string: strings.get(id) }), ...(joins.has(id) && { join: joins.get(id) }) }
     sounding.set(pitch, note)
     phrase.push(note)
   }

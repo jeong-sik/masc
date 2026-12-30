@@ -4,7 +4,7 @@ import { phraseOf, placed } from './note-edits.mjs'
 
 const endOf = note => note.tick + note.duration
 
-export function barClip(ppq, { startTick, endTick }, tracks, stringsOf) {
+export function barClip(ppq, { startTick, endTick }, tracks, stringsOf, joinsOf) {
   const length = endTick - startTick
   const lanes = tracks.map(track => {
     // What sounds in the bars, cut at their first and last bar line.
@@ -13,7 +13,7 @@ export function barClip(ppq, { startTick, endTick }, tracks, stringsOf) {
       return { ...note, tick, duration: Math.min(endOf(note), endTick) - tick }
     })
     return { id: track.id, name: track.name, notes: notes.length
-      ? phraseOf(notes, ppq, () => ({ start: startTick, ticks: length }), stringsOf(track)).notes : [] }
+      ? phraseOf(notes, ppq, () => ({ start: startTick, ticks: length }), stringsOf(track), joinsOf(track)).notes : [] }
   })
   return { ppq, length, lanes }
 }

@@ -68,6 +68,7 @@ from spotify_bridge import SpotifySync
 from store import RadioStore
 from store_panel import ListenerSubmission, RequestRefusal
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
+from voice_reads import VoiceReads
 
 LOG = logging.getLogger("radio.web")
 
@@ -424,6 +425,7 @@ def build_app(
     discover_sem = asyncio.Semaphore(2)
     media_sem = asyncio.Semaphore(4)
     voice_cache: OrderedDict[str, tuple[AudioStamp, bytes]] = OrderedDict()
+    voice_reads = VoiceReads()
     voice_buffer = VoiceBuffer(air)
 
     def client_ip(request: web.Request) -> str:
@@ -1887,25 +1889,26 @@ def build_app(
         if live_stat is None:
             voice_cache.pop(name, None)
             raise web.HTTPNotFound()
-        cached = voice_cache.get(name)
-        if cached is not None and cached[0] == live_stat:
-            stamp, data = cached
-            voice_cache.move_to_end(name)
-        else:
-            loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name)
-            if loaded is None:
-                voice_cache.pop(name, None)
-                raise web.HTTPNotFound()
-            stamp, data = loaded
-            voice_cache[name] = (stamp, data)
-            voice_cache.move_to_end(name)
-            while len(voice_cache) > VOICE_CACHE_MAX:
-                voice_cache.popitem(last=False)
+        loaded = voice_cache.get(name)
+        if loaded is None or loaded[0] != live_stat:
+            audio_dir = store.audio_dir
+            loaded = await voice_reads.read(
+                name, live_stat, lambda: asyncio.to_thread(_read_voice_safe, audio_dir, name),
+            )
 
-        if _stat_voice_safe(store.audio_dir, name) != stamp or not voice_active(name):
-            voice_cache.pop(name, None)
+        # A delayed reader must not publish (or evict) a replacement.
+        # Recheck eligibility separately for every listener, without an await
+        # before constructing this request's 200, 206 or 416 response.
+        if loaded is None or _stat_voice_safe(store.audio_dir, name) != live_stat or not voice_active(name):
+            cached = voice_cache.get(name)
+            if cached is not None and cached[0] == live_stat:
+                voice_cache.pop(name)
             raise web.HTTPNotFound()
-        return voice_response(request, data)
+        voice_cache[name] = loaded
+        voice_cache.move_to_end(name)
+        while len(voice_cache) > VOICE_CACHE_MAX:
+            voice_cache.popitem(last=False)
+        return voice_response(request, loaded[1])
 
     def replay_since() -> float:
         # An older recording may already be deleted.

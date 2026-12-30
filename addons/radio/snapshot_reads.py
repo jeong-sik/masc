@@ -20,6 +20,8 @@ class PublicReads:
     ) -> str:
         # An explicit cue can include inline audio. Local controls and
         # targeted requests must never share a response with a public poll.
+        # Keep all header-dependent content out of these two public payloads.
+        # Exclude new per-listener headers here before reading them there.
         if (direct or request.method != "GET" or request.can_read_body
                 or tuple(request.query) not in ((), ("ch",))
                 or any(name in request.headers for name in (

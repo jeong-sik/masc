@@ -155,7 +155,8 @@ const RestoreReportSchema = Schema.Struct({
   autosave: Schema.String.pipe(Schema.filter(isValidPresetName)),
   prompt_overrides: Schema.Struct({ ...PartResultSchema.fields, effect: Schema.Literal('immediate') }),
   instructions: Schema.Struct({ ...PartResultSchema.fields, effect: Schema.Literal('keeper_restart') }),
-  runtime: RuntimeOutcomeSchema,
+  // Read the variant before a struct decoder can discard contradictory commit fields.
+  runtime: Schema.Unknown,
   default_prompts: DefaultPromptsSchema,
 })
 
@@ -183,6 +184,7 @@ export type PresetRestored = { readonly ok: true; readonly report: RestoreReport
 const readSaved = Schema.decodeUnknownSync(PresetSavedSchema)
 const readDeleted = Schema.decodeUnknownSync(PresetDeletedSchema)
 const readRestored = Schema.decodeUnknownSync(PresetRestoredSchema)
+const readRuntime = Schema.decodeUnknownResult(RuntimeOutcomeSchema, { onExcessProperty: 'error' })
 
 function checkTarget(expected: string, actual: string, path: string[]): void {
   if (!isValidPresetName(expected) || actual !== expected) {
@@ -205,7 +207,13 @@ export function decodePresetDeleted(name: string, input: unknown): PresetDeleted
 export function decodePresetRestored(name: string, input: unknown): PresetRestored {
   const { report } = readRestored(input)
   checkTarget(name, report.restored, ['report', 'restored'])
-  const { runtime } = report
+  const outcome = readRuntime(report.runtime)
+  if (!outcome.ok) {
+    throw new WireParseError(outcome.error.issues.map(issue => ({
+      ...issue, path: ['report', 'runtime', ...issue.path],
+    })))
+  }
+  const runtime = outcome.value
   if (runtime.status === 'unchanged') return { ok: true, report: { ...report, runtime: { status: 'unchanged' } } }
   const commit = decodeRuntimeConfigCommit(runtime.commit)
   if (!commit) {

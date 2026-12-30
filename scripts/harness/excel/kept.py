@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path, PurePosixPath
+import re
 import sys
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -20,6 +21,9 @@ RELATION = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships
 # Excel writes these before functions that came after 2007.
 FUNCTION_MARKS = ("_xlfn.", "_xlws.", "_xlpm.")
 SIGNIFICANT = ".12g"
+LETTERS = 26
+# Text and quoted sheet names are matched first, so that nothing in them is read as a cell.
+CELL_IN_FORMULA = re.compile(r"""(?P<quoted>"[^"]*"|'[^']*')|(?<![\w.$])(?P<column>\$?[A-Z]{1,3})(?P<row>\$?[1-9]\d*)(?![\w.(])""")
 
 
 def local(tag: str) -> str:
@@ -38,6 +42,40 @@ def plain(formula: str) -> str:
     for mark in FUNCTION_MARKS:
         formula = formula.replace(mark, "")
     return formula.replace(" ", "").removeprefix("=")
+
+
+def column_number(name: str) -> int:
+    count = 0
+    for letter in name:
+        count = count * LETTERS + ord(letter) - ord("A") + 1
+    return count
+
+
+def column_name(count: int) -> str:
+    name = ""
+    while count > 0:
+        count, letter = divmod(count - 1, LETTERS)
+        name = chr(ord("A") + letter) + name
+    return name
+
+
+def place(cell: str) -> tuple[int, int]:
+    letters = cell.rstrip("0123456789")
+    return column_number(letters), int(cell[len(letters):])
+
+
+def moved(formula: str, start: str, to: str) -> str:
+    """The formula of `start` as Excel reads it in `to`: references without a $ move along."""
+    columns, rows = (there - here for here, there in zip(place(start), place(to), strict=True))
+
+    def move(found: re.Match[str]) -> str:
+        if found["quoted"] is not None:
+            return found["quoted"]
+        column, row = found["column"], found["row"]
+        column = column if column.startswith("$") else column_name(column_number(column) + columns)
+        return column + (row if row.startswith("$") else str(int(row) + rows))
+
+    return CELL_IN_FORMULA.sub(move, formula)
 
 
 def number(text: str) -> str:
@@ -142,9 +180,19 @@ def values(book: Book, sheet: Sheet) -> Iterator[Fact]:
 
 
 def formulas(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    shared: dict[str, tuple[str, str]] = {}  # number of the formula -> the cell that writes it out, and how
     for cell in under(sheet.part.root, "c"):
+        at = cell.attrib["r"]
         for formula in under(cell, "f"):
-            yield cell.attrib["r"], plain(formula.text or f"shared {formula.get('si')}")
+            match formula.get("t"), formula.text:
+                case "shared", None:
+                    start, written = shared[formula.attrib["si"]]
+                    yield at, plain(moved(written, start, at))
+                case "shared", str(written):
+                    shared[formula.attrib["si"]] = at, written
+                    yield at, plain(written)
+                case _, written:
+                    yield at, plain(written or "")
 
 
 BUILT_IN_SHAPES = {"0": "General", "9": "0%", "10": "0.00%", "14": "mm-dd-yy"}
@@ -227,7 +275,7 @@ def pictures(book: Book, sheet: Sheet) -> Iterator[Fact]:
 
 def sparklines(book: Book, sheet: Sheet) -> Iterator[Fact]:
     for line in under(sheet.part.root, "sparkline"):
-        yield tuple((n.text or "").replace("'", "") for n in under(line, "f", "sqref"))
+        yield tuple((n.text or "").replace("'", "").replace("$", "") for n in under(line, "f", "sqref"))
 
 
 def tables(book: Book, sheet: Sheet) -> Iterator[Fact]:

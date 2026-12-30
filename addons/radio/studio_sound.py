@@ -231,12 +231,14 @@ class Soundtrack:
         lead = max(0, round((cue.start - at) * RATE)) * self.sample_bytes if cue else 0
         if cue and (lead >= len(self.silence) or at >= cue.end):
             cue = None
+        offset = round((at - cue.start) * RATE) if cue else 0
         if cue != self.cue:
             previous = self.cue
             if (cue and previous and self.decoder
-                    and cue.timing_key == previous.timing_key and cue.source == previous.source):
-                # The programme can cut the same recording at a new beat.
-                # Keep the decoder cursor and apply the new end below.
+                    and cue.timing_key == previous.timing_key and cue.source == previous.source
+                    and abs(offset - self.position) * self.sample_bytes < len(self.silence) / 2):
+                # Keep the decoder for a new end at the next slot. If this
+                # slot was already read and discarded, seek back to it.
                 self.cue = cue
             else:
                 await self._open(cue, at)
@@ -244,7 +246,7 @@ class Soundtrack:
             return self.silence
         # The output clock counts samples, not timer wakeups. Seek afresh on
         # an actual station clock jump, never repeat or cut PCM for jitter.
-        if abs(round((at - cue.start) * RATE) - self.position) * self.sample_bytes > len(self.silence):
+        if abs(offset - self.position) * self.sample_bytes > len(self.silence):
             await self._open(cue, at)
         decoder = self.decoder
         if decoder is None:

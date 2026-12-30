@@ -566,12 +566,15 @@ class LocalStudio(receiver.StationCase):
         pcm = b"".join(struct.pack("<h", i + 1) for i in range(3 * samples))
         # Supply known decoder output. The real file grant, sample cursor,
         # and remaining duration are all in use.
-        decoded = asyncio.StreamReader()
-        decoded.feed_data(pcm)
-        decoded.feed_eof()
-        process = Mock(stdin=BytesIO(), stdout=decoded, returncode=0, wait=AsyncMock(return_value=0))
+        def decode(*args, **_kwargs):
+            offset = round(float(args[args.index("-ss") + 1]) * 48_000) * 2
+            decoded = asyncio.StreamReader()
+            decoded.feed_data(pcm[offset:])
+            decoded.feed_eof()
+            return Mock(stdin=BytesIO(), stdout=decoded, returncode=0, wait=AsyncMock(return_value=0))
+
         try:
-            with patch("studio_sound.asyncio.create_subprocess_exec", return_value=process) as start:
+            with patch("studio_sound.asyncio.create_subprocess_exec", side_effect=decode) as start:
                 # A cut 47 ms into a delayed sample originally muted the
                 # entire first block and part of the second at 30 fps.
                 ahead = 0.047
@@ -594,6 +597,15 @@ class LocalStudio(receiver.StationCase):
                 self.assertEqual(await stream._audio(future, self.at), stream.sound.silence)
                 self.assertEqual(await stream._audio(cue, self.at - .25), stream.sound.silence)
                 start.assert_awaited_once()
+
+                # A picture update can discard a block and retry that same slot.
+                await stream._audio(None, first)
+                await stream._audio(cue, first)
+                at = first + 1 / 30
+                discarded = await stream._audio(cue, at)
+                self.assertEqual(discarded, pcm[2 * samples:4 * samples])
+                self.assertEqual(await stream._audio(shortened, at), discarded)
+                self.assertEqual(start.await_count, 3)
         finally:
             await stream.sound.close()
 

@@ -690,10 +690,10 @@ let undelivered_replies store ~scope =
         in
         f stmt)
   in
-  let unreadable = ref 0 in
+  let unreadable = Hashtbl.create 4 in
   let finish pending =
     let replies = List.rev_map (fun (row, _, _) -> row) pending in
-    Ok { replies; unreadable_sources = !unreadable }
+    Ok { replies; unreadable_sources = Hashtbl.length unreadable }
   in
   let rec next stmt =
     let rc = Sqlite3.step stmt in
@@ -702,7 +702,8 @@ let undelivered_replies store ~scope =
       let* row = Rows.operation stmt in
       match scope.read_source row.source with
       | Error _ ->
-        incr unreadable;
+        (* A failure can be seen on both cursors. Count its source once. *)
+        Hashtbl.replace unreadable row.sequence ();
         next stmt
       | Ok source ->
         (match row.state with
@@ -742,6 +743,18 @@ let undelivered_replies store ~scope =
     match first with
     | None -> finish []
     | Some ((row, _, since) as notice) ->
+      (* Once the last notice clears, use the failures cursor to decide
+         whether any later input still matters. Both cursors only move
+         forward. The successes after the final notice need no decoding. *)
+      let rec more_failures_after at sequence =
+        let* later = earliest failures in
+        match later with
+        | None -> Ok false
+        | Some (candidate, _, ended) ->
+          if ended > at || (Float.equal ended at && Int64.compare candidate.sequence sequence > 0)
+          then Ok true
+          else more_failures_after at sequence
+      in
       read ("(state = 'succeeded' OR (" ^ failure ^ ")) AND (completed_at, sequence) > (?, ?)")
         "completed_at, sequence" (fun stmt ->
           let* () = bind_float db stmt ~operation:"bind the first failed delivery" 2 since in
@@ -750,11 +763,16 @@ let undelivered_replies store ~scope =
             let* delivery = next stmt in
             match delivery with
             | None -> finish pending
-            | Some ((row, input, _) as settled) ->
+            | Some ((row, input, at) as settled) ->
               let* remaining = retire row input pending in
               match row.state with
               | Operation.Failed _ when belongs input -> unsaid (settled :: remaining)
-              | Operation.Succeeded _ | Operation.Failed _ -> unsaid remaining
+              | Operation.Succeeded _ | Operation.Failed _ ->
+                (match pending, remaining with
+                 | _ :: _, [] ->
+                   let* more = more_failures_after at row.sequence in
+                   if more then unsaid [] else finish []
+                 | [], _ | _ :: _, _ :: _ -> unsaid remaining)
               | Operation.Queued | Operation.Running _ | Operation.Cancelled _ ->
                 Error (Integrity_error "a settled delivery is not terminal")
           in

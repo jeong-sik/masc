@@ -488,7 +488,26 @@ let test_a_reply_is_undelivered_until_a_later_one_settles () =
   submit ~identity:"unreadable" "uncertain" ~now:26.;
   claim ~now:27.;
   succeed "uncertain" ~now:28.;
-  undelivered ~skipped:2 "unreadable records cannot hide a known failure" [ "visible" ]
+  undelivered ~skipped:2 "unreadable records cannot hide a known failure" [ "visible" ];
+  submit "acknowledge" ~now:29.;
+  claim ~now:30.;
+  succeed "acknowledge" ~now:31.;
+  (* The clock can tie. Queue sequence still puts this failure after
+     the acknowledgement. *)
+  submit "later-failure" ~now:31.;
+  claim ~now:31.;
+  fail_turn "later-failure" ~now:31. ~kind:Operation.Delivery_failed ~outcome_ref:(Some "turn");
+  undelivered ~skipped:2 "an intervening acknowledgement cannot hide a later notice"
+    [ "later-failure" ];
+  submit "ack-later" ~now:32.;
+  claim ~now:33.;
+  succeed "ack-later" ~now:34.;
+  (* This successful operation cannot change the answer. Its source is
+     deliberately unreadable so a needless decode is observable. *)
+  submit ~identity:"unreadable" "unrelated-tail" ~now:35.;
+  claim ~now:36.;
+  succeed "unrelated-tail" ~now:37.;
+  undelivered ~skipped:2 "no successes are decoded after the last notice clears" []
 ;;
 
 let test_unknown_failure_issue_is_refused () =

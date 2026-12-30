@@ -188,11 +188,14 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
              | Attachment_store.Encrypted_document _
              | Attachment_store.Forbidden_mime _
              | Attachment_store.Stored_format_conflict
+             | Attachment_store.Invalid_metadata _
              | Attachment_store.Invalid_keeper_name _
              | Attachment_store.Store_io_failed _ ) as err) -> Error err
       in
       (match stored with
        | Ok meta -> Keeper_chat_attachment.of_meta ~name:(Some att.name) meta
+       | Error (Attachment_store.Invalid_metadata _ as err) ->
+         failwith (Attachment_store.put_error_to_string err)
        | Error (Attachment_store.Store_io_failed msg) ->
          failwith ("attachment store write failed: " ^ msg)
        | Error

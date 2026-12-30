@@ -676,7 +676,7 @@ let persist_generated_images
                | Attachment_store.Forbidden_mime _
                | Attachment_store.Encrypted_document _
                | Attachment_store.Stored_format_conflict
-               | Attachment_store.Invalid_keeper_name _
+               | Attachment_store.Invalid_metadata _ | Attachment_store.Invalid_keeper_name _
                | Attachment_store.Store_io_failed _ ) as err -> err
          in
          (match stored with

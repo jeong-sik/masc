@@ -142,6 +142,7 @@ module Code : sig
     | Invalid_max_px
     | Invalid_multipart
     | Invalid_upload_id
+    | Invalid_upload_metadata
     | Invalid_page_number
     | Invalid_query
     | Mime_mismatch

@@ -336,7 +336,10 @@ type meta =
   ; retention : retention
   }
 
+type metadata_fault = Missing_creator | Invalid_creation_time
+
 type put_error =
+  | Invalid_metadata of metadata_fault
   | Empty_payload
   | Payload_too_large of
       { actual : int
@@ -354,6 +357,8 @@ type put_error =
   | Store_io_failed of string
 
 let put_error_to_string = function
+  | Invalid_metadata Missing_creator -> "attachment requires an identified creator"
+  | Invalid_metadata Invalid_creation_time -> "invalid attachment creation time"
   | Empty_payload -> "attachment payload is empty"
   | Payload_too_large { actual; maximum } ->
     Printf.sprintf "attachment payload too large (%d bytes > max %d bytes)" actual maximum
@@ -708,10 +713,23 @@ let assoc_float fields key =
   | None -> Error (Printf.sprintf "missing required field %S" key)
 ;;
 
+let creation_fault ~created_by ~now =
+  if String.equal (String.trim created_by) "" then Some Missing_creator
+  else if not (Float.is_finite now) || now < 0. then Some Invalid_creation_time
+  else None
+;;
+
 let meta_of_sidecar_json ~expected_sha256 json =
   let open Result.Syntax in
   match json with
   | `Assoc fields ->
+    let* () =
+      Json_decode_fields.object_members ~context:"attachment metadata"
+        ~required:["id"; "sha256"; "mime_type"; "kind"; "bytes"; "origin"; "created_at_unix";
+                   "created_by"; "retention"]
+        ~optional:["attachment_id"; "url"; "width"; "height"; "filename"; "ephemeral_keeper"]
+        fields
+    in
     let* id = assoc_string fields "id" in
     let* sha256 = assoc_string fields "sha256" in
     let* () =
@@ -720,6 +738,14 @@ let meta_of_sidecar_json ~expected_sha256 json =
       then Ok ()
       else Error "sidecar id/sha256 does not match digest path"
     in
+    let check_if_stored name expected =
+      match List.assoc_opt name fields with
+      | None -> Ok ()
+      | Some (`String value) when String.equal value expected -> Ok ()
+      | Some _ -> Error (Printf.sprintf "inconsistent attachment %s" name)
+    in
+    let* () = check_if_stored "attachment_id" id in
+    let* () = check_if_stored "url" (url_of_id id) in
     let* mime_type = assoc_string fields "mime_type" in
     let* content =
       match content_of_mime_type mime_type with
@@ -735,7 +761,18 @@ let meta_of_sidecar_json ~expected_sha256 json =
     let* bytes = assoc_int fields "bytes" in
     let* width = assoc_int_opt fields "width" in
     let* height = assoc_int_opt fields "height" in
+    let* () =
+      if bytes <= 0 || Option.fold ~none:false ~some:(fun n -> n <= 0) width
+         || Option.fold ~none:false ~some:(fun n -> n <= 0) height
+      then Error "invalid attachment size"
+      else Ok ()
+    in
     let* filename = assoc_string_opt fields "filename" in
+    let* () =
+      match filename with
+      | Some value when String.equal (String.trim value) "" -> Error "blank attachment filename"
+      | Some _ | None -> Ok ()
+    in
     let* origin_s = assoc_string fields "origin" in
     let* origin =
       match origin_of_string origin_s with
@@ -744,13 +781,20 @@ let meta_of_sidecar_json ~expected_sha256 json =
     in
     let* created_at_unix = assoc_float fields "created_at_unix" in
     let* created_by = assoc_string fields "created_by" in
+    let* () =
+      match creation_fault ~created_by ~now:created_at_unix with
+      | Some reason -> Error (put_error_to_string (Invalid_metadata reason))
+      | None -> Ok ()
+    in
     let* retention_s = assoc_string fields "retention" in
     let* retention =
       match retention_s with
+      | "durable" when List.mem_assoc "ephemeral_keeper" fields -> Error "durable attachment has an ephemeral keeper"
       | "durable" -> Ok Durable
       | "ephemeral" ->
         let* keeper = assoc_string fields "ephemeral_keeper" in
-        Ok (Ephemeral { keeper })
+        if is_valid_keeper_name keeper then Ok (Ephemeral { keeper })
+        else Error "invalid keeper on ephemeral attachment"
       | other -> Error (Printf.sprintf "unknown retention %S" other)
     in
     Ok
@@ -1466,9 +1510,10 @@ let persist_verified
   let bpath = blob_path t sha256 in
   let mpath = meta_path t sha256 in
   let clean_filename = Option.bind filename sanitize_filename in
-  let clean_created_by =
-    let s = String.trim created_by in
-    if String.equal s "" then "unknown" else s
+  let* clean_created_by =
+    match creation_fault ~created_by ~now with
+    | Some reason -> Error (Invalid_metadata reason)
+    | None -> Ok (String.trim created_by)
   in
   with_store_lock (fun () ->
     let* () =
@@ -1486,6 +1531,12 @@ let persist_verified
       | Error ((Corrupt_metadata _ | Integrity_mismatch _) as err) ->
         Error (Store_io_failed (get_error_to_string err))
     in
+    let* () =
+      match existing_meta with
+      | Some previous when previous.bytes <> actual ->
+        Error (Store_io_failed "stored attachment length disagrees with verified bytes")
+      | None | Some _ -> Ok ()
+    in
     (* A connector may encounter bytes previously kept only as an opaque
        tool capture. Do not promote it or expose its name on a refused read.
        Different text declarations for the same bytes keep the first MIME. *)
@@ -1493,8 +1544,7 @@ let persist_verified
       match origin, content, existing_meta with
       | Connector_inbound, Known format, Some previous ->
         (match previous.content with
-         | Known prior when previous.bytes = actual
-                            && connector_format prior = connector_format format -> Ok ()
+         | Known prior when connector_format prior = connector_format format -> Ok ()
          | Known _ | Opaque_binary ->
            Error Stored_format_conflict)
       | Connector_inbound, (Known _ | Opaque_binary), None

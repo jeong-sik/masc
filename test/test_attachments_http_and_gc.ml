@@ -187,14 +187,15 @@ let with_router ?operator_keepers f =
 ;;
 
 let test_upload_attempt_identity () =
-  with_router (fun ~env:_ ~fx:_ ~base_path ~state:_ ~router ~worker ~player:_ ->
+  with_router (fun ~env:_ ~fx ~base_path ~state:_ ~router ~worker ~player:_ ->
     let png = make_png ~width:31 ~height:29 ~seed:41 in
     let sha256 = Agent_core_sha256.digest_string png in
     let store = Att.create ~base_path in
     let send ids =
       dispatch_in_eio
         ~router ~meth:"POST" ~path:"/api/v1/attachments" ~auth_headers:worker
-        ~headers:(("Content-Type", "image/png") :: List.map (fun id -> "X-Masc-Upload-Id", id) ids)
+        ~headers:(("Content-Type", "image/png") :: ("X-Masc-Agent", "other") ::
+                  List.map (fun id -> "X-Masc-Upload-Id", id) ids)
         ~body:png ()
       |> split_response
     in
@@ -217,6 +218,11 @@ let test_upload_attempt_identity () =
       Alcotest.(check int) "exact byte count" (String.length png) (data |> member "bytes" |> to_int)
     in
     check first;
+    (match Att.get_meta_by_sha256 store ~sha256 with
+     | Ok (Some meta) ->
+       Alcotest.(check string) "the authenticated creator survives storage"
+         (Masc_test_rbac_fixture.worker_actor fx) meta.created_by
+     | Ok None | Error _ -> Alcotest.fail "upload did not leave readable metadata");
     check second;
     let status, _, legacy = send [] in
     Alcotest.(check int) "without header" 201 status;

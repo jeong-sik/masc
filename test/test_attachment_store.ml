@@ -615,7 +615,65 @@ let test_a_record_without_its_owner_is_damaged () =
          match read (List.remove_assoc key fields) with
          | Error (A.Corrupt_metadata _) -> ()
          | Ok _ | Error _ -> Alcotest.failf "a record without %s was read" key)
-      [ "created_by"; "ephemeral_keeper" ])
+      [ "created_by"; "ephemeral_keeper" ];
+    let damaged edited =
+      match read edited with
+      | Error (A.Corrupt_metadata _) -> ()
+      | Ok _ | Error _ -> Alcotest.fail "a damaged record was accepted"
+    in
+    damaged (("bytes", `Int meta.bytes) :: fields);
+    List.iter (fun (key, value) ->
+      damaged ((key, value) :: List.remove_assoc key fields))
+      [ "url", `String "/api/v1/attachments/other"
+      ; "attachment_id", `String "other"
+      ; "created_by", `String " "
+      ; "created_at_unix", `Float (-1.)
+      ; "retention", `String "durable"
+      ; "ephemeral_keeper", `String " "
+      ; "bytes", `Int 0
+      ; "width", `Int (-1)
+      ];
+    (* A positive length needs independent evidence. A fresh put supplies it. *)
+    let wrong = ("bytes", `Int (meta.bytes + 1)) :: List.remove_assoc "bytes" fields in
+    Yojson.Safe.to_file record (`Assoc wrong);
+    let save () =
+      A.put ~origin:A.User_upload ~created_by:"other" ~retention:A.Durable store
+        ~bytes:(make_png ~width:4 ~height:4 ~seed:70)
+    in
+    (match save () with
+     | Error (A.Store_io_failed _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a wrong byte count must prevent promotion");
+    (match A.get_meta_by_sha256 store ~sha256:meta.sha256 with
+     | Ok (Some { retention = A.Ephemeral { keeper = "alpha" }; _ }) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "refused write changed the record");
+    Yojson.Safe.to_file record (`Assoc fields);
+    let reused = save () |> Result.get_ok in
+    Alcotest.(check string) "dedup keeps the original creator" "alpha" reused.created_by;
+    Alcotest.(check int) "receipt agrees with the content" meta.bytes reused.bytes;
+    match reused.retention with
+    | A.Durable -> ()
+    | A.Ephemeral _ -> Alcotest.fail "a repaired record can be promoted")
+;;
+
+let test_creator_and_time_are_required_before_storage () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let bytes = make_png ~width:5 ~height:3 ~seed:91 in
+    let sha256 = Agent_core_sha256.digest_string bytes in
+    let save created_by now =
+      A.put ~origin:A.User_upload ~created_by ~now ~retention:A.Durable store ~bytes
+    in
+    (match save "  " 12. with
+     | Error (A.Invalid_metadata A.Missing_creator) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "no invented uploader");
+    List.iter (fun now ->
+      match save "operator" now with
+      | Error (A.Invalid_metadata A.Invalid_creation_time) -> ()
+      | Ok _ | Error _ -> Alcotest.fail "invalid time was accepted")
+      [ -1.; Float.nan; Float.infinity ];
+    match A.get_meta_by_sha256 store ~sha256, A.get_bytes_by_sha256 store ~sha256 with
+    | Ok None, Ok None -> ()
+    | _ -> Alcotest.fail "invalid creation metadata left an attachment behind")
 ;;
 
 let test_ephemeral_lru_and_promotion () =
@@ -1853,6 +1911,7 @@ let () =
         ; Alcotest.test_case "declared names match the dashboard" `Quick test_declared_names_match_the_dashboard
         ; Alcotest.test_case "documents by structure, encrypted refusal" `Quick test_documents_by_structure
         ; Alcotest.test_case "put dedup wire JSON and integrity verification" `Quick test_put_dedup_wire_json_and_integrity
+        ; Alcotest.test_case "missing creator and invalid time prevent storage" `Quick test_creator_and_time_are_required_before_storage
         ; Alcotest.test_case "a record without its owner is damaged" `Quick test_a_record_without_its_owner_is_damaged
         ; Alcotest.test_case "ephemeral LRU pruning, multi-keeper pins, and promotion" `Quick test_ephemeral_lru_and_promotion
         ; Alcotest.test_case "promotion asks who reads each file first" `Quick test_promotion_asks_who_reads

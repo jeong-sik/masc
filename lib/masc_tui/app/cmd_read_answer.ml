@@ -527,7 +527,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_config_schema { target; meta; result = Result.map fst schema })
   | Get_harness_correction { notes_hash; submission_id } ->
       reply (Reply_harness_correction { notes_hash; submission_id;
-        result = read (Wire_verification.decode_harness_correction ~notes_hash) })
+        result = read (Wire_verification.decode_latest_harness_judgment ~notes_hash) })
   | Get_harness_health ->
       show (reply (Reply_harness_health_started observed_at));
       reply (Reply_harness_health (read Wire_verification.decode_harness_health))

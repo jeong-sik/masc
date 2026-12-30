@@ -341,7 +341,7 @@ let harness_correction_path =
   "/graphql?query=" ^ percent_encode
     "query TuiHarnessCorrection { harnessCorrections { recent { verdict { notesHash } latestReadableLabel { decision } } } }"
 
-let decode_harness_correction ~notes_hash envelope =
+let decode_latest_harness_judgment ~notes_hash envelope =
   let* data = Planning_graphql_normalize.extract_data envelope in
   let lookup key = function `Assoc fields -> List.assoc_opt key fields | _ -> None in
   match Option.bind (lookup "harnessCorrections" data) (lookup "recent") with

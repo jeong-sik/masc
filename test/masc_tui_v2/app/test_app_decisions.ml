@@ -225,7 +225,7 @@ let harness_corrections () =
       "verdict", `Assoc [ "notesHash", `String hash ];
       "latestReadableLabel", `Assoc [ "decision", `String decision ] ] ] ] ] ] in
   let check_read body expected =
-    let result = Wire_verification.decode_harness_correction ~notes_hash body
+    let result = Wire_verification.decode_latest_harness_judgment ~notes_hash body
       |> Result.map_error (fun reason -> Msg.Decode_error reason) in
     let updated, cmds = Update_action_ack.harness_correction_read
       ~notes_hash ~submission_id:id result unconfirmed in

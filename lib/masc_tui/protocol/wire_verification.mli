@@ -162,7 +162,7 @@ val is_valid_notes_hash : string -> bool
     [POST /api/v1/dashboard/harness-label]. *)
 
 val harness_correction_path : string
-val decode_harness_correction :
+val decode_latest_harness_judgment :
   notes_hash:string -> Yojson.Safe.t -> (harness_verdict_decision option, string) result
 
 type harness_correction = Correction_recorded | Correction_follow_up_unconfirmed

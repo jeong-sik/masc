@@ -24,6 +24,7 @@ import {
   parseGateExpr,
   parseInJack,
   parseOutJack,
+  receiverLabel,
   shortJackLabel,
   judgesToolCalls,
   wakeOptionsFor,
@@ -71,7 +72,7 @@ export function SavedCableLog({ passages, startOpen, channelNames, nowSec, group
       fromJack=${cable.fromJack}
       toJack=${cable.toJack}
       fromLabel=${shortJackLabel(cable.fromJack, groupNameById, utilById)}
-      toLabel=${shortJackLabel(cable.toJack, groupNameById, utilById)}
+      toLabel=${receiverLabel(cable, groupNameById, utilById)}
       startOpen=${startOpen}
       recordOldestAt=${passages.oldestAt}
       unreadableLines=${passages.unreadableLines}
@@ -236,7 +237,7 @@ export function CableStrip(props: CableStripProps) {
           <dt>보냄</dt><dd title=${cable.fromJack}>${shortJackLabel(cable.fromJack, groupNameById, utilById)}</dd>
           <dt>받음</dt>
           <dd className="pb-cable-receiving">
-            <span title=${cable.toJack}>${shortJackLabel(cable.toJack, groupNameById, utilById)}</span>
+            <span title=${cable.toJack}>${receiverLabel(cable, groupNameById, utilById)}</span>
             ${wakesKeeper && props.otherPatches && html`
               <${OtherInputs} key=${cable.toJack} read=${props.otherPatches} jack=${cable.toJack} groups=${groupNameById} />
             `}

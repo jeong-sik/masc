@@ -2261,13 +2261,30 @@ export function shortJackLabel(
   return jack
 }
 
+/** Who takes what a cable carries. The jack alone reads as the whole group, also on a cable that names members of it. */
+export function receiverLabel(
+  { toJack, members }: Pick<PatchbayCable, 'toJack' | 'members'>,
+  groupNameById?: ReadonlyMap<string, string>,
+  utilById?: ReadonlyMap<string, PatchbayUtility>,
+): string {
+  const to = members ? parseInJack(toJack) : null
+  if (!members || to?.target.kind !== 'group') return shortJackLabel(toJack, groupNameById, utilById)
+  const names = [...members].sort()
+  const who = names.length > 2 ? `${names[0]} 외 ${names.length - 1}명` : names.join(', ')
+  const taking = to.port.kind === 'group_broadcast' ? names.length : to.port.kind === 'group_quorum' ? to.port.required : 1
+  const delivery = names.length <= taking ? who
+    : to.port.kind === 'group_route_owner' ? `${portLabelOn('group', to.portName)} · ${who}`
+    : `${who} 중 ${taking}명에게 배정`
+  return `${humanModuleTitle(to.target, groupNameById, utilById)} (${delivery})`
+}
+
 export function describeCableFlow(
   cable: PatchbayCable,
   groupNameById: ReadonlyMap<string, string>,
   utilById: ReadonlyMap<string, PatchbayUtility>,
 ): string {
   const fromText = shortJackLabel(cable.fromJack, groupNameById, utilById)
-  const toText = shortJackLabel(cable.toJack, groupNameById, utilById)
+  const toText = receiverLabel(cable, groupNameById, utilById)
   return `${fromText} → ${toText}`
 }
 
@@ -2333,11 +2350,11 @@ export function buildFlowSummaryChips(
     return `${humanModuleTitle(out.owner, groupNameById)} ${port}`
   }
 
-  const compactTo = (jack: string): string => {
-    const inp = parseInJack(jack)
-    if (inp === null) return jack
+  const compactTo = (cable: PatchbayCable): string => {
+    const inp = parseInJack(cable.toJack)
+    if (inp === null) return cable.toJack
     const port = portLabelOn(inp.target.kind, inp.portName)
-    if (inp.target.kind === 'group') return shortJackLabel(jack, groupNameById)
+    if (inp.target.kind === 'group') return receiverLabel(cable, groupNameById)
     if (inp.target.kind === 'utility') {
       const util = utilById.get(inp.target.id)
       return util ? utilityKindLabel(util.kind) : inp.target.id
@@ -2362,14 +2379,14 @@ export function buildFlowSummaryChips(
         consumed.add(cable.id)
         consumed.add(nextCable.id)
         const from = compactFrom(cable.fromJack)
-        const to = compactTo(nextCable.toJack)
+        const to = compactTo(nextCable)
         chips.push({
           id: `${cable.id}+${nextCable.id}`,
           index: chips.length + 1,
           label: `${from} → ${to}`,
           from,
           to,
-          detail: `${describeCableFlow(cable, groupNameById, utilById)} → ${shortJackLabel(nextCable.toJack, groupNameById, utilById)}`,
+          detail: `${describeCableFlow(cable, groupNameById, utilById)} → ${receiverLabel(nextCable, groupNameById, utilById)}`,
           primaryCableId: cable.id,
           cableIds: [cable.id, nextCable.id],
           signal: classifyCableSignal(cable, utilities),
@@ -2380,7 +2397,7 @@ export function buildFlowSummaryChips(
 
     consumed.add(cable.id)
     const from = compactFrom(cable.fromJack)
-    const to = compactTo(cable.toJack)
+    const to = compactTo(cable)
     chips.push({
       id: cable.id,
       index: chips.length + 1,

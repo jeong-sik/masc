@@ -158,6 +158,7 @@ export async function checkRecipientRecovery({ page, origin, size, capture }) {
   await members.getByRole('checkbox', { name: 'mist' }).check()
   assert.equal(await members.getByRole('checkbox', { name: 'dawn' }).isChecked(), false)
   await page.getByTestId('pb-draft-bar').getByText('받을 구성원').waitFor()
+  await settings.locator('.pb-cable-receiving').getByText('mist').waitFor()
   await members.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   assert.ok(await members.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'The member choices overflow their card')
   await capture(page, size + '-run-recipient-members')

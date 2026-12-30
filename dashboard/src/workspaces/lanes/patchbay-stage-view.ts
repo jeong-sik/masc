@@ -20,7 +20,7 @@ import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
 import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
-import { portLabelOn, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { portLabelOn, receiverLabel, shortJackLabel, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { CableActivity } from './patchbay-cable-activity'
 import { PatchbayPreviewStop, PatchbayWirePacket, previewStopLabel } from './patchbay-wire-packet'
 import type { PreviewGateStop } from './patchbay-signal-flow'
@@ -216,6 +216,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
 
   const utilities = drawn?.patch.utilities ?? []
   const walks = drawn?.patch.walks ?? []
+  const membersOf = new Map((drawn?.patch.cables ?? []).map((cable) => [cable.id, cable.members]))
   const utilById = useMemo(() => new Map(utilities.map((u) => [u.id, u])), [utilities])
 
   // ── Carrying a cable, a card or a new module ────────────────────
@@ -823,7 +824,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     : isAddonWire
                       ? 'addon'
                       : 'default'
-                const label = `${shortJackLabel(wire.fromJack, props.groupNameById, utilById)} → ${shortJackLabel(wire.toJack, props.groupNameById, utilById)}`
+                const label = `${shortJackLabel(wire.fromJack, props.groupNameById, utilById)} → ${receiverLabel({ toJack: wire.toJack, members: membersOf.get(wire.cableId) }, props.groupNameById, utilById)}`
                 const work = workByCable?.get(wire.cableId)
                 const said = [label, previewStop === undefined ? undefined : previewStopLabel[previewStop], work]
                   .filter(part => part !== undefined).join(' · ')

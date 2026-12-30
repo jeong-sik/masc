@@ -31,7 +31,7 @@ function holdBelow(row) {
 }
 
 export function scoreWorkspace(ui, bridge, actions) {
-  const surface = scoreSurface(ui.paper, actions)
+  const surface = scoreSurface(ui.paper, actions, ui.properties)
   const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, actions)
   const releaseBelow = holdBelow(ui.editRow)
   const coach = scoreCoach(ui.coach, {

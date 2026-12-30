@@ -150,6 +150,14 @@
   .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: max(18rem, 60cqh) }
 }
 @container (max-width: 480px) {
+  /* Make room for one row of controls even on a short phone. Keep it in
+     place before the tap too, so it never covers a newly picked note.
+     Once opened, the fields can use the full scrollable height. */
+  .ms-score-surface { max-block-size: calc(100cqh - var(--ms-control) - 1rem) }
+  .ms-document.is-scoring .ms-inspector:has(.ms-note-values[hidden]) {
+    position: sticky;
+    inset-block-end: 0;
+  }
   .ms-edit-always > .ms-takes { order: -1 }
   /* The row slides sideways. What is used most comes first. */
   .ms-score-tools > .ms-group { order: -2 }

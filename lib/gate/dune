@@ -60,6 +60,7 @@
   slack_tool_approval
   telegram_rest_client
   telegram_poll_custody
+  slack_directory_read
   slack_user_directory
   slack_observability
   gate_rest_json

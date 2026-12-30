@@ -1,7 +1,5 @@
 (** A Slack message as a Keeper's queue takes it: where the answer goes, whether it may fork, and who wrote it. *)
 
-val slack_conversation_id : channel_id:string -> string
-
 val slack_continuation :
   app:Server_slack_gateway_app.gateway_app -> registration:string option ->
   conversation:Slack_gateway_state.conversation_kind option ->

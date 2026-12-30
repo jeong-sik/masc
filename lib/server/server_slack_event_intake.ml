@@ -10,8 +10,7 @@ let mention_in_channel ~clock ~(app : Server_slack_gateway_app.gateway_app)
   | Some (Gw.Direct_message | Gw.Group_direct_message | Gw.App_home_messages) -> Ok false
   | None ->
     let diagnostic reason =
-      let event_id = Server_slack_original_messages.slack_attention_key ~channel_id ~ts
-        |> Keeper_external_attention.event_id_of_dedupe_key in
+      let event_id = Keeper_slack_conversation.event_id ~channel_id ~ts in
       Printf.sprintf "Slack mention channel keeper=%s event_id=%s reason=%s"
         app.keeper_name event_id reason
     in
@@ -207,7 +206,10 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
     let refused = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) in
     if not (Server_slack_gateway_app.current_control_app app ~event_team_id:team_id) then refused
     else
-      let* sender = Server_slack_names.lookup_sender_team ~clock ~user_directory ~channel_id ~user_id in
+      let* sender =
+        Server_slack_names.lookup_sender_team ~clock ~user_directory ~keeper_name
+          ~source:Session_stop ~user_id
+      in
       (match sender with
        | None -> refused
        | Some sender_team_id ->
@@ -519,8 +521,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
     (* A malformed redelivery must not acknowledge an unfinished original.
        Only a genuinely new empty or oversized message can be ignored. *)
     let recover_or_ignore observation reason =
-      let event_id = Server_slack_original_messages.slack_attention_key ~channel_id ~ts
-        |> Keeper_external_attention.event_id_of_dedupe_key in
+      let event_id = Keeper_slack_conversation.event_id ~channel_id ~ts in
       let* stored = Keeper_external_attention.confirm_original ~base_path:base_dir
           ~keeper_name ~event_id
         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
@@ -578,10 +579,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
          | Some reason ->
            (* The gate is shut. The record names the message by the id it
               would have, and nothing of the message is kept. *)
-           let event_id =
-             Server_slack_original_messages.slack_attention_key ~channel_id ~ts
-             |> Keeper_external_attention.event_id_of_dedupe_key
-           in
+           let event_id = Keeper_slack_conversation.event_id ~channel_id ~ts in
            Patchbay_connector_gate.record_owner_mention ~config ~keeper_name ~channel_id ~event_id
              brought_by (Patchbay_passage.Not_delivered reason);
            ignored

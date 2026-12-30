@@ -22,23 +22,6 @@ let warn ~keeper_name kind =
   Log.Server.warn ~keeper_name "Slack guest name unavailable error=%s" kind
 ;;
 
-let error_kind (error : Slack_rest_client.error) =
-  match error with
-  | Delivery_withdrawn -> "delivery_withdrawn"
-  | Network (Request_failed (Timed_out _ | Idle_timed_out _)) -> "timeout"
-  | Network (Pool_unavailable | Request_failed
-      (Connect_failed _ | Connect_held_back _ | Body_limit_exceeded _
-      | Exchange_failed _ | Invalid_request _)) -> "network"
-  | Http_status { code; _ } -> Printf.sprintf "http_%d" code
-  | Slack_api { error; _ } ->
-    (match Slack_app.slack_api_error_of_string error with
-     | Missing_scope -> "missing_scope"
-     | Auth_rejected _ -> "auth_rejected"
-     | Transient _ -> "transient"
-     | Unknown _ -> "slack_api")
-  | Other _ -> "other"
-;;
-
 let best_effort ~keeper_name ~fallback f =
   try f () with
   | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
@@ -71,7 +54,7 @@ let checked_name (guest : Guests.guest) = function
     Slack_user_directory.label_of_user_info info
   | Ok _ -> None
   | Error error ->
-    warn ~keeper_name:guest.keeper_name (error_kind error);
+    warn ~keeper_name:guest.keeper_name (Slack_app.error_kind error);
     None
 ;;
 
@@ -168,7 +151,7 @@ let profiles ~users_info =
         | Some (Ok info) -> Some (profile_of info)
         | Some (Error error) ->
           if not (is_about_the_account error) then Atomic.set stopped true;
-          warn ~keeper_name (error_kind error);
+          warn ~keeper_name (Slack_app.error_kind error);
           None
         | None -> None
       in

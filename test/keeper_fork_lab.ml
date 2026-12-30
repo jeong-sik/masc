@@ -117,7 +117,7 @@ let submit ?registration ?(eligible=true) ?(metadata=[]) lab ~(address:D.address
         | Some saved -> require (Channel.with_slack_registration channel saved) in
       channel,
       Surface_ref.Slack {team_id;channel_id;channel_name=None;thread_ts},
-      Keeper_fork_channel.slack_conversation_id ~channel_id
+      Keeper_slack_conversation.id ~channel_id
     | Discord {parent;_} ->
       let guild_id = workspace_id and parent_channel_id = parent in
       let thread_id = Option.map (fun _ -> channel_id) parent in

@@ -143,30 +143,11 @@ type mention_channels =
    The app owns the request and the channel fact. A socket event only owns
    its wait. Neither a cancelled waiter nor a late response can start a turn. *)
 let mention_channels ~sw ~directory ~fetch =
-  let pending = Hashtbl.create 0 and lock = Eio.Mutex.create () in
-  let locked f = Eio.Mutex.use_rw ~protect:true lock f in
-  let lookup ~channel_id =
-    let finally () =
-      Eio.Cancel.protect (fun () -> locked (fun () -> Hashtbl.remove pending channel_id))
-    in
-    Fun.protect ~finally @@ fun () ->
-    (* Publish the promise before starting the HTTP request. *)
-    Eio.Fiber.yield ();
+  let pending = Slack_directory_read.create ~sw in
+  let read ~channel_id =
+    Slack_directory_read.read pending ~key:channel_id @@ fun () ->
     if Channels.confirmed_channel directory ~channel_id then Ok true
     else Result.map (Channels.confirm_channel directory ~channel_id) (fetch ~channel_id)
-  in
-  let read ~channel_id =
-    Eio.Switch.check sw;
-    let answer =
-      locked (fun () ->
-        match Hashtbl.find_opt pending channel_id with
-        | Some answer -> answer
-        | None ->
-          let answer = Eio.Fiber.fork_promise ~sw (fun () -> lookup ~channel_id) in
-          Hashtbl.add pending channel_id answer;
-          answer)
-    in
-    Eio.Promise.await_exn answer
   in
   { directory; read }
 ;;
@@ -182,6 +163,10 @@ let verify_mention_channel ~clock ~keeper_name ~team_id ~channel_id { directory;
     if current () then result else Some (Ok false)
 ;;
 
+type sender_lookup =
+  | Message of { channel_id : string; ts : string }
+  | Session_stop
+
 (* The writer's own workspace, asked of Slack when a person's message or
    mention names none ({!Slack_writer_team.of_message}). A message that shares a file
    has come with neither [user_team] nor [team] (#60466). Without the
@@ -191,49 +176,56 @@ let verify_mention_channel ~clock ~keeper_name ~team_id ~channel_id { directory;
    before the acknowledgement. The answer stays in the directory's memory;
    nothing of the writer is written down here. Without a bot token nothing
    can be asked, and the event goes on as it came. *)
-let lookup_sender_team ~clock ~user_directory ~channel_id ~user_id =
+let lookup_sender_team ~clock ~user_directory ~keeper_name ~source ~user_id =
     match user_directory with
     | None -> Ok None
     | Some directory ->
-      let refused detail =
-        Server_slack_gateway_app.ingress_refusal
-          (Printf.sprintf "message channel=%s user=%s: users.info: %s" channel_id user_id detail)
+      let diagnostic reason =
+        let receipt =
+          match source with
+          | Message { channel_id; ts } -> "event_id=" ^ Keeper_slack_conversation.event_id ~channel_id ~ts
+          | Session_stop -> "control=session_stop"
+        in
+        Printf.sprintf "Slack sender workspace keeper=%s %s method=users.info reason=%s"
+          keeper_name receipt reason
       in
+      let refused reason = Server_slack_gateway_app.ingress_refusal (diagnostic reason) in
       (match
          read_within ~clock ~seconds:(read_seconds ()) (fun () ->
            Slack_user_directory.user_info directory ~user_id)
        with
-       | None -> refused "Slack did not answer in time"
-       | Some (Error Slack_user_directory.Different_user) -> Ok None
+       | None -> refused "deadline"
+       | Some (Error Slack_user_directory.Different_user) ->
+         Log.Server.warn "%s" (diagnostic "different_account");
+         Ok None
        | Some (Error (Slack_user_directory.Lookup_failed error)) ->
-         refused (Format.asprintf "%a" Slack_rest_client.pp_error error)
+         refused (Slack_app.error_kind error)
        | Some (Ok info) ->
          (match Slack_user_kind.of_user_info info with
           | Slack_user_kind.Person { team_id } -> Ok (Some team_id)
           | Slack_user_kind.Bot -> Ok None
           | Slack_user_kind.Unknown ->
-            Log.Server.warn
-              "Slack message writer unjudged: users.info left out is_bot or team_id channel=%s user=%s"
-              channel_id user_id;
+            Log.Server.warn "%s" (diagnostic "incomplete_profile");
             Ok None))
 ;;
 
-let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) submit =
-  let message ~channel_id ~user_id ~bot_id ~sender_team_id set_team =
+let with_sender_team ~clock ~keeper_name ?user_directory (ev : Gw.slack_event) submit =
+  let message ~channel_id ~ts ~user_id ~bot_id ~sender_team_id set_team =
     let deadline = Monotonic_deadline.after ~seconds:(Env_config_slack.read_before_ack_sec ()) in
     Eio.Fiber.with_binding message_deadline deadline @@ fun () ->
     match bot_id, sender_team_id with
     | None, None when not (String.equal user_id "") ->
-      let* team = lookup_sender_team ~clock ~user_directory ~channel_id ~user_id in
+      let* team = lookup_sender_team ~clock ~user_directory ~keeper_name ~user_id
+          ~source:(Message { channel_id; ts }) in
       submit (set_team team)
     | None, (None | Some _) | Some _, _ -> submit ev
   in
   match ev with
   | Gw.Message_create m ->
-    message ~channel_id:m.channel_id ~user_id:m.user_id ~bot_id:m.bot_id
+    message ~channel_id:m.channel_id ~ts:m.ts ~user_id:m.user_id ~bot_id:m.bot_id
       ~sender_team_id:m.sender_team_id (fun sender_team_id -> Gw.Message_create { m with sender_team_id })
   | Gw.App_mention m ->
-    message ~channel_id:m.channel_id ~user_id:m.user_id ~bot_id:m.bot_id
+    message ~channel_id:m.channel_id ~ts:m.ts ~user_id:m.user_id ~bot_id:m.bot_id
       ~sender_team_id:m.sender_team_id (fun sender_team_id -> Gw.App_mention { m with sender_team_id })
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _
   | Gw.Feedback_given _ | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
@@ -243,13 +235,13 @@ let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) submit =
 
 (* A display lookup after the ACK (for example a guest grant) has its
    ordinary HTTP timeout. It never spends another message's read time. *)
-let user_directory ~clock ~fetch =
+let user_directory ~sw ~clock ~fetch =
   let on_display_miss read =
     match Eio.Fiber.get message_deadline with
     | None -> Some (read ())
     | Some deadline -> read_within ~clock ~seconds:(Monotonic_deadline.remaining_seconds deadline) read
   in
-  Slack_user_directory.create
+  Slack_user_directory.create ~sw
     ~success_ttl_sec:(Env_config_slack.user_info_ttl_sec ())
     ~failure_ttl_sec:(Env_config_slack.user_info_failure_ttl_sec ())
     ~on_display_miss ~fetch

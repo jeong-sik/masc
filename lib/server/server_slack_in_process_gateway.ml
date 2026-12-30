@@ -50,7 +50,7 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
       Server_slack_gateway_app.ingress_refusal workspace_moved
     else
       Server_slack_gateway_app.from_current_socket ~app @@ fun () ->
-      Server_slack_names.with_sender_team ~clock ?user_directory ev @@ fun ev ->
+      Server_slack_names.with_sender_team ~clock ~keeper_name:app.keeper_name ?user_directory ev @@ fun ev ->
       (* A users.info lookup may have yielded during an app replacement. *)
       Server_slack_gateway_app.from_current_socket ~app @@ fun () ->
       submit
@@ -225,7 +225,7 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
           ~app:{ keeper_name; Server_slack_gateway_app.team_id = bot.team_id; Server_slack_gateway_app.bot_token = tokens.bot_token }
           ~identity:{ Slack_socket_client.keeper_name; bot }
           ~app_token:tokens.app_token ?initial
-          ~user_directory:(Server_slack_names.user_directory ~clock ~fetch:(fun ~user_id ->
+          ~user_directory:(Server_slack_names.user_directory ~sw ~clock ~fetch:(fun ~user_id ->
             Slack_rest_client.users_info ~clock ~token:tokens.bot_token ~user_id ())) ()
       end
   with

@@ -216,7 +216,7 @@ let record_event ~app ~writer ~registration ~read ~context_cache ~clock
       match result with
       | Ok original when Option.is_some bot_id &&
           Keeper_external_attention.reserved_by_another
-            ~dedupe_key:(Server_slack_original_messages.slack_attention_key ~channel_id ~ts) original ->
+            ~dedupe_key:(Keeper_slack_conversation.attention_key ~channel_id ~ts) original ->
           Slack_observability.record_gateway_event ~route:Control Bot_thread_reserved;
           Ignored Gw.Bot_thread_reserved
       | Ok _ | Error _ ->

@@ -1,19 +1,7 @@
-(* Slack_user_directory — inbound identity rendering for Slack user ids
-   (issue #28376).
-
-   Maps [U…]/[W…] ids to display labels via an injected [users.info] fetch,
-   with a TTL cache so one lookup serves a conversation instead of one call
-   per message. Failures are cached too, on a shorter TTL: a permanently
-   failing id (e.g. the bot token lacks the [users:read] scope) would
-   otherwise refetch on every inbound message without changing the outcome,
-   while the shorter TTL still picks a scope fix up promptly. The raw id is
-   never replaced as an identity key anywhere — this module only renders.
-
-   The fetch and the clock are injected so cache behavior is deterministic
-   under test. Cache sections are short [Stdlib.Mutex] holds (cross-domain
-   safe, mirroring [Subsystem_health]); the fetch itself runs outside the
-   lock, so two concurrent misses may fetch twice — idempotent and rarer
-   than a lock held across HTTP. *)
+(* Cache the checked profile, never a sender permission. Display lookups
+   also remember failures briefly. A mandatory lookup can retry at once.
+   An app's outstanding reads and their cache writes outlive a single ACK
+   deadline. No cache lock is held during a Web API request. *)
 
 type entry =
   | Known of Slack_rest_client.user_info_ok
@@ -36,10 +24,13 @@ type cache_slot =
   }
 
 type profile_result = (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
+type lookup_error = Different_user | Lookup_failed of Slack_rest_client.error
+type lookup_result = (Slack_rest_client.user_info_ok, lookup_error) result
 
 type t =
   { fetch : user_id:string -> profile_result
-  ; on_display_miss : (unit -> profile_result) -> profile_result option
+  ; requests : lookup_result Slack_directory_read.t option
+  ; on_display_miss : (unit -> lookup_result) -> lookup_result option
   ; now : unit -> float
   ; config : config
   ; mu : Mutex.t
@@ -55,9 +46,10 @@ let validate_config config =
      invalid_arg "Slack_user_directory.create: Max_entries must be positive");
   config
 
-let create_with_config ~config ?(on_display_miss = fun read -> Some (read ())) ~fetch ~now () =
+let create_with_config ~config ?sw ?(on_display_miss = fun read -> Some (read ())) ~fetch ~now () =
   let config = validate_config config in
   { fetch
+  ; requests = Option.map (fun sw -> Slack_directory_read.create ~sw) sw
   ; on_display_miss
   ; now
   ; config
@@ -66,10 +58,10 @@ let create_with_config ~config ?(on_display_miss = fun read -> Some (read ())) ~
   ; next_seq = 0
   }
 
-let create ~success_ttl_sec ~failure_ttl_sec ?(capacity = Unbounded) ?on_display_miss ~fetch ~now () =
+let create ~success_ttl_sec ~failure_ttl_sec ?(capacity = Unbounded) ?sw ?on_display_miss ~fetch ~now () =
   create_with_config
     ~config:{ success_ttl_sec; failure_ttl_sec; capacity }
-    ?on_display_miss ~fetch ~now ()
+    ?sw ?on_display_miss ~fetch ~now ()
 
 let config t = t.config
 
@@ -90,26 +82,16 @@ let entry_ttl t = function
   | Known _ | Fetch_failed -> t.config.failure_ttl_sec
 
 let live_entry t ~user_id =
-  let found = with_mu t (fun () -> Hashtbl.find_opt t.cache user_id) in
-  match found with
-  | None -> None
-  | Some slot ->
-    let now = t.now () in
-    if now -. slot.fetched_at < entry_ttl t slot.entry
-    then (
-      with_mu t (fun () ->
-        match Hashtbl.find_opt t.cache user_id with
-        | Some current when Float.equal current.fetched_at slot.fetched_at ->
-          t.next_seq <- t.next_seq + 1;
-          current.last_used_seq <- t.next_seq
-        | Some _ | None -> ());
-      Some slot.entry)
-    else (
-      with_mu t (fun () ->
-        match Hashtbl.find_opt t.cache user_id with
-        | Some current when Float.equal current.fetched_at slot.fetched_at ->
-          Hashtbl.remove t.cache user_id
-        | Some _ | None -> ());
+  let now = t.now () in
+  with_mu t (fun () ->
+    match Hashtbl.find_opt t.cache user_id with
+    | None -> None
+    | Some slot when now -. slot.fetched_at < entry_ttl t slot.entry ->
+      t.next_seq <- t.next_seq + 1;
+      slot.last_used_seq <- t.next_seq;
+      Some slot.entry
+    | Some _ ->
+      Hashtbl.remove t.cache user_id;
       None)
 
 let prune_expired_locked t ~now =
@@ -161,8 +143,6 @@ let store_entry t ~user_id entry =
 (* The gateway and a thread read each keep the profile they used to
    identify the writer. A reply for a different account cannot fill
    either cache, even if that account belongs to the same workspace. *)
-type lookup_error = Different_user | Lookup_failed of Slack_rest_client.error
-
 let checked_profile ~user_id = function
   | Error error -> Error (Lookup_failed error)
   | Ok (info : Slack_rest_client.user_info_ok) ->
@@ -175,12 +155,22 @@ let store_response t ~user_id response =
     (match fetched with Ok info -> Known info | Error _ -> Fetch_failed);
   fetched
 
-(* A remembered failure is asked again: the caller has nothing to show
-   instead, and its event is sent again a few times at most. *)
+let load_profile t ~user_id =
+  let fetch () = store_response t ~user_id (t.fetch ~user_id) in
+  match t.requests with
+  | None -> fetch ()
+  | Some requests ->
+    Slack_directory_read.read requests ~key:user_id @@ fun () ->
+    (* A previous read can finish between a cache miss and this fiber
+       starting. Only a matching profile can satisfy an identity check. *)
+    match live_entry t ~user_id with
+    | Some (Known info) -> Ok info
+    | Some Fetch_failed | None -> fetch ()
+
 let user_info t ~user_id =
   match live_entry t ~user_id with
   | Some (Known info) -> Ok info
-  | Some Fetch_failed | None -> store_response t ~user_id (t.fetch ~user_id)
+  | Some Fetch_failed | None -> load_profile t ~user_id
 
 let user_info_for_display t ~user_id =
   (* Slack omits [user] on bot and system events, so an empty id reaches here.
@@ -196,13 +186,10 @@ let user_info_for_display t ~user_id =
     | None ->
       (* A message's deadline says nothing about this user. Only an
          actual response may fill the failure cache. *)
-      match t.on_display_miss (fun () -> t.fetch ~user_id) with
-      | None -> None
-      | Some response ->
-        match store_response t ~user_id response with
-        | Ok info -> Some (Ok info)
-        | Error Different_user -> None
-        | Error (Lookup_failed error) -> Some (Error error)
+      match t.on_display_miss (fun () -> load_profile t ~user_id) with
+      | None | Some (Error Different_user) -> None
+      | Some (Ok info) -> Some (Ok info)
+      | Some (Error (Lookup_failed error)) -> Some (Error error)
 
 type display = { workspace : string option; label : string option }
 
@@ -220,11 +207,8 @@ let display_profile t ~user_id =
   | None -> None
   | Some (Ok info) -> Some info
   | Some (Error error) ->
-    Log.Server.warn
-      "slack users.info failed for %s (raw id will render until retry \
-       in %.0fs): %s"
-      user_id t.config.failure_ttl_sec
-      (Format.asprintf "%a" Slack_rest_client.pp_error error);
+    Log.Server.warn "Slack display name unavailable method=users.info reason=%s"
+      (Slack_app.error_kind error);
     None
 
 let display_label ?team_id t ~user_id =

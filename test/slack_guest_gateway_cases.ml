@@ -749,7 +749,8 @@ let late_channel_lookup_serves_redelivery () =
   let acks = ref [] in
   let receive id =
     Slack_socket_client.For_testing.deliver
-      ~admit:(fun ev -> Server_slack_names.with_sender_team ~clock:rig.clock ev rig.with_bot)
+      ~admit:(fun ev ->
+        Server_slack_names.with_sender_team ~clock:rig.clock ~keeper_name:Rig.keeper ev rig.with_bot)
       ~send_ack:(fun id -> acks := id :: !acks) { envelope_id = Some id; event }
     |> Rig.receipt_label
   in

@@ -50,6 +50,9 @@ val retryable : slack_call_error -> bool
 
 val call_error_to_string : slack_call_error -> string
 
+val error_kind : Slack_rest_client.error -> string
+(** Safe category for diagnostics. Omits request and response material. *)
+
 (** {1 Why an app was closed} *)
 
 (** What the [hello]'s app id showed (RFC a-keeper-has-its-own-slack-app

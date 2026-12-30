@@ -93,9 +93,6 @@ let slack_attention_surface ~(app : Server_slack_gateway_app.gateway_app) ~chann
   Keeper_external_attention.Slack
     { team_id = Some app.team_id; channel_id; channel_name; thread_ts }
 
-let slack_attention_key ~channel_id ~ts =
-  Printf.sprintf "slack:%s:%s" (Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id) ts
-
 (* What the timeline lists for the message's files: never their permalink. *)
 let attention_attachments files =
   List.map
@@ -188,8 +185,8 @@ let record_external_attention ~bot_id ~(app : Server_slack_gateway_app.gateway_a
   let surface =
     slack_attention_surface ~app ~channel_id ~channel_name ~thread_ts
   in
-  let conversation_id = Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id in
-  let dedupe_key = slack_attention_key ~channel_id ~ts in
+  let conversation_id = Keeper_slack_conversation.id ~channel_id in
+  let dedupe_key = Keeper_slack_conversation.attention_key ~channel_id ~ts in
   let event_id = Keeper_external_attention.event_id_of_dedupe_key dedupe_key in
   let item : Keeper_external_attention.item =
     { event_id
@@ -274,7 +271,7 @@ let message_context { channel_id; ts; team_id; user_id } (item : Keeper_external
 
 let with_recorded_contexts ~base_path ~keeper_name entries =
   let key ({ channel_id; ts; _ } as origin) =
-    Keeper_external_attention.event_id_of_dedupe_key (slack_attention_key ~channel_id ~ts), origin
+    Keeper_slack_conversation.event_id ~channel_id ~ts, origin
   in
   let entries = List.map (fun (entry, origin) -> entry, Option.map key origin) entries in
   let event_ids = List.filter_map (fun (_, origin) -> Option.map fst origin) entries in
@@ -322,7 +319,7 @@ let record_reaction_attention ~(app : Server_slack_gateway_app.gateway_app) ~adm
     ; dedupe_key
     ; keeper_name = app.keeper_name
     ; conversation =
-        { conversation_id = Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id
+        { conversation_id = Keeper_slack_conversation.id ~channel_id
         ; surface =
             slack_attention_surface ~app ~channel_id ~channel_name ~thread_ts:(Some root_ts)
         }
@@ -359,11 +356,11 @@ let restore_original_source ~(app : Server_slack_gateway_app.gateway_app) ~event
   let* channel_name = match original.conversation.surface, original.actor.actor_id, original.external_message with
     | Surface_ref.Slack surface, Some stored_user, Some message
       when String.equal original.keeper_name app.Server_slack_gateway_app.keeper_name
-        && String.equal original.dedupe_key (slack_attention_key ~channel_id ~ts)
+        && String.equal original.dedupe_key (Keeper_slack_conversation.attention_key ~channel_id ~ts)
         && String.equal original.event_id (Keeper_external_attention.event_id_of_dedupe_key original.dedupe_key)
         && original.actor.authority = Keeper_chat_store.External
         && String.equal original.source_label State.channel
-        && String.equal original.conversation.conversation_id (Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id)
+        && String.equal original.conversation.conversation_id (Keeper_slack_conversation.id ~channel_id)
         && String.equal stored_user user_id
         && surface.thread_ts = thread_ts
         && String.equal surface.channel_id channel_id

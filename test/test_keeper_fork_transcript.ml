@@ -24,7 +24,7 @@ let envelope ?(channel="456") ?(speaker="789") ?root ~uid ~network ~event () =
       D.Slack {root;sender_team=team_id},
       require (C.slack ~team_id ~channel_id:channel ~thread_ts ~user_id:speaker ~sender_team_id:team_id),
       Surface_ref.Slack {team_id;channel_id=channel;channel_name=None;thread_ts},
-      Keeper_fork_channel.slack_conversation_id ~channel_id:channel
+      Keeper_slack_conversation.id ~channel_id:channel
     | `Discord ->
       let guild_id = Some workspace and parent_channel_id = Some "457" and thread_id = Some channel in
       D.Discord {parent=parent_channel_id;binding=Parent},

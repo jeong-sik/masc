@@ -5,8 +5,6 @@ module Channel = Keeper_continuation_channel
 
 open Result.Syntax
 
-let slack_conversation_id ~channel_id = "slack:channel:" ^ channel_id
-
 let coordinates (a:D.address) (s:Payload.decoded_source) =
   let at conversation = s.conversation_id = Some conversation in
   match a.route,s.continuation_channel with
@@ -14,7 +12,7 @@ let coordinates (a:D.address) (s:Payload.decoded_source) =
     c.team_id = Some a.workspace && c.sender_team_id = sender_team &&
     c.direct_messages_team_id = None && c.channel_id = a.channel &&
     c.user_id = a.speaker && c.thread_ts = Some root &&
-    at (slack_conversation_id ~channel_id:a.channel)
+    at (Keeper_slack_conversation.id ~channel_id:a.channel)
   | Discord {parent;_}, Channel.Discord c ->
     c.guild_id = Some a.workspace && c.channel_id = a.channel &&
     c.user_id = a.speaker && c.parent_channel_id = parent &&

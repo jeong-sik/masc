@@ -10,12 +10,12 @@ val saved : warnings:string list -> Runtime_models_commit.models_edit -> fields
     ([keys_left]), and [warnings] in sentences, with the caller's own last. *)
 
 val connected :
-  Server_model_connection.wanted ->
+  Server_model_connection.request ->
   Runtime_models_commit.models_edit ->
   Server_model_connection.connected list ->
   fields
 (** Each account the save made, with the orders, jobs and media seats that call it
-    now. *)
+    now. A caller that sent [connection_id] receives it with the revision it edited. *)
 
 val listed : Runtime_model_discovery.model list -> Yojson.Safe.t
 (** What a server says of each of its models: the [window], and whether it takes

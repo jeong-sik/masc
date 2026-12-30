@@ -109,11 +109,21 @@ let listed_by_account models : Yojson.Safe.t =
   `List (List.map model models)
 ;;
 
-let connected (wanted : Connection.wanted) (edit : Runtime_models_commit.models_edit) accounts =
+let connected (request : Connection.request) (edit : Runtime_models_commit.models_edit) accounts =
+  let identity =
+    match request.connection_id with
+    | None -> []
+    | Some id ->
+      [ "connection_id", `String id
+      ; ( "expected_revision"
+        , `String (Runtime_config_projection.config_source_revision_to_string request.expected_revision) )
+      ]
+  in
   let account ({ account; models = _ } : Connection.connected) =
     ("account", `String account.id) :: Wire.places_fields (places_calling account edit.after)
   in
-  match wanted with
+  identity @
+  match request.wanted with
   | One _ -> List.concat_map account accounts
   | Several _ ->
     let with_models (connected : Connection.connected) : Yojson.Safe.t =

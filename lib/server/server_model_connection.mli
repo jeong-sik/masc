@@ -39,6 +39,7 @@ type wanted =
 
 type request =
   { expected_revision : Runtime_config_projection.config_source_revision
+  ; connection_id : string option
   ; wanted : wanted
   }
 
@@ -47,7 +48,9 @@ val expected_revision :
 (** The revision of runtime.toml that the request says it was made on. *)
 
 val request_of_body : string -> (request, string) result
-(** The keys of one account beside the revision, or [accounts] and [changes]. *)
+(** The keys of one account beside the revision, or [accounts] and [changes].
+    [connection_id] is an optional canonical UUIDv7 for pairing a save with
+    its answer. Reusing one does not deduplicate a write. *)
 
 type kept_login =
   { client : Runtime_account_home_layout.client

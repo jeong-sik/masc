@@ -307,7 +307,17 @@ let accounts : (Sent.connection * Connection.account) list =
 let test_the_server_reads_every_connection () =
   let reads (sent : Sent.changes) (wanted : Connection.wanted) =
     let body = Yojson.Safe.to_string (Sent.body ~expected_revision:sent_revision sent) in
-    let meant : Connection.request = { expected_revision = revision; wanted } in
+    let meant : Connection.request = { expected_revision = revision; connection_id = None; wanted } in
+    let with_id id =
+      let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string body) in
+      Connection.request_of_body (Yojson.Safe.to_string (`Assoc (("connection_id", id) :: fields)))
+    in
+    let id = "019ae144-abc1-7012-9012-abcdef987654" in
+    check bool "connection identity is preserved" true
+      (with_id (`String id) = Ok { meant with connection_id = Some id });
+    List.iter
+      (fun bad -> check bool "refused before connecting" true (Result.is_error (with_id bad)))
+      [ `Null; `String ""; `String (String.uppercase_ascii id); `String "not a UUID" ];
     match Connection.request_of_body body with
     | Ok request -> check bool body true (request = meant)
     | Error reason -> failf "the server cannot read %s: %s" body reason

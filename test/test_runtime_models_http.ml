@@ -485,6 +485,45 @@ let connecting { fx; post; on_disk; home; _ } =
   post, connected, refused
 ;;
 
+let test_account_receipt_matches_the_save () =
+  List.iter (fun grouped ->
+    with_route (fun ({ on_disk; home; _ } as route) ->
+      let post, connected, _ = connecting route in
+      let before = on_disk () in
+      let files = files_under home in
+      let secret = "fixture-key-not-in-receipt" in
+      let target = gets_in ~service:"deepseek" [ "key", secret ] in
+      let fields =
+        if grouped then [ "accounts", `List [ `Assoc target ]; "changes", `List [] ] else target
+      in
+      let id = Random_id.uuid_v7 () in
+      let tagged = ("connection_id", `String id) :: fields in
+      let status, problem =
+        post ~path:accounts (connection ~on:before (("connection_id", `String id) :: tagged))
+      in
+      check int "ambiguous identity refused" 400 status;
+      check bool "no credentials in refusal" false
+        (String_util.contains_substring (Yojson.Safe.to_string problem) secret);
+      check bool "refused before writing anything" true
+        (String.equal before (on_disk ()) && files = files_under home);
+      let receipt = connected "paired account" tagged in
+      let field key = Json.(member key receipt |> to_string) in
+      check string "this attempt" id (field "connection_id");
+      check string "original file" (revision before) (field "expected_revision");
+      check string "resulting file" (revision (on_disk ())) (field "revision");
+      check bool "no credentials in receipt" false
+        (String_util.contains_substring (Yojson.Safe.to_string receipt) secret);
+      let row =
+        if grouped then
+          match Json.(member "accounts" receipt |> to_list) with
+          | [ one ] -> one
+          | _ -> fail "missing or extra account"
+        else receipt
+      in
+      check string "the saved account" "deepseek" Json.(member "account" row |> to_string)))
+    [ false; true ]
+;;
+
 let test_a_key_makes_an_account () =
   with_route (fun ({ on_disk; base_path; home; _ } as route) ->
     let post, connected, refused = connecting route in
@@ -503,6 +542,8 @@ let test_a_key_makes_an_account () =
                  ])
            [ "key", secret ])
     in
+    check bool "no receipt invented for older clients" false
+      (List.mem "connection_id" (Json.keys answer) || List.mem "expected_revision" (Json.keys answer));
     check string "the account has the name of its service" "deepseek"
       Json.(member "account" answer |> to_string);
     check (list string) "the answer says who calls it" [ "main" ] (texts "orders" answer);
@@ -1184,7 +1225,8 @@ let () =
             test_a_refusal_leaves_the_file_alone
         ] )
     ; ( "the accounts route"
-      , [ test_case "a key makes an account" `Quick test_a_key_makes_an_account
+      , [ test_case "an account names its connection request and both files" `Quick test_account_receipt_matches_the_save
+        ; test_case "a key makes an account" `Quick test_a_key_makes_an_account
         ; test_case
             "only a file that holds a key is told"
             `Quick

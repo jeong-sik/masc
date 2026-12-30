@@ -96,7 +96,7 @@ let connect state agent_name body =
     let id ({ account; models = _ } : Connection.connected) = account.id in
     Ok
       (saved state agent_name ~operation:(connecting (List.map id made)) edit
-       @ Answer.connected request.wanted edit made)
+       @ Answer.connected request edit made)
   | Error failure ->
     let name ({ target; call = _ } : Connection.account) = Connection.name_of_target target in
     (* The body can hold a key, and only its size is written down. *)

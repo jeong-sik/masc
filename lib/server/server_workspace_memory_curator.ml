@@ -1,4 +1,5 @@
 module Context = Workspace_memory_context
+module Commits = Keeper_memory_commit_notifications
 module Operator = Workspace_memory_operator
 module Ledger = Workspace_memory_ledger
 module Request = Workspace_memory_request
@@ -525,15 +526,15 @@ let observation_retry = function
 ;;
 
 module Stores = Set.Make (struct
-    type t = string * Keeper_memory_commit_notifications.store
+    type t = string * Commits.store
     let compare = Stdlib.compare
   end)
 
 let inputs (batch : Request.batch) =
   let add stores (source : Ledger.pending_fact) =
     let kind = match source.fact with
-      | Ledger.Ordinary _ -> Keeper_memory_commit_notifications.Ordinary
-      | Ledger.Source_bound _ -> Keeper_memory_commit_notifications.Source_bound
+      | Ledger.Ordinary _ -> Commits.Ordinary
+      | Ledger.Source_bound _ -> Commits.Source_bound
     in
     Stores.add (Ledger.fact_keeper_id source.fact, kind) stores
   in
@@ -564,13 +565,14 @@ type owner =
   ; mutable current_inventory : inventory option
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
-  ; in_flight_revisions : (string * Keeper_memory_commit_notifications.store, int) Hashtbl.t
+  ; in_flight_revisions : (string * Commits.store, int * Commits.retained option) Hashtbl.t
+  ; mutable ordinary_bases : Commits.snapshot Set_util.StringMap.t
   ; mutable changed_during_read : Stores.t
   ; mutable lane_changed : bool
   }
 
-(* Under the owner's mutex. A new commit is a reason to read again, never
-   evidence that a particular fact still exists. Ignore unrelated stores. *)
+(* Under the owner's mutex. Only stores that can no longer vouch for
+   their previous inputs invalidate a request. Ignore unrelated stores. *)
 let invalidation (owner : owner) pass stores =
   if not (Narrowing.live ~stopped:owner.stopped owner.memory pass) then Some Pass_retired
   else if owner.lane_changed then Some Lane_changed
@@ -935,7 +937,9 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
     | Ok context ->
       let keepers = Context.keepers context in
       let unavailable, observed = unreadable_stores keepers in
-      Stdlib.Mutex.protect owner.mutex (fun () -> owner.current_inventory <- Some observed);
+      Stdlib.Mutex.protect owner.mutex (fun () ->
+        owner.current_inventory <- Some observed;
+        owner.ordinary_bases <- Context.ordinary_bases context);
       owner.status_changed ();
       run_classification ~base_path ~owner ~woken_by ~unavailable keepers
   in
@@ -1029,23 +1033,34 @@ let wake ?(lane_changed = false) owner reason =
   signal_wake owner queued
 ;;
 
-(* The Memory store increments snapshot.revision
-   monotonically per (keepers_dir, keeper_id, store), while recovery may
-   re-dispatch the same revision. Suppress only duplicate wakes for a revision
-   that is already in-flight; once in_flight clears at the end of a drain pass,
-   in_flight_revisions is cleared so any subsequent commit wakes a fresh pass. *)
-let wake_for_commit owner (event : Keeper_memory_commit_notifications.event) =
+(* Under the owner's mutex. Follow an unbroken sequence of ordinary
+   commits that kept the whole input. A gap, even one followed by a
+   matching digest, remains in [changed_during_read] until the pass ends.
+   Never consult the filesystem or accept new input in a wake callback. *)
+let observe_commit owner ((keeper_id, store) as key) (retained : Commits.retained option) =
+  let module Map = Set_util.StringMap in
+  match store, retained with
+  | Commits.Ordinary, Some { before; after }
+    when Map.find_opt keeper_id owner.ordinary_bases = Some before ->
+    owner.ordinary_bases <- Map.add keeper_id after owner.ordinary_bases
+  | Ordinary, (None | Some _) | Source_bound, (None | Some _) ->
+    owner.changed_during_read <- Stores.add key owner.changed_during_read
+;;
+
+(* Recovery can repeat a revision. Only identical notices are redundant
+   in the current pass. A bare recovery wake cannot certify continuity. *)
+let wake_for_commit owner (event : Commits.event) retained =
   let key = event.keeper_id, event.store in
+  let notice = event.revision, retained in
   let queued =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       if owner.stopped then None
       else if owner.in_flight
-              && Hashtbl.find_opt owner.in_flight_revisions key = Some event.revision
+              && Hashtbl.find_opt owner.in_flight_revisions key = Some notice
       then None
       else (
-        Hashtbl.replace owner.in_flight_revisions key event.revision;
-        if owner.in_flight then
-          owner.changed_during_read <- Stores.add key owner.changed_during_read;
+        Hashtbl.replace owner.in_flight_revisions key notice;
+        if owner.in_flight then observe_commit owner key retained;
         queue owner Narrowing.Commit))
   in
   signal_wake owner queued
@@ -1377,6 +1392,7 @@ let start ~sw ~config =
     ; last_pass = None
     ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8
+    ; ordinary_bases = Set_util.StringMap.empty
     ; changed_during_read = Stores.empty
     ; lane_changed = false
     }
@@ -1391,8 +1407,8 @@ let start ~sw ~config =
   if admitted then (
     listen_for_readers ~sw owner;
     let unsubscribe_commits =
-      Keeper_memory_commit_notifications.subscribe (fun event ->
-        if String.equal event.keepers_dir keepers_dir then ignore (wake_for_commit owner event))
+      Commits.subscribe_with_retention (fun event retained ->
+        if String.equal event.keepers_dir keepers_dir then ignore (wake_for_commit owner event retained))
     in
     let unsubscribe_lane =
       Registry.subscribe_lane_changes ~lane_id (fun () ->
@@ -1449,6 +1465,7 @@ let start ~sw ~config =
               owner.in_flight <- false;
               owner.activity <- Waiting;
               Hashtbl.clear owner.in_flight_revisions;
+              owner.ordinary_bases <- Set_util.StringMap.empty;
               owner.changed_during_read <- Stores.empty;
               owner.lane_changed <- false;
               if Option.is_none owner.pending then owner.idle_checkpoint <- ref ();

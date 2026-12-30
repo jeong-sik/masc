@@ -7,16 +7,20 @@ type event =
   ; revision : int
   }
 
-let subscribers : (event -> unit) Subscriber_list.t = Subscriber_list.create ()
-let subscribe callback = Subscriber_list.add subscribers callback
+type snapshot = int * Agent_core.Checkpoint_objects.digest
+type retained = { before : snapshot; after : snapshot }
 
-let notify_committed event =
+let subscribers : (event -> retained option -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe_with_retention callback = Subscriber_list.add subscribers callback
+let subscribe callback = subscribe_with_retention (fun event _ -> callback event)
+
+let dispatch event retained =
   let module Notices = Keeper_memory_budget_laws.Notices in
   let reserved (exn, _) = Llm_provider.Reserved_exn.contains_reserved exn in
   let pending =
     List.fold_left
       (fun pending callback ->
-         match callback event with
+         match callback event retained with
          | () -> pending
          | exception exn ->
            let failure = exn, Printexc.get_raw_backtrace () in
@@ -33,6 +37,26 @@ let notify_committed event =
   | Complete -> ()
   | Single (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
   | Multiple failures -> raise (Eio.Exn.Multiple failures)
+;;
+
+let notify_committed event = dispatch event None
+
+(* The writer owns this transition. A regular commit applies exactly its
+   effects to [basis]. With no removals, every ordinary source survives.
+   A touch only updates last_seen. An adoption or a freshly opened store
+   does not establish continuity with this process's earlier snapshot. *)
+let notify_ordinary ~keepers_dir ~keeper_id ~previous ~revision ~(line : Librarian_log.line) =
+  let retained =
+    match previous, line with
+    | Some ((prior, digest) as before), Committed c
+      when Librarian_delivery_laws.number_after Int.max_int prior = Some revision
+           && revision = c.revision && digest = c.basis && c.after <> c.basis
+           && List.is_empty c.effects.removed
+           && Option.is_some (Librarian_rewrite.source c.cause c.effects) ->
+      Some { before; after = revision, c.after }
+    | None, _ | Some _, (Started _ | Committed _) -> None
+  in
+  dispatch { keepers_dir; keeper_id; store = Ordinary; revision } retained
 ;;
 
 module Publication = Keeper_memory_budget_laws.Publication

@@ -208,21 +208,6 @@ let publish t ~(was : Machine.t) (next : Machine.t) =
   Atomic.set t.held (Held next)
 ;;
 
-(* The revision the snapshot file holds, when the store is open. *)
-let revision (value : Machine.t) =
-  match value.state with
-  | Idle { store; seen_turns = (_ : Machine.turn_version option) }
-  | Asking { store; asking = (_ : Machine.asking) }
-  | Resting store
-  | Refused_at_bottom store -> Some (Store.memory store).revision
-  | Stopped (_ : Store.stop) -> None
-;;
-
-(* Says that the snapshot file holds a revision this writer has not said it
-   holds: whoever follows [Keeper_memory_commit_notifications] reads Memory
-   again. [was] is the revision before the step, [None] for a store that was
-   not open. So a store that opens says its revision too: the boot or the
-   adoption that opened it can be what put that revision in the file. *)
 let safe_realpath dir =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     try Unix.realpath dir with
@@ -245,9 +230,17 @@ let tail_promotions (value : Machine.t) =
 
 let tail_promo_seq (value : Machine.t) = Option.map fst (tail_promotions value)
 
+let image value =
+  Option.map (fun store -> (Store.memory store).revision, Log_line.snapshot_after (Store.tail store))
+    (store_of_machine value)
+;;
+
+(* Announce a new snapshot, including one installed by adoption or boot.
+   [was] is the writer's exact image before this step. A store that was
+   not open has no basis on which a subscriber can retain its input. *)
 let announce t ~was ~was_promo_seq (value : Machine.t) =
-  (match revision value, store_of_machine value with
-   | Some now, Some store when not (Option.equal Int.equal was (Some now)) ->
+  (match store_of_machine value with
+   | Some store when Option.map fst was <> Some (Store.memory store).revision ->
      (match
         Keeper_memory_search_index.sync_snapshot
           ~keepers_dir:t.place.memory_dir
@@ -259,13 +252,10 @@ let announce t ~was ~was_promo_seq (value : Machine.t) =
         Log.Keeper.warn ~keeper_name:t.place.keeper_id
           "persistent memory FTS5 sync failed: %s"
           (Keeper_memory_search_index.error_to_string err));
-     Keeper_memory_commit_notifications.notify_committed
-       { keepers_dir = safe_realpath t.place.memory_dir
-       ; keeper_id = t.place.keeper_id
-       ; store = Ordinary
-       ; revision = now
-       }
-   | Some (_ : int), (Some _ | None) | None, (Some _ | None) -> ());
+     Keeper_memory_commit_notifications.notify_ordinary
+       ~keepers_dir:(safe_realpath t.place.memory_dir) ~keeper_id:t.place.keeper_id
+       ~previous:was ~revision:(Store.memory store).revision ~line:(Store.tail store)
+   | Some _ | None -> ());
   match t.on_world_promotions, tail_promotions value with
   | Some cb, Some (seq, promos) when not (Option.equal Int.equal was_promo_seq (Some seq)) ->
     (try cb ~keeper_id:t.place.keeper_id promos with
@@ -457,7 +447,7 @@ let live t ~sw =
       publish t ~was:state next;
       Eio.Promise.resolve reply answer;
       dispatch next;
-      announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
+      announce t ~was:(image state) ~was_promo_seq:(tail_promo_seq state) next;
       Next next
     in
     (* A commit and the reads before the next ask are not cancelled. *)
@@ -469,7 +459,7 @@ let live t ~sw =
       in
       publish t ~was:state next;
       dispatch next;
-      announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
+      announce t ~was:(image state) ~was_promo_seq:(tail_promo_seq state) next;
       Next next
     in
     match event with

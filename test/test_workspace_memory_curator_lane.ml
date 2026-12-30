@@ -750,6 +750,89 @@ let test_search_loses_its_subject () =
         (List.length report.committed_changes)))
 ;;
 
+(* The writer answers its caller before publishing its wake. Return a
+   model response only after the announced line is visible between events.
+   This exercises the actual journal, snapshot and subscriber together. *)
+let test_ordinary_commits scenario () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+    let keeper_id = "harbor" in
+    let initial = "Harbor entrance" and fresh = "Harbor hours" and later = "Harbor tide" in
+    let peer = "Harbor schedule" in
+    commit_facts ~base_path ~keeper_id:"peer" [peer];
+    let fact = Ledger.Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex peer } in
+    let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim = peer }]
+        [{ fact; decision = Create_claim peer }] |> Result.map_error Ledger.apply_error_to_string |> get in
+    get (Ledger.save ~base_path ledger);
+    Masc_test_deps.ensure_memory_writer ~sw ~config keeper_id;
+    let table = Option.get (Keeper_memory_writers.find ~base_path) in
+    let write action =
+      match Librarian_writers.write table keeper_id ~by:Keeper ~trace:"writer-step" action with
+      | Written c ->
+        await_owner clock (fun () ->
+          match Librarian_writers.observe table keeper_id with
+          | Published (_, Committed last) -> c.revision = last.revision
+          | Published (_, Started _) | Unchecked _ -> false);
+        c
+      | Recovery_required _ | Already_held | Already_done | Already_absent
+      | Refused _ | Not_a_snapshot _ | Unavailable _ -> fail "expected a durable memory change"
+    in
+    let add claim =
+      write (Remember { claim; category = Types.Fact; basis = Observed Transcript })
+    in
+    let start = add initial in
+    let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
+    let module Commits = Keeper_memory_commit_notifications in
+    let searches = Atomic.make [] and offered = Atomic.make false in
+    let search subjects =
+      let statements = List.map (fun row -> member "statement" row |> Yojson.Safe.Util.to_string) subjects in
+      let prior = Atomic.get searches in
+      Atomic.set searches (List.sort String.compare statements :: prior);
+      if prior = [] then (
+        let next = add fresh in
+        match scenario with
+        | `Append ->
+          (* Receiving an identical notice twice must not break the chain. *)
+          Commits.notify_ordinary ~keepers_dir ~keeper_id
+            ~previous:(Some (start.revision, start.after)) ~revision:next.revision
+            ~line:(Committed next);
+          ignore (add initial)
+        | `Restored ->
+          ignore (write (Retract { id = Types.memory_id_of_claim initial; reason = "correction" }));
+          ignore (add initial)
+        | `Recovery ->
+          (* Same revision, but the writer no longer attests to this step. *)
+          Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision }
+        | `Gap ->
+          (* A delayed notice cannot bridge a missing transition. *)
+          Commits.notify_ordinary ~keepers_dir ~keeper_id
+            ~previous:(Some (next.revision, start.basis)) ~revision:(next.revision + 1)
+            ~line:(Committed { next with basis = start.basis; revision = next.revision + 1 }))
+      else if scenario <> `Append then
+        check_withdrawal base_path Curator.Input_committed "input_committed";
+      search_answer (fun _ -> ["Harbor"]) subjects
+    in
+    let classify _ body =
+      if scenario = `Append && not (Atomic.exchange offered true) then ignore (add later);
+      answered body
+    in
+    let server, assigned = scene_server ~sw ~net ~clock ~search classify in
+    publish_lane base_path [server.base_url];
+    run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+      let plans = List.rev (Atomic.get searches) in
+      match scenario with
+      | `Append ->
+        let batches = [[initial]; [fresh; later]] in
+        check (list (list string)) "each subject is planned once across the two reads" batches plans;
+        check (list (list string)) "a retained subject finishes and both additions get a new pass"
+          batches (assigned ());
+        check int "all four facts reached the ledger" 4 (claim_count base_path)
+      | `Restored | `Gap | `Recovery ->
+        check (list (list string)) "the current subjects require a new plan"
+          [[initial]; [initial; fresh]] plans;
+        check (list (list string)) "no stale generation survives a broken chain" [[initial; fresh]] (assigned ());
+        check int "only the new pass writes" 3 (claim_count base_path)
+;;
+
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
 
 let test_in_process_pipeline_and_mcp_resources () =
@@ -1842,6 +1925,14 @@ let () =
             test_search_reset_and_retry
         ; test_case "a source committed during search replaces the old subject before assignment" `Quick
             test_search_loses_its_subject
+        ; test_case "append and touch preserve pending inputs and queue a fresh read" `Quick
+            (test_ordinary_commits `Append)
+        ; test_case "a removed then restored fact still withdraws the search" `Quick
+            (test_ordinary_commits `Restored)
+        ; test_case "a commit with the expected revision but a different basis withdraws" `Quick
+            (test_ordinary_commits `Gap)
+        ; test_case "a recovery without confirmation withdraws even for an observed revision" `Quick
+            (test_ordinary_commits `Recovery)
         ; test_case "a lane replacement during search withdraws the old plan" `Quick
             test_search_lane_replaced
         ; test_case "the observer can follow an outstanding request and its completion" `Quick

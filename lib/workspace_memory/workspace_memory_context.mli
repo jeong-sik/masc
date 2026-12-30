@@ -43,6 +43,10 @@ val collect : base_path:string -> (t, string) result
 val keepers : t -> keeper list
 (** Every discovered Keeper, in discovery order. *)
 
+val ordinary_bases : t -> Keeper_memory_commit_notifications.snapshot Set_util.StringMap.t
+(** Snapshot identities vouched for by an open writer, with matching
+    current and history reads. An offline or incomplete read supplies none. *)
+
 val fingerprint : t -> string
 (** Compute the stable identity from the captured inventory, excluding
     observation time. Uses only its immutable snapshots; does not reread stores.

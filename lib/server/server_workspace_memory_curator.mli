@@ -8,9 +8,10 @@
     the same lane first proposes search terms. Both steps use the current
     operator read scope, including group membership. An unavailable search
     plan still permits a disclosed original-only lookup. The owner retrieves actual
-    sources before classification. A commit notification for a source
-    store in the request withdraws its pending answer before admission.
-    The queued pass collects current sources again. Only classification writes two-phase
+    sources before classification. A commit to a participating store
+    withdraws its pending answer unless the ordinary writer confirms
+    uninterrupted retention of the inputs. The queued pass always
+    collects current sources again. Only classification writes two-phase
     {!Workspace_memory_log} commits, updates
     {!Workspace_memory_ledger}, folds the World Memory facts the ledger now
     puts in one claim ({!World_memory.fold_shared_claims}), and notifies
@@ -70,7 +71,7 @@ type withdrawal =
   | Read_scope_changed  (** A captured Keeper's visibility changed. *)
   | Pass_retired  (** The owner stopped or the issued pass was replaced. *)
   | Lane_changed  (** The registry reported a change to this lane. *)
-  | Input_committed  (** A commit notice for a participating store. *)
+  | Input_committed  (** A participating store did not confirm retention. *)
 
 (** How a classification pass ended (RFC
     curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside §4.6). *)

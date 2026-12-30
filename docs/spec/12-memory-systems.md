@@ -534,10 +534,19 @@ request and for committed answers in the last pass. A cancellation or loss
 of read authority cannot take this fallback.
 
 A plan survives a batch split by source identity within a pass. It cannot
-create a ledger entry or set a fact aside. A commit notification
-for a store used in an outstanding request withdraws the pending answer
-before admission and queues a fresh read. This process only classifies
-pending facts. It leaves older classifications in place.
+create a ledger entry or set a fact aside. A commit always queues a new
+read. If the request uses that store it also withdraws the pending answer
+before admission, with one exception for ordinary Memory.
+
+The open writer must have vouched for the collected snapshot and journal.
+Each subsequent rewrite must start at the exact revision and digest last
+confirmed, advance one revision and remove no facts. Adding a fact and
+refreshing a previous observation can then leave a request in place.
+The request still sees its original inputs. The next pass sees the additions
+and classifies pending facts, leaving earlier classifications in place.
+Any break in the chain, including removing and then restoring the same
+claim, invalidates that store for the rest of this pass. Source-bound
+commits, recovery notices and unconfirmed reads have no such exception.
 
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points
@@ -607,12 +616,16 @@ workspace-wide counts and diagnostics. An admin's PAT needs the explicit
 operator Keeper effect for that view. Responses are private and must not
 be stored.
 
-The operator's `last_pass.inventory` describes the read that supplied
-that pass. Its `kind` is `not_collected` if collection failed, `collected`
+The operator's `current_inventory` describes the captured read while
+a pass is active. A queued write does not update this snapshot.
+`last_pass.inventory` describes the read that supplied the finished
+pass. Its `kind` is `not_collected` if collection failed, `collected`
 if every observation was available or known missing, or `partial`. A
 partial read counts unavailable observations by Keeper in `ordinary`,
 `source_bound` and `departures`. A Keeper can contribute to several
-counts. The diagnostic contains no Keeper names, paths or store errors.
+counts. In `causes` the same Keeper counts once per reason, including
+when one snapshot failure also prevented the history read.
+The diagnostic contains no Keeper names, paths or store errors.
 A standalone snapshot can be readable with bounded history.
 
 `drained` and `nothing_pending` describe the work found in the readable
@@ -658,7 +671,8 @@ The operator's last pass reports the check that withdrew a request.
 `read_scope_changed` is a confirmed difference in Keeper visibility,
 `pass_retired` means the pass is no longer live, `lane_changed` is a
 registry notification for this lane, and `input_committed` is a commit
-notice for a store used by the request. A notice alone says nothing
+notice for a store used by the request without confirmed retention of
+the earlier inputs. A notice alone says nothing
 about a particular sentence. When several checks could stop the request
 the first refusal stands. An unavailable authority is still a read
 failure. The reason contains no Keeper, account or record identity.

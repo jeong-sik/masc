@@ -86,9 +86,12 @@ export function scoreSurface(host, actions, inspector) {
   }
   // To tell a size the browser first lays out all that has changed, and that takes far
   // longer than drawing. One reading serves until the page is scrolled, resized or hidden.
+  const documentPane = inspector?.closest('[data-el=document]')
   let view
-  const look = () => view?.width ? view
-    : view = { left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight }
+  const look = () => view?.width ? view : view = {
+    left: host.scrollLeft, top: host.scrollTop, width: host.clientWidth, height: host.clientHeight,
+    paneHeight: documentPane?.clientHeight,
+  }
   // On a phone the controls can stick over the bottom of the paper. A
   // playback tick must not measure the DOM again until the view changes.
   function readableHeight(seen) {
@@ -98,16 +101,24 @@ export function scoreSurface(host, actions, inspector) {
     seen.readable = room > 0 ? Math.min(room, seen.height) : seen.height
     return seen.readable
   }
-  const documentPane = inspector?.closest('[data-el=document]')
   // A later resize should keep a visible fret in reach, but must not
   // bring back a fret the musician has already scrolled out of sight.
-  function rememberEdge() {
-    if (view && state && !drag && (state.picked.size || state.entry)) readableHeight(view)
+  function trackingNote() {
+    return view && inspector && state && !drag && (state.picked.size || state.entry)
   }
-  documentPane?.addEventListener('scroll', () => {
+  function edgeChanged() {
     if (view) view.readable = undefined
-    rememberEdge()
-  }, { signal: lifetime.signal, passive: true })
+    if (trackingNote()) readableHeight(view)
+  }
+  function onScroll(event) {
+    // A native scroll can arrive after layout but before ResizeObserver.
+    // Let the observer read both the new scroll position and the new size
+    // together, while it can still compare them with the previous frame.
+    if (trackingNote() &&
+        (view.height !== host.clientHeight || view.paneHeight !== documentPane?.clientHeight)) return
+    if (event.currentTarget === host) syncPaper()
+    else edgeChanged()
+  }
   function scrollTo(top) {
     look()
     host.scrollTop = top
@@ -174,15 +185,15 @@ export function scoreSurface(host, actions, inspector) {
     const { top, height } = look()
     return score.visible(top / state.scale, (top + height) / state.scale)
   }
-  function scroll() {
+  function syncPaper() {
     const before = view
     view = undefined
     showPages()
     // Only the notes moved. The edge belongs to the pane around the paper.
-    if (view && inspector) {
-      if (before && view.height === before.height && view.width === before.width) view.readable = before.readable
-      rememberEdge()
-    }
+    if (!view || !inspector) return
+    if (before && view.height === before.height && view.width === before.width &&
+        view.paneHeight === before.paneHeight) view.readable = before.readable
+    if (trackingNote()) readableHeight(view)
   }
   function showPages() {
     if (!score || host.hidden) return
@@ -297,12 +308,13 @@ export function scoreSurface(host, actions, inspector) {
     }
     showHead()
   }
-  on('scroll', scroll)
+  on('scroll', onScroll)
+  documentPane?.addEventListener('scroll', onScroll, { signal: lifetime.signal, passive: true })
   // A taller pane reveals more rows without changing the line breaks.
   // Use the same window of rows as a wheel gesture at this position.
   const viewport = new ResizeObserver(changes => {
     if (inspector && changes.every(change => change.target === inspector)) {
-      if (view) view.readable = undefined
+      edgeChanged()
       return
     }
     const before = view
@@ -320,7 +332,7 @@ export function scoreSurface(host, actions, inspector) {
     if (y >= view.top + height && y < before.top + previous) followTick(note.tick, note)
   })
   viewport.observe(host)
-  if (inspector) viewport.observe(inspector)
+  if (inspector) viewport.observe(inspector, { box: 'border-box' })
   if (documentPane) viewport.observe(documentPane)
   lifetime.signal.addEventListener('abort', () => viewport.disconnect())
   function cancel() {
@@ -375,7 +387,7 @@ export function scoreSurface(host, actions, inspector) {
           host.clientHeight && e.clientY - rect.top - host.clientTop >= host.clientHeight) return
     }
     keepTyped()
-    scroll()
+    syncPaper()
     const p = point(e)
     if (!p) return
     host.focus({ preventScroll: true })
@@ -627,7 +639,7 @@ export function scoreSurface(host, actions, inspector) {
       if (top === from) return
       e.preventDefault()
       host.scrollTop = top
-      scroll()
+      syncPaper()
       return
     }
     const command = { r: 'rest', t: 'tie', q: 'quantize', Delete: 'delete', Backspace: 'delete' }[key]

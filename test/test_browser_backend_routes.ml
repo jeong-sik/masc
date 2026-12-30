@@ -106,6 +106,17 @@ let mascs_own_browser_stands_in_for_ego () =
             && member "clientId" data = `String (B.client_id_to_string ego.client_id)
             && Result.is_error (Browser_addon_wire.selection_error_of_json data))
        | Completed _ | Deferred _ -> fail "a missing observation must not authorize a command");
+      let observed = ref None in
+      let selection_message problem =
+        observed := Some problem;
+        "selection unavailable"
+      in
+      refuses_before_dispatch "the caller receives an unconfirmed connection" attached
+        Tool_result.Dependency_unavailable (fun () ->
+          Browser_addon_host.issue ~selection_message host
+            ~preference:(Browser_selection.Exact (live ego)) B.Tabs_list);
+      check bool "the caller can distinguish the requested client from a disconnect" true
+        (!observed = Some (Browser_addon_host.Unconfirmed_client ego.client_id));
       check bool "no command reached either service" true (ledger attached = before);
       unnamed "masc's own browser is chosen when ego lite cannot be read" own_worker own;
       reaches "and is reached by its name" ~issue (live own) B.Backend.Masc)

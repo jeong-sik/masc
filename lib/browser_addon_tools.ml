@@ -6,17 +6,21 @@ open Result.Syntax
 (* A stale connection can disappear before the host resolves it or before
    its worker checks it. In either case, observe the intended Space again.
    A tab id from a previous connection does not identify a tab on a new one. *)
-let selection_message error =
-  let detail = Browser_lane.selection_error_message error in
-  match error with
-  | Browser_lane.Selected_client_disconnected _ ->
-      detail ^ ". Use BrowserTabs with mode=connections to locate the intended browser and Space. \
-                List its tabs again with the observed clientId before acting."
-  | No_live_client ->
-      detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
-  | Ambiguous_clients _ ->
-      detail ^ ". Use BrowserTabs with mode=connections to identify the intended clientId."
-  | Activity_rejected _ -> detail
+let selection_message = function
+  | Host.Unconfirmed_client _ ->
+      "The requested connection could not be confirmed. No browser command was dispatched. \
+       Use BrowserTabs with mode=connections to check inventoryComplete and the original clientId before acting."
+  | Host.Refused_selection error ->
+      let detail = Browser_lane.selection_error_message error in
+      match error with
+      | Browser_lane.Selected_client_disconnected _ ->
+          detail ^ ". Use BrowserTabs with mode=connections to locate the intended browser and Space. \
+                    List its tabs again with the observed clientId before acting."
+      | No_live_client ->
+          detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
+      | Ambiguous_clients _ ->
+          detail ^ ". Use BrowserTabs with mode=connections to identify the intended clientId."
+      | Activity_rejected _ -> detail
 
 (* These failures come from caller-input parsing, before browser dispatch.
    Waiting for a different page cannot repair the same malformed arguments. *)

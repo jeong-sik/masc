@@ -105,7 +105,14 @@ val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
     retains its typed installation identity across worker reattachment; a manual
     installation retains its instance. No browser command, claim, takeover or
     Page read is issued. *)
-val issue : ?selection_message:(Browser_lane.selection_error -> string) ->
+
+type selection_problem =
+  | Unconfirmed_client of Browser_lane.client_id
+  | Refused_selection of Browser_lane.selection_error
+(** An incomplete inventory cannot establish that a named client disconnected.
+    Only [Refused_selection] carries a definite host or worker refusal. *)
+
+val issue : ?selection_message:(selection_problem -> string) ->
   ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
   ?store_picture:(string -> (Attachment_store.meta, string) result) ->
   t -> preference:Browser_selection.preference -> Browser_lane.verb ->

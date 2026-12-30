@@ -416,12 +416,22 @@ let stamp binding (result : Mcp_protocol.Mcp_types.tool_result) =
       {result with structured_content=Some data;
         content=Mcp_protocol.Mcp_types.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}::images}
   | (None|Some _),_ -> result
+
+type selection_problem =
+  | Unconfirmed_client of Browser_lane.client_id
+  | Refused_selection of Browser_lane.selection_error
+
 let view_selection_message = function
-  | Browser_lane.Selected_client_disconnected _ ->
+  | Unconfirmed_client _ ->
+      "일부 브라우저의 상태를 읽지 못해 지정한 연결을 확인할 수 없습니다. 연결 목록을 새로고침해 주세요."
+  | Refused_selection (Browser_lane.Selected_client_disconnected _) ->
       "선택한 브라우저의 연결이 끊어졌습니다. 연결 목록을 새로고침하고 같은 작업 공간에서 탭을 다시 읽어 주세요."
-  | No_live_client -> "연결된 브라우저가 없습니다. 브라우저를 연결한 뒤 목록을 새로고침해 주세요."
-  | Ambiguous_clients _ -> "연결된 브라우저가 여럿입니다. 목록에서 작업할 브라우저를 선택해 주세요."
-  | Activity_rejected _ as error -> Browser_lane.selection_error_message error
+  | Refused_selection Browser_lane.No_live_client ->
+      "연결된 브라우저가 없습니다. 브라우저를 연결한 뒤 목록을 새로고침해 주세요."
+  | Refused_selection (Browser_lane.Ambiguous_clients _) ->
+      "연결된 브라우저가 여럿입니다. 목록에서 작업할 브라우저를 선택해 주세요."
+  | Refused_selection (Browser_lane.Activity_rejected _ as error) ->
+      Browser_lane.selection_error_message error
 
 let selection_detail ~clients error = `Assoc ["error",Browser_selection.error_to_json error;
   "clients",`List (List.map Browser_lane.client_json clients)]
@@ -572,11 +582,10 @@ let resolve ?goal_space ~selection_message ~required_actions t ~preference verb 
                    we cannot tell whether its worker is the missing one. *)
                 let data = `Assoc ["clientId", `String (Browser_lane.client_id_to_string id);
                                    "inventoryComplete", `Bool false] in
-                fail ~data ~class_ ~effect_disposition
-                  "일부 브라우저의 상태를 읽지 못해 지정한 연결을 확인할 수 없습니다. 연결 목록을 새로고침해 주세요."
+                fail ~data ~class_ ~effect_disposition (selection_message (Unconfirmed_client id))
             | Selected_client_disconnected _ | No_live_client | Activity_rejected _ | Ambiguous_clients _ ->
                 fail ~data:(Browser_addon_wire.selection_error_to_json error)
-                  ~class_ ~effect_disposition (selection_message error)) in
+                  ~class_ ~effect_disposition (selection_message (Refused_selection error))) in
       let* ()=Browser_addon_observation.check_ego_identity gathered.ego_identities client
         |> Result.map_error (fun detail -> Tool_result.make_err
             ~tool_name:Browser_addon_tool.definition.name ~start_time
@@ -721,8 +730,10 @@ let issue ?(selection_message=view_selection_message) ?goal_space ?upload_paths 
       | Ok reply,Some receipt -> reply_error reply,receipt
       | Ok _,None|Error _,_ -> Failure_detail (Agent_core.Mcp.text_of_tool_result result),raw in
     let message = match detail, effect_disposition with
-      | Selection_failure selection, Tool_result.Proven_pre_effect -> selection_message selection
-      | Selection_failure selection, (Proven_post_effect | Effect_outcome_unknown) -> lead ^ selection_message selection
+      | Selection_failure selection, Tool_result.Proven_pre_effect ->
+          selection_message (Refused_selection selection)
+      | Selection_failure selection, (Proven_post_effect | Effect_outcome_unknown) ->
+          lead ^ selection_message (Refused_selection selection)
       | Failure_detail reason, _ -> lead ^ reason
     in
     fail ?metadata:result._meta ~data ~class_ ~effect_disposition message

@@ -117,7 +117,7 @@ test('a press names the popup that it opened, and a download from a new tab reac
     const [popup, receipt] = await Promise.all([page.waitForEvent('popup', { timeout: 10_000 }), page.click('#open')])
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), page.click('#blank')])
     return { receipt, popup: { label: (popup as { label?: string }).label, targetId: (popup as { targetId?: string }).targetId }, file: (download as { suggestedFilename(): string }).suggestedFilename() }
-  }, null) as { receipt: { popups: unknown[] }; popup: { label?: string }; file: string }
+  }, null) as unknown as { receipt: { popups: unknown[] }; popup: { label?: string }; file: string }
   assert.ok(seen.popup.label)
   assert.deepEqual(seen.receipt, { popups: [seen.popup] })
   assert.equal(seen.file, 'report.bin')
@@ -137,21 +137,21 @@ test('a dialog cuts a press short, stops the page and is answered', async () => 
 })
 
 test('files go into a page and come out of it', async () => {
-  const up = join(browser.folder, 'up.txt'), down = join(browser.folder, 'down.bin'), fetched = join(browser.folder, 'deep/fetched.bin')
+  const up = join(browser.folder, 'up.txt'), other = join(browser.folder, 'other.txt'), down = join(browser.folder, 'down.bin'), fetched = join(browser.folder, 'deep/fetched.bin')
   await writeFile(up, 'up')
-  const seen = await visit('/files', async (page, { up, down, fetched }) => {
+  await writeFile(other, 'other')
+  const seen = await visit('/files', async (page, { up, other, down, fetched }) => {
     await page.setInputFiles('#one', up)
     const set = await page.title()
-    await page.evaluate("document.title = ''")
     const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 10_000 }), page.click('#pick')])
-    await chooser.setFiles([up])
+    await chooser.setFiles([other])
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), page.click('#get')])
     const file = download as unknown as { saveAs(path: string): Promise<void>; failure(): Promise<string | null> }
     await file.saveAs(down)
     const answer = await page.fetch('/file', { saveAs: fetched }) as { ok: boolean; savedPath: string; body?: string }
     return { set, chosen: await page.title(), multiple: chooser.isMultiple(), failure: await file.failure(), answer: [answer.ok, answer.savedPath, answer.body ?? null] }
-  }, { up, down, fetched })
-  assert.deepEqual(seen, { set: 'up.txt', chosen: 'up.txt', multiple: false, failure: null, answer: [true, fetched, null] })
+  }, { up, other, down, fetched })
+  assert.deepEqual(seen, { set: 'up.txt', chosen: 'other.txt', multiple: false, failure: null, answer: [true, fetched, null] })
   for (const file of [down, fetched]) assert.deepEqual([...await readFile(file)], [0, 1, 2, 255])
 })
 

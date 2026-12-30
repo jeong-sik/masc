@@ -5,6 +5,7 @@ import type { Place } from './wire.ts'
 
 export type Call = (place: Place, method: string, args: unknown[]) => Promise<Json | undefined>
 interface Face { spaceId: number; label?: string; targetId?: string; openedBy?: string }
+interface Row extends Face { title: string; url: string; active: boolean }
 type Fields = { [key: string]: Json | undefined }
 
 /** Code for the page, as text. A function takes one argument, which is written into the text. */
@@ -112,7 +113,7 @@ class TaskSpace {
   page(label: string) { return new Page(this.#call, { spaceId: this.spaceId, label }) }
   userPage() { return this.#user === undefined ? undefined : new Page(this.#call, this.#user) }
   async tabs() {
-    return (await this.#ask('tabs') as (Fields & Face)[]).map(({ spaceId, ...row }) => ({ ...row, page: new Page(this.#call, { ...row, spaceId }) }))
+    return (await this.#ask('tabs') as unknown as Row[]).map(({ spaceId, ...row }) => ({ ...row, page: new Page(this.#call, { ...row, spaceId }) }))
   }
   async pages() { return (await this.tabs()).filter(tab => tab.label !== undefined).map(tab => tab.page) }
   async newPage() { return new Page(this.#call, await this.#ask('newPage') as unknown as Face) }

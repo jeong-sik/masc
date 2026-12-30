@@ -46,13 +46,13 @@ async function login(url: string): Promise<void> {
   await new Promise<void>((resolve, reject) => { child.once('exit', () => { resolve() }); child.once('error', reject) })
 }
 
-/** Its answer may not come, as the browser takes its process along. */
+/** Returns once the process that held the browser is gone, so that the next script starts a new one. */
 async function quit(): Promise<void> {
   const running = await reach(place.socket)
   if (running === undefined) { console.log('no browser runs'); return }
-  const { call, close } = over(running)
-  await call({ on: 'browser' }, 'quit', []).catch(() => undefined)
-  close()
+  const { call, ended } = over(running)
+  void call({ on: 'browser' }, 'quit', []).catch(() => undefined)
+  await ended
 }
 
 async function main(): Promise<void> {

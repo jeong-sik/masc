@@ -139,7 +139,7 @@ async function fetchIn(tab: Tab, url: string, given: Options): Promise<Json> {
   const { saveAs, timeout, ...init } = given
   const limit = timeout === undefined ? undefined : number(timeout, 'timeout')
   const got = await tab.unblocked('page.fetch', () => tab.page.evaluate(async ({ url, init, limit, binary }) => {
-    const answer = await fetch(url, { ...init as RequestInit, ...(limit === undefined ? {} : { signal: AbortSignal.timeout(limit) }) })
+    const answer = await fetch(url, { ...JSON.parse(init) as RequestInit, ...(limit === undefined ? {} : { signal: AbortSignal.timeout(limit) }) })
     const body = binary
       ? await new Response(answer.body).blob().then(blob => new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
@@ -149,7 +149,7 @@ async function fetchIn(tab: Tab, url: string, given: Options): Promise<Json> {
       }))
       : await answer.text()
     return { ok: answer.ok, status: answer.status, statusText: answer.statusText, url: answer.url, headers: Object.fromEntries(answer.headers), body }
-  }, { url, init, limit, binary: saveAs !== undefined })) as Fetched
+  }, { url, init: JSON.stringify(init), limit, binary: saveAs !== undefined })) as Fetched
   if (saveAs === undefined) return got as unknown as Json
   const savedPath = text(saveAs, 'saveAs')
   await mkdir(dirname(savedPath), { recursive: true })

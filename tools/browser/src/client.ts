@@ -64,7 +64,7 @@ async function socketOf(place: Home, host: string[]): Promise<Socket> {
 }
 
 export const connect = async (place: Home, host: string[]) => over(await socketOf(place, host))
-export function over(socket: Socket): { call: Call; close: () => void } {
+export function over(socket: Socket): { call: Call; close: () => void; ended: Promise<void> } {
   const waiting = new Map<number, { resolve: (value: Json | undefined) => void; reject: (error: Error) => void }>()
   let next = 1, gone = false
   lines(socket, line => {
@@ -73,6 +73,7 @@ export function over(socket: Socket): { call: Call; close: () => void } {
     if (answer.ok) asked?.resolve(answer.value); else asked?.reject(fromWire(answer.error))
   })
   socket.on('error', () => undefined)
+  const ended = new Promise<void>(resolve => { socket.once('close', () => { resolve() }) })
   socket.once('close', () => { gone = true; for (const { reject } of waiting.values()) reject(new SdkError('the browser ended before it answered')); waiting.clear() })
   return {
     call: (place, method, args) => new Promise((resolve, reject) => {
@@ -81,6 +82,7 @@ export function over(socket: Socket): { call: Call; close: () => void } {
       waiting.set(id, { resolve, reject })
       socket.write(JSON.stringify({ id, place, method, args: args as Json[] } satisfies Request) + '\n')
     }),
+    ended,
     close: () => { socket.end() },
   }
 }

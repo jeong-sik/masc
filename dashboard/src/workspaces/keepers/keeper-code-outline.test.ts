@@ -2,10 +2,10 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { decodeSourcePayload } from '../../components/common/source-payload'
 import { authSession, resetAuthStateForTests, resourceCache, type ApiError } from '../../core'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeSignedInSession, withWorkspaceRead } from '../../test-support/auth-session'
 import {
   KeeperSourcePayload,
   decodeOutlineData,
@@ -77,10 +77,10 @@ describe('KeeperSourcePayload', () => {
   const asked: string[] = []
 
   function answer(status: number, body: unknown) {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = withWorkspaceRead(authSession.peek(), async input => {
       asked.push(String(input))
       return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-    }) as typeof fetch
+    })
   }
 
   function readPayload(offset?: number) {

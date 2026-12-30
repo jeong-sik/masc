@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests, startObserverStream, subscribeObserverFrames, viewProvenance } from '../../core/observer'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeSignedInSession, withWorkspaceRead } from '../../test-support/auth-session'
 import { KeeperGiftWindows } from './keeper-gift-windows'
 
 const giver = { name: 'lumen', ownership: { kind: 'operator' } } as const
@@ -86,7 +86,7 @@ describe('paired gift postcards', () => {
   it('clears the original half when its read has been revoked before joining', async () => {
     const fetcher = vi.fn(async (path: string) => path === url('lumen')
       ? response('lumen', [source]) : new Response('forbidden', { status: 403 }))
-    vi.stubGlobal('fetch', fetcher)
+    vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), input => fetcher(String(input))))
     const view = render(html`<${KeeperGiftWindows} keeper=${giver} linked=${true} />`)
     fireEvent.click(await view.findByRole('button', { name: /vesper의 창문 맞춰 보기/ }))
     expect(await view.findByText('이 Keeper의 선물 엽서를 다시 확인할 수 없습니다.')).toBeTruthy()

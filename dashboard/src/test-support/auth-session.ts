@@ -2,6 +2,18 @@ import type { AuthSession, UserRole } from '../core/auth'
 
 export type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
 
+/** Refusing one resource leaves this reader signed in. Keep whoami
+ * separate from the fixture for the resource that rejected the request. */
+export function withWorkspaceRead(session: AuthSession, serve: typeof fetch): typeof fetch {
+  if (session.kind !== 'signed_in' || session.role === 'player') throw new Error('expected a workspace reader')
+  return async (input, init) => {
+    if (String(input) === '/api/v1/auth/whoami') {
+      return Response.json({ principal: { kind: 'human', id: session.accountId }, role: session.role })
+    }
+    return serve(input, init)
+  }
+}
+
 export interface SignedInSessionOverrides {
   readonly accountId?: string
   readonly email?: string | null

@@ -1,11 +1,12 @@
 /**
  * Unified `/account` Workspace (Proposal A+ Operator Identity & Workspace Access Surface).
  *
- * Exhaustively handles all 5 closed `AuthSession` states:
+ * Handles the closed `AuthSession` states:
  * - `probing`: session boot status
  * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
  * - `signed_in`: Profile & Sessions, Personal Access Tokens and Model Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Sign-ins & Tokens/Permission Sets/Invites/Allowlist/Access Changes
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
+ * - `access_denied`: verify the workspace permission again or leave the browser session
  * - `unavailable`: explicit error & retry bootstrap
  */
 
@@ -14,6 +15,7 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, NAV_TRUNK_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { ACCOUNT_SUBROUTES, WORKSPACE_NAV_BY_ID, isRouteLockedForSession, isSubtabActive } from '../../routes/router'
 import { ShellIcon } from '../../shell/icons'
+import { AccessDenied } from '../../shell/access-denied'
 import '../../shell/shell-ux.css'
 import { type ReactElement, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
@@ -220,6 +222,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
   const activeSection = ACCOUNT_SUBROUTES.find(tab => tab.id === activeTab)
   const lang = currentUiLang()
 
+  if (session.kind === 'access_denied') return html`<${AccessDenied} key=${epoch} />`
   return html`
     <div className="ap-workspace ap-account-workspace" data-testid="account-workspace">
       ${session.kind === 'signed_in'

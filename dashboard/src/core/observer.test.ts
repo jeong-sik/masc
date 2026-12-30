@@ -650,6 +650,27 @@ describe('core/observer Lane Add-on dataset invalidation (#56892)', () => {
     await vi.waitFor(() => expect(authSession.value.kind).toBe('signed_out'))
   })
 
+  it.each([true, false])('only closes the workspace when whoami confirms a stream denial (%s)', async denied => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const epoch = sessionEpoch.peek()
+    const calls: string[] = []
+    await startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async input => {
+        calls.push(String(input))
+        if (String(input) === '/api/v1/auth/whoami' && !denied) {
+          return Response.json({ principal: { kind: 'human', id: session.accountId }, role: session.role })
+        }
+        return new Response(null, { status: 403 })
+      },
+    })
+    await flushMicrotasks()
+    expect(calls).toEqual(['/api/v1/auth/events', '/api/v1/auth/whoami'])
+    expect(authSession.peek().kind).toBe(denied ? 'access_denied' : 'signed_in')
+    expect(sessionEpoch.peek()).toBe(epoch + Number(denied))
+  })
+
   it('refetches a fresh lane_addon entry after the server announces lane_addons', async () => {
     const loader = vi.fn(async () => ok({ seq: loader.mock.calls.length }))
     const read = () => resourceCache.fetch('lane-addon-observe-test', loader, {

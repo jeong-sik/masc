@@ -2,7 +2,7 @@
  * Core Auth Session, Capability-Gated Bootstrap, Monotonic Epoch Fence & Workspace Registry.
  *
  * Invariants:
- * - `AuthSession` has five states.
+ * - A valid browser session can be refused workspace access. It has no active role or CSRF capability.
  * - `/health` accepts an absent or `"Multi_account"` account mode. Unsupported modes are unavailable.
  * - `/auth/session` authenticates with a same-origin browser cookie and supplies the CSRF token.
  *   The Dashboard ignores `?token=` URL parameters.
@@ -42,6 +42,13 @@ export type AuthSession =
       readonly authMethods: AuthMethods
     }
   | {
+      readonly kind: 'access_denied'
+      /** Only for detecting a switch before retry or logout. Consumers
+       * use the presence of accountId to scope signed-in content. */
+      readonly lastAccountId: string
+      readonly authMethods: AuthMethods
+    }
+  | {
       readonly kind: 'signed_in'
       readonly accountId: string
       readonly email: string | null
@@ -64,6 +71,7 @@ export type AuthSession =
     }
 
 const ACCOUNT_MARKER_STORAGE_KEY = 'masc.core.account_marker'
+export const SESSION_CSRF_HEADER = 'x-masc-csrf-token'
 const DEFAULT_BOOTSTRAP_TIMEOUT_MS = 12_000
 const RECHECK_COOLDOWN_MS = 5_000
 const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
@@ -454,10 +462,15 @@ async function readBrowserSession(
     whoamiConsumed = true
     const whoRes = await whoamiPromise
     if (!isCurrent()) return authSession.peek()
-    if (whoRes.status === 401 || whoRes.status === 403) {
+    if (whoRes.status === 401) {
       activeCsrfToken = null
       writeAccountMarker(null)
       return { kind: 'signed_out', authMethods }
+    }
+    if (whoRes.status === 403) {
+      activeCsrfToken = null
+      writeAccountMarker(userId)
+      return { kind: 'access_denied', lastAccountId: userId, authMethods }
     }
     if (!whoRes.ok) {
       activeCsrfToken = null
@@ -615,7 +628,7 @@ async function bootstrapAuthSessionInternal(
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS
   const prev = authSession.peek()
-  const prevAccountId = prev.kind === 'signed_in' ? prev.accountId : null
+  const prevAccountId = prev.kind === 'signed_in' || prev.kind === 'access_denied' ? browserAccountId(prev) : null
   const epoch = currentSessionEpoch()
   const isCurrent = () => isEpochCurrent(epoch)
 
@@ -706,9 +719,11 @@ async function bootstrapAuthSessionInternal(
       ? next.workspaceId : null
     const shouldBumpEpoch = workspace !== null || (
       next.kind === 'account_changed'
-      || (prev.kind === 'signed_in' && next.kind === 'signed_out')
+      || (prevAccountId !== null && next.kind === 'signed_out')
+      || (next.kind === 'access_denied' && prev.kind !== 'access_denied')
       || (next.kind === 'signed_in' && (
         prev.kind === 'signed_out'
+        || prev.kind === 'access_denied'
         || prev.kind === 'account_changed'
         || prev.kind === 'unavailable'
         || (prev.kind === 'signed_in' && (
@@ -758,7 +773,7 @@ function applySessionTransition(
   cur: Extract<AuthSession, { readonly kind: 'signed_in' }>,
   next: AuthSession,
 ): void {
-  if (next.kind === 'account_changed' || next.kind === 'signed_out') {
+  if (next.kind === 'account_changed' || next.kind === 'signed_out' || next.kind === 'access_denied') {
     activeCsrfToken = null
     batch(() => {
       bumpSessionEpoch()
@@ -806,18 +821,55 @@ export async function refreshSessionCsrf(
   return next.kind === 'signed_in' ? next.csrfToken : null
 }
 
+type BrowserAccount = Extract<AuthSession, { readonly kind: 'signed_in' | 'access_denied' }>
+
+function browserAccountId(session: BrowserAccount) {
+  return session.kind === 'signed_in' ? session.accountId : session.lastAccountId
+}
+
 /** The browser is signed in as another account now, or as nobody. */
-function leaveSession(
-  { accountId, authMethods }: Extract<AuthSession, { readonly kind: 'signed_in' }>,
-  nextAccountId: string | null,
-): void {
+function leaveSession(session: BrowserAccount, nextAccountId: string | null): void {
+  const { authMethods } = session
   activeCsrfToken = null
   batch(() => {
     bumpSessionEpoch()
     authSession.value = nextAccountId === null
       ? { kind: 'signed_out', authMethods }
-      : { kind: 'account_changed', previousAccountId: accountId, nextAccountId, authMethods }
+      : { kind: 'account_changed', previousAccountId: browserAccountId(session), nextAccountId, authMethods }
   })
+}
+
+/** Only an explicit logout may use a CSRF token while access is denied.
+ * Obtain it from the same origin as the session probe, never publish it
+ * to the workspace transport, and never retry against another login. */
+export async function signOutDeniedSession(fetchImpl: typeof fetch = globalThis.fetch): Promise<boolean> {
+  const denied = authSession.peek()
+  if (denied.kind !== 'access_denied') return false
+  const epoch = currentSessionEpoch()
+  const current = () => isEpochCurrent(epoch) && authSession.peek() === denied
+  const finish = (account: string | null) => {
+    if (!current()) return false
+    writeAccountMarker(account)
+    leaveSession(denied, account)
+    return true
+  }
+  try {
+    const probe = await readSessionProbe(fetchImpl, '/auth/session', DEFAULT_BOOTSTRAP_TIMEOUT_MS)
+    if (!current()) return false
+    if (probe.status === 401) return finish(null)
+    const body = probe.payload as AuthSessionWirePayload | null
+    const account = asNonEmptyString(body?.user_id)
+    const token = asNonEmptyString(body?.csrf_token)
+    if (!probe.ok || !account || !token) return false
+    if (account !== denied.lastAccountId) return finish(account)
+    const response = await fetchWithBootstrapTimeout(fetchImpl, '/auth/logout', {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: { [SESSION_CSRF_HEADER]: token },
+    }, DEFAULT_BOOTSTRAP_TIMEOUT_MS)
+    return (response.status === 204 || response.status === 401) && finish(null)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -871,6 +923,15 @@ export function reconcileSessionWhoami(
   return true
 }
 
+/** Only a refusal of whoami itself closes the whole workspace. A 403
+ * on an individual resource merely asks us to check whoami. */
+export function reconcileDeniedWhoami(expectedEpoch: number): void {
+  const cur = authSession.peek()
+  if (isEpochCurrent(expectedEpoch) && cur.kind === 'signed_in') {
+    applySessionTransition(cur, { kind: 'access_denied', lastAccountId: cur.accountId, authMethods: cur.authMethods })
+  }
+}
+
 /**
  * Asks the server who is signed in once it refused a request, at most every few seconds. A login that has ended and a
  * role that was taken away show at once, and not only when the tab is looked at again.
@@ -884,6 +945,10 @@ export function recheckSession(fetchImpl: typeof fetch = globalThis.fetch): void
   recheckInFlight = readSessionProbe(fetchImpl, '/api/v1/auth/whoami', DEFAULT_BOOTSTRAP_TIMEOUT_MS).then((whoRes) => {
     if (whoRes.status === 401) {
       reconcileSessionWhoami(startEpoch, null)
+      return
+    }
+    if (whoRes.status === 403) {
+      reconcileDeniedWhoami(startEpoch)
       return
     }
     if (!whoRes.ok) return
@@ -917,8 +982,8 @@ export function installAuthLifecycleGuards(
   const onStorage = (event: StorageEvent) => {
     if (event.key !== ACCOUNT_MARKER_STORAGE_KEY) return
     const cur = authSession.peek()
-    if (cur.kind !== 'signed_in') return
-    if (event.newValue !== cur.accountId) leaveSession(cur, event.newValue)
+    if (cur.kind !== 'signed_in' && cur.kind !== 'access_denied') return
+    if (event.newValue !== browserAccountId(cur)) leaveSession(cur, event.newValue)
   }
 
   const onVisibilityChange = () => {

@@ -6,7 +6,7 @@ import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeSignedInSession, withWorkspaceRead } from '../../test-support/auth-session'
 import {
   isKeeperMemoryFactsGqlUrl,
   isKeeperMemoryInternalsGqlUrl,
@@ -382,7 +382,7 @@ describe('correcting a memory', () => {
 
 describe('the answer to a correction', () => {
   const ask = (response: Response | Promise<Response>) => {
-    vi.stubGlobal('fetch', vi.fn(async () => response))
+    vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () => response))
     return postKeeperMemoryCorrection(KEEPER, { plan_id: 'plan', memory_id: digest('a'), claim: 'A new text.' })
   }
 

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, act, fireEvent, waitFor } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import {
   activeWorkspaceId,
@@ -1011,6 +1011,37 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(banner?.textContent).toContain('admin-alice-0001')
     expect(banner?.textContent).toContain('member-bob-0002')
     expect(container.querySelector('[data-testid="account-profile-tab"]')).toBeNull()
+  })
+
+  it('leaves a refused profile only on explicit sign-out with the freshly checked cookie', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const writes: [string, string | null, RequestCredentials | undefined][] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const path = String(input)
+      if (path === '/api/v1/auth/whoami') return jsonResp({ error: 'private refusal' }, 403)
+      if (path === '/auth/session') return jsonResp({ user_id: session.accountId, csrf_token: 'logout-only' })
+      if (init?.method === 'POST' && path === '/auth/logout') {
+        writes.push([path, new Headers(init.headers).get('x-masc-csrf-token'), init.credentials])
+        return writes.length === 1 ? jsonResp({}, 403) : new Response(null, { status: 204 })
+      }
+      return jsonResp({})
+    })
+    await act(async () => {
+      render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    const gate = await within(container).findByTestId('route-gate-access-denied')
+    expect(container.querySelector('[data-testid="account-profile-tab"]')).toBeNull()
+    expect(gate.textContent).not.toContain('private refusal')
+    expect(writes).toEqual([])
+    const logout = within(gate).getByRole('button', { name: '로그아웃' })
+    await act(async () => { fireEvent.click(logout); fireEvent.click(logout) })
+    expect(writes).toEqual([['/auth/logout', 'logout-only', 'same-origin']])
+    expect(authSession.peek().kind).toBe('access_denied')
+    await act(async () => { fireEvent.click(logout) })
+    await within(container).findByTestId('account-signin-gate')
+    expect(authSession.peek().kind).toBe('signed_out')
+    expect(writes).toHaveLength(2)
   })
 
   it('asks for a sign-in on a 401 whoami and reconciles same-account admin demotion', async () => {

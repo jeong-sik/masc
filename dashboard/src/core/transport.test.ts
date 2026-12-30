@@ -268,7 +268,8 @@ describe('core/transport', () => {
     if (res.ok) expect(res.value.items).toEqual([1, 2, 3])
   })
 
-  it('drops stale in-flight responses when sessionEpoch advances (epoch fence)', async () => {
+  it.each(['switch', 'refusal'])('drops stale in-flight responses after a workspace %s', async change => {
+    authSession.value = makeSignedInSession()
     let resolveFetch!: (res: Response) => void
     const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
       return new Promise<Response>((resolve, reject) => {
@@ -281,8 +282,18 @@ describe('core/transport', () => {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
 
-    // Account or workspace switches while request is in flight
-    bumpSessionEpoch()
+    if (change === 'refusal') {
+      const checked: string[] = []
+      await apiGet('/api/v1/dashboard/logs', { fetchImpl: async input => {
+        checked.push(String(input))
+        return new Response(null, { status: 403 })
+      } })
+      await vi.waitFor(() => expect(authSession.peek().kind).toBe('access_denied'))
+      expect(checked).toEqual(['/api/v1/dashboard/logs', '/api/v1/auth/whoami'])
+    } else {
+      bumpSessionEpoch()
+    }
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
     resolveFetch(jsonResponse({ stale: true }))
 
     const res = await pending

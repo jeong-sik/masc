@@ -23,6 +23,7 @@ import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
 import { placeOf, put } from './src/carry/folder.ts'
+import { phoneAmong } from './src/carry/native.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -33,7 +34,7 @@ import { findBrowser } from './src/find-browser.ts'
 import { Refusal } from './src/expression.ts'
 import { FACETS, type Foundation, needs, readFoundation } from './src/foundation.ts'
 import { openFetcher } from './src/fetch.ts'
-import { openFonts } from './src/fonts.ts'
+import { openFonts, withCustomFound } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
 import { type From, lift } from './src/lift/lift.ts'
@@ -140,7 +141,11 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Ha
 }
 
 async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
-  const started = performance.now(), draft = await draftAt(sheet), made = await drawing(make => make(draft))
+  const started = performance.now(), draft = await draftAt(sheet)
+  const { made, phone } = await drawing(async (make, hand, jobOf) => {
+    const made = await make(draft), frame = release && !made.specimen ? phoneAmong(made.shown.map(({ seen }) => seen.frame)) : undefined
+    return { made, phone: frame && { frame, layout: await hand.layout(await jobOf(draft), frame), fonts: withCustomFound(openFonts(values.fonts), []) } }
+  })
   await mkdir(values.out, { recursive: true })
   const stem = join(values.out, basename(sheet, extname(sheet)))
   await writeFile(`${stem}.page.html`, made.page)
@@ -152,7 +157,7 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
   await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline({ ...seen, carried: made.carried }, draft.foundation?.values)).join('\n\n')}\n`)
   say(tell(made))
   say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
-  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })) })
+  if (release) await pack({ ...release, story: [], lang: values.lang, foundation: draft.foundation, sheet: made.specimen ? undefined : draft.html, parts: draft.parts, assets: await pictures(), page: made.page, drawings: made.shown.map(({ seen, picture }) => ({ frame: nameOf(seen.frame), picture })), phone })
 }
 
 const linesOf = (lost: readonly Loss[]): string => lost.map(({ in: where, what, outcome, say: why }) => `${outcome} in ${where}: ${what}. ${why}\n`).join('')

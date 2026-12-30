@@ -138,7 +138,8 @@ THEN
   design_pin, and design_read has them with those of the people, under its name. Look at each place yourself
   before you change it.
 - design_release packs a draft as files for whoever builds with it: the page, its styles, tokens,
-  components, pictures and fonts. They say when somebody chose it, or that nobody did.
+  components, pictures and fonts, and the page as a SwiftUI screen for an iPhone app. They say when somebody
+  chose it, or that nobody did.
 - Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
   were told is not decided yet, the page may say so.
 

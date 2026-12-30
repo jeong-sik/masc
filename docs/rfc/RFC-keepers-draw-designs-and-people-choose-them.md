@@ -158,7 +158,8 @@ keep area(accent) <= 5%                      because 빨강은 문 하나다
 | `foundation.txt`, `foundation.css` | 토대의 글과, 관계가 살아 있는 CSS (`calc(var(--text-size) * 3.2)`) |
 | `tokens.json`, `tailwind.css` | DTCG 2025.10 과 Tailwind v4. 이 형식이 담지 못한 것은 목록으로 적는다 |
 | `DESIGN.md` | 다음 에이전트가 읽을 결정과 까닭 |
-| `fonts/` | 자르지 않은 글꼴과 라이선스 |
+| `fonts/` | 자르지 않은 글꼴과 라이선스. 앱에서 쓰는 TTF도 굵기마다 하나씩 있다 |
+| `Package.swift`, `swift/`, `screen.json` | 앱에 넣는 SwiftUI 화면과, 그 화면이 어떻게 놓이는지 적은 것. 포스터, 카드, 슬라이드에는 없다. [RFC-design-studio-code-for-apps.md](RFC-design-studio-code-for-apps.md) |
 | `release.json` | 모든 파일의 SHA-256, 어느 시안에서 나왔는지, 사람이 언제 골랐는지. 고른 사람이 없으면 없다고 적는다 |
 
 다음 릴리스의 번호는 `kind` 가 정한다. 이름이나 부품이 사라지거나 약속이 바뀌면 큰 번호가 오른다. 다른 저장소의 화면이나 검사가 깨질 수 있어서다. 고른 기록만 달라지면 맨 끝 번호가 오른다. 고르기 전에 `1.0.0` 으로 내보낸 시안을 사람이 고르면 다음 판은 `1.0.1` 이다. 앞의 판은 그대로다.

@@ -1,6 +1,7 @@
 // What this program answers, a function for each question.
 import { AT_TWICE, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
+import { phoneAmong } from '../carry/native.ts'
 import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
 import { paired } from '../difference/laid.ts'
@@ -10,7 +11,7 @@ import type { Bytes } from './bytes.ts'
 import { Refusal } from '../expression.ts'
 import { few } from '../few.ts'
 import type { Fetcher } from '../fetch.ts'
-import { besides, type FontFolder, withCustomWhole } from '../fonts.ts'
+import { besides, type FontFolder, withCustomFound, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
 import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
@@ -158,9 +159,10 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       return { picture: await bytes.put(picture), width, height }
     }),
     async carry({ draft, page, pictures, name, version, story }) {
-      const { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
+      const job = await jobOf(draft, [], bytes), { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = job, drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
+      const frame = specimen ? undefined : phoneAmong(pictures.map(p => frameOf(p.frame))), phone = frame && { frame, layout: await inTurn(hand => hand.layout(job, frame)), fonts: withCustomFound(fonts, customFonts) }
+      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings, phone }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
     lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),

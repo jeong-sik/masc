@@ -200,7 +200,25 @@ test('a finished space goes to the person with what it keeps, and can be claimed
   assert.deepEqual([seen.ownership, seen.refused, seen.back, seen.title, seen.gone], ['user', true, 'agent', 'Next', true])
 })
 
-test('sign-ins and spaces outlive the browser, and no port is open to drive it', { skip: process.argv[2] !== undefined && 'ends only the browser of this test' }, async () => {
+test('a space that a person has is theirs until it is taken back', async t => {
+  await visit('/next', async () => null, null)
+  const seen = await browser.script(async ({ taskSpace, takeOverTaskSpace, listTaskSpaces }, name) => {
+    const failure = (work: Promise<unknown>) => work.then(() => null, (error: { code?: string; name?: string }) => error.code ?? error.name ?? 'failed')
+    const owner = async () => (await listTaskSpaces() as { name: string; ownership: string }[]).find(space => space.name === name)?.ownership
+    const task = await taskSpace(name), page = (await task.tabs())[0]?.page
+    const handed = await failure(task.handOff()), theirs = await owner()
+    if (handed !== null) return { handed: false, theirs }
+    const kept = await failure(task.waitForControl({ timeout: 300, interval: 100 })), pressed = await failure(page?.click('h1') ?? Promise.resolve())
+    const back = await takeOverTaskSpace(name)
+    await back.waitForControl({ timeout: 300 })
+    return { handed: true, theirs, kept: kept !== null, pressed: pressed !== null, back: await owner(), again: await failure(page?.click('h1') ?? Promise.resolve()) }
+  }, SPACE)
+  t.diagnostic(browser.shown ? 'in a window' : 'without a window there is nothing to hand over')
+  assert.deepEqual(seen, browser.shown ? { handed: true, theirs: 'agentDelegatedToUser', kept: true, pressed: true, back: 'agent', again: null } : { handed: false, theirs: 'agent' })
+})
+
+test('sign-ins and spaces outlive the browser, and no port is open to drive it', async t => {
+  if (!browser.own) { t.skip('ends only the browser of this test'); return }
   assert.equal(await visit('/cookie', async page => { await page.reload(); return page.title() }, null), 'session=kept')
   assert.ok(!(await readdir(join(browser.folder, 'home/profile'))).includes('DevToolsActivePort'))
   await browser.command('quit')

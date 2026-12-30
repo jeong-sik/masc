@@ -163,7 +163,8 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
         </div>
       </div>`}
       ${move && html`
-        <${MarketDialog} title="저장하지 않은 변경이 있습니다" close=${() => setMove(null)}>
+        <${MarketDialog} title="저장하지 않은 변경이 있습니다" close=${() => setMove(null)}
+          returnTo=${move.kind === 'refresh' ? section : undefined}>
           <p>계속하면 이 출처에서 변경한 선택과 출처 ID를 버립니다.</p>
           <div className="sm-dialog-actions">
             <button type="button" className="btn-ghost" onClick=${() => setMove(null)}>계속 편집</button>

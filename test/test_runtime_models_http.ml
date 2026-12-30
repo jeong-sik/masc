@@ -854,6 +854,52 @@ let model path body =
   | _ -> 404, "{}"
 ;;
 
+let test_a_nameless_answer_still_has_to_return_the_tool_result () =
+  with_route (fun { fx; events; write; serve; _ } ->
+    (* Both runs call the tool. Only the first returns the value it just
+       received. The second repeats the previous answer, without a model name. *)
+    let previous = ref None in
+    let replies = ref 0 in
+    let provider path body =
+      let status, response = model path body in
+      let parsed = Yojson.Safe.from_string response in
+      let choice = Json.(member "choices" parsed |> index 0) in
+      if Json.member "finish_reason" choice <> `String "stop"
+      then status, response
+      else (
+        incr replies;
+        let message = Json.member "message" choice in
+        let content = Json.member "content" message in
+        let repeated = Option.value !previous ~default:content in
+        previous := Some content;
+        let replace key value json =
+          `Assoc ((key, value) :: List.remove_assoc key (Json.to_assoc json))
+        in
+        let message = replace "content" repeated message in
+        let choice = replace "message" message choice in
+        let answer = replace "choices" (`List [ choice ]) parsed in
+        status, Yojson.Safe.to_string (`Assoc (List.remove_assoc "model" (Json.to_assoc answer))))
+    in
+    write (file_at (serve provider ^ "/v1"));
+    let ask () =
+      match
+        events ~path:asks ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+          {|{"steps":[{"service":"own","model":"small"}]}|}
+      with
+      | [ answer ] -> answer
+      | many -> failf "expected one result, received %d" (List.length many)
+    in
+    let first = ask () in
+    check bool "actual tool result accepted" true Json.(member "answered" first |> to_bool);
+    check bool "the account works" true Json.(member "usable" first |> to_bool);
+    check bool "no model name invented" true (List.assoc_opt "model" (Json.to_assoc first) = Some `Null);
+    let second = ask () in
+    check int "both questions reached the tool response" 2 !replies;
+    check bool "a call alone cannot answer" false Json.(member "answered" second |> to_bool);
+    check bool "the old value cannot establish readiness" false Json.(member "usable" second |> to_bool);
+    check string "why it failed" "tool_result_not_consumed" Json.(member "code" second |> to_string))
+;;
+
 let test_a_step_is_asked_before_it_is_used () =
   with_variable "MASC_TEST_A_KEY_NOBODY_TAKES" "not-a-real-key"
   @@ fun () ->
@@ -1247,6 +1293,10 @@ let () =
             "a step is asked before it is used"
             `Quick
             test_a_step_is_asked_before_it_is_used
+        ; test_case
+            "an unnamed answer must still return the tool result of that check"
+            `Quick
+            test_a_nameless_answer_still_has_to_return_the_tool_result
         ; test_case
             "an answer lifts the mark in every order"
             `Quick

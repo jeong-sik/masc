@@ -298,6 +298,8 @@ let prompt () =
   |> Result.map String.trim
 ;;
 
+type probe = { verification : result; challenge_returned : bool }
+
 let measure ~runtime_id ~selected_model ~challenge ~run =
   let called = ref false in
   let tool : Runtime_official_client_tool.dynamic_tool =
@@ -332,9 +334,9 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
     | Error detail -> Error (Unavailable (Invalid_configuration detail))
     | Ok prompt -> run tool ~prompt
   in
-  let observed, response, failure =
+  let observed, response, consumed, failure =
     match run_with_prompt () with
-    | Error failure -> None, false, Some failure
+    | Error failure -> None, false, false, Some failure
     | Ok observation ->
       let response = String.trim observation.text <> "" in
       let consumed =
@@ -356,16 +358,21 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
         | Laws.No_call -> Some Tool_not_called
         | Laws.Unconsumed -> Some Tool_result_not_consumed
       in
-      observed_model, response, failure
+      observed_model, response, consumed, failure
   in
-  { runtime_id
-  ; selected_model
-  ; observed_model = observed
-  ; response
-  ; tool_called = !called
-  ; tool_roundtrip = failure = None
-  ; failure
-  }
+  let verification =
+    { runtime_id
+    ; selected_model
+    ; observed_model = observed
+    ; response
+    ; tool_called = !called
+    ; tool_roundtrip = failure = None
+    ; failure
+    }
+  in
+  (* [judge] checks model identity before the tool outcome. A missing name
+     alone says nothing about whether the result was actually used. *)
+  { verification; challenge_returned = !called && consumed }
 ;;
 
 let selected_model ~(provider : Runtime_schema.provider) ~(model : Runtime_schema.model_spec) =
@@ -561,7 +568,7 @@ let runtime_refusal (runtime : Runtime_instance.t) =
   if Runtime_tool_support.declares_tools runtime then None else Some Tools_not_declared
 ;;
 
-let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~account_request (runtime : Runtime_instance.t) =
+let probe ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~account_request (runtime : Runtime_instance.t) =
   (* The refusal the client's latest report amounts to. Whichever ends the
      run first -- this window or the client's own timeout -- reads it. *)
   let refusal_before_deadline = ref None in
@@ -1090,6 +1097,12 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
         Error (Provider_rejected (Printexc.to_string exn)))
 ;;
 
+let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~account_request runtime =
+  let checked = probe ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s
+      ~account_request runtime in
+  checked.verification
+;;
+
 (* The process globals a provider request reads -- the env, and the clock
    the runtime agent derives every declared deadline from (Agent Core refuses
    a declared deadline it cannot enforce rather than dropping it) -- and the
@@ -1099,12 +1112,12 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
    that calls this proves the command's shape by running it. Children start
    through the posix_spawn manager the server itself uses, so a runtime that
    verifies here is started the way the server will start it. *)
-let verify_as_command ~env ~sw ~private_dir ~timeout_s ~account_request runtime =
+let probe_as_command ~env ~sw ~private_dir ~timeout_s ~account_request runtime =
   let clock = Eio.Stdenv.clock env in
   Eio_context.set_env env;
   Eio_context.set_clock clock;
   Time_compat.set_clock clock;
-  verify
+  probe
     ~secure_random:(Eio.Stdenv.secure_random env)
     ~sw
     ~net:(Eio.Stdenv.net env)
@@ -1119,6 +1132,11 @@ let verify_as_command ~env ~sw ~private_dir ~timeout_s ~account_request runtime 
     runtime
 ;;
 
+let verify_as_command ~env ~sw ~private_dir ~timeout_s ~account_request runtime =
+  (probe_as_command ~env ~sw ~private_dir ~timeout_s ~account_request runtime).verification
+;;
+
 module For_testing = struct
-  let measure = measure
+  let measure ~runtime_id ~selected_model ~challenge ~run =
+    (measure ~runtime_id ~selected_model ~challenge ~run).verification
 end

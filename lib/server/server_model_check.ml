@@ -118,11 +118,11 @@ let ask ~env (asked : Runtime_models_commit.asked_step) =
   | private_dir ->
     let started_at = Time_compat.now () in
     let counter = Mtime_clock.counter () in
-    let result, seconds =
+    let checked, seconds =
       Eio.Switch.run (fun sw ->
         Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_dir);
         let result =
-          Verification.verify_as_command
+          Verification.probe_as_command
             ~env
             ~sw
             ~private_dir
@@ -132,13 +132,17 @@ let ask ~env (asked : Runtime_models_commit.asked_step) =
         in
         result, seconds_since counter)
     in
+    let result = checked.verification in
     (* The account answered, whatever its answer is worth as a check. *)
     if result.response then Runtime_models_commit.note_answered ~started_at asked;
     (match result.failure with
      | None -> Ok { model = result.observed_model; seconds }
-     (* A service need not say which model answered. *)
+     (* A service need not say which model answered. It must still return
+        the actual tool result. Calling the tool alone proves too little. *)
      | Some failure when result.tool_called && failure = Verification.Model_unreported ->
-       Ok { model = None; seconds }
+       if checked.challenge_returned
+       then Ok { model = None; seconds }
+       else Error (silence_of Verification.Tool_result_not_consumed)
      | Some failure -> Error (silence_of failure))
 ;;
 

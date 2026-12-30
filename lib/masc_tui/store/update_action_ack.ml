@@ -210,6 +210,11 @@ let submitted_modal ~modal_submission_id ~accept (m : Model.t) =
     then Some modal.kind
     else None)
 
+let refresh_after_action ((next : Model.t), cmds) =
+  let reads = View_fetches.fetches_for_current_view ~force:true next in
+  let work = List.fold_left invalidate_reread_work_slot next.work reads in
+  { next with work }, cmds @ reads
+
 (* Preserve the operator's text on a lost write or an unchanged review
    note. Read the selected view without dispatching another mutation. *)
 let retain_and_refresh ~now ~for_modal notice (m : Model.t) cmds =
@@ -218,9 +223,7 @@ let retain_and_refresh ~now ~for_modal notice (m : Model.t) cmds =
       { modal with submitting = false; error = Some (Say.resolve m.lang notice) }
     else modal) m.inline_modal in
   let next = Model.with_toast ~now ~level:Model.Toast_warning notice { m with inline_modal } in
-  let reads = View_fetches.fetches_for_current_view ~force:true next in
-  let work = List.fold_left invalidate_reread_work_slot next.work reads in
-  { next with work }, cmds @ reads
+  refresh_after_action (next, cmds)
 
 let goal_transition ~now ~goal_id ~modal_submission_id result m =
   let open Masc_tui_protocol.Wire_goal_transition in
@@ -232,7 +235,8 @@ let goal_transition ~now ~goal_id ~modal_submission_id result m =
   match result with
   | Error err ->
       (match Msg.write_outcome err with
-       | Msg.Write_refused -> apply ~now ~label ~ack_scope ~for_modal (Error err) m
+       | Msg.Write_refused ->
+           apply ~now ~label ~ack_scope ~for_modal (Error err) m |> refresh_after_action
        | Msg.Write_unknown ->
            let next, cmds =
              Update_incident.record_http_incident ~now ~source:Health.Source_client_http

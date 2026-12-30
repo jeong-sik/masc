@@ -28,6 +28,7 @@ module Wire_verification = Masc_tui_protocol.Wire_verification
 module Wire_gate = Masc_tui_protocol.Wire_gate
 module Wire_tasks = Masc_tui_protocol.Wire_tasks
 module Wire_goals = Masc_tui_protocol.Wire_goals
+module Wire_goal_transition = Masc_tui_protocol.Wire_goal_transition
 module Wire_goal_confirmation = Masc_tui_protocol.Wire_goal_confirmation
 module Wire_planning = Masc_tui_protocol.Wire_planning
 module Wire_prompts = Masc_tui_protocol.Wire_prompts
@@ -2228,6 +2229,12 @@ let test_goal_confirmation_roundtrip () =
       let resume = prepare { selected with phase = paused } Resume in
       Alcotest.(check bool) "resume restores the original phase" true
         ((submit resume).change = Wire_goal_transition.Phase_changed Executing);
+      let blocked = Wire_goals.Blocked Resume_executing in
+      Alcotest.(check bool) "block keeps the phase to restore" true
+        ((submit (prepare selected Block)).change = Wire_goal_transition.Phase_changed blocked);
+      Alcotest.(check bool) "unblock restores the captured phase" true
+        ((submit (prepare { selected with phase = blocked } Unblock)).change
+         = Wire_goal_transition.Phase_changed Executing);
       let submitted = submit (prepare selected Request_complete) in
       let request_id, criterion =
         match Goal_verification.get_record_authoritative config ~goal_id with
@@ -2278,7 +2285,11 @@ let test_goal_confirmation_roundtrip () =
       Alcotest.(check bool) "the Goal is completed" true
         (phase () = Goal_phase.Completed);
       Alcotest.(check bool) "a completed Goal waits for no confirmation" true
-        (standing () = Wire_goal_confirmation.Not_waiting))
+        (standing () = Wire_goal_confirmation.Not_waiting);
+      Alcotest.(check bool) "reopen reports the phase the server restored" true
+        ((submit (prepare { selected with phase = Completed } Reopen)).change
+         = Wire_goal_transition.Phase_changed Executing
+         && phase () = Goal_phase.Executing))
 
 (* Query.prompts, Mutation.savePromptOverride and Mutation.deletePromptOverride:
    the prompt the list gave is what a write is made over. The server answers a

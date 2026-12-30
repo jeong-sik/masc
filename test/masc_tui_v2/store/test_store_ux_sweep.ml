@@ -674,9 +674,12 @@ let test_ux_sweep_12_fixes () =
       reply = Msg.Reply_goal_transition {
         goal_id = "g-paused"; modal_submission_id = Some submission; result } })
   in
-  let m_gp_err, _ =
+  let m_gp_err, refused_commands =
     answer (Error (Msg.Http_error { status = 400; body = {|{"error":"conflict"}|}; api_error = None }))
   in
+  Alcotest.(check bool) "a refusal reads the changed goal without resubmitting" true
+    (has_cmd (function Cmd.Http_get { req = Cmd.Get_planning; _ } -> true | _ -> false) refused_commands
+     && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) refused_commands));
   Alcotest.(check bool)
     "Item 9 (Finding #10): Goal_drop Error preserves typed note and surfaces error"
     true

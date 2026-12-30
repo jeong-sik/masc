@@ -265,10 +265,11 @@ def filters(book: Book, sheet: Sheet) -> Iterator[Fact]:
     """The filters of the sheet and of its tables, and what each lets through."""
     for part in (sheet.part, *linked(book, sheet.part, "table")):
         for kept_rows in (f for f in part.root if local(f.tag) == "autoFilter"):
-            yield (kept_rows.attrib["ref"],)
+            where = kept_rows.attrib["ref"]
+            yield (where,)
             for column in under(kept_rows, "filterColumn"):
                 conditions = (node for node in column.iter() if node is not column)
-                yield from ((column.attrib["colId"], local(n.tag), *(f"{k}={v}" for k, v in sorted(n.attrib.items()))) for n in conditions)
+                yield from ((where, column.attrib["colId"], local(n.tag), *(f"{k}={v}" for k, v in sorted(n.attrib.items()))) for n in conditions)
 
 
 def input_rules(book: Book, sheet: Sheet) -> Iterator[Fact]:
@@ -277,13 +278,38 @@ def input_rules(book: Book, sheet: Sheet) -> Iterator[Fact]:
         yield area(rule), rule.get("type", "none"), *("".join(part.itertext()).strip() for part in said_as)
 
 
+TURNED_OFF = frozenset({"0", "false", "none"})
+
+
+def painted(book: Book, rule: ET.Element) -> Iterator[str]:
+    """How a rule paints a cell: written inside the rule, or by number in the styles."""
+    formats = [part for part in rule if local(part.tag) == "dxf"]
+    if not formats and "dxfId" in rule.attrib:
+        formats = [list(next(under(book.styles, "dxfs")))[int(rule.attrib["dxfId"])]]
+    for part in (part for paint in formats for part in paint):
+        match local(part.tag):
+            case "font":
+                yield from (f"font {local(n.tag)}" for n in part if local(n.tag) in ("b", "i", "u", "strike") and n.get("val", "1") not in TURNED_OFF)
+                yield from (f"font {ink}" for n in part if local(n.tag) == "color" and (ink := color(book, n)))
+            case "fill":
+                grounds = {local(n.tag): n for n in under(part, "fgColor", "bgColor")}
+                ground = grounds.get("bgColor", grounds.get("fgColor"))
+                yield from (f"fill {ink}" for n in [ground] if n is not None and (ink := color(book, n)))
+            case "border":
+                yield from (f"border {local(side.tag)} {side.attrib['style']}" for side in part if side.get("style", "none") != "none")
+            case "numFmt":
+                yield f"number {part.get('formatCode', '')}"
+            case _:
+                pass
+
+
 def conditional_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
     for rules in under(sheet.part.root, "conditionalFormatting"):
         for rule in under(rules, "cfRule"):
             tests = ["".join(part.itertext()).strip() for part in rule if local(part.tag) in ("formula", "f")]
             inks = [ink for part in under(rule, "colorScale", "dataBar") for c in under(part, "color", "fillColor") if (ink := color(book, c))]
             icons = [icon.get("iconSet", "3TrafficLights1") for icon in under(rule, "iconSet")]
-            yield area(rules), rule.get("type", ""), rule.get("operator", ""), *tests, *inks, *icons
+            yield area(rules), rule.get("type", ""), rule.get("operator", ""), *tests, *inks, *icons, *sorted(painted(book, rule))
 
 
 def comments(book: Book, sheet: Sheet) -> Iterator[Fact]:

@@ -140,7 +140,7 @@ async function forgedReadsNothing(view, workbook) {
   assert.equal(tickets.get(ticket).reads, 0, 'a forged configuration reads nothing')
 }
 
-const spreadsheet = view => view.frames().find(({ url }) => url().includes('/spreadsheeteditor/'))
+const spreadsheet = view => view.frames().find(frame => frame.url().includes('/spreadsheeteditor/'))
 
 /** Puts a picture in by its address, as a person can, and waits for the editor to fetch it. */
 async function askOutside(view, name) {

@@ -542,8 +542,7 @@ let test_store_reference_edge_values () =
 
 (* RFC §3: no host path a microVM guest mounts covers the store, and the
    store covers none of them. The mounts are the Apple boot plan the runtime
-   builds; the config mount and the identity folder are the two values its
-   caller passes in. The Docker argv is checked end to end in
+   builds; the identity folder is the value its caller passes in. The Docker argv is checked end to end in
    test_keeper_sandbox_docker_route. *)
 let path_within ~dir path = String.equal path dir || String.starts_with ~prefix:(dir ^ "/") path
 
@@ -584,8 +583,6 @@ let test_store_is_apart_from_microvm_mounts () =
         (Keeper_microvm_github_identity.host_path ~base_path ~keeper_name:keeper
            ~backend:Keeper_microvm_backend.Apple_container ~network_mode:runtime.network_mode)
       ~environment:[]
-      ~config_mount:
-        (Keeper_sandbox_runtime_setup.config_mount ~base_path)
       ~stable_labels:[]
   in
   match plan with
@@ -598,7 +595,7 @@ let test_store_is_apart_from_microvm_mounts () =
           | Keeper_microvm_boot_plan.Named_volume _ | Keeper_microvm_boot_plan.Tmpfs _ -> None)
         plan.Keeper_microvm_boot_plan.mounts
     in
-    check int "config, identity, shim, shim config" 4 (List.length sources);
+    check int "identity, shim, shim config" 3 (List.length sources);
     List.iter
       (fun source ->
          check bool (source ^ " and the store are apart") false

@@ -104,13 +104,7 @@ val docker_network_args :
     measured, and a mode that is policy on one backend and advice on another
     is worse than one that says no. *)
 val container_masc_dir : string
-val container_masc_config_dir : string
 val docker_user_env_args : unit -> string list
-val docker_config_host_root : base_path:string -> string
-val docker_config_mount_args :
-  base_path:string -> string list
-val config_mount :
-  base_path:string -> (string * string) option
 type workspace_state_mount_kind = Workspace_state_file | Workspace_state_dir
 
 (** Why a path is allowed inside a keeper container: the store it belongs to.

@@ -147,13 +147,20 @@ let make spec =
          apart from the others. *)
       | Error (_ : string) -> Keeper_types_profile_sandbox.network_mode_to_string network_mode
     in
+    (* A container also keeps the mounts it was created with. One that shared
+       another part of [.masc] must have another name. *)
+    let shared_state =
+      List.map
+        (fun (_, _, path) -> path)
+        Keeper_sandbox_runtime_setup.docker_workspace_state_mounts
+    in
     spell
       ~prefix:"masc-keeper-docker"
       ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
       ~qualifiers:
         [ network
         ; base_path_segment base_path
-        ; Agent_core_sha256.hex (key ^ "\000" ^ user_identity_dir)
+        ; Agent_core_sha256.hex (String.concat "\000" (key :: user_identity_dir :: shared_state))
         ]
 ;;
 

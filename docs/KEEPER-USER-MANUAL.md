@@ -690,7 +690,7 @@ Each `set` replaces the path and **all** grants for that name. Run
 `masc storage remove studio` to revoke the registration. Both operations take
 effect on the next request. They leave the folder and its contents in place.
 The host keeps the declaration in `<base-path>/.masc/storage/studio.toml`,
-outside the configuration directory mounted in Docker. The folder must be
+outside the configuration directory. The folder must be
 owned by the server user, closed to group and other writes, and separate
 from both the workspace's `.masc` tree and its effective configuration root.
 Select the actual folder. Symbolic links are refused. The registration names the

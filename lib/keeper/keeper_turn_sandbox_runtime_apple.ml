@@ -295,10 +295,8 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
       |> Result.map (fun captured -> Keeper_github_identity.captured_environment captured
           ~keeper_name:t.meta.name ~container_config_dir)
       |> Result.map_error (fun detail -> Github_identity_invalid detail) in
-  (* Observe optional config and stable workspace labels at the edge once.
-     Comparison and a possible Boot retain this exact immutable request. *)
-  let config_mount = Keeper_sandbox_runtime_setup.config_mount
-      ~base_path:t.config.base_path in
+  (* Observe the stable workspace labels at the edge once. Comparison and a
+     possible Boot retain this exact immutable request. *)
   let stable_labels = Keeper_sandbox_runtime_setup.stable_labels
       ~base_path:t.config.base_path ~keeper_name:t.meta.name
       ~container_kind:Keeper_sandbox_microvm.keeper_vm_container_kind
@@ -319,7 +317,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
     requested_apple_plan ?work_volume_name:adoption_work_volume_name
       ?build_volume_name:adoption_build_volume_name t
       ~network ~image ~guest_size ~identity_host_dir
-      ~environment:identity_environment ~config_mount ~stable_labels
+      ~environment:identity_environment ~stable_labels
   in
   let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
   let identity_reading = match stored with
@@ -475,7 +473,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
       let* plan =
         requested_apple_plan ~work_volume_name ~build_volume_name t
           ~network ~image ~guest_size ~identity_host_dir
-          ~environment:identity_environment ~config_mount ~stable_labels
+          ~environment:identity_environment ~stable_labels
       in
       let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
       let* _provisions = microvm_guest_provisions ~apple_volumes t ~backend ~shim ~timeout_sec

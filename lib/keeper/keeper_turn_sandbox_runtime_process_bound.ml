@@ -243,9 +243,8 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
              ~gid:t.gid
              ~guest_size
              ~network_args
-             (* Config and the GitHub identity. Config has no cleanup, so it
-                travels as-is. The identity does: the Docker lane runs that
-                cleanup under [Eio_guard] at turn end, which would delete the
+             (* The GitHub identity has a cleanup. The Docker lane runs it
+                under [Eio_guard] at turn end, which would delete the
                 credential out from under a guest that outlives the turn, so
                 the guest holds its snapshot for its own lifetime instead
                 ([keep] on adopt, released at teardown).
@@ -254,9 +253,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                 turn-scoped cleanup and has no keeper-lifetime holder yet, so
                 a microvm keeper reaches its connectors without it. *)
              ~mount_args:
-               (Keeper_sandbox_runtime.docker_config_mount_args
-                  ~base_path:t.config.base_path
-                @ github_identity.args
+               (github_identity.args
                 (* The working tree: the keeper's checkouts live
                    on the work volume, a block device rather than the
                    virtiofs share that pinned one host vnode per file, and

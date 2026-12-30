@@ -294,7 +294,6 @@ let docker_network_args = function
 
 (* Outside the container's own root, which is a bind-mounted playground. *)
 let container_masc_dir = Filename.concat "/tmp/masc-runtime" Common.masc_dirname
-let container_masc_config_dir = Filename.concat container_masc_dir "config"
 
 let docker_user_env_args () =
   [ "--env"
@@ -315,32 +314,6 @@ let docker_user_env_args () =
    ([Keeper_github_identity.write_git_credential_config], task-847). *)
 let docker_git_credential_env_args () =
   [ "--env"; "GIT_TERMINAL_PROMPT=0" ]
-;;
-
-(* The config root the server reads for this workspace, so a Keeper sees the
-   configuration its server runs on. *)
-let docker_config_host_root ~base_path =
-  Config_dir_resolver.config_root_path_for_base_path ~base_path
-;;
-
-let docker_config_available host_config_root =
-  Fs_compat.is_directory host_config_root
-;;
-
-let config_mount ~base_path =
-  let host_config_root = docker_config_host_root ~base_path in
-  if not (docker_config_available host_config_root)
-  then None
-  else Some (host_config_root, container_masc_config_dir)
-;;
-
-let docker_config_mount_args ~base_path =
-  match config_mount ~base_path with
-  | None -> []
-  | Some (source, destination) ->
-    [ "-v"
-    ; source ^ ":" ^ destination ^ ":ro"
-    ]
 ;;
 
 type workspace_state_mount_kind =

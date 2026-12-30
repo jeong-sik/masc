@@ -29,8 +29,7 @@ let apple_boot_argv = function
 ;;
 
 let probe_mount_args =
-  [ "-v"; "/base/.masc/config:/tmp/masc-runtime/.masc/config:ro" ]
-  @ M.work_volume_mount_args ~volume_name:"masc-keeper-work-probe"
+  M.work_volume_mount_args ~volume_name:"masc-keeper-work-probe"
   @ M.shim_mount_args ~host_dir:"/base/.masc/microvm/shim"
       ~config_host_dir:"/base/.masc/microvm/shim-config/base"
 
@@ -4860,7 +4859,7 @@ let test_a_guest_mounts_its_own_images_shim_config () =
     Masc.Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime
       ~network:Masc.Keeper_microvm_boot_plan.Network_none ~image:"fixture:image"
       ~guest_size:(guest_size ~memory:"2g" ~cpus:4) ~identity_host_dir:(Filename.concat base_path "identity")
-      ~environment:[] ~config_mount:None ~stable_labels:[]
+      ~environment:[] ~stable_labels:[]
   in
   let planned image =
     match plan (Some image) with

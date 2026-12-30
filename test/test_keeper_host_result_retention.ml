@@ -1495,6 +1495,33 @@ let notify (result : Host.dynamic_tool_result) =
   | Some _ as observer -> Tool.notify_response_sent observer
   | None -> fail "the projected result has no physical-write token"
 
+let test_notice_keeps_an_explicitly_empty_payload_empty () = with_workspace (fun _ ->
+  let module Tool = Runtime_official_client_tool in
+  let fallback = "private fallback" in
+  let original : Tool.dynamic_tool_result =
+    { success = true; content = fallback; content_blocks = Some []
+    ; abort_turn = None; on_response_sent = None }
+  in
+  let notice = "새 알림" in
+  let append bytes =
+    Tool.append_host_text original ~text:notice ~limit:(Bounded_bytes bytes)
+      ~on_response_sent:(fun () -> ())
+  in
+  let budget = String.length fallback + String.length notice in
+  check bool "the longer fallback still reserves its bytes" true
+    (Option.is_none (append (budget - 1)));
+  let result = match append budget with
+    | Some result -> result
+    | None -> fail "the exact text budget permits the notice"
+  in
+  check string "the stored fallback is unchanged" fallback result.content;
+  List.iter (fun transport ->
+    let items = get (Tool.project_content transport ~content:result.content
+                       ~content_blocks:result.content_blocks) in
+    check (list string) "only the notice is visible" [notice]
+      (List.map Yojson.Safe.Util.(fun item -> member "text" item |> to_string) items))
+    [Tool.Codex; Tool.Mcp])
+
 let test_arrived_rows_follow_the_tool_text_and_the_original_stays_marked () = with_workspace (fun base_path ->
   Eio.Switch.run (fun result_scope ->
     let rows = [arrived_row ~arrival:1L ~arrived_at:(after_projection ()) "background-run"] in
@@ -1921,6 +1948,8 @@ let () = run "Original official-client host result retention"
     test_case "representation choice matches serialized size" `Quick test_representation_choice_uses_exact_serialized_size;
     test_case "mixed groups match serialized size" `Quick test_mixed_groups_use_exact_serialized_size];
    "arrived rows after a tool result",[
+    test_case "an empty payload leaves its fallback private when a notice arrives" `Quick
+      test_notice_keeps_an_explicitly_empty_payload_empty;
     test_case "rows follow the tool text and the original stays marked" `Quick
       test_arrived_rows_follow_the_tool_text_and_the_original_stays_marked;
     test_case "Codex retains a JSON command result apart from the arrival" `Quick

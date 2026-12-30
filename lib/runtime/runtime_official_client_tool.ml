@@ -244,8 +244,8 @@ let mcp_tool_result_content ~success ~content ~content_blocks =
       ]
     , true )
 
-(* The fallback and the projected items can differ. A short fallback must
-   not allow a notice to push the actual text over the client's bound. *)
+(* The fallback and the projected items can differ. Allow room for the
+   larger text representation when placing a notice within the text budget. *)
 let result_text_bytes (result : dynamic_tool_result) =
   let length s = String.length (Llm_provider.Utf8_sanitize.sanitize s) in
   let original = length result.content in

@@ -72,16 +72,15 @@ type loading =
   | Upfront  (** The definition is in the model's context from the start. *)
   | On_demand  (** Only the name is listed; the model loads it by searching. *)
 
-(** How large one result of a dynamic tool can be when it reaches the client.
-    The Keeper tool bundle knows it: a built-in or attached-service
-    result is held to the inline ceiling of the
-    {!Tool_output.model_projection} it crosses. Claude Code reads a bound as
-    [_meta."anthropic/maxResultSizeChars"] (code.claude.com/docs/en/mcp); the
-    ceiling is in bytes and a UTF-8 character is at least one byte, so the same
-    number is a safe character count. *)
+(** The tool bundle's inline text budget from {!Tool_output.model_projection}.
+    For a host notice, count the larger of the fallback text and the sum of
+    the visible text items, then add the notice. Counts use UTF-8 bytes after
+    repair. Media, JSON framing and escaping are outside that count.
+    The Claude Code transport also advertises this number as
+    [_meta."anthropic/maxResultSizeChars"] (code.claude.com/docs/en/mcp). *)
 type result_bound =
-  | Bounded_bytes of int  (** No result is longer than this many bytes. *)
-  | Unbounded  (** MASC does not cap the result; nothing is declared. *)
+  | Bounded_bytes of int  (** Inline text budget in bytes. *)
+  | Unbounded  (** No inline text budget is declared. *)
 
 type dynamic_tool =
   { name : string

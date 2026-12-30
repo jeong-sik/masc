@@ -1116,6 +1116,38 @@
   color: var(--fg-2);
   font-size: var(--fs-12);
 }
+/* A picture in its own shape. The room is there before it loads, and a point of
+   the frame is that point of the picture, so marks can stand on it. */
+.img-out--framed > :is(.img-frame, .img-ph) {
+  position: relative;
+  box-sizing: border-box;
+  justify-content: center;
+  inline-size: min(100%, calc(var(--img-w, 640) * 1px), calc(20rem * var(--img-w, 640) / var(--img-h, 400)));
+  aspect-ratio: var(--img-w, 640) / var(--img-h, 400);
+  padding: 0;
+}
+/* The line goes around it. A border is inside, and would leave less than the picture's shape.
+   Its marks ask how high it is. */
+.img-out--framed > .img-frame {
+  container-type: size;
+  border: 0;
+  box-shadow: 0 0 0 1px var(--line-1);
+}
+.img-out--framed > .img-frame:hover {
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+/* A button in a phone's sheet is at least a finger wide and high. This one is its picture. */
+:root[data-mobile="true"] body [role="dialog"][aria-modal="true"] .img-out--framed > .img-frame {
+  min-width: 0;
+  min-height: 0;
+}
+.img-out--framed > .img-frame > img {
+  position: absolute;
+  inset: 0;
+}
+.img-frame > .media-hotspot-pin {
+  pointer-events: none;
+}
 .think-block {
   margin-block: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);

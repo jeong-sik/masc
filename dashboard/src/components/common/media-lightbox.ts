@@ -10,7 +10,7 @@
  * - Download, Copy ID/URL, and metadata footer (`lightbox-meta-*`)
  */
 
-import { ChevronDown, ChevronLeft, ChevronRight, Maximize, Minus, Plus, RotateCcw, RotateCw, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Maximize, Minus, MousePointer2, Plus, RotateCcw, RotateCw, X } from 'lucide-react'
 import { isDismissEscape, isEditableTarget, isImeComposing, isUnmodifiedKeyDown, preventRepeatedEnter } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
@@ -37,6 +37,10 @@ export interface ImageHotspot {
   readonly yPercent: number
   readonly label: string
   readonly detail?: string
+  /** What its mark says. Its place in the list, when absent. */
+  readonly text?: string
+  /** Drawn as a mouse pointer with its tip on the place. A pin covers what is there. */
+  readonly pointer?: true
 }
 
 export type MediaLightboxContent =
@@ -91,11 +95,26 @@ export interface GalleryNavigation {
   readonly select: (index: number) => void
 }
 
-function pinPosition({ xPercent, yPercent }: ImageHotspot, angle: number) {
-  let x = clampPercent(xPercent)
-  let y = clampPercent(yPercent)
+// Past this a pointer would run off the picture, so it leans the other way.
+const POINTER_LEANS_AT_PERCENT = 85
+// A longer text, such as the numbers of several steps, goes to the side with more room.
+const POINTER_SHORT_TEXT_CHARS = 2
+
+/** How a hotspot looks on its picture. The viewer draws it on a button, and the
+ *  picture that opens the viewer as a plain mark. */
+export function hotspotMark(spot: ImageHotspot, order: number, angle = 0) {
+  let x = clampPercent(spot.xPercent)
+  let y = clampPercent(spot.yPercent)
   for (let i = 0; i < angle; i += 90) [x, y] = [100 - y, x]
-  return { left: `${x}%`, top: `${y}%` }
+  const text = spot.text ?? String(order + 1)
+  const style = { left: `${x}%`, top: `${y}%` }
+  if (!spot.pointer) return { className: 'media-hotspot-pin', style, face: text }
+  const turned = x > (text.length > POINTER_SHORT_TEXT_CHARS ? 50 : POINTER_LEANS_AT_PERCENT) ? ' is-turned' : ''
+  const raised = y > POINTER_LEANS_AT_PERCENT ? ' is-raised' : ''
+  return {
+    className: `media-hotspot-pin media-hotspot-pin--pointer${turned}${raised}`, style,
+    face: html`<${MousePointer2} size=${20} aria-hidden="true" /><span>${text}</span>`,
+  }
 }
 
 // WebKit does not always scroll a focused overflow area on arrow keys.
@@ -367,12 +386,13 @@ function LightboxBody({
                   </div>
                   ${hotspots.map((spot, idx) => {
                     const selected = spot.id === activeHotspotId
+                    const mark = hotspotMark(spot, idx, angle)
                     return html`
                       <button
                         key=${spot.id}
                         type="button"
-                        className=${selected ? 'media-hotspot-pin is-active' : 'media-hotspot-pin'}
-                        style=${pinPosition(spot, angle)}
+                        className=${selected ? `${mark.className} is-active` : mark.className}
+                        style=${mark.style}
                         aria-label=${spot.label}
                         aria-pressed=${selected ? 'true' : 'false'}
                         data-testid=${`lightbox-hotspot-${spot.id}`}
@@ -381,7 +401,7 @@ function LightboxBody({
                           setActiveHotspotId((cur) => (cur === spot.id ? null : spot.id))
                         }}
                       >
-                        ${idx + 1}
+                        ${mark.face}
                       </button>
                     `
                   })}

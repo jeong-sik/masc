@@ -695,13 +695,15 @@
 }
 
 .media-hotspot-pin {
+  --mark: var(--brass-1);
+  --onto-place: translate(-50%, -50%);
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: var(--onto-place);
   width: 24px;
   height: 24px;
   border-radius: var(--radius-pill);
   border: 2px solid var(--bg-0);
-  background: var(--brass-1);
+  background: var(--mark);
   color: var(--bg-0);
   font-size: var(--fs-11);
   font-weight: 700;
@@ -714,7 +716,7 @@
 }
 
 .media-hotspot-pin:hover {
-  transform: translate(-50%, -50%) scale(1.12);
+  transform: var(--onto-place) scale(1.12);
 }
 
 .media-hotspot-pin:focus-visible {
@@ -723,7 +725,68 @@
 }
 
 .media-hotspot-pin.is-active {
-  background: var(--info-fg);
+  --mark: var(--info-fg);
+}
+
+/* A mouse pointer. Its tip, 3.4px into its 20px icon, is on the place and stays there as it grows. */
+.media-hotspot-pin--pointer {
+  --onto-place: translate(-3.4px, -3.4px);
+  transform-origin: 3.4px 3.4px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* Near the right edge it is its mirror image, and so stays on the picture. */
+.media-hotspot-pin--pointer.is-turned {
+  --onto-place: translate(calc(-100% + 3.4px), -3.4px);
+  transform-origin: calc(100% - 3.4px) 3.4px;
+  flex-direction: row-reverse;
+}
+
+.media-hotspot-pin--pointer > svg {
+  flex: none;
+  fill: var(--mark);
+}
+
+.media-hotspot-pin--pointer.is-turned > svg {
+  transform: scaleX(-1);
+}
+
+.media-hotspot-pin--pointer > span {
+  min-width: 18px;
+  margin-block-start: 10px;
+  margin-inline-start: -6px;
+  padding-inline: var(--sp-1);
+  border: 1px solid var(--bg-0);
+  border-radius: var(--radius-pill);
+  background: var(--mark);
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-2);
+}
+
+.media-hotspot-pin--pointer.is-turned > span {
+  margin-inline: 0 -6px;
+}
+
+/* Near the bottom edge its text is beside the tip. Under it is the caption. */
+.media-hotspot-pin--pointer.is-raised > span {
+  margin-block-start: -8px;
+}
+
+/* On a low picture, such as a strip of a page, every place is near the bottom edge. */
+@container (max-height: 10rem) {
+  .media-hotspot-pin--pointer > span {
+    margin-block-start: -8px;
+  }
 }
 
 .media-hotspot-card {
@@ -1188,7 +1251,7 @@
     transform: none;
   }
   .media-hotspot-pin:hover {
-    transform: translate(-50%, -50%);
+    transform: var(--onto-place);
   }
 }
 
@@ -1199,7 +1262,7 @@
   transform: none;
 }
 :root[data-reduce-motion="on"] .media-hotspot-pin:hover {
-  transform: translate(-50%, -50%);
+  transform: var(--onto-place);
 }
 
 .spv-raw-line {

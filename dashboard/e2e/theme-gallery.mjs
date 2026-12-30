@@ -18,6 +18,7 @@ import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { checkConnectorRecords } from './connector-records.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
+import { checkBrowserRuns } from './keeper-browser-run.mjs'
 import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
 import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkKeeperServices } from './keeper-services.mjs'
@@ -253,6 +254,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'account-menu') return await checkAccountMenu({ page, origin, size, capture })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'delegate-replies') return await checkDelegatedReplies({ page, origin, size, capture })
+    if (journey === 'browser-run') return await checkBrowserRuns({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
     const addApprovalGate = journey === 'flows' ? await withFlowReadings(page, origin) : null
     const listening = journey === 'study' ? Promise.all(
@@ -466,6 +468,7 @@ try {
     'study',
     'conversation',
     'delegate-replies',
+    'browser-run',
     'flows',
     'design',
     'design-by-hand',

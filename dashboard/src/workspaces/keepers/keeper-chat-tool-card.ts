@@ -1,8 +1,10 @@
-import type { ReactNode, SyntheticEvent } from 'react'
+import { useMemo, useState, type ReactNode, type SyntheticEvent } from 'react'
 import type { ChatMark } from './use-chat-landmark'
 import { AttachmentGallery } from '../../components/attachments'
 import { authSession, currentSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { browserRun, mayBeBrowserRun } from './browser-run'
+import { BrowserRunSummary, BrowserRunView, useWholeAnswer } from './browser-run-view'
 import {
   extractDelegateCardInfo,
   formatElapsedCompact,
@@ -21,7 +23,7 @@ import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { TranscriptExpansion } from './keeper-chat-expansion'
 import type { ToolResults } from './keeper-chat-tool-results'
 import { ToolPayloadSection, ToolResultStatus } from './keeper-chat-tool-section'
-import { storedResultLabel } from './tool-result-state'
+import { formatToolResultProgress, storedResultLabel } from './tool-result-state'
 import type { ChatToolBlock, KeeperRosterItem } from './types'
 
 const DELEGATE_SOURCE_CHARS = 512
@@ -168,6 +170,19 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
   const status = loaded ? (loaded.isError ? 'error' : 'completed') : tool.status
   const statusMeta = toolStatusMeta(status, tool)
   const delegate = extractDelegateCardInfo({ ...tool, result: result ?? tool.result })
+  const answer = loaded ? (loaded.eof && !loaded.isBinary ? loaded.rawContent : undefined) : tool.result
+  const run = useMemo(() => tool.inferredName ? null : browserRun(tool.name, tool.args, answer),
+    [tool.inferredName, tool.name, tool.args, answer])
+  const mayBeRun = useMemo(() => !tool.inferredName && mayBeBrowserRun(tool.name, tool.args),
+    [tool.inferredName, tool.name, tool.args])
+  const isReadingOn = useWholeAnswer(state, isOpen && mayBeRun, (maxPages) => {
+    if (executionId) void results.loadMore(executionId, maxPages)
+  })
+  // Text that says nothing of the run, such as a stored reference, is read as it is. Its
+  // section stays open from then on: a person may be loading more of it.
+  const [hasOpenedRaw, setHasOpenedRaw] = useState(false)
+  const isUnread = isOpen && run !== null && !!result && !run.answered && !isReadingOn && state?.status !== 'loading'
+  if (isUnread && !hasOpenedRaw) setHasOpenedRaw(true)
   const requestOriginal = (id: string) => void results.request(id, 'explicit')
 
   const onToggled = (open: boolean) => {
@@ -255,6 +270,36 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
           <${KeeperJumpButtons} targets=${delegate.targetKeepers} onSelectKeeper=${onSelectKeeper} />
         `}
       </div>
+    `
+  }
+
+  if (run) {
+    const rawKey = `${cardKey}:raw`
+    return html`
+      <${KeptDetails}
+        detailsKey=${cardKey} open=${isOpen} expansion=${expansion} onToggled=${onToggled}
+        className="kp-block-card kp-block-card--tool"
+        testId="chat-browser-run"
+      >
+        <${BrowserRunSummary}
+          run=${run} tone=${statusMeta.tone} status=${tool.progressLabel ?? statusMeta.label} duration=${tool.duration}
+        />
+        <div className="kp-block-content">
+          ${isOpen && isGroupOpen && html`<${BrowserRunView} run=${run} workspaceEpoch=${currentSessionEpoch()} />`}
+          ${statusLines('실행 결과 불러오는 중…', run.answered || (loaded !== null && !!result), true)}
+          ${isReadingOn && html`<div className="kp-block-status">실행 결과를 이어서 읽는 중… ${formatToolResultProgress(state)}</div>`}
+          ${(args || result) && html`
+            <${KeptDetails}
+              detailsKey=${rawKey} open=${expansion.cards[rawKey] ?? hasOpenedRaw} expansion=${expansion}
+              onToggled=${(open: boolean) => expansion.setCard(rawKey, open)}
+              className="kp-sub-details"
+            >
+              <summary className="kp-sub-summary">원본 입출력 (JSON)</summary>
+              <div className="kp-block-content">${sections('결과 (Result)', reference)}</div>
+            <//>
+          `}
+        </div>
+      <//>
     `
   }
 

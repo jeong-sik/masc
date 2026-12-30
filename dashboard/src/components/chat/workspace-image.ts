@@ -24,6 +24,7 @@ import {
 } from '../../lib/workspace-media-cache'
 import { useCopyFeedback } from '../common/use-copy-feedback'
 import {
+  hotspotMark,
   MediaLightbox,
   type GalleryNavigation,
   type ImageHotspot,
@@ -44,6 +45,9 @@ export interface WorkspaceChatImageProps {
   readonly thumbnailMaxPx?: number | null
   readonly compact?: boolean
   readonly hotspots?: readonly ImageHotspot[]
+  /** Keep the picture's own shape from before it loads, mark the hotspots on it
+   *  and write only the caption under it. */
+  readonly framed?: boolean
 }
 
 interface LoadedImageState {
@@ -62,6 +66,7 @@ export function WorkspaceChatImage({
   thumbnailMaxPx,
   compact = false,
   hotspots,
+  framed = false,
 }: WorkspaceChatImageProps) {
   const ref = useRef<HTMLElement>(null)
   const epoch = sessionEpoch.value
@@ -227,6 +232,8 @@ export function WorkspaceChatImage({
   const sizeLabel = attachment ? formatAttachmentBytes(attachment.bytes) : null
   const originLabel = formatAttachmentOrigin(attachment?.origin)
   const metaParts = [dimsLabel, mimeLabel, sizeLabel, originLabel].filter((p): p is string => Boolean(p))
+  const captionParts = framed ? [] : metaParts
+  const shape = framed && width && height ? { '--img-w': width, '--img-h': height } : undefined
 
   const handleDownload = async () => {
     if (downloading) return
@@ -270,7 +277,10 @@ export function WorkspaceChatImage({
       ? { kind: 'error' } : { kind: 'loading' }
 
   return html`
-    <figure className=${`img-out${compact ? ' img-out--compact' : ''}`} ref=${ref} data-attachment-id=${attachmentId}>
+    <figure
+      className=${`img-out${compact ? ' img-out--compact' : ''}${framed ? ' img-out--framed' : ''}`}
+      ref=${ref} style=${shape} data-attachment-id=${attachmentId}
+    >
       ${current?.src ? html`
         <button
           type="button"
@@ -284,7 +294,7 @@ export function WorkspaceChatImage({
           <img
             src=${current.src}
             alt=${displayName}
-            className=${compact ? 'max-h-48 w-full rounded-[var(--r-1)] object-contain' : 'max-h-96 w-full rounded-[var(--r-1)] object-contain'}
+            className=${`${framed ? 'h-full' : compact ? 'max-h-48' : 'max-h-96'} w-full rounded-[var(--r-1)] object-contain`}
             onLoad=${(e: SyntheticEvent) => {
               const img = e.currentTarget as HTMLImageElement
               if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -298,10 +308,16 @@ export function WorkspaceChatImage({
               setLoaded({ path: thumbPath, epoch, src: null, contentType: null })
             }}
           />
+          ${framed && hotspots?.map((spot, order) => {
+            const mark = hotspotMark(spot, order)
+            return html`<span key=${spot.id} className=${mark.className} style=${mark.style} aria-hidden="true">${mark.face}</span>`
+          })}
         </button>
       ` : html`
         <div className="chat-block-media-ph img-ph">
-          <span role="status">${current ? '이미지를 불러올 수 없습니다' : displayName}</span>
+          <span role="status" className=${framed && !current ? 'sr-only' : undefined}>
+            ${current ? '이미지를 불러올 수 없습니다' : displayName}
+          </span>
           ${current && html`
             <button type="button" className="btn-ghost" aria-label="이미지 다시 시도" onClick=${() => {
               releaseThumbLease()
@@ -311,10 +327,10 @@ export function WorkspaceChatImage({
           `}
         </div>
       `}
-      ${(caption || metaParts.length > 0) && html`
+      ${(caption || captionParts.length > 0) && html`
         <figcaption className="att-figcaption">
           ${caption && html`<span>${caption}</span>`}
-          ${metaParts.length > 0 && html`<span className="mono att-meta-inline">${metaParts.join(' · ')}</span>`}
+          ${captionParts.length > 0 && html`<span className="mono att-meta-inline">${captionParts.join(' · ')}</span>`}
         </figcaption>
       `}
       ${zoomed && html`

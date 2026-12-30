@@ -1,0 +1,133 @@
+/* A browser run: the numbers of its steps down a rail, and beside each one what it did. */
+.browser-run {
+  --number: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-12);
+  line-height: var(--number);
+  color: var(--fg-2);
+}
+
+/* A card in a phone's list has no padding. Its accent runs down one edge, and a
+   picture's line needs its pixel at the other. */
+.ap-shell[data-mobile="true"] .kp-block-card .browser-run {
+  padding-inline: var(--sp-2) 1px;
+}
+
+.browser-run > ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browser-run-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--number) minmax(0, 1fr);
+  column-gap: var(--sp-2);
+  padding-block-end: var(--sp-3);
+}
+
+.browser-run-step:last-child {
+  padding-block-end: 0;
+}
+
+.browser-run-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--number) 0;
+  inset-inline-start: calc(var(--number) / 2);
+  border-inline-start: 1px solid var(--line-1);
+}
+
+.browser-run-number {
+  box-sizing: border-box;
+  block-size: var(--number);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: calc(var(--number) - 2px);
+  text-align: center;
+}
+
+.browser-run-step:is([data-standing="planned"], [data-standing="skipped"]) > .browser-run-number {
+  border-style: dashed;
+  background: none;
+  color: var(--fg-3);
+}
+
+.browser-run-step[data-standing="stopped"] > .browser-run-number {
+  border-color: var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+}
+
+/* The page the run ended on: a dot where the rail stops. */
+.browser-run-step[data-last="true"] > .browser-run-number {
+  block-size: var(--sp-2);
+  inline-size: var(--sp-2);
+  margin-block-start: calc((var(--number) - var(--sp-2)) / 2);
+  justify-self: center;
+}
+
+.browser-run-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.browser-run-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sp-2);
+  min-width: 0;
+}
+
+.browser-run-line > strong {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.browser-run-step[data-standing="skipped"] .browser-run-line > strong {
+  color: var(--fg-3);
+}
+
+.browser-run-line > code {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.browser-run-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.browser-run-note[data-tone="warn"] {
+  color: var(--warn-fg);
+}
+
+.browser-run-note[data-tone="bad"] {
+  color: var(--err-fg);
+}
+
+.browser-run .img-out {
+  margin-block: var(--sp-1);
+}
+
+/* One line, however long the address is: the whole of it is in the original below. */
+.browser-run .img-out > figcaption > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

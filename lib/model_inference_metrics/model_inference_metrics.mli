@@ -9,7 +9,8 @@
 
 type recent_entry = Model_inference_metrics_entry.recent_entry = {
   re_ts_unix : float;
-  re_outcome : string;
+  re_outcome : string option;
+  (** Absent when only the ledger measurement is available. *)
   re_stop_reason : string option;
   re_turn_lane : string option;
   re_input_tokens : int option;
@@ -132,6 +133,9 @@ type model_stats = {
   coverage_reason_counts : coverage_reason_count list;
   success_count : int;
   error_count : int;
+  rested_count : int;
+  unobserved_outcome_count : int;
+    (** Ledger readings without a matching turn decision. *)
   total_cost_usd : float option;
     (** Complete cost sum across successful entries for the model; [None]
         if any cost is unreported or there are no successful entries.

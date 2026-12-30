@@ -141,6 +141,9 @@ let check_stop ~stop_reason ~code ~action config (meta : KMC.keeper_meta) =
   check "decision: what a person does" (member "next_action" terminal = action);
   let stop = `String (R.stop_reason_to_string stop_reason) in
   check "decision: the stop itself" (member "stop_reason" (member "telemetry" decision) = stop);
+  check "the turn and its telemetry agree on the control outcome"
+    (member "outcome" decision = `String code
+     && member "outcome" (member "telemetry" decision) = `String code);
   let latest_terminal_reason () =
     Trust.snapshot_json_inner_with_pending_reader
       ~read_pending:(fun ~base_path:_ -> Ok [])

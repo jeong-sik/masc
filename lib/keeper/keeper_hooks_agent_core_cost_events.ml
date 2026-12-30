@@ -313,6 +313,14 @@ let assemble ~partial_usage
     in
     Gateway_spend_fields.to_fields spend
   in
+  (* A turn retains its terminal response. An attempt reading can be
+     settled later without access to the telemetry of that response. *)
+  let telemetry_report =
+    match usage_projection, telemetry with
+    | _, Some _ -> [ "telemetry_reported", `Bool true ]
+    | Cost_ledger.Resolved_delta, None -> [ "telemetry_reported", `Bool false ]
+    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _), None -> []
+  in
   let telemetry_fields = match telemetry with
     | Some t ->
       int_field "reasoning_tokens" t.reasoning_tokens
@@ -410,6 +418,7 @@ let assemble ~partial_usage
          @ wall_tok_s_fields
          @ upstream_provider_fields
          @ gateway_spend_fields
+         @ telemetry_report
          @ telemetry_fields)
       row
   in

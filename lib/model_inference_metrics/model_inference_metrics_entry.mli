@@ -5,7 +5,7 @@ module IntMap : Map.S with type key = int
 
 type recent_entry =
   { re_ts_unix : float
-  ; re_outcome : string
+  ; re_outcome : string option
   ; re_stop_reason : string option
   ; re_turn_lane : string option
   ; re_input_tokens : int option
@@ -33,7 +33,7 @@ type coverage_reason_count =
   ; crc_count : int
   }
 
-(** Cache totals from the same successful calls with reported, valid input/cache pairs.
+(** Cache totals from the same eligible measurements with reported, valid input/cache pairs.
     Cache reads are a subset of inclusive input tokens. *)
 type cached_input = {
   ci_input_tokens : int;
@@ -55,11 +55,11 @@ type bucket_metric =
         count as reported values. *)
   ; b_cache_hit_ratio : float option
     (** Sum of cache reads divided by inclusive input tokens from the same
-        successful entries reporting both fields, with positive input and
+        eligible entries reporting both fields, with positive input and
         cache reads between zero and input. [None] when no such pair exists;
         [Some 0.0] when valid pairs report zero cache reads. *)
   ; b_cached_input : cached_input option
-    (** Totals from the same successful calls used by [b_cache_hit_ratio]. *)
+    (** Totals from the same eligible measurements used by [b_cache_hit_ratio]. *)
   ; b_input_tokens : int option
     (** Inclusive input tokens of the entries the row's token totals read,
         inside the bucket. [None] when none of them reported input. *)
@@ -74,11 +74,12 @@ type model_bucketed =
   ; mb_buckets : bucket_metric list
   }
 
-(** How much of a model's successful turns reported usage and telemetry. *)
+(** Reported usage and telemetry on eligible measurements. An absent flag
+    contributes neither a reported nor a missing sample. *)
 type coverage_status =
   | Coverage_error_only  (** No successful turn, at least one error turn. *)
-  | Coverage_full  (** Every successful turn reported both. *)
-  | Coverage_none  (** No successful turn reported either. *)
+  | Coverage_full  (** Every eligible row reported both. *)
+  | Coverage_none  (** No eligible row reported either. *)
   | Coverage_partial  (** Some successful turns are missing one or both. *)
 
 val coverage_status_to_string : coverage_status -> string
@@ -117,6 +118,8 @@ type model_stats =
   ; coverage_reason_counts : coverage_reason_count list
   ; success_count : int
   ; error_count : int
+  ; rested_count : int
+  ; unobserved_outcome_count : int
   ; total_cost_usd : float option
     (** Complete sum across successful entries for this model; [None] when
         there are no successful entries or any successful entry has no
@@ -181,7 +184,8 @@ type raw_entry =
   ; inference_key : Cost_ledger.inference_key option
   ; ledger_row : ledger_row
   ; ts_unix : float
-  ; outcome : Keeper_decision_outcome.t
+  ; outcome : Keeper_decision_outcome.t option
+    (** A ledger row alone makes no claim about the turn outcome. *)
   ; stop_reason : string option
   ; turn_lane : string option
   ; tok_per_sec : float option
@@ -208,6 +212,10 @@ type raw_entry =
   ; streaming_inter_chunk_count : int option
   ; streaming_inter_chunk_avg_ms : float option
   }
+
+val measurement_eligible : raw_entry -> bool
+(** A ledger reading has its own observations even if no decision can
+    establish the outcome. Failures and rests supply no turn sample. *)
 
 (** How one entry counts in an aggregate.
 
@@ -252,6 +260,9 @@ val median_and_p95 : float array -> float option * float option
     An empty array gives [None] for each percentile. *)
 
 val count_if : ('a -> bool) -> 'a list -> int
+val complete_token_sum : ('a -> int option) -> 'a list -> int option
+(** Omit a total if it has a gap, overflows, or has no samples. *)
+
 val sum_int_opt : int list -> int option
 
 (** [complete_sum add field rows] returns [None] for empty input or when any
@@ -265,7 +276,6 @@ val json_positive_float_field_opt :
   string -> (string * Yojson.Safe.t) list -> float option
 
 val json_int_field_opt : string -> (string * Yojson.Safe.t) list -> int option
-val json_bool_field_opt : string -> (string * Yojson.Safe.t) list -> bool option
 val json_string_field_opt : string -> (string * Yojson.Safe.t) list -> string option
 val json_string_list_field : string -> (string * Yojson.Safe.t) list -> string list
 

@@ -287,16 +287,11 @@ let merge_exact_inference decision cost =
   ; tool_call_count = decision.tool_call_count
   ; tools_used = decision.tools_used
   ; usage_reported = decision.usage_reported
-  ; telemetry_reported =
-      value_or
-        ~preferred:cost.telemetry_reported
-        ~fallback:decision.telemetry_reported
-  ; usage_trust =
-      value_or ~preferred:cost.usage_trust ~fallback:decision.usage_trust
-  ; usage_anomaly_reasons =
-      List.sort_uniq
-        String.compare
-        (decision.usage_anomaly_reasons @ cost.usage_anomaly_reasons)
+  (* Trust and reporting refer to the same reading as the retained
+     numbers. An amount or timing on another row cannot certify it. *)
+  ; telemetry_reported = decision.telemetry_reported
+  ; usage_trust = decision.usage_trust
+  ; usage_anomaly_reasons = decision.usage_anomaly_reasons
   ; coverage_reason = decision.coverage_reason
   ; coverage_stage = decision.coverage_stage
   ; streaming_ttfrc_ms = decision.streaming_ttfrc_ms
@@ -374,65 +369,22 @@ let read_complete_entries ~base_path ~since_unix =
 
 (* ── Coverage helpers (used by aggregate stage) ───────────── *)
 
-let usage_signal_present (entry : raw_entry) : bool =
-  entry.input_tokens <> None
-  || entry.output_tokens <> None
-  || entry.cache_read_tokens <> None
-  || entry.cache_creation_tokens <> None
-  || entry.reasoning_tokens <> None
-;;
-
-let telemetry_signal_present (entry : raw_entry) : bool =
-  entry.tok_per_sec <> None
-  || entry.prompt_tok_per_sec <> None
-  || entry.hw_decode_tok_per_sec <> None
-  || entry.peak_memory_gb <> None
-  || entry.latency_ms <> None
-;;
-
-let usage_reported_effective (entry : raw_entry) : bool =
-  match entry.usage_reported with
-  | Some reported -> reported
-  | None -> usage_signal_present entry
-;;
-
-let telemetry_reported_effective (entry : raw_entry) : bool =
-  match entry.telemetry_reported with
-  | Some reported -> reported
-  | None -> telemetry_signal_present entry
-;;
-
 let coverage_reason_of_entry (entry : raw_entry) : string option =
   match entry.outcome with
-  | Keeper_decision_outcome.Failed -> Some "error_turn"
-  | Keeper_decision_outcome.Rested -> Some "rested_turn"
-  | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
+  | Some Keeper_decision_outcome.Failed -> Some "error_turn"
+  | Some Keeper_decision_outcome.Rested -> Some "rested_turn"
+  | None | Some Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
     (match entry.coverage_reason with
      | Some _ as reason -> reason
      | None ->
-       let usage_reported = usage_reported_effective entry in
-       let telemetry_reported = telemetry_reported_effective entry in
-       (match usage_reported, telemetry_reported with
-        | true, true -> None
-        | false, false -> Some "missing_usage_and_inference"
-        | false, true -> Some "missing_usage"
-        | true, false -> Some "missing_inference"))
+       (match entry.usage_reported, entry.telemetry_reported with
+        | Some false, Some false -> Some "missing_usage_and_inference"
+        | Some false, (Some true | None) -> Some "missing_usage"
+        | (Some true | None), Some false -> Some "missing_inference"
+        | (Some true | None), (Some true | None) -> None))
 ;;
 
-let coverage_stage_of_entry (entry : raw_entry) : string option =
-  match entry.coverage_stage with
-  | Some _ as stage -> stage
-  | None ->
-    (match entry.outcome with
-     | Keeper_decision_outcome.(Failed | Rested) -> Some "unknown"
-     | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
-       (match entry.usage_reported, entry.telemetry_reported with
-        | Some false, _ | _, Some false -> Some "agent_core"
-        | _ ->
-          (match coverage_reason_of_entry entry with
-           | Some _ -> Some "unknown"
-           | None -> None)))
-;;
+let coverage_stage_of_entry (entry : raw_entry) = entry.coverage_stage
 
 let coverage_reason_counts_of_entries (entries : raw_entry list)
   : coverage_reason_count list
@@ -440,19 +392,15 @@ let coverage_reason_counts_of_entries (entries : raw_entry list)
   let counts =
     List.fold_left
       (fun acc entry ->
-         match entry.outcome, coverage_reason_of_entry entry with
-         | Keeper_decision_outcome.(Success | Checkpoint | Input_required), Some reason ->
+         match measurement_eligible entry, coverage_reason_of_entry entry with
+         | true, Some reason ->
            let prev =
              match StringMap.find_opt reason acc with
              | Some count -> count
              | None -> 0
            in
            StringMap.add reason (prev + 1) acc
-         (* A counted outcome without a coverage reason, and every Failed
-            entry, stay uncounted. All constructors are named so a new
-            outcome fails this match instead of silently landing here. *)
-         | Keeper_decision_outcome.(Success | Checkpoint | Input_required), None
-         | Keeper_decision_outcome.(Failed | Rested), _ -> acc)
+         | true, None | false, _ -> acc)
       StringMap.empty
       entries
   in
@@ -467,18 +415,15 @@ let most_common_stage_of_entries (entries : raw_entry list) : string option =
   let counts =
     List.fold_left
       (fun acc entry ->
-         match entry.outcome, coverage_stage_of_entry entry, coverage_reason_of_entry entry with
-         | Keeper_decision_outcome.(Success | Checkpoint | Input_required), Some stage, Some _ ->
+         match measurement_eligible entry, coverage_stage_of_entry entry, coverage_reason_of_entry entry with
+         | true, Some stage, Some _ ->
            let prev =
              match StringMap.find_opt stage acc with
              | Some count -> count
              | None -> 0
            in
            StringMap.add stage (prev + 1) acc
-         (* Stage counts need a reason too: a counted outcome missing either
-            stays uncounted, as does every Failed entry. *)
-         | Keeper_decision_outcome.(Success | Checkpoint | Input_required), _, _
-         | Keeper_decision_outcome.(Failed | Rested), _, _ -> acc)
+         | true, None, _ | true, Some _, None | false, _, _ -> acc)
       StringMap.empty
       entries
   in

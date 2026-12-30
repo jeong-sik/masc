@@ -68,13 +68,42 @@ let first_json_string_field_opt key field_sets =
   List.find_map (json_string_field_opt key) field_sets
 ;;
 
+let field_values name fields =
+  List.filter_map (fun (key, value) -> if String.equal name key then Some value else None) fields
+;;
+
+let read_outcome = function
+  | [] | [ `Null ] -> Error Missing_outcome
+  | [ `String raw ] when String.trim raw = "" -> Error Missing_outcome
+  | [ `String raw ] ->
+    (match Keeper_decision_outcome.of_string raw with
+     | Some outcome -> Ok outcome
+     | None -> Error Invalid_outcome)
+  | [ _ ] | _ :: _ :: _ -> Error Invalid_outcome
+;;
+
+let decision_outcome fields telemetry =
+  let* reported = read_outcome (field_values "outcome" telemetry) in
+  match field_values "outcome" fields with
+  | [] -> Ok reported
+  | values ->
+    let* turn = read_outcome values in
+    (* The previous writer gave every returned run a successful inner
+       outcome. The enclosing turn explicitly identifies both control stops. *)
+    (match turn, reported with
+     | (Keeper_decision_outcome.Checkpoint | Input_required), Success -> Ok turn
+     | (Success | Checkpoint | Input_required | Failed | Rested),
+       (Success | Checkpoint | Input_required | Failed | Rested) ->
+       if turn = reported then Ok turn else Error Invalid_outcome)
+;;
+
 let success_inference_identity fields telemetry_fields =
   match
-    json_string_field_opt "trace_id" fields,
-    json_int_field_opt "turn_id" fields,
-    json_int_field_opt "agent_core_turn_ordinal" telemetry_fields
+    field_values "trace_id" fields,
+    field_values "turn_id" fields,
+    field_values "agent_core_turn_ordinal" telemetry_fields
   with
-  | Some trace_id, Some keeper_turn_id, Some agent_core_turn_ordinal
+  | [ `String trace_id ], [ `Int keeper_turn_id ], [ `Int agent_core_turn_ordinal ]
     when (not (String.equal (String.trim trace_id) ""))
          && keeper_turn_id > 0
          && agent_core_turn_ordinal >= 0 ->
@@ -89,9 +118,9 @@ let success_inference_identity fields telemetry_fields =
 ;;
 
 let required_bool_field fields key error =
-  match json_bool_field_opt key fields with
-  | Some value -> Ok value
-  | None -> Error error
+  match field_values key fields with
+  | [ `Bool value ] -> Ok value
+  | [] | [ _ ] | _ :: _ :: _ -> Error error
 ;;
 
 (* ── decisions.jsonl parser ─────────────────────────────── *)
@@ -147,18 +176,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
          let runtime_model_attribution =
            runtime_model_attribution provider_context_fields
          in
-         let outcome_result : (Keeper_decision_outcome.t, parse_error) result =
-           match List.assoc_opt "outcome" tfields with
-           | None | Some `Null -> Error Missing_outcome
-           | Some (`String raw) ->
-             if String.equal (String.trim raw) ""
-             then Error Missing_outcome
-             else (
-               match Keeper_decision_outcome.of_string raw with
-               | Some outcome -> Ok outcome
-               | None -> Error Invalid_outcome)
-           | Some _ -> Error Invalid_outcome
-         in
+         let outcome_result = decision_outcome fields tfields in
          (* A failed or rested turn ended without a run result; both are read
             the same way and keep their own outcome. *)
          let no_result_outcome =
@@ -203,7 +221,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
              ; inference_key = None
              ; ledger_row = No_ledger_row
              ; ts_unix = ts
-             ; outcome = no_result_outcome
+             ; outcome = Some no_result_outcome
              ; stop_reason = json_string_field_opt "stop_reason" tfields
              ; turn_lane = json_string_field_opt "turn_lane" tfields
              ; tok_per_sec = None
@@ -324,10 +342,15 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
            let* outcome = outcome_result in
            let inference_key =
              match outcome with
-             | Keeper_decision_outcome.Success ->
+             | Keeper_decision_outcome.(Success | Checkpoint) ->
                success_inference_identity fields tfields
-             | Keeper_decision_outcome.(Checkpoint | Input_required | Failed | Rested) ->
-               Ok None
+             | Keeper_decision_outcome.Input_required ->
+               (* A pause before AfterTurn has no provider ordinal. *)
+               (match field_values "agent_core_turn_ordinal" tfields with
+                | [] | [ `Null ] -> Ok None
+                | [ `Int _ ] -> success_inference_identity fields tfields
+                | [ _ ] | _ :: _ :: _ -> Error Missing_success_inference_identity)
+             | Keeper_decision_outcome.(Failed | Rested) -> Ok None
            in
            Result.map
              (fun inference_key ->
@@ -336,7 +359,7 @@ let parse_telemetry_entry (json : Yojson.Safe.t) ~since_unix
                 ; inference_key
                 ; ledger_row = No_ledger_row
                 ; ts_unix = ts
-                ; outcome
+                ; outcome = Some outcome
                 ; stop_reason = json_string_field_opt "stop_reason" tfields
                 ; turn_lane = json_string_field_opt "turn_lane" tfields
                 ; tok_per_sec = tok_per_sec_raw
@@ -437,11 +460,9 @@ let parse_decoded_cost_entry
     let hw_decode_tok_per_sec = read_hw_decode_tok_per_sec fields in
     let peak_memory_gb = json_positive_float_field_opt "peak_memory_gb" fields in
     let telemetry_reported =
-      tok_per_sec <> None
-      || prompt_tok_per_sec <> None
-      || hw_decode_tok_per_sec <> None
-      || peak_memory_gb <> None
-      || latency_ms <> None
+      match field_values "telemetry_reported" fields with
+      | [ `Bool reported ] -> Some reported
+      | [] | [ _ ] | _ :: _ :: _ -> None
     in
     Ok
       { model = row.model
@@ -449,7 +470,7 @@ let parse_decoded_cost_entry
       ; inference_key = Cost_ledger.inference_key row
       ; ledger_row = Own_ledger_row
       ; ts_unix = row.ts_unix
-      ; outcome = Keeper_decision_outcome.Success
+      ; outcome = None
       ; stop_reason = None
       ; turn_lane = None
       ; tok_per_sec
@@ -467,7 +488,7 @@ let parse_decoded_cost_entry
       ; tool_call_count = 0
       ; tools_used = []
       ; usage_reported = Some usage_reported
-      ; telemetry_reported = Some telemetry_reported
+      ; telemetry_reported
       ; usage_trust
       ; usage_anomaly_reasons
       ; coverage_reason = None

@@ -51,8 +51,10 @@ function start(first: ModelSettings, connects: readonly (() => ReturnType<typeof
     }),
     replaceKey: vi.fn(async () => ({ kind: 'done', value: savedKey('r2') }) as const),
     say: vi.fn(async () => null),
-    check: vi.fn(async (_steps, { onAnswer }): Promise<CheckEnd> => {
-      onAnswer({ at: 0, answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } })
+    check: vi.fn<FlowServer['check']>(async (steps, { onAnswer }): Promise<CheckEnd> => {
+      const account = steps[0]?.firstAccount
+      if (!account) throw new Error('test expected one named account')
+      onAnswer({ at: 0, answer: { kind: 'answered', account, model: null, seconds: 1.8 } })
       return { kind: 'over' }
     }),
     signIn: vi.fn(async (): Promise<SignInEnd> => ({ kind: 'done', id: 'l1' })),
@@ -101,7 +103,9 @@ it('asks the new account by the whole step that calls it', async () => {
   expect(vi.mocked(server.check).mock.calls[0]?.[0]).toEqual([
     { firstAccount: 'glm-2', body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'] }, place: { kind: 'order', name: 'main', step: 0 } },
   ])
-  expect(row()?.account?.check).toEqual({ kind: 'over', revision: AFTER.revision, heard: { model: 'glm-5.4', answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } } })
+  expect(row()?.account?.check).toEqual({ kind: 'over', revision: AFTER.revision, heard: { selected: {
+    revision: AFTER.revision, serviceName: 'glm', account: 'glm-2', scopeId: null,
+  }, model: 'glm-5.4', answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } } })
 })
 
 const lateAnswers: StepAnswer[] = [
@@ -309,23 +313,73 @@ it('signs in to the login the screen shows', async () => {
     signIn: vi.fn(async (): Promise<SignInEnd> => ({ kind: 'failed', message: 'it is another one' })),
   })
   settings.now = living('r2', 'second')
-  await flow.signInAgain(ROW, 'claude')
+  await flow.signInAgain(ROW, 'claude', settings.held.value)
   // The settings were read again after that, so pressing it once more is for what they say now.
-  await flow.signInAgain(ROW, 'claude')
+  await flow.signInAgain(ROW, 'claude', settings.held.value)
   expect(vi.mocked(server.signIn).mock.calls.map(([who]) => who)).toEqual([
-    { account: 'claude', scopeId: 'first' }, { account: 'claude', scopeId: 'second' },
+    { account: 'claude', scopeId: 'first', revision: 'r1' }, { account: 'claude', scopeId: 'second', revision: 'r2' },
   ])
 })
 
-it('asks the account when a login for it was cut off, and connects none by such a login', async () => {
+it('does not ask or connect an account after an unheard login', async () => {
   const { server, flow, row, onFailed } = start(BEFORE, [], { signIn: async () => ({ kind: 'unheard' }) })
-  await flow.signInAgain(ROW, 'glm-1')
-  expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in_again' }, account: { name: 'glm-1', check: { kind: 'over' } } })
+  await flow.signInAgain(ROW, 'glm-1', BEFORE)
+  expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in_again' }, account: null })
+  expect(server.check).not.toHaveBeenCalled()
   await flow.signIn(ROW, 'glm', BY_KEY)
   expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in' }, account: null })
   expect(server.connect).not.toHaveBeenCalled()
   // What is there to be found is looked for again, as the login may be among it.
   expect(onFailed).toHaveBeenCalledTimes(2)
+})
+
+it('calls only the selected account once after a confirmed login and fresh settings', async () => {
+  const { server, flow, row } = start(BEFORE, [])
+  await flow.signInAgain(ROW, 'glm-1', BEFORE)
+  expect(server.check).toHaveBeenCalledTimes(1)
+  expect(row()?.account?.check).toMatchObject({
+    kind: 'over', heard: { answer: { kind: 'answered', account: 'glm-1' }, selected: { revision: BEFORE.revision } },
+  })
+})
+
+it('cannot sign in from a stale, incomplete or missing row, or after closing during selection', async () => {
+  for (const current of [null, EMPTY, AFTER, { ...BEFORE, running: false }, { ...BEFORE, changedRevision: 'r4' }]) {
+    const { server, flow } = start(BEFORE, [], { stored: async () => current })
+    await flow.signInAgain(ROW, 'glm-1', BEFORE)
+    expect(server.signIn).not.toHaveBeenCalled()
+    expect(server.check).not.toHaveBeenCalled()
+  }
+  const { server, flow } = start(BEFORE, [])
+  const running = flow.signInAgain(ROW, 'glm-1', BEFORE)
+  flow.close()
+  await running
+  expect(server.signIn).not.toHaveBeenCalled()
+})
+
+it('does not spend an allowance when a completed login cannot be matched to the current account', async () => {
+  const different = makeSettings({
+    revision: BEFORE.revision, services: [makeService('glm', [makeAccount('glm-1', 0, { scopeId: 'new' })])],
+  })
+  for (const current of [null, AFTER, different, { ...BEFORE, refusal: 'unavailable' }]) {
+    const { server, flow, row } = start(BEFORE, [], { reread: async () => current })
+    await flow.signInAgain(ROW, 'glm-1', BEFORE)
+    expect(server.signIn).toHaveBeenCalledTimes(1)
+    expect(server.check).not.toHaveBeenCalled()
+    expect(row()?.account?.check.kind).toBe('unasked')
+  }
+})
+
+it('does not substitute another account or accept a partial stream as proof', async () => {
+  for (const interrupted of [true, false]) {
+    const { flow, row } = start(BEFORE, [], {
+      check: async (_steps, { onAnswer }) => {
+        onAnswer({ at: 0, answer: { kind: 'answered', account: interrupted ? 'glm-1' : 'other', seconds: 1.8, model: null } })
+        return interrupted ? { kind: 'cut_off' } : { kind: 'over' }
+      },
+    })
+    await flow.signInAgain(ROW, 'glm-1', BEFORE)
+    expect(row()?.account?.check.kind).toBe('cut')
+  }
 })
 
 it('connects nothing by a login that was stopped, even if that ends well later', async () => {

@@ -11,6 +11,26 @@ export const OVERTAKEN: BilingualCopy = {
   en: 'Somebody changed this meanwhile. Press again to do it anyway.',
 }
 
-/** Which login the account is. `null` when it has none, or the server cannot tell. */
-export const scopeOf = (settings: ModelSettings | null, name: string): string | null =>
-  settings?.services.flatMap(({ accounts }) => accounts).find((account) => account.name === name)?.scopeId ?? null
+export interface SelectedAccount {
+  readonly revision: string
+  readonly serviceName: string
+  readonly account: string
+  readonly scopeId: string | null
+}
+
+/** An explicit null is possible for a keyring. Missing settings or a missing row do not identify a keyring. */
+export function selectionOf(settings: ModelSettings | null, name: string): SelectedAccount | null {
+  if (!settings?.running || settings.refusal !== null || settings.changedRevision !== null || !settings.revision.trim()) return null
+  const service = settings.services.find(({ accounts }) => accounts.some((item) => item.name === name))
+  const account = service?.accounts.find((item) => item.name === name)
+  if (!service || !account) return null
+  const scopeId = account.scopeId
+  if (scopeId !== null && (typeof scopeId !== 'string' || !scopeId || scopeId.trim() !== scopeId)) return null
+  return { account: name, serviceName: service.name, scopeId, revision: settings.revision }
+}
+
+export function stillSelected(target: SelectedAccount, settings: ModelSettings | null): boolean {
+  const current = selectionOf(settings, target.account)
+  return current !== null && current.revision === target.revision
+    && current.serviceName === target.serviceName && current.scopeId === target.scopeId
+}

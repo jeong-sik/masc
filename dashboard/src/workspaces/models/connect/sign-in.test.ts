@@ -101,7 +101,7 @@ it('ends with the login the account is connected by, or with the reason it did n
   const run = (text: string) => {
     const seen: SignInEvent[] = []
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(text, { headers: { 'Content-Type': 'text/event-stream' } }))
-    return signIn({ account: 'a', scopeId: null }, { signal: new AbortController().signal, fetchImpl, onEvent: (event) => seen.push(event) }).then((end) => ({ end, seen }))
+    return signIn({ account: 'a', scopeId: null, revision: 'r1' }, { signal: new AbortController().signal, fetchImpl, onEvent: (event) => seen.push(event) }).then((end) => ({ end, seen }))
   }
 
   const row = { ...started, integration_id: 'a' }
@@ -115,14 +115,26 @@ it('ends with the login the account is connected by, or with the reason it did n
       { kind: 'code', code: 'AB-12' }, { kind: 'delivered' }] })
   const failure = { ...row, status: 'cancelled', message: 'cancelled there' }
   expect((await run(frames(['started', row], ['error', failure]))).end).toEqual({ kind: 'failed', message: 'cancelled there' })
-  expect((await run('')).end).toEqual({ kind: 'failed', message: '' })
+  expect((await run('')).end).toEqual({ kind: 'unheard' })
 })
 
-it('says which login of the account it is for, and why the server refused another one', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ error: 'for the log', code: 'runtime_account_changed' }, { status: 409 }))
-  const end = await signIn({ account: 'a', scopeId: 's1' }, { signal: new AbortController().signal, fetchImpl, onEvent: () => {} })
-  expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ integration_id: 'a', expected_scope_id: 's1' })
+it.each(['runtime_account_changed', 'revision_conflict'])('sends the selected login and refuses %s', async (code) => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ error: 'for the log', code }, { status: 409 }))
+  const end = await signIn({ account: 'a', scopeId: 's1', revision: 'r1' }, { signal: new AbortController().signal, fetchImpl, onEvent: () => {} })
+  expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ integration_id: 'a', expected_scope_id: 's1', expected_revision: 'r1' })
   expect(end).toEqual({ kind: 'failed', message: resolveCopy(OVERTAKEN) })
+})
+
+it('keeps an ambiguous start unknown and sends no second login', async () => {
+  for (const status of [200, 408, 502]) {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response('{}', { status }))
+    const end = await signIn({ account: 'a', revision: 'r1', scopeId: null }, {
+      signal: new AbortController().signal, fetchImpl, onEvent: vi.fn(),
+    })
+    expect(end).toEqual({ kind: 'unheard' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ integration_id: 'a', expected_revision: 'r1' })
+  }
 })
 
 it('asks the server how a login ended when the connection was cut before it said so', async () => {

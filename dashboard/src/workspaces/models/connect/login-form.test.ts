@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { html } from '../../../lib/html'
 import { fakeLineServer } from '../../../test-support/model-line'
-import { makeSettings, makeView } from '../../../test-support/model-settings'
+import { makeAccount, makeService, makeSettings, makeView } from '../../../test-support/model-settings'
 import { ModelsContext } from '../models-view'
 import { createSaveLine } from '../save-line'
 import { createConnectFlow, type FlowServer } from './connect-flow'
@@ -21,7 +21,8 @@ function begin() {
   let stream: ReadableStreamDefaultController<Uint8Array> | null = null
   const body = new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller } })
   const fetchImpl = vi.fn<typeof fetch>(async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
-  const settings = fakeLineServer(makeSettings())
+  const selected = makeSettings({ services: [makeService('made-up', [makeAccount(account, 0)])] })
+  const settings = fakeLineServer(selected)
   const say = vi.fn<FlowServer['say']>(async () => null)
   const flow = createConnectFlow({
     stored: settings.stored, reread: settings.reread, save: settings.save, line: createSaveLine(settings), say,
@@ -30,9 +31,9 @@ function begin() {
   }, { onChanged: () => {}, onFailed: () => {}, onMissed: () => {} })
   function Scene() {
     const phase = flow.rows.value.get(ROW)?.phase
-    return html`<${ModelsContext.Provider} value=${makeView(makeSettings())}><${LoginForm}
+    return html`<${ModelsContext.Provider} value=${makeView(selected)}><${LoginForm}
       press="Sign in" login=${phase?.kind === 'signing_in' ? phase.login : null} outcome=${null}
-      onStart=${() => { void flow.signInAgain(ROW, account) }} onSay=${(input: LoginInput) => { void flow.say(ROW, input) }} onStop=${() => {}}
+      onStart=${() => { void flow.signInAgain(ROW, account, selected) }} onSay=${(input: LoginInput) => { void flow.say(ROW, input) }} onStop=${() => {}}
     /><//>`
   }
   render(html`<${Scene} />`)

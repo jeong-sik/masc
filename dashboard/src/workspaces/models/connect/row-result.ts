@@ -10,6 +10,7 @@ import { placesOnlyOf } from '../only-steps'
 import type { ModelPlace } from '../parts'
 import { credentialIn } from '../standing-words'
 import { accountName, say } from '../words'
+import { stillSelected } from './the-account-shown'
 import { ASKING, NOT_HEARD, notAsked, verdictOf, type Verdict } from './check-words'
 import type { ConnectFlow } from './connect-flow'
 import { BusyLine, isFocusLost, OutcomeLines, Press, ProgramKey, TerminalLogin } from './connect-parts'
@@ -39,6 +40,12 @@ function verdictFor(check: Check, name: string, settings: ModelSettings): Verdic
     case 'cut':
       return NOT_HEARD
     case 'over': {
+      if (name !== check.heard.selected.account || !stillSelected(check.heard.selected, settings)) {
+        return {
+          tone: 'off', mayGetIn: false,
+          short: { ko: '설정 변경 후 검사 필요', en: 'Settings changed. Check again.' }, more: [],
+        }
+      }
       const service = serviceOfAccount(settings, name)
       if (!service) return null
       const { model, answer } = check.heard
@@ -179,7 +186,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
           }<//>`}
           ${account.put?.kind === 'begin' && verdict?.tone === 'ok' && html`<${NextStep} />`}
           ${toSee !== null && html`<${SeeOrders} order=${toSee} />`}
-          ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name) }}>${say('다시 로그인', 'Sign in again')}<//>`}
+          ${back?.kind === 'login' && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => { void flow.signInAgain(row, name, stored) }}>${say('다시 로그인', 'Sign in again')}<//>`}
           ${back?.kind === 'key' && !isReplacing && html`<${Press} look=${backLook} isWaiting=${isWaiting} onPress=${() => setKeyFor(check)}>${say('키 교체', 'Replace the key')}<//>`}
           ${(staleCheck || (verdict && check.kind !== 'asking' && verdict.tone !== 'ok')) && html`<${Press} isWaiting=${isWaiting} onPress=${() => { void flow.ask(row, name) }}>${say('다시 테스트', 'Test again')}<//>`}
           ${connected && kept && canTakeOut(stored, name, account.put) && html`<${Press}

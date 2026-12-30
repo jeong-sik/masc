@@ -153,8 +153,8 @@ const UNKNOWN: Readonly<Record<Extract<RowOutcome, { readonly kind: 'unheard' }>
     en: 'The connection was cut. The login may have gone through. If it shows up in the list above, connect it there.',
   },
   sign_in_again: {
-    ko: '서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다.',
-    en: 'The connection was cut. The login may have gone through.',
+    ko: '로그인 완료를 확인하지 못해 모델을 호출하지 않았습니다. 먼저 계정 상태를 확인하세요.',
+    en: 'Could not confirm sign-in. No model was called. Check the account first.',
   },
   replace_key: {
     ko: '키가 바뀌었는지 확인하지 못했습니다. 키를 다시 넣기 전에 계정 상태를 확인하세요.',

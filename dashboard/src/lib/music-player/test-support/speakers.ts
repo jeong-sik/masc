@@ -54,6 +54,9 @@ class Context {
   createGain() {
     return { gain: this.level, connect: () => undefined }
   }
+  get currentTime() {
+    return this.frame / RATE
+  }
   getOutputTimestamp() {
     return { contextTime: Math.max(0, this.frame - this.speakers.latency) / RATE }
   }

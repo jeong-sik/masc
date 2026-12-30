@@ -1,5 +1,6 @@
 // The player as a page uses it. The page says which song it wants to hear, how, and from where. The
 // player reads the song, brings the instruments, and tells the audio thread.
+import { parseUserAgent } from 'detect-browser'
 import program from 'virtual:masc-sound'
 import workletUrl from './worklet.ts?worker&url'
 import { backingParts, backingPath, checkBacking, recordingGain, type Backing } from './backing'
@@ -43,6 +44,7 @@ const nameOf = ({ bank, program: number }: Instrument) => `${bank}:${number}`
 
 interface Shared {
   readonly context: AudioContext
+  readonly positionTime: () => number
   readonly level: AudioNode
   readonly module: Promise<void>
   readonly awake: Set<MusicPlayer>
@@ -57,6 +59,21 @@ let standby: { owner: MusicPlayer; context: AudioContext } | null = null
 
 // The song is made in larger pieces so that a busy moment of the computer is not heard.
 const newContext = () => new AudioContext({ latencyHint: 'playback' })
+
+// https://bugzilla.mozilla.org/show_bug.cgi?id=2087988
+// These Linux builds can block the page inside either output clock query
+// (getOutputTimestamp and outputLatency). Probing it can itself hang.
+// The rendering clock there can lead the speakers by the output latency.
+// Firefox 164 and the patched ESR keep device timing.
+function positionClock(context: AudioContext): () => number {
+  const agent = globalThis.navigator?.userAgent
+  const browser = agent ? parseUserAgent(agent) : null
+  if (browser?.type === 'browser' && browser.os === 'Linux' && browser.name === 'firefox') {
+    const major = Number(browser.version.split('.')[0])
+    if (major >= 159 && major <= 163) return () => context.currentTime
+  }
+  return () => context.getOutputTimestamp().contextTime ?? 0
+}
 
 function discard(context: AudioContext): void {
   if (standby?.context !== context) return
@@ -106,7 +123,7 @@ function room() {
   const level = context.createGain()
   level.gain.value = OUTPUT_GAIN
   level.connect(context.destination)
-  shared = { context, level, module, awake: new Set() }
+  shared = { context, positionTime: positionClock(context), level, module, awake: new Set() }
   return shared
 }
 
@@ -492,11 +509,10 @@ export class MusicPlayer {
     cancelAnimationFrame(this.picture)
   }
 
-  /** Finds the place that is heard. The audio thread is ahead of it by what the device has in store. */
+  /** Match the reports and visual beats to the clock chosen for this device. */
   private listen(notify = false): void {
-    if (shared === null) return
-    const { context } = shared
-    const now = (context.getOutputTimestamp().contextTime ?? 0) * context.sampleRate
+    if (shared === null || (!this.reports.length && !this.visual?.waiting.length)) return
+    const now = shared.positionTime() * shared.context.sampleRate
     while (this.reports.length > 0 && this.reports[0]!.at <= now) this.heard = this.reports.shift()!
     if (this.heard && this.heard.frame !== null) this.counting = false
     const visual = this.visual

@@ -617,7 +617,44 @@ describe('the player of a page', () => {
     expect(speakers.awake).toBe(false)
   })
 
-  it('shows the place that is heard, not the one that is made', async () => {
+  it.each([159, 162, 163])('keeps notes, cursor and beats moving on Linux Firefox %i with blocked device queries', async major => {
+    vi.stubGlobal('navigator', {
+      userAgent: `Mozilla/5.0 (X11; Linux x86_64; rv:${major}.0) Gecko/20100101 Firefox/${major}.0`,
+    })
+    const blocked = () => { throw new Error('output clock unavailable') }
+    Object.defineProperty(AudioContext.prototype, 'outputLatency', { get: blocked })
+    Object.defineProperty(AudioContext.prototype, 'getOutputTimestamp', { value: blocked })
+    const { heard, player: one } = player()
+    one.play(as(scale), { ...plain, visualMetronome: true }, 0)
+    await begun(heard)
+    await speakers.pass(SECOND / 4)
+    speakers.picture()
+    expect(heard.ticks.at(-1)).toBeGreaterThan(0)
+    expect(heard.pulses.map(p => p.beat)).toEqual([1])
+    const from = heard.ticks.at(-1)!
+    await speakers.pass(SECOND / 2)
+    speakers.picture()
+    expect(heard.ticks.at(-1)).toBeGreaterThan(from)
+    expect(heard.pulses.map(p => p.beat)).toEqual([1, 2])
+    expect(keys()).toEqual([60, 62])
+    one.stop()
+    const shown = heard.ticks.length
+    await speakers.pass(SECOND / 2)
+    expect(heard.ticks).toHaveLength(shown)
+    expect(heard.pulses.map(p => p.beat)).toEqual([1, 2])
+    expect(heard.failures).toEqual([])
+    one.close()
+  })
+
+  it.each([
+    ['X11; Linux x86_64', 153],
+    ['X11; Linux x86_64', 158],
+    ['X11; Linux x86_64', 164],
+    ['Macintosh; Intel Mac OS X 10.15', 162],
+  ] as const)('shows the device position with %s on Firefox %i', async (platform, major) => {
+    vi.stubGlobal('navigator', {
+      userAgent: `Mozilla/5.0 (${platform}; rv:${major}.0) Gecko/20100101 Firefox/${major}.0`,
+    })
     speakers.latency = 200 * FRAMES_IN_TICK
     const { heard, player: one } = player()
     one.play(as(scale), plain, 0)

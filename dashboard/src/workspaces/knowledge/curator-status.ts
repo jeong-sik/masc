@@ -47,6 +47,10 @@ const InventorySchema = Schema.Union(
     ordinary: Schema.NonNegativeInt,
     source_bound: Schema.NonNegativeInt,
     departures: Schema.NonNegativeInt,
+    causes: Schema.optional(Schema.Array(Schema.Struct({
+      kind: Schema.NonEmptyString,
+      keepers: Schema.Int.pipe(Schema.positive()),
+    }))),
   }),
 )
 
@@ -74,17 +78,18 @@ const ActivitySchema = Schema.Union(
   }),
 )
 
-const Withdrawal = Schema.Literal('read_scope_changed', 'pass_retired', 'lane_changed', 'input_committed')
-const withdrawalWords: Record<Schema.Schema.Type<typeof Withdrawal>, string> = {
-  read_scope_changed: '기억을 읽을 수 있는 범위가 달라져 요청을 거두었습니다.',
-  pass_retired: '정리 작업이 중단되거나 새로 시작되어 이전 요청을 거두었습니다.',
-  lane_changed: '정리에 사용할 모델 구성이 바뀌어 요청을 거두었습니다.',
-  input_committed: '참고한 기억 저장소에서 쓰기 알림을 받아 요청을 거두었습니다.',
-}
+// A newer server may add reasons. Keep the counts and stage usable
+// without displaying unrecognised wire values as diagnoses.
+const withdrawalWords = new Map<string, string>([
+  ['read_scope_changed', '기억을 읽을 수 있는 범위가 달라져 요청을 거두었습니다.'],
+  ['pass_retired', '정리 작업이 중단되거나 새로 시작되어 이전 요청을 거두었습니다.'],
+  ['lane_changed', '정리에 사용할 모델 구성이 바뀌어 요청을 거두었습니다.'],
+  ['input_committed', '참고한 기억 저장소에서 쓰기 알림을 받아 요청을 거두었습니다.'],
+])
 
 const PassEndSchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent') }),
-  Schema.Struct({ kind: Schema.Literal('withdrawn'), reason: Schema.optional(Withdrawal) }),
+  Schema.Struct({ kind: Schema.Literal('withdrawn'), reason: Schema.optional(Schema.String) }),
   Schema.Struct({
     kind: Schema.Literal('not_asked'),
     reason: Schema.Literal('off', 'not_configured', 'no_slots', 'not_published', 'replacing'),
@@ -103,6 +108,7 @@ const AnswerSchema = Schema.Struct({
     observation_retry: Schema.optional(Schema.Boolean),
     set_aside: Schema.NonNegativeInt,
     activity: ActivitySchema,
+    current_inventory: Schema.optional(Schema.NullOr(InventorySchema)),
     last_pass: Schema.NullOr(Schema.Struct({
       started_at: Schema.optional(Schema.String),
       ended_at: Schema.String,
@@ -174,20 +180,51 @@ function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof Wai
   </div>`
 }
 
-// One Keeper can be missing from several observations. Keep the units separate.
-function unread(inventory: LastPass['inventory']) {
+const causeWords = new Map<string, string>([
+  ['snapshot_read_failed', '저장본 읽기 실패'],
+  ['history_read_failed', '변경 이력 읽기 실패'],
+  ['history_incomplete', '변경 이력 일부 누락'],
+  ['store_mismatch', '저장본과 변경 이력 불일치'],
+  ['writer_busy', '기록 작업이 처리 중'],
+  ['writer_changed', '읽는 사이에 기록 상태 변경'],
+  ['writer_stopped', '기록 작업 중단'],
+  ['writer_offline', '읽는 시점에 기록 작업 없음'],
+  ['writer_not_started', '기록 작업 시작 전'],
+  ['writer_booting', '기록 작업 준비 중'],
+  ['writer_retired', '기록 작업 종료'],
+  ['writer_snapshot_mismatch', '기록 작업이 확인한 저장본과 다름'],
+  ['writer_history_mismatch', '기록 작업이 확인한 이력과 다름'],
+  ['unconfirmed', '자료 확인 불가'],
+])
+
+// Counting a Keeper once per cause can give a different total from
+// counting once per store. Neither breakdown is a count of lost facts.
+function inventoryRow(pass: 'current' | 'previous', inventory: Owner['current_inventory']) {
+  const when = pass === 'current' ? '이번 수집' : '직전 수집'
   if (inventory?.kind === 'not_collected') {
-    return html`<div><dt>자료 확인</dt><dd><span role="status">기억 목록을 읽지 못했습니다.</span></dd></div>`
+    return html`<div><dt>${when}</dt><dd><span role="status">기억 목록을 읽지 못했습니다.</span></dd></div>`
+  }
+  if (inventory?.kind === 'collected' && pass === 'current') {
+    return html`<div><dt>${when}</dt><dd>확인하지 못한 자료가 없습니다.</dd></div>`
   }
   if (inventory?.kind !== 'partial') return null
-  const { ordinary, source_bound, departures } = inventory
+  const { ordinary, source_bound, departures, causes } = inventory
   return html`<div>
-    <dt>미확인 자료</dt>
-    <dd><span role="status" className="kn-curator-gaps">
-      ${ordinary > 0 && html`<span>일반 기억 · Keeper ${count(ordinary)}명</span>`}
-      ${source_bound > 0 && html`<span>파일에 연결된 기억 · Keeper ${count(source_bound)}명</span>`}
-      ${departures > 0 && html`<span>보관·병합 등 변경 이력 · Keeper ${count(departures)}명</span>`}
-    </span></dd>
+    <dt>${when}</dt>
+    <dd>
+      <span role="status" className="kn-curator-gaps">
+        <strong>미확인 자료</strong>
+        ${ordinary > 0 && html`<span>일반 기억 · Keeper ${count(ordinary)}명</span>`}
+        ${source_bound > 0 && html`<span>파일에 연결된 기억 · Keeper ${count(source_bound)}명</span>`}
+        ${departures > 0 && html`<span>보관·병합 등 변경 이력 · Keeper ${count(departures)}명</span>`}
+      </span>
+      ${causes && causes.length > 0 && html`<div className="kn-curator-limits">
+        <strong>사유별 Keeper 수 · 중복 가능</strong>
+        ${causes.map(({ kind, keepers }, i) => html`<span key=${i}>
+          ${causeWords.get(kind) ?? '기타 사유'} · ${count(keepers)}명
+        </span>`)}
+      </div>`}
+    </dd>
   </div>`
 }
 
@@ -234,11 +271,11 @@ function ending(last: LastPass): { readonly words: string; readonly well: boolea
     case 'drained': return { words: '읽은 기억의 검토를 마쳤습니다.', well: true }
     case 'nothing_pending': return { words: '읽은 기억 중 새로 분류할 항목이 없었습니다.', well: true }
     case 'withdrawn': return {
-      words: classification.reason ? withdrawalWords[classification.reason]
-        : '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
+      words: withdrawalWords.get(classification.reason ?? '')
+        ?? '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
       well: true,
     }
-    case 'lane_silent': return { words: '모델이 답하지 않았습니다.', well: false }
+    case 'lane_silent': return { words: '정리에 사용할 모델 응답을 얻지 못했습니다.', well: false }
     case 'not_asked':
       if (turnedOff(last)) {
         return { words: '분류 기능이 꺼져 있었습니다.', well: true }
@@ -294,7 +331,7 @@ export function CuratorStatus() {
   if (owner === null) return line('이 서버에는 지금 공유 기억을 정리하는 작업이 없습니다.')
   if ('phase' in owner) return line(html`<span role="status">${phaseWords[owner.phase]}</span>`)
   const last = owner.last_pass
-  const gaps = unread(last?.inventory)
+  const gaps = inventoryRow('previous', last?.inventory)
   if (!gaps && turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending) {
     return line('공유 기억 정리가 꺼져 있습니다.')
   }
@@ -303,7 +340,9 @@ export function CuratorStatus() {
   const active = owner.activity.kind === 'waiting' ? null : owner.activity
   const stage = walk?.stage
   const visit = walk?.visit
-  return line(doing(owner), !gaps && (end?.well ?? true), html`
+  const current = active ? owner.current_inventory : null
+  const well = current ? current.kind === 'collected' : !gaps && (end?.well ?? true)
+  return line(doing(owner), well, html`
     <dl aria-label="공유 기억 정리 상세">
       ${active?.since && html`<div>
         <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
@@ -315,6 +354,7 @@ export function CuratorStatus() {
         <dt>${stage.kind === 'client' ? '클라이언트' : '모델 후보'}</dt><dd><code>${stage.slot_id}</code></dd>
       </div>`}
       ${stage?.kind === 'waiting_for_slot' && stage.at_start && queueDetails(stage.at_start)}
+      ${inventoryRow('current', current)}
       ${active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`}
       <div><dt>직전 정리</dt><dd>${last && end
         ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}${limits(last.coverage)}`

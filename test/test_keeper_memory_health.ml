@@ -693,7 +693,9 @@ let test_workspace_context_path_errors_and_source_snapshot () =
     let keeper id =
       List.find (fun (keeper : Context.keeper) -> String.equal keeper.keeper_id id) keepers in
     let refused label : _ Context.observation -> unit = function
-      | Context.Unavailable detail ->
+      | Context.Unavailable { reason; detail } ->
+        Alcotest.(check bool) (label ^ ": failed before reading history") true
+          (reason = Context.Snapshot_read_failed);
         Alcotest.(check bool) (label ^ ": failure detail retained") true
           (String.length detail > 0)
       | Context.Missing | Context.Available _ ->

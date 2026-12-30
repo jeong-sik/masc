@@ -130,8 +130,12 @@ type pass_end =
 type inventory =
   | Not_collected  (** No inventory was obtained. *)
   | Collected  (** No observation was unavailable. History can still be bounded. *)
-  | Partial of { ordinary : int; source_bound : int; departures : int }
-      (** Numbers of Keepers with unavailable evidence of each kind. *)
+  | Partial of
+      { ordinary : int; source_bound : int; departures : int
+      ; causes : (Workspace_memory_context.gap_reason * int) list
+      }
+      (** Numbers of Keepers with unavailable evidence of each kind and
+          per reason. The same Keeper counts only once for one reason. *)
 
 (** The last classification pass that ended, and when it ran. *)
 type pass =
@@ -150,6 +154,9 @@ module Status : sig
     ; observation_retry : bool  (** The maintenance tick will wake the owner. *)
     ; set_aside : int  (** Facts every slot refused alone. *)
     ; activity : activity
+    ; current_inventory : inventory option
+        (** The ongoing pass's read, from collection until it moves to
+            [last_pass] under the same lock. No raw diagnostics or ids. *)
     ; last_pass : pass option  (** [None] before the first pass ends. *)
     }
 

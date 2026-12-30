@@ -1,9 +1,32 @@
 (** Immutable observations shared by the collector and the ledger.
     The decision over a captured inventory never depends on live writers. *)
 
+type gap_reason =
+  | Snapshot_read_failed
+  | History_read_failed
+  | History_incomplete
+  | Store_mismatch
+  | Writer_busy
+  | Writer_changed
+  | Writer_stopped
+  | Writer_offline
+  | Writer_not_started
+  | Writer_booting
+  | Writer_retired
+  | Writer_snapshot_mismatch
+  | Writer_history_mismatch
+  | Unconfirmed
+
+(** Only the reason may enter a workspace-wide count. The diagnostic
+    belongs to the existing scoped read of this store. *)
+type gap = { reason : gap_reason; detail : string }
+
 (** What one read of one store saw. [Missing] is a store with no file, which
     the store reads as fresh empty state. *)
-type 'snapshot observation = Missing | Unavailable of string | Available of 'snapshot
+type 'snapshot observation = Missing | Unavailable of gap | Available of 'snapshot
+
+val unreadable : string -> 'a observation
+(** A failure to open or decode a snapshot. *)
 
 (** An ordinary fact an answer merged or revised into a fact the ordinary
     snapshot holds now. [into] is that fact's memory id. *)

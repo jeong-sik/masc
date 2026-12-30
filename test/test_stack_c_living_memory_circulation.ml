@@ -1601,7 +1601,7 @@ let test_world_facts_fold_when_the_ledger_classifies () =
     ; { Ledger.fact = retained.fact; decision = Ledger.Join_claim reviews_claim }
     ; { Ledger.fact = waiting.fact; decision = Ledger.Join_claim (claim_id "The nightly job runs at 03:00 KST") } ] in
   let still_here pending : Masc.Workspace_memory_inventory.keeper =
-    { keeper_id = keeper_of pending; ordinary = Unavailable "store busy"
+    { keeper_id = keeper_of pending; ordinary = Masc.Workspace_memory_inventory.unreadable "store busy"
     ; source_bound = Missing; departures = Missing }
   in
   let ledger = (Ledger.reconcile ledger

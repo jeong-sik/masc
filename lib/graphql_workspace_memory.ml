@@ -467,7 +467,7 @@ let wrap_workspace_memory_context_store = function
 let workspace_memory_context_store_of_observation ~revision ~fact_count =
   function
   | Workspace_memory_context.Missing -> Context_store_missing
-  | Workspace_memory_context.Unavailable detail ->
+  | Workspace_memory_context.Unavailable { detail; _ } ->
       Context_store_unavailable detail
   | Workspace_memory_context.Available snapshot ->
       Context_store_available

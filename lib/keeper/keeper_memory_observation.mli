@@ -6,18 +6,17 @@ type snapshot =
 
 type t
 type watch
+type assessment = Librarian_store.stop Librarian_observation_laws.assessment
 
 (** Check that the same writer published the exact row consumed by a
     workspace inventory, without waiting for or creating a writer. *)
 val watch : base_path:string -> keeper_id:string -> watch
-val confirms : watch -> Librarian_archive.journal -> bool
+val assess_journal : watch -> Librarian_archive.journal -> assessment
 
 (** When the archive scan fails, still check the file before
     admitting current facts. This cannot authorize departures. *)
-val confirms_snapshot
-  :  watch -> (int * Agent_core.Checkpoint_objects.digest) option -> bool
-
-type assessment = Librarian_store.stop Librarian_observation_laws.assessment
+val assess_snapshot
+  :  watch -> (int * Agent_core.Checkpoint_objects.digest) option -> assessment
 
 (** Capture the writer before opening the file and retain the exact
     bytes used by the ordinary projection. *)

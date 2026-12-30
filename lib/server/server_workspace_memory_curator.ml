@@ -497,7 +497,10 @@ type pass_end =
 type inventory =
   | Not_collected
   | Collected
-  | Partial of { ordinary : int; source_bound : int; departures : int }
+  | Partial of
+      { ordinary : int; source_bound : int; departures : int
+      ; causes : (Context.gap_reason * int) list
+      }
 
 (* The last classification pass that ended, and when it ran. *)
 type pass =
@@ -558,6 +561,7 @@ type owner =
   ; mutable memory : Narrowing.memory
   ; mutable requests : int
   ; mutable activity : activity
+  ; mutable current_inventory : inventory option
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
   ; in_flight_revisions : (string * Keeper_memory_commit_notifications.store, int) Hashtbl.t
@@ -853,23 +857,32 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
 ;;
 
 module Keeper_ids = Set.Make (String)
+module Causes = Map.Make (struct
+  type t = Context.gap_reason
+  let compare = Stdlib.compare
+end)
 
 (* Discovery can succeed while a single store is unreadable. Missing is
    a positive observation of absence. Retry missing evidence about
    departures independently of the current facts used for narrowing. *)
 let unreadable_stores keepers =
-  let add id state set =
+  (* A failed snapshot can prevent verifying the history too. Count the
+     Keeper once for that reason, and once in each affected store. *)
+  let add id state set causes =
     match state with
-    | Context.Unavailable _ -> Keeper_ids.add id set
-    | Context.Missing | Context.Available _ -> set
+    | Context.Unavailable { reason; _ } ->
+      let remember before = Some (Keeper_ids.add id (Option.value before ~default:Keeper_ids.empty)) in
+      Keeper_ids.add id set, Causes.update reason remember causes
+    | Context.Missing | Context.Available _ -> set, causes
   in
-  let ordinary, bound, history =
+  let ordinary, bound, history, causes =
     List.fold_left
-      (fun (ordinary, bound, history) (keeper : Context.keeper) ->
-        add keeper.keeper_id keeper.ordinary ordinary,
-        add keeper.keeper_id keeper.source_bound bound,
-        add keeper.keeper_id keeper.departures history)
-      (Keeper_ids.empty, Keeper_ids.empty, Keeper_ids.empty)
+      (fun (ordinary, bound, history, causes) (keeper : Context.keeper) ->
+        let ordinary, causes = add keeper.keeper_id keeper.ordinary ordinary causes in
+        let bound, causes = add keeper.keeper_id keeper.source_bound bound causes in
+        let history, causes = add keeper.keeper_id keeper.departures history causes in
+        ordinary, bound, history, causes)
+      (Keeper_ids.empty, Keeper_ids.empty, Keeper_ids.empty, Causes.empty)
       keepers
   in
   let unavailable = function
@@ -879,7 +892,9 @@ let unreadable_stores keepers =
   let inventory =
     match Keeper_ids.cardinal ordinary, Keeper_ids.cardinal bound, Keeper_ids.cardinal history with
     | 0, 0, 0 -> Collected
-    | ordinary, source_bound, departures -> Partial { ordinary; source_bound; departures }
+    | ordinary, source_bound, departures ->
+      let causes = Causes.map Keeper_ids.cardinal causes |> Causes.bindings in
+      Partial { ordinary; source_bound; departures; causes }
   in
   unavailable, inventory
 ;;
@@ -914,20 +929,22 @@ let run_classification ~base_path ~(owner : owner) ~woken_by ~unavailable keeper
 let run_pass ~base_path ~(owner : owner) ~woken_by =
   let started_at = Time_compat.now () in
   set_activity owner (Reading_stores { since = started_at });
-  let inventory = ref Not_collected in
   let run () =
     match io (fun () -> Context.collect ~base_path) with
     | Error detail -> Host_failed (Reading, detail)
     | Ok context ->
       let keepers = Context.keepers context in
       let unavailable, observed = unreadable_stores keepers in
-      inventory := observed;
+      Stdlib.Mutex.protect owner.mutex (fun () -> owner.current_inventory <- Some observed);
+      owner.status_changed ();
       run_classification ~base_path ~owner ~woken_by ~unavailable keepers
   in
   let finish outcome =
     Stdlib.Mutex.protect owner.mutex (fun () ->
+      let inventory = Option.value ~default:Not_collected owner.current_inventory in
+      owner.current_inventory <- None;
       owner.last_pass <- Some
-        { started_at; ended_at = Time_compat.now (); inventory = !inventory
+        { started_at; ended_at = Time_compat.now (); inventory
         ; coverage = owner.recorded; outcome = outcome owner.activity })
   in
   let classified =
@@ -1095,6 +1112,7 @@ module Status = struct
     ; observation_retry : bool
     ; set_aside : int
     ; activity : activity
+    ; current_inventory : inventory option
     ; last_pass : pass option
     }
 
@@ -1113,6 +1131,7 @@ module Status = struct
                 ; observation_retry = observation_retry owner.last_pass
                 ; set_aside = List.length (Narrowing.set_aside owner.memory)
                 ; activity = owner.activity
+                ; current_inventory = owner.current_inventory
                 ; last_pass = owner.last_pass
                 }))
            owner)
@@ -1120,15 +1139,36 @@ module Status = struct
 
   let time seconds = `String (Masc_domain.iso8601_of_unix_seconds seconds)
 
+  let cause_json ((reason : Context.gap_reason), keepers) =
+    let kind = match reason with
+      | Snapshot_read_failed -> "snapshot_read_failed"
+      | History_read_failed -> "history_read_failed"
+      | History_incomplete -> "history_incomplete"
+      | Store_mismatch -> "store_mismatch"
+      | Writer_busy -> "writer_busy"
+      | Writer_changed -> "writer_changed"
+      | Writer_stopped -> "writer_stopped"
+      | Writer_offline -> "writer_offline"
+      | Writer_not_started -> "writer_not_started"
+      | Writer_booting -> "writer_booting"
+      | Writer_retired -> "writer_retired"
+      | Writer_snapshot_mismatch -> "writer_snapshot_mismatch"
+      | Writer_history_mismatch -> "writer_history_mismatch"
+      | Unconfirmed -> "unconfirmed"
+    in
+    `Assoc [ "kind", `String kind; "keepers", `Int keepers ]
+  ;;
+
   let inventory_json = function
     | Not_collected -> `Assoc [ "kind", `String "not_collected" ]
     | Collected -> `Assoc [ "kind", `String "collected" ]
-    | Partial { ordinary; source_bound; departures } ->
+    | Partial { ordinary; source_bound; departures; causes } ->
       `Assoc
         [ "kind", `String "partial"
         ; "ordinary", `Int ordinary
         ; "source_bound", `Int source_bound
         ; "departures", `Int departures
+        ; "causes", `List (List.map cause_json causes)
         ]
   ;;
 
@@ -1227,6 +1267,7 @@ module Status = struct
       ; "observation_retry", `Bool status.observation_retry
       ; "set_aside", `Int status.set_aside
       ; "activity", activity_to_json status.activity
+      ; "current_inventory", Json_encode.option inventory_json status.current_inventory
       ; ( "last_pass"
         , match status.last_pass with
           | None -> `Null
@@ -1332,6 +1373,7 @@ let start ~sw ~config =
     ; memory = Narrowing.empty { Narrowing.lane = ""; requests = 0 } ~slots:[]
     ; requests = 0
     ; activity = Waiting
+    ; current_inventory = None
     ; last_pass = None
     ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8

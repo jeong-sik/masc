@@ -97,6 +97,47 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   expect(warning()).toBeNull()
 })
 
+it('keeps the collection behind each count while a new pass runs, recovers and loses scope', async () => {
+  const { owner } = ended({ kind: 'drained' })
+  const current = {
+    kind: 'partial', ordinary: 4, source_bound: 0, departures: 4,
+    causes: [{ kind: 'writer_busy', keepers: 3 }, { kind: 'new_reason', keepers: 1 }],
+  }
+  const prior = {
+    kind: 'partial', ordinary: 0, source_bound: 0, departures: 5,
+    causes: [{ kind: 'history_incomplete', keepers: 5 }],
+  }
+  const asking = {
+    ...owner, activity: { kind: 'walking_lane', facts: 1 },
+    last_pass: { ...owner.last_pass, inventory: prior },
+  }
+  answer = { owner: { ...asking, current_inventory: current } }
+  const view = render(html`<${CuratorStatus} />`)
+  const counts = (label: string) => Array.from(
+    view.getByText(label).nextElementSibling!.querySelectorAll('data'), n => Number(n.value),
+  )
+  await view.findByText('이번 수집')
+  expect(counts('이번 수집')).toEqual([4, 4, 3, 1])
+  expect(counts('직전 수집')).toEqual([5, 5])
+  expect(view.container.textContent).not.toContain('new_reason')
+  expect(view.container.querySelector('.kn-notice--warn')).not.toBeNull()
+  answer = { owner: { ...asking, current_inventory: { kind: 'collected' } } }
+  act(() => { rereadMountedViews() })
+  await view.findByText('이번 수집')
+  expect(counts('이번 수집')).toEqual([])
+  expect(counts('직전 수집')).toEqual([5, 5])
+  expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
+  answer = { owner: { ...owner, current_inventory: current } }
+  act(() => { rereadMountedViews() })
+  await view.findByText('직전 정리')
+  expect(view.container.querySelector('data')).toBeNull()
+  expect(view.queryByText('이번 수집')).toBeNull()
+  answer = { owner: { ...asking, current_inventory: current, phase: 'asking' } }
+  act(() => { rereadMountedViews() })
+  await view.findByRole('status')
+  expect(view.container.querySelector('dl, data')).toBeNull()
+})
+
 it('attributes only the last withdrawal and drops its reason on a phase-only read', async () => {
   answer = ended({ kind: 'withdrawn', reason: 'read_scope_changed' })
   const view = render(html`<${CuratorStatus} />`)
@@ -115,6 +156,11 @@ it('attributes only the last withdrawal and drops its reason on a phase-only rea
   await view.findByText('직전 정리')
   expect(previous()).not.toContain('쓰기 알림')
   expect(previous()).not.toBe(denied)
+  const generic = previous()
+  answer = ended({ kind: 'withdrawn', reason: 'future_reason' })
+  fireEvent.click(view.getByRole('button'))
+  await view.findByText('직전 정리')
+  expect(previous()).toBe(generic)
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
   answer = { owner: { phase: 'asking' } }
   act(() => { rereadMountedViews() })

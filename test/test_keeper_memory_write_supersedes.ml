@@ -749,7 +749,7 @@ let test_search_finds_what_a_supersede_took_out () =
   let inventory () = (collected ()).departures in
   let expect_gap () =
     (match inventory () with
-     | Masc.Workspace_memory_context.Unavailable _ -> ()
+     | Masc.Workspace_memory_context.Unavailable { reason = Writer_history_mismatch; _ } -> ()
      | _ -> Alcotest.fail "an active writer must confirm the row before support can change");
     List.iter (fun scope ->
       let result = search scope "monday" in
@@ -796,11 +796,12 @@ let test_search_finds_what_a_supersede_took_out () =
   let archive = Log_store.archive_path_of_log_path journal in
   Unix.mkdir archive 0o700;
   (match collected () with
-   | { ordinary = Available _; departures = Unavailable _; _ } -> ()
+   | { ordinary = Available _; departures = Unavailable { reason = History_read_failed; _ }; _ } -> ()
    | _ -> Alcotest.fail "the active writer still names the file");
   save (bytes ^ " ");
   (match collected () with
-   | { ordinary = Unavailable _; departures = Unavailable _; _ } -> ()
+   | { ordinary = Unavailable { reason = Writer_snapshot_mismatch; _ }
+     ; departures = Unavailable { reason = History_read_failed; _ }; _ } -> ()
    | _ -> Alcotest.fail "an unreadable archive cannot excuse a different snapshot");
   Unix.rmdir archive;
   List.iter (fun scope ->

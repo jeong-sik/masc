@@ -18,6 +18,11 @@ val observe : operation -> (unit -> 'a) -> 'a
     labels and counts leave this scope.
     Results, exceptions and cancellation belong to the caller. *)
 
+val current_labels : unit -> (string * string) list
+(** Lane and operation of the enclosing {!observe} on this fiber. An
+    admission wait is reported before the slot has an outcome. A caller
+    outside a memory walk gets no labels, including on the same account. *)
+
 val health_json : unit -> Yojson.Safe.t
 (** Process-wide counters for the full operator health read. Only series
     with the closed label vocabulary of these producers are visible.

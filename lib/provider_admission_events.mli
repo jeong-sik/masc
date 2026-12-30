@@ -3,9 +3,9 @@
     [Llm_provider.Provider_admission] reports each request that found every
     permit of its account held and queued. {!install} turns each report into
     one [masc.provider_admission.waited] event on the MASC bus; the relay
-    writes it to [agent-core-events] and the dashboard SSE stream. A request
-    granted a permit at once is not reported, so the events are exactly the
-    requests that met a full account. *)
+    writes it to [agent-core-events] and the dashboard SSE stream.
+    Immediate grants, cancelled waits and scheduler-only seats are absent.
+    A queued race reports the winning endpoint once, when one wins. *)
 
 val install : sw:Eio.Switch.t -> Agent_core.Event_bus.t -> unit
 (** Publish every reported wait to the bus until [sw] is released, when
@@ -16,4 +16,6 @@ val install : sw:Eio.Switch.t -> Agent_core.Event_bus.t -> unit
     Payload: [provider_id] (string or null), [kind], [model],
     [admission_class] (["priority"], ["standard"] or ["background"]),
     [waited_ms] (number or null when no clock could measure it) and
-    [outcome] (["granted"] or ["expired"]). *)
+    [outcome] (["granted"] or ["expired"]). Waits inside a memory walk
+    also carry its [lane] and [operation] from {!Memory_lane_usage}.
+    A grant can still end without dispatch. *)

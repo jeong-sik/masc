@@ -18,6 +18,8 @@
     A row carries the writer's state, the alarms on and their level,
     where the Keeper's latest request started against the read end, what is
     unread, how far reading stands, the last asks, and Memory.
+    An [unusable] slot of [last_read] includes [answer_rejection], the
+    closed {!Librarian_answer.rejection_kind} without decoder details.
 
     ["request"] is {!Keeper_request_start.standing} against the view the row
     shows, one ["kind"] for each constructor: [behind] and [not_behind] with

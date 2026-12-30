@@ -2367,6 +2367,14 @@ it('opens the roll where the original score was paused, and the next song at its
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Keys'))
   expect(field('sourceView').getAttribute('aria-pressed')).toBe('true')
   expect(firstOnRoll()).toBe(0)
+  // Opened from a later page, the original score goes back to its beginning when it is stopped.
+  field('next').click()
+  field('sourceView').click()
+  field('play').click()
+  listener.began()
+  moveTo(12 * 1920)
+  field('stop').click()
+  expect(firstOnRoll()).toBe(0)
 })
 
 it('returns to the previous GP without a second read and rejects an outdated or unreadable copy', async () => {

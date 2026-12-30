@@ -905,7 +905,8 @@ export function pianoRoll(container, palette, actions) {
       const action = !e.shiftKey && { a: actions.pickAll, c: actions.copy, x: actions.cut, v: actions.paste, d: actions.repeat }[name]
       if (action) {
         e.preventDefault()
-        action()
+        // Holding the key down must not go on from the notes that were cut to the next ones.
+        if (name !== 'x' || !e.repeat) action()
       }
       return
     }

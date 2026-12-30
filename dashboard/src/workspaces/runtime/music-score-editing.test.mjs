@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { midiSourceFromTracks } from '../../../../tools/alphatex/midi-source.mjs'
 import { describePerformance } from '../../../../tools/alphatex/studio-performance.mjs'
+import { isSameIn } from '../../../../tools/alphatex/studio-web/bar-takes.mjs'
+import { fingering } from '../../../../tools/alphatex/studio-web/score-draft.mjs'
 import { scalePractice } from '../../../../tools/alphatex/studio-web/scale-practice.mjs'
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
 import { scorePage, staffY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
@@ -396,6 +398,33 @@ it('changes the note under a right click, or all picked notes when it is one of 
   rightClick(at('c'))
   entry(host, '길게').click()
   expect((await saved()).notes).toEqual({ Lead: [[0, 64, 960], [480, 68, 960], [960, 71, 960]] })
+})
+
+it('cuts the picked note once, however long the keys are held', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 67), note('c', 960, 71)])])
+  press(host, 'a')
+  for (const repeat of [false, true, true, true])
+    field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', ctrlKey: true, repeat, bubbles: true, cancelable: true }))
+  expect((await saved()).notes).toEqual({ Lead: [[480, 67, 480], [960, 71, 480]] })
+})
+
+it('takes the second digit of a fret after a visit to another window', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 67)])])
+  const paper = field('paper'), ask = key => paper.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  press(host, 'a')
+  ask('1')
+  // The window lost the focus, and in the page it is where it was.
+  expect(document.activeElement).toBe(paper)
+  paper.dispatchEvent(new FocusEvent('blur'))
+  ask('2')
+  ask('Enter')
+  expect((await saved()).notes).toEqual({ Lead: [[0, 76, 480]] })
+})
+
+it('tells versions apart in which only the string of a note differs', () => {
+  const part = lead([note('a', 0, 64)]), draft = { tracks: [], parts: [part] }, bars = { startTick: 0, endTick: 1920 }
+  const onString = string => fingering(draft, part, [{ id: 'a', string }])
+  expect([isSameIn(bars, onString(2), onString(3)), isSameIn(bars, onString(2), onString(2))]).toEqual([false, true])
 })
 
 it('leaves a fret that is being typed alone until something is chosen from the menu', async () => {

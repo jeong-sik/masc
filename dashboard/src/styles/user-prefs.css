@@ -204,7 +204,7 @@
 
 /* A phone's three smallest text sizes stay at 11px or more, the minimum Apple's HIG gives
    for iOS. Each still follows a larger UI scale, and a smaller one never puts a smaller
-   size above a larger one. The phone is the shell's own mark, data-mobile. */
+   size above a larger one. A phone is what <html> marks with data-mobile. */
 :root:where([data-mobile="true"]),
 :root[data-density]:where([data-mobile="true"]) {
   --fs-10: max(11px, calc(10px * var(--ui-scale, 1)));

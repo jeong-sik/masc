@@ -118,6 +118,49 @@ it('asks for the instruments of a song when it opens, also for a part that has n
   expect(play).not.toHaveBeenCalled()
 })
 
+it('can submit bar and meter edits when the browser would focus main on mouse down', async () => {
+  const { host, field, edit } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])])
+  host.tabIndex = -1
+  const tool = name => host.querySelector('[data-tool=' + name + ']')
+  const submit = (menu, input, button) => {
+    input.focus()
+    expect(document.activeElement).toBe(input)
+    // WebKit's default focus destination for these mouse presses is outside
+    // the toolbar. A hidden menu can no longer receive the rest of the click.
+    if (button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))) host.focus()
+    expect(menu.open).toBe(true)
+    button.click()
+  }
+  const jump = tool('jump'), from = tool('from'), go = tool('chooseBars').querySelector('button')
+  jump.open = true
+  from.value = '2'
+  tool('until').value = '1'
+  submit(jump, from, go)
+  expect(jump.open).toBe(true)
+  expect(field('loopA').valueAsNumber).toBe(0)
+  tool('until').value = ''
+  submit(jump, tool('until'), go)
+  expect(jump.open).toBe(false)
+  expect([field('loopA').valueAsNumber, field('loopB').valueAsNumber]).toEqual([4, 8])
+  expect(field('save').disabled).toBe(true)
+  const meter = edit('meterMenu')
+  meter.open = true
+  edit('beats').value = '3'
+  edit('unit').value = '4'
+  submit(meter, edit('beats'), edit('meterOn'))
+  expect(meter.open).toBe(false)
+  expect(field('save').disabled).toBe(false)
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  jump.open = true
+  from.focus()
+  // A press between the fields takes focus to the closest focusable ancestor.
+  tool('chooseBars').closest('[tabindex]').focus()
+  expect(jump.open).toBe(true)
+  host.focus()
+  expect(jump.open).toBe(false)
+})
+
 it('copies a bar of one track over a bar of another track, and undoes that in one step', async () => {
   const { field, bar, choose, saved } = await studio([
     lead([note('a', 0, 64), note('b', 960, 67)]), second([note('x', 1920, 50, 1920), note('y', 0, 52)]),

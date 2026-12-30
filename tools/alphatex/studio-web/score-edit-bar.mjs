@@ -2,6 +2,7 @@ import { drumChannel, movedTonic, semitonesTo, tonics } from './harmony.mjs'
 import { keyLabel, signedKeys } from './key-signature.mjs'
 import { activeKeys } from './score-numbered.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
+import { closeOnFocusExit } from './menu-place.mjs'
 
 const units = [1, 2, 4, 8, 16, 32, 64]
 const meters = ['2/4', '3/4', '4/4', '6/8']
@@ -228,7 +229,7 @@ export function scoreEditBar(host, actions) {
     event.preventDefault()
     close()
   })
-  host.addEventListener('focusout', event => { if (event.relatedTarget && !host.contains(event.relatedTarget)) close() })
+  closeOnFocusExit(host, close)
   function draw(next) {
     if (!next || state?.song.id !== next.song.id || state?.range?.startTick !== next.range?.startTick ||
       state?.range?.endTick !== next.range?.endTick) close()

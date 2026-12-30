@@ -4,6 +4,7 @@ import { pitchName } from './piano-roll.mjs'
 import { barsSelection, selectionSpan } from './proposal-audition.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { keyLabel } from './key-signature.mjs'
+import { closeOnFocusExit } from './menu-place.mjs'
 
 const choice = (text, value) => new Option(String(text), String(value))
 const clefs = { treble8: '기타 𝄞 8vb', bass8: '베이스 𝄢 8vb', treble: '높은음자리표', bass: '낮은음자리표' }
@@ -129,7 +130,7 @@ export function scoreTools(host, actions) {
     currentSettings()
   }
   host.addEventListener('keydown', event => { if (event.key === 'Escape') close() })
-  host.addEventListener('focusout', event => { if (event.relatedTarget && !host.contains(event.relatedTarget)) close() })
+  closeOnFocusExit(host, close)
   ui.open.oninput = showTuning
   ui.preset.onchange = () => {
     const name = ui.preset.value

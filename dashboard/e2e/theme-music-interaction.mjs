@@ -164,6 +164,22 @@ export async function checkInteraction(page, app, directory, fonts) {
   const meter = []
   const rows = el('tracks'), source = el('score')
   const lanes = rows.locator('.ms-track-lane canvas')
+  // SoundFonts are prefetched. The first play message, not the download,
+  // distinguishes moving around a silent score from auditioning a note.
+  const preview = await page.evaluateHandle(() => {
+    const sent = { played: false }
+    const post = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function (data, ...rest) {
+      const play = data?.kind === 'play' && data.song?.line?.time?.length > 0
+      const result = post.call(this, data, ...rest)
+      if (play) {
+        sent.played = true
+        MessagePort.prototype.postMessage = post
+      }
+      return result
+    }
+    return sent
+  })
   await el('file').setInputFiles(project())
   await lanes.nth(tracks - 1).waitFor({ state: 'attached' })
   await source.locator('svg').first().waitFor()
@@ -307,7 +323,10 @@ export async function checkInteraction(page, app, directory, fonts) {
   }
   await paper.press('Home')
   const notes = paper.locator('[data-part=staff][data-note-id]')
-  assert.equal(fonts.length, 0, 'Opening a score and moving through tracks must not request an instrument')
+  assert.equal(await preview.evaluate(sent => sent.played), false, 'Track navigation must stay silent')
+  const loaded = [...fonts]
+  assert(loaded.length > 0)
+  assert.equal(new Set(loaded).size, loaded.length, 'Tracks sharing instruments should share downloads')
   const clicks = []
   for (const index of [0, 1, 2, 3, 0]) {
     const note = notes.nth(index)
@@ -315,6 +334,9 @@ export async function checkInteraction(page, app, directory, fonts) {
     clicks.push(await sample(app, () => note.click()))
     assert.equal(await el('paper').locator('[data-part=staff].is-picked').first().getAttribute('data-note-id'), id)
   }
+  await page.waitForFunction(sent => sent.played, preview)
+  await preview.dispose()
+  assert.deepEqual(fonts, loaded, 'The preview must use the instruments loaded with the score')
   assert.equal(await el('copyNotes').isEnabled(), true)
   const panel = el('composition').locator('.ms-composition')
   const summary = panel.locator(':scope > summary')

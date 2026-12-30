@@ -1219,11 +1219,20 @@ it('previews a backward ruler drag, then sends just the released loop to the pla
   expect(positions()).toEqual(first)
   drag(110, 122)
   pointer('pointerup', 122, 12)
+  // Bringing the menu into view can leave the last hover on a hidden roll.
+  pointer('pointermove', 450, 105)
+  expect(positions()).not.toEqual(first)
   field('loopA').value = ''
   field('loopA').dispatchEvent(new Event('change'))
+  expect(positions()).toEqual(first)
+  drag(212, 712)
+  const preview = positions()
+  expect(preview).not.toEqual(first)
   field('loopB').value = '0.25'
   field('loopB').dispatchEvent(new Event('change'))
   expect(values()).toEqual([0.5, 2.5])
+  expect(positions()).toEqual(preview)
+  pointer('pointercancel', 712, 12)
   expect(positions()).toEqual(first)
   expect(key('l', { ctrlKey: true })).toBe(true)
   key('l', { repeat: true })

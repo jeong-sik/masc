@@ -3008,6 +3008,9 @@ export function mountStudio(host, bridge) {
         setLoop(bounds())
       } catch (e) {
         writeBounds(loop)
+        // Scrolling to the menu can leave the last pitch under the pointer
+        // on the roll. Restore the readout with the inputs, never mid-drag.
+        if (!roll.dragging()) roll.repeat(loop)
         fail(e)
       }
     }

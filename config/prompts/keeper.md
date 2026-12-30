@@ -469,6 +469,12 @@ Your own tool-call history could not be read this turn ({{detail}}). Check task 
 ### world.own_recent_actions.turn_ok_row (vars: provenance, turn_id, tools)
 - [turn {{turn_id}}] {{tools}} -> ok [provenance: {{provenance}}]
 
+### world.own_recent_actions.command_row (vars: provenance, turn_id, tool, execution_id, result)
+- [turn {{turn_id}}] {{tool}} [provenance: {{provenance}}] [execution_id={{execution_id}}] command result {{result}}
+
+### world.own_recent_actions.omitted_commands (vars: counts)
+  Commands in this gap {{counts}}
+
 ### world.own_recent_actions.turn_post_row (vars: provenance, turn_id, tool, post)
 - [turn {{turn_id}}] {{tool}} -> posted [provenance: {{provenance}}] {{post}}
 

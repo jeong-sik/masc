@@ -2,6 +2,10 @@ module Delegation = Keeper_delegation_history
 
 type outcome =
   | Ok_call
+  | Command_call of
+      { result : Keeper_command_result.t
+      ; execution_id : string option
+      }
   | Delegate_call of Delegation.t
   | Posted_call of
       { post : Keeper_surface_post.posted
@@ -58,9 +62,45 @@ type turn =
   ; calls : call list
   }
 
+type command_counts =
+  { zero : int
+  ; nonzero : int
+  ; interrupted : int
+  ; deadlines : int
+  ; started : int
+  ; unknown : int
+  }
+
+let no_commands =
+  { zero = 0; nonzero = 0; interrupted = 0; deadlines = 0; started = 0; unknown = 0 }
+;;
+
+let count_command counts = function
+  | Command_call { result; _ } ->
+    (match result with
+     | Process (Unix.WEXITED 0) -> { counts with zero = counts.zero + 1 }
+     | Process (Unix.WEXITED _) -> { counts with nonzero = counts.nonzero + 1 }
+     | Process (Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
+       { counts with interrupted = counts.interrupted + 1 }
+     | Timed_out _ -> { counts with deadlines = counts.deadlines + 1 }
+     | Started _ -> { counts with started = counts.started + 1 }
+     | Unknown -> { counts with unknown = counts.unknown + 1 })
+  | Ok_call | Delegate_call _ | Posted_call _ | Failed_call _ | Deferred_call | Unrecorded_call ->
+    counts
+;;
+
+let command_counts_json counts =
+  if counts = no_commands then None
+  else
+    Some (`Assoc
+      [ "exit_zero", `Int counts.zero; "exit_nonzero", `Int counts.nonzero
+      ; "interrupted", `Int counts.interrupted; "timed_out", `Int counts.deadlines
+      ; "started", `Int counts.started; "unknown", `Int counts.unknown ])
+;;
+
 type display =
   | Detail of call
-  | Omitted of { first : int; last : int; count : int }
+  | Omitted of { first : int; last : int; count : int; commands : command_counts }
 
 let display_calls ~limit turn =
   if limit < File_setting.minimum_own_calls_per_turn then
@@ -69,7 +109,8 @@ let display_calls ~limit turn =
     List.fold_left (fun (n, refusal) (call : call) ->
       match call.outcome with
       | Failed_call _ -> n + 1, Some (n + 1)
-      | Ok_call | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call -> n + 1, refusal)
+      | Ok_call | Command_call _ | Delegate_call _ | Posted_call _ | Deferred_call
+      | Unrecorded_call -> n + 1, refusal)
       (0, None) turn.calls
   in
   (* The first call owns one slot. If the newest refusal is outside the
@@ -88,8 +129,11 @@ let display_calls ~limit turn =
       else
         match rev with
         | Omitted gap :: rest ->
-          Omitted { first=gap.first; last=pos; count=gap.count + 1 } :: rest
-        | Detail _ :: _ | [] -> Omitted { first=pos; last=pos; count=1 } :: rev
+          Omitted { first=gap.first; last=pos; count=gap.count + 1
+                  ; commands=count_command gap.commands call.outcome } :: rest
+        | Detail _ :: _ | [] ->
+          Omitted { first=pos; last=pos; count=1
+                  ; commands=count_command no_commands call.outcome } :: rev
     in
     pos + 1, displayed
   in
@@ -127,13 +171,17 @@ let outcome_of_row ~tool json =
     when String.equal tool (Keeper_tool_name.to_string Keeper_delegate) ->
     Delegate_call (Delegation.of_row json)
   | Tool_result.Recorded_succeeded ->
-    (match Keeper_surface_post.recorded_post json with
-     | None -> Ok_call
-     | Some post ->
-       let recorded_at =
-         Option.bind (Safe_ops.json_float_opt "ts" json) Time_codec.rfc3339_of_unix_exact
-       in
-       Posted_call { post; recorded_at })
+    let evidence = Json_util.assoc_member_opt "execution_evidence" json in
+    (match Keeper_command_result.of_evidence ~tool evidence with
+     | Some result -> Command_call { result; execution_id = string_field "execution_id" json }
+     | None ->
+       match Keeper_surface_post.recorded_post json with
+       | None -> Ok_call
+       | Some post ->
+         let recorded_at =
+           Option.bind (Safe_ops.json_float_opt "ts" json) Time_codec.rfc3339_of_unix_exact
+         in
+         Posted_call { post; recorded_at })
   | Tool_result.Recorded_failed -> Failed_call (string_field "output" json)
   | Tool_result.Recorded_deferred -> Deferred_call
   | Tool_result.Recorded_unsettled | Tool_result.Recorded_malformed -> Unrecorded_call
@@ -325,7 +373,8 @@ let digest_failures ?(limit = 8) (turns : turn list) : failure_digest list =
            List.fold_left
              (fun by_key (call : call) ->
                 match call.outcome with
-                | Ok_call | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call -> by_key
+                | Ok_call | Command_call _ | Delegate_call _ | Posted_call _ | Deferred_call
+                | Unrecorded_call -> by_key
                 | Failed_call detail ->
                   let unknown_turn =
                     match call.provenance.task_id, call.provenance.trace_id with
@@ -389,7 +438,8 @@ let with_notices ~config ~conversation ~keeper_name turns =
         Ids.Turn_ref.make ~trace_id ~absolute_turn:turn.turn_id, receipt)
         call.provenance.trace_id
     | Delegate_call (Receipt { admission = `Existing; _ } | No_receipt)
-    | Ok_call | Posted_call _ | Failed_call _ | Deferred_call | Unrecorded_call -> None
+    | Ok_call | Command_call _ | Posted_call _ | Failed_call _ | Deferred_call
+    | Unrecorded_call -> None
   in
   let requests = List.concat_map (fun turn -> List.filter_map (source turn) turn.calls) turns in
   match requests with
@@ -440,7 +490,7 @@ let externalize_failures ~base_path ~keeper_name ~tools turns =
     let turns = List.map (fun (turn : turn) ->
       let calls = List.map (fun (call : call) ->
         match call.outcome, call.input with
-        | (Ok_call | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call),
+        | (Ok_call | Command_call _ | Delegate_call _ | Posted_call _ | Deferred_call | Unrecorded_call),
           (Arguments _ | Artifact_reference | Unstated_input) -> call
         (* Neither such an input nor its refusal text is rendered, so nothing
            is stored for them. *)

@@ -446,6 +446,14 @@ let keeper_world_own_recent_actions_turn_ok_row =
   "keeper.world.own_recent_actions.turn_ok_row"
 ;;
 
+let keeper_world_own_recent_actions_command_row =
+  "keeper.world.own_recent_actions.command_row"
+;;
+
+let keeper_world_own_recent_actions_omitted_commands =
+  "keeper.world.own_recent_actions.omitted_commands"
+;;
+
 let keeper_world_own_recent_actions_turn_post_row =
   "keeper.world.own_recent_actions.turn_post_row"
 ;;

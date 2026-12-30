@@ -26,7 +26,7 @@ from typing import BinaryIO, cast
 
 from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
 from compute_guest import (
-    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, Profile, chunk, encode, with_guest,
+    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, Profile, chunk, encode, read_trailer, with_guest,
 )
 from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
@@ -42,6 +42,7 @@ class Command(Enum):
 
 _TICKET = re.compile(r"[a-f0-9]{32}")
 TICKET_CAPABILITY = "masc-workspace-ticket-v1"
+TERMINAL_TIMEOUT = 124
 
 
 @dataclass(frozen=True)
@@ -242,6 +243,7 @@ def relay(guest: socket.socket, command: Command | Terminal, *, pool: bool = Fal
     # Advertise the pool transport only on the two bounded shim probes.
     # A RUN remains a byte stream and its stdin never contains a ticket.
     probe = bytearray() if pool and command in (Command.OPEN, Command.PROBE) else None
+    terminal_tail = b""
     with guest.makefile("rb") as incoming:
         while True:
             kind, data = chunk(incoming)
@@ -251,6 +253,17 @@ def relay(guest: socket.socket, command: Command | Terminal, *, pool: bool = Fal
                 code = int.from_bytes(data[1:], "big")
                 if code > 255:
                     raise GuestTransportError("invalid workspace exit code")
+                if terminal:
+                    # SSH reports the shim's status. Its v3 trailer, not
+                    # the interactive shell, reports the one-hour limit.
+                    if code != 0:
+                        raise GuestTransportError("terminal shim exited abnormally")
+                    _, result = read_trailer(terminal_tail)
+                    if result["timed_out"]:
+                        return TERMINAL_TIMEOUT
+                    if result["exit"] != 0:
+                        raise GuestTransportError("terminal pump exited abnormally")
+                    return 0
                 if probe is not None:
                     if code == 0:
                         answer = decode(probe.decode("utf-8"))
@@ -265,6 +278,9 @@ def relay(guest: socket.socket, command: Command | Terminal, *, pool: bool = Fal
                 return code
             if kind not in (2, 3):
                 raise GuestTransportError("invalid workspace relay output")
+            if terminal and kind == 3:
+                terminal_tail = (terminal_tail + data)[-65536:]
+                continue
             if kind == 2 and probe is not None:
                 if len(probe) + len(data) > 65536:
                     raise GuestTransportError("oversized workspace probe")

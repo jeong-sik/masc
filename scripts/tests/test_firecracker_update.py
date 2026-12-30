@@ -62,6 +62,9 @@ class Mac(unittest.TestCase):
             self.assertEqual(command[-2:], ["masc-pool@127.0.0.1", f"masc-workspace pilot terminal {generation}"])
             self.assertIn("StrictHostKeyChecking=yes", command)
             self.assertIn("UserKnownHostsFile=" + str(files.pin), command)
+            self.assertIn("ServerAliveInterval=15", command)
+            self.assertIn("ServerAliveCountMax=3", command)
+            self.assertNotIn("ServerAliveInterval=15", host["ssh_command"](files, 22345, "probe"))
 
     def test_host_requires_fresh_idle_evidence_and_a_new_service_receipt(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))

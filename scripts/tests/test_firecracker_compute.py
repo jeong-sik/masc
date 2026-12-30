@@ -1049,6 +1049,25 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.backend.generations, [("new-one", "2g"), ("new-two", "2g")])
         self.assertEqual(self.capacity(), (0, 0))
 
+    def test_terminal_distinguishes_deadline_from_clean_ssh_exit(self):
+        def end(stderr):
+            a, b = socket.socketpair()
+            with a, b, mock.patch.object(workspace_ssh, "Thread"):
+                for part in (stderr[:6], stderr[6:]):
+                    a.sendall(struct.pack(">BI", 3, len(part)) + part)
+                a.sendall(struct.pack(">BI", 4, 5) + bytes(5))
+                return workspace_ssh.relay(b, workspace_ssh.Terminal("pilot", "a"*32), pool=True)
+
+        def result(timed_out):
+            status = dict(v=3, timed_out=timed_out, exit=None if timed_out else 0,
+                          signal=9 if timed_out else None, shim_error=None)
+            return b"\x1e" + json.dumps(dict(masc_exec_result=status)).encode() + b"\x1e"
+
+        self.assertEqual(end(result(True)), 124)
+        self.assertEqual(end(result(False)), 0)
+        with self.assertRaises(GuestTransportError):
+            end(result(True)[:-1])
+
     def test_terminal_pins_existing_boot_without_replacing_the_keeper_ticket(self):
         self.guest()
         spec = workspace_ssh.specification({"profile": "small", "work_size": "2g", "idle_sec": 30},

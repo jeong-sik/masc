@@ -471,13 +471,17 @@ def host_key(name, port, pin, installed, *, timeout=60):
         record(pin, expected)
 
 
-def ssh_command(files, port, request):
+def ssh_command(files, port, request, *, interactive=False):
     args = ["/usr/bin/ssh", "-T", "-F", "none", "-i", str(files.identity), "-p", str(port)]
     for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "ForwardAgent=no",
                    "EscapeChar=none", "UpdateHostKeys=no",
                    "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=10",
                    "GlobalKnownHostsFile=none", "UserKnownHostsFile=" + str(files.pin)):
         args.extend(["-o", option])
+    if interactive:
+        # The browser heartbeat covers the other half of this connection.
+        # Do not let a silent Linux worker hold a dead terminal indefinitely.
+        args.extend(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
     return [*args, "masc-pool@" + HOST, request]
 
 
@@ -711,7 +715,7 @@ def attach_terminal(base, files, source, port, worker, keeper, generation):
                 and "users" in g and not g.get("terminal") for g in (usage["guests"] or [])),
             "the selected workspace is no longer available")
     ensure_key(files.identity, new=False)
-    args = ssh_command(files, port, f"masc-workspace {keeper} terminal {generation}")
+    args = ssh_command(files, port, f"masc-workspace {keeper} terminal {generation}", interactive=True)
     # No subprocess shell, stdin inspection or reconnection. The lock is
     # close-on-exec. The worker pins the boot under its own scheduler lock.
     os.execv(args[0], args)

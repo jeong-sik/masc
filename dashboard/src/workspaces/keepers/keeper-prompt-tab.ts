@@ -645,29 +645,39 @@ function Flow({ capture, providerObs }: { readonly capture: PromptCapture; reado
       <div className="kpt-note">${body}</div>
     </div>
   `
+  const system = box(
+    'keeper-prompt-flow-system', 'System prompt',
+    capture.system_prompt === null ? '기록 없음' : formatBytes(new TextEncoder().encode(capture.system_prompt).length),
+  )
+  const extra = box(
+    'keeper-prompt-flow-extra', '추가 맥락',
+    capture.assembled === null ? '기록 없음' : formatBytes(capture.assembled_bytes),
+  )
   const arrow = html`<span className="kpt-flow-arrow" aria-hidden="true">→</span>`
   return html`
     <div className="kpt-flow" data-testid="keeper-prompt-flow">
       <div className="kpt-flow-col">
-        <div className="kpt-flow-row">
-          ${box('keeper-prompt-flow-system-blocks', `블록 ${toSystem.count}개`, formatBytes(toSystem.bytes))}
-          ${arrow}
-          ${box(
-            'keeper-prompt-flow-system',
-            'System prompt',
-            capture.system_prompt === null ? '없음' : formatBytes(new TextEncoder().encode(capture.system_prompt).length),
-          )}
-        </div>
-        <div className="kpt-flow-row">
-          ${box('keeper-prompt-flow-extra-blocks', `블록 ${toExtra.count}개`, formatBytes(toExtra.bytes))}
-          ${arrow}
-          ${box('keeper-prompt-flow-extra', '추가 맥락', capture.assembled === null ? '없음' : formatBytes(capture.assembled_bytes))}
-        </div>
-        ${unknown.count > 0 && box(
-          'keeper-prompt-flow-unverified',
-          '위치 미확인',
-          `블록 ${unknown.count}개 · ${formatBytes(unknown.bytes)}`,
-        )}
+        ${unknown.count > 0
+          ? html`
+            <div className="kpt-flow-row">${system}${extra}</div>
+            <div className="kpt-flow-row">
+              ${box(
+                'keeper-prompt-flow-unverified',
+                `위치 미확인 · 블록 ${unknown.count}개 · ${formatBytes(unknown.bytes)}`,
+                '조립 위치가 확인되지 않아 영역별 블록 수는 표시하지 않습니다.',
+              )}
+            </div>
+          `
+          : html`
+            <div className="kpt-flow-row">
+              ${box('keeper-prompt-flow-system-blocks', `블록 ${toSystem.count}개`, formatBytes(toSystem.bytes))}
+              ${arrow}${system}
+            </div>
+            <div className="kpt-flow-row">
+              ${box('keeper-prompt-flow-extra-blocks', `블록 ${toExtra.count}개`, formatBytes(toExtra.bytes))}
+              ${arrow}${extra}
+            </div>
+          `}
       </div>
       ${box('keeper-prompt-flow-provider', '마지막 Provider 요청 기록', providerSummary(providerObs))}
     </div>

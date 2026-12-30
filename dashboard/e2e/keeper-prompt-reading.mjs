@@ -297,7 +297,11 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   // This capture has no recorded System. A present extra body and known
   // cache counters cannot establish where each logical block was placed.
   const unknownPlacement = page.getByTestId('keeper-prompt-filter-unverified')
-  await page.getByTestId('keeper-prompt-flow-unverified').waitFor()
+  const uncertain = page.getByTestId('keeper-prompt-flow-unverified')
+  await uncertain.waitFor()
+  assert.equal(await page.getByTestId('keeper-prompt-flow-system-blocks').count(), 0)
+  assert.equal(await page.getByTestId('keeper-prompt-flow-extra-blocks').count(), 0)
+  assert(await page.getByTestId('keeper-prompt-flow-extra').isVisible())
   await page.getByTestId('keeper-prompt-filter-extra').click()
   await assembledBlocks.first().waitFor({ state: 'detached' })
   await unknownPlacement.click()

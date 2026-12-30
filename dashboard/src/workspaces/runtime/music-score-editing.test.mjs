@@ -380,6 +380,116 @@ it('ends the comparison where its bars become other ones, by an undo from before
   expect((await saved()).notes).toEqual({ Lead: [[0, 65, 480], [3840, 67, 480]] })
 })
 
+const rightClick = (target, at) => target.dispatchEvent(
+  new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, pointerType: 'mouse', ...at }))
+const entry = (host, name) => [...host.querySelectorAll('.ms-context-menu button')].find(button => button.firstChild.textContent === name)
+
+it('changes the note under a right click, or all picked notes when it is one of them', async () => {
+  const { host, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 67), note('c', 960, 71)])])
+  const at = id => host.querySelector('[data-el=paper] [data-note-id=' + id + '] rect')
+  press(host, 'a')
+  // The browser does not open its own menu.
+  expect(rightClick(at('b'))).toBe(false)
+  entry(host, '반음 올리기').click()
+  expect(host.querySelector('.ms-context-menu').hidden).toBe(true)
+  host.querySelector('[data-el=paper]').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, bubbles: true }))
+  rightClick(at('c'))
+  entry(host, '길게').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 960], [480, 68, 960], [960, 71, 960]] })
+})
+
+it('leaves a fret that is being typed alone until something is chosen from the menu', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 67)])])
+  const paper = field('paper'), ask = (key, target = paper) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  const head = () => host.querySelector('[data-el=paper] [data-note-id=a] rect')
+  press(host, 'a')
+  ask('5')
+  rightClick(head())
+  ask('Escape', document.activeElement)
+  expect([document.activeElement, field('undo').disabled]).toEqual([paper, true])
+  rightClick(head())
+  entry(host, '길게').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 69, 960]] })
+})
+
+it.each(['wheel', 'resize'])('does not apply a pending fret when %s dismisses the menu', async type => {
+  const { host, field } = await studio([lead([note('a', 0, 67)])])
+  const paper = field('paper')
+  press(host, 'a')
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }))
+  rightClick(paper.querySelector('[data-note-id=a] rect'))
+  const menu = host.querySelector('.ms-context-menu')
+  expect(menu.hidden).toBe(false)
+  if (type === 'wheel') paper.dispatchEvent(new WheelEvent(type, { bubbles: true }))
+  else window.dispatchEvent(new Event(type))
+  expect(menu.hidden).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+  // It is still being typed, and goes in as the focus leaves the score.
+  field('play').focus()
+  expect(field('undo').disabled).toBe(false)
+})
+
+it('does not apply a pending fret when opening a menu on another note', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 67), note('b', 480, 71)])])
+  const paper = field('paper')
+  press(host, 'a')
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }))
+  expect(rightClick(paper.querySelector('[data-note-id=b] rect'))).toBe(false)
+  const menu = host.querySelector('.ms-context-menu')
+  expect(menu.hidden).toBe(false)
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(menu.hidden).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+})
+
+it('deletes the bar in which a fret was being typed, not the one that the cursor goes on to', async () => {
+  const { host, field, bar, saved } = await studio([lead([note('b', 1920, 67)])])
+  bar(1)
+  // A whole note takes the cursor to the next bar.
+  host.querySelector('[data-tool=palette] button').click()
+  field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }))
+  // The key for a menu.
+  field('paper').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  entry(host, '마디 삭제').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 67, 480]] })
+})
+
+it('pastes into the bar and the track under a right click while the song stays where it is', async () => {
+  const move = vi.fn()
+  const { host, field, bar, saved } = await studio([lead([note('a', 0, 64)]), second([])], {
+    createPlayer: () => ({ play() {}, change() {}, move, stop() {}, close() {} }),
+  })
+  bar(1)
+  field('copyNotes').click()
+  const lane = field('tracks').querySelectorAll('canvas[data-range]')[1]
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+  const before = field('seek').value
+  rightClick(lane, { clientX: 300 })
+  expect(field('seek').value).toBe(before)
+  entry(host, '붙여넣기').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480]], Second: [[1920, 64, 480]] })
+})
+
+it('mutes the track under a right click, and lets the keyboard walk and leave the menu', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 64)]), second([note('x', 0, 50)])])
+  const rows = field('tracks').querySelectorAll('.ms-track-row')
+  rightClick(rows[1])
+  entry(host, '음소거').click()
+  expect([...rows].map(row => row.querySelector('[data-mix=mute]').getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+  rightClick(rows[1])
+  expect(entry(host, '음소거').getAttribute('aria-checked')).toBe('true')
+  const menu = host.querySelector('.ms-context-menu')
+  const key = name => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+  key('ArrowDown')
+  key('ArrowDown')
+  expect(document.activeElement).toBe(entry(host, '솔로'))
+  key('Escape')
+  expect(menu.hidden).toBe(true)
+})
+
 it('shows a button that somebody took out, also when the Studio is opened again', async () => {
   let kept = {}
   const buttons = { read: () => kept, write: chosen => { kept = chosen } }

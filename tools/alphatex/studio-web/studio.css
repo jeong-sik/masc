@@ -1,6 +1,7 @@
 @import './score-surface.css';
 @import './score-tools.css';
 @import './tool-choice.css';
+@import './context-menu.css';
 @import './midi-score.css';
 @import './roll-readout.css';
 @import './composition.css';

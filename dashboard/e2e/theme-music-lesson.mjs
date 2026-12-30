@@ -83,6 +83,26 @@ async function checkChoice(app, { el, directory }) {
   await el('toolChoice').locator('summary').click()
 }
 
+// A right click offers what can be done to the note under it, in sight on any screen.
+async function checkContextMenu(page, app, { note, directory }) {
+  const menu = app.locator('.ms-context-menu'), name = () => note(0).getAttribute('aria-label')
+  for (const [device, width] of [['desktop', 1440], ['phone', 390]]) {
+    await page.setViewportSize({ width, height: 844 })
+    const before = await name()
+    await note(0).click({ button: 'right' })
+    await menu.waitFor()
+    const box = await menu.boundingBox()
+    assert(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= 844, width + ' ' + JSON.stringify(box))
+    await app.screenshot({ path: join(directory, device + '-music-right-click.png'), animations: 'disabled' })
+    await menu.getByRole('menuitem', { name: '반음 올리기' }).click()
+    await menu.waitFor({ state: 'hidden' })
+    assert.notEqual(await name(), before)
+    await page.keyboard.press('Control+z')
+    assert.equal(await name(), before)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+}
+
 // Two versions of a bar change places in the score and stay within reach on a phone.
 async function checkVersions(page, app, { edit, bar, note, directory }) {
   const version = name => app.locator('[data-take=' + name + ']')
@@ -262,5 +282,6 @@ export async function checkLesson(page, app, directory) {
   await reach(4)
   await lesson('close').click()
   await el('lesson').waitFor({ state: 'hidden' })
+  await checkContextMenu(page, app, { note, directory })
   await checkVersions(page, app, { edit, bar, note, directory })
 }

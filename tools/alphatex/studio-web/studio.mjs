@@ -8,6 +8,7 @@ import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { keepMenusInside } from './menu-place.mjs'
+import { contextMenu, isMenuKey } from './context-menu.mjs'
 import { playbackPreparation } from './playback.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName, rollRows } from './piano-roll.mjs'
@@ -429,6 +430,17 @@ export function mountStudio(host, bridge) {
       return bridge.command({ op: 'record-diagnostic', event, outcome, reason })
     }).catch(() => {})
   }
+  const pointed = contextMenu(host.querySelector('.music-studio'), {
+    arrange: () => openRangeMenu(selectedTrack),
+    // The cursor moves on past a fret that goes in. What was chosen is about the place before that.
+    settle(control) {
+      const at = picked.length ? null : insertionPoint()
+      if (!notation.keepTyped()) return false
+      if (control === ui.insert) return true
+      if (at) placeEntry(at.tick, at.pitch, at.velocity, at.string)
+      return false
+    },
+  })
   const stopObservingGestures = observeStudioGestures(host, event =>
     diagnostic(event, 'unsupported', 'not_implemented'))
   async function saveProject(command) {
@@ -769,6 +781,12 @@ export function mountStudio(host, bridge) {
     seek,
     range: (id, start, end) => { if (!busy) selectRange(id, start, end) },
     rangeMenu: proposals && openRangeMenu,
+    menu(event, id, row, at) {
+      if (busy || !song) return
+      if (selectedTrack !== id) chooseTrack(id)
+      if (at === undefined) pointed.open(event, 'track', { place: row })
+      else openMenu(event, isMenuKey(event) ? undefined : { tick: at })
+    },
     rangeKey,
     mix: (id, action) => {
       const set = action === 'mute' ? mute : solo
@@ -855,6 +873,7 @@ export function mountStudio(host, bridge) {
       if (dragged) diagnostic('note_drag', outcome, reason)
     },
     enter: () => ui.insert.click(),
+    menu: openMenu,
     rest: () => editFromRoll(enterRest),
     tie: () => editFromRoll(tieNotes),
     quantize: () => editFromRoll(quantizeNotes),
@@ -917,7 +936,7 @@ export function mountStudio(host, bridge) {
       if (document.activeElement === from) ui.arrangePanel.querySelector('summary').focus()
     },
     focus() { if (view === 'score') ui.paper.focus({ preventScroll: true }) },
-    openRange: proposals && (at => openRangeMenu(selectedTrack, at)),
+    menu: openMenu,
     extend: direction => rangeKey(selectedTrack, direction, true),
     arrange: (text, invited) => proposals?.open(text, invited),
     clearSelection,
@@ -1951,10 +1970,32 @@ export function mountStudio(host, bridge) {
   function selectRange(id, start, end) {
     if (markRange(id, start, end)) drawNotation()
   }
-  function openRangeMenu(id, at) {
+  // What is under the pointer is picked as by a click, unless it is picked already.
+  // The song goes on where it is, and nothing is heard.
+  function pickUnder({ ids, tick: at, pitch, string }) {
+    if (ids) {
+      if (ids.every(id => picked.includes(id))) return
+      picked = ids
+      entry = null
+      markPickedBars()
+    } else {
+      if (pitch !== undefined) return placeEntry(at, pitch, insertionPoint().velocity, string)
+      picked = []
+      entry = null
+      if (!range || at < range.startTick || at >= range.endTick) markRange(selectedTrack, at, at)
+    }
+    drawRoll()
+  }
+  function openMenu(event, under) {
+    if (busy || inspecting || !song || song.kind === 'audio' || !track()) return
+    if (under) pickUnder(under)
+    if (!picked.length && !range) return
+    pointed.open(event, picked.length ? 'notes' : entry ? 'place' : 'bars', { hears: view === 'score' })
+  }
+  function openRangeMenu(id) {
     if (busy || !song || !proposals) return false
     if (selectedTrack !== id) chooseTrack(id)
-    if (!range || (at != null && (at < range.startTick || at >= range.endTick))) selectRange(id, at ?? tick, at ?? tick)
+    if (!range) selectRange(id, tick, tick)
     if (!range) return false
     proposals.open()
     diagnostic('context_menu', 'ok', 'arrangement_selection')
@@ -2338,9 +2379,10 @@ export function mountStudio(host, bridge) {
     return occurrences.find((b) => b.tick <= tick && tick < b.end) ??
       occurrences.find((b) => b.tick >= tick) ?? occurrences[0]
   }
-  if (proposals) ui.score.oncontextmenu = event => {
-    const bar = scoreBarAt(event)
-    if (bar && openRangeMenu(selectedTrack, bar.tick)) event.preventDefault()
+  ui.score.oncontextmenu = event => {
+    const bar = !isMenuKey(event) && scoreBarAt(event)
+    if (bar) openMenu(event, { tick: bar.tick })
+    else if (isMenuKey(event)) openMenu(event)
   }
   ui.score.onclick = event => {
     const bar = scoreBarAt(event)
@@ -3208,7 +3250,7 @@ export function mountStudio(host, bridge) {
   // the score, so it goes before a selection does. A menu that has the focus closes itself.
   function takeBack(e) {
     if (e.key !== 'Escape' || !hears(e)) return
-    const menu = e.target.closest('.ms-popover[open]')
+    const menu = e.target.closest('.ms-popover[open], .ms-context-menu')
     const closesManual = ui.manualMenu.open && (!menu || menu === ui.manualMenu)
     if (!e.repeat && !closesManual) return
     e.preventDefault()
@@ -3363,6 +3405,7 @@ export function mountStudio(host, bridge) {
     gpEditor?.destroy()
     midiScore?.destroy()
     printing.destroy()
+    pointed.destroy()
     notation.destroy()
     owner++
     stopWatchingWidth()

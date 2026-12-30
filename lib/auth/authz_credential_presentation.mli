@@ -63,6 +63,11 @@ val unreadable_to_string : unreadable -> string
     Of any other credential only the kind is said, and of none the secret. *)
 val to_string : t -> string
 
+(** [bearer_token field] extracts the trimmed non-empty token from an
+    [Authorization] header value with a case-insensitive [Bearer ] scheme
+    prefix, or [None] when the prefix does not match or the token is blank. *)
+val bearer_token : string -> string option
+
 (** Counts the credentials first, then reads the one that is there. A bearer
     is [Bearer], a space, and the token, with the scheme in any case; the
     token is read without the blanks around it. *)

@@ -644,9 +644,15 @@ let current_tool_identity_revision ~config ~keeper_name =
 ;;
 
 let snapshot_cleanup snapshot =
-  let descriptor = Unix.openfile snapshot [ Unix.O_RDONLY ] 0 in
-  Unix.set_close_on_exec descriptor;
-  let created = Unix.fstat descriptor in
+  let descriptor = Unix.openfile snapshot [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+  let created =
+    match Unix.fstat descriptor with
+    | created -> created
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      (try Unix.close descriptor with Unix.Unix_error _ -> ());
+      Printexc.raise_with_backtrace exn backtrace
+  in
   let claimed = Atomic.make false in
   let release () =
     if Atomic.compare_and_set claimed false true

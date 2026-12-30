@@ -87,6 +87,41 @@ let test_credential_source_precedence () =
     (Some "internal-token")
     (Server_auth.auth_token_from_request internal_after_malformed_authorization)
 
+let test_bearer_authorization_parsing () =
+  let whitespace_bearer = observer_request ~authorization:"Bearer   " () in
+  check (option string) "whitespace-only bearer is rejected" None
+    (Server_auth.auth_token_from_request whitespace_bearer);
+  check bool "whitespace-only bearer still counts as presented credential" true
+    (Server_auth.request_carries_auth_credential whitespace_bearer);
+  let empty_after_space = observer_request ~authorization:"Bearer " () in
+  check (option string) "empty bearer after space is rejected" None
+    (Server_auth.auth_token_from_request empty_after_space);
+  check bool "empty bearer after space still counts as presented credential" true
+    (Server_auth.request_carries_auth_credential empty_after_space);
+  let bare_scheme = observer_request ~authorization:"Bearer" () in
+  check (option string) "bare scheme without space is rejected" None
+    (Server_auth.auth_token_from_request bare_scheme);
+  let mixed_case_trimmed =
+    observer_request ~authorization:"bEaReR   secret-token \t " ()
+  in
+  check (option string) "case-insensitive bearer trims surrounding whitespace"
+    (Some "secret-token")
+    (Server_auth.auth_token_from_request mixed_case_trimmed);
+  let internal_after_blank_bearer =
+    observer_request
+      ~authorization:"Bearer   "
+      ~internal_token:"internal-token"
+      ()
+  in
+  check (option string) "blank bearer falls through to internal header"
+    (Some "internal-token")
+    (Server_auth.auth_token_from_request internal_after_blank_bearer);
+  check (option string) "SSOT bearer_token rejects whitespace-only" None
+    (Authz_credential_presentation.bearer_token "Bearer   ");
+  check (option string) "SSOT bearer_token parses mixed-case trimmed token"
+    (Some "secret-token")
+    (Authz_credential_presentation.bearer_token "bEaReR  secret-token ")
+
 let test_workspace_bound_read_preconditions () =
   with_temp_base_path @@ fun base_path ->
   Unix.mkdir (Filename.concat base_path ".masc") 0o700;
@@ -133,5 +168,7 @@ let () =
                  test_anonymous_public_read_preserves_hint
              ; test_case "credential precedence" `Quick
                  test_credential_source_precedence
+             ; test_case "bearer authorization parsing" `Quick
+                 test_bearer_authorization_parsing
              ] )
          ])

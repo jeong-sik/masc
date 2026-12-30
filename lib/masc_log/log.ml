@@ -435,7 +435,7 @@ module Ring = struct
       (* Keep the output channel write-only: a FIFO must still fail with
          EPIPE when its reader disappears. Nonblocking open also avoids
          waiting if an external rename replaces this path with a FIFO. *)
-      let reader = Unix.openfile path [Unix.O_RDONLY; Unix.O_NONBLOCK] 0 in
+      let reader = Unix.openfile path [Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
       Fun.protect ~finally:(fun () -> Unix.close reader) (fun () ->
         let reader_stat = Unix.LargeFile.fstat reader in
         if reader_stat.st_dev <> writer_stat.st_dev
@@ -471,10 +471,19 @@ module Ring = struct
        retries later. *)
     let fd =
       Unix.openfile path
-        [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND; Unix.O_NONBLOCK ]
+        [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND; Unix.O_NONBLOCK; Unix.O_CLOEXEC ]
         0o600 in
-    Unix.clear_nonblock fd;
-    let oc = Unix.out_channel_of_descr fd in
+    let oc =
+      match
+        Unix.clear_nonblock fd;
+        Unix.out_channel_of_descr fd
+      with
+      | oc -> oc
+      | exception exn ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          (try Unix.close fd with Unix.Unix_error _ -> ());
+          Printexc.raise_with_backtrace exn backtrace
+    in
     match seal_regular_file_tail path oc with
     | () -> (oc, date)
     | exception exn ->

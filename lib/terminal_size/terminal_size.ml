@@ -26,7 +26,7 @@ let rec first_measured = function
    is an answer of [None], not an error to raise at a caller who only asked how
    wide the window is. *)
 let controlling_terminal_size () =
-  match Unix.openfile "/dev/tty" [ Unix.O_RDONLY ] 0 with
+  match Unix.openfile "/dev/tty" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
   | exception Unix.Unix_error _ -> None
   | fd -> Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> size_of_fd fd)
 ;;

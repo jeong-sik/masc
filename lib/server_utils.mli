@@ -21,6 +21,20 @@ val query_param : Httpun.Request.t -> string -> string option
     Empty values render as [Some ""] — callers must trim if they
     want empty-as-absent semantics. *)
 
+val query_params : Httpun.Request.t -> (string * string) list
+(** [query_params request] decodes every non-empty [key=value] (or bare [key])
+    query segment of [request] in order, preserving duplicates. Both keys and
+    values decode [+] as space and percent-escapes; bare keys yield [""].
+    Fragments starting at ['#'] are ignored. *)
+
+val single_query_param :
+  Httpun.Request.t ->
+  string ->
+  (string option, [ `Duplicate of string ]) result
+(** [single_query_param request key] returns [Ok None] when [key] is absent,
+    [Ok (Some value)] when it occurs once (decoding [+] and percent-escapes),
+    and [Error (`Duplicate key)] when it occurs more than once. *)
+
 val int_param : name:string -> string option -> (int option, string) result
 (** [int_param ~name raw] reads a query value as decimal digits with an
     optional leading [-]. An absent value is [Ok None]; one that does not

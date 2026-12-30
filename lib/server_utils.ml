@@ -9,9 +9,9 @@ let plus_to_space s =
 let decode_query_component s =
   Uri.pct_decode (plus_to_space s)
 
-let query_segments target =
+let raw_query_string target =
   match String.index_opt target '?' with
-  | None -> []
+  | None -> None
   | Some mark ->
     let start = mark + 1 in
     let stop =
@@ -19,7 +19,14 @@ let query_segments target =
       | Some hash -> hash
       | None -> String.length target
     in
-    String.sub target start (stop - start)
+    Some (String.sub target start (stop - start))
+;;
+
+let query_segments target =
+  match raw_query_string target with
+  | None -> []
+  | Some raw ->
+    raw
     |> String.split_on_char '&'
     |> List.map (fun segment ->
       let raw_key =
@@ -84,6 +91,35 @@ let query_param_from_target target key =
 
 let query_param request key =
   query_param_from_target request.Httpun.Request.target key
+;;
+
+let query_params (request : Httpun.Request.t) =
+  match raw_query_string request.Httpun.Request.target with
+  | None | Some "" -> []
+  | Some raw ->
+    raw
+    |> String.split_on_char '&'
+    |> List.filter_map (fun segment ->
+      if String.equal segment "" then None
+      else
+        match String.index_opt segment '=' with
+        | Some eq ->
+          Some
+            ( decode_query_component (String.sub segment 0 eq)
+            , decode_query_component
+                (String.sub segment (eq + 1) (String.length segment - eq - 1)) )
+        | None -> Some (decode_query_component segment, ""))
+;;
+
+let single_query_param request key =
+  match
+    List.filter_map
+      (fun (k, v) -> if String.equal k key then Some v else None)
+      (query_params request)
+  with
+  | [] -> Ok None
+  | [ value ] -> Ok (Some value)
+  | _ :: _ :: _ -> Error (`Duplicate key)
 ;;
 
 (* [int_of_string_opt] alone also reads [0x10], [1_000] and [+5]. *)

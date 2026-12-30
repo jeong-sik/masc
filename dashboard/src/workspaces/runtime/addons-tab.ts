@@ -1750,7 +1750,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && Array.isArray(waits) && waits.length > 0
     && observedRuns.filter(run => run.progress.modelWait).length === waits.length
   const queue = !rackError && selectedInstance && html`
-    <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />`
+    <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')}
+      retryBinding=${playerTarget && canWriteWorkspaceContent(session) && restartRequest === null
+        && selectedModule?.enabled !== false ? () => void handleObserve(selectedInstance.instance_id) : undefined}
+      retrying=${observingIds.has(selectedInstance.instance_id)} />`
   const installationInfo = html`
     ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
       <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}

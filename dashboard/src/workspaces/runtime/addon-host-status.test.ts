@@ -40,6 +40,38 @@ it('keeps the operator refresh available when a partial listing has no visible w
   expect(screen.queryByRole('region', { name: 'Add-on 요청' })).toBeNull()
 })
 
+it('only offers binding recovery for the live failed worker that can accept it', () => {
+  const refresh = vi.fn()
+  const retry = vi.fn()
+  const failed = { ...worker, phase: { kind: 'failed' }, observation_seq: 0 }
+  const blocked = { cycles: 0, waiting: [], waiting_complete: false, can_retry_binding: true }
+  const panel = (instance: LaneAddonInstanceRow, retryBinding?: () => void) =>
+    html`<${AddonHostStatus} instance=${instance} refresh=${refresh} retryBinding=${retryBinding} />`
+  const view = render(panel({ ...failed, host_requests: blocked }))
+  expect(screen.queryByRole('button', { name: '관측 다시 요청' })).toBeNull()
+  for (const item of [
+    { ...failed, host_requests: blocked, incarnation: '' },
+    { ...failed, host_requests: { ...blocked, can_retry_binding: false } },
+    { ...failed, host_requests: { ...blocked, cycles: 1 } },
+    { ...worker, host_requests: blocked },
+  ]) {
+    view.rerender(panel(item, retry))
+    expect(screen.queryByRole('button', { name: '관측 다시 요청' })).toBeNull()
+  }
+  expect(retry).not.toHaveBeenCalled()
+  view.rerender(panel({ ...failed, host_requests: blocked }, retry))
+  fireEvent.click(screen.getByRole('button', { name: '관측 다시 요청' }))
+  expect(retry).toHaveBeenCalledOnce()
+  expect(refresh).not.toHaveBeenCalled()
+  view.rerender(panel({ ...failed, host_requests: blocked, stopping: true }, retry))
+  expect(screen.getByRole('status').textContent).toContain('중지 중')
+  expect(screen.queryByRole('button')).toBeNull()
+  view.rerender(panel({ ...failed, runtime_presence: 'retained', host_requests: blocked }, retry))
+  expect(screen.getByRole('status').textContent).toContain('종료')
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(retry).toHaveBeenCalledOnce()
+})
+
 it('identifies a failed worker separately from the last known queue without leaking diagnostics', () => {
   const refresh = vi.fn()
   const hostRequests = { issue: { kind: 'listing_refused' },

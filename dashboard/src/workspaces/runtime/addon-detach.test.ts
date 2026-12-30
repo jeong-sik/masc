@@ -152,10 +152,14 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     expect(detachPosts).toEqual(['worker-a', 'worker-b'])
   })
 
-  it('blocks duplicate POSTs on handleObserve while in flight and re-enables in finally', async () => {
+  it.each(['attached', 'failed'])('only sends one observation at a time for a %s worker', async (phase) => {
+    const instance = makeUndeclaredWorker('worker-a', 'Worker A')
     const rack = {
       configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
-      instances: [makeUndeclaredWorker('worker-a', 'Worker A')],
+      instances: [phase === 'attached' ? instance : {
+        ...instance, phase: { kind: phase }, observation_seq: 0,
+        host_requests: { cycles: 0, waiting_complete: false, can_retry_binding: true, waiting: [] },
+      }],
       rows: [],
       coverage: [],
     }
@@ -185,8 +189,14 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     await waitFor(() => expect(moduleBtn()).not.toBeNull())
     fireEvent.click(moduleBtn()!)
 
-    const observeBtn = () => screen.getByRole<HTMLButtonElement>('button', { name: /상태 갱신|갱신하는 중…/ })
+    const observeBtn = () => screen.getByRole<HTMLButtonElement>('button', {
+      name: phase === 'attached' ? /상태 갱신|갱신하는 중…/ : /관측 다시 요청|관측 요청 중…/,
+    })
     await waitFor(() => expect(observeBtn()).toBeTruthy())
+    if (phase === 'failed') {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '요청 상태 다시 불러오기' })) })
+      expect(observePosts).toEqual([])
+    }
 
     // Synchronous double-click fires only one observe POST.
     fireEvent.click(observeBtn())
@@ -195,12 +205,14 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     expect(observePosts).toEqual(['worker-a'])
     expect(observeBtn().disabled).toBe(true)
     expect(observeBtn().getAttribute('aria-busy')).toBe('true')
+    if (phase === 'failed') expect(observeBtn().textContent).toContain('관측 요청 중')
 
     await act(async () => {
       finishObserve!(json({ error: 'observe timeout' }, 503))
     })
     await waitFor(() => expect(observeBtn().disabled).toBe(false))
     expect(observeBtn().getAttribute('aria-busy')).toBe('false')
+    if (phase === 'failed') expect(observeBtn().textContent).toContain('관측 다시 요청')
     expect(observePosts).toEqual(['worker-a'])
   })
 })

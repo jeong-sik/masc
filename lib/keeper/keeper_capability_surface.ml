@@ -62,10 +62,13 @@ let valid_skill_availability
     | None | Some _ -> Not_model_invocable
 ;;
 
-let skill_capability ~skill_names ~skill_projection = function
+let skill_capability ~withheld_skill_sources ~skill_names ~skill_projection = function
   | Keeper_skill_inventory.Valid valid as item ->
+    let source = Skill_source_config.source_id_to_string valid.reference.identity.source_id in
     let availability =
-      valid_skill_availability ~skill_names ~skill_projection valid
+      if List.mem source withheld_skill_sources
+      then Denied_by_profile
+      else valid_skill_availability ~skill_names ~skill_projection valid
     in
     { identity = Exact_skill item
     ; exposure =
@@ -125,6 +128,7 @@ let create_with_descriptors_policy
       ~tool_descriptors
       ~tool_allow
       ~tool_deny
+      ~withheld_skill_sources
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
@@ -216,7 +220,9 @@ let create_with_descriptors_policy
   in
   let effective_skill_names = if skills_offered then skill_names else Some [] in
   let effective_global_catalog =
-    if skills_offered then global_skill_catalog else Keeper_skill_catalog.empty
+    if skills_offered
+    then Keeper_skill_catalog.without withheld_skill_sources global_skill_catalog
+    else Keeper_skill_catalog.empty
   in
   let skill_projection =
     Keeper_skill_catalog.project_turn
@@ -244,7 +250,7 @@ let create_with_descriptors_policy
     then []
     else
       Keeper_skill_inventory.items skill_inventory
-      |> List.map (skill_capability ~skill_names ~skill_projection)
+      |> List.map (skill_capability ~withheld_skill_sources ~skill_names ~skill_projection)
       |> fun capabilities ->
       capabilities
       @ missing_skill_capabilities
@@ -275,6 +281,7 @@ let create_with_descriptors
     ~tool_descriptors
     ~tool_allow:None
     ~tool_deny
+    ~withheld_skill_sources:[]
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory
@@ -295,6 +302,7 @@ let create_with_policy
     ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
     ~tool_allow:None
     ~tool_deny
+    ~withheld_skill_sources:[]
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory

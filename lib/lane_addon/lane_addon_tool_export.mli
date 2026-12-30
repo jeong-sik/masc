@@ -45,7 +45,9 @@ val effect_kind : t -> Outside_text_laws.effect_kind
 val tool_callers : t -> Lane_addon_types.tool_callers
 (** The [world.tools.callers] policy declared by the owning package. *)
 val permits_principal : Lane_addon_call_context.principal -> Lane_addon_types.tool_callers -> bool
-(** Whether [principal] may discover and invoke tools under [tool_callers]. *)
+(** Whether a caller of this kind may discover and invoke tools under
+    [tool_callers]. Which Keepers may use Mac apps is asked where the
+    installations are read ({!Lane_addon_instance.offers}). *)
 
 type conflict_reason = Reserved_host_name | Multiple_installations
 type conflict = { name : string; instances : string list; reason : conflict_reason }

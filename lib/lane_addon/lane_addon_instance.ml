@@ -520,12 +520,28 @@ let unready_of (e : entry) reason = {
   tool_callers = e.package.tool_callers;
   service = e.package.worker_service; reason }
 let unready_message e reason = Lane_addon_unready.message (unready_of e reason)
-(* One pass over the entries this caller may read: the usable ones with their
-   connection, and every other non-detached one with why it cannot serve. *)
+(* The settings of a Keeper are read above this library, so the server says at
+   its start how. Before that no Keeper may use Mac apps. *)
+let mac_apps_switch = ref (fun ~base_path:_ ~keeper_name:_ -> false)
+let install_mac_apps_switch read = mac_apps_switch := read
+
+let offers m access (package : Lane_addon_types.package) =
+  match package.tool_callers with
+  | Lane_addon_types.Any_caller | Keeper_only -> true
+  | Keeper_with_mac_apps ->
+      (match access with
+       | Lane_addon_sources.Operator_configuration -> true
+       | Keeper keeper_name -> !mac_apps_switch ~base_path:m.base_path ~keeper_name
+       | Unauthenticated -> false)
+
+(* One pass over the entries whose tools this caller may have: the usable ones
+   with their connection, and every other non-detached one with why it cannot
+   serve. The tools of a turn, the tools of the MCP server and each call are
+   all read here. *)
 type live_reading = { ready : (entry * owned_connection) list; unready : Lane_addon_unready.t list }
 let live_reading m access =
   let ready, unready = List.fold_left (fun (ready, unready) (e : entry) ->
-    if not (Lane_addon_visibility.can_read access e.visibility) then (ready, unready)
+    if not (Lane_addon_visibility.can_read access e.visibility && offers m access e.package) then (ready, unready)
     else match readiness e with
       | Ready connection -> ((e, connection) :: ready, unready)
       | Unready reason -> (ready, unready_of e reason :: unready)

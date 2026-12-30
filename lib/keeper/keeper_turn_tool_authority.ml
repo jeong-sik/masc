@@ -15,10 +15,15 @@ let live_descriptors ~config ~keeper_name ~exports =
   @ List.map Keeper_lane_addon_descriptor.create exports
 ;;
 
-type t = { descriptors : Keeper_tool_descriptor.t list }
+type t =
+  { descriptors : Keeper_tool_descriptor.t list
+  ; withheld_skill_sources : string list
+  }
 
 let capture_with_exports ~config ~keeper_name ~exports =
-  { descriptors = live_descriptors ~config ~keeper_name ~exports }
+  { descriptors = live_descriptors ~config ~keeper_name ~exports
+  ; withheld_skill_sources = Keeper_lane_addon_runtime.withheld_skill_sources ~config ~keeper_name
+  }
 ;;
 
 let capture ~config ~keeper_name =

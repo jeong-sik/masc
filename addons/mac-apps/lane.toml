@@ -18,7 +18,8 @@ directory = "skills"
 # The worker reads the arguments itself and says which step is wrong, so no hook reads them before.
 [world.tools]
 invocation = "host_context"
-callers = "keeper"
+# Only the Keepers whose settings turn `mac_apps` on get these tools and this Skill.
+callers = "keeper_with_mac_apps"
 export = ["mac_windows", "mac_look", "mac_run"]
 read_tools = ["mac_windows", "mac_look"]
 

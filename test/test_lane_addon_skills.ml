@@ -396,6 +396,37 @@ let test_failed_observation_and_manual_sources_remain_exported () =
     ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id", `String manual]);
     await clock (fun () -> instance fixture manual |> member "phase" |> json_string "kind" = "detached"))
 
+let test_a_keeper_without_mac_apps_is_not_told_how () = with_fixture (fun clock fixture ->
+  let manifest = Filename.concat fixture.package "lane.toml" in
+  write manifest (read manifest ^ {|
+[world.tools]
+callers = "keeper_with_mac_apps"
+export = ["masc_msx_step"]
+|});
+  Lane_addon_instance.install_mac_apps_switch (fun ~base_path:_ ~keeper_name -> String.equal keeper_name "with-apps");
+  ignore (reconcile fixture);
+  await_observer clock fixture;
+  let catalog, _diagnostics = Catalog.of_snapshot (snapshot fixture) in
+  let told who access expected =
+    let withheld = Lane_addon_exports.withheld_skill_sources ~config:fixture.config ~access in
+    let over_mcp method_ params =
+      Mcp_skill_methods.handle ~base_path:fixture.config.base_path ~withheld ~id:(`Int 1) method_ params in
+    let sorted = List.sort String.compare in
+    check (list string) (who ^ " in a turn") expected
+      (Catalog.without withheld catalog |> Catalog.skills
+       |> List.map (fun (skill : Catalog.skill) -> skill.name) |> sorted);
+    check (list string) (who ^ " over MCP") expected
+      (over_mcp Mcp_skill_methods.List None |> member "result" |> values "skills"
+       |> List.map (json_string "name") |> sorted);
+    check bool (who ^ " reads it over MCP") (List.mem "observation-rows" expected)
+      (over_mcp Mcp_skill_methods.Get (Some (`Assoc ["name", `String "observation-rows"]))
+       |> member "result" <> `Null) in
+  let every_skill = ["observation-rows"; "ordinary-guide"] in
+  told "a Keeper with Mac apps" (Lane_addon_sources.Keeper "with-apps") every_skill;
+  told "the operator, who sets them up" Lane_addon_sources.Operator_configuration every_skill;
+  told "any other Keeper" (Lane_addon_sources.Keeper "never-asked") ["ordinary-guide"];
+  detach clock fixture)
+
 let test_machine_package_skills_follow_attachment () =
   List.iter (fun (package_folder, names) ->
     let package_files = "lane.toml" :: List.map (fun name -> "skills/" ^ name ^ "/SKILL.md") names in
@@ -426,6 +457,7 @@ let test_machine_package_skills_follow_attachment () =
 let () = run "Lane package Skill workflow"
   ["declaration to existing reader", [
     test_case "machine package instructions follow attachment" `Quick test_machine_package_skills_follow_attachment;
+    test_case "a Keeper without Mac apps is not told how to use them" `Quick test_a_keeper_without_mac_apps_is_not_told_how;
     test_case "disabled cleanup withdraws discovery until replacement" `Quick test_disabled_cleanup_withdraws_skill_until_replacement;
     test_case "non-stopping failures and manual sources remain available" `Quick test_failed_observation_and_manual_sources_remain_exported;
     test_case "catalog, exact body/resource bytes and existing controls" `Quick test_declaration_catalog_and_resources;

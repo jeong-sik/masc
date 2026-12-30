@@ -322,6 +322,7 @@ let test_config_schema_server_to_tui_roundtrip () =
               ; "keeper.tools.deny"
               ; "keeper.tools.attached_allow"
               ; "keeper.tools.attached_loading"
+              ; "keeper.tools.mac_apps"
               ; "keeper.skills.names"
               ];
             Alcotest.(check bool)

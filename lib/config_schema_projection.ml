@@ -1616,6 +1616,10 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
              (Keeper_types_profile.attached_tool_loading_to_string
                 Keeper_types_profile.Attached_deferred))
         ~description:"How attached-service tool schemas load on a turn (deferred | eager)"
+    | Tools_mac_apps ->
+      field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.Boolean
+        ~default_value:(Val_bool false)
+        ~description:"See and use the apps of the Mac that masc runs on"
     | Skills_names ->
       field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])

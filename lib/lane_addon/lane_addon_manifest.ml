@@ -353,11 +353,12 @@ let inspect ~path =
     let* tool_callers = match List.assoc_opt "callers" tool_fields with
       | None | Some (Otoml.TomlString "any") -> Ok Any_caller
       | Some (Otoml.TomlString "keeper") -> Ok Keeper_only
+      | Some (Otoml.TomlString "keeper_with_mac_apps") -> Ok Keeper_with_mac_apps
       | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
       | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
       | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
       | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTable _)
-      | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "world.tools.callers requires any or keeper" in
+      | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "world.tools.callers requires any, keeper or keeper_with_mac_apps" in
     let* exported_tools = match List.assoc_opt "export" tool_fields with
       | None when tool_fields = [] -> Ok []
       | Some (Otoml.TomlArray values) ->

@@ -36,6 +36,11 @@ type t =
   | Tools_attached_allow
   | Tools_attached_loading
       (** How attached-service schemas load on a turn ([deferred] | [eager]). *)
+  | Tools_mac_apps
+      (** [true] lets this Keeper see and use the apps of the Mac that masc runs
+          on. Only its tools and Skills need it: the [mac-apps] Add-on itself is
+          there for every Keeper that gets the switch
+          ([world.tools.callers = "keeper_with_mac_apps"]). *)
   | Skills_names
   | Voice_always_allow
   | Telemetry_feedback_enabled

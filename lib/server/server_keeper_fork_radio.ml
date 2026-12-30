@@ -50,6 +50,7 @@ let surface ~config ~exports (meta : Keeper_meta_contract.keeper_meta)
     ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
     ~tool_descriptors:frozen.descriptors
     ~tool_allow:profile.tool_allow ~tool_deny:profile.tool_deny
+    ~withheld_skill_sources:frozen.withheld_skill_sources
     ~skill_names:profile.skill_names
     ~global_skill_catalog ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
 ;;

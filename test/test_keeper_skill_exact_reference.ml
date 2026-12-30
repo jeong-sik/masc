@@ -593,7 +593,7 @@ plugins = ["authoring"]
     run_skill_tool tool (`Assoc (("file", `String "references/PROOF.md") :: fields))
   in
   let get () =
-    Masc.Mcp_skill_methods.handle ~base_path ~id:(`Int 1) Get
+    Masc.Mcp_skill_methods.handle ~base_path ~withheld:[] ~id:(`Int 1) Get
       (Some (`Assoc [ "name", `String "guide" ]))
   in
   check string "resource is initially available" "public" (read ());

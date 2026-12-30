@@ -2443,6 +2443,77 @@ export = [%S]
   detach config live_id;
   await_phase clock config live_id "detached")
 
+(* The settings of a Keeper are read at every listing and every call, so a turn that began with the tools loses
+   them with the switch. *)
+let test_mac_apps_go_to_the_keepers_that_have_the_switch () = with_fixture (fun env sw config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
+  Lane_addon_instance.install_mac_apps_switch Keeper_lane_addon_runtime.may_use_mac_apps;
+  let keeper name tools =
+    let meta = unwrap (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name",`String name;"trace_id",`String ("trace-" ^ name)])) in
+    let record = Keeper_types_profile.keeper_meta_path config name in
+    Fs_compat.mkdir_p (Filename.dirname record);
+    Fs_compat.save_file record (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta));
+    let settings = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path name in
+    Fs_compat.mkdir_p (Filename.dirname settings);
+    write settings ("[keeper]\ninstructions = \"Look after the desk.\"\n" ^ tools) in
+  let off = "[keeper.tools]\nmac_apps = false\n" in
+  keeper "with-apps" "[keeper.tools]\nmac_apps = true\n"; keeper "turned-off" off; keeper "never-asked" "";
+  let tool_name = "fixture_mac_look" in
+  let path = manifest dir "good" in
+  let original = In_channel.with_open_bin path In_channel.input_all in
+  write path (original ^ Printf.sprintf {|
+[world.tools]
+invocation = "host_context"
+callers = "keeper_with_mac_apps"
+export = [%S]
+|} tool_name);
+  let id = unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
+    "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
+  await clock (fun () -> int "observation_seq" (instance config id) > 0);
+  let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
+  let request sender method_ fields =
+    let metadata = `Assoc [
+      "io.modelcontextprotocol/protocolVersion", `String "2026-07-28";
+      "io.modelcontextprotocol/clientCapabilities", `Assoc [];
+      "io.modelcontextprotocol/clientInfo", `Assoc [
+        "name", `String "lane-addon-fixture"; "version", `String "1"]] in
+    Mcp_server_eio.handle_request ~profile:Mcp_server_eio.Full ~clock ~sw ~sender server
+      (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
+        "method",`String method_; "params",`Assoc (("_meta",metadata)::fields)])) in
+  let bearer name = Masc_test_deps.gate_principal ~role:Masc_domain.Worker name in
+  let over_mcp sender = request sender "tools/list" ["names",`List [`String tool_name]]
+    |> member "result" |> member "tools" |> Yojson.Safe.Util.to_list |> List.map (text "name") in
+  let in_a_turn name = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:name).exports in
+  let gets name expected =
+    check (list string) (name ^ " in a turn") expected
+      (List.map (fun (export : Lane_addon_exports.tool_export) -> export.tool.name) (in_a_turn name));
+    check (list string) (name ^ " over MCP") expected (over_mcp (bearer name)) in
+  gets "with-apps" [tool_name]; gets "turned-off" []; gets "never-asked" [];
+  check (list string) "the operator sets it up and has no such tool" [] (over_mcp Masc_test_deps.operator_principal);
+  let reached call =
+    let before = List.length !(state.principals) in
+    let went = call () in
+    went, List.length !(state.principals) - before in
+  let export = List.hd (in_a_turn "with-apps") in
+  let in_turn name = reached (fun () ->
+    match (Keeper_lane_addon_runtime.call ~config ~keeper_name:name ~export ~arguments:(`Assoc [])).disposition with
+    | Tool_result.Completed () -> true | _ -> false) in
+  let by_name name = reached (fun () ->
+    let reply = request (bearer name) "tools/call" ["name",`String tool_name;"arguments",`Assoc []] in
+    member "error" reply = `Null && member "isError" (member "result" reply) <> `Bool true) in
+  let outcome = pair bool Alcotest.int in
+  check outcome "the Keeper with the switch uses it" (true, 1) (in_turn "with-apps");
+  check outcome "and over MCP" (true, 1) (by_name "with-apps");
+  check outcome "a Keeper cannot use what another was handed" (false, 0) (in_turn "never-asked");
+  check outcome "nor by its name" (false, 0) (by_name "never-asked");
+  keeper "with-apps" off;
+  gets "with-apps" [];
+  check outcome "a turn that has the tool loses it with the switch" (false, 0) (in_turn "with-apps");
+  detach config id;
+  await_phase clock config id "detached")
+
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
@@ -3414,6 +3485,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_only_the_operators_package_names_a_read;
   test_case "keeper-only tool exports stay off non-Keeper MCP callers" `Quick
     test_keeper_only_tool_exports_stay_off_non_keeper_mcp;
+  test_case "Mac apps go to the Keepers that have the switch" `Quick
+    test_mac_apps_go_to_the_keepers_that_have_the_switch;
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;

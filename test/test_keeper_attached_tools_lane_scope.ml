@@ -140,6 +140,7 @@ let with_bundle
       ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
       ~tool_allow
       ~tool_deny:[]
+      ~withheld_skill_sources:[]
       ~skill_names:None
       ~global_skill_catalog:skill_catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)

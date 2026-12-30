@@ -25,6 +25,7 @@ type t =
   | Tools_deny
   | Tools_attached_allow
   | Tools_attached_loading
+  | Tools_mac_apps
   | Skills_names
   | Voice_always_allow
   | Telemetry_feedback_enabled
@@ -70,6 +71,7 @@ let table_and_key = function
   | Tools_deny -> tools, "deny"
   | Tools_attached_allow -> tools, "attached_allow"
   | Tools_attached_loading -> tools, "attached_loading"
+  | Tools_mac_apps -> tools, "mac_apps"
   | Skills_names -> skills, "names"
   | Voice_always_allow -> keeper, "voice_always_allow"
   | Telemetry_feedback_enabled -> keeper, "telemetry_feedback_enabled"
@@ -103,6 +105,7 @@ let kind = function
   | Tools_attached_loading -> String
   | Always_allow
   | Tools_masc_enabled
+  | Tools_mac_apps
   | Voice_always_allow
   | Telemetry_feedback_enabled
   | Meter
@@ -141,6 +144,7 @@ let reload_scope = function
   | Tools_deny
   | Tools_attached_allow
   | Tools_attached_loading
+  | Tools_mac_apps
   | Skills_names
   | Telemetry_feedback_enabled
   | Telemetry_feedback_window_hours

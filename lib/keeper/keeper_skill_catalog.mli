@@ -88,6 +88,10 @@ val exact_is_executable : turn_projection -> Skill_reference.t -> bool
 
 val empty : t
 val skills : t -> skill list
+
+val without : string list -> t -> t
+(** The catalog without the Skills that come from these source ids. *)
+
 val find : t -> string -> skill option
 val instruction_entries : t -> (string * string * string) list
 val error_code : error -> string

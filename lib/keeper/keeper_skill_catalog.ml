@@ -82,6 +82,15 @@ let empty = []
 
 let skills catalog = catalog
 
+let without sources =
+  List.filter (fun (skill : skill) ->
+    not
+      (Option.exists
+         (fun (reference : Skill_reference.t) ->
+            List.mem (Skill_source_config.source_id_to_string reference.identity.source_id) sources)
+         skill.reference))
+;;
+
 let provenance_of_entry snapshot (entry : Skill_catalog_snapshot.entry) =
   let resource_read_max_bytes =
     match Skill_catalog_snapshot.config_state snapshot with

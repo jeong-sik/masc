@@ -7,6 +7,14 @@ let snapshot ~config ~keeper_name =
     (Lane_addon_tool_export.conflict_to_string conflict)) snapshot.conflicts;
   snapshot
 
+let may_use_mac_apps ~base_path ~keeper_name =
+  match Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path ~base_path keeper_name with
+  | Ok { mac_apps = Some true; _ } -> true
+  | Ok { mac_apps = Some false | None; _ } | Error _ -> false
+
+let withheld_skill_sources ~config ~keeper_name =
+  Lane_addon_exports.withheld_skill_sources ~config ~access:(Lane_addon_sources.Keeper keeper_name)
+
 let still_starting ~config ~keeper_name =
   Lane_addon_configuration_pass.still_starting ~config ~access:(Lane_addon_sources.Keeper keeper_name)
 

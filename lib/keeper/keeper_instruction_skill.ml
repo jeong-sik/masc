@@ -305,8 +305,12 @@ let uncarried_skill_text ~skill_row_for_name name =
        Printf.sprintf
          "this keeper's profile names a Skill %s that no source holds"
          named
+     | Keeper_capability_surface.Denied_by_profile ->
+       Printf.sprintf
+         "a Skill named %s is in the catalog, but it is about tools that this keeper's \
+          settings do not turn on"
+         named
      | Keeper_capability_surface.Active
-     | Keeper_capability_surface.Denied_by_profile
      | Keeper_capability_surface.Github_reader_not_ready _ ->
        Printf.sprintf "a Skill named %s is in the catalog, but it is not carried" named)
 ;;

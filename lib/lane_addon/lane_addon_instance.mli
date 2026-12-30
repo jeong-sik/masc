@@ -53,6 +53,10 @@ val install_change_observer : (base_path:string -> unit) -> unit
 (** Called after an instance's record was committed, a retained record was
     published or removed, or the declarations were reconciled. *)
 
+val install_mac_apps_switch : (base_path:string -> keeper_name:string -> bool) -> unit
+(** How to read whether a Keeper's settings let it use the apps of this Mac.
+    Before this is called, no Keeper may. *)
+
 type host_issue =
   | Listing_failed of string
   | Listing_refused of string
@@ -432,9 +436,16 @@ val unready_of : entry -> Lane_addon_unready.reason -> Lane_addon_unready.t
 
 val unready_message : entry -> Lane_addon_unready.reason -> string
 
+val offers : manager -> Lane_addon_sources.access -> Lane_addon_types.package -> bool
+(** Whether a caller with this authority may have the package's tools at all.
+    A package for Keepers with Mac apps is there for the operator, who sets it
+    up, and for the Keepers whose settings turn it on. *)
+
 type live_reading = { ready : (entry * owned_connection) list; unready : Lane_addon_unready.t list }
 
 val live_reading : manager -> Lane_addon_sources.access -> live_reading
+(** The installations that this authority may read and whose tools it may have
+    ({!offers}). Every list of tools and every call of one goes through it. *)
 
 val failed_state :
   Lane_addon_lifecycle.state -> Lane_addon_lifecycle.failure -> Lane_addon_lifecycle.state

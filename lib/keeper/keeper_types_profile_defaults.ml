@@ -71,6 +71,9 @@ type keeper_profile_defaults = {
      admits. [None] admits every model-visible descriptor; [Some []] admits
      none while keeping attached services active. [tool_deny] narrows it. *)
   tool_allow : string list option;
+  (* Whether this Keeper gets the tools and Skills that see and use the apps of
+     the Mac that masc runs on. [None] is no. *)
+  mac_apps : bool option;
   (* Built-in tools this keeper never offers the model, named by their
      model-visible name (e.g. ["keeper_fork"; "masc_keeper_delegate"]).
      Absent and explicit [] both deny nothing, so unlike [skill_names] this is
@@ -115,6 +118,7 @@ let empty_keeper_profile_defaults =
     attached_tool_allow = None;
     attached_tool_loading = None;
     tool_allow = None;
+    mac_apps = None;
     tool_deny = [];
     mcp_servers = [];
     meter = None;

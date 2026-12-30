@@ -108,10 +108,10 @@ let project
       ~(tool_authority : Keeper_turn_tool_authority.t option)
       ~skill_snapshot
   =
-  let tool_descriptors = match tool_authority with
-    | Some authority -> authority.Keeper_turn_tool_authority.descriptors
+  let tool_descriptors, withheld_skill_sources = match tool_authority with
+    | Some { Keeper_turn_tool_authority.descriptors; withheld_skill_sources } -> descriptors, withheld_skill_sources
     | None -> Keeper_tool_descriptor.all_descriptors ()
-        @ List.map Keeper_lane_addon_descriptor.create lane_addon_exports in
+        @ List.map Keeper_lane_addon_descriptor.create lane_addon_exports, [] in
   let skill_resource_read_max_bytes =
     match Skill_catalog_snapshot.config_state skill_snapshot with
     | Configured { config; _ } ->
@@ -130,6 +130,7 @@ let project
         ~tool_descriptors
         ~tool_allow
         ~tool_deny
+        ~withheld_skill_sources
         ~skill_names
         ~global_skill_catalog
         ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)

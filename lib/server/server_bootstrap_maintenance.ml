@@ -44,6 +44,7 @@ let restore_provider_usage config =
 let register_lane_addon_runners ~net ~(config : Workspace.config) =
   Lane_addon_exports.register_skill_export_handler
     Server_skill_snapshot_runtime.publish_lane_skills;
+  Lane_addon_instance.install_mac_apps_switch Keeper_lane_addon_runtime.may_use_mac_apps;
   Server_lane_addon_sampling.register ~config ~net;
   Lane_addon_host_cycle.register_exact_runner
     (Server_lane_addon_exact.runner ~base_path:config.base_path);

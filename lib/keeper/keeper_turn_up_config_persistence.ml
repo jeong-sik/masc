@@ -448,6 +448,13 @@ let full_fields ~group
     | [] -> fields
     | names -> ("tools.deny", Keeper_toml_loader.Toml_string_array names) :: fields
   in
+  (* Same carry rule: only the file and the settings screen give a Keeper the
+     Mac's apps. *)
+  let fields =
+    match parsed.profile_defaults.mac_apps with
+    | Some allowed -> ("tools.mac_apps", Keeper_toml_loader.Toml_bool allowed) :: fields
+    | None -> fields
+  in
   (* Same carry rule: the file is the only source of the declared servers. *)
   let fields =
     List.fold_left

@@ -2148,7 +2148,8 @@ export = ["status"]
     | Ok package -> package
     | Error error -> fail (Lane_addon_manifest.error_to_string error) in
   let omitted = loaded "" and any_caller = loaded {|callers = "any"|}
-  and keeper_only = loaded {|callers = "keeper"|} in
+  and keeper_only = loaded {|callers = "keeper"|}
+  and with_mac_apps = loaded {|callers = "keeper_with_mac_apps"|} in
   check bool "default callers policy is Any_caller" true
     (omitted.tool_callers = Lane_addon_types.Any_caller);
   check bool "explicit any matches omitted revision" true
@@ -2162,6 +2163,10 @@ export = ["status"]
   check bool "keeper callers serializes explicitly" true
     (Yojson.Safe.Util.member "tool_callers" (Lane_addon_types.package_to_json keeper_only)
      = `String "keeper");
+  check bool "only the Keepers with Mac apps" true
+    (with_mac_apps.tool_callers = Lane_addon_types.Keeper_with_mac_apps);
+  check bool "a package that opens to every Keeper is another one" false
+    (Lane_addon_types.same_execution_package with_mac_apps keeper_only);
   List.iter (fun line -> check bool line true (Result.is_error (load line)))
     [{|callers = "operator"|};{|callers = true|};{|callers = ["keeper"]|};"callers = 42"])
 

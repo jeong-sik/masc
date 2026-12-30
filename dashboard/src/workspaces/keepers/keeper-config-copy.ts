@@ -129,6 +129,10 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '허용할 연동 도구',
     description: '「목록으로 제한」을 끄면 연결된 서비스의 도구를 모두 쓸 수 있습니다. 켜면 쉼표로 적은 도구만 쓰고, 비워 두면 하나도 쓰지 못합니다.',
   }],
+  ['keeper.tools.mac_apps', {
+    label: '맥 앱 쓰기',
+    description: '켜면 이 Keeper가 masc가 도는 맥의 앱을 보고, 누르고, 글을 씁니다. 열려 있는 앱이면 무엇이든 쓸 수 있습니다.',
+  }],
   ['keeper.voice_always_allow', {
     label: '음성 출력 승인 생략',
     description: '켜면 승인 없이 재생합니다. 꺼도 「도구 승인 생략」이나 음성 설정 파일의 gate.always_allow가 켜져 있으면 승인 없이 재생합니다. 마이크 권한은 그대로입니다.',

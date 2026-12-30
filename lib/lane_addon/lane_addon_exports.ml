@@ -97,6 +97,17 @@ let current_reading ~config ~access =
   | None -> ({ Lane_addon_instance.ready = []; unready = [] } : Lane_addon_instance.live_reading)
   | Some m -> Lane_addon_instance.live_reading m access
 
+let withheld_skill_sources ~config ~access = Eio_context.run_on_owner_domain (fun () ->
+  match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
+  | None -> []
+  | Some m ->
+      Lane_addon_instance.entries m |> List.filter_map (fun (e : Lane_addon_instance.entry) ->
+        if Lane_addon_instance.offers m access e.package then None
+        else
+          let installation_id =
+            Option.map (fun (owner : Lane_addon_retained_binding.configuration_owner) -> owner.id) e.configuration in
+          Some (skill_source_id (skill_export_owner ~installation_id ~instance_id:e.instance_id))))
+
 type serving = { installations : served list; not_serving : Lane_addon_unready.t list }
 
 let serving_now ~config ~access = Eio_context.run_on_owner_domain (fun () ->

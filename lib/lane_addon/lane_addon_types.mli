@@ -84,6 +84,9 @@ type tool_callers =
       (** Only a verified Keeper principal may discover and invoke the
           package's exported MCP tools on the MCP surface
           ([world.tools.callers = "keeper"]). *)
+  | Keeper_with_mac_apps
+      (** Only a Keeper whose settings say [\[keeper.tools\] mac_apps = true]
+          ([world.tools.callers = "keeper_with_mac_apps"]). *)
 type replacement_check = {
   read_tool : string;
   scope_field : string;

@@ -1750,10 +1750,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const queueInSettings = inWorkshopSettings && !selectedInstance?.host_requests?.issue
     && Array.isArray(waits) && waits.length > 0
     && observedRuns.filter(run => run.progress.modelWait).length === waits.length
+  // A refresh marks both previous values stale. Keep the focused button and
+  // card mounted, but never navigate on that reading until both are current.
   const askCards = playerTarget && selectedInstance && canAdminAddons
-    && addonsObs.kind === 'value' && !addonsObs.stale
-    && asksObs.kind === 'value' && !asksObs.stale && !asksObs.refreshError
-    ? waitingAskCards(selectedInstance, shownAsks) : undefined
+    && addonsObs.kind === 'value' && asksObs.kind === 'value' && !asksObs.refreshError
+    ? { anchors: waitingAskCards(selectedInstance, shownAsks), refreshing: addonsObs.stale || asksObs.stale }
+    : undefined
   const queue = !rackError && selectedInstance && html`
     <${AddonHostStatus} instance=${selectedInstance} askCards=${askCards} refresh=${() => void loadAddons('manual')}
       retryBinding=${playerTarget && canWriteWorkspaceContent(session) && restartRequest === null
@@ -1795,7 +1797,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
-        const anchor = askCards?.get(ask.ask_id)
+        const anchor = askCards?.anchors.get(ask.ask_id)
         if (ask.study) return html`
           <${StudyInvite} key=${key} ask=${ask} anchor=${anchor} disabled=${!canAdminAddons || asksObs.stale} />
         `

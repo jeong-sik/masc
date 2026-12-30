@@ -71,7 +71,7 @@ export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
 interface HostStatusProps {
   readonly instance: LaneAddonInstanceRow
   readonly refresh: () => void
-  readonly askCards?: ReadonlyMap<string, string>
+  readonly askCards?: { readonly anchors: ReadonlyMap<string, string>; readonly refreshing: boolean }
   readonly retryBinding?: () => void
   readonly retrying?: boolean
 }
@@ -121,13 +121,14 @@ export function AddonHostStatus({ instance, refresh, askCards, retryBinding, ret
             · ${caption} <${WaitTime} seconds=${common} />`}</summary>
           ${serving && group[0]?.onNextEvent && html`<${NextEvent} />`}
           <ul aria-label="요청 번호">${group.map(({ id, until, job }, i) => {
-            const anchor = id && askCards?.get(id)
+            const anchor = id && askCards?.anchors.get(id)
             return html`<li key=${i}>
               ${job && html`<${ModelJob} job=${job} live=${serving} /> · `}
               <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`
                 · ${caption} <${WaitTime} seconds=${until} />`}
               ${anchor && html`<button type="button" className="btn-ghost" aria-controls=${anchor}
-                aria-label=${`질문으로 이동 · ${id}`} onClick=${() => focusAskCard(anchor, 'start')}>질문으로 이동</button>`}
+                aria-label=${`질문으로 이동 · ${id}`} aria-disabled=${askCards?.refreshing}
+                onClick=${askCards?.refreshing ? undefined : () => focusAskCard(anchor, 'start')}>질문으로 이동</button>`}
             </li>`
           })}</ul>
         </details>`

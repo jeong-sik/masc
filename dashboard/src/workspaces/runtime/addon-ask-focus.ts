@@ -25,7 +25,7 @@ export function waitingAskCards(instance: LaneAddonInstanceRow, visible: readonl
     if (ask.declaration_id === owner.id) cards.set(ask.ask_id, cards.has(ask.ask_id) ? null : ask)
   }
   const seen = new Set<string>()
-  for (const { id, awaitingOperator } of hostWaits(instance)) {
+  for (const { id, kind } of hostWaits(instance)) {
     if (!id) continue
     if (seen.has(id)) {
       links.delete(id)
@@ -33,7 +33,7 @@ export function waitingAskCards(instance: LaneAddonInstanceRow, visible: readonl
     }
     seen.add(id)
     const ask = cards.get(id)
-    if (!awaitingOperator || !ask) continue
+    if (kind !== 'operator' || !ask) continue
     const matches = ask.study
       ? 'instance_id' in ask.study && ask.study.instance_id === instance.instance_id
       : ask.addon_id === instance.addon_id && ask.answer_instance_id === instance.instance_id

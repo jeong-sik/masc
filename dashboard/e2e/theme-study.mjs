@@ -174,7 +174,8 @@ async function checkSystemChange(page, step, picked) {
 
 export function checkStudy(context) {
   const size = context.mobile ? 'phone' : 'desktop'
-  return withStudyAccount({ ...context, size, installation, address }, () => answerAndReview({ ...context, size }))
+  const invite = { ...studyInvitation(Date.now() / 1000), ask_id: 'next-round' }
+  return withStudyAccount({ ...context, size, installation, address, invite }, () => answerAndReview({ ...context, size }))
 }
 
 export function studyInvitation(at) {

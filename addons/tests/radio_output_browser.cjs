@@ -45,15 +45,14 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       const connect = AudioNode.prototype.connect;
       const start = AudioBufferSourceNode.prototype.start;
       const draw = CanvasRenderingContext2D.prototype.drawImage;
-      const encode = HTMLCanvasElement.prototype.toBlob;
+      const send = WebSocket.prototype.send;
       window.jpegByScene = {};
-      HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
-        if (this.id !== "output" || type !== "image/jpeg") return encode.apply(this, arguments);
-        const name = document.getElementById("sending-scene").textContent;
-        return encode.call(this, blob => {
-          if (blob) window.jpegByScene[name] = Math.max(window.jpegByScene[name] || 0, blob.size);
-          callback(blob);
-        }, type, quality);
+      WebSocket.prototype.send = function (data) {
+        if (data instanceof Blob && data.type === "image/jpeg" && new URL(this.url).pathname === "/studio/publish") {
+          const name = document.getElementById("sending-scene").textContent;
+          window.jpegByScene[name] = Math.max(window.jpegByScene[name] || 0, data.size);
+        }
+        return send.apply(this, arguments);
       };
       window.monitorPictures = 0;
       CanvasRenderingContext2D.prototype.drawImage = function (...args) {
@@ -274,11 +273,15 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.goto(origin + "/studio?ch=main");
     const before = await readStatus();
     assert(!before.occupied && !before.transmission);
-    const reply = desk.waitForResponse(origin + "/studio/signal?ch=main");
-    const sampling = performance.now();
+    // readStatus() and the page's own initial status read can complete
+    // in either order. A hidden button cannot receive a keyboard event.
+    await desk.waitForSelector("#sample:visible:not([aria-disabled])");
     await desk.focus("#sample");
-    await desk.keyboard.press("Enter");
-    const measured = await reply;
+    assert.equal(await desk.evaluate(() => document.activeElement.id), "sample");
+    const sampling = performance.now();
+    const [measured] = await Promise.all([
+      desk.waitForResponse(origin + "/studio/signal?ch=main"), desk.keyboard.press("Enter"),
+    ]);
     assert.equal(measured.status(), 200);
     const input = await measured.json();
     assert.equal(input.channel, "main");
@@ -341,7 +344,20 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal(before.programme.segment, after.programme.segment);
     assert.equal((await signal(publicPage)).starts, report.before.starts);
     await desk.click("#auto-toggle");
+    assert(await desk.isHidden("#encoder-choice"));
     await desk.check("#hls-enable");
+    const useWorker = after.profile.height === 1080 && browser.browserType().name() === "chromium";
+    assert(!(await desk.isChecked("#separate-jpeg")));
+    if (useWorker) {
+      await desk.check("#separate-jpeg");
+      await desk.uncheck("#hls-enable");
+      assert(await desk.isHidden("#encoder-choice"));
+      assert(!(await desk.isChecked("#separate-jpeg")));
+      await desk.check("#hls-enable");
+      await desk.check("#separate-jpeg");
+    } else if (after.profile.height !== 1080) {
+      assert(await desk.isHidden("#encoder-choice"));
+    }
     const started = performance.now();
     await desk.click("#toggle");
     const readyTime = desk.waitForSelector("#hls-tv[href]")
@@ -410,7 +426,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       }
     }
     await desk.waitForSelector("#hls-interval:visible");
-    const recording = command("record");
+    // The fixture can close during a failed browser assertion. Preserve
+    // that failure instead of losing it to an unhandled read rejection.
+    const recording = command("record").catch(error => error);
     await capture(desk, "simulcast");
     await expectTone(publicPage, 2000);
     report.independent = await signal(publicPage);
@@ -427,10 +445,15 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await capture(publicPage, "visual-speech-receiver");
     await desk.setViewportSize({ width: 390, height: 844 });
     await capture(desk, "simulcast-mobile");
-    assert.equal(await recording, "recorded");
+    const outcome = await recording;
+    if (outcome instanceof Error) throw outcome;
+    assert.equal(outcome, "recorded");
     const steady = (await readStatus()).transmission;
     report.delivery = { ...steady, output: { ...steady.output, playlists: undefined } };
     report.jpegByScene = await desk.evaluate(() => window.jpegByScene);
+    report.encoder = await desk.getAttribute("#encoder-state", "data-mode");
+    assert.equal(report.encoder, useWorker ? "separate" : null);
+    assert(await desk.isDisabled("#separate-jpeg"));
     assert.equal(steady.output.state, "live", JSON.stringify(report.delivery.output));
     assert(steady.largest_jpeg_bytes > 0 && steady.largest_jpeg_bytes <= steady.jpeg_limit_bytes);
     assert(Math.max(...Object.values(report.jpegByScene)) >= steady.largest_jpeg_bytes);
@@ -466,6 +489,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal(postRevoke.output.state, "revoked");
     await stopOnFirstPicture();
     await desk.click("#toggle");
+    assert(await desk.isHidden("#encoder-state"));
+    assert(!(await desk.isChecked("#separate-jpeg")));
     await monitor.waitForSelector("#studio-screen", { state: "hidden" });
     assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
     report.joins = joins.length;
@@ -700,7 +725,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.deepEqual(report.privateRequests, []);
     console.log(JSON.stringify(report));
   } catch (error) {
-    console.error("Aircheck failed", report, await readStatus(), await publicPage.evaluate(() => ({
+    console.error("Aircheck failed", error, report, await readStatus(), await publicPage.evaluate(() => ({
       signal: window.signal?.(), state: window.bus?.context?.state, starts: window.starts,
     })));
     for (const [tab, id] of [[desk, "desk"], [monitor, "monitor"], [publicPage, "public"]]) {

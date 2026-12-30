@@ -1,6 +1,7 @@
 import { airLabel, clearPicture, connectionMs, follow, programmeClock } from "./frame.mjs";
 import { paintChoice } from "./layers.mjs";
 import { scenePicker } from "./sources.mjs";
+import { pictureEncoder } from "./encoder.mjs";
 import { outputMonitor } from "./monitor.mjs";
 
 (() => {
@@ -193,6 +194,7 @@ import { outputMonitor } from "./monitor.mjs";
     signal = null;
     if (prior) {
       clearTimeout(prior.deadline);
+      prior.encoder?.close();
       prior.socket.close();
       clearPicture(output);
     }
@@ -226,6 +228,7 @@ import { outputMonitor } from "./monitor.mjs";
       stop(failure());
       return;
     }
+    const separate = monitor.selected() && monitor.separate();
     const session = { socket, scene: picker.current, live: false, started: null };
     signal = session;
     controls();
@@ -239,12 +242,13 @@ import { outputMonitor } from "./monitor.mjs";
       if (signal !== session) return;
       try {
         const frame = JSON.parse(event.data);
-        if (!session.sized) {
+        if (!session.encoder) {
           // Paint at the encoder's native size. The independent preview
           // and ordinary JPEG feed keep their own dimensions.
           output.canvas.width = frame.output?.width ?? preview.canvas.width;
           output.canvas.height = frame.output?.height ?? preview.canvas.height;
-          session.sized = true;
+          session.encoder = pictureEncoder(output.canvas, jpegQuality,
+            separate && frame.output?.height === 1080, monitor.encoding);
         }
         if (frame.programme) receive(frame.programme, requestedAt);
         const now = performance.now();
@@ -273,7 +277,7 @@ import { outputMonitor } from "./monitor.mjs";
             stop(t("Cannot draw this scene. Video stopped.", "장면을 그릴 수 없어 영상 송출을 멈췄어요."));
             return;
           }
-          const blob = await new Promise(resolve => output.canvas.toBlob(resolve, "image/jpeg", jpegQuality));
+          const blob = await session.encoder.encode();
           if (signal !== session || socket.readyState !== WebSocket.OPEN) return;
           if (choice !== session.scene) continue;
           if (blob?.type !== "image/jpeg") {

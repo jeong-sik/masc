@@ -103,6 +103,12 @@
       <div id="hls-choice" hidden>
         <label><input type="checkbox" id="hls-enable" autocomplete="off"> <span data-en="Add local HLS outputs">이 기기에 HLS 동시 송출</span><span id="hls-profile"></span></label>
         <p class="note" data-en="Only approved station recordings. Other segments are silent.">방송국이 승인한 녹음만 담습니다. 나머지 구간은 무음입니다.</p>
+        <div id="encoder-choice" hidden>
+          <label><input type="checkbox" id="separate-jpeg" autocomplete="off" aria-describedby="encoder-help">
+            <span data-en="Encode Full HD on a separate worker">Full HD 화면을 별도 스레드에서 변환</span>
+          </label>
+          <p id="encoder-help" class="note" data-en="May reduce repeated frames and raise CPU use. Leave off if the computer is busy.">화면 반복을 줄일 수 있지만 CPU를 더 쓸 수 있습니다. 컴퓨터가 바쁘면 꺼 두세요.</p>
+        </div>
         <div id="input-check">
           <button type="button" id="sample" data-en="Check up to 1s of input" aria-controls="sample-result">현재 입력 1초 점검</button>
           <span class="note" data-en="No transmission or playback.">송출·재생 없이 확인합니다.</span>
@@ -124,6 +130,7 @@
         </dl>
         <p class="note" id="paint-age"></p>
         <p class="note" id="jpeg-size"></p>
+        <p class="note" id="encoder-state" role="status" hidden></p>
       </section>
       <section id="hls" aria-labelledby="hls-title" hidden>
         <div class="strip"><h2 id="hls-title" data-en="Local HLS">로컬 HLS</h2><span id="hls-state" role="status"></span></div>

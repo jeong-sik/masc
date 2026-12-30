@@ -7,6 +7,7 @@
 | 보여 줄 것 | 방법 | 예시에서 볼 곳 |
 |---|---|---|
 | 첫 화면의 깊이 (패럴랙스) | 그림을 먼 것, 중간, 가까운 것으로 나누고 스크롤에 맞춰 다른 거리만큼 옮긴다 | `.far` `.mid` `.near` |
+| 내려갈수록 장면이 바뀌는 이야기 | 장면마다 그림을 세 층으로 나누고, 그 장면이 지나가는 동안 층마다 다른 거리만큼 옮긴다 | 「장면이 여럿일 때」의 `.stage` |
 | 기능이 차례로 하는 일 | 그림은 `position:sticky` 로 세워 두고, 옆의 글이 지나갈 때마다 그림의 한 부분을 바꾼다 | `.steps` |
 | 발표, 화면 여러 장, 사례 모음 | 옆으로 넘기는 `scroll-snap` 슬라이더. 한 장에 말 하나와 큰 숫자나 그림 하나 | `.deck` |
 | 값이 변한 이야기 | 인라인 `<svg>` 선이 화면에 들어오면서 그려진다 | `.line` |
@@ -17,11 +18,48 @@
 - **움직이지 않아도 다 읽힌다.** 처음 CSS 는 모든 것이 보이는 상태로 쓴다. 움직임은 `@media screen and (prefers-reduced-motion:no-preference)` 와 `@supports (animation-timeline:view())` 안에만 둔다. 밖에 두면 인쇄와 PDF 에서 아직 나타나지 않은 부분이 빈다.
 - **마지막 부분의 움직임은 `animation-range:entry 20% entry 100%` 처럼 들어오는 동안 끝낸다.** `cover` 로 끝내면 페이지 끝까지 내려도 다 그려지지 않는다.
 - **글과 그림이 겹치지 않는 자리를 그림에 남긴다.** 첫 화면의 제목 뒤에는 단색 면만 둔다.
+- **그림 속 글자는 서로, 그리고 선과 글자 높이만큼 떨어뜨린다.** 눈금의 두 값이 가까우면(0 m 와 200 m) 한쪽을 반대편이나 눈금 끝의 바깥에 적는다. 가리키는 선은 글자 앞에서 끝내고, 그 줄에 다른 이름을 두지 않는다.
 - 한국어 제목에는 `word-break:keep-all` 과 `text-wrap:balance` 를 준다. 낱말 중간에서 끊기지 않고, 끝 줄에 한 글자만 남지 않는다.
 - 슬라이더에는 `tabindex="0"`, `role="region"`, `aria-label` 을 준다. 화살표 키로 넘길 수 있다. 아래의 점(`::scroll-marker`)은 Chrome 계열에서만 보인다. 점이 없어도 다음 장이 있는 줄 알도록 제목이나 글에 몇 장인지 적는다.
 - 인쇄용 규칙에서 슬라이더를 세로로 편다. 펴지 않으면 PDF 에 첫 장만 찍힌다.
 - 슬라이드마다 `<h2>` 를 하나, 그 장의 맨 앞에 둔다. PPTX 로 내보내면 제목마다 새 장이 시작되고, 제목보다 앞에 쓴 것은 앞 장으로 간다. 숫자를 제목 위에 보이려면 `order` 로 옮긴다.
 - 자기 색을 쓰는 페이지이므로 `<html data-masc-foundation="off">` 로 쓴다. 이때 `data-masc-chart` 는 차트로 바뀌지 않으니 `<svg>` 로 그린다.
+
+## 장면이 여럿일 때
+
+깊이는 층 사이의 거리 차이에서 느껴진다. 장면마다 `.far`, `.mid`, `.near` 를 하나씩 두고, 먼 층은 늦게, 가까운 층은 빨리 지나가게 한다. 아래 값이면 장면이 지나가는 동안 먼 층과 가까운 층이 그림 높이의 44% 만큼 어긋난다.
+
+```html
+<style>
+.stage{position:relative;height:100vh;min-height:560px;overflow:clip;view-timeline:--stage}
+.stage>svg{position:absolute;inset:0;width:100%;height:100%}
+.stage>div{position:absolute;top:9vh;left:6vw;max-width:min(24em,76vw);padding:.8em 1em;border-radius:10px;background:#081c30e6;color:#fff}
+@media screen and (prefers-reduced-motion:no-preference){@supports (animation-timeline:view()){
+  .stage>svg>g{animation:pass linear both;animation-timeline:--stage}
+  .stage>svg>.far{--by:12%}.stage>svg>.mid{--by:4%}.stage>svg>.near{--by:-10%}
+}}
+@keyframes pass{from{transform:translateY(calc(var(--by) * -1))}to{transform:translateY(var(--by))}}
+@media print{.stage{height:auto;min-height:0;break-inside:avoid}.stage>svg,.stage>div{position:static}.stage>svg{height:110mm}}
+</style>
+<section class="stage">
+<svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" role="img" aria-label="어두운 바다 언덕 위를 지나가는 물고기">
+<g class="far"><path d="M0 -160H1200V960H0Z" fill="#0f3a5f"/><path d="M0 520 300 420 640 500 1200 380V960H0Z" fill="#0b2c4a"/></g>
+<g class="mid"><path d="M510 470q90-60 180 0q-90 60-180 0Z" fill="#6fb7d6"/></g>
+<g class="near"><path d="M0 700q300-70 600 0t600 0V960H0Z" fill="#04101d"/></g>
+</svg>
+<div><h2>빛이 닿지 않는 곳</h2><p>여기부터는 스스로 빛을 내는 생물이 삽니다.</p></div>
+</section>
+```
+
+- 옮기는 거리는 `%` 로 쓴다. 그림 높이가 기준이라 화면 크기가 달라도 그림과 같이 커진다. `vh` 는 그림이 늘어난 만큼 한 번 더 늘어나서 세로로 긴 화면에 빈 띠가 생긴다.
+- 층은 장면보다 위아래로 20% 더 크게 그린다. 예시의 `-160` 과 `960` 이 그 몫이다.
+- 장면이 화면 가운데에 올 때 세 층이 모두 제자리에 온다. 그 모습으로 그리면 인쇄본과 움직임을 끈 화면에서도 그림이 맞는다.
+- 주인공은 가로 가운데(415~785)에 그린다. 휴대폰에서는 1200 가운데 그만큼만 보인다.
+- 바닥에 선 것은 바닥과 같은 층에 넣는다. 층이 다르면 스크롤할 때 발이 바닥에서 뜬다.
+- 자리를 잡는 `transform` 속성은 층 안에 `<g>` 를 하나 더 두고 거기에 쓴다. 층에 쓰면 움직임이 그 값을 덮어쓴다.
+- 장면 위의 글은 두세 줄만 쓰고 바탕색을 준다. 긴 설명과 표는 장면과 장면 사이에 둔다. 장면 안에서는 넘친 글이 잘린다.
+- 장면 사이에 페이지 배경이 보이면 `.far` 의 바탕을 빼거나 장면 위아래 끝의 색을 페이지 배경과 맞춘다.
+- 옆으로 흔들리거나 떠다니는 움직임은 이 위에 더하는 장식이다. 깊이는 세 층이 만든다.
 
 ## 예시
 

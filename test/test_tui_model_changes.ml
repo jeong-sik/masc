@@ -323,10 +323,16 @@ let test_the_server_reads_which_login_goes () =
   let read ~service ~login =
     Connection.kept_login_of_body (Yojson.Safe.to_string (Kept_login.body ~service ~login))
   in
-  check bool "one of Claude Code" true
-    (read ~service:"claude-code" ~login:"one" = Ok (Runtime_account_home_layout.Claude_home, "one"));
-  check bool "one of Codex" true
-    (read ~service:"codex" ~login:"two" = Ok (Runtime_account_home_layout.Codex_home, "two"))
+  let reads label ~service ~account_id client =
+    let expected : Connection.kept_login =
+      { client; service = Runtime_service.of_name service; account_id }
+    in
+    check bool label true (read ~service ~login:account_id = Ok expected)
+  in
+  reads "one of Claude Code" ~service:"claude-code" ~account_id:"one"
+    Runtime_account_home_layout.Claude_home;
+  reads "one of Codex" ~service:"codex" ~account_id:"two"
+    Runtime_account_home_layout.Codex_home
 
 let test_the_server_reads_what_to_ask () =
   match

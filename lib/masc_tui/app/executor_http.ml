@@ -191,11 +191,33 @@ let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
    answer must be a nonempty object and cannot report a failure. *)
 let decode_post_ack = function
   | `Assoc (_ :: _ as fields) as json ->
-      if List.mem_assoc "ok" fields then Wire_common.require_write_ok json
-      else if List.mem_assoc "error" fields || List.mem_assoc "error_code" fields
-              || (List.mem_assoc "success" fields && List.assoc_opt "success" fields <> Some (`Bool true))
-      then Error "operation not acknowledged"
-      else Ok ()
+      let field key = List.assoc_opt key fields in
+      let error_value key =
+        match field key with
+        | None | Some `Null -> None
+        | Some (`String value) when String.trim value = "" -> None
+        | Some value -> Some value
+      in
+      let message key =
+        match error_value key with
+        | Some (`String value) -> Some (String.trim value)
+        | _ -> None
+      in
+      let result =
+        if List.mem_assoc "ok" fields then Wire_common.require_write_ok json
+        else if Option.is_some (error_value "error")
+                || Option.is_some (error_value "error_code")
+                || (List.mem_assoc "success" fields && field "success" <> Some (`Bool true))
+        then Error "operation not acknowledged"
+        else Ok ()
+      in
+      Result.map_error (fun fallback ->
+        match message "error_code", message "error", message "projection" with
+        | Some code, _, _ ->
+            Option.fold ~none:code ~some:(fun detail -> code ^ ": " ^ detail) (message "detail")
+        | None, Some reason, _ -> reason
+        | None, None, Some projection -> "operation incomplete: " ^ projection
+        | None, None, None -> fallback) result
   | `Assoc [] | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "missing response object"
 

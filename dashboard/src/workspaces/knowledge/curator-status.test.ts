@@ -327,6 +327,10 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   answer = walking(waiting, { kind: 'waiting_for_slot', at_start: { queues, held: 2, postponed: 1 } })
   act(() => { rereadMountedViews() })
   const list = await view.findByRole('list', { name: '대기 직전의 실행 대기열' })
+  const identifiers = list.querySelectorAll('details')
+  expect(identifiers).toHaveLength(queues.length)
+  fireEvent.click(identifiers[0]!.querySelector('summary')!)
+  expect(Array.from(identifiers, toggle => toggle.open)).toEqual([true, false])
   expect(Array.from(list.children, row => ({
     ids: Array.from(row.querySelectorAll('code'), code => code.textContent),
     counts: Array.from(row.querySelectorAll('data'), datum => Number(datum.value)),
@@ -344,14 +348,18 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   expect(view.queryByRole('list')).toBeNull()
   expect(view.container.querySelector('code, data')).toBeNull()
   answer = walking(started, { kind: 'http', slot_id: slot })
-  fireEvent.click(view.getByRole('button'))
+  fireEvent.click(view.getByRole('button', { name: '공유 기억 정리 상태 새로고침' }))
   await waitFor(() => expect(since()).toBe(started))
   expect(view.queryByRole('list')).toBeNull()
   expect(view.container.querySelectorAll('code')).toHaveLength(1)
   expect(view.container.querySelector('code')?.textContent).toBe(slot)
   let release!: (value: Response) => void
   vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(resolve => { release = resolve }))
-  const button = view.getByRole('button')
+  const button = view.getByRole('button', { name: '공유 기억 정리 상태 새로고침' })
+  const disclosure = view.container.querySelector('details')!
+  expect(disclosure.open).toBe(false)
+  fireEvent.click(disclosure.querySelector('summary')!)
+  expect(disclosure.open).toBe(true)
   button.focus()
   fireEvent.click(button)
   const requests = vi.mocked(fetch).mock.calls.length
@@ -359,6 +367,7 @@ it('rechecks a slot wait without a memory change and withdraws the prior slot on
   fireEvent.click(button)
   expect(vi.mocked(fetch).mock.calls.length).toBe(requests)
   expect(document.activeElement).toBe(button)
+  expect(view.container.querySelector('details')).toBeNull()
   expect(view.container.textContent).not.toContain(slot)
   expect(since()).toBeUndefined()
   release(Response.json({ owner: { phase: 'asking' } }))

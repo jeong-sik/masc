@@ -64,7 +64,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const region = page.getByRole('region', { name: '공유 기억 정리', exact: true })
   const writers = page.getByRole('region', { name: '기억 정리', exact: true })
   const model = (group, name) => group.locator(`a[href="#${modelJobPath(name)}"]`)
-  const refresh = region.getByRole('button')
+  const refresh = region.getByRole('button', { name: '공유 기억 정리 상태 새로고침' })
   const fits = () => region.evaluate(el => el.scrollWidth <= el.clientWidth)
   const center = () => refresh.evaluate(button => {
     const { x, y, width, height } = button.getBoundingClientRect()
@@ -72,20 +72,40 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   })
   const onTarget = point => refresh.evaluate((button, [x, y]) =>
     button === document.activeElement && button.contains(document.elementFromPoint(x, y)), point)
-  const values = () => region.locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value)))
+  const row = title => region.getByText(title, { exact: true }).locator('..')
+  const subjects = () => region.locator('.kn-curator-status > strong data').evaluate(node => Number(node.value))
+  const values = title => row(title).locator('data').evaluateAll(nodes => nodes.map(node => Number(node.value)))
+  const report = region.locator('dl[aria-label="공유 기억 분류 기록"]')
+  const showIds = async (expected, close) => {
+    const summary = region.locator('summary')
+    const ids = region.locator('code')
+    assert(await ids.first().isHidden())
+    await summary.evaluate(node => node.focus({ preventScroll: true }))
+    await page.keyboard.press('Enter')
+    await ids.first().waitFor()
+    assert.deepEqual(await ids.allTextContents(), expected)
+    assert(await fits())
+    if (close) {
+      await page.keyboard.press('Space')
+      await ids.first().waitFor({ state: 'hidden' })
+    }
+    await refresh.evaluate(node => node.focus({ preventScroll: true }))
+  }
   await writers.locator('tbody button').waitFor()
   assert(await model(region, 'workspace_memory_curator').isVisible())
   assert(await model(writers, 'librarian_memory').isVisible())
   await region.locator(`time[datetime="${ended}"]`).waitFor()
   await region.locator(`time[datetime="PT${seconds}S"]`).waitFor()
-  const previous = [disabled.subjects, disabled.confirmed, gaps.ordinary, gaps.source_bound, gaps.departures,
+  const previous = [gaps.ordinary, gaps.source_bound, gaps.departures,
     ...gaps.causes.map(c => c.keepers)]
   const revisit = region.getByRole('note')
   assert(await revisit.isVisible())
   const recorded = snapshot => [snapshot.confirmed, snapshot.batches, snapshot.latest.confirmed]
-  const recordTimes = () => region.getByText('누적 분류', { exact: true }).locator('..').locator('time')
+  const recordTimes = () => row('누적 분류').locator('time')
     .evaluateAll(nodes => nodes.map(node => node.dateTime))
-  assert.deepEqual(await values(), [...recorded(history), ...previous])
+  assert.deepEqual(await values('누적 분류'), recorded(history))
+  assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
+  assert.deepEqual(await values('직전 수집'), previous)
   assert.deepEqual(await recordTimes(), [history.since, history.latest.committed_at])
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')
@@ -123,17 +143,23 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
             search_problems: ['invalid_plan', 'http_429'] } } },
     })
   }
-  await region.locator('code').waitFor()
+  await region.locator('summary').waitFor()
+  assert.equal(await subjects(), 2)
   assert.equal(await revisit.count(), 0)
-  assert.equal(await region.locator('code').textContent(), slot)
   const searchProblems = region.getByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)
-  assert.deepEqual(await values(), [2, progress.subjects, progress.confirmed, ...recorded(updated), 7, 1, 1, 1, 1, ...previous])
+  assert.deepEqual(await values('이번 정리'), [progress.subjects, progress.confirmed])
+  assert.deepEqual(await values('누적 분류'), recorded(updated))
+  assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
+  assert.deepEqual(await values('비교 자료'), [7, 1])
+  assert.deepEqual(await values('이번 수집'), [1, 1, 1])
+  assert.deepEqual(await values('직전 수집'), previous)
   assert.deepEqual(await recordTimes(), [history.since, updated.latest.committed_at])
   assert.equal(await region.getByRole('status').count(), 2)
   assert(await onTarget(point))
   assert(await fits())
   await capture(page, size + '-memory-jobs-active')
+  await showIds([slot], true)
 
   // A stage notice asks the status again, without a map or writer read.
   const ids = ['candidate-a', slot]
@@ -159,28 +185,36 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   notify({ dataset: 'dashboard_observation', topic: 'memory_curator', scope: 'workspace' })
   const queues = region.getByRole('list', { name: '대기 직전의 실행 대기열' })
   await queues.waitFor()
+  assert.equal(await subjects(), 2)
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await queues.getByRole('listitem').count(), 1)
   const reasons = region.getByRole('list', { name: '직전 요청을 거둔 이유' })
   assert.equal(await reasons.getByRole('listitem').count(), 3)
   const continuity = region.getByRole('list', { name: '저장 이력을 확인하지 못한 이유' })
   assert.equal(await continuity.getByRole('listitem').count(), 1)
-  assert.deepEqual(await queues.locator('code').allTextContents(), ids)
-  assert.deepEqual(await values(), [
-    2, next.subjects, next.confirmed, ...recorded(updated), 3, 3, 12, 5, 2, 1, progress.subjects, progress.confirmed, 1, 1, 1,
+  assert.deepEqual(await values('이번 정리'), [next.subjects, next.confirmed])
+  assert.deepEqual(await values('누적 분류'), recorded(updated))
+  assert.deepEqual(await values('직전 정리'), [progress.subjects, progress.confirmed])
+  assert.deepEqual(await values('대기 직전'), [3, 3, 12, 5, 2, 1])
+  assert.deepEqual(await values('직전 수집'), [1, 1, 1])
+  const [recordBox, detailBox] = await Promise.all([
+    report.boundingBox(), region.locator('dl[aria-label="공유 기억 정리 상세"]').boundingBox(),
   ])
+  if (size === 'phone') assert(recordBox.y + recordBox.height <= detailBox.y)
+  else assert(recordBox.x + recordBox.width <= detailBox.x)
   assert.deepEqual(await recordTimes(), [history.since, updated.latest.committed_at])
   assert.equal(await region.getByRole('status').count(), 1)
   assert.equal(await region.locator('.kn-notice--warn').count(), 0)
   assert(await fits())
   assert(await onTarget(point))
   await capture(page, size + '-memory-jobs-waiting')
+  await showIds(ids, false)
 
   owner = { phase: 'reading' }
   notify({ dataset: 'dashboard_observation', topic: 'memory_curator', scope: 'workspace' })
-  await region.locator('dl').waitFor({ state: 'detached' })
+  await report.waitFor({ state: 'detached' })
   await region.getByRole('status').waitFor()
-  assert.equal(await region.locator('code, time, data').count(), 0)
+  assert.equal(await region.locator('details, dl, code, time, data').count(), 0)
   assert.equal(await queues.count(), 0)
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await reasons.count(), 0)

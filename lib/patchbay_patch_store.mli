@@ -83,10 +83,9 @@ val replacement :
 (** [None] when the caller asks to create a new patch and replace a known
     revision at the same time. *)
 
-type save_outcome =
-  | Saved of Patchbay_toml.patch_doc
-      (** The stored patch, with the id the save validated and the name
-          trimmed. *)
+type 'a submission =
+  | Saved of 'a
+      (** The accepted document has its validated id and trimmed name. *)
   | Save_validation_failure of string
       (** The id or the TOML the caller sent is refused. *)
   | Save_jack_refused of string
@@ -101,6 +100,8 @@ type save_outcome =
       (** [replaces] was a [Revision], and the id holds another revision, a
           file that does not parse, or no file. *)
   | Save_storage_failure of storage_failure
+
+type save_outcome = Patchbay_toml.patch_doc submission
 
 val save :
   config:Workspace_utils.config ->
@@ -135,6 +136,18 @@ val check :
   toml:string ->
   save_outcome
 (** What {!save} would answer, with the patch file left as it is. *)
+
+val check_with_base :
+  config:Workspace_utils.config ->
+  caller:Patchbay_toml.caller ->
+  replaces:replaces ->
+  id:string ->
+  toml:string ->
+  (Patchbay_toml.patch_doc * Patchbay_toml.patch_doc option) submission
+(** Like {!check}, also returning the document the edit would replace under
+    that same lock. [None] means no readable predecessor. With [Revision _]
+    a missing or unreadable predecessor always refuses the check. Callers
+    must check read visibility before showing anything from either document. *)
 
 type delete_outcome =
   | Deleted of string

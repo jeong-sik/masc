@@ -115,14 +115,16 @@ val preview_draft :
   config:Workspace.config ->
   reading:Runtime_account_access.reading ->
   caller:Auth_gate.authenticated ->
-  patch:Patchbay_toml.patch_doc ->
   source:Patchbay_first_class.module_addr ->
   owner:string option ->
+  patch:Patchbay_toml.patch_doc ->
   Patchbay_producer.t ->
   Patchbay_engine.dispatched_effect list option
 (** Decide fresh events on this draft alone, with no previous receipt.
     Partially apply through [owner] within one rehearsal to share the
-    example's performer, roster and gate readings. [None] as a result means
+    example's performer, roster and gate readings across patch versions.
+    Pass one document per decision so cables cannot merge across versions.
+    [None] as a result means
     the event is not heard at that module. A non-operator cannot read the
     approval queue. This cannot send or record the result. *)
 

@@ -1,7 +1,9 @@
-import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { Suspense, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { ErrorBoundary } from '../../components/common/error-boundary'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useDialogWhileMounted } from './patchbay-dialog'
@@ -9,6 +11,9 @@ import { createEmptyPatch, renderPatchToml, type PatchbayPatch } from '../../pat
 import { currentPatchEdit } from './patchbay-edit-rights'
 import { ConnectionChanges } from './patchbay-plan-diff'
 import { asCurrentDraft, changedSettings, connectionEdits, versionsFor, type Version } from './patchbay-revisions'
+import type { ReviewTrialProps } from './recipes/review-trial'
+
+const preview = createPreloadableLazy(async () => (await import('./recipes/review-trial')).ReviewTrial)
 
 interface Props {
   readonly draft: PatchbayPatch
@@ -18,6 +23,7 @@ interface Props {
   readonly isNew: boolean
   readonly dirty: boolean
   readonly disabled: boolean
+  readonly compare?: Pick<ReviewTrialProps, 'trial' | 'snapshot'>
   /** Review what saving would change first, even after accepting a plan. */
   readonly preferSaved?: boolean
   /** Restoring the current file can remove the button that opened the dialog. */
@@ -83,6 +89,7 @@ function ReviewSheet(props: Props & {
   const { draft, stored, opened, choices, close } = props
   const dialog = useDialogWhileMounted(props.focusAfter)
   const panel = useRef<HTMLDivElement>(null)
+  const [testing, setTesting] = useState(false)
   useFocusScope({ containerRef: panel, active: true, initialFocus: 'container', restoreFocus: false })
   const version = choices.find((choice) => choice.kind === opened.version.kind)
   const before = opened.version.document
@@ -134,6 +141,20 @@ function ReviewSheet(props: Props & {
           ${(edits.added.length > 0 || edits.removed.length > 0 || edits.modified.length > 0) && html`
             <h3 className="pb-sheet-title">기준에서 현재까지 바뀐 연결</h3>
             <${ConnectionChanges} before=${before} patch=${draft} groups=${props.groups} ...${edits} />
+          `}
+          ${props.compare && props.dirty && (resetToSaved || opened.version.kind === 'empty') && html`
+            <button type="button" className="pb-btn" data-testid="pb-version-compare"
+              aria-expanded=${testing} onClick=${() => setTesting(!testing)}>
+              ${testing ? '전후 시험 접기' : '같은 사건으로 전후 시험'}
+            </button>
+            ${testing && html`
+              <${ErrorBoundary} label="변경 전후 시험" severity="recoverable">
+                <${Suspense} fallback=${html`<p role="status">시험할 사건을 확인하고 있습니다.</p>`}>
+                  <${preview.Component} ...${props.compare} before=${before} baseline=${opened.version.name}
+                    draft=${{ ...draft, toml: opened.current }} />
+                <//>
+              <//>
+            `}
           `}
           ${[
             { name: '기준', doc: before, revision: comparingSaved ? before.revision : null },

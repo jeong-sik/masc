@@ -1,5 +1,5 @@
-(** No effects are executed. The result names cables on the submitted
-    document, never a group's members, an envelope or a live receipt. *)
+(** No effects are executed. Each result names cables on its own document,
+    never a group's members, an envelope or a live receipt. *)
 type t
 
 val read : Yojson.Safe.t -> (t, string) result
@@ -14,7 +14,7 @@ val choices :
 val event : Server_patch_plan.catalog -> t -> (Patchbay_producer.t, string) result
 (** Resolve the requested example against the current caller's catalogue. *)
 
-type trial = Selection | Rehearsal
+type trial = Selection | Rehearsal | Compare of Patchbay_toml.patch_doc option
 
 val preview :
   config:Workspace.config ->
@@ -23,5 +23,7 @@ val preview :
   draft:Patchbay_toml.patch_doc ->
   trial:trial ->
   t -> (Yojson.Safe.t * Yojson.Safe.t, string) result
-(** The second result is the same Task, verdict or check without the
-    supplied Goal link in a [Rehearsal], JSON null for every other trial. *)
+(** [Compare] routes the same event on the previous document as its second
+    result ([None] is the empty starting point of a new patch). [Rehearsal]
+    repeats a Task, verdict or check without its supplied Goal link. Without
+    a second decision the second value is JSON null. *)

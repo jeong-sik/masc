@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { err, ok } from '../../lib/result'
+import { readRehearsal, type Rehearse } from '../../api/patchbay-plan-wire'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { patchbayPath } from '../../routes/paths'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { shellToasts } from '../../shell/shell-state'
 import type {
   PatchbayCable,
@@ -80,8 +84,104 @@ describe('보기 and 편집', () => {
   const mode = () => onRack('pb-mode-toggle')?.dataset.mode
   // What a reader hid lives in this browser across tests; each test starts with every module shown.
   afterEach(async () => {
+    await act(async () => resetAuthStateForTests())
     if (hiddenModulesByPatch.peek().size === 0) return
     await act(async () => { hiddenModulesByPatch.value = new Map() })
+  })
+
+  it('keeps the chosen jack and the unsaved wire while inspecting only enabled inputs from other patches', async () => {
+    const base = handoffSnapshot()
+    const original = base.patches[0]!
+    const jack = 'group:reviewers.in.dispatch_one'
+    const first = { ...original.cables[0]!, toJack: jack }
+    const current = { ...original, cables: [first] }
+    const input = { ...first, fromJack: 'domain:tasks.out.task_submitted', id: 'same-jack' }
+    const other = { ...original, id: 'other', cables: [input,
+      { ...input, toJack: 'group:reviewers.in.broadcast', id: 'all-members' }] }
+    const initial = { ...base, patches: [current, other, { ...other, enabled: false, id: 'off' }] }
+    const next = { current: { ...base, patches: [current],
+      refusedPatches: [{ idOrFile: 'other', reason: 'invalid_toml', detail: null }] } }
+    const { send, transport } = await mountListening(initial, next)
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    const inputs = within(container).getByTestId('pb-other-inputs')
+    await act(async () => { fireEvent.click(inputs.querySelector('summary')!) })
+    const link = within(inputs).getByRole('link')
+    expect(link.getAttribute('href')).toBe('#' + patchbayPath(other.id))
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(inputs.querySelector('code')?.textContent).toContain(input.id)
+    await send(patchbayChanged())
+    await waitFor(() => expect(link.isConnected).toBe(false))
+    const currentRead = within(container).getByTestId('pb-other-inputs')
+    expect(currentRead.querySelector('[role="note"]')).not.toBeNull()
+    expect(currentRead.querySelector('a')).toBeNull()
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(err({
+      kind: 'server', status: 503, code: null, message: 'read failed', retryable: true,
+    }))
+    await send(patchbayChanged())
+    await waitFor(() => expect(onRack('patchbay-error')).not.toBeNull())
+    expect(onRack('pb-other-inputs')).toBeNull()
+    expect(onRack('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it('rehearses the open review against its stored revision, hiding both sides on input or base change', async () => {
+    authSession.value = makeSignedInSession()
+    const base = handoffSnapshot()
+    const patch = base.patches[0]!
+    const from = patch.cables[0]!.fromJack
+    const original = { ...base, outJacks: [{ jack: from, produced: true }] }
+    const next = { current: { ...original, patches: [{ ...patch, revision: 'changed' }] } }
+    const rehearse = vi.fn<Rehearse>(async (_, ask) => {
+      const sample = { from, actor: null, goal_id: null, effects: [{ kind: 'wake', cables: ['c1'] }] }
+      return ok(readRehearsal({ kind: 'compared', sample, before: sample }, ask))
+    })
+    const { send, transport } = await mountListening(original, next, undefined, { rehearse })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    const bar = within(onRack('pb-draft-bar')!)
+    await act(async () => { fireEvent.click(bar.getByRole('button', { name: '변경 검토' })) })
+    await press('pb-version-compare')
+    await bar.findByTestId('recipe-trial-run')
+    expect(rehearse).not.toHaveBeenCalled()
+    await press('recipe-trial-run')
+    const [, ask] = rehearse.mock.calls[0]!
+    expect(ask).toMatchObject({ patchId: patch.id, expectedRevision: patch.revision,
+      sample: { from, actor: null, goalId: null } })
+    expect(ask.beforeCableIds).toEqual(new Set(patch.cables.map(c => c.id)))
+    expect(parseToml(ask.draftToml).cables).toMatchObject([
+      { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'now' }, { id: 'c3', wake: 'now' },
+    ])
+    const results = await bar.findByTestId('pb-version-results')
+    const [before, after] = results.querySelectorAll('[data-cable="c1"]')
+    expect(before?.textContent).toContain('wkbl-data')
+    expect(after?.textContent).toContain('wkbl-data')
+    expect(before?.textContent).not.toEqual(after?.textContent)
+    await act(async () => { fireEvent.change(bar.getByTestId('recipe-trial-producer'), { target: { value: 'wkbl-front' } }) })
+    expect(results.isConnected).toBe(false)
+    rehearse.mockResolvedValueOnce(err({
+      kind: 'validation', status: 400, code: null, message: 'Provide one example event for the draft.', retryable: false,
+    }))
+    await press('recipe-trial-run')
+    expect(bar.queryByTestId('pb-version-results')).toBeNull()
+    expect(bar.getByRole('alert').querySelector('details')).not.toBeNull()
+    let answer!: (value: Awaited<ReturnType<Rehearse>>) => void
+    rehearse.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    await press('recipe-trial-run')
+    await press('recipe-trial-run')
+    expect(rehearse).toHaveBeenCalledTimes(3)
+    const [, latest, signal] = rehearse.mock.calls[2]!
+    expect(latest.sample.producer).toBe('wkbl-front')
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onRack('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
+    await send(patchbayChanged())
+    await waitFor(() => expect(signal.aborted).toBe(true))
+    await act(async () => answer(ok({ kind: 'blocked', reason: 'old response' })))
+    expect(bar.queryByTestId('pb-version-compare')).toBeNull()
+    expect(bar.queryByText(/old response/)).toBeNull()
+    expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
   it('opens a linked patch in 보기 when the address arrives before its cables', async () => {

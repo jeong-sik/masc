@@ -84,8 +84,8 @@ let request body =
 let check ~config ~replaces ~id (caller : Runtime.caller) toml =
   let writer = Patchbay_caller.writer caller.who in
   match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Store.check ~config ~caller:writer ~replaces ~id ~toml) with
-  | Store.Saved doc -> Ok doc
+    Store.check_with_base ~config ~caller:writer ~replaces ~id ~toml) with
+  | Store.Saved pair -> Ok pair
   | Save_validation_failure reason | Save_jack_refused reason -> Error (R.Bad_request_400, reason)
   | Save_walk_law_failure refusals ->
       Error (R.Bad_request_400, String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
@@ -163,7 +163,8 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
   let answer =
     let config = Workspace.default_config base_path in
     let replaces = match expected_revision with None -> Store.Nothing | Some r -> Store.Revision r in
-    let checked = check ~config ~replaces ~id:patch_id in
+    let verify = check ~config ~replaces ~id:patch_id in
+    let checked caller text = Result.map fst (verify caller text) in
     let recheck () = current () |> Result.map_error (fun s -> R.Forbidden_403, s) in
     let* caller = recheck () in
     let parse text = T.parse_submission ~id:patch_id text
@@ -172,7 +173,7 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
     let submit = submission sections in
     let input = if Option.is_none expected_revision && initial.enabled
       then submit {initial with enabled = false} else draft_toml in
-    let* base = checked caller input in
+    let* base, stored = verify caller input in
     let check candidate =
       let* caller = current () in
       let* doc = checked caller (submit candidate) |> Result.map_error snd in
@@ -185,16 +186,17 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
        must take precedence over a bad preview or client failure. *)
     let* _ = checked caller input in
     let* answer = result in
-    let checked_fields (draft : T.patch_doc) changes =
+    let activation (draft : T.patch_doc) =
       (* Even a disabled edit may not be safe to switch on. The selection
          may have left out the removal that made activation possible. *)
-      let* activation =
-        if draft.enabled then Ok (`Allowed draft)
-        else match checked caller (submit {draft with enabled = true}) with
-          | Ok candidate -> Ok (`Allowed candidate)
-          | Error (status, why) when status = R.Bad_request_400 -> Ok (`Blocked why)
-          | Error failure -> Error failure
-      in
+      if draft.enabled then Ok (`Allowed draft)
+      else match checked caller (submit {draft with enabled = true}) with
+        | Ok candidate -> Ok (`Allowed candidate)
+        | Error (status, why) when status = R.Bad_request_400 -> Ok (`Blocked why)
+        | Error failure -> Error failure
+    in
+    let checked_fields draft changes =
+      let* activation = activation draft in
       let blocked = match activation with `Allowed _ -> `Null | `Blocked why -> `String why in
       Ok (activation, ["toml", `String (submit draft); "activation_blocked", blocked] @ change_ids changes)
     in
@@ -227,13 +229,35 @@ let with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml deci
               Result.map fst (trial ~mode:Sample.Selection candidate input)
         in
         Ok (["kind", `String "checked"; "sample", result] @ fields)
-    | `Rehearsal input ->
-        let* activation, _ = checked_fields base Patchbay_cable_changes.empty in
-        (match activation with
+    | `Rehearsal (input, kind) ->
+        (* Only the revision from the checked write can supply the other
+           side. Never trust a second document supplied by the browser. *)
+        let* before = match kind, stored with
+          | `Draft, _ | `Compare, None -> Ok None
+          | `Compare, Some doc ->
+              let reader = Lane_addon_visibility.reader_of_request caller.who in
+              if not (Patchbay_caller.can_read ~access:reader.access doc) then
+                Error (R.Forbidden_403, "You cannot read the stored patch.")
+              else
+                let* previous = activation doc in
+                (match previous with
+                 | `Allowed saved -> Ok (Some saved)
+                 | `Blocked why -> Error (R.Bad_request_400, "Stored patch: " ^ why))
+        in
+        let uses_source doc = Sample.uses_source doc input in
+        let* () =
+          if uses_source base || Option.fold ~none:false ~some:uses_source before then Ok ()
+          else Error (R.Bad_request_400, "Choose an event wired in this trial.")
+        in
+        let* enabled = activation base in
+        (match enabled with
          | `Blocked why -> Ok ["kind", `String "blocked"; "reason", `String why]
          | `Allowed candidate ->
-             let* sample, other = trial ~mode:Sample.Rehearsal candidate input in
-             Ok ["kind", `String "rehearsed"; "sample", sample; "without_goal", other])
+             let mode = match kind with `Draft -> Sample.Rehearsal | `Compare -> Sample.Compare before in
+             let* sample, other = trial ~mode candidate input in
+             match kind with
+             | `Draft -> Ok ["kind", `String "rehearsed"; "sample", sample; "without_goal", other]
+             | `Compare -> Ok ["kind", `String "compared"; "sample", sample; "before", other])
   in
   match answer with Ok fields -> R.json R.Ok_200 fields | Error (status, reason) -> error status reason
 
@@ -314,7 +338,8 @@ let rehearse ~base_path ~current ~body =
   in
   match request with
   | Error answer -> answer
-  | Ok (initial, (patch_id, draft_toml, expected_revision, ["sample", value])) ->
+  | Ok (initial, (patch_id, draft_toml, expected_revision,
+                 ((["sample", value] | ["compare_saved", `Bool true; "sample", value]) as action))) ->
       let current () =
         match editor () with
         | Ok caller when Authz_types.User_id.equal caller.person.user_id initial.person.user_id
@@ -323,8 +348,7 @@ let rehearse ~base_path ~current ~body =
         | Ok _ | Error _ -> Error "The original editor is no longer authorized."
       in
       with_draft ~base_path ~current ~patch_id ~expected_revision ~draft_toml
-        (fun ~base ~parse:_ ~read:_ ~check:_ ->
+        (fun ~base:_ ~parse:_ ~read:_ ~check:_ ->
            let* sample = Sample.read value |> Result.map_error (fun e -> R.Bad_request_400, e) in
-           if Sample.uses_source base sample then Ok (`Rehearsal sample)
-           else Error (R.Bad_request_400, "Choose an event wired in this draft."))
+           Ok (`Rehearsal (sample, if List.mem_assoc "compare_saved" action then `Compare else `Draft)))
   | Ok _ -> error R.Bad_request_400 "Provide one example event for the draft."

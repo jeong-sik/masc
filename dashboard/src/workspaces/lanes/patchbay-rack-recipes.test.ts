@@ -526,6 +526,25 @@ describe('choosing work recipes in the rack', () => {
     expect(packet.cables).not.toContainEqual(expect.objectContaining({ from: verifier('verdict_approved') }))
   })
 
+  it('binds each side to its own cable ids and to one event including its producer and goal', () => {
+    const ask: DraftTrial = {
+      patchId: 'example', draftToml: '', expectedRevision: 'base', context: 'task',
+      cableIds: new Set(['added']), beforeCableIds: new Set(['removed']),
+      sample: { from: 'domain:verifier.out.verdict_rejected', actor: null, producer: 'author', goalId: 'pilot' },
+    }
+    const packet = (id: string) => ({ from: ask.sample.from, actor: null, producer: 'author', goal_id: 'pilot',
+      effects: [{ kind: 'wake', cables: [id] }] })
+    const before = packet('removed')
+    const sample = packet('added')
+    const good = { kind: 'compared', before, sample }
+    expect(readRehearsal(good, ask)).toMatchObject({ kind: 'compared', before: { effects: before.effects } })
+    for (const result of [
+      { ...good, before: sample }, { ...good, sample: before }, { ...good, before: { ...before, goal_id: null } },
+      { ...good, before: { ...before, producer: 'other' } }, { ...good, sample: { ...sample, actor: 'other' } },
+      { ...good, before: null }, { ...good, without_goal: null }, { ...good, kind: 'rehearsed' },
+    ]) expect(() => readRehearsal(result, ask)).toThrow()
+  })
+
   it('refuses a missing control run, swapped inputs and a result from another draft', () => {
     const ask: DraftTrial = {
       patchId: 'example', draftToml: '', expectedRevision: null, context: 'check',

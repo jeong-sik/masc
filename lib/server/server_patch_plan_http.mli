@@ -21,7 +21,8 @@ val review :
   body:string -> Login_routes.answer
 
 (** Route an example through the editor's checked draft without running its
-    effects. This requires a patch editor, never a personal model account. *)
+    effects. With [compare_saved] also decide on the checked revision, using
+    the same event and roster. Requires a patch editor, never a model account. *)
 val rehearse :
   base_path:string ->
   current:(unit -> (Server_patch_plan_runtime.caller, Login_routes.answer) result) ->

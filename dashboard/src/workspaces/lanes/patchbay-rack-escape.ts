@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { isDismissEscape } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import type { CableFocus } from './patchbay-cable-focus'
 import type { PresetSheetState } from './patchbay-preset-apply'
 import type { RackDraft } from './patchbay-rack-draft'
@@ -48,7 +49,10 @@ export function useRackEscape(input: RackEscapeInput): void {
         if (!event.repeat) closeSheet()
         return
       }
-      if (event.repeat) return
+      // An open dialog still owns Escape if its focused control is removed
+      // or disabled and the key lands on document.body. The preset dialog
+      // above is the only one whose close action belongs to the rack.
+      if (event.repeat || hasOpenModalDialog()) return
       if (event.target instanceof Element && event.target.getAttribute('aria-controls') === keeperCardId) {
         event.preventDefault()
         closeKeeperCard()

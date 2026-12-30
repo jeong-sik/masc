@@ -383,8 +383,8 @@ let replacement ~create_only ~expected_revision =
   | false, Some value -> Some (Revision value)
   | false, None -> Some Whatever_is_stored
 
-type save_outcome =
-  | Saved of Patchbay_toml.patch_doc
+type 'a submission =
+  | Saved of 'a
   | Save_validation_failure of string
   | Save_jack_refused of string
   | Save_walk_law_failure of Patchbay_wiring.refusal list
@@ -392,6 +392,8 @@ type save_outcome =
   | Save_already_exists of string
   | Save_revision_conflict of string
   | Save_storage_failure of storage_failure
+
+type save_outcome = Patchbay_toml.patch_doc submission
 
 let refused_document (err : Patchbay_toml.parse_error) =
   let reason = Patchbay_toml.parse_error_to_string err in
@@ -428,8 +430,8 @@ let left_out ~(stored : Patchbay_toml.sections) ~(edit : Patchbay_toml.sections)
    since the caller last listed the patches. A file that does not parse is
    not in that list at all, so it is neither nothing nor the revision the
    caller read. *)
-let submit ~publish ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~replaces ~id ~toml : save_outcome =
+let submit ~publish ~accepted ~(config : Workspace_utils.config)
+    ~(caller : Patchbay_toml.caller) ~replaces ~id ~toml =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Save_validation_failure reason
@@ -553,25 +555,32 @@ let submit ~publish ~(config : Workspace_utils.config)
                                 Error
                                   (Save_storage_failure
                                      (storage (Save_step step) detail))
-                            | Ok () -> Ok candidate))))
+                            | Ok () -> Ok (candidate, existing)))))
           in
           match write_res with
           | Error lock_err ->
               Save_storage_failure (storage Take_patches_lock lock_err)
           | Ok (Error outcome) -> outcome
-          | Ok (Ok candidate) ->
-              Saved
+          | Ok (Ok (candidate, existing)) ->
+              let doc =
                 {
                   candidate with
                   Patchbay_toml.id = valid_id;
                   name = String.trim candidate.name;
-                }))
+                } in
+              Saved (accepted doc existing)))
 
 let save ~config ~caller ~replaces ~id ~toml =
-  submit ~publish:Patchbay_toml.save_atomic ~config ~caller ~replaces ~id ~toml
+  submit ~publish:Patchbay_toml.save_atomic ~accepted:(fun doc _ -> doc)
+    ~config ~caller ~replaces ~id ~toml
 
 let check ~config ~caller ~replaces ~id ~toml =
-  submit ~publish:Patchbay_toml.check_save ~config ~caller ~replaces ~id ~toml
+  submit ~publish:Patchbay_toml.check_save ~accepted:(fun doc _ -> doc)
+    ~config ~caller ~replaces ~id ~toml
+
+let check_with_base ~config ~caller ~replaces ~id ~toml =
+  submit ~publish:Patchbay_toml.check_save ~accepted:(fun doc existing -> doc, existing)
+    ~config ~caller ~replaces ~id ~toml
 
 type delete_outcome =
   | Deleted of string

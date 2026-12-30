@@ -4477,6 +4477,133 @@ let test_the_work_tab_scrolls_to_its_last_row () =
             Work_store.apply_schedules ~observed_at:now_mono
               (sample_schedules, Some "page-2") model.work } ) ]
 
+let test_keeper_config_view_uses_shared_wire_projection () =
+  let t0 = Clock.Mono.of_ns 1_000_000_000L in
+  let mk_field ~key ~kind ~value ?(secret = false) ?(env = None)
+      ?(provenance = Wire_config.Prov_keeper)
+      ?(reload_scope = Wire_config.Hot_reload) () : Wire_config.schema_field =
+    {
+      table = "keeper";
+      key;
+      full_key = "keeper." ^ key;
+      label = key;
+      env;
+      description = None;
+      kind;
+      value;
+      default_value = None;
+      provenance;
+      value_state = Wire_config.Written_as_shipped;
+      shipped_value = None;
+      reload_scope;
+      secret;
+      writable = true;
+    }
+  in
+  let schema : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_keeper "alpha";
+      keeper = Some "alpha";
+      file_exists = true;
+      file_sha256 = "sha256-test";
+      sections =
+        [
+          {
+            id = "keeper";
+            category = Wire_config.Cat_keepers_companies;
+            title = "Keeper";
+            fields =
+              [
+                mk_field ~key:"api_token" ~kind:Wire_config.Field_secret
+                  ~secret:true ~env:(Some "MASC_FOO")
+                  ~provenance:Wire_config.Prov_env_override
+                  ~value:
+                    (Wire_config.Val_secret
+                       {
+                         configured = true;
+                         source = Wire_config.Secret_env "MASC_FOO";
+                       })
+                  ();
+                mk_field ~key:"unset_secret" ~kind:Wire_config.Field_secret
+                  ~secret:true
+                  ~value:
+                    (Wire_config.Val_secret
+                       { configured = true; source = Wire_config.Secret_unset })
+                  ();
+                mk_field ~key:"inline_secret" ~kind:Wire_config.Field_secret
+                  ~secret:true
+                  ~value:
+                    (Wire_config.Val_secret
+                       {
+                         configured = true;
+                         source = Wire_config.Secret_inline_redacted;
+                       })
+                  ();
+                mk_field ~key:"secret_string" ~kind:Wire_config.Field_string
+                  ~secret:true
+                  ~value:(Wire_config.Val_string "sk-raw-secret-must-not-leak")
+                  ();
+                mk_field ~key:"structured_cfg"
+                  ~kind:Wire_config.Field_structured
+                  ~value:
+                    (Wire_config.Val_structured
+                       (`Assoc [ ("k1", `Int 1); ("k2", `Int 2) ]))
+                  ();
+              ];
+          };
+        ];
+    }
+  in
+  let form_for lang =
+    let base =
+      Model.initial ~auth_session:Rbac.admin_session ~lang ~cols:140 ~rows:40 ()
+    in
+    let config =
+      Config_store.empty
+      |> Config_store.set_focus_mode Config_store.All_incl_defaults
+      |> Config_store.set_target (Wire_config.Target_keeper "alpha")
+      |> Config_store.apply_schema ~observed_at:t0 schema
+    in
+    let model = { base with config } in
+    let st, loaded =
+      Keeper_config_view.build_keeper_form_state ~model ~name:"alpha"
+        ~target_matches:true ~suppress_local_diff:false
+    in
+    Alcotest.(check bool) "schema loaded for alpha" true loaded;
+    st
+  in
+  let find_field (st : Form.state) key =
+    match Array.find_opt (fun (f : Form.field) -> String.equal f.key key) st.fields with
+    | Some f -> f
+    | None -> Alcotest.fail ("missing projected field: " ^ key)
+  in
+  let st_en = form_for Say.Lang_en in
+  let st_ko = form_for Say.Lang_ko in
+  let f_api_token = find_field st_en "keeper.api_token" in
+  let f_unset = find_field st_en "keeper.unset_secret" in
+  let f_inline = find_field st_en "keeper.inline_secret" in
+  let f_secret_str = find_field st_en "keeper.secret_string" in
+  let f_struct_en = find_field st_en "keeper.structured_cfg" in
+  let f_struct_ko = find_field st_ko "keeper.structured_cfg" in
+  Alcotest.(check bool) "Prov_env_override preserves MASC_FOO env name" true
+    (Form.equal_provenance (Form.Prov_env "MASC_FOO") f_api_token.provenance);
+  Alcotest.(check bool) "Secret_env projects to [env:MASC_FOO]" true
+    (Form.equal_field_value (Form.Text_val "[env:MASC_FOO]") f_api_token.value);
+  Alcotest.(check bool) "Secret_unset projects to empty secret" true
+    (Form.equal_field_value (Form.secret_val ~revealed:false "") f_unset.value);
+  Alcotest.(check bool) "Secret_inline_redacted projects to redacted secret" true
+    (Form.equal_field_value (Form.secret_val ~revealed:false "redacted") f_inline.value);
+  Alcotest.(check bool) "secret=true on Field_string masks raw secret" true
+    (Form.equal_field_value (Form.secret_val ~revealed:false "redacted") f_secret_str.value);
+  Alcotest.(check bool) "Field_structured respects Lang_en summary" true
+    (Form.equal_field_value
+       (Form.Text_val (Say.resolve Say.Lang_en (Say.Common.keys_summary 2)))
+       f_struct_en.value);
+  Alcotest.(check bool) "Field_structured respects Lang_ko summary" true
+    (Form.equal_field_value
+       (Form.Text_val (Say.resolve Say.Lang_ko (Say.Common.keys_summary 2)))
+       f_struct_ko.value)
+
 let () =
   Alcotest.run "masc_tui_screens_ops"
     [
@@ -4499,6 +4626,8 @@ let () =
             `Quick test_transcript_scroll_window_and_row_zero_reachability;
           Alcotest.test_case "Keeper Config edit passes edit_cursor, opens multiline editor & validates typed fields"
             `Quick test_keeper_config_edit_cursor_multiline_and_typed_validation;
+          Alcotest.test_case "Keeper Config shares wire projection (env provenance, secret sources, i18n JSON)"
+            `Quick test_keeper_config_view_uses_shared_wire_projection;
           Alcotest.test_case "completed stream dedup & untyped Role_tool"
             `Quick test_p1_chat_dedup_untyped_tool;
           Alcotest.test_case "P1 Keeper Dive tool cards scrub JSON, non-JSON & truncated secrets"

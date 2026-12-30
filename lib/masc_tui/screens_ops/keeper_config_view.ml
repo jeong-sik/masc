@@ -6,146 +6,10 @@ open Masc_tui_store
 
 (* --- Tab 5: Config (Scoped In-TUI Settings via v2.5 Form.draw, ZERO $EDITOR) --- *)
 
-let map_provenance ~keeper = function
-  | Wire_config.Prov_default -> Form.Prov_default
-  | Wire_config.Prov_global | Wire_config.Prov_project -> Form.Prov_global_toml
-  | Wire_config.Prov_keeper -> Form.Prov_keeper_toml keeper
-  | Wire_config.Prov_env_override -> Form.Prov_env "ENV"
-
-let map_reload_scope = function
-  | Wire_config.Hot_reload -> Form.Hot_reload
-  | Wire_config.Next_turn -> Form.Next_turn
-  | Wire_config.Restart_required -> Form.Restart_required
-
-let is_secret_schema_field (f : Wire_config.schema_field) =
-  f.secret
-  ||
-  match f.kind with
-  | Wire_config.Field_secret -> true
-  | Wire_config.Field_bool
-  | Wire_config.Field_int _
-  | Wire_config.Field_float _
-  | Wire_config.Field_string
-  | Wire_config.Field_text
-  | Wire_config.Field_enum _ | Wire_config.Field_network_mode _
-  | Wire_config.Field_string_list
-  | Wire_config.Field_structured ->
-      false
-
-let form_value_of_schema_field (f : Wire_config.schema_field) =
-  if is_secret_schema_field f then
-    match f.value with
-    | Wire_config.Val_secret { configured = true; _ } ->
-        Form.secret_val ~revealed:false "configured"
-    | Wire_config.Val_string s when not (String.equal (String.trim s) "") ->
-        Form.secret_val ~revealed:false "configured"
-    | Wire_config.Val_secret { configured = false; _ }
-    | Wire_config.Val_string _
-    | Wire_config.Val_bool _
-    | Wire_config.Val_int _
-    | Wire_config.Val_float _
-    | Wire_config.Val_string_list _
-    | Wire_config.Val_structured _
-    | Wire_config.Val_null ->
-        Form.secret_val ~revealed:false ""
-  else
-    match f.kind, f.value with
-    | Wire_config.Field_bool, Wire_config.Val_bool b -> Form.Bool_val b
-    | ( Wire_config.Field_bool
-      , ( Wire_config.Val_int _
-        | Wire_config.Val_float _
-        | Wire_config.Val_string _
-        | Wire_config.Val_string_list _
-        | Wire_config.Val_structured _
-        | Wire_config.Val_secret _
-        | Wire_config.Val_null ) ) ->
-        Form.Bool_val false
-    | Wire_config.Field_int _, Wire_config.Val_int n -> Form.int_val n
-    | ( Wire_config.Field_int _
-      , ( Wire_config.Val_bool _
-        | Wire_config.Val_float _
-        | Wire_config.Val_string _
-        | Wire_config.Val_string_list _
-        | Wire_config.Val_structured _
-        | Wire_config.Val_secret _
-        | Wire_config.Val_null ) ) ->
-        Form.int_val_of_raw ""
-    | Wire_config.Field_float _, Wire_config.Val_float v -> Form.float_val v
-    | Wire_config.Field_float _, Wire_config.Val_int n ->
-        Form.float_val (float_of_int n)
-    | ( Wire_config.Field_float _
-      , ( Wire_config.Val_bool _
-        | Wire_config.Val_string _
-        | Wire_config.Val_string_list _
-        | Wire_config.Val_structured _
-        | Wire_config.Val_secret _
-        | Wire_config.Val_null ) ) ->
-        Form.float_val_of_raw ""
-    | (Wire_config.Field_enum opts | Wire_config.Field_network_mode { options = opts; _ }), Wire_config.Val_string s ->
-        Form.enum_val_of_raw opts s
-    | ( (Wire_config.Field_enum _ | Wire_config.Field_network_mode _)
-      , ( Wire_config.Val_bool _
-        | Wire_config.Val_int _
-        | Wire_config.Val_float _
-        | Wire_config.Val_string_list _
-        | Wire_config.Val_structured _
-        | Wire_config.Val_secret _
-        | Wire_config.Val_null ) ) ->
-        Form.Text_val ""
-    | ( Wire_config.Field_secret
-      , ( Wire_config.Val_bool _
-        | Wire_config.Val_int _
-        | Wire_config.Val_float _
-        | Wire_config.Val_string _
-        | Wire_config.Val_string_list _
-        | Wire_config.Val_structured _
-        | Wire_config.Val_secret _
-        | Wire_config.Val_null ) ) ->
-        Form.secret_val ~revealed:false ""
-    | Wire_config.Field_string_list, Wire_config.Val_string_list xs ->
-        Form.Text_val (String.concat ", " xs)
-    | Wire_config.Field_structured, Wire_config.Val_structured j ->
-        let summary =
-          match j with
-          | `Assoc kvs -> Printf.sprintf "{%d keys}" (List.length kvs)
-          | `List xs -> Printf.sprintf "[%d items]" (List.length xs)
-          | `String s -> s
-          | `Int n -> Int.to_string n
-          | `Float v -> Printf.sprintf "%g" v
-          | `Bool b -> if b then "true" else "false"
-          | `Null -> "(null)"
-          | `Intlit s -> s
-        in
-        Form.Text_val summary
-    | Wire_config.Field_text, Wire_config.Val_string s -> Form.Multiline_val s
-    | ( Wire_config.Field_string
-      | Wire_config.Field_string_list
-      | Wire_config.Field_structured ),
-      Wire_config.Val_string s ->
-        Form.Text_val s
-    | Wire_config.Field_text,
-      ( Wire_config.Val_bool _
-      | Wire_config.Val_int _
-      | Wire_config.Val_float _
-      | Wire_config.Val_string_list _
-      | Wire_config.Val_structured _
-      | Wire_config.Val_secret _
-      | Wire_config.Val_null ) ->
-        Form.Multiline_val ""
-    | ( Wire_config.Field_string
-      | Wire_config.Field_string_list
-      | Wire_config.Field_structured ),
-      ( Wire_config.Val_bool _
-      | Wire_config.Val_int _
-      | Wire_config.Val_float _
-      | Wire_config.Val_string_list _
-      | Wire_config.Val_structured _
-      | Wire_config.Val_secret _
-      | Wire_config.Val_null ) ->
-        Form.Text_val ""
+module Config_form_wire = Masc_tui_screens_core.Config_form_wire
 
 let form_value_of_patch_op (f : Wire_config.schema_field) op =
-  if is_secret_schema_field f then
+  if Config_form_wire.is_secret_field f then
     match op with
     | Wire_config.Set_scalar { value; _ } ->
         Form.secret_val ~revealed:false value
@@ -197,8 +61,8 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
     if schema_loaded_for_target then
       List.map
         (fun (f : Wire_config.schema_field) ->
-          let is_sec = is_secret_schema_field f in
-          let initial = form_value_of_schema_field f in
+          let is_sec = Config_form_wire.is_secret_field f in
+          let initial = Config_form_wire.form_value_of_wire_field ~lang:model.lang f in
           let staged_val =
             match Config_store.String_map.find_opt f.full_key cfg.dirty_fields with
             | Some op -> form_value_of_patch_op f op
@@ -276,8 +140,11 @@ let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
           let leaf_lbl = Config_store.field_label ~lang:model.lang f in
           let base =
             Form.make_field ~key:f.full_key ~label:(Say.literal leaf_lbl) ?help
-              ~provenance:(map_provenance ~keeper:name f.provenance)
-              ~reload_scope:(map_reload_scope f.reload_scope)
+              ~provenance:
+                (Config_form_wire.form_provenance_of_wire
+                   ~target:(Wire_config.Target_keeper name) ~env:f.env
+                   f.provenance)
+              ~reload_scope:(Config_form_wire.reload_scope_of_wire f.reload_scope)
               ~validators
               ~read_only:((not f.writable) || is_sec)
               effective_initial

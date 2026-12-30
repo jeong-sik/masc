@@ -232,27 +232,6 @@ let parse_positive_ascii_int ~max_val raw =
     in
     loop 0 0
 
-let has_unsafe_char s =
-  let len = String.length s in
-  let rec loop i =
-    if i = len then false
-    else
-      let c = s.[i] in
-      let code = Char.code c in
-      if code <= 0x20 || code = 0x7F || Char.equal c '\\' then true
-      else loop (i + 1)
-  in
-  loop 0
-
-let contains_dot_dot s =
-  let len = String.length s in
-  let rec loop i =
-    if i + 1 >= len then false
-    else if Char.equal s.[i] '.' && Char.equal s.[i + 1] '.' then true
-    else loop (i + 1)
-  in
-  loop 0
-
 let is_safe_query_flag = function
   | "0" | "1" | "false" | "true" -> true
   | _ -> false
@@ -283,8 +262,9 @@ let validate_safe_query query =
 let normalize_workspace_media_src raw =
   let trimmed = String.trim raw in
   if
-    String.equal trimmed "" || has_unsafe_char trimmed
-    || contains_dot_dot trimmed
+    String.equal trimmed ""
+    || Masc_tui_core.Text_util.has_unsafe_path_char trimmed
+    || Masc_tui_core.Text_util.contains_dot_dot trimmed
   then None
   else
     let normalized =

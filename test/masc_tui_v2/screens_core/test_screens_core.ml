@@ -3003,6 +3003,94 @@ let test_query_tail_and_filter_narrow_rendering () =
       true (String.is_valid_utf_8 (grid_row_text g_disc_ko y))
   done
 
+let test_config_form_wire_ssot () =
+  let mk_field ~kind ~value ?(secret = false) ?(env = None)
+      ?(provenance = Wire_config.Prov_keeper)
+      ?(reload_scope = Wire_config.Hot_reload) () : Wire_config.schema_field =
+    {
+      table = "keeper";
+      key = "sample";
+      full_key = "keeper.sample";
+      label = "Sample";
+      env;
+      description = None;
+      kind;
+      value;
+      default_value = None;
+      provenance;
+      value_state = Wire_config.Written_as_shipped;
+      shipped_value = None;
+      reload_scope;
+      secret;
+      writable = true;
+    }
+  in
+  Alcotest.(check bool) "Prov_env_override preserves env name" true
+    (Form.equal_provenance (Form.Prov_env "MASC_FOO")
+       (Config_form_wire.form_provenance_of_wire
+          ~target:(Wire_config.Target_keeper "alpha") ~env:(Some "MASC_FOO")
+          Wire_config.Prov_env_override));
+  Alcotest.(check bool) "Prov_env_override defaults to ENV when env is None" true
+    (Form.equal_provenance (Form.Prov_env "ENV")
+       (Config_form_wire.form_provenance_of_wire
+          ~target:Wire_config.Target_runtime ~env:None
+          Wire_config.Prov_env_override));
+  Alcotest.(check bool) "reload_scope_of_wire preserves Next_turn" true
+    (Form.equal_reload_scope Form.Next_turn
+       (Config_form_wire.reload_scope_of_wire Wire_config.Next_turn));
+  let secret_env =
+    mk_field ~kind:Wire_config.Field_secret ~secret:true
+      ~value:
+        (Wire_config.Val_secret
+           { configured = true; source = Wire_config.Secret_env "OPENAI_API_KEY" })
+      ()
+  in
+  Alcotest.(check bool) "Secret_env formats as [env:NAME]" true
+    (Form.equal_field_value (Form.Text_val "[env:OPENAI_API_KEY]")
+       (Config_form_wire.form_value_of_wire_field ~lang:Say.Lang_en secret_env));
+  let secret_unset =
+    mk_field ~kind:Wire_config.Field_secret ~secret:true
+      ~value:
+        (Wire_config.Val_secret
+           { configured = true; source = Wire_config.Secret_unset })
+      ()
+  in
+  Alcotest.(check bool) "Secret_unset yields empty secret value" true
+    (Form.equal_field_value (Form.secret_val ~revealed:false "")
+       (Config_form_wire.form_value_of_wire_field ~lang:Say.Lang_en secret_unset));
+  let secret_redacted =
+    mk_field ~kind:Wire_config.Field_secret ~secret:true
+      ~value:
+        (Wire_config.Val_secret
+           { configured = true; source = Wire_config.Secret_inline_redacted })
+      ()
+  in
+  Alcotest.(check bool) "Secret_inline_redacted stays masked" true
+    (Form.equal_field_value (Form.secret_val ~revealed:false "redacted")
+       (Config_form_wire.form_value_of_wire_field ~lang:Say.Lang_en secret_redacted));
+  let secret_string_override =
+    mk_field ~kind:Wire_config.Field_string ~secret:true
+      ~value:(Wire_config.Val_string "sk-live-secret-token") ()
+  in
+  Alcotest.(check bool) "secret=true on Field_string masks value without leaking raw"
+    true
+    (Form.equal_field_value (Form.secret_val ~revealed:false "redacted")
+       (Config_form_wire.form_value_of_wire_field ~lang:Say.Lang_en
+          secret_string_override));
+  let structured =
+    mk_field ~kind:Wire_config.Field_structured
+      ~value:(Wire_config.Val_structured (`Assoc [ ("a", `Int 1); ("b", `Int 2) ]))
+      ()
+  in
+  Alcotest.(check bool) "Field_structured localizes KO summary" true
+    (Form.equal_field_value
+       (Form.Text_val (Say.resolve Say.Lang_ko (Say.Common.keys_summary 2)))
+       (Config_form_wire.form_value_of_wire_field ~lang:Say.Lang_ko structured));
+  Alcotest.(check bool) "Field_structured localizes EN summary" true
+    (Form.equal_field_value
+       (Form.Text_val (Say.resolve Say.Lang_en (Say.Common.keys_summary 2)))
+       (Config_form_wire.form_value_of_wire_field ~lang:Say.Lang_en structured))
+
 let () =
   Alcotest.run "masc_tui_screens_core"
     [
@@ -3074,6 +3162,8 @@ let () =
             `Quick test_build_commit_display_in_help_and_settings;
           Alcotest.test_case "PR #54557: Settings secret edit masking"
             `Quick test_pr54557_settings_secret_mask;
+          Alcotest.test_case "Config_form_wire SSOT provenance, secrets & localized summaries"
+            `Quick test_config_form_wire_ssot;
         ] );
       ( "memory_explorer",
         [

@@ -938,6 +938,31 @@ let test_wiki_late_success_belongs_to_its_base () =
   Alcotest.(check string) "old success cannot forget a refusal over a different version"
     "same edit" body
 
+let test_child_process_safe_close_and_kill_reap () =
+  (* safe_close_fd closes an open fd and ignores repeated closes (EBADF). *)
+  let r_fd, w_fd = Unix.pipe ~cloexec:true () in
+  Masc_tui_term.Child_process.safe_close_fd r_fd;
+  Masc_tui_term.Child_process.safe_close_fd r_fd;
+  Masc_tui_term.Child_process.safe_close_fd w_fd;
+  Masc_tui_term.Child_process.safe_close_fd w_fd;
+  (* kill_and_reap terminates a live child and reaps it (no zombie left). *)
+  let null_fd = Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
+  let pid =
+    Fun.protect
+      ~finally:(fun () -> Masc_tui_term.Child_process.safe_close_fd null_fd)
+      (fun () ->
+        Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; "sleep 30" |]
+          null_fd null_fd null_fd)
+  in
+  Masc_tui_term.Child_process.kill_and_reap pid;
+  let reaped =
+    match Unix.waitpid [ Unix.WNOHANG ] pid with
+    | _, _ -> false
+    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> true
+  in
+  Alcotest.(check bool) "kill_and_reap killed and reaped child (ECHILD)" true
+    reaped
+
 let suites =
   [ ( "local_programs"
     , [ Alcotest.test_case
@@ -959,5 +984,7 @@ let suites =
             `Quick test_wiki_acknowledges_only_the_submitted_draft
       ; Alcotest.test_case "wiki late success belongs to the edited version"
             `Quick test_wiki_late_success_belongs_to_its_base
+      ; Alcotest.test_case "Child_process.safe_close_fd & kill_and_reap SSOT"
+            `Quick test_child_process_safe_close_and_kill_reap
       ] )
   ]

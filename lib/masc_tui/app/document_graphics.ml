@@ -397,31 +397,10 @@ let with_pixel_budget ~cached visible =
   in
   (pixels_left, List.rev accepted)
 
-let has_unsafe_retained_char s =
-  let len = String.length s in
-  let rec loop i =
-    if i = len then false
-    else
-      let c = s.[i] in
-      let code = Char.code c in
-      if code <= 0x20 || code = 0x7F || Char.equal c '\\' then true
-      else loop (i + 1)
-  in
-  loop 0
-
-let contains_dot_dot s =
-  let len = String.length s in
-  let rec loop i =
-    if i + 1 >= len then false
-    else if Char.equal s.[i] '.' && Char.equal s.[i + 1] '.' then true
-    else loop (i + 1)
-  in
-  loop 0
-
 let is_safe_retained_path path =
   Wire_attachment.is_attachment_path path
-  && (not (has_unsafe_retained_char path))
-  && not (contains_dot_dot path)
+  && (not (Text_util.has_unsafe_path_char path))
+  && not (Text_util.contains_dot_dot path)
 
 let fetch_path_for_mode ~mode ~path ~mime_type =
   if Wire_attachment.is_document_page_path path then

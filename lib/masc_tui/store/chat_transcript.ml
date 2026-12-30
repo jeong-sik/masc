@@ -243,20 +243,10 @@ type viewport_geometry = {
   prose_w : int;
 }
 
-let voice_state_of_drafts (drafts : Drafts.t) =
-  match drafts.voice with
-  | Drafts.Voice_off | Drafts.Voice_error _ ->
-      Composer.Voice_off
-  | Drafts.Voice_recording { levels; elapsed_s; _ } ->
-      Composer.Voice_recording { levels = Array.of_list levels; elapsed_s }
-  | Drafts.Voice_transcribing -> Composer.Voice_transcribing
-
 let keeper_content_rect_size ~embedded ~(model : Model.t) =
   let cols = Int.max 0 model.viewport.cols in
   let rows = Int.max 0 model.viewport.rows in
   let breakpoint = Layout.classify_viewport ~cols ~rows in
-  let top_h = (if rows >= 1 then 1 else 0) + (if rows >= 5 then 1 else 0) in
-  let footer_h = if rows >= 2 then 1 else 0 in
   let sized_model =
     {
       model with
@@ -264,62 +254,7 @@ let keeper_content_rect_size ~embedded ~(model : Model.t) =
       breakpoint;
     }
   in
-  let comp_mode = Model.composer_mode sized_model in
-  let comp_h_raw =
-    match comp_mode with
-    | Model.Auto_folded_pill -> 0
-    | Model.Collapsed_bar -> 1
-    | Model.Expanded_multiline ->
-        let max_h = Int.max 2 (Int.min 6 (rows / 4)) in
-        let draft = Drafts.current_draft sized_model.drafts in
-        let keeper = Model.target_keeper_key sized_model in
-        let phase = Chat_live_phase.live_chat_phase ~model:sized_model ~keeper in
-        let comp_st : Composer.state =
-          {
-            target_keeper = keeper;
-            draft = draft.text;
-            cursor = draft.cursor;
-            focused = Drafts.is_focused sized_model.drafts;
-            pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase;
-            voice = voice_state_of_drafts sized_model.drafts;
-            popup = Composer.Popup_none;
-            draft_count_other_keepers =
-              Drafts.other_keepers_draft_count sized_model.drafts;
-            attachments = List.map Wire_attachment.format_chip draft.attachments;
-            uploading_count = draft.uploading_count;
-          }
-        in
-        Composer.desired_height ~breakpoint ~max_height:max_h comp_st
-  in
-  let has_approval = Option.is_some (Fast_approval_strip.fast_approval_strip_item model) in
-  let avail_after_top_footer = Int.max 0 (rows - top_h - footer_h) in
-  let comp_h = Int.min comp_h_raw (Int.max 0 (avail_after_top_footer - 3)) in
-  let approval_h =
-    if has_approval && avail_after_top_footer - comp_h >= 4 then 1 else 0
-  in
-  let footer_sep_h =
-    if
-      Layout.equal_breakpoint breakpoint Layout.Wide
-      && rows >= 36
-      && avail_after_top_footer - comp_h - approval_h >= 24
-    then 1
-    else 0
-  in
-  let approval_y = rows - footer_h - footer_sep_h - comp_h - approval_h in
-  let body_outer_h = Int.max 0 (approval_y - top_h) in
-  let full_body =
-    Layout.inset_body breakpoint
-      (Rect.make ~x:0 ~y:top_h ~w:cols ~h:body_outer_h)
-  in
-  let body_outer =
-    let sw = Sidebar_layout.effective_sidebar_width sized_model in
-    if Sidebar_layout.sidebar_docked sized_model && full_body.w >= sw + 20 then
-      let gap = Sidebar_layout.sidebar_gap in
-      Rect.make ~x:(full_body.x + sw + gap) ~y:full_body.y
-        ~w:(Int.max 0 (full_body.w - sw - gap))
-        ~h:full_body.h
-    else full_body
-  in
+  let body_outer = Pane_layout.body_rect sized_model in
   let target_rect =
     if
       embedded && Model.uses_keeper_split ~width:body_outer.w sized_model

@@ -39,7 +39,9 @@ function WaitTime({ seconds }: { seconds: number }) {
   })}</time>`
 }
 
-const nextEvent = '재시도 시각은 정해지지 않았습니다. 다음 요청 처리 때 다시 확인합니다. 상태 조회만으로 모델을 호출하지 않습니다.'
+function NextEvent() {
+  return html`<p role="note">이 요청에는 예약된 재시도가 없습니다. 이 Add-on의 모델 연결이 바뀌거나 워커가 동작을 마치면 요청을 다시 확인합니다. 상태 조회만으로 모델을 호출하지 않습니다.</p>`
+}
 
 function ModelJob({ job, live }: { job: string; live: boolean }) {
   return live && canAccessAdmin(authSession.value)
@@ -51,7 +53,7 @@ export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
   return html`
     <div className="lw-host-wait" role="status" data-risk=${wait.atRisk || undefined}>
       ${wait.atRisk && html`<b>${wait.label}</b>`}
-      ${wait.onNextEvent && html`<p>${nextEvent}</p>`}
+      ${wait.onNextEvent && html`<${NextEvent} />`}
       ${wait.until !== null && html`<div>재시도 가능 · <${WaitTime} seconds=${wait.until} /></div>`}
       ${wait.deadline !== null && html`<div>응답 기한 · <${WaitTime} seconds=${wait.deadline} /></div>`}
       ${wait.atRisk && html`<p className="lw-warning">현재 연결로는 기한 안에 답을 받기 어렵습니다.</p>`}
@@ -110,7 +112,7 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
         return html`<details key=${label}>
           <summary>${failed ? '마지막 확인 · ' : ''}${label} · ${group.length}건${common !== null && html`
             · ${caption} <${WaitTime} seconds=${common} />`}</summary>
-          ${serving && group[0]?.onNextEvent && html`<p>${nextEvent}</p>`}
+          ${serving && group[0]?.onNextEvent && html`<${NextEvent} />`}
           <ul aria-label="요청 번호">${group.map(({ id, until, job }, i) => html`<li key=${i}>
             ${job && html`<${ModelJob} job=${job} live=${serving} /> · `}
             <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`

@@ -326,6 +326,25 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         git(detached, "commit", "-q", "-am", "detached only")
         self.assert_kept(self.sweep(), "detached", "only in detached")
 
+    def test_a_commit_only_a_local_tag_holds_is_kept(self) -> None:
+        for name, annotated in (("tagged", False), ("annotated", True)):
+            repo = self.clone(name)
+            git(repo, "commit", "-q", "--allow-empty", "-m", "set aside")
+            git(repo, "tag", *(["-a", "-m", "note"] if annotated else []), "aside")
+            git(repo, "reset", "-q", "--hard", "origin/main")
+        # Its commit is on origin, and so is the tag of the third.
+        git(self.clone("same-commit"), "tag", "mine")
+        pushed = self.clone("pushed-tag")
+        git(pushed, "commit", "-q", "--allow-empty", "-m", "released")
+        git(pushed, "tag", "-a", "-m", "note", "v1")
+        git(pushed, "push", "-q", "origin", "v1")
+        git(pushed, "reset", "-q", "--hard", "origin/main")
+        entries = self.sweep()
+        self.assert_kept(entries, "tagged", "only in tagged")
+        self.assert_kept(entries, "annotated", "only in annotated")
+        self.assert_removed(entries, "same-commit")
+        self.assert_removed(entries, "pushed-tag")
+
     def test_bare_repositories_with_local_commits_are_kept(self) -> None:
         (self.root / "box").mkdir()
         for relative in ("local.git", "box/nested.git"):

@@ -273,11 +273,15 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await desk.goto(origin + "/studio?ch=main");
     const before = await readStatus();
     assert(!before.occupied && !before.transmission);
-    const reply = desk.waitForResponse(origin + "/studio/signal?ch=main");
-    const sampling = performance.now();
+    // readStatus() and the page's own initial status read can complete
+    // in either order. A hidden button cannot receive a keyboard event.
+    await desk.waitForSelector("#sample:visible:not([aria-disabled])");
     await desk.focus("#sample");
-    await desk.keyboard.press("Enter");
-    const measured = await reply;
+    assert.equal(await desk.evaluate(() => document.activeElement.id), "sample");
+    const sampling = performance.now();
+    const [measured] = await Promise.all([
+      desk.waitForResponse(origin + "/studio/signal?ch=main"), desk.keyboard.press("Enter"),
+    ]);
     assert.equal(measured.status(), 200);
     const input = await measured.json();
     assert.equal(input.channel, "main");
@@ -422,7 +426,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       }
     }
     await desk.waitForSelector("#hls-interval:visible");
-    const recording = command("record");
+    // The fixture can close during a failed browser assertion. Preserve
+    // that failure instead of losing it to an unhandled read rejection.
+    const recording = command("record").catch(error => error);
     await capture(desk, "simulcast");
     await expectTone(publicPage, 2000);
     report.independent = await signal(publicPage);
@@ -439,7 +445,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await capture(publicPage, "visual-speech-receiver");
     await desk.setViewportSize({ width: 390, height: 844 });
     await capture(desk, "simulcast-mobile");
-    assert.equal(await recording, "recorded");
+    const outcome = await recording;
+    if (outcome instanceof Error) throw outcome;
+    assert.equal(outcome, "recorded");
     const steady = (await readStatus()).transmission;
     report.delivery = { ...steady, output: { ...steady.output, playlists: undefined } };
     report.jpegByScene = await desk.evaluate(() => window.jpegByScene);
@@ -717,7 +725,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.deepEqual(report.privateRequests, []);
     console.log(JSON.stringify(report));
   } catch (error) {
-    console.error("Aircheck failed", report, await readStatus(), await publicPage.evaluate(() => ({
+    console.error("Aircheck failed", error, report, await readStatus(), await publicPage.evaluate(() => ({
       signal: window.signal?.(), state: window.bus?.context?.state, starts: window.starts,
     })));
     for (const [tab, id] of [[desk, "desk"], [monitor, "monitor"], [publicPage, "public"]]) {

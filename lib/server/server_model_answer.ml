@@ -135,16 +135,19 @@ let settings_refused refusals message =
     message
 ;;
 
+let revision_conflict =
+  Refusal.make
+    ~status:`Conflict
+    Refusal.Code.Revision_conflict
+    "runtime.toml changed since it was read; read the model settings again"
+;;
+
 let not_saved : Runtime_models_commit.models_edit_error -> Refusal.t = function
   | Models_refused refusals ->
     settings_refused
       (List.map Wire.refusal_to_yojson refusals)
       (String.concat "; " (List.map Wire.refusal_text refusals))
-  | Models_source_conflict _ ->
-    Refusal.make
-      ~status:`Conflict
-      Refusal.Code.Revision_conflict
-      "runtime.toml changed since it was read; read the model settings again"
+  | Models_source_conflict _ -> revision_conflict
   | Models_edit_failed detail -> Refusal.message_only ~status:`Bad_request detail
 ;;
 

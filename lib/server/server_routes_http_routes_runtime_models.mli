@@ -25,7 +25,10 @@
 
     - [POST /api/v1/runtime/models/check] asks each of the [steps] one
       question and answers as server-sent events, one [step] for each as its
-      answer comes ({!Server_model_check}).
+      answer comes ({!Server_model_check}). When given [check_id] (canonical
+      UUIDv7) and [expected_revision] together, a changed file yields HTTP 409
+      before asking. Each step carries [check_id] and [source_revision].
+      Sending only one of these request fields yields HTTP 400.
     - [POST /api/v1/runtime/models/listed] asks the server of an [account]
       which [models] it has. The server says the [window] of each and whether it
       takes tools and images. The [efforts] and the [thinking_switch] are what a

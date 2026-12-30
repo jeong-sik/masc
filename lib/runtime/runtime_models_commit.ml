@@ -93,7 +93,7 @@ let runtimes_in_use (config : Runtime_schema.config) ~account step =
     if String.equal call.account account then Runtime.get_runtime_by_id call.runtime_id else None)
 ;;
 
-let runtime_of_step ~content config step =
+let runtime_of_step ?(include_in_use = true) ~content config step =
   let refused refusals = Cannot_be_asked refusals in
   let* account, alone =
     Runtime_models_edit.trial ~content config step |> Result.map_error refused
@@ -111,7 +111,9 @@ let runtime_of_step ~content config step =
   in
   let invalid message = refused [ Runtime_models_edit.Invalid { path = ""; message } ] in
   match Runtime_config_load.runtimes_of_config alone with
-  | Ok [ runtime ] -> Ok { account; runtime; in_use = runtimes_in_use config ~account step }
+  | Ok [ runtime ] ->
+    let in_use = if include_in_use then runtimes_in_use config ~account step else [] in
+    Ok { account; runtime; in_use }
   | Ok ([] | _ :: _ :: _) -> Error (invalid "the step comes to no runtime")
   | Error failure -> Error (invalid (to_diagnostic_text ~config_path:"the step" failure))
 ;;

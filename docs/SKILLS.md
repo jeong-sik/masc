@@ -81,6 +81,13 @@ description: Walk the release checklist before shipping.
   같아야 한다. 이름 누락·불일치·문법 오류, 필드 길이 초과, 알 수 없는 top-level field,
   잘못된 metadata 값은 그 Skill 하나를 거부한다. 클라이언트 확장은 공식 `metadata`
   string map 아래에 둔다.
+- `[[skills.marketplaces]]`로 가져온 읽기 전용 플러그인은 유효한 `name`을 호출명으로
+  쓰고 원래 폴더를 `package_id`로 유지한다. 출처·폴더·원본 바이트를 기준으로 버전과 경로를
+  확인한다. 호출 이름이 폴더명과 달라도 원문과 부속 파일은 원래 폴더에서만 읽는다.
+  추가로 허용하는 최상위 필드는 YAML 불리언 `disable-model-invocation: false`와
+  공백뿐인 항목이 없는 문자열 목록 `references`다. 두 필드는 확인 후 버린다.
+  `true`, 문자열 `"false"`, 중복 키, 그 밖의 비표준 필드는 거부한다.
+  `references`의 항목으로 파일을 열거나 도구를 허용하지 않는다.
 - Agent Skills의 실험적 선택 필드 `allowed-tools`는 문법만 검증하고 즉시 버린다.
   MASC에서는 사전 승인이나 도구 제한이 아니며 AST, registry, prompt, Gate, Keeper
   effective surface, immutable snapshot entry 어디에도 값이 남지 않는다. 실행 권한의
@@ -166,10 +173,13 @@ source의 필드로 읽혀 `[skills]` 표 전체가 거절된다.
 
 ## 4. 오류는 그 스킬만 격리한다
 
-Agent Skills frontmatter 계약을 어긴 문서와 중복 스킬은 그 source candidate를 typed
-rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올바른
-형제 Skill은 계속 사용할 수 있다. `SKILL.md`가 없는 디렉토리는 스킬이 아니므로 그냥
-건너뛴다.
+출처별 문서 규칙을 어기거나 출처·패키지·이름이 모두 같은 항목은 해당 문서만
+거부한다. 올바른 형제 스킬은 계속 사용할 수 있다. `SKILL.md`가 없는 디렉터리는 건너뛴다.
+
+같은 호출 이름을 여러 패키지가 선언하면 스냅샷에서 앞선 항목을 기본으로 쓴다.
+대시보드의 스킬 목록은 `Query.skills.shadows`의 `winner`를 기준으로 기본 항목과
+가려진 항목을 구분한다. 이름·폴더·출처를 검색해도 우선순위는 바뀌지 않는다.
+가져온 스킬은 원문 전체를 읽기 전용으로 열어 검증할 수 있다.
 
 ## 5. 관측
 
@@ -180,10 +190,9 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
 
 ## 6. 런타임 흐름과 편집 경로
 
-1. **스냅샷 발행 (`Skill_catalog_snapshot`)**: `runtime.toml`의 `[[skills.sources]]`를
-   우선순위대로 읽어 불변 스냅샷을 발행한다. `Agent_core.Skill_document.decode`가
-   frontmatter 계약과 디렉터리 이름 일치를 검증하고, 위반 문서는 그 항목만 rejection으로
-   격리한다. `SKILL.md`가 없는 디렉터리는 건너뛴다.
+1. **스냅샷 발행** 시 `Skill_catalog_snapshot`은 일반 출처에서 `Agent_core.Skill_document.decode`로
+   문서 규칙과 디렉터리 이름 일치를 검증한다. 등록된 읽기 전용 마켓플레이스 출처에서만
+   `decode_imported`로 위의 가져오기 규칙을 적용한다. 검증에 실패한 항목은 거부 사유를 남긴다.
 2. **카탈로그 투영 (`Keeper_skill_catalog`)**: `Keeper_skill_catalog.of_snapshot`이
    발행 스냅샷에서 이름으로 읽히는 Skill 목록을 만든다. 입력은 스냅샷 하나뿐이라 같은
    스냅샷이면 늘 같은 목록이다. `Skill_catalog_snapshot_service`의 단일 스냅샷을 세

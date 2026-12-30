@@ -72,7 +72,20 @@
 .kn-skill-name { display: grid; min-width: 0; gap: var(--sp-1); overflow-wrap: anywhere; }
 .kn-skill-name > bdi { font-size: var(--fs-13); }
 .kn-skill-name small, .kn-skill-location { color: var(--fg-2); font-size: var(--fs-12); }
-.kn-skill-row > .tnum { font-size: var(--fs-11); color: var(--fg-3); flex: none; }
+.kn-skill-meta {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+.kn-skill-first, .kn-skill-shadow { border-radius: var(--radius-sm); padding-inline: var(--sp-1); font-weight: 600; }
+.kn-skill-first { color: var(--info-fg); background: var(--info-soft); }
+.kn-skill-shadow { color: var(--fg-2); background: var(--bg-1); }
+.kn-skill-shadow-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); width: 100%; }
+.kn-skill-shadow-note .btn-ghost { color: var(--info-fg); }
 .kn-skill-location {
   display: flex;
   align-items: baseline;

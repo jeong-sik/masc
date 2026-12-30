@@ -611,6 +611,14 @@ plugins = ["authoring"]
   (match Server_skill_editor.preview ~base_path reference ~source_text:(contents ^ "changed") with
    | Error Server_skill_editor.Source_read_only -> ()
    | Ok _ | Error _ -> fail "an edited import is not the published package");
+  (match
+     Server_skill_editor.save ~base_path ~reference ~source_text:(contents ^ "changed")
+       ~refresh:(fun () -> fail "a refused edit must not publish")
+   with
+   | Error Server_skill_editor.Source_read_only -> ()
+   | Ok _ | Error _ -> fail "the imported Skill must reject writes");
+  check string "refused edits do not overwrite the package" contents
+    (Fs_compat.load_file (plugin / "skills/guide-bundle/SKILL.md"));
   Unix.rename plugin (base_path / "moved");
   Unix.symlink outside plugin;
   let output = read () in

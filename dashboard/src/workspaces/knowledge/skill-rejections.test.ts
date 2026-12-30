@@ -14,20 +14,28 @@ describe('Knowledge › Skills the catalog left out', () => {
   })
 
   it('names each Skill with what the server said is wrong, or what the kind means', () => {
-    const items = [...show([
+    const panel = show([
       {
         sourceId: 'workspace', packageId: 'notes', kind: 'DOCUMENT_REJECTED',
         diagnostics: ['SKILL.md name "note" does not match directory "notes"', 'SKILL.md compatibility must not be empty'],
       },
-      { sourceId: 'workspace', packageId: 'locked', kind: 'DOCUMENT_UNREADABLE', diagnostics: [] },
+      { sourceId: 'external', packageId: 'notes', kind: 'DOCUMENT_UNREADABLE', diagnostics: [] },
       { sourceId: 'workspace', packageId: null, kind: 'INVALID_PACKAGE_ID', diagnostics: [] },
       { sourceId: 'workspace', packageId: 'newer', kind: 'LICENSE_MISSING' as '%future added value', diagnostics: [] },
-    ]).querySelectorAll('li')].map((item) => item.textContent)
-    expect(items).toEqual([
-      'notes · SKILL.md name "note" does not match directory "notes" · SKILL.md compatibility must not be empty',
-      'locked · SKILL.md 파일을 읽지 못했습니다.',
-      'workspace · 폴더 이름이 스킬 이름 규칙에 맞지 않습니다.',
-      'newer · 알 수 없는 이유입니다. 페이지를 새로고침하세요.',
     ])
+    const details = panel.querySelector('details')!
+    expect(details.open).toBe(false)
+    details.querySelector('summary')!.click()
+    expect(details.open).toBe(true)
+    const byLocation = (source: string, folder: string | null) =>
+      [...details.querySelectorAll('li')].find(item => {
+        const ids = item.querySelectorAll('bdi')
+        return ids[0]?.textContent === source && (ids[1]?.textContent ?? null) === folder
+      })?.textContent
+    expect(byLocation('workspace', 'notes')).toContain('SKILL.md name "note" does not match directory "notes"')
+    expect(byLocation('workspace', 'notes')).toContain('SKILL.md compatibility must not be empty')
+    expect(byLocation('external', 'notes')).toContain('SKILL.md 파일을 읽지 못했습니다.')
+    expect(byLocation('workspace', null)).toContain('폴더 이름이 스킬 이름 규칙에 맞지 않습니다.')
+    expect(byLocation('workspace', 'newer')).toContain('알 수 없는 이유입니다.')
   })
 })

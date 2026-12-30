@@ -57,6 +57,7 @@ interface SkillsApiPayload {
   readonly snapshot: {
     readonly snapshot_revision: string
     readonly skills: readonly SkillSummaryItem[]
+    readonly shadows: Extract<SkillsTabQuery$data['skills'], { __typename: 'SkillCatalogReady' }>['shadows']
     readonly rejections: readonly SkillRejectionRow[]
   }
 }
@@ -92,6 +93,13 @@ const skillsTabQuery = graphql`
             error
           }
         }
+        shadows {
+          winner {
+            sourceId
+            packageId
+            name
+          }
+        }
         rejections {
           sourceId
           packageId
@@ -116,6 +124,9 @@ function mapSkillsCatalogData(
     case 'SkillCatalogReady': {
       if (!Array.isArray(data.surfaces)) {
         return err(decodeFailed('Query.skills: "surfaces"는 배열이어야 합니다.', 'invalid_skills_catalog'))
+      }
+      if (!Array.isArray(data.shadows)) {
+        return err(decodeFailed('Query.skills에서 이름 우선순위를 읽지 못했습니다.', 'invalid_skills_catalog'))
       }
       const skills: SkillSummaryItem[] = []
       for (const surface of data.surfaces) {
@@ -154,6 +165,7 @@ function mapSkillsCatalogData(
         snapshot: {
           snapshot_revision: data.snapshotRevision,
           skills,
+          shadows: data.shadows,
           rejections: data.rejections,
         },
       })
@@ -208,6 +220,15 @@ const readSkills = (reason: 'mount' | 'sse') =>
       )
     : Promise.resolve(null)
 
+// Render only the Markdown after SKILL.md's two whole-line delimiters.
+// Leave an incomplete draft intact. The editor and API always use the full
+// source, and only the server interprets YAML or decides what can be invoked.
+function instructionMarkdown(source: string): string {
+  if (!source.startsWith('---\n') && !source.startsWith('---\r\n')) return source
+  const close = /\n---\r?(?:\n|$)/.exec(source)
+  return close ? source.slice(close.index + close[0].length) : source
+}
+
 function SkillHistory({ skill, history }: { readonly skill: SkillReference; readonly history: Archive }) {
   return html`
     <div role="status" style=${{ overflowWrap: 'anywhere' }}>
@@ -258,18 +279,22 @@ export function SkillsTab() {
 
   const [search, setSearch] = useState('')
   useEpochAdvance(epoch, () => setSearch(''))
-  const catalog = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : null
-  // Count across the full catalog. Filtering by a source must not hide the
-  // fact that the same invocation name also belongs to another package.
-  const repeatedNames = useMemo(() => {
-    const seen = new Set<string>()
-    const repeated = new Set<string>()
-    for (const { identity: { name } } of catalog ?? []) {
-      if (seen.has(name)) repeated.add(name)
-      seen.add(name)
+  const snapshot = skillsObs.kind === 'value' ? skillsObs.data.snapshot : null
+  const catalog = snapshot?.skills
+  // The server elects one identity per shared name, irrespective of search,
+  // display order or whether the entry's body is currently available.
+  const preferred = useMemo(() => {
+    const entries = new Map<string, SkillSummaryItem>()
+    if (!snapshot?.shadows.length) return entries
+    const winners = new Map(snapshot.shadows.map(({ winner }) => [winner.name, winner] as const))
+    for (const entry of snapshot.skills) {
+      const { name, package_id, source_id } = entry.identity
+      const winner = winners.get(name)
+      if (winner && winner.sourceId === source_id && winner.packageId === package_id) entries.set(name, entry)
     }
-    return repeated
-  }, [catalog])
+    return entries
+  }, [snapshot])
+  const preferredEntry = selectedSkill && preferred.get(selectedSkill.identity.name)
   const term = search.trim().toLowerCase()
   const skillsList = useMemo(() => {
     if (!catalog) return []
@@ -382,16 +407,21 @@ export function SkillsTab() {
               ${skillsList.map(s => {
                 const { name, package_id, source_id } = s.identity
                 const namedFolder = package_id !== name
-                const repeated = repeatedNames.has(name)
+                const winner = preferred.get(name)
                 return html`<button type="button" key=${skillKey(s)} className="btn-ghost kn-skill-row"
                   data-skill-key=${skillKey(s)} aria-current=${skillKey(selectedSkill) === skillKey(s) ? 'true' : undefined}
                   disabled=${!canEdit} onClick=${() => void handleOpenSkill(s)}>
                   <span className="kn-skill-name">
                     <bdi className="mono">${name}</bdi>
-                    ${repeated && html`<small>출처 <bdi>${source_id}</bdi></small>`}
+                    ${winner && html`<small>출처 <bdi>${source_id}</bdi></small>`}
                     ${namedFolder && html`<small>폴더 <bdi>${package_id}</bdi></small>`}
                   </span>
-                  <span className="mono tnum">${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
+                  <span className="kn-skill-meta">
+                    ${winner && html`<span className=${s === winner ? 'kn-skill-first' : 'kn-skill-shadow'}>
+                      ${s === winner ? '기본' : '가려짐'}
+                    </span>`}
+                    <span className="mono tnum">${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
+                  </span>
                 </button>`
               })}
             </div>
@@ -433,6 +463,17 @@ export function SkillsTab() {
                 <strong>읽기 전용</strong>
                 <span>출처 <bdi>${draft.skill.identity.source_id}</bdi></span>
                 <span>폴더 <bdi>${draft.skill.identity.package_id}</bdi></span>
+                ${preferredEntry && skillKey(preferredEntry) !== skillKey(draft.skill) && html`
+                  <div className="kn-skill-shadow-note">
+                    <span>이름으로 호출할 때는 <bdi>${preferredEntry.identity.source_id}</bdi>의
+                      <bdi>${preferredEntry.identity.package_id}</bdi> 폴더가 우선합니다.</span>
+                    ${!draft.error && html`<button type="button" className="btn-ghost" disabled=${draft.busy}
+                      onClick=${() => {
+                        setSearch(preferredEntry.identity.name)
+                        void handleOpenSkill(preferredEntry)
+                      }}>기본 스킬 열기</button>`}
+                  </div>
+                `}
               </div>
             `}
             ${!canEdit
@@ -443,7 +484,7 @@ export function SkillsTab() {
                   ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
                   ${draft
                     ? draft.reading
-                      ? html`<${MarkdownContent} text=${draft.source} document />`
+                      ? html`<${MarkdownContent} text=${instructionMarkdown(draft.source)} document />`
                       : html`
                         <textarea
                           aria-label="SKILL.md 원문"

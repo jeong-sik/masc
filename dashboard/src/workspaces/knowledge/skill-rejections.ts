@@ -42,7 +42,7 @@ export function SkillRejections({ rows }: { readonly rows: readonly SkillRejecti
       <ul>
         ${rows.map((row, index) => html`
           <li key=${`${row.sourceId}:${row.packageId ?? ''}:${index}`}>
-            <span className="mono">${row.packageId ?? row.sourceId}</span> · ${skillRejectionReason(row)}
+            <span className="mono"><bdi>${row.sourceId}</bdi>${row.packageId && html` / <bdi>${row.packageId}</bdi>`}</span> · ${skillRejectionReason(row)}
           </li>
         `)}
       </ul>

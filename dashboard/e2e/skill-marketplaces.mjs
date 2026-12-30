@@ -40,7 +40,7 @@ async function importedCatalog(page) {
   const name = 'supabase-postgres-best-practices'
   const alias = 'supabase-best-practices'
   const entries = [
-    ['build-web-apps', alias, name, '쿼리의 실행 계획을 확인합니다.'],
+    ['build-web-apps', alias, name, '쿼리의 실행 계획을 확인합니다.\n\n---\n\n[인덱스 확인](#index)'],
     ['supabase', name, name, '데이터베이스의 인덱스를 검토합니다.'],
     ['figma', 'figma-use', 'figma-use', '디자인 파일을 읽습니다.'],
     ['cloudflare', 'cloudflare', 'cloudflare', '배포 설정을 확인합니다.'],
@@ -48,10 +48,13 @@ async function importedCatalog(page) {
   ].map(([plugin, packageId, name, body], i) => {
     const sourceId = 'market.codex-studio.0.' + plugin
     const contentRevision = String(i + 1).repeat(64)
-    const source = `---\nname: ${name}\ndescription: ${body}\n---\n\n# ${name}\n\n${body}\n`
+    const instructions = `\n# ${name}\n\n${body}\n`
+    // A Markdown link inside the header is metadata, even on a CRLF file.
+    const header = `---\r\nname: ${name}\r\ndescription: "[가져온 스킬](#metadata)"\r\n---\r\n`
+    const source = header + instructions
     const reference = { identity: { source_id: sourceId, package_id: packageId, name }, content_revision: contentRevision }
     const surface = {
-      __typename: 'SkillInstructionSurface', bodyBytes: Buffer.byteLength(body),
+      __typename: 'SkillInstructionSurface', bodyBytes: Buffer.byteLength(instructions),
       reference: { identity: { sourceId, packageId, name }, contentRevision },
     }
     return { source, reference, surface }
@@ -63,7 +66,9 @@ async function importedCatalog(page) {
     if (graphqlOperation(request.url(), { body: request.postData() }) !== 'SkillsTabQuery') return route.fallback()
     return route.fulfill({ json: { data: { skills: {
       __typename: 'SkillCatalogReady', snapshotRevision: 'a'.repeat(64),
-      surfaces: entries.map(entry => entry.surface),
+      // Deliberately show the shadowed row first. Its position confers no priority.
+      surfaces: entries.map(entry => entry.surface).reverse(),
+      shadows: [{ winner: entries[0].surface.reference.identity }],
       rejections: [{ kind: 'DOCUMENT_REJECTED', sourceId: 'team', packageId: 'manual-only',
         diagnostics: ['SKILL.md frontmatter field "disable-model-invocation" must be the boolean false for this import'] }],
     } } } })
@@ -346,6 +351,8 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await press(rows)
   const location = tab.locator('.kn-skill-location')
   await location.getByText(imported.alias, { exact: true }).waitFor()
+  await tab.locator('a[href="#index"]').waitFor()
+  assert.equal(await tab.locator('a[href="#metadata"]').count(), 0)
   assert(await button('저장').isDisabled())
   await press(button('미리보기 검증'))
   await tab.getByText('검증 통과', { exact: true }).waitFor()
@@ -363,7 +370,12 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await location.getByText(second.reference.identity.source_id).waitFor()
   await press(button('원문'))
   const editor = tab.getByRole('textbox', { name: 'SKILL.md 원문' })
-  assert.equal(await editor.inputValue(), second.source)
+  assert.equal(await editor.inputValue(), second.source.replaceAll('\r\n', '\n'))
   assert(await editor.evaluate(el => el.readOnly))
-  assert.deepEqual(imported.reads, [first.reference, second.reference])
+
+  // The winning entry is still reachable when filtered out of the list.
+  await press(button('기본 스킬 열기'))
+  await location.getByText(first.reference.identity.source_id).waitFor()
+  assert.equal(await rows.count(), 2)
+  assert.deepEqual(imported.reads, [first.reference, second.reference, first.reference])
 }

@@ -8,6 +8,8 @@ export interface Frame { readonly name: string; readonly width: number }
 export interface Lot extends Pick<Round, 'design' | 'order' | 'shown'> {
   /** Somebody is still to choose, and reads first what they see themselves. What Keepers said there stays away. */
   readonly unanswered?: boolean
+  /** The person can change these drafts by hand here. */
+  readonly isChangeable?: boolean
 }
 
 /** How a draft is called while the person chooses: by its turn in the lot, never by its number. */

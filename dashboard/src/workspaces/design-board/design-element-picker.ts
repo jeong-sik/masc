@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEv
 import { html } from '../../lib/html'
 import { isAtMostShifted, isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import type { Shot } from './design-answers'
+import { middleOn } from './design-elements'
 import { nameOf } from './design-inspect'
 import type { Pinning } from './design-pinning'
 
@@ -12,15 +13,6 @@ interface Choice {
   readonly shot: Shot
 }
 
-// Put the pin at a whole pixel shared by the element and the drawing.
-// Clipped boxes can have their centre outside the drawing.
-function middle(start: number, size: number, extent: number) {
-  if (start + size <= 0 || start >= extent) return undefined
-  const first = Math.ceil(Math.max(0, start))
-  const last = Math.floor(Math.min(extent - 1, start + size))
-  return size > 0 && first <= last ? Math.round((first + last) / 2) : undefined
-}
-
 function PickOnSheet({ pinning, sheet }: { pinning: Pinning; sheet: Choice }) {
   const { design, board: { elements } } = pinning
   const { draft, name, shot: { picture, frame, width, height } } = sheet
@@ -28,9 +20,8 @@ function PickOnSheet({ pinning, sheet }: { pinning: Pinning; sheet: Choice }) {
   const measured = elements.of(fields).value
   useEffect(() => elements.read(fields), [elements, fields])
   const choices = useMemo(() => measured.kind === 'here' ? measured.elements.flatMap(item => {
-    const x = middle(item.x, item.width, width)
-    const y = middle(item.y, item.height, height)
-    return x === undefined || y === undefined ? [] : [{ item, x, y }]
+    const at = middleOn({ width, height }, item)
+    return at === undefined ? [] : [{ item, ...at }]
   }) : [], [measured, width, height])
   // A closed native select can fire change at every arrow press. Keep it
   // mounted until the reader confirms, so every entry remains reachable.
@@ -96,7 +87,7 @@ export function ElementPicker({ pinning, choices, onClose }: {
     <div className="db-hand db-picker" role="region" aria-label="요소 선택" ref=${panel} tabIndex=${-1} onKeyDown=${dismiss}>
       <div>
         <strong>시안에서 요소를 누르거나 목록에서 고르세요.</strong>
-        <p className="db-quiet">마우스로 끌면 이동을 제안할 수 있어요. 터치할 때는 ‘배치·부품 제안’을 눌러 손잡이를 끄세요.</p>
+        <p className="db-quiet">마우스로 끌면 그 자리로 옮겨져요. 터치할 때는 요소를 고르고 ‘직접 고치기’를 누른 뒤 손잡이를 끄세요.</p>
       </div>
       ${choices.length === 0 && html`<p role="status">요소를 보려면 시안으로 전환하세요.</p>`}
       ${choices.map(sheet => html`<${PickOnSheet} key=${JSON.stringify([pinning.design, sheet.draft, sheet.shot.frame, sheet.shot.picture])}

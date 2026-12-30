@@ -354,12 +354,13 @@ const Length = Schema.Finite.pipe(Schema.nonNegative())
 const Along = Schema.Literal('row', 'column', 'grid')
 /** What decides a side of an element: its own number, what it holds, the room that it lies in, or a share of the room that is left. */
 const Side = Schema.Literal('fixed', 'hug', 'fill', 'share')
+/** At the top, the right, the bottom and the left. */
+const Pads = Schema.declare((input): input is readonly [number, number, number, number] =>
+  Array.isArray(input) && input.length === 4 && input.every(Number.isFinite))
 /** How an element takes the room that it has. A line of a text has no sides of its own, and `among` says what sets it beside others. */
 const RoomShape = Schema.Struct({
   width: Schema.optional(Side), height: Schema.optional(Side), free: Schema.optional(Schema.Boolean), among: Schema.optional(Along),
-  /** At the top, the right, the bottom and the left. */
-  pads: Schema.optional(Schema.Array(Schema.Finite).pipe(Schema.filter<readonly number[]>(pads => pads.length === 4 || 'an element has four sides'))),
-  radius: Schema.optional(Length), opacity: Schema.optional(Schema.Finite.pipe(Schema.between(0, 1))),
+  pads: Schema.optional(Pads), radius: Schema.optional(Length), opacity: Schema.optional(Schema.Finite.pipe(Schema.between(0, 1))),
   sets: Schema.optional(Schema.Struct({ as: Along, gap: Length })),
 })
 const ElementShape = Schema.Struct({

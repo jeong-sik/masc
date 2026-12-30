@@ -4,6 +4,7 @@ import { useEffect, useState, type ChangeEvent, type ReactNode } from 'react'
 import './design-stage.css'
 import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
+import { useBench } from './design-by-hand-stage'
 import { received } from './design-leaf'
 import { scaleFor } from './design-lie'
 import { Near } from './design-near'
@@ -28,8 +29,14 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['+ / - / 0', '확대 · 축소 · 맞춤'],
   ['⌘ · Ctrl + 휠', '가리킨 곳에서 확대 · 축소'],
   ['요소 선택', '시안을 누르거나 요소 속성에서 선택'],
-  ['요소 끌기', '옮길 자리 제안 (Esc 취소)'],
   ['?', '단축키 안내 열기 · 닫기'],
+]
+const PROPOSING: typeof SHORTCUTS = [['요소 끌기', '옮길 자리 제안 (Esc 취소)']]
+const CHANGING: typeof SHORTCUTS = [
+  ['요소 끌기', '옮기기 (Esc 취소)'],
+  ['⌥ · Alt + 끌기', '순서는 두고 자리만 옮기기'],
+  ['방향키', '고치는 요소 1px 옮기기 (Shift 10px)'],
+  ['⌘Z / ⌘⇧Z', '고친 것 되돌리기 · 다시 하기'],
 ]
 
 /** One draft on the stage. */
@@ -157,7 +164,7 @@ function OverlayControls({ stand, compare, primary }: { stand: Stand; compare: S
     </div>`
 }
 
-function ShortcutHelp({ onClose }: { onClose: () => void }) {
+function ShortcutHelp({ isChangeable, onClose }: { isChangeable: boolean; onClose: () => void }) {
   return html`
     <aside className="db-help-popover" role="region" aria-label="단축키 안내">
       <div className="db-help-head">
@@ -167,7 +174,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
         </button>
       </div>
       <dl className="db-help-list">
-        ${SHORTCUTS.map(([keys, label]) => html`
+        ${[...SHORTCUTS, ...(isChangeable ? CHANGING : PROPOSING)].map(([keys, label]) => html`
           <div key=${keys}>
             <dt><kbd>${keys}</kbd></dt>
             <dd>${label}</dd>
@@ -183,14 +190,15 @@ function Drawing({ shelf, sheet, shot, scale, stand, pinning, overlay }: {
   const { draft, name, page, before } = sheet
   const [held, hold] = useState<string | null>(null)
   const touch = useTouch(pinning, draft, shot)
+  useBench(pinning, draft)
   return html`
     <${Page} shelf=${shelf} shot=${shot} page=${page} scale=${scale} name=${name} touch=${touch.page} />
     ${overlay !== undefined && html`<${OverlayLayer} shelf=${shelf} sheet=${overlay} scale=${scale} stand=${stand} />`}
     ${before !== undefined && html`
       ${before.words.some(({ key }) => key === held) && html`<${Earlier} shelf=${shelf} shot=${before.shot} scale=${scale} />`}
       <${EarlierWords} words=${before.words} shot=${shot} scale=${scale} onHold=${hold} />`}
-    <${Outlines} hand=${touch.hand} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
-    <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />`
+    <${Outlines} touch=${touch} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} />
+    <${DesignPins} pinning=${pinning} draft=${draft} shot=${shot} scale=${scale} grip=${touch.grip} />`
 }
 
 /** One draft in its place. A page that is shorter than the others stays at its end while they scroll on. */
@@ -244,7 +252,7 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     if (view === undefined || box === undefined) return
     const top = (Math.max(view.top, box.top) + Math.min(view.bottom, box.bottom)) / 2
     const at = placeOn(shot, box, (box.left + box.right) / 2, top)
-    if (at !== null) pinning.put({ draft, ...at })
+    if (at !== null) pinning.put({ draft, ...at }, { to: 'say' })
   }
   return html`
     <button type="button" className="db-cushion" aria-label="그림에 말 남기기" title="그림에 말 남기기" onClick=${put}>
@@ -371,6 +379,6 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
           names=${stand.standing.slice(place, place + 2).map(index => sheets[index]?.name).join(', ')}
         />`)}
       ${front !== undefined && html`<${Cushion} stand=${stand} sheet=${front} pinning=${pinning} />`}
-      ${stand.helpOpen && html`<${ShortcutHelp} onClose=${stand.closeHelp} />`}
+      ${stand.helpOpen && html`<${ShortcutHelp} isChangeable=${pinning.tool !== null} onClose=${stand.closeHelp} />`}
     </div>`
 }

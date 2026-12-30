@@ -17,7 +17,6 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--card-pad);
   background: var(--bg-2);
-  background-image: var(--look-panel, none);
   border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   min-width: 0;
@@ -349,7 +348,7 @@
   align-items: center;
   gap: var(--sp-1);
   padding: var(--sp-0) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-pill);
   background: var(--bg-0, var(--bg-1));
   font-size: var(--fs-10);

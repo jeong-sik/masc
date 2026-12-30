@@ -21,7 +21,7 @@
 
 .pb-dsl-select {
   padding-block: var(--sp-1);
-  border: 1px solid var(--pb-hairline);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   background: var(--pb-surface-subtle);
   color: var(--pb-ink);
@@ -34,7 +34,7 @@
 }
 
 .pb-dsl-select:hover:not(:disabled) {
-  border-color: var(--pb-hairline-strong);
+  border-color: color-mix(in oklch, var(--input-edge-border) 78%, var(--fg-1));
 }
 
 .pb-dsl-select[aria-invalid="true"] {
@@ -97,7 +97,7 @@
   padding: 0 var(--sp-2);
   min-width: 96px;
   max-width: 168px;
-  border: 1px solid var(--pb-hairline);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   background: var(--pb-surface-subtle);
   color: var(--pb-ink);

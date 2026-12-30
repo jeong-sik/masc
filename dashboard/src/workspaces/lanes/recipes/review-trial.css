@@ -22,7 +22,7 @@
   width: 100%;
   min-width: 0;
   padding: var(--sp-2);
-  border: 1px solid var(--pb-hairline-strong);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   font: inherit;
   background: var(--pb-chassis-bg);

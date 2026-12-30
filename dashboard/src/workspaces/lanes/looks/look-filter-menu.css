@@ -47,7 +47,7 @@
 .lk-filter-flags {
   justify-content: space-between;
   padding-block-end: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .lk-filter-facets button {

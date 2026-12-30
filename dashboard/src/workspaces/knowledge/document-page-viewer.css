@@ -8,7 +8,7 @@
   gap: var(--sp-3);
   padding: var(--sp-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--line-quiet);
   background: var(--color-bg-surface);
   color: var(--color-fg-primary);
   box-shadow: var(--shadow-1);
@@ -27,7 +27,7 @@
   height: 112px;
   padding: 0;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--line-quiet);
   background: var(--color-bg-panel-alt);
   overflow: hidden;
   cursor: pointer;
@@ -213,7 +213,7 @@
 .dpv-command-code {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--line-quiet);
   background: var(--color-bg-page);
   color: var(--color-fg-primary);
   font-family: var(--font-mono);
@@ -253,7 +253,7 @@
   justify-content: space-between;
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--color-border-divider);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--color-bg-surface);
   flex-wrap: wrap;
 }
@@ -289,7 +289,7 @@
   gap: var(--sp-2);
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--line-quiet);
   background: var(--color-bg-panel-alt);
 }
 
@@ -303,7 +303,7 @@
 
 .dpv-modal-status-bar {
   padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--color-bg-panel-alt);
 }
 
@@ -343,7 +343,7 @@
 .dpv-page-frame {
   width: 100%;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
+  border: 1px solid var(--line-quiet);
   background: var(--color-bg-surface);
   overflow: hidden;
   display: flex;
@@ -380,7 +380,7 @@
 .dpv-text-drawer {
   flex: 0 0 360px;
   max-width: 44%;
-  border-left: 1px solid var(--color-border-divider);
+  border-left: 1px solid var(--line-quiet);
   background: var(--color-bg-surface);
   display: flex;
   flex-direction: column;
@@ -389,7 +389,7 @@
 
 .dpv-text-drawer-header {
   padding: var(--sp-3);
-  border-bottom: 1px solid var(--color-border-default);
+  border-bottom: 1px solid var(--line-quiet);
   font-size: var(--font-size-xs);
   font-weight: 600;
   color: var(--color-fg-secondary);
@@ -446,7 +446,7 @@
   flex: 0 0 40%;
   max-width: 100%;
   border-left: none;
-  border-top: 1px solid var(--color-border-divider);
+  border-top: 1px solid var(--line-quiet);
 }
 
 @media (max-width: 720px) {
@@ -478,7 +478,7 @@
     flex: 0 0 40%;
     max-width: 100%;
     border-left: none;
-    border-top: 1px solid var(--color-border-divider);
+    border-top: 1px solid var(--line-quiet);
   }
 }
 

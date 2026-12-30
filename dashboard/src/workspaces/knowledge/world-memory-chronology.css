@@ -392,7 +392,7 @@
 .wc-chosen { margin-top: 1.15rem; border-block-start: 1px solid var(--wc-rule); }
 .wc-chosen h5 { margin: 0.65rem 0 0; color: var(--fg-2); font-size: 0.8rem; }
 
-.wc-claim-dates { padding-block: 0.65rem 0.4rem; border-block-start: 1px solid var(--line-1); }
+.wc-claim-dates { padding-block: 0.65rem 0.4rem; border-block-start: 1px solid var(--line-quiet); }
 .wc-claim-dates-head { display: grid; gap: 0.25rem; }
 .wc-claim-dates-head h5 { margin: 0; color: var(--fg-1); font-size: 0.8rem; }
 .wc-claim-dates-head span, .wc-claim-dates-note { color: var(--fg-2); font-size: 0.72rem; }
@@ -454,7 +454,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
   gap: 0.75rem 1.6rem;
   padding-block: 0.65rem 0.85rem;
-  border-block: 1px solid var(--line-1);
+  border-block: 1px solid var(--line-quiet);
 }
 
 .wm-totals .ov-kpi { padding: 0; border: 0; border-radius: 0; background: transparent; }
@@ -465,7 +465,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem 1rem;
-  border-block-end: 1px solid var(--atlas-rule, var(--line-1));
+  border-block-end: 1px solid var(--atlas-rule, var(--line-quiet));
   padding-block-end: 0.7rem;
   margin-block-start: -0.35rem;
   scroll-margin-block-start: 1.5rem;
@@ -522,7 +522,7 @@
   position: absolute;
   inset-inline-start: -0.84rem;
   inline-size: 0.58rem;
-  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+  border-block-start: 1px solid var(--atlas-rule, var(--line-quiet));
 }
 
 .wm-reply-link .wm-reply-link-origin {

@@ -27,7 +27,7 @@
   display: grid;
   grid-template-columns: clamp(13rem, 21%, 18rem) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
   box-shadow: var(--look-shadow, none);
@@ -36,7 +36,7 @@
 .sm-sources {
   gap: var(--sp-3);
   padding: var(--sp-4);
-  border-inline-end: 1px solid var(--line-1);
+  border-inline-end: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl) 0 0 var(--radius-xl);
   background: color-mix(in oklab, var(--bg-2) 68%, var(--bg-1));
   overflow-y: auto;
@@ -98,7 +98,7 @@
   color: var(--ok-fg);
   background: var(--ok-soft);
 }
-.sm-trust { border-top: 1px solid var(--line-1); padding-top: var(--sp-3); }
+.sm-trust { border-top: 1px solid var(--line-quiet); padding-top: var(--sp-3); }
 .sm-trust strong { color: var(--ok-fg); font-size: var(--fs-13); }
 .skill-marketplace .sm-trust p { font-size: var(--fs-12); margin-top: var(--sp-1); }
 
@@ -134,7 +134,7 @@
   min-width: 0;
   width: 100%;
   background: var(--bg-0);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
   color: var(--fg-1);
   padding: var(--sp-2) var(--sp-3);
@@ -166,7 +166,7 @@
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   background: var(--bg-0);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 .sm-filters button {
   flex: 1 0 auto;
@@ -205,16 +205,15 @@
   padding: var(--sp-4) var(--sp-4) var(--sp-2);
   background: var(--bg-2);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   content-visibility: auto;
   contain-intrinsic-block-size: auto 9rem;
 }
-.sm-plugin:hover { border-color: var(--line-3); }
+.sm-plugin:hover { border-color: var(--line-2); }
 .sm-plugin[data-chosen="true"] {
   border-color: var(--focus);
   background: color-mix(in oklch, var(--bg-2), var(--info) 9%);
 }
-.sm-plugin:focus-within { border-color: var(--focus); }
 .sm-choice { display: flex; gap: var(--sp-3); align-items: center; }
 .sm-choice:has(input:enabled) { cursor: pointer; }
 .sm-name { min-width: 0; flex: 1; }
@@ -257,7 +256,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding-block: var(--sp-3);
 }
 .sm-actions {
@@ -276,7 +275,7 @@
   max-height: 85dvh;
   overflow-y: auto;
   color: var(--fg-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--dialog-panel-border);
   background: var(--bg-1);
   padding: var(--sp-5);
   border-radius: var(--radius-xl);
@@ -292,7 +291,7 @@
 .sm-package-info > p:first-of-type { max-block-size: 6rem; overflow-y: auto; }
 .sm-package-list { min-height: 5rem; max-height: 36dvh; overflow-y: auto; list-style: none; padding: 0; }
 .sm-package-list li { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); }
-.sm-package-list li + li { border-top: 1px solid var(--line-1); }
+.sm-package-list li + li { border-top: 1px solid var(--line-quiet); }
 .sm-package-list svg { color: var(--fg-3); }
 .sm-package-list bdi { font-family: var(--font-mono); font-size: var(--fs-13); overflow-wrap: anywhere; }
 
@@ -344,7 +343,7 @@
   font-weight: 600;
   color: var(--fg-2);
   background: var(--bg-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   overflow-wrap: anywhere;
 }
@@ -374,7 +373,7 @@
     padding: var(--sp-3);
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     border: 0;
-    border-bottom: 1px solid var(--line-1);
+    border-bottom: 1px solid var(--line-quiet);
     overflow: visible;
   }
   .sm-source-list, .sm-source-head h2, .sm-trust, .sm-add > span { display: none; }
@@ -427,4 +426,20 @@
   .sm-actions .sm-total { flex: 1 0 100%; }
   .sm-actions > button { flex: 1; }
   .sm-filters span { margin-inline-start: 0; }
+}
+
+@media (forced-colors: active) {
+  .sm-layout,
+  .sm-plugin,
+  .sm-filters,
+  .sm-providers button {
+    border-color: CanvasText;
+  }
+  .sm-plugin[data-chosen="true"],
+  .sm-filters button[aria-pressed="true"],
+  .sm-providers button[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }

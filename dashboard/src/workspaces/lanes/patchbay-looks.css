@@ -98,7 +98,7 @@
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
-  box-shadow: var(--pb-collar, inset 0 0 0 2px var(--pb-hairline));
+  box-shadow: var(--pb-collar, inset 0 0 0 2px var(--pb-hairline-strong));
 }
 
 :root[data-dashboard-look] .pb-sock--in::before {

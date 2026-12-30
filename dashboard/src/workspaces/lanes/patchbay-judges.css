@@ -11,7 +11,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: var(--sp-2);
-  border: 1px solid var(--pb-hairline-strong);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   background: var(--pb-surface);
   color: var(--pb-ink);
@@ -31,7 +31,7 @@
   min-width: 0;
   max-width: 100%;
   padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--pb-hairline-strong);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   background: var(--pb-surface);
   color: var(--pb-ink);

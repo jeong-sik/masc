@@ -14,7 +14,7 @@
 .cb-mast .cb-binding-picker {
   gap: .42rem;
   padding-inline: .75rem;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   font: 500 var(--fs-14)/1.25 var(--cb-face);
 }
 .cb-mast .cb-binding-picker:hover { border-color: var(--cb-gilt); background: var(--bg-2); }
@@ -60,7 +60,7 @@
   color: var(--fg-1);
   background: transparent;
   border: 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding: .74rem .4rem;
 }
 .cb-entries li :is(button,summary):hover { background: var(--bg-2); }

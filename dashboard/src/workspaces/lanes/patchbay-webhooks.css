@@ -34,7 +34,7 @@
 .pb-wh-badge[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in oklch, var(--ok-fg) 12%, transparent); }
 .pb-wh-badge[data-tone="warn"] { color: var(--warn-fg); background: color-mix(in oklch, var(--warn-fg) 14%, transparent); }
 .pb-wh-badge[data-tone="err"] { color: var(--err-fg); background: color-mix(in oklch, var(--err-fg) 14%, transparent); }
-.pb-wh-badge[data-tone="idle"] { color: var(--fg-3); background: var(--bg-2); }
+.pb-wh-badge[data-tone="idle"] { color: var(--chip-fg); background: var(--chip-bg); }
 .pb-wh-proto-tag {
   display: inline-block;
   vertical-align: middle;
@@ -183,7 +183,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   padding-bottom: var(--sp-2);
 }
 .pb-wh-tabs {
@@ -197,7 +197,7 @@
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   color: var(--fg-2);
   font-size: var(--fs-12);
@@ -229,7 +229,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
 }
 .pb-wh-create-grid {
@@ -247,7 +247,7 @@
 .pb-wh-create-grid input {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   background: var(--input-bg);
   color: var(--fg-1);
   font-size: var(--fs-12);
@@ -263,7 +263,7 @@
 .pb-wh-empty {
   padding: var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px dashed var(--line-2);
+  border: 1px dashed var(--line-quiet);
   color: var(--fg-2);
   font-size: var(--fs-12);
 }
@@ -317,7 +317,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
 }
 .pb-sig-head {
@@ -362,7 +362,7 @@
 .pb-sig-arg input {
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   background: var(--input-bg);
   color: var(--fg-1);
   font-size: var(--fs-11);
@@ -388,4 +388,24 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
+}
+
+@media (forced-colors: active) {
+  .pb-wh-badge,
+  .pb-wh-proto-tag,
+  .pb-wh-proto-chip {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .pb-wh-tab,
+  .pb-wh-create-form,
+  .pb-wh-empty,
+  .pb-sig-card {
+    border-color: CanvasText;
+  }
+  .pb-wh-tab[data-active="true"] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }

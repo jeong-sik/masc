@@ -28,7 +28,7 @@
 }
 
 .mg-flow .mg-relations {
-  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+  border-block-start: 1px solid var(--atlas-rule, var(--line-quiet));
   margin: 0;
   padding-block-start: .65rem;
 }
@@ -64,7 +64,7 @@
 }
 
 .mg-flow .mg-relations li + li {
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
   padding-block-start: .3rem;
 }
 
@@ -156,7 +156,7 @@
   .mg-flow-outgoing .mg-flow-arrow::before {
     content: '';
     flex: 1;
-    border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+    border-block-start: 1px solid var(--atlas-rule, var(--line-quiet));
   }
 
   .mg-flow-outgoing .mg-flow-arrow {

@@ -57,7 +57,7 @@
   flex: 1;
   min-width: 0;
   padding-inline-start: var(--sp-2);
-  border: 1px solid var(--pb-hairline-strong);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--button-radius);
   color: var(--pb-muted);
   background: var(--pb-surface-subtle);
@@ -149,7 +149,7 @@
   color: var(--pb-ink);
   border-radius: var(--button-radius);
   border: 1px solid var(--pb-hairline-strong);
-  background: var(--look-panel, none), var(--pb-surface);
+  background: var(--pb-surface);
   box-shadow: var(--pb-relief);
 }
 .pb-book-flow li:first-child { border-color: var(--pb-ochre); }

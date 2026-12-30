@@ -31,7 +31,7 @@
   max-block-size: 12rem;
   overflow-y: auto;
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
 }
@@ -40,7 +40,7 @@
 /* data-toc="folded": it stays above the body however wide the pane is. */
 .kn-wiki-toc-fold {
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
 }
@@ -149,6 +149,10 @@
 }
 
 @media (forced-colors: active) {
+  .kn-wiki-toc,
+  .kn-wiki-toc-fold {
+    border-color: CanvasText;
+  }
   .kn-wiki-toc-entry:is([aria-current="true"], [data-active="true"]) {
     border-inline-start-color: Highlight;
     text-decoration: underline;

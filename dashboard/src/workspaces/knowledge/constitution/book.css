@@ -35,7 +35,7 @@
   max-width: 100%;
   min-width: 0;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   color: var(--input-fg);
   background: var(--input-bg);
   padding: .42rem .65rem;
@@ -47,7 +47,7 @@
 .cb-header, .cb-controls { justify-content: space-between; }
 .cb-controls {
   padding-block: var(--sp-2);
-  border-block: 1px solid var(--line-2);
+  border-block: 1px solid var(--line-quiet);
   font-variant-numeric: tabular-nums;
 }
 .cb-controls button, .cb-index button {
@@ -63,16 +63,16 @@
   background: var(--bg-3); color: var(--fg-1);
 }
 .cb-controls button[aria-pressed="true"] { color: var(--cta-fg); background: var(--cta-bg); }
-.cb-controls nav button { border-color: var(--line-2); font-size: 1.15rem; line-height: 1.25; }
+.cb-controls nav button { border-color: var(--line-quiet); font-size: 1.15rem; line-height: 1.25; }
 .cb-controls button[aria-disabled="true"] { color: var(--fg-4); border-color: transparent; cursor: default; }
 .cb-root summary { color: var(--brass-2); font-weight: 600; padding-block: .45rem; }
 .cb-index {
   max-height: 36dvh; overflow: auto;
   margin-block: var(--sp-2); padding: .25rem .5rem .25rem 2rem;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
 }
 .cb-index :is(button,a) { display: block; width: 100%; padding: .6rem; overflow-wrap: anywhere; }
-.cb-index li + li { border-top: 1px solid var(--line-1); }
+.cb-index li + li { border-top: 1px solid var(--line-quiet); }
 .cb-empty { padding: 3rem 1rem; text-align: center; color: var(--fg-2); }
 .cb-reader > [role] { margin-block-end: .75rem; color: var(--warn-fg); }
 
@@ -229,7 +229,7 @@
   display: flex; flex-direction: column; align-items: center;
   gap: .2rem;
   padding: 0 .45rem .65rem;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: 50% 50% var(--radius-sm) var(--radius-sm) / 1.4rem 1.4rem var(--radius-sm) var(--radius-sm);
   background: var(--bg-1);
   color: var(--fg-1);

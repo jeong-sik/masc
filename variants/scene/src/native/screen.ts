@@ -157,3 +157,15 @@ export const NOWHERE: Sides = { top: 0, right: 0, bottom: 0, left: 0 }
 export const BARE: Look = { ground: [], edges: {}, corners: [0, 0, 0, 0], shades: [], opacity: 1, cuts: false }
 export const isBare = ({ ground, edges, corners, shades, opacity, cuts, turn }: Look): boolean =>
   !ground.length && !Object.keys(edges).length && corners.every(r => !r) && !shades.length && opacity === 1 && !cuts && !turn
+
+const heldBy = (node: Node): readonly Node[] => [...(node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : []), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
+/** A node with all that it holds, and all that stands on it. */
+export const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
+export const nodesOf = ({ body, under, over }: Screen): readonly Node[] => [body, ...[...under, ...over].map(one => one.node)].flatMap(nodesIn)
+const freed = (all: readonly Free[], turn: (node: Node) => Node): readonly Free[] => all.map(one => ({ ...one, node: turn(one.node) }))
+/** The node with each that it holds turned into another. */
+export const withEach = (node: Node, turn: (node: Node) => Node): Node => ({
+  ...node, over: freed(node.over, turn), under: freed(node.under, turn),
+  ...(node.is === 'row' || node.is === 'column' ? { kids: node.kids.map(turn) } : node.is === 'grid' ? { cells: node.cells.map(cell => ({ ...cell, node: turn(cell.node) })) } : {}),
+} as Node)
+export const turned = (screen: Screen, turn: (node: Node) => Node): Screen => ({ ...screen, body: turn(screen.body), over: freed(screen.over, turn), under: freed(screen.under, turn) })

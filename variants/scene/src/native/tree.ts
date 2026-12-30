@@ -34,7 +34,13 @@ const around = (all: readonly Area[]): Area | undefined => {
   const x = Math.min(...all.map(a => a.x)), y = Math.min(...all.map(a => a.y))
   return { x, y, w: Math.max(...all.map(a => a.x + a.w)) - x, h: Math.max(...all.map(a => a.y + a.h)) - y }
 }
+const within = ({ x, y, w, h }: Area, { top, right, bottom, left }: Sides): Area => ({ x: tenth(x + left), y: tenth(y + top), w: tenth(w - left - right), h: tenth(h - top - bottom) })
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
+/** The room that a block keeps below itself. That of the last one in it goes through its end, where nothing stands between them. */
+function roomBelow({ style, asked, kids }: LayoutBox): number {
+  const last = asked['height'] === undefined && !px(style['padding-bottom']) && !px(style['border-bottom-width']) && displayOf({ style } as LayoutBox) === 'block' ? lifted(kids).findLast(kid => !isBlank(kid) && (isWords(kid) || !isFree(kid))) : undefined
+  return Math.max(px(style['margin-bottom']), last && !isWords(last) && !isInline(last) ? roomBelow(last) : 0)
+}
 /** One that has no box of its own gives its place to what it holds. */
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
 /** It holds what is taken out of the row or the column inside it. */
@@ -73,9 +79,10 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   }
 
   // -- Words, and what stands in a line with them. --
-  const wordsFrom = (runs: readonly Run[], { style }: LayoutBox, rows: number): Inner => {
+  /** `isOver` is one long word that found no place to go on in the next line. */
+  const wordsFrom = (runs: readonly Run[], { style }: LayoutBox, rows: number, isOver = false): Inner => {
     const clamp = Number(style['-webkit-line-clamp']), dots = style['text-overflow'] === 'ellipsis', straight = style['text-wrap-mode'] === 'nowrap'
-    return { is: 'words', runs, align: alignOf(style), rows, straight, byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
+    return { is: 'words', runs, align: alignOf(style), rows, straight: straight || isOver, byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
   }
   const rowsIn = (pieces: readonly Piece[], lead: number): number => {
     const said = pieces.flatMap(p => ('run' in p && p.at ? [p] : [])), area = around(said.map(p => p.at!)), one = said.find(p => p.rows === 1)?.at?.h ?? lead
@@ -87,7 +94,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     if (style['text-indent'] !== undefined) miss('a first line that begins further in', 'All of its lines begin at the same place.')
     if (!pieces.some(p => 'whole' in p)) {
       const runs = tidied(pieces.flatMap(p => ('run' in p ? [p.run] : [])))
-      return runs.length ? wordsFrom(runs, box, rowsIn(pieces, runs[0]!.type.lead)) : EMPTY
+      const rows = runs.length ? rowsIn(pieces, runs[0]!.type.lead) : 0, wide = around(pieces.flatMap(p => ('run' in p && p.at ? [p.at] : [])))?.w ?? 0
+      return runs.length ? wordsFrom(runs, box, rows, rows === 1 && wide > inside.w + 0.5) : EMPTY
     }
     const nodes: Node[] = []
     let some: Piece[] = [], last: Area | undefined
@@ -142,7 +150,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]
     })
     // The room below the last one is its own where nothing else asked for it.
-    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? px(last.style['margin-bottom']) : 0, end = nodes.at(-1)
+    const last = groups.at(-1), left = inside.y + inside.h - below, own = last && !Array.isArray(last) ? roomBelow(last) : 0, end = nodes.at(-1)
     if (end && own > 0 && left > 0.5 && box.asked['height'] === undefined) nodes[nodes.length - 1] = { ...end, apart: { ...end.apart, bottom: tenth(Math.min(left, own)) } }
     return { ...EMPTY, kids: nodes }
   }
@@ -196,7 +204,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       const looks = behind.map(one => lookOf(one.style, one.at ?? at, pictureAt, () => undefined)), look = { ...node.look, ground: [...node.look.ground, ...looks.flatMap(l => l.ground)], edges: { ...(looks[0]?.edges.top ? { top: looks[0].edges.top } : {}), ...(looks[0]?.edges.bottom ? { bottom: looks[0].edges.bottom } : {}), ...node.look.edges } }
       const least = node.height.is === 'fixed' ? { ...node.least, height: node.height.px } : node.least, sized = { ...node, look, least, width: FILLS, height: FILLS }
       const isAlone = node.is === 'column' || sits === 'start'
-      return { column, row: r, across, down, x: 'stretch', y: 'stretch', node: node.is === 'column' ? { ...sized, ...ownOf(node), along: sits } as Node : isAlone ? sized : { ...sized, ...EMPTY, along: sits, kids: [{ ...PLAINLY, ...(node.at ? { at: node.at } : {}), width: FILLS, height: HUGS, ...ownOf(node) } as Node] } }
+      return { column, row: r, across, down, x: 'stretch', y: 'stretch', node: node.is === 'column' ? { ...sized, ...ownOf(node), along: sits } as Node : isAlone ? sized : { ...sized, ...EMPTY, along: sits, kids: [{ ...PLAINLY, ...(cell.at ? { at: within(cell.at, node.pad) } : {}), width: FILLS, height: HUGS, ...ownOf(node) } as Node] } }
     })
     // A column stays as wide as itself or one of its cells asked to be, where it came out so.
     const columnsOf = (kids: readonly Kid[]): readonly LayoutBox[] => kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-column' ? Array.from({ length: Number(kid.attributes['span'] ?? 1) || 1 }, () => kid) : displayOf(kid) === 'table-column-group' ? columnsOf(kid.kids) : []))

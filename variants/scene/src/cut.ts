@@ -27,7 +27,9 @@ interface HarfBuzz {
   hb_subset_input_set(input: number, which: number): number
   hb_subset_input_set_flags(input: number, flags: number): void
   hb_subset_input_unicode_set(input: number): number
+  hb_subset_input_keep_everything(input: number): void
   hb_subset_input_pin_axis_to_default(input: number, face: number, tag: number): number
+  hb_subset_input_pin_axis_location(input: number, face: number, tag: number, at: number): number
   hb_subset_or_fail(face: number, input: number): number
 }
 // These come from hb.h and hb-subset.h.
@@ -46,11 +48,8 @@ const harfbuzz = () => (loaded ??= readFile(subsetter).then(async bytes => {
 const MOVED_BY_CSS = ['wght', 'wdth', 'opsz', 'slnt', 'ital']
 const tagOf = (axis: string) => Buffer.from(axis, 'latin1').readUInt32BE(0)
 
-/**
- * The font with the outlines and rules of these letters alone. Of its axes
- * those stay that plain CSS moves along, and the ones that are named.
- */
-export async function cutFont(whole: Buffer, letters: Iterable<string>, named: readonly string[] = []): Promise<Buffer> {
+/** What HarfBuzz makes of a font, asked for by what is set on the input. */
+async function madeOf(whole: Buffer, asks: (hb: HarfBuzz, input: number, face: number) => void): Promise<Buffer> {
   const hb = await harfbuzz(), at = hb.malloc(whole.length)
   // The memory can move when it grows, so every view is taken anew.
   new Uint8Array(hb.memory.buffer).set(whole, at)
@@ -58,12 +57,7 @@ export async function cutFont(whole: Buffer, letters: Iterable<string>, named: r
   hb.hb_blob_destroy(blob)
   try {
     if (!input) throw new Error('the font cutter has no memory left')
-    hb.hb_subset_input_set_flags(input, NO_HINTING)
-    const features = hb.hb_subset_input_set(input, LAYOUT_FEATURES), wanted = hb.hb_subset_input_unicode_set(input)
-    // An empty set turned around is every feature.
-    hb.hb_set_clear(features); hb.hb_set_invert(features)
-    for (const letter of letters) hb.hb_set_add(wanted, letter.codePointAt(0)!)
-    for (const axis of axesOf(openFont(whole))) if (!MOVED_BY_CSS.includes(axis) && !named.includes(axis)) hb.hb_subset_input_pin_axis_to_default(input, face, tagOf(axis))
+    asks(hb, input, face)
     const cut = hb.hb_subset_or_fail(face, input)
     if (!cut) throw new Error('the font could not be cut')
     const out = hb.hb_face_reference_blob(cut), from = hb.hb_blob_get_data(out, 0), size = hb.hb_blob_get_length(out)
@@ -75,6 +69,28 @@ export async function cutFont(whole: Buffer, letters: Iterable<string>, named: r
     hb.hb_face_destroy(face); hb.free(at)
   }
 }
+
+/**
+ * The font with the outlines and rules of these letters alone. Of its axes
+ * those stay that plain CSS moves along, and the ones that are named.
+ */
+export const cutFont = (whole: Buffer, letters: Iterable<string>, named: readonly string[] = []): Promise<Buffer> => madeOf(whole, (hb, input, face) => {
+  hb.hb_subset_input_set_flags(input, NO_HINTING)
+  const features = hb.hb_subset_input_set(input, LAYOUT_FEATURES), wanted = hb.hb_subset_input_unicode_set(input)
+  // An empty set turned around is every feature.
+  hb.hb_set_clear(features); hb.hb_set_invert(features)
+  for (const letter of letters) hb.hb_set_add(wanted, letter.codePointAt(0)!)
+  for (const axis of axesOf(openFont(whole))) if (!MOVED_BY_CSS.includes(axis) && !named.includes(axis)) hb.hb_subset_input_pin_axis_to_default(input, face, tagOf(axis))
+})
+
+/** The whole font held at one place of its axes, for what cannot move along them. An axis that is not named stays where the font has it by itself. */
+export const heldFont = (whole: Buffer, places: Readonly<Record<string, number>>): Promise<Buffer> => madeOf(whole, (hb, input, face) => {
+  hb.hb_subset_input_keep_everything(input)
+  for (const axis of axesOf(openFont(whole))) {
+    const at = places[axis]
+    if (at === undefined) hb.hb_subset_input_pin_axis_to_default(input, face, tagOf(axis)); else hb.hb_subset_input_pin_axis_location(input, face, tagOf(axis), at)
+  }
+})
 
 // -- WOFF2, for a page that travels. --
 

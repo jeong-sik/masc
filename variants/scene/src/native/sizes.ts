@@ -15,11 +15,11 @@ const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 
 export const acrossOf = (value: string | undefined, usual: Across): Across => {
   const is = (value ?? 'normal').replace(/^(unsafe|safe) /, '')
-  return /^(auto|normal|legacy.*)$/.test(is) ? usual : is === 'stretch' ? 'stretch' : /^(center|space-around|space-evenly)$/.test(is) ? 'center' : /^(flex-end|end|self-end|right|last baseline)$/.test(is) ? 'end' : /baseline/.test(is) ? 'baseline' : 'start'
+  return /^(auto|normal|legacy.*)$/.test(is) ? usual : is === 'stretch' ? 'stretch' : /^(center|space-around|space-evenly)$/.test(is) ? 'center' : /^(flex-end|flow-end|end|self-end|right|last baseline)$/.test(is) ? 'end' : /baseline/.test(is) ? 'baseline' : 'start'
 }
 export const alongOf = (value: string | undefined): Along => {
   const is = (value ?? 'normal').replace(/^(unsafe|safe) /, '')
-  return is === 'space-between' ? 'between' : is === 'space-around' ? 'around' : is === 'space-evenly' ? 'evenly' : is === 'center' ? 'center' : /^(flex-end|end|right)$/.test(is) ? 'end' : 'start'
+  return is === 'space-between' ? 'between' : is === 'space-around' ? 'around' : is === 'space-evenly' ? 'evenly' : is === 'center' ? 'center' : /^(flex-end|flow-end|end|right)$/.test(is) ? 'end' : 'start'
 }
 /** By what it sits in what holds it. */
 export const sitsIn = ({ style }: Pick<LayoutBox, 'style'>, side: Side, { among, x, y }: Place): Across =>

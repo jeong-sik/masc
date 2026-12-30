@@ -66,7 +66,7 @@ export interface Worn {
 }
 
 /** Nothing is seen of most of these, and an emoji has a font of its own. */
-const NO_LETTER = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\p{Emoji_Presentation}]/u
+export const NO_LETTER = /[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\p{Emoji_Presentation}]/u
 /** What is `left` of the letters once every font of their list was asked. One that did not come may have them. */
 export function unheldIn({ stack: [first = ''] }: Used, left: readonly string[], { cuts, unfetched }: Pick<Worn, 'cuts' | 'unfetched'>): Unheld[] {
   const letters = left.filter(letter => !NO_LETTER.test(letter)).join(''), last = cuts.at(-1)

@@ -1,5 +1,5 @@
 // Writes the code of a screen in SwiftUI from its tree.
-import type { Across, Drawing, End, Field, Free, Grid, Inset, Node, Part, Run, Screen, Sides, Size, Stack, Track, Type, Words } from '../screen.ts'
+import { type Across, type Drawing, type End, type Field, type Free, type Grid, type Inset, isBare, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
 import { block, call, changed, type Code, indented, nameFor, naming, number, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
 
@@ -58,6 +58,13 @@ export function writeScreen({ body, over }: Screen, { ink, face, drawing, pictur
   }
 
   // -- Rows, columns and grids --
+  /** In a column whose things begin at one side it is not seen whether this is as wide as the column, so nothing is said of it. */
+  const isLoose = (node: Node, way: Way, across: Across): boolean => {
+    const { width, least, most, look, over, under, means, ratio, self } = node, begins = (at: Across) => at === 'start' || at === 'stretch'
+    if (way !== 'column' || !begins(self ?? across) || width.is !== 'fill' || least.width !== undefined || most.width !== undefined || ratio !== undefined || !isBare(look) || over.length || under.length || means.button || means.link !== undefined) return false
+    // What is spread over a row makes that as wide as it can get.
+    return node.is === 'words' ? node.align === 'start' : node.is === 'column' ? begins(node.across) : node.is === 'row' ? (node.along === 'start' || (node.along === 'between' && node.kids.length > 1)) && !node.scrolls : false
+  }
   /** An HStack gives the same as a browser where at most one thing gives way to the others. */
   const isShared = ({ kids, wraps, along }: Stack): boolean => {
     const grow = kids.map(k => k.width).filter(isFill), broken = kids.filter(k => !isFill(k.width) && k.width.is !== 'fixed' && isBroken(k))
@@ -117,8 +124,8 @@ export function writeScreen({ body, over }: Screen, { ink, face, drawing, pictur
   }
 
   /** The room that a view takes, once its own padding is around what it holds. */
-  const framesOf = (node: Node, way: Way): Code => {
-    const { width, height, least, most, pad, ratio } = node, fixed: string[] = [], open: string[] = [], isBlank = isEmpty(node)
+  const framesOf = (node: Node, way: Way, across: Across): Code => {
+    const { width, height, least, most, pad, ratio } = node, fixed: string[] = [], open: string[] = [], isBlank = isEmpty(node), loose = isLoose(node, way, across)
     const side = (name: 'width' | 'height', size: Size) => {
       const Name = name === 'width' ? 'Width' : 'Height', lower = least[name], upper = most[name], [a, b] = name === 'width' ? [pad.left, pad.right] : [pad.top, pad.bottom]
       // In a stack that has no height to give away, what grows downwards takes what it holds.
@@ -126,12 +133,13 @@ export function writeScreen({ body, over }: Screen, { ink, face, drawing, pictur
       else if (size.is === 'hug' && isBlank && lower === undefined && ratio === undefined) fixed.push(`${name}: ${number(a + b)}`)
       else {
         if (lower !== undefined) open.push(`min${Name}: ${number(lower)}`)
-        if (size.is === 'fill') open.push(`max${Name}: ${upper === undefined ? '.infinity' : number(upper)}`)
+        // A view with nothing in it takes all the room by itself.
+        if (size.is === 'fill' && !(upper === undefined && (isBlank || (loose && name === 'width')))) open.push(`max${Name}: ${upper === undefined ? '.infinity' : number(upper)}`)
       }
     }
     side('width', width)
     side('height', height)
-    const at = holdsAt(node), aligned = at === '.center' ? [] : [`alignment: ${at}`], part = [width.is === 'part' && way !== 'flex' && `width: ${partOf(width)}`, height.is === 'part' && `height: ${partOf(height)}`].filter(Boolean)
+    const at = holdsAt(node), aligned = at === '.center' || isBlank ? [] : [`alignment: ${at}`], part = [width.is === 'part' && way !== 'flex' && `width: ${partOf(width)}`, height.is === 'part' && `height: ${partOf(height)}`].filter(Boolean)
     return [...(fixed.length ? [`.frame(${[...fixed, ...aligned].join(', ')})`] : []), ...(open.length ? [`.frame(${[...open, ...aligned].join(', ')})`] : []), ...(part.length ? [`.part(${part.join(', ')})`] : [])]
   }
 
@@ -139,15 +147,15 @@ export function writeScreen({ body, over }: Screen, { ink, face, drawing, pictur
     const { width, most, apart, pushes, pad, over, under, look, means, at, self, ratio, mark } = node
     let code = changed(contentOf(node), paddingOf(pad))
     // A block is as wide as there is room. One that hugs is as wide as the widest that it holds, and those fill that.
-    const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || kids.some(k => k.width.is === 'fill' || k.width.is === 'part')) && !(node.is === 'row' && node.scrolls)
+    const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || kids.some(k => k.width.is === 'part' || (k.width.is === 'fill' && !(node.is === 'column' && isLoose(k, 'column', node.across))))) && !(node.is === 'row' && node.scrolls)
     if (isHugging) code = block(call('Fit', [most.width !== undefined && `most: ${number(most.width)}`]).replace('()', ''), code)
     if (ratio !== undefined) code = changed(code, [`.aspectRatio(${number(ratio)}, contentMode: .fit)`])
     const worn = wornBy(look, at, ink, picture)
-    code = changed(code, [...framesOf(node, way), ...under.flatMap(one => freeOf(one, 'background')), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay')), ...worn.whole])
+    code = changed(code, [...framesOf(node, way, across), ...under.flatMap(one => freeOf(one, 'background')), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay')), ...worn.whole])
     if (means.button || means.link !== undefined) code = changed(block(`Button {} label:`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
     else code = changed(code, [...(means.label ? [`.accessibilityLabel(${quoted(means.label)})`] : []), ...(means.heading ? [`.accessibilityAddTraits(.isHeader)`] : [])])
-    if (tells && mark !== undefined) code = changed(code, [`.tells(${quoted(mark)})`])
+    if (tells && mark !== undefined) code = changed(code, [`.tells(${quoted(mark)}${isLoose(node, way, across) ? ', loose: true' : ''})`])
     if (code.length > LONG && node !== body) {
       const name = free(nameFor(node.called ?? '') ?? node.is)
       views.push({ name, code })

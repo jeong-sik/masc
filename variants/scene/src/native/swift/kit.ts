@@ -245,39 +245,46 @@ struct Pinned: Layout {
 /// brings them to the size that the design means, and \`middle\` is how far above the baseline their middle stands then.
 struct Face {
   var name: String?
-  var axes: [FourCharCode: CGFloat] = [:]
   var weight: Font.Weight = .regular
   var scale: CGFloat = 1
   var middle: CGFloat?
 
-  /// \`wght\` and \`wdth\` are for a font that has every weight or width in one file.
-  init(_ name: String, wght: CGFloat? = nil, wdth: CGFloat? = nil, scale: CGFloat = 1, middle: CGFloat? = nil) {
-    (self.name, self.scale, self.middle) = (name, scale, middle)
-    if let wght { axes[0x7767_6874] = wght }
-    if let wdth { axes[0x7764_7468] = wdth }
-  }
+  init(_ name: String, scale: CGFloat = 1, middle: CGFloat? = nil) { (self.name, self.scale, self.middle) = (name, scale, middle) }
   private init(weight: Font.Weight) { self.weight = weight }
   static func system(_ weight: Font.Weight) -> Face { Face(weight: weight) }
 
-  func made(_ size: CGFloat) -> CTFont? {
-    guard let name else { return nil }
-    let plain = CTFontDescriptorCreateWithNameAndSize(name as CFString, size * scale)
-    let varied = axes.isEmpty ? plain : CTFontDescriptorCreateCopyWithAttributes(plain, [kCTFontVariationAttribute: axes] as CFDictionary)
-    return CTFontCreateWithFontDescriptor(varied, size * scale, nil)
-  }
+  func made(_ size: CGFloat) -> CTFont? { name.map { CTFontCreateWithName($0 as CFString, size * scale, nil) } }
   func font(_ size: CGFloat) -> Font { made(size).map { Font($0) } ?? .system(size: size, weight: weight) }
 }
 
 enum Lined { case under, through }
 
-/// Sets lines so far apart that each is \`line\` high, with its letters where the design has them.
+/// Sets lines that are each \`line\` high, with their letters where a browser has them.
 struct Lines: ViewModifier {
   var face: Face, size: CGFloat, line: CGFloat
   func body(content: Content) -> some View {
-    let font = face.made(size), above = font.map(CTFontGetAscent) ?? size * 0.95, below = font.map(CTFontGetDescent) ?? size * 0.24, natural = (above + below + (font.map(CTFontGetLeading) ?? 0)).rounded(), more = line - natural
-    // Its baseline is so far below the top of the line in the design, and the system would have it elsewhere.
-    let wanted = line / 2 + (face.middle.map { $0 * size } ?? (above - below) / 2)
-    content.lineSpacing(more).padding(.vertical, more / 2).offset(y: wanted - more / 2 - above.rounded())
+    let font = face.made(size), over = (font.map(CTFontGetAscent) ?? size * 0.95).rounded(), under = (font.map(CTFontGetDescent) ?? size * 0.24).rounded()
+    // A browser has whole points over and under the baseline, and shares what a line has beside them.
+    let above = face.middle.map { ((0.6 + $0) * size).rounded() } ?? over, below = face.middle.map { ((0.6 - $0) * size).rounded() } ?? under
+    let baseline = above + ((line - above - below) / 2).rounded(.down)
+    if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+      // However high such a line is, its baseline is as far down as its letters are large.
+      Rows(line: line, down: baseline - size * face.scale) { content.lineHeight(.exact(points: line)) }
+    } else {
+      let more = max(0, line - over - under)
+      Rows(line: line, apart: over + under + more, between: more, down: baseline - over) { content.lineSpacing(more) }
+    }
+  }
+}
+/// Words that take as many times the height of a line as they have lines. The system goes up to the next pixel for each piece of text.
+private struct Rows: Layout {
+  var line: CGFloat, apart: CGFloat?, between: CGFloat = 0, down: CGFloat
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+    return CGSize(width: size.width, height: ((size.height + between) / (apart ?? line)).rounded() * line)
+  }
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.minY + down), proposal: ProposedViewSize(width: proposal.width, height: nil))
   }
 }
 
@@ -322,16 +329,31 @@ struct Dashes: View {
 
 /// A gradient by its angle, as CSS has it: 0 goes up and 90 to the right. With \`every\` it comes again after so many points.
 struct Slope: View {
-  var angle: Double
-  var every: CGFloat?
-  var stops: [Gradient.Stop]
+  var angle: Double, every: CGFloat?, stops: [(Color, CGFloat)]
+  init(angle: Double, every: CGFloat? = nil, _ stops: [(Color, CGFloat)]) { (self.angle, self.every, self.stops) = (angle, every, stops) }
   var body: some View {
     Canvas { context, size in
       let turn = angle * .pi / 180, way = CGVector(dx: sin(turn), dy: -cos(turn)), long = abs(size.width * way.dx) + abs(size.height * way.dy)
       let start = CGPoint(x: size.width / 2 - way.dx * long / 2, y: size.height / 2 - way.dy * long / 2), reach = every ?? long
       let end = CGPoint(x: start.x + way.dx * reach, y: start.y + way.dy * reach)
-      context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: end, options: every == nil ? [] : .repeat))
+      context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(gradient(stops), startPoint: start, endPoint: end, options: every == nil ? [] : .repeat))
     }
   }
 }
+
+/// A gradient that goes out from a point as an ellipse, as far as the corner that is farthest away. \`x\` and \`y\` are from 0 to 1.
+struct Glow: View {
+  var x: CGFloat, y: CGFloat, stops: [(Color, CGFloat)]
+  init(x: CGFloat, y: CGFloat, _ stops: [(Color, CGFloat)]) { (self.x, self.y, self.stops) = (x, y, stops) }
+  var body: some View {
+    GeometryReader { room in
+      let far = CGSize(width: max(x, 1 - x) * room.size.width * 2.squareRoot(), height: max(y, 1 - y) * room.size.height * 2.squareRoot())
+      EllipticalGradient(gradient: gradient(stops), center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+        .frame(width: far.width * 2, height: far.height * 2)
+        .position(x: x * room.size.width, y: y * room.size.height)
+    }
+    .clipped()
+  }
+}
+private func gradient(_ stops: [(Color, CGFloat)]) -> Gradient { Gradient(stops: stops.map { Gradient.Stop(color: $0, location: $1) }) }
 `.replaceAll('\\`', '`')

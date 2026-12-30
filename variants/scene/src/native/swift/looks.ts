@@ -17,11 +17,11 @@ export function shapeOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined)
 }
 
 const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): Code => {
-  const stops = 'stops' in paint ? `[${paint.stops.map(s => `.init(color: ${ink(s.colour)}, location: ${Math.round(s.at * 1000) / 1000})`).join(', ')}]` : ''
+  const at = (n: number) => String(Math.round(n * 1000) / 1000), stops = 'stops' in paint ? `[${paint.stops.map(s => `(${ink(s.colour)}, ${at(s.at)})`).join(', ')}]` : ''
   switch (paint.is) {
     case 'colour': return [ink(paint.colour)]
-    case 'linear': return [call('Slope', [`angle: ${number(paint.angle)}`, paint.every !== undefined && `every: ${number(paint.every)}`, `stops: ${stops}`])]
-    case 'radial': return [call('EllipticalGradient', [`stops: ${stops}`, `center: UnitPoint(x: ${number(paint.x)}, y: ${number(paint.y)})`, `endRadiusFraction: ${number(Math.max(paint.x, 1 - paint.x) * Math.SQRT2)}`])]
+    case 'linear': return [call('Slope', [`angle: ${number(paint.angle)}`, paint.every !== undefined && `every: ${number(paint.every)}`, stops])]
+    case 'radial': return [call('Glow', [`x: ${number(paint.x)}`, `y: ${number(paint.y)}`, stops])]
     case 'picture': return [`Image(${JSON.stringify(pictureOf(paint.picture))}, bundle: .design)${paint.fit === 'none' ? '' : `.resizable().aspectRatio(contentMode: .${paint.fit === 'cover' ? 'fill' : 'fit'})`}`]
   }
 }

@@ -102,29 +102,91 @@ export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style
     return Object.fromEntries(Object.entries(FREE).flatMap(([p, free]) => { const is = all.get(p)?.toString() ?? free; return is === free ? [] : [[p, is]] }))
   }
 
-  const PAINTS = [
-    'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset',
-    'font-family', 'font-size', 'font-weight', 'text-anchor', 'letter-spacing',
-  ]
+  // What every stroke begins with.
+  const PAINTS: Style = {
+    'fill': '#000000', 'fill-opacity': '1', 'fill-rule': 'nonzero', 'stroke': 'none', 'stroke-width': '1px', 'stroke-opacity': '1', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter',
+    'stroke-miterlimit': '4', 'stroke-dasharray': 'none', 'stroke-dashoffset': '0px',
+  }
+  const SVG = 'http://www.w3.org/2000/svg', NAMED = /url\(["']?#([^"')]+)["']?\)/g, bare = (value: string) => inHex(value).replace(/(?<=\d)px\b/g, '').replace(NAMED, 'url(#$1)')
+  const isIn = (all: Element, id: string) => all.querySelector(`#${CSS.escape(id)}`)
+  const within = (outer: Element, inner: readonly Node[], attributes: Style): Element => { const g = document.createElementNS(SVG, 'g'); for (const [name, value] of Object.entries(attributes)) g.setAttribute(name, value); g.append(...inner); outer.replaceWith(g); return g }
+  /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen. */
+  const written = (svg: SVGSVGElement): void => {
+    const named = (use: SVGUseElement) => { const id = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').slice(1); return id ? isIn(svg, id) ?? document.getElementById(id) : null }
+    for (let deep = 0; deep < 8 && svg.querySelector('use'); deep++) for (const use of svg.querySelectorAll('use')) {
+      const of = named(use), { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
+      if (!of || of.contains(use)) { use.remove(); continue }
+      let to = `translate(${at.join(' ')})`, what: readonly Node[] = [of.cloneNode(true)]
+      if (of instanceof SVGSymbolElement || of instanceof SVGSVGElement) {
+        const view = use.viewportElement as SVGSVGElement, all = view.viewBox.baseVal?.width ? view.viewBox.baseVal : view.getBoundingClientRect(), its = of.viewBox.baseVal
+        const room = [use.hasAttribute('width') ? width.baseVal.value : all.width, use.hasAttribute('height') ? height.baseVal.value : all.height] as const, by = its?.width ? Math.min(room[0] / its.width, room[1] / its.height) : 1
+        if (its?.width) to = `translate(${at[0]! + (room[0] - its.width * by) / 2} ${at[1]! + (room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
+        what = [...of.cloneNode(true).childNodes]
+      }
+      within(use, [], own).append(...(to === 'translate(0 0)' ? what : (() => { const g = document.createElementNS(SVG, 'g'); g.setAttribute('transform', to); g.append(...what); return [g] })()))
+    }
+    for (const use of svg.querySelectorAll('use')) use.remove()
+    // A colour or a mask can be kept in another drawing of the page.
+    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return ['fill', 'stroke', 'clip-path', 'filter'].map(p => s.getPropertyValue(p)).concat(e.getAttribute('mask') ?? '').flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)) }))
+    const away = [...asked].flatMap(id => (isIn(svg, id) ? [] : [document.getElementById(id)?.cloneNode(true) ?? []].flat()))
+    if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
+  }
+  /** Every letter with its own place, so that whoever draws them knows nothing of anchors and spans. */
+  const lettersIn = (words: SVGTextElement): readonly { readonly from: Element; readonly text: string; readonly x: readonly number[]; readonly y: readonly number[] }[] => {
+    const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT), all: Text[] = []
+    while (walk.nextNode()) all.push(walk.currentNode as Text)
+    for (const [i, t] of all.entries()) { const text = t.data.replace(/\s+/g, ' '); t.data = i === 0 && i === all.length - 1 ? text.trim() : i === 0 ? text.trimStart() : i === all.length - 1 ? text.trimEnd() : text }
+    const many = words.getNumberOfChars()
+    let next = 0
+    return all.flatMap(t => {
+      const places = [...t.data].flatMap(letter => { const i = next; next += letter.length; return i < many ? [words.getStartPositionOfChar(i)] : [] })
+      return places.length ? [{ from: t.parentElement!, text: t.data, x: places.map(p => hundredth(p.x)), y: places.map(p => hundredth(p.y)) }] : []
+    })
+  }
   /** What the styles of the page make of a drawing is written on its strokes. */
   const drawingOf = (svg: SVGSVGElement): string => {
-    const copy = svg.cloneNode(true) as SVGSVGElement, from = [svg, ...svg.querySelectorAll('*')], to = [copy, ...copy.querySelectorAll('*')]
+    // It is taken apart beside itself, where the same styles reach it.
+    const twin = svg.cloneNode(true) as SVGSVGElement
+    svg.after(twin)
+    written(twin)
+    const copy = twin.cloneNode(true) as SVGSVGElement, from = [...twin.querySelectorAll('*')], to = [...copy.querySelectorAll('*')]
+    const paint = (o: Element, s: CSSStyleDeclaration, around: CSSStyleDeclaration | undefined) => {
+      for (const [p, usual] of Object.entries(PAINTS)) {
+        const is = inHex(s.getPropertyValue(p))
+        // What a stroke has from the group around it is written on that.
+        if (is === (around ? inHex(around.getPropertyValue(p)) : usual)) o.removeAttribute(p)
+        else o.setAttribute(p, bare(is))
+      }
+    }
+    const strip = (o: Element) => { for (const name of o.getAttributeNames()) if (name.startsWith(OURS) || /^(class|style|role|color|font-.*|aria-.*|data-.*)$/.test(name)) o.removeAttribute(name) }
+    for (const name of Object.keys(PAINTS)) copy.removeAttribute(name)
+    strip(copy)
     for (const [i, e] of from.entries()) {
       const s = getComputedStyle(e), o = to[i]!
-      for (const name of o.getAttributeNames()) if (name.startsWith(OURS) || /^(class|style|role|aria-.*|data-.*)$/.test(name)) o.removeAttribute(name)
-      if (e === svg) continue
+      if (!copy.contains(o)) continue
+      strip(o)
       if (s.display === 'none') { o.remove(); continue }
-      const around = getComputedStyle(e.parentElement!)
-      for (const p of PAINTS) {
-        const is = s.getPropertyValue(p)
-        // What a stroke has from the group around it is written on that.
-        if (!is || (e.parentNode !== svg && around.getPropertyValue(p) === is)) o.removeAttribute(p)
-        else o.setAttribute(p, inHex(is).replace(/(?<=\d)px\b/g, ''))
-      }
+      const around = e.parentElement === twin ? undefined : getComputedStyle(e.parentElement!)
+      paint(o, s, around)
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
       if (s.transform !== 'none' && !e.hasAttribute('transform')) o.setAttribute('transform', s.transform)
       if (/^stop$/.test(e.localName)) { o.setAttribute('stop-color', hex(s.stopColor)); o.setAttribute('stop-opacity', s.stopOpacity) }
+      if (e instanceof SVGTextElement) {
+        const own = Object.fromEntries(['transform', 'opacity', 'clip-path'].flatMap(name => (o.hasAttribute(name) ? [[name, o.getAttribute(name)!]] : [])))
+        within(o, lettersIn(e).map(({ from: holder, text, x, y }) => {
+          const one = document.createElementNS(SVG, 'text'), style = getComputedStyle(holder)
+          one.textContent = text
+          for (const [name, value] of Object.entries({ 'x': x.join(' '), 'y': y.join(' '), 'font-family': style.fontFamily, 'font-size': bare(style.fontSize), 'font-weight': style.fontWeight, ...(style.fontStyle === 'normal' ? {} : { 'font-style': style.fontStyle }), ...(style.fontStretch === '100%' ? {} : { 'font-stretch': style.fontStretch }) })) one.setAttribute(name, value)
+          paint(one, style, around)
+          return one
+        }), own)
+      }
     }
+    // Names that nothing asks for any more, and what only stood ready to be drawn elsewhere.
+    const asked = new Set([...copy.querySelectorAll('*')].flatMap(e => e.getAttributeNames().flatMap(name => { const is = e.getAttribute(name) ?? ''; return /href$/.test(name) ? [is.slice(1)] : [...is.matchAll(NAMED)].map(m => m[1]!) })))
+    for (const e of copy.querySelectorAll('[id]')) if (!asked.has(e.id)) { if (e.parentElement?.localName === 'defs' && ![...e.querySelectorAll('[id]')].some(k => asked.has(k.id))) e.remove(); else e.removeAttribute('id') }
+    for (const e of copy.querySelectorAll('defs, symbol, metadata')) if (e.localName !== 'defs' || !e.childElementCount) e.remove()
+    twin.remove()
     const { width, height } = svg.getBoundingClientRect()
     if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${hundredth(width)} ${hundredth(height)}`)
     copy.setAttribute('width', `${hundredth(width)}`)

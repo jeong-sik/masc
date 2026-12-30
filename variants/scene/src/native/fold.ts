@@ -1,6 +1,6 @@
 // Takes out what a page needs and a toolkit does not: a box around one thing
 // that shows nothing, and room between things that is the same everywhere.
-import { type Cell, type Free, isBare, type Node, NOWHERE, type Placed, type Screen, type Sides, type Stack } from './screen.ts'
+import { isBare, type Node, type Screen, type Sides, type Stack, turned, withEach } from './screen.ts'
 
 const add = (a: Sides, b: Sides): Sides => ({ top: a.top + b.top, right: a.right + b.right, bottom: a.bottom + b.bottom, left: a.left + b.left })
 const isNone = (all: object): boolean => !Object.keys(all).length
@@ -30,10 +30,8 @@ function evened(node: Stack): Stack {
   return { ...node, gap: tenth(gap + more), kids: kids.map((kid, i) => (i ? { ...kid, apart: { ...kid.apart, [side]: 0 } } : kid)) }
 }
 
-const freed = (all: readonly Free[]): readonly Free[] => all.map(one => ({ ...one, node: foldedIn(one.node) }))
 function foldedIn(node: Node): Node {
-  const inside = { ...node, over: freed(node.over), under: freed(node.under), ...(isStack(node) ? { kids: node.kids.map(foldedIn) } : node.is === 'grid' ? { cells: node.cells.map((cell): Cell => ({ ...cell, node: foldedIn(cell.node) })) } : {}) } as Node
-  const kid = onlyIn(inside)
+  const inside = withEach(node, foldedIn), kid = onlyIn(inside)
   return kid ? unboxed(inside, kid) : isStack(inside) ? evened(inside) : inside
 }
-export const folded = (screen: Screen): Screen => ({ ...screen, body: foldedIn(screen.body), over: freed(screen.over), under: freed(screen.under) })
+export const folded = (screen: Screen): Screen => turned(screen, foldedIn)

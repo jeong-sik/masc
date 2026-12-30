@@ -1,35 +1,24 @@
-// The font files that a screen is set in, and what a toolkit has to know of them.
-import { families, type Family } from '../faces.ts'
-import { type FontStore, type Style, styleFor } from '../fonts.ts'
+// The font files that a screen is set in, and which of them draws which words.
+// Every weight has a file of its own, with a name of its own: all toolkits can
+// ask for that. Not all of them can move along the axes of a variable font, or
+// go on to the next family for a letter that the first one does not have.
+import { heldFont } from '../cut.ts'
+import { type Axis, families, type Family } from '../faces.ts'
+import { type FontFolder, NO_LETTER, styleFor } from '../fonts.ts'
 import { levelled } from '../level.ts'
-import type { Font } from '../sfnt.ts'
-import type { Node, Screen, Type } from './screen.ts'
-
-/** What a font file says of itself. The heights are shares of its size, from the baseline up and down. */
-export interface Told { readonly postscript: string; readonly family: string; readonly above: number; readonly below: number; readonly between: number }
-const POSTSCRIPT = 6, FAMILY = 1, TYPOGRAPHIC_FAMILY = 16, WINDOWS = 3
-export function toldBy({ bytes, tables }: Font): Told {
-  const name = tables.get('name')!, head = tables.get('head')!, hhea = tables.get('hhea')!, em = bytes.readUInt16BE(head + 18), texts = name + bytes.readUInt16BE(name + 4)
-  const read = (wanted: number): string | undefined => {
-    for (let i = 0; i < bytes.readUInt16BE(name + 2); i++) {
-      const at = name + 6 + 12 * i
-      if (bytes.readUInt16BE(at) !== WINDOWS || bytes.readUInt16BE(at + 6) !== wanted) continue
-      const from = texts + bytes.readUInt16BE(at + 10), letters = Buffer.from(bytes.subarray(from, from + bytes.readUInt16BE(at + 8)))
-      return letters.swap16().toString('utf16le')
-    }
-    return undefined
-  }
-  const postscript = read(POSTSCRIPT) ?? '', family = read(TYPOGRAPHIC_FAMILY) ?? read(FAMILY) ?? postscript
-  return { postscript, family, above: bytes.readInt16BE(hhea + 4) / em, below: -bytes.readInt16BE(hhea + 6) / em, between: bytes.readInt16BE(hhea + 8) / em }
-}
+import type { Loss } from '../loss.ts'
+import { type Font, glyphOf, openFont } from '../sfnt.ts'
+import { renamed } from './named-font.ts'
+import { outlined, typesDrawn } from './outline.ts'
+import { type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
 
 export interface Typeface {
-  readonly family: Family
-  readonly style: Style
+  readonly family: string
+  /** What the file calls itself. */
+  readonly postscript: string
+  readonly file: string
   readonly weight: number
-  readonly stretch: number
   readonly font: Font
-  readonly told: Told
   /** How many times the size that the design writes its letters are drawn, and how far the middle of them stands above the baseline, for one of that size. */
   readonly scale: number
   readonly middle: number
@@ -37,23 +26,74 @@ export interface Typeface {
 /** One for every way that a family is set. */
 export const faceKey = ({ families: [first = ''], weight, italic, stretch }: Type): string => [first.toLowerCase(), weight, italic, stretch].join('|')
 
-const typesIn = (node: Node): readonly Type[] => [
-  ...(node.is === 'words' ? node.runs.map(r => r.type) : node.is === 'field' ? [node.type] : node.is === 'row' || node.is === 'column' ? node.kids.flatMap(typesIn) : node.is === 'grid' ? node.cells.flatMap(c => typesIn(c.node)) : []),
-  ...[...node.under, ...node.over].flatMap(f => typesIn(f.node)),
-]
-export const typesOf = ({ body, over, under }: Screen): readonly Type[] => [body, ...[...under, ...over].map(f => f.node)].flatMap(typesIn)
+const WEIGHTS: Readonly<Record<number, string>> = { 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' }
+const WINDOWS = 3, POSTSCRIPT = 6
+function postscriptOf({ bytes, tables }: Font): string {
+  const name = tables.get('name')!, texts = name + bytes.readUInt16BE(name + 4)
+  for (let i = 0; i < bytes.readUInt16BE(name + 2); i++) {
+    const at = name + 6 + 12 * i
+    if (bytes.readUInt16BE(at) !== WINDOWS || bytes.readUInt16BE(at + 6) !== POSTSCRIPT) continue
+    const from = texts + bytes.readUInt16BE(at + 10)
+    return Buffer.from(bytes.subarray(from, from + bytes.readUInt16BE(at + 8))).swap16().toString('utf16le')
+  }
+  return ''
+}
+/** One weight of the family, as its file is where that has no other. */
+async function held(family: Family, font: Font, { weight, italic, stretch, size }: Type): Promise<{ readonly postscript: string; readonly font: Font }> {
+  const { axes } = family
+  if (!Object.keys(axes).length) return { postscript: postscriptOf(font), font }
+  const at = (axis: Axis, wanted: number) => { const range = axes[axis]; return range ? { [axis]: Math.min(Math.max(wanted, range[0]), range[1]) } : {} }
+  const places = { ...at('wght', weight), ...at('wdth', stretch * 100), ...at('opsz', size) }, wide = 'wdth' in places && stretch !== 1 ? `Width${Math.round(stretch * 100)}` : ''
+  const style = `${wide}${WEIGHTS[weight] ?? `W${weight}`}${italic ? 'Italic' : ''}`, postscript = `${family.family.replace(/[^A-Za-z\d]/g, '')}-${style}`
+  return { postscript, font: openFont(renamed(openFont(await heldFont(font.bytes, places)), { family: family.family, style, postscript })) }
+}
 
-/** The file of the first family of each that there is one for. A type without any is set in what the system has. */
-export async function facesFor(types: readonly Type[], fonts: Pick<FontStore, 'find'>): Promise<ReadonlyMap<string, Typeface>> {
-  const wanted = new Map(types.map(type => [faceKey(type), type]))
-  const found = await Promise.all([...wanted].map(async ([key, type]): Promise<readonly (readonly [string, Typeface])[]> => {
-    for (const name of type.families) {
-      const family = families.get(name.toLowerCase()), style = family && styleFor(family, { weight: type.weight, italic: type.italic }), font = style && await fonts.find(family, style)
-      if (!font) continue
-      const { scale } = family.level ? levelled(family.level) : { scale: 1 }
-      return [[key, { family, style, weight: type.weight, stretch: type.stretch, font, told: toldBy(font), scale, middle: (family.level?.middle ?? 0) * scale }]]
+/** The families of a list that draw some words, in the order in which they are asked for a letter. */
+interface Stack { readonly name: string; readonly family: Family; readonly font: Font }
+const drawnBy = (stack: readonly Stack[], letter: string): Stack | undefined => stack.find(({ font }) => glyphOf(font, letter))
+const only = (type: Type, name: string): Type => ({ ...type, families: [name, ...type.families.filter(other => other !== name)] })
+/** One run for every font that draws some of it. A space goes with the words before it. */
+function split(run: Run, stack: readonly Stack[]): readonly Run[] {
+  const all: { name: string | undefined; text: string }[] = []
+  for (const letter of run.text) {
+    const name = NO_LETTER.test(letter) ? undefined : drawnBy(stack, letter)?.name, last = all.at(-1)
+    if (last && (name === undefined || last.name === undefined || last.name === name)) { last.text += letter; last.name ??= name } else all.push({ name, text: letter })
+  }
+  return all.map(({ name, text }) => ({ ...run, text, type: name === undefined ? run.type : only(run.type, name) }))
+}
+
+export interface Dressed { readonly screen: Screen; readonly faces: ReadonlyMap<string, Typeface>; readonly lost: readonly Loss[] }
+/** The screen with every run in one font, and the words of its drawings as strokes. */
+export async function dressed(screen: Screen, fonts: Pick<FontFolder, 'find'>): Promise<Dressed> {
+  const nodes = nodesOf(screen), lost: Loss[] = [], stacks = new Map<string, Promise<readonly Stack[]>>()
+  const stackKey = ({ families: all, weight, italic }: Type) => [weight, italic, ...all].join('|')
+  const asked = nodes.flatMap(node => (node.is === 'words' ? node.runs.map(({ text, type }) => ({ text, type })) : node.is === 'field' ? [{ text: node.value + node.hint, type: node.type }] : node.is === 'drawing' ? typesDrawn(node.svg) : []))
+  for (const [key, all] of Map.groupBy(asked, ({ type }) => stackKey(type))) stacks.set(key, (async () => {
+    const { families: names, weight, italic } = all[0]!.type, stack: Stack[] = []
+    let left = [...new Set(all.map(({ text }) => text).join(''))].filter(letter => !NO_LETTER.test(letter))
+    for (const name of names) {
+      if (stack.length && !left.length) break
+      const family = families.get(name.toLowerCase()), font = family && await fonts.find(family, styleFor(family, { weight, italic }))
+      if (family && font) { stack.push({ name, family, font }); left = left.filter(letter => !glyphOf(font, letter)) }
     }
-    return []
-  }))
-  return new Map(found.flat())
+    return stack
+  })())
+  const ready = new Map(await Promise.all([...stacks].map(async ([key, stack]) => [key, await stack] as const))), stackOf = (type: Type) => ready.get(stackKey(type)) ?? []
+
+  // -- Every run in one font, and a file for every way that it is set. --
+  const spelled = (node: Node): Node => { const all = withEach(node, spelled); return all.is === 'words' ? { ...all, runs: all.runs.flatMap(run => split(run, stackOf(run.type))) } : all }
+  const said = turned(screen, spelled)
+  const worn = nodesOf(said).flatMap(node => (node.is === 'words' ? node.runs.map(run => run.type) : node.is === 'field' ? [node.type] : node.is === 'drawing' ? typesDrawn(node.svg).flatMap(({ text, type }) => [...new Set([...text].flatMap(letter => drawnBy(stackOf(type), letter)?.name ?? []))].map(name => only(type, name))) : []))
+  const faces = new Map((await Promise.all([...Map.groupBy(worn, faceKey)].map(async ([key, all]): Promise<readonly (readonly [string, Typeface])[]> => {
+    // Letters drawn for one size serve all of them best at the one that most are in.
+    const type = [...Map.groupBy(all, t => t.size).values()].toSorted((a, b) => b.length - a.length)[0]![0]!, family = families.get(type.families[0]?.toLowerCase() ?? ''), whole = family && await fonts.find(family, styleFor(family, type))
+    if (!whole) { lost.push({ in: 'fonts/', what: `${type.families[0] ?? 'a font'} ${type.weight}`, outcome: 'approximated', say: 'Its file is not in the font folder, so these words are set in the font of the system.' }); return [] }
+    const { postscript, font } = await held(family, whole, type), { scale } = family.level ? levelled(family.level) : { scale: 1 }
+    return [[key, { family: family.family, postscript, file: `${postscript}.${font.bytes.toString('latin1', 0, 4) === 'OTTO' ? 'otf' : 'ttf'}`, weight: type.weight, font, scale, middle: (family.level?.middle ?? 0) * scale }]]
+  }))).flat())
+
+  const stroked = (node: Node): Node => { const all = withEach(node, stroked); return all.is === 'drawing' ? { ...all, svg: outlined(all.svg, (type, letter) => { const one = drawnBy(stackOf(type), letter); return one && faces.get(faceKey(only(type, one.name))) }) } : all }
+  const done = turned(said, stroked)
+  for (const node of nodesOf(done)) if (node.is === 'drawing' && node.svg.includes('<text')) lost.push({ in: 'screen.json', what: `${node.mark ?? 'a drawing'}: words in a drawing`, outcome: 'approximated', say: 'No font of the design has some of their letters, so they are left to the font of the system.' })
+  return { screen: done, faces, lost }
 }

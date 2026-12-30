@@ -304,9 +304,10 @@ async function createModule(
   wanted: () => boolean,
   say: (stage: string) => void,
   beforeWrite: BeforeTriggerWrite,
+  originalInstallationId?: string,
 ): Promise<Saved | Stopped> {
   const { choice } = checked.draft
-  const installationId = newInstallationId(choice, inventory)
+  const installationId = originalInstallationId ?? newInstallationId(choice, inventory)
   const runId = 'default'
   say('2/4 트리거 잭 선언 생성 중...')
   const text = await edited(
@@ -421,6 +422,7 @@ export async function connectTrigger(
     readonly around: () => WizardSurroundings
     readonly say: (stage: string) => void
     readonly beforeWrite: BeforeTriggerWrite
+    readonly originalInstallationId?: string
   },
 ): Promise<ConnectResult> {
   const { draft, key, identity, webhookId, spec, installation } = checked
@@ -428,7 +430,7 @@ export async function connectTrigger(
   const asked = around()
   say('1/4 트리거 모듈 준비 중...')
   const saved = installation === null
-    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite)
+    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite, run.originalInstallationId)
     : await addToModule(checked, installation, wanted, say, run.beforeWrite)
   if (saved.kind !== 'saved') return saved
 

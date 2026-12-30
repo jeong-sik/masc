@@ -184,20 +184,25 @@ describe('the module that the wizard writes to', () => {
     },
   )
 
-  it('records the original file before the save responds and keeps it after remount', async () => {
+  it('reopens a missing save against the original file after remount', async () => {
     const edited = triggerEditor()
     const writes: string[] = []
+    const filenames: string[] = []
     let answer: (response: Response) => void = () => { throw new Error('save did not start') }
     const blocked = new Promise<Response>(resolve => { answer = resolve })
     globalThis.fetch = async (input, init) => {
       const url = String(input)
       writes.push(url)
       if (url.endsWith('/declaration/edit')) return edited.edit(init)
-      if (url.endsWith('/declaration') && init?.method === 'POST') return blocked
+      if (url.endsWith('/declaration') && init?.method === 'POST') {
+        filenames.push(JSON.parse(String(init.body)).file_name)
+        return filenames.length === 1 ? blocked : jsonResponse({})
+      }
       return jsonResponse({}, 404)
     }
-    const wizard = () => html`<${PatchbayTriggerWizard} declarations=${[]} keepers=${['maker']} groups=${[]}
-      recoveryRef=${{ current: null }} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />`
+    const wizard = (complete = false) => html`<${PatchbayTriggerWizard} declarations=${[]} keepers=${['maker']} groups=${[]}
+      inventoryRead=${{ id: 2, complete }} recoveryRef=${{ current: null }}
+      onSelectInstallation=${vi.fn()} onRefreshAll=${() => 2} />`
     const view = render(wizard())
     try {
       fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
@@ -214,6 +219,15 @@ describe('the module that the wizard writes to', () => {
       await act(async () => { answer(jsonResponse({})) })
     }
     expect(writes).toHaveLength(2)
+    const check = () => act(async () => { fireEvent.click(view.getByRole('button', { name: '저장한 선언 확인' })) })
+    await check()
+    expect(view.queryByRole('button', { name: '같은 파일에 설정 다시 입력' })).toBeNull()
+    view.rerender(wizard(true))
+    await check()
+    fireEvent.click(view.getByRole('button', { name: '같은 파일에 설정 다시 입력' }))
+    fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    await waitFor(() => expect(filenames).toEqual(['signal-hub.toml', 'signal-hub.toml']))
+    await waitFor(() => expect(view.getByTestId('pb-wiz-pending')).toBeTruthy())
   })
 
   it('shows the server refusing a new module whose package is not installed', async () => {

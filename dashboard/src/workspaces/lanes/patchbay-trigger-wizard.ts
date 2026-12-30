@@ -28,7 +28,7 @@ import {
   type WizardRefusal,
   type WizardSurroundings,
 } from './patchbay-wizard-connect'
-import { keepTriggerTicket, makeTriggerTicket, observeTriggerTicket, readTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
+import { keepTriggerTicket, makeTriggerTicket, observeTriggerTicket, readTriggerTicket, triggerTicketKey, type WriteTicket } from './patchbay-wizard-write-ticket'
 import { WizardDone } from './patchbay-wizard-done'
 import {
   defaultTarget,
@@ -86,9 +86,9 @@ export interface WizardRecovery {
 
 type Step =
   | { readonly at: 'pick'; readonly notice: string | null }
-  | { readonly at: 'form'; readonly start: WizardDraft; readonly refusal: WizardRefusal | null }
+  | { readonly at: 'form'; readonly start: WizardDraft; readonly refusal: WizardRefusal | null; readonly resume?: WriteTicket }
   | WizardRecovery
-  | { readonly at: 'restored'; readonly ticket: NonNullable<ReturnType<typeof readTriggerTicket>>; readonly notice: string }
+  | { readonly at: 'restored'; readonly ticket: WriteTicket; readonly notice: string; readonly refreshId?: number; readonly canResume?: boolean }
   | { readonly at: 'observed'; readonly installationId: string; readonly bindingId: string; readonly tab: 'webhooks' | 'signals' }
   | { readonly at: 'done'; readonly completion: WizardCompletion; readonly held: HeldKeys }
 
@@ -173,6 +173,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     if (!patchReady || !targetListed || connection.inFlight()) return null
     const checked = checkDraft(draft, inventory)
     if (!checked.ok) return checked.refusal
+    const resume = step.at === 'form' ? step.resume : undefined
+    if (resume && (checked.value.webhookId !== resume.bindingId
+      || (checked.value.installation?.sourcePath ?? null) !== resume.sourcePath)) {
+      return { message: '이전 요청과 같은 파일과 트리거 ID를 선택하세요.', advanced: true }
+    }
     let refusal: WizardRefusal | null = null
     await connection.run(draft.choice.id, async (wanted) => {
       const epoch = currentSessionEpoch()
@@ -186,8 +191,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         epoch,
         wanted,
         say: setStage,
+        originalInstallationId: resume?.sourcePath === null ? resume.installationId : undefined,
         beforeWrite: async (pending) => {
-          const ticket = ticketKey === null ? null : await makeTriggerTicket(pending, checked.value.webhookId)
+          const change = pending.change
+          if (resume && (pending.installationId !== resume.installationId || pending.runId !== resume.runId
+            || (change.mode === 'create' ? change.fileName !== resume.fileName
+              : change.from.fileName !== resume.fileName || change.from.sourceRevision !== resume.baseRevision))) {
+            refusal = { message: '파일이 바뀌었습니다. 원래 요청의 저장 결과를 다시 확인하세요.', advanced: false }
+            return false
+          }
+          const ticket = ticketKey === null ? null : await makeTriggerTicket(pending, checked.value.webhookId, draft.choice.id)
           if (!wanted() || ticketKey !== triggerTicketKey()) return false
           if (props.recoveryRef) props.recoveryRef.current = recovery(pending)
           keepTriggerTicket(ticketKey, ticket)
@@ -207,7 +220,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           if (result.saved && isEpochCurrent(epoch)) refresh()
           return
         case 'refused':
-          clearRecovery(ticketKey)
+          if (!resume) clearRecovery(ticketKey)
           refusal = result.refusal
           if (result.reread) refresh()
           return
@@ -305,29 +318,52 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           patchReady=${patchReady}
           stage=${busy ? stage : null}
           onConnect=${connect}
-          onBack=${() => backToCatalog()}
-          onStartOver=${backToCatalog}
+          onBack=${() => step.resume
+            ? setStep({ at: 'restored', ticket: step.resume, notice: '이전 저장 요청의 결과를 확인해 주세요.' })
+            : backToCatalog()}
+          onStartOver=${(notice: string) => step.resume
+            ? setStep({ at: 'restored', ticket: step.resume, notice })
+            : backToCatalog(notice)}
         />
       `
     case 'restored': {
       const { ticket } = step
       const check = () => connection.run(ticket.bindingId, async (wanted) => {
         const key = triggerTicketKey()
-        const found = await observeTriggerTicket(ticket, latest.current.inventory)
+        const observed = await observeTriggerTicket(ticket, latest.current.inventory, step.refreshId)
         if (!wanted() || key !== triggerTicketKey()) return
-        if (!found) {
-          refresh()
-          setStep({ ...step, notice: '기존 선언을 아직 확인하지 못했습니다. 목록을 다시 불러온 뒤 확인하세요.' })
+        if (observed !== 'observed') {
+          if (observed === 'unknown') {
+            const readId = refresh()
+            setStep({ ...step, canResume: false, refreshId: typeof readId === 'number' ? readId : step.refreshId,
+              notice: '기존 선언을 아직 확인하지 못했습니다. 목록을 다시 불러온 뒤 확인하세요.' })
+          } else {
+            setStep({ ...step, canResume: observed === 'not_applied',
+              notice: observed === 'not_applied' ? '이전 저장이 반영되지 않았습니다. 같은 파일에 설정을 다시 입력할 수 있습니다.'
+                : '현재 파일이 이전 요청과 다릅니다. 모듈 설정에서 먼저 확인하세요.' })
+          }
           return
         }
         clearRecovery(key)
         latest.current.props.onSelectInstallation(ticket.installationId)
         setStep({ at: 'observed', installationId: ticket.installationId, bindingId: ticket.bindingId, tab: 'webhooks' })
       })
+      const choice = WIZARD_TRIGGER_CHOICES.find(item => item.id === ticket.choiceId)
+      const installation = inventory.declarations.find(item => item.sourcePath === ticket.sourcePath)
+      const resume = () => {
+        if (!choice || (ticket.sourcePath !== null && !installation)) return
+        setStep({
+          at: 'form', start: { ...newDraft(choice, installation ?? null), bindingId: ticket.bindingId },
+          refusal: null, resume: ticket,
+        })
+      }
       return html`
         <section data-testid="pb-wiz-restored">
           <p role="status">${step.notice}</p>
           <p>${ticket.fileName} / ${ticket.bindingId}</p>
+          ${step.canResume && choice && (ticket.sourcePath === null || installation) && html`
+            <button type="button" disabled=${busy} onClick=${resume}>같은 파일에 설정 다시 입력</button>
+          `}
           <button type="button" disabled=${busy} onClick=${() => void check()}>저장한 선언 확인</button>
         </section>
       `

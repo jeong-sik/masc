@@ -5,7 +5,9 @@ import { isRecord } from '../../lib/type-guards'
 import type { PendingTrigger } from './patchbay-wizard-connect'
 import type { WizardInventory } from './patchbay-wizard-draft'
 
-interface WriteTicket {
+export interface WriteTicket {
+  readonly choiceId: string
+  readonly baseRevision: string | null
   readonly fileName: string
   readonly sourcePath: string | null
   readonly installationId: string
@@ -23,7 +25,7 @@ export function triggerTicketKey(): string | null {
     : null
 }
 
-export async function makeTriggerTicket(pending: PendingTrigger, bindingId: string): Promise<WriteTicket> {
+export async function makeTriggerTicket(pending: PendingTrigger, bindingId: string, choiceId: string): Promise<WriteTicket> {
   const { change } = pending
   let revision: string | null = null
   try {
@@ -33,6 +35,7 @@ export async function makeTriggerTicket(pending: PendingTrigger, bindingId: stri
     // An unidentified result stays pending when a digest is unavailable.
   }
   return {
+    choiceId, baseRevision: change.mode === 'save' ? change.from.sourceRevision : null,
     fileName: change.mode === 'create' ? change.fileName : change.from.fileName,
     sourcePath: change.mode === 'save' ? change.from.sourcePath : null,
     installationId: pending.installationId, runId: pending.runId, bindingId, revision,
@@ -49,7 +52,9 @@ export function readTriggerTicket(key: string | null): WriteTicket | null {
       || typeof runId !== 'string' || typeof bindingId !== 'string'
       || (sourcePath !== null && typeof sourcePath !== 'string')
       || (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)))) return null
-    return { fileName, sourcePath, installationId, runId, bindingId, revision }
+    const choiceId = typeof value.choiceId === 'string' ? value.choiceId : ''
+    const baseRevision = typeof value.baseRevision === 'string' ? value.baseRevision : null
+    return { fileName, sourcePath, installationId, runId, bindingId, revision, choiceId, baseRevision }
   } catch {
     return null
   }
@@ -65,16 +70,26 @@ export function keepTriggerTicket(key: string | null, ticket: WriteTicket | null
   }
 }
 
-export async function observeTriggerTicket(ticket: WriteTicket, inventory: WizardInventory): Promise<boolean> {
-  const path = ticket.sourcePath ?? inventory.declarations.find(declaration =>
-    declaration.fileName === ticket.fileName && declaration.installationId === ticket.installationId,
-  )?.sourcePath
-  if (!path || ticket.revision === null) return false
+export async function observeTriggerTicket(
+  ticket: WriteTicket, inventory: WizardInventory, refreshId?: number,
+): Promise<'observed' | 'not_applied' | 'changed' | 'unknown'> {
+  const listed = inventory.declarations.filter(declaration =>
+    declaration.fileName === ticket.fileName || declaration.installationId === ticket.installationId,
+  )
+  if (listed.length > 1) return 'changed'
+  const path = ticket.sourcePath ?? listed[0]?.sourcePath
+  if (!path) {
+    return !inventory.loading && inventory.read?.complete === true
+      && refreshId !== undefined && inventory.read.id >= refreshId ? 'not_applied' : 'unknown'
+  }
   const read = await readDeclaration(path)
-  if (!read.ok) return false
+  if (!read.ok) return 'unknown'
   const doc = read.value
-  return doc.fileName === ticket.fileName && doc.installationId === ticket.installationId
-    && doc.runId === ticket.runId && doc.sourceRevision === ticket.revision
-    && doc.messages.length === 0 && doc.enabled === true
-    && doc.webhookPorts?.some(binding => binding.id === ticket.bindingId) === true
+  if (doc.fileName !== ticket.fileName || doc.installationId !== ticket.installationId || doc.runId !== ticket.runId) {
+    return 'changed'
+  }
+  if (doc.sourceRevision === ticket.revision && doc.messages.length === 0 && doc.enabled === true
+    && doc.webhookPorts?.some(binding => binding.id === ticket.bindingId)) return 'observed'
+  if (doc.sourceRevision === ticket.baseRevision) return 'not_applied'
+  return ticket.revision === null ? 'unknown' : 'changed'
 }

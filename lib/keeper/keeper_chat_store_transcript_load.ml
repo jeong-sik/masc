@@ -60,12 +60,16 @@ let continues transcript ~earlier =
   && Keeper_secret_redaction.same_policy earlier.redaction transcript.redaction
 ;;
 
-let fold_back ?from { path; first_row; rows_end; redaction } ~init ~f =
+let fold_back ?from ?on_unreadable { path; first_row; rows_end; redaction } ~init ~f =
   let decode ~at row = at, parse_transcript_row ~path ~redaction row in
   let step acc (at, message) =
     match message with
-    | None -> Private_jsonl_scan.Continue acc
-    | Some message -> f acc ~at message
+    | `Blank -> Private_jsonl_scan.Continue acc
+    | `Unreadable ->
+      (match on_unreadable with
+       | None -> Private_jsonl_scan.Continue acc
+       | Some handle -> handle acc ~at)
+    | `Message message -> f acc ~at message
   in
   match
     Private_jsonl_scan.fold_back_decoded ?from path ~prefix:first_row ~row_end:rows_end

@@ -43,6 +43,7 @@ val continues : transcript -> earlier:transcript -> bool
 
 val fold_back :
   ?from:int ->
+  ?on_unreadable:('acc -> at:int -> ('acc, 'stop) Private_jsonl_scan.step) ->
   transcript ->
   init:'acc ->
   f:('acc -> at:int -> chat_message -> ('acc, 'stop) Private_jsonl_scan.step) ->

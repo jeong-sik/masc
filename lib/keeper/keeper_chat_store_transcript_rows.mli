@@ -40,7 +40,7 @@ val parse_transcript_row_strict :
 val parse_transcript_row :
   path:string ->
   redaction:Keeper_secret_redaction.t ->
-  string -> chat_message option
+  string -> [ `Blank | `Unreadable | `Message of chat_message ]
 
 val parse_transcript_rows :
   path:string ->

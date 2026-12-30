@@ -82,10 +82,11 @@ let parse_transcript_row_strict ~path ~redaction ~position line =
 let parse_transcript_row ~path ~redaction row =
   let left, right = trimmed_slice_bounds row ~start:0 ~stop:(String.length row) in
   if left >= right
-  then None
+  then `Blank
   else
-    (decode_slice ~file_path:path row ~off:left ~len:(right - left)).message
-    |> Option.map (redact_message redaction)
+    match (decode_slice ~file_path:path row ~off:left ~len:(right - left)).message with
+    | None -> `Unreadable
+    | Some message -> `Message (redact_message redaction message)
 ;;
 
 let parse_transcript_rows ~path ~redaction rows =

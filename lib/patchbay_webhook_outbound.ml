@@ -1,29 +1,8 @@
 module Binding = Lane_webhook_binding
 module Http = Masc_http_client
-module R = Patchbay_panel_receipt
 module S = Patchbay_signal
-module FC = Patchbay_first_class
 
 open Result.Syntax
-
-type terminal = {
-  event : S.trigger_envelope;
-  port : R.emit_port;
-}
-
-let terminal_of_event (event : S.trigger_envelope) =
-  match event.fact with
-  | S.Panel_settled -> Some { event; port = R.Emit_settled }
-  | S.Panel_degraded -> Some { event; port = R.Emit_degraded }
-  | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
-  | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _
-  | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
-  | S.Verification_verdict _ | S.Addon_output_committed _
-  | S.Addon_action_completed _ | S.Schedule_tick _ | S.Group_all_idle
-  | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
-  | S.Walk_ended _ | S.Check_ended _ | S.Connector_message _ | S.Connector_answer _
-  | S.Owner_mentioned _ | S.Tool_input _ ->
-      None
 
 type error = Binding of Binding.error | Panel_evidence of string
 
@@ -35,27 +14,15 @@ let error_to_string = function
    published: the event names one run, its id is that run's, and the run's
    receipt holds the same preset, subject, ending and evidence. *)
 let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
-  let source = terminal.event in
-  let* preset = match source.source with
-    | FC.Mod_panel preset -> Ok (FC.slug_to_string preset)
-    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
-    | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ ->
-        Error "the source is not a panel module" in
-  let* pointer = match source.refs with
-    | [r] when FC.equal_payload_ref_kind r.kind FC.Panel_run_ref -> Ok r
-    | [] | [_] | _ :: _ :: _ -> Error "the terminal must name exactly its panel run" in
+  let source = Patchbay_panel_delivery.event terminal in
   let masc_dir = Workspace.masc_dir config in
   if req.source_event_id <> source.event_id || req.subject_key <> source.subject_key
      || req.refs <> source.refs || req.input_revision_digest <> S.envelope_revision_digest source
   then Error "the admitted action and terminal occurrence do not agree"
   else
     try
-      let* receipt = R.read_receipt ~masc_dir ~request_id:pointer.id in
-      let* receipt = Option.to_result ~none:"the producing panel receipt is missing" receipt in
-      let* body = R.delivery_body ~masc_dir ~receipt ~event_id:source.event_id
-          ~preset_slug:preset ~subject_key:source.subject_key ~port:terminal.port
-          ~expected_digest:pointer.revision_digest in
+      let* recorded = Patchbay_panel_delivery.read ~masc_dir terminal in
+      let* body = Option.to_result ~none:"the producing panel receipt is missing" recorded in
       Panel_evidence_store.selected_json body
     with Sys_error _ | Unix.Unix_error _ -> Error "cannot read the terminal evidence"
 

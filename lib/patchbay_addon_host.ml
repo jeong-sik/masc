@@ -225,7 +225,7 @@ let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
     Patchbay_passage.outcome =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
-  let terminal = Patchbay_webhook_outbound.terminal_of_event event in
+  let terminal = Patchbay_panel_delivery.of_event event in
   try
     match
       let* prepared = prepared_for ~config ~masc_dir ~terminal req in

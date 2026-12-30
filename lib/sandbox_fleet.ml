@@ -585,7 +585,10 @@ let keeper_of_detail = function
   | Ks_ssh_unbound unbound -> unbound.su_keeper
   | Ks_docker docker -> docker.dk_keeper
 
-type keeper_observation_error = Missing_keeper | Unreadable_profile of string
+type keeper_observation_error =
+  | Missing_keeper
+  | Unreadable_profile of string
+  | Backend_unavailable of { backend : string; detail : string }
 
 let observe_keeper ~base_path ~keeper ~observe ~apple_inventory ~firecracker_inventory ~now =
   let open Result.Syntax in
@@ -634,6 +637,23 @@ let observe_keeper ~base_path ~keeper ~observe ~apple_inventory ~firecracker_inv
       project ~snapshot ~keeper_names ~base_path ~probe ~endpoints
         ~apple_inventory ~firecracker_inventory ~tool_series ()
     in
+    let unavailable backend =
+      let detail =
+        match List.find_opt (fun row -> String.equal row.ur_scope backend)
+                projected.fs_unobserved_reasons with
+        | Some row -> row.ur_reason
+        | None -> "This backend has no inventory reader for the requested guest."
+      in
+      Error (Backend_unavailable { backend; detail })
+    in
     match find_keeper_sandbox ~keeper projected with
-    | Some detail -> Ok detail
+    | Some (Ks_microvm guest as detail) ->
+        (match guest.mg_presence with
+         | Gp_unavailable | Gp_probe_pending -> unavailable guest.mg_backend
+         | Gp_running | Gp_stopped | Gp_present | Gp_absent -> Ok detail)
+    | Some (Ks_ssh_unbound row as detail) ->
+        (match binding_state row with
+         | Sb_catalog_unavailable -> unavailable "remote_ssh_endpoints"
+         | Sb_unbound | Sb_endpoint_unknown -> Ok detail)
+    | Some ((Ks_docker _ | Ks_ssh_bound _) as detail) -> Ok detail
     | None -> Error (Unreadable_profile "No sandbox observation for this Keeper")

@@ -246,12 +246,10 @@ let measure_keeper ~sw ~base_path ~keeper =
     | Measuring_fleet | Measuring_keeper -> None
     | Idle ->
         entry.active <- Measuring_keeper;
-        entry.keepers <- List.filter (fun (_, old) ->
-          not (String.equal keeper (Sandbox_fleet.keeper_of_detail old))) entry.keepers;
         Some entry)
   in
   match reserved with
-  | None -> Error (Env.Conflict_cas, "A sandbox measurement is already running.")
+  | None -> Error (Env.Conflict_cas, "A sandbox measurement is running. Try again after it finishes.")
   | Some entry ->
       let release () =
         let waiting = Stdlib.Mutex.protect cache_mu (fun () ->
@@ -276,11 +274,18 @@ let measure_keeper ~sw ~base_path ~keeper =
         | Error (Sandbox_fleet.Unreadable_profile detail) ->
             Log.Server.warn "Cannot read sandbox for %s: %s" keeper detail;
             Error (Env.Store_unavailable, "Cannot read the Keeper sandbox declaration.")
+        | Error (Sandbox_fleet.Backend_unavailable { backend; detail }) ->
+            Error (Env.Store_unavailable, Printf.sprintf "Cannot read %s inventory. %s" backend detail)
         | Ok detail ->
             let measured_at = Time_compat.now () in
             let probe = { phase = Probe_fresh; measured_at } in
             Stdlib.Mutex.protect cache_mu (fun () ->
-              entry.keepers <- (probe, detail) :: fresh_keepers ~now:measured_at entry.keepers);
+              let others =
+                fresh_keepers ~now:measured_at entry.keepers
+                |> List.filter (fun (_, old) ->
+                     not (String.equal keeper (Sandbox_fleet.keeper_of_detail old)))
+              in
+              entry.keepers <- (probe, detail) :: others);
             Ok measured_at)
 ;;
 
@@ -349,9 +354,9 @@ let with_probe_request ~config req reqd run =
     | exception Yojson.Json_error _ -> invalid ()
     | input ->
         match Workspace.validate_expected_workspace ~config input with
-        | Error Workspace.Invalid_workspace_precondition -> invalid ()
-        | Error Workspace.Workspace_precondition_failed ->
-            refuse_probe req reqd (Env.Conflict_cas, "Workspace changed. Read the sandbox again.")
+        | Error reason ->
+            let status, body = Server_refusal.expected_workspace_error reason in
+            reply req reqd status body
         | Ok input -> run ~invalid input)
 
 let add_routes ~sw ~transport_sw ~clock router =
@@ -410,7 +415,7 @@ let add_routes ~sw ~transport_sw ~clock router =
            | `Assoc ["scope", `String "all"] ->
                (match trigger_probe ~sw ~base_path ~queue_if_busy:false with
                 | Keeper_busy ->
-                    refuse_probe req reqd (Env.Conflict_cas, "A Keeper measurement is running.")
+                    refuse_probe req reqd (Env.Conflict_cas, "A Keeper measurement is running. Try again after it finishes.")
                 | (Started | In_progress) as admission ->
                     Console.refresh (controller base_path);
                     reply req reqd `Accepted

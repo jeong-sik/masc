@@ -129,6 +129,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
     if (!active()) return
     if (!paths.ok) {
       setProblem('작업 공간을 확인하지 못해 측정을 요청하지 않았습니다.')
+      await reading.afterChange()
       return
     }
     const { effective_base_path: base_path, effective_masc_root: masc_root } = paths.value
@@ -254,7 +255,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           `}
           ${mayRead && html`
             <${SettingsLink} page="sandbox" className="btn-ghost" />
-            <${RefreshButton} label=${'전체 ' + MEASURE_AGAIN} onRefresh=${measureAgain} />
+            <${RefreshButton} label=${MEASURE_AGAIN} onRefresh=${measureAgain} />
           `}
         </div>
       </header>
@@ -265,7 +266,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
         guests=${filteredGuests} measuredAt=${measuredAt} onOpen=${openKeeperSandboxConfig}
         refreshKey=${poolRefresh} onSettled=${reading.again}
         complete=${fleet !== null && !probeFailed && missing.length === 0} />`}
-      <${FleetReadState} reading=${reading} />
+      <${FleetReadState} reading=${reading} measureLabel=${MEASURE_AGAIN} />
       ${fleet && html`
         <div className="sbx-body">
           ${probeFailed && fleet.probe.error !== null && html`

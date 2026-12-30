@@ -45,7 +45,10 @@ val build :
     omitted or failed tool read produces an explicit absence at all levels.
     Only the fleet includes calls whose Keeper was not recorded. *)
 
-type keeper_observation_error = Missing_keeper | Unreadable_profile of string
+type keeper_observation_error =
+  | Missing_keeper
+  | Unreadable_profile of string
+  | Backend_unavailable of { backend : string; detail : string }
 
 val observe_keeper :
   base_path:string ->

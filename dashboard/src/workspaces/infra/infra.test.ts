@@ -558,12 +558,10 @@ describe('workspaces/infra', () => {
 
   it('shows inventory failures only for the backend selected by a Keeper', async () => {
     let guests: readonly Record<string, unknown>[] = []
+    let posts = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/workspace')
-      if (String(input) === '/api/v1/infra/sandboxes/probe' && init?.method === 'POST') {
-        return jsonResponse({ schema_version: 1, instance_id: 'fixture', generated_at_unix: 1_700_000_301,
-          data: { scope: 'all', accepted: true, refresh_started: true } }, 202)
-      }
+      if (isWorkspacePathsRead(input, init)) return jsonResponse({ data: { dashboardShell: null } })
+      if (String(input) === '/api/v1/infra/sandboxes/probe' && init?.method === 'POST') posts++
       if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
       return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
@@ -590,6 +588,8 @@ describe('workspaces/infra', () => {
     container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
     await vi.waitFor(() => expect(missing()?.textContent).toContain('KVM unavailable'))
     expect(missing()?.textContent).not.toContain('exit 127')
+    expect(container.textContent).toContain('작업 공간을 확인하지 못해 측정을 요청하지 않았습니다')
+    expect(posts).toBe(0)
   })
 
   it('keeps a pool column whose rows read alike but explain apart on hover', async () => {

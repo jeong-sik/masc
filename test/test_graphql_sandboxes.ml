@@ -22,7 +22,7 @@ let write_file path content =
   mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch content)
 
-let with_workspace f =
+let with_workspace_env f =
   Config_dir_resolver.reset ();
   Graphql_sandboxes.For_testing.clear_caches ();
   let base_path = temp_dir () in
@@ -39,7 +39,9 @@ let with_workspace f =
       cleanup_dir base_path)
     (fun () ->
       Graphql_sandboxes.For_testing.with_server_fleet_reader None (fun () ->
-        f ~base_path ~config))
+        f ~base_path ~config env))
+
+let with_workspace f = with_workspace_env (fun ~base_path ~config _ -> f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?authz_state ?variables_json query =
@@ -511,6 +513,66 @@ network_mode = %S
   shows "what was measured where the folder cannot be read"
     [ "apple", "none"; "broken", "none"; "dock", "none"; "fire", "none"; "moved", "none" ]
 
+let test_individual_measurement_route () =
+  let open Alcotest in
+  let request = Admin_route_fixture.request in
+  with_workspace_env @@ fun ~base_path:base ~config env ->
+  Masc_test_rbac_fixture.with_fixture ~base_path:base ~operator_keepers:["selected"; "missing"] @@ fun fx ->
+  Eio.Switch.run (fun sw ->
+    let state = Mcp_server.For_testing.create_state ~base_path:base in
+    let admin_post =
+      Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
+    in
+    let previous = Server_auth.For_testing.snapshot_server_state () in
+    Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state previous);
+    Server_auth.publish_server_state state;
+    let router = Server_dashboard_http_infra_sandboxes.add_routes ~sw ~transport_sw:sw
+      ~clock:(Eio.Stdenv.clock env) (Http_server_eio.Router.create ()) in
+    let all = "/api/v1/infra/sandboxes/probe" in
+    let named = "/api/v1/infra/sandboxes/keeper-probe" in
+    List.iter (fun path ->
+      let denied headers = request router ~headers ~method_:"POST" ~path ~body:"{}" in
+      check string "anonymous denied" "401" (denied []);
+      check string "worker denied" "403" (denied (Masc_test_rbac_fixture.pat_headers fx.worker_pat));
+      check string "admin PAT cannot measure" "403" (denied (Masc_test_rbac_fixture.pat_headers fx.admin_pat));
+      check string "player denied" "403"
+        (denied (Masc_test_rbac_fixture.player_credential_headers fx.player_credential))) [all; named];
+    let probe path body = request router ~headers:admin_post ~method_:"POST" ~path ~body in
+    List.iter (fun body -> check string "ambiguous scope cannot start the fleet" "400" (probe all body))
+      ["{"; "{}"; {|{"scope":{"keeper":"selected"}}|}; {|{"scope":"all","scope":"all"}|};
+       {|{"scope":"all","keeper":"selected"}|}; {|{"scope":null}|}];
+    List.iter (fun body -> check string "require one exact Keeper" "400" (probe named body))
+      ["{}"; {|{"keeper":" selected"}|}; {|{"keeper":null}|}; {|{"scope":"all"}|};
+       {|{"keeper":"selected","keeper":"missing"}|}; {|{"keeper":"selected","extra":true}|}];
+    check string "wrong workspace before measuring" "409" (probe named
+      {|{"keeper":"selected","expected_workspace":{"base_path":"/other","masc_root":"/other/.masc"}}|});
+    seed_keeper_toml ~base_path:base ~name:"selected" ~profile:"docker" ();
+    check string "unconfigured operator Keeper has no result" "404"
+      (probe named {|{"keeper":"missing"}|});
+    check string "the next request can measure its own Keeper" "200"
+      (probe named {|{"keeper":"selected"}|});
+    let trusted = match Authz_zone.read fx.zone with
+      | Ok trusted -> trusted
+      | Error _ -> fail "missing authorization state" in
+    let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    let caller = auth_session_caller ~trusted ~fx fx.admin_session in
+    let read () =
+      let open Yojson.Safe.Util in
+      exec_ok ~config ~caller ~authz_state
+        {|{keeperSandbox(keeper:"selected"){... on KeeperSandboxFound {
+            keeper probeState { measuredAtUnix } sandbox { __typename } }}}|}
+      |> member "data" |> member "keeperSandbox"
+    in
+    let open Yojson.Safe.Util in
+    let observed = read () in
+    check string "saved the selected detail" "selected" (observed |> member "keeper" |> to_string);
+    let at row = row |> member "probeState" |> member "measuredAtUnix" |> to_number in
+    check bool "has a measurement" true (at observed > 0.);
+    let file = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:base "selected" in
+    write_file file "[keeper";
+    check string "unreadable declaration refused" "503" (probe named {|{"keeper":"selected"}|});
+    check (float 0.) "failed probe did not evict its last measurement" (at observed) (at (read ())))
+
 let test_individual_observation_stays_selected () =
   with_workspace @@ fun ~base_path ~config:_ ->
   let open Sandbox_fleet_types in
@@ -549,12 +611,13 @@ microvm_backend = "firecracker"
   in
   (match probe "absent" with
    | Error Sandbox_fleet.Missing_keeper -> ()
-   | Error (Sandbox_fleet.Unreadable_profile _) | Ok _ ->
+   | Error (Sandbox_fleet.Unreadable_profile _ | Sandbox_fleet.Backend_unavailable _) | Ok _ ->
        Alcotest.fail "no fallback to a different Keeper");
   let observed keeper =
     match probe keeper with
     | Error Sandbox_fleet.Missing_keeper -> Alcotest.fail ("missing " ^ keeper)
     | Error (Sandbox_fleet.Unreadable_profile reason) -> Alcotest.fail reason
+    | Error (Sandbox_fleet.Backend_unavailable { detail; _ }) -> Alcotest.fail detail
     | Ok detail ->
         Alcotest.(check string) "the selected Keeper" keeper (Sandbox_fleet.keeper_of_detail detail);
         detail
@@ -573,6 +636,14 @@ microvm_backend = "firecracker"
   Alcotest.(check int) "other backends do not ask for guests" 0 !guests;
   ignore (observed "vm");
   Alcotest.(check int) "one backend for the selected VM" 1 !guests;
+  (match Sandbox_fleet.observe_keeper ~base_path ~keeper:"vm" ~observe ~now:102.
+           ~apple_inventory:(fun () -> Alcotest.fail "cross-backend probe")
+           ~firecracker_inventory:(fun () -> Error "VM list unavailable") with
+   | Error (Sandbox_fleet.Backend_unavailable { backend; detail }) ->
+       Alcotest.(check string) "reason reaches the caller" "VM list unavailable" detail;
+       Alcotest.(check string) "failed backend" "firecracker" backend
+   | Error (Sandbox_fleet.Unreadable_profile _ | Sandbox_fleet.Missing_keeper) | Ok _ ->
+       Alcotest.fail "missing inventory is not a successful observation");
   Alcotest.(check (list string)) "only the assigned endpoint is contacted" ["shared"] !measured
 
 let test_observations_join_their_own_backend () =
@@ -1143,7 +1214,9 @@ let () =
             `Quick test_standalone_fallback_fleet_and_keeper_lookup
         ] )
     ; ( "inventory"
-      , [ Alcotest.test_case "one measurement selects its declared backend and endpoint"
+      , [ Alcotest.test_case "the measurement route publishes a selected detail and preserves it on failure"
+            `Quick test_individual_measurement_route
+        ; Alcotest.test_case "one measurement selects its declared backend and endpoint"
             `Quick test_individual_observation_stays_selected
         ; Alcotest.test_case "observations stay with their backend and detail"
             `Quick test_observations_join_their_own_backend

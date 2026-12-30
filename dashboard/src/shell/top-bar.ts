@@ -47,7 +47,7 @@ import {
 import { apiMutate } from '../core/transport'
 import { focusNavigationControl, isDismissEscape } from '../lib/keyboard'
 import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
-import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
+import { NAV_ACCESS_COPY, NAV_L2_SEGMENT_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import {
   KEEPER_NAV_GROUPS,
   WORKSPACE_NAV_BY_ID,
@@ -113,6 +113,7 @@ function principalLabel(session: AuthSession): {
   readonly avatar: string
   readonly name: string
   readonly roleBadge: string | null
+  readonly displayName?: string
 } {
   switch (session.kind) {
     case 'probing':
@@ -138,7 +139,7 @@ function principalLabel(session: AuthSession): {
         return { avatar, name, roleBadge: session.role === 'admin' ? 'Admin' : null }
       }
       const avatar = cleaned.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'AC'
-      return { avatar, name: `@${cleaned}`, roleBadge }
+      return { avatar, name: `@${cleaned}`, roleBadge, displayName: cleaned }
     }
     case 'account_changed':
       return { avatar: '⇄', name: 'Account Changed', roleBadge: 'Reload' }
@@ -241,7 +242,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
   }
 
   const showWorkspaceInTrigger = targets.length > 1 || Boolean(activeWs?.baseUrl)
-  const triggerTitle = session.kind === 'signed_in' && isOpaquePrincipalId(session.displayName.trim() || session.accountId)
+  const triggerTitle = session.kind === 'signed_in' && !principal.displayName
     ? `${principal.name} (${session.accountId}) / ${activeWs?.label ?? activeWsId}`
     : `${principal.name} / ${activeWs?.label ?? activeWsId}`
 
@@ -253,7 +254,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
         className="ap-switcher-trigger"
         aria-haspopup="menu"
         aria-expanded=${open ? 'true' : 'false'}
-        aria-label="계정 및 작업 공간 전환"
+        aria-label=${resolveCopy({ ko: '계정 및 작업 공간 전환', en: 'Switch account and workspace' })}
         title=${triggerTitle}
         data-testid="account-workspace-switcher"
         onClick=${() => setOpen((v) => !v)}
@@ -271,15 +272,17 @@ function AccountWorkspaceSwitcher(): ReactElement {
       </button>
 
       ${open && html`
-        <div className="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 작업 공간">
+        <div className="ap-popover ap-switcher-menu" role="menu"
+          aria-label=${resolveCopy({ ko: '계정 및 작업 공간', en: 'Account and workspace' })}>
           ${(session.kind === 'signed_in' || session.kind === 'signed_out' || session.kind === 'account_changed') && html`
           <div className="ap-popover-section">
-            <div className="ap-popover-eyebrow">계정</div>
+            <div className="ap-popover-eyebrow">${resolveCopy({ ko: '계정', en: 'Account' })}</div>
             ${session.kind === 'signed_in' && html`
               <div className="ap-switcher-identity-row">
                 <div>
-                  <div className="ap-switcher-id-name">${session.displayName}</div>
-                  <div className="ap-switcher-id-sub mono">${session.accountId} · ${session.role}</div>
+                  <div className="ap-switcher-id-name">${principal.displayName ?? principal.name}</div>
+                  <div className="ap-switcher-id-sub mono">${principal.displayName === session.accountId
+                    ? session.role : `${session.accountId} · ${session.role}`}</div>
                 </div>
                 <button
                   type="button"
@@ -287,7 +290,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   disabled=${signingOut}
                   onClick=${() => { void handleSignOut() }}
                 >
-                  ${signingOut ? '로그아웃 중…' : '로그아웃'}
+                  ${resolveCopy(signingOut ? { ko: '로그아웃 중…', en: 'Signing out…' } : { ko: '로그아웃', en: 'Sign out' })}
                 </button>
               </div>
               <div className="ap-popover-links">
@@ -297,7 +300,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   role="menuitem"
                   onClick=${() => { setOpen(false); navigate(ROUTE.accountProfile) }}
                 >
-                  프로필 · 화면
+                  ${resolveCopy(NAV_L2_SEGMENT_COPY.profile)}
                 </button>
                 ${canAccessMemberWorkspace(session) && html`
                   <button
@@ -306,7 +309,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                     role="menuitem"
                     onClick=${() => { setOpen(false); navigate(ROUTE.accountPats) }}
                   >
-                    액세스 토큰 (PAT)
+                    ${resolveCopy(NAV_L2_SEGMENT_COPY.pats)} (PAT)
                   </button>
                 `}
               </div>
@@ -355,7 +358,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
           `}
 
           <div className="ap-popover-section">
-            <div className="ap-popover-eyebrow">작업 공간</div>
+            <div className="ap-popover-eyebrow">${resolveCopy({ ko: '작업 공간', en: 'Workspace' })}</div>
             <div className="ap-popover-links">
               ${targets.map((target) => {
                 const selected = target.id === activeWsId
@@ -390,7 +393,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
               >
                 ${session.kind === 'signed_out'
                   ? 'Open Sign-In Gate →'
-                  : 'Manage Account & Workspaces →'}
+                  : resolveCopy({ ko: '계정과 작업 공간 관리 →', en: 'Manage Account & Workspaces →' })}
               </button>
             `}
           </div>

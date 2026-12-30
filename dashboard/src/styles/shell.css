@@ -111,12 +111,12 @@
 }
 
 .ap-switcher-trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--sp-2);
-  height: 30px;
+  min-height: 30px;
   max-width: 260px;
-  padding: 0 var(--sp-2);
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
@@ -140,8 +140,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  /* Keep both initials together as the reader enlarges the text. */
+  inline-size: max(20px, 2em);
+  aspect-ratio: 1;
+  line-height: 1;
+  white-space: nowrap;
   border-radius: var(--radius-circle);
   background: var(--brass-soft);
   border: 1px solid var(--brass-border);
@@ -591,7 +594,7 @@
   gap: var(--sp-3);
 }
 
-:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover {
+:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover:where(:not(.ap-switcher-menu)) {
   background: color-mix(in oklch, var(--bg-2) 92%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -599,6 +602,7 @@
 
 .ap-switcher-menu {
   left: 0;
+  inline-size: max-content;
   max-height: calc(100dvh - var(--topbar-h) - var(--sp-2));
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -682,12 +686,26 @@
   color: var(--info-fg);
 }
 
+.ap-switcher-menu .ap-popover-item {
+  flex-wrap: wrap;
+}
 
 .ap-switcher-identity-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+}
+
+.ap-switcher-identity-row > div {
+  min-width: 0;
+  flex: 1 1 10em;
+  overflow-wrap: anywhere;
+}
+
+.ap-switcher-identity-row > button {
+  flex: none;
 }
 
 .ap-switcher-id-name {
@@ -2770,6 +2788,10 @@
   }
   .ap-switcher-trigger {
     max-width: 148px;
+  }
+  .ap-switcher-avatar {
+    /* Scale from the phone's 11px minimum even at the first size step. */
+    font-size: var(--fs-11);
   }
   .ap-switcher-principal,
   .ap-switcher-sep,

@@ -8,8 +8,12 @@ module Stores = Map.Make (struct
   end)
 
 type dependencies = { ids : Ids.t; uses_history : bool }
-type inputs = dependencies Stores.t
-let none = Stores.empty
+type inputs =
+  { subjects : dependencies Stores.t
+  ; neighbors : dependencies Stores.t
+  ; conflicts : dependencies Stores.t
+  }
+let none = { subjects = Stores.empty; neighbors = Stores.empty; conflicts = Stores.empty }
 
 let include_fact inputs ~uses_history = function
   | Ledger.Source_bound { keeper_id; _ } ->
@@ -29,24 +33,28 @@ let include_source inputs (source : Ledger.pending_fact) =
 
 (* Losing an unquoted member can dissolve a quoted conflict. Follow
    ledger identities, including support kept outside current Memory. *)
-let include_conflicts ledger conflicts inputs =
+let conflict_sources ledger conflicts =
   let shown = Ids.of_list (List.map snd conflicts) in
   List.fold_left (fun inputs (fact, disposition) ->
     match disposition with
     | Ledger.Conflict_member id when Ids.mem id shown -> include_fact inputs ~uses_history:false fact
     | Conflict_member _ | Claim_member _ | Excluded _ -> inputs)
-    inputs (Ledger.dispositions ledger)
+    Stores.empty (Ledger.dispositions ledger)
 ;;
 
 let required ~ledger (batch : Request.batch) =
-  let inputs = List.fold_left (fun inputs (row : Request.row) ->
-    let uses_history = not (List.is_empty row.previous_claims) in
-    let inputs = include_fact inputs ~uses_history row.fact.fact in
-    List.fold_left include_source inputs row.neighbors) none batch.rows
+  let subjects, neighbors =
+    List.fold_left (fun (subjects, neighbors) (row : Request.row) ->
+      let uses_history = not (List.is_empty row.previous_claims) in
+      include_fact subjects ~uses_history row.fact.fact,
+      List.fold_left include_source neighbors row.neighbors)
+      (Stores.empty, Stores.empty) batch.rows
   in
-  match Request.conflict_ids batch with
-  | [] -> inputs
-  | conflicts -> include_conflicts ledger conflicts inputs
+  let conflicts = match Request.conflict_ids batch with
+    | [] -> Stores.empty
+    | conflicts -> conflict_sources ledger conflicts
+  in
+  { subjects; neighbors; conflicts }
 ;;
 
 type continuity =
@@ -59,7 +67,7 @@ let empty = Stores.empty
 (* Bound each Keeper's set by the original authorized read. A long
    queue wait can only shrink it, even if the writer never stops. *)
 let capture ~bases (read : Ledger.reconciliation) =
-  let inputs = List.fold_left include_source none read.current_facts in
+  let inputs = List.fold_left include_source Stores.empty read.current_facts in
   Stores.filter_map (fun (keeper, store) dependencies ->
     match store with
     | Commits.Source_bound -> None
@@ -88,15 +96,43 @@ let observe (event : Commits.event) (rewrite : Commits.rewrite option) read =
   Stores.update (event.keeper_id, event.store) advance read
 ;;
 
-let current read inputs =
-  Stores.for_all (fun key required ->
-    match Stores.find_opt key read with
-    | None -> true (* No proof at capture and no subsequent commit. *)
-    | Some Broken -> false
-    | Some (Tracked { history_stable = true; _ }) -> true
-    | Some (Tracked { remaining; history_stable = false; _ }) ->
-      (* Only a current fact can survive by identity alone. A member
-         held by a past departure needs the original history too. *)
-      not required.uses_history
-      && Ids.for_all (fun id -> Ids.mem id remaining) required.ids) inputs
+type loss =
+  | Subject_affected
+  | Neighbor_affected
+  | Conflict_unconfirmed
+  | Previous_claims_unconfirmed
+  | Continuity_unconfirmed
+  | Source_bound_committed
+
+type losses = loss * loss list
+module Loss = Set.Make (struct type t = loss let compare = Stdlib.compare end)
+
+(* This is the admission decision itself. A later observation cannot
+   explain a retired request. Keep all failed roles at this check. *)
+let losses read inputs =
+  let check role dependencies lost =
+    Stores.fold (fun ((_, store) as key) required lost ->
+      match Stores.find_opt key read with
+      | None | Some (Tracked { history_stable = true; _ }) -> lost
+      | Some Broken ->
+        let reason = match store with
+          | Commits.Ordinary -> Continuity_unconfirmed
+          | Source_bound -> Source_bound_committed
+        in
+        Loss.add reason lost
+      | Some (Tracked { remaining; history_stable = false; _ }) ->
+        (* A conflict member kept only by an earlier departure also
+           lacks a current id. Its conflict needs the original history. *)
+        let lost = if required.uses_history then Loss.add Previous_claims_unconfirmed lost else lost in
+        if Ids.for_all (fun id -> Ids.mem id remaining) required.ids then lost
+        else Loss.add role lost)
+      dependencies lost
+  in
+  match Loss.empty
+        |> check Subject_affected inputs.subjects
+        |> check Neighbor_affected inputs.neighbors
+        |> check Conflict_unconfirmed inputs.conflicts
+        |> Loss.elements with
+  | [] -> None
+  | first :: rest -> Some (first, rest)
 ;;

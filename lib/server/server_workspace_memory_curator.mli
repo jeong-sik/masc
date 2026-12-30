@@ -72,7 +72,8 @@ type withdrawal =
   | Read_scope_changed  (** A captured Keeper's visibility changed. *)
   | Pass_retired  (** The owner stopped or the issued pass was replaced. *)
   | Lane_changed  (** The registry reported a change to this lane. *)
-  | Input_committed  (** A participating store did not confirm retention. *)
+  | Input_committed of Workspace_memory_inputs.losses
+      (** The dependencies that failed the first check that retired the request. *)
 
 (** How a classification pass ended (RFC
     curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside §4.6). *)

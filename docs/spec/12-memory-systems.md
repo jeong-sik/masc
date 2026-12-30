@@ -627,13 +627,23 @@ before admission, with one exception for ordinary Memory.
 
 The open writer must have vouched for the collected snapshot and journal.
 Each subsequent rewrite must start at the exact revision and digest last
-confirmed, advance one revision and remove no facts. Adding a fact and
-refreshing a previous observation can then leave a request in place.
-The request still sees its original inputs. The next pass sees the additions
-and classifies pending facts, leaving earlier classifications in place.
-Any break in the chain, including removing and then restoring the same
-claim, invalidates that store for the rest of this pass. Source-bound
-commits, recovery notices and unconfirmed reads have no such exception.
+confirmed and advance one revision. From the authorized read, the Curator
+tracks ordinary fact IDs by Keeper. Additions, removals and named successors
+lose eligibility under their IDs for the rest of the pass. Restoring the
+same words cannot revive an input. A touch changes only the last observation
+time. An unrelated replacement can leave the request in place.
+
+The check covers subjects, retrieved neighbors and all members of quoted
+conflicts. A row that carries previous claims or a conflict member kept
+only through past departures depends on that Keeper's history. An ordinary
+membership change requires a fresh read of those links. A broken chain,
+a notice during the initial read, recovery, or a commit without an
+attested basis invalidates the whole affected store for this pass.
+Source-bound commits always invalidate requests using that store.
+Each new pass reads the stores again. When a fresh request loses a subject
+to a replacement, the next pass can ask about its surviving subjects
+before admitting new ones. This carries source identities only across
+the read. A temporarily unreadable store cannot prove a departure.
 
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points
@@ -763,6 +773,23 @@ the earlier inputs. A notice alone says nothing
 about a particular sentence. When several checks could stop the request
 the first refusal stands. An unavailable authority is still a read
 failure. The reason contains no Keeper, account or record identity.
+
+For `input_committed`, the operator's `last_pass.outcome.classification`
+also reports `input_checks`. This nonempty array contains each failed
+check once at the first refusal. Multiple checks may fail together.
+The array order says nothing about which write happened first.
+
+| Code | What the check established |
+| --- | --- |
+| `subject` | An ordinary rewrite affected an ID selected for classification. |
+| `neighbor` | A rewrite affected an ordinary source retrieved for comparison. |
+| `conflict` | The request could no longer rely on all members of a quoted conflict. |
+| `previous_claims` | A change to ordinary membership requires checking the prior claim links again. |
+| `continuity` | The ordinary writer could not establish uninterrupted retention for this read. |
+| `source_bound` | A store containing file-bound inputs received a commit. |
+
+Phase-only responses omit the last pass. An older server may omit the
+array. An absent or malformed array leaves the general reason available.
 
 The discovery notice names the store, visible counts of claims and
 conflicts, snapshot identity and lookup route. It includes no claim bodies.

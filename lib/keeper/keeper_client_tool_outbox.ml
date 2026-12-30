@@ -27,6 +27,7 @@ type snapshot =
   ; entries : entry Receipts.t
   }
 module Producer_set = Set.Make(String)
+module Receipt_ids = Set.Make(String)
 
 type arguments = Keeper_client_tool_outbox_codec.arguments =
   | Known of Yojson.Safe.t
@@ -395,19 +396,24 @@ let rec mark_response_sent delivery =
     if not (Atomic.compare_and_set delivery.producer.delivery current next)
     then mark_response_sent delivery
 
+let host_frontier producer entries =
+  {directory=producer.outbox_directory;
+   consumed_directory=producer.consumed_directory;
+   ownership_root=producer.base_path;
+   authority=Host_frontier;
+   entries}
+
+let sent_results producer =
+  match Atomic.get producer.delivery with
+  | Open entries | Closed entries -> host_frontier producer entries
+
 let rec close_delivery_frontier producer =
-  let snapshot entries =
-    {directory=producer.outbox_directory;
-     consumed_directory=producer.consumed_directory;
-     ownership_root=producer.base_path;
-     authority=Host_frontier;
-     entries} in
   let current = Atomic.get producer.delivery in
   match current with
   | Open entries ->
     if Atomic.compare_and_set producer.delivery current (Closed entries)
-    then snapshot entries else close_delivery_frontier producer
-  | Closed entries -> snapshot entries
+    then host_frontier producer entries else close_delivery_frontier producer
+  | Closed entries -> host_frontier producer entries
 
 let retain_confirmed_calls snapshot ~call_ids =
   let module Calls = Set.Make(String) in
@@ -912,7 +918,10 @@ type run_carrier =
   ; run_reader_available : bool
   ; run_viewer : viewer
   ; run_read_media : media_reader option
-  ; run_loaded : (snapshot * carrier) option Atomic.t
+  ; run_snapshot : snapshot option Atomic.t
+  ; run_whole : carrier option Atomic.t
+  ; run_resumed : (string * carrier) option Atomic.t
+  ; run_current : carrier option Atomic.t
   }
 
 let run_carrier ~base_path ~keeper_name ~artifact_reader_available ~viewer ~read_media =
@@ -921,26 +930,72 @@ let run_carrier ~base_path ~keeper_name ~artifact_reader_available ~viewer ~read
   ; run_reader_available = artifact_reader_available
   ; run_viewer = viewer
   ; run_read_media = read_media
-  ; run_loaded = Atomic.make None
+  ; run_snapshot = Atomic.make None
+  ; run_whole = Atomic.make None
+  ; run_resumed = Atomic.make None
+  ; run_current = Atomic.make None
   }
 
-let run_carrier_load run =
-  match Atomic.get run.run_loaded with
-  | Some loaded -> Ok loaded
+let loaded_snapshot run =
+  match Atomic.get run.run_snapshot with
+  | Some snapshot -> Ok snapshot
   | None ->
-    let* snapshot =
-      load ~base_path:run.run_base_path ~keeper_name:run.run_keeper_name ~viewer:run.run_viewer in
-    let loaded =
-      snapshot,
-      prepare_carriers ~base_path:run.run_base_path ~read_media:run.run_read_media
-        snapshot ~artifact_reader_available:run.run_reader_available in
-    Atomic.set run.run_loaded (Some loaded);
-    Ok loaded
+    load ~base_path:run.run_base_path ~keeper_name:run.run_keeper_name ~viewer:run.run_viewer
+
+let carrier_of_run run snapshot =
+  prepare_carriers ~base_path:run.run_base_path ~read_media:run.run_read_media
+    snapshot ~artifact_reader_available:run.run_reader_available
+
+(* Kept only once the carrier is made: a preparation that was cancelled or
+   failed leaves the run as if it had not loaded. *)
+let carries run snapshot carrier =
+  Atomic.set run.run_snapshot (Some snapshot);
+  Atomic.set run.run_current (Some carrier)
+
+let run_carrier_load run =
+  let* snapshot = loaded_snapshot run in
+  let carrier =
+    match Atomic.get run.run_whole with
+    | Some carrier -> carrier
+    | None -> carrier_of_run run snapshot
+  in
+  Atomic.set run.run_whole (Some carrier);
+  carries run snapshot carrier;
+  Ok (snapshot, carrier)
+
+type attempt_results =
+  { rest : snapshot
+  ; held : snapshot
+  ; rest_carrier : carrier
+  }
+
+let run_carrier_start run =
+  let+ rest, rest_carrier = run_carrier_load run in
+  { rest; held = { rest with entries = Receipts.empty }; rest_carrier }
+
+let run_carrier_resume run ~session_id ~held_receipt_ids =
+  let* snapshot = loaded_snapshot run in
+  let ids = Receipt_ids.of_list held_receipt_ids in
+  let held, rest =
+    Receipts.partition (fun id (_ : entry) -> Receipt_ids.mem id ids) snapshot.entries
+  in
+  if Receipts.is_empty held
+  then run_carrier_start run
+  else (
+    let rest = { snapshot with entries = rest } in
+    let rest_carrier =
+      match Atomic.get run.run_resumed with
+      | Some (resumed, carrier) when String.equal resumed session_id -> carrier
+      | Some _ | None -> carrier_of_run run rest
+    in
+    Atomic.set run.run_resumed (Some (session_id, rest_carrier));
+    carries run snapshot rest_carrier;
+    Ok { rest; held = { snapshot with entries = held }; rest_carrier })
 
 let run_carrier_reprojection run ~then_ ~refusal =
-  match Atomic.get run.run_loaded with
+  match Atomic.get run.run_current with
   | None -> then_ ~refusal
-  | Some (_, loaded) -> carrier_reprojection loaded ~then_ ~refusal
+  | Some carrier -> carrier_reprojection carrier ~then_ ~refusal
 
 let is_context_parts ~(role : Agent_core.Types.role) ~(origin : Agent_core.Types.message_origin) ~metadata =
   role=System && origin=Agent_instruction
@@ -1076,12 +1131,16 @@ let report_retained_ack ?turn_id ~batch_complete = function
                ; "receipt_ids", `List ids ] ))
   | Some _ | None -> ()
 
+let acknowledge_and_report ?turn_id snapshot =
+  let outcome, acknowledged = retire_snapshot snapshot in
+  report_retained_ack ?turn_id ~batch_complete:(Result.is_ok outcome) acknowledged;
+  outcome
+
+let acknowledge_held = acknowledge_and_report
+
 let settle_after_turn ?turn_id snapshot ~(stop_reason : Runtime_agent_context.stop_reason) =
   match stop_reason with
-  | Completed _ ->
-    let outcome, acknowledged = retire_snapshot snapshot in
-    report_retained_ack ?turn_id ~batch_complete:(Result.is_ok outcome) acknowledged;
-    outcome
+  | Completed _ -> acknowledge_and_report ?turn_id snapshot
   (* A rolled-over turn leaves its inputs to the turn that takes the work up
      (RFC turn-rolls-over-when-one-turn-overflows-the-window, R6). *)
   | Yielded_to_durable_stimulus _

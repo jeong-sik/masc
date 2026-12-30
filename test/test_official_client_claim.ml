@@ -204,6 +204,48 @@ let test_only_a_size_refusal_restarts base_path =
   check string "tool effect" "input_rejected_effect_fenced" (refused_for Store.Effect_fenced)
 ;;
 
+(* The turn is in flight when the owner stops it. *)
+let stop_in_flight base_path ~answered =
+  let claim = take base_path in
+  match
+    Claim.run claim (fun () ->
+      Claim.mark_active claim ~session_id |> ok;
+      Claim.mark_turn_starting claim ~session_id |> ok;
+      if answered then Claim.model_answered claim ~turn_id:"stopped";
+      raise (Eio.Cancel.Cancelled Keeper_owner_signals.Stop_active_child))
+  with
+  | Ok () | Error _ -> fail "the stop did not come out"
+  | exception Eio.Cancel.Cancelled Keeper_owner_signals.Stop_active_child -> ()
+;;
+
+let next_resumes base_path =
+  (find base_path).plan.previous_settlement
+  |> Option.map (fun (settlement : Store.settlement) -> settlement.session_id)
+;;
+
+let test_a_stopped_first_turn_that_answered_is_resumed base_path =
+  stop_in_flight base_path ~answered:true;
+  check string "record" "settled stopped, released owner_stopped_turn" (left_in base_path);
+  check (option string) "the next turn goes on in the session" (Some session_id)
+    (next_resumes base_path);
+  let next = complete (take base_path) ~turn_id:"next" |> Option.get in
+  check int "the stopped turn counts" 2 next.turn_count
+;;
+
+let test_a_stopped_first_turn_without_an_answer_is_not_resumed base_path =
+  stop_in_flight base_path ~answered:false;
+  check string "record" "ready, released owner_stopped_turn" (left_in base_path);
+  check (option string) "the next turn starts a session" None (next_resumes base_path)
+;;
+
+let test_a_stopped_later_turn_goes_back_to_its_settlement base_path =
+  ignore (settle_first base_path : Store.t);
+  stop_in_flight base_path ~answered:true;
+  check string "record" "settled first, released owner_stopped_turn" (left_in base_path);
+  check (option string) "the next turn goes on in the session" (Some session_id)
+    (next_resumes base_path)
+;;
+
 let () =
   run "official client claim"
     [ ( "a returned error"
@@ -224,6 +266,14 @@ let () =
             "host_hook_failed"
         ; raised "never one that can pass" ~said:(Store.Transient Store.Pre_dispatch_failed) Exit
             "transport_interrupted"
+        ] )
+    ; ( "a turn the owner stops"
+      , [ test_case "a first turn that answered is resumed" `Quick
+            (in_workspace test_a_stopped_first_turn_that_answered_is_resumed)
+        ; test_case "a first turn without an answer is not" `Quick
+            (in_workspace test_a_stopped_first_turn_without_an_answer_is_not_resumed)
+        ; test_case "a later turn goes back to its settlement" `Quick
+            (in_workspace test_a_stopped_later_turn_goes_back_to_its_settlement)
         ] )
     ; ( "the record"
       , [ test_case "a refused write keeps its name" `Quick

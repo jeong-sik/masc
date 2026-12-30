@@ -81,6 +81,16 @@ val mark_turn_starting : t -> session_id:string -> (unit, string) result
 val mark_turn_started :
   t -> session_id:string -> turn_id:string -> (unit, string) result
 
+val model_answered : t -> turn_id:string -> unit
+(** The model began to answer, so the client's session holds the turn's input.
+    The first call names the turn. When the owner stops the first turn of a
+    session after this, {!run} keeps the session for the next turn
+    ({!Store.release_answered_start}); before it, nothing says the session
+    holds anything, and the next turn starts another. *)
+
+val kept_session : t -> string option
+(** The session of the turn in flight, when the client saves it. *)
+
 (** {1 How it ends} *)
 
 val settle :

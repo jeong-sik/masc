@@ -84,6 +84,10 @@ for line in sys.stdin:
         emit({'id':ident,'result':{'turn':{'id':turn_id}}})
         if hold_this_turn:
             continue
+        if os.path.exists(capture+'.answer-then-hold'):
+            os.remove(capture+'.answer-then-hold')
+            emit({'method':'item/agentMessage/delta','params':{'threadId':'context-thread','turnId':turn_id,'itemId':'partial','delta':'The answer begins'}})
+            continue
         if checkpoint_tool and not os.path.exists(capture+'.checkpointed'):
             with open(capture+'.checkpointed', 'w') as out:
                 out.write('original tool boundary reached')
@@ -655,6 +659,46 @@ let test_operator_interrupt_preserves_previous_native_settlement () =
        "masc.official-client-historical-task.v1");
   check bool "continuation ends with the remaining-work instruction" true
     (String.ends_with ~suffix:("\n\n" ^ continuation_goal) resumed_input)
+
+let test_a_stopped_first_turn_keeps_its_thread () =
+  with_fixture @@ fun ~run ~capture ~reports:_ ->
+  let base_path = Filename.dirname capture in
+  write (capture ^ ".answer-then-hold") "";
+  let answering, resolve_answering = Eio.Promise.create () in
+  let stop_the_first_turn () = Eio.Switch.run @@ fun turn_sw ->
+    Eio.Fiber.fork ~sw:turn_sw (fun () ->
+      Eio_context.with_turn_switch turn_sw (fun () ->
+        successful
+          (run ~goal:"FIRST" ~instructions:"Keeper instructions" ~world:"First context"
+             ~on_event:(function
+               | Agent_core.Types.ContentBlockDelta { delta = TextDelta _; _ } ->
+                 Eio.Promise.resolve resolve_answering ()
+               | _ -> ()) ());
+        fail "the first turn completed despite its withheld terminal"));
+    Eio.Promise.await answering;
+    Eio.Switch.fail turn_sw Keeper_registry_types.Operator_interrupt
+  in
+  let env = Option.get (Eio_context.get_env_opt ()) in
+  (match Eio.Time.with_timeout_exn env#clock 30. stop_the_first_turn with
+   | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ()
+   | exception exn -> fail (Printexc.to_string exn)
+   | () -> fail "the operator stop did not cancel the first turn");
+  (match
+     Keeper_official_client_session_store.load ~base_path ~keeper_name:"context-fixture"
+     |> Result.map_error Keeper_official_client_session_store.read_error_to_string
+     |> require
+   with
+   | Some { phase = Settled { session_id; turn_id = _ }; _ } ->
+     check string "the thread is left to the next turn" "context-thread" session_id
+   | Some _ | None -> fail "the stopped turn did not leave its thread");
+  let before = List.length (read_requests capture) in
+  successful (run ~goal:"SECOND" ~instructions:"Keeper instructions" ~world:"Second context" ());
+  let asked method_ =
+    read_requests capture
+    |> List.filteri (fun index _ -> index >= before)
+    |> List.exists (fun row -> member "method" row = `String method_) in
+  check bool "the next turn resumes the thread" true (asked "thread/resume");
+  check bool "it starts no other" false (asked "thread/start")
 
 let turn_text rows =
   List.find (fun row -> member "method" row = `String "turn/start") rows
@@ -2164,6 +2208,7 @@ let () =
   test_case "fresh overflow retry receives and remembers recall" `Quick test_context_blocks_survive_fresh_retry;
   test_case "memory changes, clears, fails and recovers across native ticks" `Quick test_recall_lifecycle_across_native_ticks;
   test_case "operator interruption preserves previous Codex settlement" `Quick test_operator_interrupt_preserves_previous_native_settlement;
+  test_case "a stopped first turn keeps its thread" `Quick test_a_stopped_first_turn_keeps_its_thread;
   test_case "a Start carries the range, not the whole history" `Quick test_start_carries_the_range_not_the_whole_history;
   test_case "a Resume overflow retries with the whole range" `Quick test_a_resume_overflow_retries_with_the_whole_range;
   test_case "an overflow after shown text is not sent again" `Quick test_an_overflow_after_shown_text_is_not_sent_again;

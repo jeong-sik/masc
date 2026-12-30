@@ -1209,16 +1209,22 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        retained-results-carrier-shrinks-to-an-address §5.1, §6.1). The form is
        by address from the start when the run supersedes a size rejection, and
        otherwise once the capacity-refusal hook switched it. *)
-    let* tool_outbox, retained_carrier =
+    let* unread_results =
       Keeper_official_client_retained_results.load
+        ~base_path
         ~keeper_name
         ~superseded:
           (Session_store.superseded_size_refusal
              ~expected:stored_session
              ~client_kind:Claude_code
              ~runtime_id)
+        ~resumes:
+          (match session_mode with
+           | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved -> None
+           | Runtime_claude_turn.Resume { session_id } -> Some session_id)
         retained_results
       |> Result.map_error internal_error in
+    let retained_carrier = unread_results.rest_carrier in
     let started_at = Time_compat.now () in
     let conversation = prepared.messages in
     let retained_message = Keeper_client_tool_outbox.carrier_message retained_carrier in
@@ -1395,6 +1401,35 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            | Runtime_claude_turn.Start | Runtime_claude_turn.Resume _ -> Claim.Saved)
         ~tool_surface_sha256 ~context_frontier ~raw_trace_run
     in
+    let conversation_results =
+      Keeper_client_session_results.start ~sw:result_scope ~base_path ~keeper_name
+        ~keeper_turn_id unread_results
+    in
+    (* This turn's results the model has begun a response after. Claude Code
+       sends the next model request once every call of a response has its
+       result, so a response with a new message id has read the results sent
+       before it. One sent later may not have reached the client's transcript
+       when a stop kills it. *)
+    let last_response = ref None in
+    let results_read = ref None in
+    let note_response (event : Runtime_claude_stream_event.stream_event) =
+      match event with
+      | Turn_started { turn_id; model = _ } ->
+        Claim.model_answered claim ~turn_id;
+        Keeper_client_session_results.model_answered conversation_results
+      | Text_delta { message_id = Some message_id; block = _; text = _ }
+      | Thinking_delta { message_id = Some message_id; block = _; text = _ } ->
+        if not (Option.equal String.equal !last_response (Some message_id))
+        then (
+          last_response := Some message_id;
+          results_read := Option.map Keeper_client_tool_outbox.sent_results result_producer)
+      | Text_delta { message_id = None; _ }
+      | Thinking_delta { message_id = None; _ }
+      | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+      | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _
+      | Usage_windows_reported _ | Provider_retry_observed _ | Conversation_compacted
+      | Usage_reported _ | Turn_finished _ -> ()
+    in
     (* Set when the client reports it compacted the conversation this turn. *)
     let compacted = ref false in
     (* A compacted conversation holds a summary, not the copies it was sent,
@@ -1499,6 +1534,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let turn_result =
       Claim.run claim (fun () ->
+        Keeper_client_session_results.recording_owner_stop conversation_results
+          ~session_id:(fun () -> Claim.kept_session claim)
+          ~read:(fun () -> !results_read)
+        @@ fun () ->
         let observe_stream =
           claude_stream_callback ?on_client_event ?receipts
             ~keeper_name ~raw_trace_run ~turn_count
@@ -1515,6 +1554,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           Some
             (fun event ->
               observe_stream_effect ~built_ins ~effect_cell event;
+              note_response event;
               observe_stream event)
         in
         let* () =
@@ -1580,7 +1620,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       on_results_ready
         (Some
            (Keeper_client_tool_outbox.pending_consumption
-              (tool_outbox :: Option.to_list produced)));
+              (Keeper_client_session_results.unread conversation_results
+               @ Option.to_list produced)));
       result
     in
     Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result

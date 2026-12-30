@@ -338,7 +338,8 @@ let test_request_id () =
     "prefix patchbay-panel:"
     true
     (String.starts_with ~prefix:FR.request_id_prefix id1);
-  Alcotest.(check int) "request_id length" (16 + 64) (String.length id1);
+  Alcotest.(check int) "request_id length" (String.length FR.request_id_prefix + 64)
+    (String.length id1);
   let hex1 = expect_ok "hex_digest_of_request_id" (FR.hex_digest_of_request_id id1) in
   Alcotest.(check int) "hex digest length" 64 (String.length hex1);
   Alcotest.(check bool) "hex has no colon" false (String.contains hex1 ':');

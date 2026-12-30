@@ -30,6 +30,7 @@ type t = private {
   unseen : connected option;
       (** The account that was connected last, while the settings that have it
           could not be read. *)
+  key_revision_check : (int * string) option;
   numbered : int;
       (** The number of the last login, key or request for an answer. What comes
           for an earlier one is late. *)
@@ -46,6 +47,7 @@ val in_workspace : Wire_common.workspace_identity -> t -> t
 
 (** {1 Reading} *)
 
+val key_revision_check : (int * string) option -> t -> t
 val reserve : Observed.read -> t -> t
 val invalidate : t -> t
 

@@ -122,9 +122,9 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
   }
   const fail = (row: string, attempt: Attempt, act: Act, why: Undone): void => tell(row, attempt, { kind: 'undone', act, why })
 
-  async function ask({ put, signal }: Attempt, account: RowAccount): Promise<void> {
+  async function ask({ put, signal }: Attempt, account: RowAccount, verifiedSettings?: ModelSettings): Promise<void> {
     put({ phase: IDLE.phase, account: { ...account, check: ASKING } })
-    const settings = await server.stored()
+    const settings = verifiedSettings ?? await server.stored()
     if (signal.aborted) return
     const step = settings && stepToAsk(settings, account.name, account.first)
     const say = (check: Check) => put({ account: { ...account, check } })
@@ -277,11 +277,12 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const { sourceRevision, durabilityUnconfirmed, lockReleaseUnconfirmed } = done.value
       const changed = current?.revision !== sourceRevision
       // Only the revision returned for this write can identify the replacement.
-      if (changed || durabilityUnconfirmed || lockReleaseUnconfirmed) {
+      if (!current || changed || durabilityUnconfirmed || lockReleaseUnconfirmed) {
         tell(row, attempt, { kind: 'key_warning', changed, durabilityUnconfirmed, lockReleaseUnconfirmed })
         return 'unconfirmed'
       }
-      await ask(attempt, account)
+      if (attempt.signal.aborted) return 'unconfirmed'
+      await ask(attempt, account, current)
       return 'accepted'
     },
     async place(row, plan) {

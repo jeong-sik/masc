@@ -77,12 +77,14 @@ let arrived ~now result (m : Model.t) =
         Models_store.arrived ~now:m.freshness.last_wall_unix ~observed_at:now settings before
       in
       let models, first = Models_connect_keys.at_the_first_read ~before settings models in
-      act (models, requests @ first) m
+      let models, key_check = Models_joining.key_settings_arrived settings models in
+      act (models, requests @ first @ key_check) m
   | Error err ->
       let ko = "모델 설정 조회" and en = "Model settings fetch" in
       let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
       let fail (m : Model.t) =
-        with_models (Models_store.failed failure m.runtime.models) m
+        let models = Models_store.failed failure m.runtime.models in
+        with_models (Models_joining.key_settings_failed models) m
       in
       Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail err m
 
@@ -157,7 +159,8 @@ let key_replaced ~now ~attempt
   match result with
   | Ok saved ->
       (match saved.durability_unconfirmed, saved.lock_release_unconfirmed with
-       | false, false -> confirmed (Ok ())
+       | false, false ->
+           confirmed (Ok (Runtime_commit_wire.config_source_revision_to_string saved.source_revision))
        | disk, lock ->
            let issues =
              (if disk then [ Say.make ~ko:"디스크 저장 미확인" ~en:"Durability unconfirmed" ] else [])

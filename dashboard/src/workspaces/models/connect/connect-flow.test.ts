@@ -223,6 +223,22 @@ it.each([
   expect(server.check).not.toHaveBeenCalled()
 })
 
+it('checks with the settings that matched the receipt', async () => {
+  let replaced = false
+  const after = vi.fn(async () => AFTER)
+  after.mockResolvedValueOnce(AFTER).mockResolvedValueOnce({ ...AFTER, revision: 'r3' })
+  const { flow, server } = start(BEFORE, [], {
+    stored: async () => replaced ? after() : BEFORE,
+    replaceKey: async () => {
+      replaced = true
+      return { kind: 'done', value: savedKey('r2') }
+    },
+  })
+  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe('accepted')
+  expect(after).toHaveBeenCalledTimes(1)
+  expect(server.check).toHaveBeenCalledTimes(1)
+})
+
 it('signs in to the login the screen shows', async () => {
   const living = (revision: string, scopeId: string): ModelSettings =>
     makeSettings({ revision, services: [makeService('claude-code', [makeAccount('claude', 0, { scopeId })])] })

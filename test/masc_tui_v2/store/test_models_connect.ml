@@ -655,12 +655,21 @@ let test_another_key () =
     [ Settings Read ] reads;
   Alcotest.(check bool) "discard only the sent secret" true
     (Option.is_none unconfirmed.panel && Option.is_some unconfirmed.told);
-  let _, sent = replaced (Ok ()) store in
-  Alcotest.(check bool) "the settings are read, and the account is asked for an answer" true
+  let waiting, sent = replaced (Ok "r2") store in
+  Alcotest.check requests "read settings before asking the account" [ Settings Read ] sent;
+  let settle revision =
+    let settings = { Fixture.settings with revision } in
+    let store, _ = read settings waiting in
+    Models_joining.key_settings_arrived settings store
+  in
+  let mismatch, sent = settle "r3" in
+  Alcotest.check requests "a different revision is never checked" [] sent;
+  Alcotest.(check bool) "the submitted key closes after a mismatch" true
+    (Option.is_none mismatch.panel);
+  let _, sent = settle "r2" in
+  Alcotest.(check bool) "the matched revision is checked" true
     (match sent with
-     | [ Settings Read; Ask { steps = [ { accounts = Some [ "openrouter-home" ]; _ } ]; _ } ]
-       ->
-         true
+     | [ Ask { steps = [ { accounts = Some [ "openrouter-home" ]; _ } ]; _ } ] -> true
      | _ -> false)
 
 let test_a_key_waits_for_a_file_nobody_read () =

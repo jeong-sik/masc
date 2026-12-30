@@ -1,7 +1,9 @@
+import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { makeAccount, makeExample, makeJob, makeKeeper, makeOffer, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import * as catalogue from './connect/listed-models'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
@@ -31,8 +33,10 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
   ...over,
 })
 
+/** Whether the last read failed. */
+const isBehind = signal(false)
 function Scene() {
-  const view = useModelsView({ stored: server.held.value, now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+  const view = useModelsView({ stored: server.held.value, now: 0, mayChange: true, isBehind: isBehind.value, onNavigate: () => {} })
   return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} /><//></section>`
 }
 const press = (button: HTMLElement) => act(async () => { fireEvent.click(button) })
@@ -40,10 +44,14 @@ const type = (field: HTMLElement, value: string) => act(async () => { fireEvent.
 
 beforeEach(async () => {
   modelsLine.clear()
+  isBehind.value = false
   server.begin(at('r1'))
   render(html`<${Scene} />`)
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 it('makes no second order when one that was left without a name is saved after all', async () => {
   await press(screen.getByRole('button', { name: '새 순서' }))
@@ -54,6 +62,51 @@ it('makes no second order when one that was left without a name is saved after a
   act(() => { server.held.value = server.now = at('r2', { orders: [makeOrder('main', [sol]), makeOrder('sol', [sol])] }) })
   await press(form.getByRole('button', { name: /^만들기/ }))
   expect(server.sent).toHaveLength(1)
+})
+
+const listing = (revision: string) => at(revision, { services: [
+  makeService('codex', [makeAccount('a', 0)], { offers: ['sol', 'terra'].map((model) => makeOffer(model)) }),
+  makeService('router', [makeAccount('r', 0, { listsModels: true })], { kind: 'API' }),
+] })
+const hold = (settings: ModelSettings) => act(async () => { server.held.value = server.now = settings })
+
+/** Opens the form of a new order, with a model in it that only an account lists. */
+async function orderOfListed() {
+  vi.spyOn(catalogue, 'listModels').mockResolvedValue({ kind: 'listed', models: [
+    { model: 'nova', window: 128_000, takesTools: true, takesImages: false, efforts: [], thinkingSwitch: false },
+  ] })
+  await hold(listing('r1'))
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  const form = within(screen.getByTestId('models-new-order'))
+  await press(form.getByRole('option', { name: /계정에서 더 찾기/ }))
+  await press(await form.findByRole('option', { name: /^nova/ }))
+  return { form, make: () => press(form.getByRole('button', { name: /^만들기/ })) }
+}
+
+it.each([
+  ['sends it again while the settings stay', [], 2],
+  ['does not send it after the settings were another file, though they are back', ['r2', 'r1'], 1],
+] as const)('keeps a listed model of a form that was closed before its save was lost, and %s', async (_, revisions, sent) => {
+  const { form, make } = await orderOfListed()
+  const land = server.holds()
+  await make()
+  await press(form.getByRole('button', { name: '취소' }))
+  expect(screen.queryByTestId('models-new-order')).toBeNull()
+  await act(async () => { land({ kind: 'failed', message: 'timed out' }) })
+  for (const revision of revisions) await hold(listing(revision))
+  server.saves(listing('r3'))
+  await press(within(screen.getByTestId('models-note')).getByRole('button', { name: '다시 저장' }))
+  expect(server.sent).toHaveLength(sent)
+})
+
+it('keeps a listed model when the settings could not be read for a while and are the same file', async () => {
+  const { form, make } = await orderOfListed()
+  await act(async () => { isBehind.value = true })
+  await act(async () => { isBehind.value = false })
+  expect(form.queryByRole('alert')).toBeNull()
+  server.saves(listing('r2'))
+  await make()
+  expect(server.sent.map(({ revision }) => revision)).toEqual(['r1'])
 })
 
 it('goes to the order that was made', async () => {

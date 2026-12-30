@@ -52,6 +52,7 @@ export function fakeLineServer(first: ModelSettings) {
       for (const hear of [...waiting]) hear(server.now)
     },
     stored: () => Promise.resolve(server.held.peek()),
+    follow(seen: (settings: ModelSettings) => void) { server.held.subscribe(seen) },
     nextRead: (signal: AbortSignal): Promise<ModelSettings | null> => {
       if (signal.aborted) return Promise.resolve(null)
       return new Promise<ModelSettings | null>((resolve) => {

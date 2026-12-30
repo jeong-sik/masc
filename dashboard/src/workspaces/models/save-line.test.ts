@@ -88,6 +88,23 @@ it('retires a copied listing even after restoring its revision and removing its 
   expect(server.sent).toHaveLength(0)
 })
 
+it('takes a conflict as a change of file, though the next read has the revision it was sent on', async () => {
+  const settings = makeExample({ services: [...first.services, makeService('router', [makeAccount('desk', 0)], { kind: 'API' })] })
+  const { server, line } = begin(settings)
+  const listed = { model: 'nova', window: 32768, takesTools: true, takesImages: null, efforts: null, thinkingSwitch: false }
+  const pick = () => addSteps(MAIN, [withModel(settings, null, {
+    service: 'router', model: 'nova', listed, listedOn: { revision: settings.revision, changed: line.fileChanged.value },
+  })])
+  const add = pick()
+  server.next(conflict)
+  expect((await line.save(add)).kind).toBe('failed')
+  expect((await line.save(add)).kind).toBe('gone')
+  expect(server.sent).toHaveLength(1)
+  server.saves({ ...settings, revision: 'r2' })
+  expect((await line.save(pick())).kind).toBe('saved')
+  expect(server.sent).toHaveLength(2)
+})
+
 it('asks before it removes an order whose models somebody has changed meanwhile', async () => {
   const { server, line } = begin()
   server.next(() => {

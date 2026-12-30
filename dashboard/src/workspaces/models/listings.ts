@@ -7,7 +7,7 @@ import { say } from './words'
 export type Listing = { readonly kind: 'asking' } | ListedAnswer
 export type Listings = ReadonlyMap<string, Listing>
 
-interface Selection { readonly revision: string | null; readonly changed: AbortController }
+interface Selection { readonly revision: string | null; readonly fileChanged: AbortSignal }
 interface Active {
   readonly selection: Selection
   readonly controller: AbortController
@@ -16,20 +16,15 @@ interface Active {
 
 const empty: Listings = new Map()
 
-export function useListings(revision: string | null): {
+/** `fileChanged` tells a file that was restored (A → B → A) from one that stayed: a new selection needs its own replies. */
+export function useListings(revision: string | null, fileChanged: AbortSignal): {
   readonly listings: Listings
-  readonly changed: AbortSignal
   readonly askForModels: (account: string) => void
 } {
-  // A queued save can outlive this picker. Invalidate its selection on an
-  // observed change of file, including A → B → A, independently of closing.
-  const selection = useMemo(() => ({ revision, changed: new AbortController() }), [revision])
-  const previous = useRef<Selection | null>(null)
+  const selection = useMemo(() => ({ revision, fileChanged }), [revision, fileChanged])
   const [read, setRead] = useState<{ selection: Selection; listings: Listings } | null>(null)
   const open = useRef<Active | null>(null)
   useLayoutEffect(() => {
-    if (previous.current !== selection) previous.current?.changed.abort()
-    previous.current = selection
     const controller = new AbortController()
     open.current = { selection, controller, pending: new Set() }
     return () => {
@@ -55,5 +50,5 @@ export function useListings(revision: string | null): {
       if (open.current === active) put(answer)
     })
   }
-  return { listings: read?.selection === selection ? read.listings : empty, changed: selection.changed.signal, askForModels }
+  return { listings: read?.selection === selection ? read.listings : empty, askForModels }
 }

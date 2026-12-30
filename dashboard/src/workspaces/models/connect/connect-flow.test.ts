@@ -165,7 +165,7 @@ it.each(lateAnswers)('hides a late window retest from an earlier settings revisi
     const stored = settings.held.value
     const view: ModelsView = {
       stored, shown: stored, now: 0, mayChange: true, isBehind: false,
-      isBlocked: false, canChange: true, isUnheard: false, change: () => false, onNavigate: () => {},
+      isBlocked: false, fileChanged: new AbortController().signal, canChange: true, isUnheard: false, change: () => false, onNavigate: () => {},
     }
     const state = row()
     return html`<${ModelsContext.Provider} value=${view}>

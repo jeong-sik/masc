@@ -19,6 +19,8 @@ export interface ModelsView {
   readonly isBehind: boolean
   /** The settings have to be read before anything is saved: they are behind, or their file was changed outside MASC. */
   readonly isBlocked: boolean
+  /** Aborted once the settings are another file than the one a model is chosen from now. */
+  readonly fileChanged: AbortSignal
   /** Whether a change can go out now. None can while another one is out. What is open stays open. */
   readonly canChange: boolean
   /** Nobody knows yet whether the change that is out is saved. */
@@ -46,5 +48,5 @@ export function useModelsView(read: Pick<ModelsView, 'stored' | 'now' | 'mayChan
     if (canChange) void modelsLine.save(edit)
     return canChange
   }
-  return { ...read, shown, isBlocked, canChange, isUnheard: isUnheard(out), change }
+  return { ...read, shown, isBlocked, fileChanged: modelsLine.fileChanged.value, canChange, isUnheard: isUnheard(out), change }
 }

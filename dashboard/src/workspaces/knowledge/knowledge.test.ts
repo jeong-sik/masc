@@ -1583,11 +1583,15 @@ describe('workspaces/knowledge', () => {
 
   it('lets an Admin and a Worker read Artifacts and Memory, and a Player neither', async () => {
     const seenUrls: string[] = []
+    let available = false
     const log = fakeWorldLog()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
       if (isWorldMemoryGraphql(input)) {
+        if (available) return jsonResponse(worldMemoryGraphqlBody({
+          claims: [{ claimId: 'quay', claim: 'The quay reopened' }],
+        }))
         return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404)
       }
       if (log.asks(input, init)) return log.answer(input, init)
@@ -1614,10 +1618,16 @@ describe('workspaces/knowledge', () => {
       expect(seenUrls.some(isPublishedArtifactsListGqlUrl)).toBe(true)
       render(null, { container })
       seenUrls.length = 0
+      available = false
       await open('memory')
-      expect(seenUrls.some(isWorldMemoryGraphql)).toBe(true)
-      // Both roles actually tried the read, including the failing World response.
-      expect(resourceCache.peek('kn:memory:world')?.kind).toBe('failed')
+      expect(seenUrls.filter(isWorldMemoryGraphql)).toHaveLength(1)
+      expect(resourceCache.peek('kn:memory:world')?.kind).toBe('absent')
+      available = true
+      await reconnectMemoryTab()
+      expect(seenUrls.filter(isWorldMemoryGraphql)).toHaveLength(2)
+      expect(resourceCache.peek('kn:memory:world')).toMatchObject({
+        kind: 'value', stale: false, data: { world: { claims: [{ claim: 'The quay reopened' }] } },
+      })
     }
 
     signIn(makePlayerSession())

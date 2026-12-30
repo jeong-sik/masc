@@ -24,6 +24,9 @@ const LOST: Readonly<Record<SecretScope, string>> = {
   shared: '모든 Keeper에서 지웁니다. 지운 값은 되찾을 수 없습니다.',
 }
 
+/** By Keeper, the change that has no answer yet. The card goes with its tab, and the next one waits for the change. */
+const underWay = new Map<string, { readonly key: string; readonly answered: Promise<unknown> }>()
+
 const rowKey = ({ scope, name, source }: SavedSecret): string => `${source}:${scope}:${name}`
 
 export function KeeperSecretsCard({ keeperName, mayChange }: {
@@ -48,8 +51,13 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
   useEffect(() => {
     mountedRef.current = true
     const ctrl = new AbortController()
-    void fetchKeeperSecretsApi(keeperName, ctrl.signal).then((res) => {
+    const read = () => fetchKeeperSecretsApi(keeperName, ctrl.signal)
+    const before = underWay.get(keeperName)
+    if (before) setBusy(before.key)
+    // A read that overtakes the change lists the names from before it.
+    void (before ? before.answered.then(read) : read()).then((res) => {
       if (ctrl.signal.aborted) return
+      if (before) setBusy(null)
       if (res.ok) setSaved(res.value)
       else if (res.error.status === 404) setNeverRan(true)
       else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') setReadError(readFailureMessage(res.error))
@@ -64,8 +72,10 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     const startEpoch = currentSessionEpoch()
     setBusy(key)
     setError(null)
+    const change = { key, answered: mutateKeeperSecretApi(keeperName, payload) }
+    underWay.set(keeperName, change)
     try {
-      const res = await mutateKeeperSecretApi(keeperName, payload)
+      const res = await change.answered
       if (!isEpochCurrent(startEpoch) || !mayChange()) return false
       if (!mountedRef.current) {
         // The person went to another tab, and the line that says it went with the card.
@@ -82,6 +92,7 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
       setReadError(null)
       return true
     } finally {
+      if (underWay.get(keeperName) === change) underWay.delete(keeperName)
       if (mountedRef.current) setBusy(null)
     }
   }

@@ -21,7 +21,7 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { appSetupNeeded } from '../../lib/oauth-provider-apps'
-import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
+import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, isSameApp, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -209,14 +209,17 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [clientBusy, setClientBusy] = useState(false)
   const nextBusyTokenRef = useRef(0)
   const clientBusyTokenRef = useRef<number | null>(null)
-  /** The service whose new account is being named, before its login opens. */
-  const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
-  /** What was typed in the forms of accounts, kept while another service is shown. */
-  const accountDrafts = useRef(new Map<string, AccountDraft>())
-  const closeAccountForm = (provider: string) => {
-    accountDrafts.current.delete(provider)
-    setAddingAccountFor(null)
-  }
+  /** The open forms of new accounts by service, with what was typed once there is something. */
+  const [accountForms, setAccountForms] = useState<ReadonlyMap<string, AccountDraft | null>>(new Map())
+  const openAccountForm = (provider: string, draft: AccountDraft | null = null) =>
+    setAccountForms(current => new Map(current).set(provider, draft))
+  const closeAccountForm = (provider: string) => setAccountForms(current => {
+    const next = new Map(current)
+    next.delete(provider)
+    return next
+  })
+  /** The service shown last, for when the person comes back from another tab. */
+  const lastService = useRef<string | undefined>(undefined)
   const addAccountOpener = useRef<HTMLButtonElement | null>(null)
   const addAccountFormId = useId()
   /** The account chip whose refresh or detach is under way. */
@@ -281,6 +284,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setAccountBusy(null)
     clientBusyTokenRef.current = null
     setClientBusy(false)
+    // What was typed belongs to the session that typed it. An app form holds a secret.
+    setClientDrafts(new Map())
+    setAccountForms(new Map())
   }, [keeperName, epoch])
 
   useEffect(() => {
@@ -336,6 +342,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const oauthHeading = oauthFocus.heading
   useEffect(() => {
     if (routeSection !== 'oauth') return
+    if (preferredProvider !== undefined) lastService.current = preferredProvider
     oauthHeading.current?.focus({ preventScroll: true })
     oauthHeading.current?.scrollIntoView?.({ block: 'start' })
   }, [oauthHeading, routeSection, preferredProvider])
@@ -513,7 +520,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const openClient = (prov: KeeperAttachedProvider, opener: HTMLButtonElement | null, account = DEFAULT_ACCOUNT) => {
     if (clientBusy || clientDrafts.has(prov.provider)) return
-    oauthFocus.opener.current = opener
+    oauthFocus.enter(opener)
     setClientDraft(prov.provider, {
       provider: prov.provider,
       providerLabel: prov.provider_label,
@@ -590,8 +597,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setProviderBusy(new Set())
     clientBusyTokenRef.current = null
     setClientBusy(false)
-    accountDrafts.current.clear()
-    setAddingAccountFor(null)
+    setAccountForms(new Map())
     setSharingOwn(null)
     accountBusyTokenRef.current = null
     setAccountBusy(null)
@@ -879,6 +885,55 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 <${RefreshButton} label="연결 다시 불러오기" onRefresh=${loadProviders} />
               </div>
             `}
+            ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
+            ${canMutateOAuth && activeOAuthFlow && html`
+              <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
+                <div className="kp-card-head">
+                  <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick=${() => {
+                      oauthFlowRef.current?.cancel()
+                      setActiveOAuthFlow(null)
+                    }}
+                  >
+                    닫기
+                  </button>
+                </div>
+                <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
+                <div className="kp-pill-row">
+                  ${activeOAuthFlow.authorizeUrl && html`
+                    <a
+                      className="btn-primary"
+                      href=${activeOAuthFlow.authorizeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      OAuth 인증 페이지 열기 ↗
+                    </a>
+                  `}
+                  ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      data-testid="keeper-config-oauth-register-instead"
+                      onClick=${() => {
+                        const registerInstead = activeOAuthFlow.registerInstead
+                        if (!registerInstead) return
+                        oauthFlowRef.current?.cancel()
+                        oauthFlowRef.current = registerInstead()
+                      }}
+                    >
+                      앱을 등록해 다시 로그인
+                    </button>
+                  `}
+                  ${activeOAuthFlow.deviceCode && html`
+                    <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
+                  `}
+                </div>
+              </div>
+            `}
             ${providers === null
               ? !providerReadError && html`<div className="kp-empty" role="status">연결 확인 중…</div>`
               : providers.length === 0
@@ -888,72 +943,22 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     providers=${providers}
                     preferredProvider=${preferredProvider}
                     linkRequest=${props.route}
-                    notices=${html`
-                      ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
-                      ${canMutateOAuth && activeOAuthFlow && html`
-                        <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
-                          <div className="kp-card-head">
-                            <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
-                            <button
-                              type="button"
-                              className="btn-ghost"
-                              onClick=${() => {
-                                oauthFlowRef.current?.cancel()
-                                setActiveOAuthFlow(null)
-                              }}
-                            >
-                              닫기
-                            </button>
-                          </div>
-                          <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
-                          <div className="kp-pill-row">
-                            ${activeOAuthFlow.authorizeUrl && html`
-                              <a
-                                className="btn-primary"
-                                href=${activeOAuthFlow.authorizeUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                OAuth 인증 페이지 열기 ↗
-                              </a>
-                            `}
-                            ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                data-testid="keeper-config-oauth-register-instead"
-                                onClick=${() => {
-                                  const registerInstead = activeOAuthFlow.registerInstead
-                                  if (!registerInstead) return
-                                  oauthFlowRef.current?.cancel()
-                                  oauthFlowRef.current = registerInstead()
-                                }}
-                              >
-                                앱을 등록해 다시 로그인
-                              </button>
-                            `}
-                            ${activeOAuthFlow.deviceCode && html`
-                              <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
-                            `}
-                          </div>
-                        </div>
-                      `}
-                    `}
+                    lastProvider=${lastService.current}
+                    onPick=${(provider: string) => { lastService.current = provider }}
                     renderSwitch=${(prov: KeeperAttachedProvider) => {
-                      if (!canMutateOAuth || !heldUnderAnyAccount(prov)) return null
+                      // Without an answer of whether it is on, the line beside the name says why.
+                      if (!canMutateOAuth || !heldUnderAnyAccount(prov) || prov.switch_problem !== undefined) return null
                       const isProvBusy = providerBusy.has(prov.provider)
                       return html`
                         <button
                           type="button"
                           role="switch"
                           className="ap-service-switch"
-                          disabled=${prov.switch_problem != null}
                           aria-checked=${prov.enabled !== false}
-                          aria-disabled=${prov.switch_problem != null || isProvBusy}
+                          aria-disabled=${isProvBusy}
                           aria-busy=${isProvBusy}
                           aria-label=${`${prov.provider_label} 사용`}
                           onClick=${async () => {
-                            if (prov.switch_problem != null) return
                             const cur = authSession.peek()
                             if (!canAdminOperatorKeeper(ownership, cur)) return
                             const targetKeeper = keeperName
@@ -1044,12 +1049,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             type="button"
                             className="btn-ghost"
                             aria-label=${`${prov.provider_label} ${accountAction}`}
-                            aria-expanded=${addingAccountFor === prov.provider}
-                            aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
+                            aria-expanded=${accountForms.has(prov.provider)}
+                            aria-controls=${accountForms.has(prov.provider) ? addAccountFormId : undefined}
                             onClick=${(event: MouseEvent<HTMLButtonElement>) => {
                               addAccountOpener.current = event.currentTarget
-                              if (addingAccountFor === prov.provider) closeAccountForm(prov.provider)
-                              else setAddingAccountFor(prov.provider)
+                              if (accountForms.has(prov.provider)) closeAccountForm(prov.provider)
+                              else openAccountForm(prov.provider)
                             }}
                           >
                             ${accountAction}
@@ -1151,7 +1156,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               setOauthError(null)
                               pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
                               oauthFocus.restoreAfterSave()
-                              setClientDraft(clientDraft.provider, null)
+                              // Services of a group share the app. Another one's form would put back what was there before.
+                              setClientDrafts(current => new Map([...current].filter(([, open]) => !isSameApp(open, clientDraft))))
                               void loadProviders()
                             } finally {
                               if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch) && clientBusyTokenRef.current === token) {
@@ -1208,7 +1214,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       ${canMutateOAuth && canManageWorkspaceContent(session) && prov.provider === 'googledrive' && html`
                         <${GoogleDriveQuotaLines} keeper=${keeperName} accounts=${prov.accounts} />
                       `}
-                      ${canMutateOAuth && addingAccountFor === prov.provider && html`
+                      ${canMutateOAuth && accountForms.has(prov.provider) && html`
                         <${AddIdentityAccount}
                           id=${addAccountFormId}
                           providerLabel=${prov.provider_label}
@@ -1221,8 +1227,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           sharing=${prov.login_kept_here
                             ? { provider: prov.provider, keeper: keeperName, startWith: keeperLoginOptions(prov).form?.startWith }
                             : undefined}
-                          draft=${accountDrafts.current.get(prov.provider)}
-                          onDraft=${(draft: AccountDraft) => { accountDrafts.current.set(prov.provider, draft) }}
+                          draft=${accountForms.get(prov.provider) ?? undefined}
+                          onDraft=${(draft: AccountDraft) => openAccountForm(prov.provider, draft)}
                           onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
                             closeAccountForm(prov.provider)
                             // The form goes; its button is where the operator was.

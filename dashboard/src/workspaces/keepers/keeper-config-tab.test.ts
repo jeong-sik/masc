@@ -453,6 +453,37 @@ describe('Keeper connections', () => {
     expect(told).not.toContain('fixture')
   })
 
+  it('waits for a secret that is being saved when the person comes back, and then lists it', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
+    let answer!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { answer = resolve })
+    const saved = { secret_projection: { error: null, saved_env: [{ scope: 'keeper', name: 'EXAMPLE_KEY', source: 'file' }] } }
+    let isKept = false
+    const writes: string[] = []
+    const view = setup(url => {
+      if (url.endsWith('/composite')) return json(isKept ? saved : { secret_projection: { error: null, saved_env: [] } })
+      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      writes.push(url)
+      return reply
+    })
+    const save = () => view.getByRole('button', { name: /^(시크릿 저장|저장 중…)$/ })
+    const type = (label: string, value: string) => fireEvent.input(view.getByLabelText(label), { target: { value } })
+    type('시크릿 이름', 'EXAMPLE_KEY')
+    type('시크릿 값', 'fixture')
+    fireEvent.click(save())
+    openKeeperSettings('alpha', 'services')
+    openKeeperSettings('alpha', 'secrets')
+    expect((view.getByLabelText('시크릿 값') as HTMLInputElement).readOnly).toBe(true)
+    fireEvent.click(save())
+    await act(async () => {
+      isKept = true
+      answer(json({ ok: true, ...saved }))
+    })
+    expect((await view.findByRole('list', { name: '저장된 시크릿' })).textContent).toContain('EXAMPLE_KEY')
+    expect((view.getByLabelText('시크릿 값') as HTMLInputElement).readOnly).toBe(false)
+    expect(writes).toHaveLength(1)
+  })
+
   it('deletes a saved secret from its own row, and still can while the server refuses to give the Keeper its secrets', async () => {
     resetRouterForTests('/keepers/alpha/config?section=secrets')
     const row = (scope: string, name: string, source = 'file') => ({ scope, name, source })
@@ -512,6 +543,8 @@ describe('Keeper connections', () => {
     await openService(view.container, 'Slack')
     expect(await view.findByText(/needs auth/)).toBeTruthy()
     expect(refused()).not.toBeNull()
+    // A narrow window hides the service while its list is read, and must not hide the failure with it.
+    expect(view.getByRole('region', { name: '서비스 설정' }).contains(refused()!)).toBe(false)
   })
 
   it.each([true, false])('recovers removed focus after disconnect only if it did not move (stay %s)', async stay => {
@@ -732,18 +765,22 @@ describe('Keeper connections', () => {
   it('keeps the account being named while another service is looked at', async () => {
     const { view } = setupAccounts(() => ['slack', 'notion'].map(provider => ({
       ...slack, provider, provider_label: provider, attached: true, several_accounts: true, login_kept_here: true,
+      registration_client_names: ['MASC'],
       accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }],
     })))
     const name = () => view.getByLabelText('계정 이름') as HTMLInputElement
     await openService(view.container, 'slack')
     fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
     fireEvent.input(name(), { target: { value: 'work' } })
+    const registration = () => view.getByRole('combobox', { name: /등록 이름/ }) as HTMLSelectElement
+    fireEvent.change(registration(), { target: { value: 'MASC' } })
     await openService(view.container, 'notion')
     fireEvent.click(view.getByRole('button', { name: 'notion 계정 추가' }))
     expect(name().value).toBe('')
     await openService(view.container, 'slack')
-    fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
-    expect(name().value).toBe('work')
+    expect([name().value, registration().value]).toEqual(['work', 'MASC'])
+    // The person picked a service and not its field.
+    expect(document.activeElement).not.toBe(name())
     // Closing the form is what throws the name away.
     fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
     fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
@@ -1614,6 +1651,56 @@ describe('Keeper connections', () => {
     expect(clientId().value).toBe('half-typed')
     await openService(view.container, 'Notion')
     expect(clientId().value).toBe('for-notion')
+    // The next session finds neither the text nor the secret of this one.
+    act(() => { bumpSessionEpoch() })
+    expect(view.queryByLabelText('OAuth Client ID')).toBeNull()
+    expect((await view.findByRole('button', { name: 'Notion 앱 설정' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('closes the forms of the app that was saved and leaves the reader of another form where they are', async () => {
+    let answer!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { answer = resolve })
+    const service = (provider: string, client_group?: string) =>
+      ({ provider, provider_label: provider, client_group, attached: false, login_kept_here: true })
+    const view = setup(url => url.endsWith('/oauth/client') ? reply
+      : json({ providers: [service('mail', 'office'), service('drive', 'office'), service('notes')] }))
+    const clientId = () => view.queryByLabelText('OAuth Client ID') as HTMLInputElement | null
+    for (const name of ['mail', 'notes', 'drive']) {
+      await openService(view.container, name)
+      fireEvent.click(view.getByRole('button', { name: `${name} 앱 설정` }))
+      fireEvent.input(clientId()!, { target: { value: `from-${name}` } })
+    }
+    fireEvent.click(view.getByRole('button', { name: '공용 앱 저장' }))
+    await openService(view.container, 'notes')
+    const elsewhere = view.getByRole('button', { name: '닫기' })
+    await act(async () => { answer(json({ ok: true })) })
+    await waitFor(() => expect(elsewhere.matches(':disabled')).toBe(false))
+    expect(clientId()!.value).toBe('from-notes')
+    expect(document.activeElement).not.toBe(clientId())
+    // Both save the app of one group. What was typed for it before is older than what was saved.
+    for (const name of ['mail', 'drive']) {
+      await openService(view.container, name)
+      expect(clientId()).toBeNull()
+    }
+  })
+
+  it('does not call a service on or off while its switch cannot be read', async () => {
+    const view = setup(() => json({ providers: [
+      { ...slack, attached: true, tools: ['a'], switch_problem: 'the switch file is not read' },
+    ] }))
+    const detail = await view.findByRole('group', { name: 'Slack' })
+    expect(within(detail).getByText(/the switch file is not read/)).toBeTruthy()
+    expect(within(detail).queryByRole('switch')).toBeNull()
+  })
+
+  it('opens no other service for a link to one that is not there', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=oauth&provider=retired')
+    const view = setup(() => json({ providers: [{ ...slack, attached: true, tools: ['a'] }] }))
+    expect((await view.findByTestId('linked-item-absent')).textContent).toContain('retired')
+    expect(view.queryByRole('group', { name: 'Slack' })).toBeNull()
+    await openService(view.container, 'Slack')
+    expect(view.getByRole('group', { name: 'Slack' })).toBeTruthy()
+    expect(view.queryByTestId('linked-item-absent')).toBeNull()
   })
 
   it('stays with a service once its login works again, and opens the linked one each time a link is followed', async () => {
@@ -1636,6 +1723,23 @@ describe('Keeper connections', () => {
     await openService(view.container, 'Slack')
     act(() => { navigate('/keepers/alpha/config?section=oauth&provider=github') })
     await waitFor(() => expect(shown()).toContain('GitHub'))
+  })
+
+  it('comes back to the service that was open after another tab was looked at', async () => {
+    const view = setup(url => json(url.endsWith('/composite')
+      ? { secret_projection: { error: null, saved_env: [] } }
+      : { providers: [github, { ...slack, attached: true }, { ...slack, provider: 'linear', provider_label: 'Linear', attached: true }] }))
+    const comeBack = async (name: string) => {
+      openKeeperSettings('alpha', 'secrets')
+      expect(view.queryByRole('group', { name })).toBeNull()
+      openKeeperSettings('alpha', 'services')
+      expect(await view.findByRole('group', { name })).toBeTruthy()
+    }
+    await openService(view.container, 'Linear')
+    await comeBack('Linear')
+    act(() => { navigate('/keepers/alpha/config?section=oauth&provider=slack') })
+    await view.findByRole('group', { name: 'Slack' })
+    await comeBack('Slack')
   })
 })
 

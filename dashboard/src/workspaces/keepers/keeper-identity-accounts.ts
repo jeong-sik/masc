@@ -185,6 +185,7 @@ export interface AccountDraft {
   readonly name: string
   readonly shares: boolean
   readonly chosen: ReadonlySet<string>
+  readonly registration?: string
 }
 
 export interface AddIdentityAccountProps {
@@ -257,12 +258,11 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const [name, setName] = useState(draft?.name ?? sharing?.startWith ?? '')
   const [shares, setShares] = useState(draft?.shares ?? sharing?.startWith !== undefined)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => draft?.chosen ?? new Set())
-  const keep = useRef(onDraft)
-  keep.current = onDraft
-  useEffect(() => { keep.current?.({ name, shares, chosen }) }, [name, shares, chosen])
   const input = useRef<HTMLInputElement>(null)
-  // The form opens where its button asked for it; the name is the first thing to type.
-  useEffect(() => { input.current?.focus() }, [])
+  // The form opens where its button asked for it; the name is the first thing to type. One that is drawn again
+  // with its text was not asked for now, and leaves the focus on the service that was picked.
+  const isNew = useRef(draft === undefined)
+  useEffect(() => { if (isNew.current) input.current?.focus() }, [])
   const [problem, setProblem] = useState<string | null>(null)
   // The login was asked for while the choice of Keepers did not stand: why not is said until it does.
   const [askedToShare, setAskedToShare] = useState(false)
@@ -280,7 +280,12 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const heldNote: 'held' | 'unknown' | null =
     !named ? null : held.includes(typed) ? 'held' : heldProblem !== undefined ? 'unknown' : null
   const heldUsers = heldNote === 'held' ? sharedBy?.(typed) ?? null : null
-  const registration = useRegistrationChoice(registrationNames, loginApp(apps, typed, appsProblem))
+  const registration = useRegistrationChoice(registrationNames, loginApp(apps, typed, appsProblem), draft?.registration)
+  const keep = useRef(onDraft)
+  keep.current = onDraft
+  useEffect(() => {
+    keep.current?.({ name, shares, chosen, registration: registration.selected })
+  }, [name, shares, chosen, registration.selected])
   const appNote = named && !registration.selected ? appNoteFor(apps, typed, appsProblem) : null
   const noted = heldNote !== null || appNote !== null
   const read = useShareChoices(sharing?.provider ?? '', sharing !== undefined && shares && named ? typed : null)

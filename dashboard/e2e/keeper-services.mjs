@@ -95,10 +95,27 @@ export async function checkKeeperServices({ page, origin, size, capture }) {
   await capture(page, size + '-keeper-service-app')
 
   for (const section of ['connections', 'secrets']) {
-    await page.evaluate(path => { location.hash = path }, `${keeperPath(keeper, 'config')}?section=${section}`)
+    await page.getByTestId(`keeper-l2-${section}`).click()
     await page.locator('.kp-config-connections:not(.kp-services) .kp-card').first().waitFor()
     await capture(page, `${size}-keeper-${section}`)
   }
+  // A change that the server refuses is told over the list too, where the service is out of sight on a phone.
+  await page.route(url => url.origin === origin && url.pathname === `/api/v1/keepers/${keeper}/identity-switch`,
+    route => route.fulfill({ status: 400, json: { error: { message: 'Linear is busy' } } }))
+  await page.getByTestId('keeper-l2-services').click()
+  // The one that was looked at last is still open, and on a phone its list comes first.
+  if (phone) await linear.waitFor()
+  else await detail.getByRole('group', { name: 'Notion' }).waitFor()
+  await linear.click()
+  if (phone) {
+    const { height } = await detail.getByRole('switch', { name: 'Linear 사용' }).boundingBox()
+    assert(height >= 44, 'The switch is as tall as a thumb: ' + height)
+  }
+  await detail.getByRole('switch', { name: 'Linear 사용' }).click()
+  if (phone) await page.getByRole('button', { name: '서비스 목록', exact: true }).click()
+  await list.waitFor()
+  await page.getByRole('alert').filter({ hasText: 'Linear is busy' }).waitFor()
+  await capture(page, size + '-keeper-services-refused')
   if (phone) return
   // A smaller window, where the list and the service may take turns.
   await resizeDashboard(page, { width: 1180, height: 760 })

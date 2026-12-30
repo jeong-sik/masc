@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { isMobileViewport } from '../../shell/shell-state'
-import { MasterDetail } from '../primitives/master-detail'
+import { LinkedItemAbsent, MasterDetail } from '../primitives/master-detail'
 import { IdentityMark } from './identity-mark'
 import { RemoteMcpSetup } from './remote-mcp-setup'
 import './oauth-service-list.css'
@@ -29,8 +29,9 @@ interface Props<T extends Service> {
   readonly preferredProvider?: string
   /** A new object each time a link is followed, so that the same link opens its service again. */
   readonly linkRequest?: object
-  /** Drawn above whatever is shown, such as a login under way. */
-  readonly notices?: ReactNode
+  /** The service that was shown before the list was last taken off the screen. */
+  readonly lastProvider?: string
+  readonly onPick?: (provider: string) => void
   /** Beside the service's name: whether the Keeper uses it. */
   readonly renderSwitch?: (provider: T) => ReactElement | null
   /** Without it the services are only shown, and none can be added. */
@@ -96,15 +97,21 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
   const first = attention[0] ?? connected[0]
 
   // Picked once and kept: a login that works again leaves 「확인 필요」, and the reader stays with it.
-  const [picked, setPicked] = useState<string>(() => (named(preferredProvider) ?? first)?.provider ?? ADD)
+  const [picked, setPicked] = useState<string>(() =>
+    preferredProvider ?? (named(props.lastProvider) ?? first)?.provider ?? ADD)
   const [followed, setFollowed] = useState({ preferredProvider, linkRequest })
   if (followed.preferredProvider !== preferredProvider || followed.linkRequest !== linkRequest) {
     setFollowed({ preferredProvider, linkRequest })
-    const linked = named(preferredProvider)
-    if (linked !== undefined) setPicked(linked.provider)
+    if (preferredProvider !== undefined) setPicked(preferredProvider)
   }
-  const shown = named(picked) ?? (picked === ADD && canAdd ? undefined : first)
-  const adding = shown === undefined && canAdd
+  const pick = (provider: string) => {
+    setPicked(provider)
+    props.onPick?.(provider)
+  }
+  /** What a link names and the list does not hold. No other service is opened in its place. */
+  const absent = picked === preferredProvider && named(picked) === undefined ? picked : undefined
+  const shown = named(picked) ?? (absent !== undefined || (picked === ADD && canAdd) ? undefined : first)
+  const adding = shown === undefined && absent === undefined && canAdd
 
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
@@ -138,7 +145,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
       <li key=${service.provider}>
         <button type="button" className="ap-service-item" data-opens-detail data-standing=${kind}
           aria-current=${service === shown ? 'true' : undefined}
-          onClick=${() => setPicked(service.provider)}>
+          onClick=${() => pick(service.provider)}>
           <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
           <span className="ap-service-name">${labelOf(service)}</span>
           <span className="ap-service-brief">${brief}</span>
@@ -189,7 +196,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
     <ul className="ap-service-choices" aria-label="추가할 서비스">
       ${matches.map(service => html`
         <li key=${service.provider}>
-          <button type="button" className="ap-service-item" onClick=${() => setPicked(service.provider)}>
+          <button type="button" className="ap-service-item" onClick=${() => pick(service.provider)}>
             <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
             <span className="ap-service-name">${labelOf(service)}</span>
           </button>
@@ -238,15 +245,14 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
       defaultMasterWidth=${264}
       minMasterWidth=${220}
       maxMasterWidth=${360}
-      hasSelection=${shown !== undefined || adding}
-      selectionKey=${shown?.provider ?? (adding ? ADD : null)}
+      hasSelection=${shown !== undefined || absent !== undefined || adding}
+      selectionKey=${shown?.provider ?? absent ?? (adding ? ADD : null)}
       linkedKey=${preferredProvider ?? null}
       linkRequest=${linkRequest}
       master=${list}
-      detail=${html`
-        ${props.notices}
-        ${shown !== undefined ? detail(shown) : adding && picker()}
-      `}
+      detail=${shown !== undefined ? detail(shown)
+        : absent !== undefined ? html`<${LinkedItemAbsent} kind="서비스" id=${absent} class="ap-service-note" />`
+        : adding && picker()}
       emptyDetail=${html`<p className="ap-service-note">서비스 로그인은 관리자가 합니다.</p>`}
     />
   `

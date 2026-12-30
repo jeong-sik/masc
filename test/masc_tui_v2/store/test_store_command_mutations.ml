@@ -773,7 +773,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_memory_act
-                   { keeper = "alpha"; act = Wire_world_memory.Act_resume };
+                   { keeper = "alpha"; act = Wire_world_memory.Act_resume; _ };
                _;
              } ->
              true

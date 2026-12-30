@@ -108,8 +108,115 @@ let disconnect () =
   check ~reset:"unconfirmed" (Some [ Wire_keeper_oauth.Registration_reset_unconfirmed ]);
   check ~revoke:"revoked" (Some [ Wire_keeper_oauth.Revocation_unconfirmed ])
 
+(* Submit through the actual form so command and pending state must carry
+   the same identity, including when a second request supersedes it. *)
+let submit_recovery ~keeper (m : Model.t) =
+  let open Masc_tui_keymap in
+  let now = Clock.Mono.zero in
+  let knowledge =
+    m.knowledge
+    |> Knowledge_store.set_tab Nav.Knowledge_memory
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some keeper)
+  in
+  let m = { m with knowledge; nav = { m.nav with workspace = Nav.Knowledge; pane_index = 1 } } in
+  let opened, _ = Update.execute_action ~now m Keymap.Open_memory_recovery in
+  let press : Keymap.Input.key_event = { key = Enter; mods = Keymap.Input.no_mods } in
+  let pending, commands = Update.step ~now opened (Msg.Key_event press) in
+  let submitted = List.filter_map (function
+      | Cmd.Http_post { req = (Cmd.Post_memory_act { keeper = who; act = Act_resume; _ } as request); _ }
+        when String.equal keeper who -> Some request
+      | _ -> None) commands in
+  match submitted with
+  | [ request ] -> pending, request
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected a single recovery for the selected Keeper"
+
+let memory_recovery () =
+  let open Wire_world_memory in
+  let keeper = "chosen" in
+  let previous = Memory_act_done Writer_open in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let knowledge = Knowledge_memory_store.record_memory_act_answer ~keeper previous initial.knowledge in
+  let model, request =
+    submit_recovery ~keeper { initial with knowledge }
+  in
+  let request_id = match request with
+    | Cmd.Post_memory_act { submission_id; _ } -> submission_id
+    | _ -> assert false
+  in
+  let named ?(who = keeper) ?(action = "resume") ~ok fields =
+    `Assoc ([ "ok", `Bool ok; "keeper", `String who; "action", `String action ] @ fields)
+  in
+  let answer ?who ?action ?(ok = true) ?(extra = []) store =
+    named ?who ?action ~ok (("store", `String store) :: extra)
+  in
+  let cases status samples =
+    Test_app_writes.with_writes ~status @@ fun post ->
+    List.iter
+      (fun (body, expected, level) ->
+        let reply, after, commands = post model request body in
+        Alcotest.(check bool) "receipt, writer state, severity and no replay" true
+          ((match reply, after.toast with
+            | Msg.Reply_memory_act { keeper = who; submission_id; result }, Some toast ->
+                String.equal who keeper && Int.equal request_id submission_id
+                && Result.to_option result = expected && toast.level = level
+            | _ -> false)
+           && after.knowledge.last_memory_act_answer = Option.map (fun ans -> keeper, ans) expected
+           && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands)))
+      samples
+  in
+  let failed body = (body, None, Model.Toast_error) in
+  let no_writer = named ~ok:false [ "code", `String "no_writer_in_process" ] in
+  cases 200
+    [ answer "open", Some previous, Model.Toast_success;
+      answer "booting", Some (Memory_act_done Writer_booting), Model.Toast_info;
+      answer ~extra:[ "stopped", `String "store_unwritable" ] "stopped",
+        Some (Memory_act_done (Writer_stopped "store_unwritable")), Model.Toast_warning;
+      answer "no_writer", Some (Memory_act_done Writer_no_writer), Model.Toast_warning;
+      failed (answer ~who:"another" "open"); failed (answer ~action:"skip_line" "open");
+      failed (answer ~ok:false "open"); failed (answer ~extra:[ "stopped", `String "paused" ] "open");
+      failed (`Assoc [ "store", `String "open" ]); failed no_writer ];
+  cases 202 [ failed (answer "open") ];
+  cases 409
+    [ named ~ok:false [ "code", `String "not_stopped" ],
+        Some (Memory_act_refused { code = "not_stopped"; detail = None }), Model.Toast_warning;
+      failed (named ~ok:false ~who:"different" [ "code", `String "not_stopped" ]) ];
+  cases 400
+    [ `Assoc [ "ok", `Bool false; "code", `String "invalid_request"; "error", `String "bad" ],
+        Some (Memory_act_invalid "bad"), Model.Toast_error ];
+  cases 503
+    [ no_writer, Some Memory_act_no_writer, Model.Toast_info;
+      failed (named ~ok:false [ "code", `String "unavailable" ]); failed (`Assoc []) ]
+
+let latest_memory_recovery () =
+  let keeper = "chosen" in
+  let submit = submit_recovery ~keeper in
+  let answer =
+    `Assoc [ "ok", `Bool true; "keeper", `String keeper; "action", `String "resume"; "store", `String "open" ]
+  in
+  let invalid = `Assoc [ "store", `String "open" ] in
+  Test_app_writes.with_writes @@ fun post ->
+  List.iter
+    (fun (newer_body, older_body, expected_level, expected_answer) ->
+      let initial = Model.initial ~auth_session:Rbac.admin_session () in
+      let pending, earlier = submit initial in
+      let pending, latest = submit pending in
+      let _, after, _ = post pending latest newer_body in
+      Alcotest.(check bool) "latest result is applied" true
+        (Option.map (fun (toast : Model.toast) -> toast.level) after.toast = Some expected_level
+         && after.knowledge.last_memory_act_answer = expected_answer);
+      let _, unchanged, commands = post after earlier older_body in
+      Alcotest.(check bool) "late result has no state or command effect" true
+        (unchanged.toast = after.toast
+         && unchanged.knowledge.last_memory_act_answer = after.knowledge.last_memory_act_answer
+         && commands = []))
+    [ (invalid, answer, Model.Toast_error, None)
+    ; (answer, invalid, Model.Toast_success,
+       Some (keeper, Wire_world_memory.Memory_act_done Writer_open)) ]
+
 let suites =
   [ "keeper_controls",
-    [ Alcotest.test_case "queue priority and interruption results" `Quick run_next;
+    [ Alcotest.test_case "memory recovery on the requested Keeper" `Quick memory_recovery;
+      Alcotest.test_case "latest memory recovery wins" `Quick latest_memory_recovery;
+      Alcotest.test_case "queue priority and interruption results" `Quick run_next;
       Alcotest.test_case "OAuth attachment switch and account catalog" `Quick identity;
       Alcotest.test_case "Confirmed local disconnect and follow-up" `Quick disconnect ] ]

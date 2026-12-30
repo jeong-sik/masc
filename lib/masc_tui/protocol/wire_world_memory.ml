@@ -288,34 +288,35 @@ let decode_world_memory json =
       librarian_writers;
     }
 
-let encode_memory_act_request = function
-  | Act_resume -> `Assoc [ ("action", `String "resume") ]
-  | Act_adopt { observed } ->
-      `Assoc [ ("action", `String "adopt"); ("observed", `String observed) ]
+let act_fields = function
+  | Act_resume -> (World_memory_graphql_t.Act_resume, [])
+  | Act_adopt { observed } -> (World_memory_graphql_t.Act_adopt, [ ("observed", `String observed) ])
   | Act_restart_reading { observed } ->
-      `Assoc
-        [
-          ("action", `String "restart_reading"); ("observed", `String observed);
-        ]
+      (World_memory_graphql_t.Act_restart_reading, [ ("observed", `String observed) ])
   | Act_skip_item { turn_log; line } ->
-      `Assoc
-        [
-          ("action", `String "skip_item");
-          ( "target"
-          , `Assoc
-              [
-                ("kind", `String "unreadable_unit");
-                ("turn_log", `String turn_log);
-                ("line", `Int line);
-              ] );
-        ]
+      let target =
+        `Assoc
+          [ ("kind", `String "unreadable_unit"); ("turn_log", `String turn_log); ("line", `Int line) ]
+      in
+      (World_memory_graphql_t.Act_skip_item, [ ("target", target) ])
   | Act_skip_line { offset } ->
-      (* [server_dashboard_http_keeper_memory_act.ml] parses integer ["offset"]. *)
-      `Assoc [ ("action", `String "skip_line"); ("offset", `Int offset) ]
+      (World_memory_graphql_t.Act_skip_line, [ ("offset", `Int offset) ])
+
+let encode_memory_act_request act =
+  let kind, fields = act_fields act in
+  `Assoc (("action", `String (world_memory_act_token kind)) :: fields)
 
 (* [store_fields] in [server_dashboard_http_keeper_memory_act.ml]. *)
 let decode_act_store json =
-  let* store = required_nonblank_string json "store" in
+  let* store = required_string_field json "store" in
+  let optional =
+    if String.equal store "stopped" then [ "stopped"; "expected_snapshot"; "observed_snapshot"; "raised" ]
+    else []
+  in
+  let* _ =
+    object_fields ~context:"memory recovery" ~required:[ "ok"; "keeper"; "action"; "store" ]
+      ~optional json
+  in
   match store with
   | "open" -> Ok Writer_open
   | "booting" -> Ok Writer_booting
@@ -325,19 +326,44 @@ let decode_act_store json =
       Ok (Writer_stopped reason)
   | other -> Error (Printf.sprintf "unknown memory store state %S" other)
 
-let decode_memory_act_answer ~status_code json =
+let decode_memory_act_answer ~keeper ~act ~status_code json =
+  let* ok = required_bool_field json "ok" in
+  let named () =
+    let* who = required_string_field json "keeper" in
+    let* action = required_string_field json "action" in
+    let expected = world_memory_act_token (fst (act_fields act)) in
+    if String.equal who keeper && String.equal action expected && String.trim keeper <> "" then Ok ()
+    else Error "memory recovery receipt for a different Keeper or action"
+  in
+  let has key = match json with `Assoc fields -> List.mem_assoc key fields | _ -> false in
+  let refusal () =
+    let* () = named () in
+    if ok || has "store" || has "error" then Error "inconsistent memory recovery refusal"
+    else
+      let* code = required_string_field json "code" in
+      if code <> "" && String.equal code (String.trim code) then Ok code
+      else Error "invalid memory recovery refusal code"
+  in
   match status_code with
   | 200 ->
+      let* () = named () in
       let* st = decode_act_store json in
-      Ok (Memory_act_done st)
+      if not ok then Error "inconsistent memory recovery receipt"
+      else Ok (Memory_act_done st)
   | 409 ->
-      let* code = required_nonblank_string json "code" in
+      let* code = refusal () in
       let* detail = optional_nonblank_string json "stopped" in
       Ok (Memory_act_refused { code; detail })
   | 400 ->
+      let* code = required_string_field json "code" in
       let* msg = required_nonblank_string json "error" in
-      Ok (Memory_act_invalid msg)
-  | 503 -> Ok Memory_act_no_writer
+      if ok || code <> "invalid_request" || has "keeper" || has "action" || has "store"
+      then Error "unexpected memory recovery request error"
+      else Ok (Memory_act_invalid msg)
+  | 503 ->
+      let* code = refusal () in
+      if String.equal code "no_writer_in_process" && not (has "stopped") then Ok Memory_act_no_writer
+      else Error "unexpected memory writer failure"
   | other ->
       Error
         (Printf.sprintf "unexpected status code %d for keeper memory act" other)

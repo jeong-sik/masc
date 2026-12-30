@@ -59,9 +59,10 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   let wait = Cmd.wait_for_post req in
   let say = publish_reply t ~epoch in
   let read decode = Executor_http.post_and_decode ~wait t ~path ~body ~decode in
-  let read_refusals decode ~refusal =
+  let read_status decode ~refusal =
     Executor_http.post_with_refusals ~wait t ~path ~body ~decode ~refusal
   in
+  let read_refusals decode ~refusal = read_status (fun _ -> decode) ~refusal in
   let read_mcp ~method_ ~tool_name decode =
     Executor_http.post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode
   in
@@ -148,10 +149,10 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       | Verdict_reject _ ->
           decided Decision_verification_rejected
             (Say.make ~ko:"검증 반려됨" ~en:"Verification rejected"))
-  | Post_memory_act { keeper; _ } ->
-      let decode status_code = Wire_world_memory.decode_memory_act_answer ~status_code in
-      let result = read_refusals (decode 200) ~refusal:(fun status -> Some (decode status)) in
-      say (Reply_memory_act { keeper; result })
+  | Post_memory_act { keeper; act; submission_id } ->
+      let decode status_code = Wire_world_memory.decode_memory_act_answer ~keeper ~act ~status_code in
+      let result = read_status decode ~refusal:(fun status -> Some (decode status)) in
+      say (Reply_memory_act { keeper; submission_id; result })
   | Post_models { changes; _ } ->
       say
         (Reply_models

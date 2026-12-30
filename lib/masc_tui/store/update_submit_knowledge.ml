@@ -199,11 +199,12 @@ let recovery_act form =
 let recover_memory form =
   let* act = recovery_act form in
   let keeper = Form.text form "memory_keeper" in
-  Form.close_and_post form
+  let m, req = Update_memory_recovery.begin_request ~keeper ~act form.m in
+  Form.close_and_post { form with m }
     (Say.make
        ~ko:("사서 기억 복구 전송 중: " ^ keeper)
        ~en:("Submitting memory recovery act: " ^ keeper))
-    (Cmd.Post_memory_act { keeper; act })
+    req
 
 let default_wiki_note = "TUI inline edit"
 

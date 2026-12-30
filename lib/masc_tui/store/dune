@@ -54,6 +54,7 @@
   update_slash_lanes
   update_slash_keeper
   update_slash_chat
+  update_memory_recovery
   update_reply_editor
   update_reply_keeper
   update_reply_lifecycle

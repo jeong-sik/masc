@@ -109,4 +109,4 @@ val decode_world_memory_writer :
 
 val encode_memory_act_request : memory_recovery_act -> Yojson.Safe.t
 val decode_memory_act_answer :
-  status_code:int -> Yojson.Safe.t -> (memory_act_answer, string) result
+  keeper:string -> act:memory_recovery_act -> status_code:int -> Yojson.Safe.t -> (memory_act_answer, string) result

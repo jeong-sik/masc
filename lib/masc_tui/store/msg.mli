@@ -373,6 +373,7 @@ type http_reply =
       (Wire_keeper_memory_health.keeper_memory_health_row list, http_error) result
   | Reply_memory_act of {
       keeper : string;
+      submission_id : int;
       result : (Wire_world_memory.memory_act_answer, http_error) result;
     }
   (* Keeper Context & Tool Calls *)

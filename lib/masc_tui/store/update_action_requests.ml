@@ -733,23 +733,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                     Rbac.Admin_only
                 with
                 | Rbac.Denied reason -> Notice.denied ~now reason m
-                | Rbac.Allowed ->
-                    ( Model.with_toast ~now ~level:Model.Toast_info
-                        (Say.make
-                           ~ko:("사서 기록기 재개 요청: " ^ keeper)
-                           ~en:
-                             ("Requesting librarian writer resume: "
-                              ^ keeper))
-                        m
-                    , [
-                        Cmd.Http_post
-                          {
-                            epoch = m.epoch;
-                            req =
-                              Cmd.Post_memory_act
-                                { keeper; act = Wire_world_memory.Act_resume };
-                          };
-                      ] ))
+                | Rbac.Allowed -> Update_memory_recovery.resume ~now ~keeper m)
             | None -> open_memory_act_modal m ~keeper_default:"")
         | Nav.Keepers
           when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
@@ -762,25 +746,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                     Rbac.Admin_only
                 with
                 | Rbac.Denied reason -> Notice.denied ~now reason m
-                | Rbac.Allowed ->
-                    ( Model.with_toast ~now ~level:Model.Toast_info
-                        (Say.make
-                           ~ko:("사서 기록기 재개 요청: " ^ name)
-                           ~en:
-                             ("Requesting librarian writer resume: " ^ name))
-                        m
-                    , [
-                        Cmd.Http_post
-                          {
-                            epoch = m.epoch;
-                            req =
-                              Cmd.Post_memory_act
-                                {
-                                  keeper = name;
-                                  act = Wire_world_memory.Act_resume;
-                                };
-                          };
-                      ] ))
+                | Rbac.Allowed -> Update_memory_recovery.resume ~now ~keeper:name m)
             | None -> (m, []))
         | Nav.Keepers
           when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)

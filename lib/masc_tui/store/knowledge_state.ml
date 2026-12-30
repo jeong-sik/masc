@@ -306,6 +306,7 @@ type t = {
   memory_diagram : memory_diagram_state option;
   memory_diagram_seq : int;
   memory_flow_mode : Masc_tui_ui.Memory_flow.chart_mode;
+  pending_memory_acts : int String_map.t;
   last_memory_act_answer : (string * Wire_world_memory.memory_act_answer) option;
   selected_index : int;
   scroll_offset : int;
@@ -414,6 +415,7 @@ let empty =
     memory_diagram = None;
     memory_diagram_seq = 0;
     memory_flow_mode = Masc_tui_ui.Memory_flow.Flow_io;
+    pending_memory_acts = String_map.empty;
     last_memory_act_answer = None;
     selected_index = 0;
     scroll_offset = 0;

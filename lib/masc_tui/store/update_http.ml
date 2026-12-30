@@ -142,8 +142,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_knowledge.keeper_memory_activity ~now ~keeper result m
   | Msg.Reply_keeper_memory_health result ->
       Update_http_knowledge.keeper_memory_health ~now result m
-  | Msg.Reply_memory_act { keeper; result } ->
-      Update_http_knowledge.memory_act ~now ~keeper result m
+  | Msg.Reply_memory_act { keeper; submission_id; result } ->
+      Update_http_knowledge.memory_act ~now ~keeper ~submission_id result m
   | Msg.Reply_keeper_context_turn_records { keeper; result } ->
       Update_http_keeper_context.keeper_context_turn_records ~now ~keeper result m
   | Msg.Reply_keeper_provider_input { keeper; turn_ref; result } ->

@@ -344,7 +344,24 @@ when no order calls the service.
 To connect several in one save, send them as `accounts`, an array of the same without
 the revision, beside `changes`: the changes to orders that go with them, or `[]`.
 
-`listed` takes `{ "account": "openrouter" }`. An official client has no such list.
+`listed` asks the server of a saved account for its models. An official client has
+no such list. For a choice made from `found`, send its revision and a fresh
+lowercase UUIDv7 for this read.
+
+```json
+{
+  "account": "openrouter",
+  "expected_revision": "<revision>",
+  "listing_id": "019ae144-abc1-7012-9012-abcdef987651"
+}
+```
+
+A changed file returns `revision_conflict` before the provider is contacted.
+Read the settings again and let the person choose. On success check `ok`,
+`listing_id`, `account` and `source_revision` against the choice before using
+`models`. A revision identifies the settings read for this call. It cannot
+guarantee the provider's offerings stay the same. Older callers can still
+send only `account` to ask about the current file without a revision check.
 
 `check` prints a line for each step as it answers. It asks the first account that
 is on, or the one in `accounts`:

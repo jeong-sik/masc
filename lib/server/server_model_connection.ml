@@ -402,15 +402,7 @@ let answering_address ~credential address =
   first_listing connection (Option.to_list (versioned address) @ [ address ])
 ;;
 
-let account_of_body body =
-  let* body = Server_json_object_body.fields body in
-  let request = `Assoc body in
-  let* _ = Fields.object_fields ~context:"the request" ~required:[ "account" ] request in
-  nonempty request "account"
-;;
-
-let listed ~base_path account =
-  let* config = settings ~base_path in
+let listed ~config account =
   let* provider =
     Runtime_schema.provider_of_id config account
     |> Option.to_result ~none:(Unfit (Printf.sprintf "no account is called %S" account))

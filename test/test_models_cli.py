@@ -94,9 +94,9 @@ class Commands(unittest.TestCase):
             [str(MASC), 'setup', '--no-browser', '--base-path', str(self.base), '--port', port],
             env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
 
-    def running_server(self, *checks):
-        """A server that runs the workspace. It gives the next of `checks` to each check, and SAVED
-        to every other request. What it is sent, in turn, and its port."""
+    def running_server(self, *checks, listings=()):
+        """The next stream or listing per read, and SAVED to other requests."""
+        listings = iter(listings)
         sent, checks = [], list(checks)
 
         class Server(BaseHTTPRequestHandler):
@@ -115,7 +115,9 @@ class Commands(unittest.TestCase):
 
             def do_POST(self):
                 sent.append((self.path, json.loads(self.rfile.read(int(self.headers['content-length'])))))
-                if self.path == '/api/v1/runtime/models/check':
+                if self.path == '/api/v1/runtime/models/listed':
+                    self.answer(json.dumps(next(listings)))
+                elif self.path == '/api/v1/runtime/models/check':
                     rows = checks.pop(0)
                     if callable(rows):
                         rows = rows(sent[-1][1])
@@ -226,6 +228,13 @@ steps = [{ service = "own", model = "tiny" }]
                          [dict(code='already_connected', account='own-server')])
         listed = [dict(row, takes_images=None, efforts=None, thinking_switch=False) for row in models]
         self.assertEqual(self.models('listed', dict(account='own-server')), [dict(models=listed)])
+        request = dict(account='own-server', listing_id='019ae144-abc1-7012-9012-abcdef987651',
+                       expected_revision=own['revision'])
+        self.assertEqual(self.models('listed', request), [dict(
+            ok=True, account='own-server', listing_id=request['listing_id'],
+            source_revision=own['revision'], models=listed)])
+        [conflict] = self.models('listed', dict(request, expected_revision='a' * 64), status=1)
+        self.assertEqual(conflict['code'], 'revision_conflict')
         tiny = {'service': 'own-server', 'model': server.MODEL}
         saved = self.connect(
             [dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
@@ -290,6 +299,30 @@ steps = [{ service = "own", model = "tiny" }]
                                 ('/api/v1/runtime/models/check', dict(steps=[OPUS, OPUS]))])
         self.assertEqual(self.settings.read_text(), SETTINGS,
                          'the command wrote the file under a running server')
+
+    def test_listed_requires_the_same_read_from_the_running_server(self):
+        request = dict(account='own', listing_id='019ae144-abc1-7012-9012-abcdef987651',
+                       expected_revision='b' * 64)
+        row = dict(model='small', window=8192, takes_tools=True, takes_images=None,
+                   efforts=['low', 'high'], thinking_switch=False)
+        answer = dict(ok=True, account='own', listing_id=request['listing_id'],
+                      source_revision=request['expected_revision'], models=[row])
+        invalid = [dict(models=[row]), dict(answer, ok=False), dict(answer, error='declined'),
+                   dict(answer, listing_id='other'), dict(answer, source_revision='c' * 64),
+                   dict(answer, account='elsewhere'), dict(answer, models=[row, row]),
+                   dict(answer, models=[dict(row, window=-1)]),
+                   dict(answer, models=[dict(row, takes_images='yes')]),
+                   dict(answer, models=[dict(row, efforts=['high', 'high'])]),
+                   dict(answer, models=[dict(model='missing')])]
+        sent, port = self.running_server(listings=[*invalid, answer, dict(answer, models=[])])
+        for reply in invalid:
+            with self.subTest(reply=reply):
+                [refusal] = self.models('listed', request, port, status=1)
+                self.assertIn('error', refusal)
+                self.assertNotIn('models', refusal)
+        self.assertEqual(self.models('listed', request, port), [answer])
+        self.assertEqual(self.models('listed', request, port), [dict(answer, models=[])])
+        self.assertEqual(sent, [('/api/v1/runtime/models/listed', request)] * (len(invalid) + 2))
 
     def test_check_holds_the_selected_file_locally_and_through_a_server(self):
         check_id = '019ae144-abc1-7012-9012-abcdef987654'

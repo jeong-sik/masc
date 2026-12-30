@@ -342,9 +342,19 @@ class Simulcast:
             # combine the new picture with the previous speaker's sound.
             current = self.latest()
             if current and current.programme.cue == cue:
+                # A stalled encoder can be several seconds behind the live
+                # publisher. Do not backdate a new title into silent blocks
+                # before its cue. Use the same sample rounding and phase as
+                # the soundtrack, including a cut within the current block.
+                start = current.programme.start
+                if start is not None and start > at:
+                    lead = round((start - (at + self._advance)) * RATE)
+                    if lead >= RATE // self.picture.fps or start > self.clock():
+                        return None, self.sound.silence
                 return current, block
             if (not frame and not current) or loop.time() >= cut_deadline:
-                return current, self.sound.silence
+                # The new picture has not been checked against this slot.
+                return None, self.sound.silence
             frame = current
 
     async def _encode(self, process: asyncio.subprocess.Process, sender: socket.socket, bars: bytes, folder: Path) -> None:

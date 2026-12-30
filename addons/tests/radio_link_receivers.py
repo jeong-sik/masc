@@ -215,11 +215,12 @@ def listener_ports(radio: int, names: tuple[str, ...]) -> dict[str, int]:
 def receiver_command(source: list[str], output: Path, *, interrupted: bool) -> list[str]:
     # A millisecond MP4 edit list truncates a 512-sample delay to 480.
     # Keep every 48 kHz tick, including when FFmpeg closes at four seconds.
-    stop = ["-t", "4"] if interrupted else []
+    # A normal receiver still runs the command from the operator guide.
+    stop = ["-t", "4", "-movie_timescale", "48000"] if interrupted else []
     return [
         "ffmpeg", "-nostdin", "-loglevel", "error", "-n", *source,
         "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", *stop,
-        "-movie_timescale", "48000", str(output),
+        str(output),
     ]
 
 

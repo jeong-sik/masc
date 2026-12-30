@@ -77,12 +77,14 @@ let arrived ~now result (m : Model.t) =
         Models_store.arrived ~now:m.freshness.last_wall_unix ~observed_at:now settings before
       in
       let models, first = Models_connect_keys.at_the_first_read ~before settings models in
-      act (models, requests @ first) m
+      let models, key_check = Models_joining.key_settings_arrived settings models in
+      act (models, requests @ first @ key_check) m
   | Error err ->
       let ko = "모델 설정 조회" and en = "Model settings fetch" in
       let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
       let fail (m : Model.t) =
-        with_models (Models_store.failed failure m.runtime.models) m
+        let models = Models_store.failed failure m.runtime.models in
+        with_models (Models_joining.key_settings_failed models) m
       in
       Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail err m
 
@@ -147,9 +149,39 @@ let connections ~now =
   take ~now ~ko:"연결할 계정 찾기" ~en:"Finding accounts to connect"
     Models_joining.connections
 
-let key_replaced ~now ~attempt =
-  take ~now ~ko:"계정 키 교체" ~en:"Replacing the key of an account"
-    (Models_joining.key_replaced ~attempt)
+let key_replaced ~now ~attempt
+    (result : (Runtime_commit_wire.Credential.t, Msg.http_error) result) (m : Model.t) =
+  let ko = "계정 키 교체" and en = "Replacing the key of an account" in
+  let confirmed result = take ~now ~ko ~en (Models_joining.key_replaced ~attempt) result m in
+  let check message =
+    act (Models_joining.check_key_before_retry ~attempt message m.runtime.models) m
+  in
+  match result with
+  | Ok saved ->
+      (match saved.durability_unconfirmed, saved.lock_release_unconfirmed with
+       | false, false ->
+           confirmed (Ok (Runtime_commit_wire.config_source_revision_to_string saved.source_revision))
+       | disk, lock ->
+           let issues =
+             (if disk then [ Say.make ~ko:"디스크 저장 미확인" ~en:"Durability unconfirmed" ] else [])
+             @ (if lock then [ Say.make ~ko:"잠금 해제 미확인" ~en:"Lock release unconfirmed" ] else [])
+           in
+           check (Say.concat ~sep:" · "
+             (Say.make ~ko:"키 설정 반영됨 · 계정 검사 전" ~en:"Key configured · account not checked"
+              :: issues)))
+  | Error err ->
+      match Msg.write_outcome err with
+      | Write_refused -> confirmed (Error err)
+      | Write_unknown ->
+          let message =
+            Say.make ~ko:"키 교체 결과를 확인할 수 없습니다. 다시 입력하기 전에 계정을 확인하세요."
+              ~en:"Key replacement unconfirmed. Check the account before entering the key again."
+          in
+          let m, reads = check message in
+          let m, cmds =
+            Update_incident.record_http_incident ~now ~source ~context:(Say.make ~ko ~en) err m
+          in
+          m, cmds @ reads
 
 (* A login that is not stopped here ends when the server sees that nobody
    follows it. *)

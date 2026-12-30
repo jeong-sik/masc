@@ -18,6 +18,7 @@ import { newSince, type connectAccount, type Connected, type Connecting } from '
 import { placing, putFor, toSend, type PlacePlan, type Put } from './connect-plan'
 import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
 import { afterEvent, STARTING, type Sent } from './login-view'
+import type { CredentialReceipt } from '../../../api/dashboard-runtime'
 import type { replaceKey } from './replace-key'
 import { IDLE, questionOf, type Act, type Check, type KeyResult, type RowAccount, type RowOutcome, type RowState, type ToConnect, type Undone } from './row-state'
 import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
@@ -121,9 +122,9 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
   }
   const fail = (row: string, attempt: Attempt, act: Act, why: Undone): void => tell(row, attempt, { kind: 'undone', act, why })
 
-  async function ask({ put, signal }: Attempt, account: RowAccount): Promise<void> {
+  async function ask({ put, signal }: Attempt, account: RowAccount, verifiedSettings?: ModelSettings): Promise<void> {
     put({ phase: IDLE.phase, account: { ...account, check: ASKING } })
-    const settings = await server.stored()
+    const settings = verifiedSettings ?? await server.stored()
     if (signal.aborted) return
     const step = settings && stepToAsk(settings, account.name, account.first)
     const say = (check: Check) => put({ account: { ...account, check } })
@@ -260,11 +261,11 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const account = inHand(row, name)
       const attempt = begin(row, { phase: { kind: 'busy', act: 'replace_key' } })
       const shown = await server.stored()
-      const done = await server.line.sendUndrawn<'replaced' | 'unheard', 'overtaken'>(async ({ revision }) => {
+      const done = await server.line.sendUndrawn<CredentialReceipt, 'overtaken'>(async ({ revision }) => {
         // The account can have another address in newer settings, and a key that went there is not taken back.
         if (revision !== shown?.revision) return { kind: 'refused', refusals: ['overtaken'] }
         return server.replaceKey(revision, name, key)
-      }, (now) => (now.revision === shown?.revision ? null : 'unheard'))
+      })
       if (done.kind === 'unconfirmed') {
         tell(row, attempt, { kind: 'unheard', act: 'replace_key' })
         return 'unconfirmed'
@@ -273,10 +274,17 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
         fail(row, attempt, 'replace_key', done.kind === 'refused' ? { kind: 'overtaken', held: {} } : done)
         return 'rejected'
       }
-      // The settings have moved on, which they do for a key as for anything else.
-      if (done.value === 'unheard') tell(row, attempt, { kind: 'unheard', act: 'replace_key' })
-      await ask(attempt, account)
-      return done.value === 'unheard' ? 'unconfirmed' : 'accepted'
+      const current = await server.stored()
+      const { sourceRevision, durabilityUnconfirmed, lockReleaseUnconfirmed } = done.value
+      const changed = current?.revision !== sourceRevision
+      // Only the revision returned for this write can identify the replacement.
+      if (!current || changed || durabilityUnconfirmed || lockReleaseUnconfirmed) {
+        tell(row, attempt, { kind: 'key_warning', changed, durabilityUnconfirmed, lockReleaseUnconfirmed })
+        return 'unconfirmed'
+      }
+      if (attempt.signal.aborted) return 'unconfirmed'
+      await ask(attempt, account, current)
+      return 'accepted'
     },
     async place(row, plan) {
       const { account, outcome: told } = stateOf(row)

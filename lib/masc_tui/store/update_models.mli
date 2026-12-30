@@ -43,7 +43,7 @@ val connections :
 val key_replaced :
   now:Clock.Mono.t ->
   attempt:int ->
-  (unit, Msg.http_error) result ->
+  (Runtime_commit_wire.Credential.t, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

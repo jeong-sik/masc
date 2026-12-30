@@ -181,3 +181,58 @@ module Commit = struct
     Ok { source_revision; order; durability; lock_warnings }
   ;;
 end
+
+module Credential = struct
+  type t =
+    { source_revision : config_source_revision
+    ; order : config_commit_order
+    ; durability_unconfirmed : bool
+    ; lock_release_unconfirmed : bool
+    }
+
+  let to_yojson ~provider_id ~expected_source_revision (commit : Commit.t) =
+    let durability_unconfirmed =
+      match commit.durability with Durable -> false | Durability_unconfirmed _ -> true
+    in
+    `Assoc
+      [ "ok", `Bool true
+      ; "configured", `Bool true
+      ; "verification", `String "not_run"
+      ; "provider_id", `String provider_id
+      ; "expected_source_revision", `String (config_source_revision_to_string expected_source_revision)
+      ; "source_revision", `String (config_source_revision_to_string commit.source_revision)
+      ; "order", `String (config_commit_order_to_string commit.order)
+      ; "durability_unconfirmed", `Bool durability_unconfirmed
+      ; "lock_release_unconfirmed", `Bool (not (List.is_empty commit.lock_warnings))
+      ]
+  ;;
+
+  let of_yojson ~provider_id ~expected_source_revision json =
+    let* field = exact_wire_fields ~what:"credential save"
+      [ "ok"; "configured"; "verification"; "provider_id"; "expected_source_revision"
+      ; "source_revision"; "order"; "durability_unconfirmed"; "lock_release_unconfirmed"
+      ] json in
+    let flag key =
+      let* value = field key in
+      match value with
+      | `Bool b -> Ok b
+      | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ ->
+          Error ("expected a boolean for " ^ key)
+    in
+    let* ok = flag "ok" in
+    let* configured = flag "configured" in
+    let* verification = field "verification" in
+    let* provider = field "provider_id" in
+    let* previous = Result.bind (field "expected_source_revision") Commit.source_revision_of_yojson in
+    let* source_revision = Result.bind (field "source_revision") Commit.source_revision_of_yojson in
+    let* order = Result.bind (field "order") Commit.order_of_yojson in
+    let* durability_unconfirmed = flag "durability_unconfirmed" in
+    let* lock_release_unconfirmed = flag "lock_release_unconfirmed" in
+    if ok && configured && Yojson.Safe.equal verification (`String "not_run")
+       && String.trim provider_id <> "" && Yojson.Safe.equal provider (`String provider_id)
+       && String.equal (config_source_revision_to_string previous) expected_source_revision
+       && not (equal_config_source_revision source_revision previous)
+    then Ok { source_revision; order; durability_unconfirmed; lock_release_unconfirmed }
+    else Error "The credential save did not match this account and revision"
+  ;;
+end

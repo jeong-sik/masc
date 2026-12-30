@@ -48,8 +48,10 @@ let add_routes router =
                      match Runtime_setup_credentials.apply_to_provider ~runtime_config_path ~provider_id
                        ~expected_source_revision pending with
                      | Error error -> reject (Runtime_setup_credentials.error_message error)
-                     | Ok _ -> Http.Response.json_value ~request:req
-                         (`Assoc ["ok", `Bool true; "configured", `Bool true;
-                                  "verification", `String "not_run"]) reqd))
+                     | Ok receipt ->
+                         let commit = Runtime_config_projection.Config_commit_wire.of_receipt receipt in
+                         Http.Response.json_value ~request:req
+                           (Runtime_commit_wire.Credential.to_yojson ~provider_id
+                              ~expected_source_revision commit) reqd))
                 | _ -> reject "Select a configured provider and enter its API key.")
              | _ -> reject "Expected a provider selection and API key."))

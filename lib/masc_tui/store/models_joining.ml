@@ -204,11 +204,11 @@ let key_replaced ~attempt result : step =
  fun t ->
   let reads = [ Models_request.Settings Read ] in
   match waits ~attempt t, result with
-  | Some (account, _, _), Ok () -> try_again account t
+  | Some _, Ok revision -> (Models_store.key_revision_check (Some (attempt, revision)) t, reads)
   | Some (_, entry, behind), Error why ->
       let entry = Models_entry.sent None entry in
       (Models_store.change (Get_in { entry; behind }) (Models_store.tell why t), reads)
-  | None, Ok () -> (t, reads)
+  | None, Ok _ -> (t, reads)
   (* What is open now is about something else, so it is not said there. *)
   | None, Error why ->
       let failed =
@@ -216,6 +216,39 @@ let key_replaced ~attempt result : step =
       in
       let says = Say.concat ~sep:" " [ failed; why ] in
       ((if Option.is_none t.panel then Models_store.tell says t else t), reads)
+
+let check_key_before_retry ~attempt reason (t : Models_store.t) =
+  let t =
+    match waits ~attempt t with
+    | Some _ -> Models_store.tell reason (Models_store.close t)
+    | None when Option.is_none t.panel -> Models_store.tell reason t
+    | None -> t
+  in
+  t, [ Models_request.Settings Read ]
+
+let key_not_checked =
+  Say.make ~ko:"저장 판본이 확인되지 않아 계정을 검사하지 않았습니다."
+    ~en:"The saved revision could not be confirmed. The account was not checked."
+
+let key_settings_failed (t : Models_store.t) =
+  match t.key_revision_check with
+  | None -> t
+  | Some (attempt, _) ->
+      let t = Models_store.key_revision_check None t in
+      if Option.is_some (waits ~attempt t) then
+        fst (check_key_before_retry ~attempt key_not_checked t)
+      else t
+
+let key_settings_arrived (settings : Wire_models.t) (t : Models_store.t) =
+  match t.key_revision_check with
+  | None -> (t, [])
+  | Some (attempt, revision) ->
+      let matches (current : Wire_models.t) = String.equal current.revision revision in
+      match waits ~attempt t with
+      | Some (account, _, _)
+        when matches settings && Option.exists matches (Observed.to_option t.settings) ->
+          Models_store.try_out Got_into (Account account) (Models_store.key_revision_check None t)
+      | Some _ | None -> (key_settings_failed t, [])
 
 let check ~attempt heard : step =
  fun t ->
@@ -268,7 +301,7 @@ let listed ~account (result : (Wire_model_listing.answer, Say.t) result) : step 
 (* {1 The connection} *)
 
 let lost ~reason t =
-  let t = Models_store.lost ~reason t in
+  let t = Models_store.lost ~reason (Models_store.key_revision_check None t) in
   let after (t, (_ : Models_request.t list)) = t in
   match t.panel with
   | Some (Connect (Reading _)) -> after (connections (Error reason) t)
@@ -278,7 +311,7 @@ let lost ~reason t =
       after (login_known ~attempt ~login (Error reason) t)
   | Some (Get_in { entry = { way = Key { attempt = Some attempt; _ }; into = Again _ }; _ })
     ->
-      after (key_replaced ~attempt (Error reason) t)
+      after (check_key_before_retry ~attempt reason t)
   | Some (Check { attempt; progress = Asking; _ }) ->
       after (check_ended ~attempt ~may_be_asked:true (Error reason) t)
   | Some (Model choice) ->

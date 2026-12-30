@@ -177,6 +177,13 @@ export function outcomeWords(outcome: RowOutcome, settings: ModelSettings): stri
       return [resolveCopy(FAILED[outcome.act]), ...reasonsOf(outcome.why, settings)].join(' ')
     case 'unheard':
       return resolveCopy(UNKNOWN[outcome.act])
+    case 'key_warning':
+      return [
+        say('키 설정이 반영됐습니다. 계정은 검사하지 않았습니다.', 'Key configured. The account has not been checked.'),
+        outcome.changed && say('현재 설정이 저장한 버전과 일치하는지 확인하지 못했습니다.', 'Could not confirm the saved revision is still current.'),
+        outcome.durabilityUnconfirmed && say('디스크 저장 미확인', 'Durability unconfirmed'),
+        outcome.lockReleaseUnconfirmed && say('잠금 해제 미확인', 'Lock release unconfirmed'),
+      ].filter(Boolean).join(' ')
     case 'perhaps': {
       const { ko, en } = accountName(settings, outcome.account)
       return say(

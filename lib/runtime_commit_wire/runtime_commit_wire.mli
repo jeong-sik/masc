@@ -69,3 +69,24 @@ module Commit : sig
       unconfirmed one with a blank detail, or a warning {!config_lock_warning_of_yojson}
       refuses is an error. *)
 end
+
+(** The setup route does not disclose secret paths, configuration text,
+    or filesystem diagnostics. Saving a key does not verify the account. *)
+module Credential : sig
+  type t = private
+    { source_revision : config_source_revision
+    ; order : config_commit_order
+    ; durability_unconfirmed : bool
+    ; lock_release_unconfirmed : bool
+    }
+
+  val to_yojson :
+    provider_id:string -> expected_source_revision:config_source_revision ->
+    Commit.t -> Yojson.Safe.t
+
+  val of_yojson :
+    provider_id:string -> expected_source_revision:string ->
+    Yojson.Safe.t -> (t, string) result
+  (** Fail if the reply is for another account or an older edit. The
+      private key file gets a fresh path on every replacement. *)
+end

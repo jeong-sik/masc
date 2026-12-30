@@ -58,7 +58,8 @@ export type KeyResult = 'accepted' | 'rejected' | 'unconfirmed'
 export type RowOutcome =
   /** `lost` are the steps the server says would go with the account, where a person has not agreed to just those. */
   | { readonly kind: 'undone'; readonly act: Act; readonly why: Undone; readonly lost?: Lost }
-  /** No answer came, and the settings do not tell whether it was done. An account that is here is asked then. */
+  | { readonly kind: 'key_warning'; readonly changed: boolean; readonly durabilityUnconfirmed: boolean; readonly lockReleaseUnconfirmed: boolean }
+  /** No answer came, and the settings do not tell whether it was done. */
   | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'sign_in_again' | 'replace_key' | 'connect' | 'take_back' }
   /** No answer came to a connection, and this account is new since. Only the person can say whether it is theirs. */
   | { readonly kind: 'perhaps'; readonly account: string; readonly put: Put; readonly first: FirstModel | null }

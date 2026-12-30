@@ -95,9 +95,20 @@ steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
     let expected = Runtime_config_projection.config_source_revision_of_text original in
     let pending = match Runtime_setup_credentials.save ~secret:"committed-fixture-key" () with
       | Ok pending -> pending | Error error -> fail (Runtime_setup_credentials.error_message error) in
-    (match Runtime_setup_credentials.apply_to_provider ~runtime_config_path:path
-      ~provider_id:"deepseek" ~expected_source_revision:expected pending with
-     | Ok _ -> () | Error error -> fail (Runtime_setup_credentials.error_message error));
+    let receipt =
+      match Runtime_setup_credentials.apply_to_provider ~runtime_config_path:path
+        ~provider_id:"deepseek" ~expected_source_revision:expected pending with
+      | Ok receipt -> receipt | Error error -> fail (Runtime_setup_credentials.error_message error)
+    in
+    let module Wire = Runtime_commit_wire in
+    let answer = Wire.Credential.to_yojson ~provider_id:"deepseek" ~expected_source_revision:expected
+        (Runtime_config_projection.Config_commit_wire.of_receipt receipt) in
+    let saved = match Wire.Credential.of_yojson ~provider_id:"deepseek"
+        ~expected_source_revision:(Wire.config_source_revision_to_string expected) answer with
+      | Ok saved -> saved | Error message -> fail message in
+    check bool "the returned revision belongs to the settings on disk" true
+      (Wire.equal_config_source_revision saved.source_revision
+         (Wire.config_source_revision_of_text (In_channel.with_open_bin path In_channel.input_all)));
     Runtime_setup_credentials.remove_uncommitted pending;
     let reference = Runtime_setup_credentials.reference_path pending in
     check bool "actual apply retains the pending file" true (Sys.file_exists reference);

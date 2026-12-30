@@ -1,0 +1,53 @@
+open Masc_tui_core
+open Masc_tui_store
+
+module Wire = Runtime_commit_wire
+
+let replace_key () =
+  let model = Model.initial ~auth_session:Rbac.admin_session () in
+  let provider_id = "chosen" in
+  let expected_source_revision = Wire.config_source_revision_of_text "[before]" in
+  let revision = Wire.config_source_revision_to_string expected_source_revision in
+  let secret = "fixture-only" in
+  let command = Cmd.Post_model_account_key { account = provider_id; key = secret; revision; attempt = 4 } in
+  let receipt ~source_revision ~durability ~lock_warnings =
+    Wire.Commit.make ~source_revision ~order:(Wire.next_config_commit_order None)
+      ~durability ~lock_warnings
+    |> Wire.Credential.to_yojson ~provider_id ~expected_source_revision
+  in
+  let source_revision = Wire.config_source_revision_of_text "[after]" in
+  let saved = receipt ~source_revision ~durability:Wire.Durable ~lock_warnings:[] in
+  let warning =
+    receipt ~source_revision
+      ~durability:(Wire.Durability_unconfirmed { detail = "/private/path" })
+      ~lock_warnings:[ Wire.Config_lock_release_unconfirmed secret ] in
+  let change key value =
+    `Assoc ((key, value) :: List.remove_assoc key (Yojson.Safe.Util.to_assoc saved))
+  in
+  let open Wire.Credential in
+  Test_app_writes.with_writes @@ fun post ->
+  let check body expected =
+    let reply, _, commands = post model command body in
+    let flags = match reply with
+      | Msg.Reply_model_account_key { attempt = 4; result } ->
+          Result.to_option result
+          |> Option.map (fun (saved : t) -> saved.durability_unconfirmed, saved.lock_release_unconfirmed)
+      | _ -> Alcotest.fail "wrong credential reply" in
+    Alcotest.(check (option (pair bool bool))) "commit identity and independent warnings" expected flags;
+    Alcotest.(check bool) "no automatic replay or provider call from a closed editor" true
+      (Cmd.reads Cmd.Get_model_settings commands
+       && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands))
+  in
+  check saved (Some (false, false));
+  check warning (Some (true, true));
+  List.iter (fun body -> check body None)
+    [ `Assoc [ "ok", `Bool true ]; change "configured" (`Bool false);
+      change "provider_id" (`String "other"); change "verification" (`String "passed");
+      change "expected_source_revision" (`String (String.make 64 'b'));
+      change "source_revision" (`String revision); change "order" (`String "0");
+      change "order" (`String "9223372036854775808"); change "secret" (`String secret);
+      change "durability_unconfirmed" `Null; change "error" (`String "failed") ]
+
+let suites =
+  [ "model_account_writes",
+    [ Alcotest.test_case "credential commit and revision" `Quick replace_key ] ]

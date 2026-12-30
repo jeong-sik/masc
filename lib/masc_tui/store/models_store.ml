@@ -15,6 +15,7 @@ type t = {
   save : Models_save.t;
   asked : Models_asked.t;
   unseen : connected option;
+  key_revision_check : (int * string) option;
   numbered : int;
   workspace : Wire_common.workspace_identity option;
 }
@@ -31,6 +32,7 @@ let empty =
     save = Models_save.quiet;
     asked = [];
     unseen = None;
+    key_revision_check = None;
     numbered = 0;
     workspace = None;
   }
@@ -236,6 +238,8 @@ let sign_in into ~behind t =
   (show (Get_in { entry; behind }) t, [ Models_request.Sign_in { attempt; into } ])
 
 (* {1 Reading} *)
+
+let key_revision_check pending t = { t with key_revision_check = pending }
 
 let reserve read t = { t with settings = Observed.reserve read t.settings }
 let invalidate t = { t with settings = Observed.invalidate t.settings }

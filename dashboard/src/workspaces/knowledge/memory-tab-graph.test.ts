@@ -203,7 +203,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const completed = await view.findByText(/읽은 기억의 검토를 마쳤습니다/)
     expect(completed.closest('dd')).not.toBeNull()
     expect(refresh().getAttribute('aria-disabled')).toBe('false')
-    expect(view.queryByText(/the ledger is locked/)).toBeNull())
+    expect(view.queryByText(/the ledger is locked/)).toBeNull()
   })
 
   it('uses the active route for the map, list and jobs on the same screen across session changes', async () => {

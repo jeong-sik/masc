@@ -436,13 +436,16 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   // the decision for dynamic_context differs from the recall decision.
   const id = 'sha256:' + 'a'.repeat(64)
   const samples = captures.filter(({ index }) => [4, 3, 1].includes(index.absolute_turn))
+  const sampleTime = turn => samples.find(s => s.index.absolute_turn === turn).index.captured_at
+  const latest = sampleTime(3)
+  const first = sampleTime(1) - 3600
   entries.splice(0, entries.length, ...samples.map(({ index }) => ({ ...index, ordinary_memory_ids: [id] })))
   await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
     const req = route.request()
     switch (graphqlOperation(req.url(), { body: req.postData() })) {
       case KEEPER_MEMORY_FACTS_GQL_OP:
         return route.fulfill({ json: keeperMemoryFactsFromLegacy({ ordinary: { present: true, facts: [
-          { memory_id: id, claim: samples[0].body.blocks[0].text, category: 'lesson' },
+          { memory_id: id, claim: samples[0].body.blocks[0].text, category: 'lesson', first_seen: first, last_seen: latest },
         ] }, source_bound: { present: false } }, keeper) })
       case KEEPER_MEMORY_JOURNAL_GQL_OP:
         return route.fulfill({ json: keeperMemoryJournalFromLegacy({ entries: [], activity: { events: [] } }, keeper) })
@@ -451,9 +454,10 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   })
   await page.route(url => url.origin === origin && url.pathname === base + 'turn-transcript', route => {
     const turn_ref = new URL(route.request().url()).searchParams.get('turn_ref')
+    const at = samples.find(s => s.index.turn_ref === turn_ref).index.captured_at
     return route.fulfill({ json: { schema: 'masc.keeper.turn-transcript.v2', keeper, turn_ref,
-      source: 'keeper_chat_store', found: true, user: [{ role: 'user', content: '무엇을 기록하면 될까요?', ts: 1 }],
-      assistant: [{ role: 'assistant', content: '관측 일지를 확인해 볼게요.', ts: 2 }] } })
+      source: 'keeper_chat_store', found: true, user: [{ role: 'user', content: '무엇을 기록하면 될까요?', ts: at - 60 }],
+      assistant: [{ role: 'assistant', content: '관측 일지를 확인해 볼게요.', ts: at + 30 }] } })
   })
   await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'memory'))
   const reader = page.locator('.km-reading')
@@ -467,6 +471,19 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
       [samples.find(item => item.index.absolute_turn === turn).index.turn_ref])
     assert.equal(await reader.evaluate(el => el.scrollWidth > el.clientWidth + 1), false)
     await capture(page, size + '-keeper-memory-' + action)
+    const at = sampleTime(turn)
+    const details = reader.locator('details.km-times')
+    assert.equal(await details.locator('summary span').count(), at < latest ? 1 : 0)
+    await details.locator('summary').click()
+    await details.locator('time').last().waitFor()
+    assert.deepEqual(await details.locator('time').evaluateAll(rows => rows.map(el => Date.parse(el.dateTime) / 1000)),
+      [at, first, latest, at - 60, at + 30])
+    assert.equal(await reader.evaluate(el => el.scrollWidth > el.clientWidth + 1), false)
+    if (at < latest) {
+      await details.scrollIntoViewIfNeeded()
+      await capture(page, size + '-keeper-memory-times')
+    }
+    await details.locator('summary').click()
   }
   assert.equal(bodyReads, readsBeforeExpansion)
   await reader.getByRole('button', { name: '기억 조립본 보기' }).click()

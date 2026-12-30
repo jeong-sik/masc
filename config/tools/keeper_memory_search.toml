@@ -3,7 +3,7 @@ domain = "memory"
 description = """
 Search Keeper memory. Nothing is restored. Check dates, scope, basis and original evidence before use.
 Whole query first, then all terms, then partial hits, ranked within the latter groups. On current pages, selection_evidence.match_reasons follows result order. query_terms is partial. Short ASCII names (1–2 letters/digits) require word boundaries. Exact file path or basename is case-sensitive.
-Ordinary current facts have memory_id for supersession. Use only current_memory_snapshot IDs as derivation premises. first_seen and last_seen record observations. Matching file claims are rechecked. source_verification.invalidated_sources reports removals. Page invalidated_sources_artifact with keeper_artifact_read if needed.
+Ordinary current facts have memory_id for supersession. Use only current_memory_snapshot IDs as derivation premises. first_seen and last_seen date memory records and can be inherited. Check the source for event time. Matching file claims are rechecked. source_verification.invalidated_sources reports removals. Page invalidated_sources_artifact with keeper_artifact_read if needed.
 Check ranking_unavailable, incomplete source_verification and memory_log_unreadable_lines before inferring absence. total_candidates counts stored claims. Removed facts pre-dating the commit log are missing."""
 
 [[params]]

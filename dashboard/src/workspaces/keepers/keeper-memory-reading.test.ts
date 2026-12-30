@@ -63,6 +63,38 @@ it('uses the first usable capture without reordering or dropping turn identities
   expect(rows[0]?.appearances.map(t => t.turn.turn_ref)).toEqual(['trace#3', 'trace#2'])
 })
 
+it('compares only the chosen turn to the current record, independently of chat access', async () => {
+  const facts = await factsOf({ ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Kept across turns', first_seen: 50, last_seen: 200 },
+  ] } })
+  const entries = [300, 200, 100, 1e18].map((captured_at, i) => ({
+    turn_ref: 'trace#' + (4 - i), absolute_turn: 4 - i, trace_id: 'trace', captured_at,
+    ordinary_memory_ids: [a], block_count: 0, total_block_bytes: 0,
+    assembled_bytes: 0, has_assembled: false, has_system_prompt: false, system_prompt_bytes: 0, blocks: [],
+  }))
+  const captures = decodePromptCaptureIndex({
+    schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: entries.length, skipped_rows: 0, entries,
+  })
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts} journal=${null}
+    captures=${captures} query="" canReadChat=${false} dive=${vi.fn()} />`)
+  const pick = view.getByRole('combobox', { name: '기억이 등장한 턴' })
+  const times = () => Array.from(view.container.querySelectorAll('.km-times dd'), cell => {
+    const stamp = cell.querySelector('time')?.dateTime
+    return stamp ? Date.parse(stamp) / 1000 : null
+  })
+  const later = () => view.container.querySelector('.km-times summary span') !== null
+  expect(times()).toEqual([300, 50, 200])
+  expect(later()).toBe(false)
+  for (const [i, at] of [200, 100, null].entries()) {
+    fireEvent.change(pick, { target: { value: 'trace#' + (3 - i) } })
+    expect(times()).toEqual([at, 50, 200])
+    expect(later()).toBe(at === 100)
+  }
+  expect(request).not.toHaveBeenCalled()
+})
+
 it('finds an unlinked fact with last_seen 0 by its text', async () => {
   const facts = await factsOf({ ordinary: { present: true, facts: [
     { memory_id: a, claim: 'Unlinked archive', last_seen: 0 },

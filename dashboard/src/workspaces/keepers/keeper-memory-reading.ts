@@ -1,6 +1,7 @@
 import { memoryInstant } from '../knowledge/memory-time'
 import { html } from '../../lib/html'
 import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
@@ -12,7 +13,7 @@ import {
 import { apiGet, type ApiError } from '../../core/transport'
 import { currentUiLang } from '../../lib/copy'
 import type { Result } from '../../lib/result'
-import { decodeTurnTranscript } from '../../api/dashboard-turn-records'
+import { decodeTurnTranscript, type TurnTranscriptLine } from '../../api/dashboard-turn-records'
 import { boardMemorySourceHref, labelForActivityKind, type KeeperGraphEvent } from '../knowledge/memory-graph-model'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
@@ -102,22 +103,48 @@ function CapturedMemoryText({ keeper, turn }: { keeper: string; turn: PromptCapt
   </div>`
 }
 
-function TurnScene({ keeper, turn, canReadChat }: { keeper: string; turn: PromptCaptureIndexEntry; canReadChat: boolean }) {
+function recordedTime(seconds: number | undefined) {
+  const instant = memoryInstant(seconds)
+  return instant === null ? '시각 미상'
+    : html`<time dateTime=${new Date(instant * 1000).toISOString()}>${memoryDate(instant)}</time>`
+}
+
+function TurnScene({ keeper, turn, canReadChat, fact }: {
+  keeper: string; turn: PromptCaptureIndexEntry; canReadChat: boolean; fact?: RichOrdinaryMemoryFact | null
+}) {
   const [full, setFull] = useState(false)
   const [inputOpen, setInputOpen] = useState(false)
   const ref = turn.turn_ref
   const scope = useContext(SceneReads)
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
     scope ? scope.transcript(ref) : fetchTranscript(keeper, ref, signal), [scope, keeper, ref]), false, canReadChat)
-  const utterances = read.received && read.data ? [...read.data.user, ...read.data.assistant].sort((a, b) => a.ts - b.ts) : []
+  const utterances = canReadChat && read.received && read.data ? [...read.data.user, ...read.data.assistant].sort((a, b) => a.ts - b.ts) : []
   const firstUser = utterances.find(line => line.role === 'user')
   const lastReply = utterances.filter(line => line.role !== 'user').at(-1)
   const visible = full ? utterances : utterances.filter(line => line === firstUser || line === lastReply)
+  const speaker = (line: TurnTranscriptLine) =>
+    line.role === 'user' ? '사용자' : line.role === 'request_failure' ? '요청 실패' : keeper
+  const captured = memoryInstant(turn.captured_at)
+  const latest = memoryInstant(fact?.last_seen)
+  const later = captured !== null && latest !== null && latest > captured
   return html`<section className="km-scene" aria-label=${`${turn.absolute_turn}턴의 대화`}>
+    <details className="km-times">
+      <summary>기록 시각${later && html`<span>최근 기록이 이 턴의 조립 시각보다 늦습니다.</span>`}</summary>
+      <dl>
+        <dt>턴 조립</dt><dd>${recordedTime(turn.captured_at)}</dd>
+        ${fact && html`<${Fragment}><dt>현재 기억의 첫 기록</dt><dd>${recordedTime(fact.first_seen)}</dd>
+          <dt>현재 기억의 최근 기록</dt><dd>${recordedTime(fact.last_seen)}</dd><//>`}
+        ${visible.map((line, i) => html`<${Fragment} key=${i}>
+          <dt>${speaker(line)}${full && ` · ${i + 1}`}</dt>
+          <dd>${recordedTime(line.ts)}</dd>
+        <//>`)}
+      </dl>
+      ${fact && html`<p className="kp-roster-sub">기억은 나중에 저장되거나 이전 기록의 시각을 이어받을 수 있습니다. 사건 시점은 원문에서 확인하세요.</p>`}
+    </details>
     ${canReadChat && html`<${KeeperReadNotice} label="턴 발화" read=${read} />`}
-    ${read.received && !utterances.length && html`<p className="kp-roster-sub">이 턴에 연결된 발화 원문이 없습니다.</p>`}
+    ${canReadChat && read.received && !utterances.length && html`<p className="kp-roster-sub">이 턴에 연결된 발화 원문이 없습니다.</p>`}
     ${visible.map((line, i) => html`<div key=${i} className="km-line">
-      <span>${line.role === 'user' ? '사용자' : line.role === 'request_failure' ? '요청 실패' : keeper}</span>
+      <span>${speaker(line)}</span>
       <p className=${full ? '' : 'km-excerpt'}>${line.content}</p>
     </div>`)}
     <div className="km-actions">
@@ -211,7 +238,7 @@ function StoredMatches({ rows, bySearch, dive }: {
     ${rows.slice(start, start + PAGE_SIZE).map(fact => html`<div className="km-item" key=${fact.memory_id}>
       <button type="button" className="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
       <div className="kp-roster-sub">${bySearch ? `누적 조회 ${fact.retrieved_count}회`
-        : `${memoryDate(fact.last_seen)} · 사실 저장소`}</div>
+        : `사실 저장소 · 최근 기록 ${memoryDate(fact.last_seen)}`}</div>
     </div>`)}
     <${MemoryPager} label="저장된 기억 페이지" start=${start} count=${rows.length} move=${move} />
   </div>`
@@ -275,7 +302,7 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
             ${observed?.delivery === 'partial' && html`<p className="kp-roster-sub">묶음의 일부만 보냈습니다. 이 기억이 그 안에 있었는지는 알 수 없습니다.</p>`}
             ${observed?.delivery === 'held' && html`<p className="kp-roster-sub">이전 전달 기록이 있어 이번에는 이 묶음을 다시 보내지 않았습니다.</p>`}
             ${observed?.delivery === 'unknown' && html`<p className="kp-roster-sub">조립본에는 이 기억이 있습니다. 묶음의 전달 여부는 확인되지 않았습니다.</p>`}
-            <${TurnScene} key=${recent.turn_ref} keeper=${keeper} turn=${recent} canReadChat=${canReadChat} />`}
+            <${TurnScene} key=${recent.turn_ref} keeper=${keeper} turn=${recent} canReadChat=${canReadChat} fact=${fact} />`}
           ${activeDerivations !== null && html`<p className="kp-roster-sub">현재 전제가 모두 남은 근거 경로 ${activeDerivations}개</p>`}
           <div className="km-actions">
             ${row.fact?.basis.kind === 'observed_board' && html`<a href=${boardMemorySourceHref(row.fact.basis)}>

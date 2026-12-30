@@ -15,3 +15,10 @@
 .km-delivery .km-actions { margin-top: .4rem; gap: .35rem; }
 .km-delivery button { white-space: normal; overflow-wrap: anywhere; }
 .km-delivery button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--brass-1); }
+.km-times { font-size: .9rem; color: var(--fg-2); overflow-wrap: anywhere; }
+.km-times summary { cursor: pointer; padding-block: .25rem; }
+.km-times summary span { margin-inline-start: .6rem; color: var(--brass-1); }
+.km-times dl { display: grid; grid-template-columns: minmax(0, auto) 1fr; gap: .25rem 1rem; margin: .4rem 0; }
+.km-times dd { margin: 0; font-variant-numeric: tabular-nums; }
+.km-times dt { color: var(--fg-3); }
+.km-times[open] { padding-block-end: .4rem; }

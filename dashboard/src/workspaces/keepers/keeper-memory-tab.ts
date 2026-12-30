@@ -410,7 +410,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     },
     {
       id: 'last_seen',
-      header: '마지막 확인',
+      header: '최근 기록',
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.last_seen} firstSeenAt=${r.first_seen} />`,
       sortable: true,

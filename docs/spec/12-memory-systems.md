@@ -88,6 +88,13 @@ least one complete derivation remains supported. The complete snapshot carries
 its revision, direct writer trace, and exact added/removed/retained/invalidation
 delta.
 
+`first_seen` and `last_seen` date memory records. A new observation can
+be recorded long after the source message. A correction can inherit the
+original first record. When merging without new evidence, `Librarian_plan`
+retains the latest source record time, bounded by the commit time. Neither
+timestamp establishes when a reported event occurred or whether a statement
+is still true.
+
 The same claim store owns durable counterpart and relationship knowledge. It
 does not add a parallel people graph or a `person` category: the existing
 category describes what kind of knowledge the sentence carries, while the
@@ -396,10 +403,17 @@ tool log may omit result IDs. Join `retrieval_id` in the same Keeper's
 decision and memory event logs to inspect exact versions. The response's
 `search_history` reports coverage of the active decision log. Selecting a
 turn reads its stored conversation through `turn-transcript` with that exact
-Keeper and turn reference. The World reader groups public changes by memory
-identity. A recorded support gain or loss counts as a change to an existing
-claim. An initial creation appears under recent activity. Dive opens the
-existing relationship views.
+Keeper and turn reference. The reader shows the selected capture time
+separately from the current fact's record times and the transcript's
+message times. A record later than the capture is flagged. This time
+comparison cannot connect a claim to a turn, show a correction or identify
+a particular message as its source. Only users with chat access see the
+message times.
+
+The World reader groups public changes by memory identity. A recorded
+support gain or loss counts as a change to an existing claim. An initial
+creation appears under recent activity. Dive opens the existing relationship
+views.
 
 ## Background model usage
 

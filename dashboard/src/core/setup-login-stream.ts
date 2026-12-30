@@ -13,10 +13,9 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from './auth'
-import { apiMutate, ssePostHeaders, type ApiError } from './transport'
+import { apiMutate, ssePostHeaders } from './transport'
 import { stripAnsi } from '../lib/ansi-sgr'
 import { parseUrl } from '../lib/parse-url'
-import type { Result } from '../lib/result'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
 import { asNonEmptyString } from '../lib/json-coerce'
@@ -265,25 +264,49 @@ export async function streamSetupAccountLogin(params: {
   }
 }
 
+/** Admission alone says nothing about whether a key reached the program
+ * or how a login ended. Only that login's stream can tell us. */
+export type LoginControl =
+  | { readonly kind: 'accepted' }
+  | { readonly kind: 'refused'; readonly message: string }
+  | { readonly kind: 'unconfirmed' }
+
+async function control(
+  loginId: string,
+  scope: SetupLoginScope,
+  action: 'input' | 'cancel',
+  payload: SetupLoginInputPayload | Record<string, never>,
+): Promise<LoginControl> {
+  if (!loginId || loginId !== loginId.trim()) return { kind: 'unconfirmed' }
+  const answer = await apiMutate<boolean>(
+    'POST',
+    `${setupLoginBasePath(scope)}/${encodeURIComponent(loginId)}/${action}`,
+    payload,
+    { decode: (value, status) => status === 202 && isRecord(value)
+      && value.accepted === true && value.login_id === loginId && value.action === action
+      && Object.keys(value).length === 3 },
+  )
+  if (!answer.ok) {
+    const { status, message } = answer.error
+    if (status === 400 || status === 401 || status === 403 || status === 404 || status === 409) {
+      return { kind: 'refused', message }
+    }
+    return { kind: 'unconfirmed' }
+  }
+  return answer.value ? { kind: 'accepted' } : { kind: 'unconfirmed' }
+}
+
 export function sendSetupLoginInput(
   loginId: string,
   payload: SetupLoginInputPayload,
   scope: SetupLoginScope = 'personal',
-): Promise<Result<{ readonly accepted?: boolean }, ApiError>> {
-  return apiMutate<{ readonly accepted?: boolean }>(
-    'POST',
-    `${setupLoginBasePath(scope)}/${encodeURIComponent(loginId)}/input`,
-    payload,
-  )
+): Promise<LoginControl> {
+  return control(loginId, scope, 'input', payload)
 }
 
 export function cancelSetupLogin(
   loginId: string,
   scope: SetupLoginScope = 'personal',
-): Promise<Result<{ readonly accepted?: boolean }, ApiError>> {
-  return apiMutate<{ readonly accepted?: boolean }>(
-    'POST',
-    `${setupLoginBasePath(scope)}/${encodeURIComponent(loginId)}/cancel`,
-    {},
-  )
+): Promise<LoginControl> {
+  return control(loginId, scope, 'cancel', {})
 }

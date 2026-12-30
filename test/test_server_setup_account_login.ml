@@ -25,6 +25,42 @@ steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 max-context = 1000000
 |}
 
+(* Use a real, request-owned session, without starting a provider client. *)
+let controls ~router ~headers ~workspace ~agent =
+  let module S = Runtime_setup_login_session in
+  let actor = S.Agent agent in
+  let answer = S.with_session ~workspace ~actor ~account_key:workspace (fun session ->
+    let login_id = S.id session in
+    let path = "/api/v1/setup/host-accounts/login/" ^ login_id in
+    check string "the process is not ready for input" "409"
+      (request router ~headers ~method_:"POST" ~path:(path ^ "/input")
+         ~body:{|{"kind":"key","key":"enter"}|});
+    check string "a cancellation has no payload" "400"
+      (request router ~headers ~method_:"POST" ~path:(path ^ "/cancel")
+         ~body:{|{"login_id":"elsewhere"}|});
+    let raw = Admin_route_fixture.response router ~headers ~method_:"POST"
+      ~path:(path ^ "/cancel") ~body:"{}" in
+    check string "cancellation admitted" "202" (List.nth (String.split_on_char ' ' raw) 1);
+    let rec body i =
+      if i + 4 > String.length raw then fail "expected a login control receipt"
+      else if String.sub raw i 4 = "\r\n\r\n" then
+        Yojson.Safe.from_string (String.sub raw (i + 4) (String.length raw - i - 4))
+      else body (i + 1)
+    in
+    let json = body 0 in
+    let open Yojson.Safe.Util in
+    check bool "accepted" true (json |> member "accepted" |> to_bool);
+    check string "the active login" login_id (json |> member "login_id" |> to_string);
+    check string "the action" "cancel" (json |> member "action" |> to_string);
+    Ok login_id)
+  in
+  match answer with
+  | Error err -> fail (S.error_message err)
+  | Ok id ->
+    check string "a closed login no longer accepts cancellation" "404"
+      (request router ~headers ~method_:"POST"
+        ~path:("/api/v1/setup/host-accounts/login/" ^ id ^ "/cancel") ~body:"{}")
+
 let boundaries () = Eio_main.run (fun env ->
   let base = Filename.temp_dir "masc-login-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
@@ -44,6 +80,7 @@ let boundaries () = Eio_main.run (fun env ->
         let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
           (Http_server_eio.Router.create ())
           |> Server_dashboard_http_infra_sandboxes.add_routes ~sw ~transport_sw:sw ~clock:(Eio.Stdenv.clock env) in
+        controls ~router ~headers:admin_post ~workspace:base ~agent:(Masc_test_rbac_fixture.admin_actor fx);
         let pool_path = "/api/v1/infra/sandboxes/workspace-pool" in
         let terminal = pool_path ^ "/terminal" in
         let paths = ["POST","/api/v1/setup/host-accounts/login";

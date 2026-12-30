@@ -90,7 +90,7 @@ async function recordOf(id: string, { signal, fetchImpl }: StreamOptions): Promi
   const read = await apiGet<unknown>(`${setupLoginBasePath('host')}/${encodeURIComponent(id)}`, {
     signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, ...(fetchImpl && { fetchImpl }),
   })
-  switch (read.ok && isRecord(read.value) ? read.value.status : null) {
+  switch (read.ok && isRecord(read.value) && read.value.login_id === id ? read.value.status : null) {
     case 'complete':
       return { kind: 'done', id }
     case 'failed':
@@ -142,8 +142,14 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
 /** A line for the program, or a key it is to see pressed. */
 export type LoginInput = SetupLoginInputPayload
 
-/** `null` once the server took it, else why not. */
-export async function sayTo(id: string, input: LoginInput): Promise<string | null> {
+/** Only a refusal lets another line go through before the stream reports delivery. */
+export async function sayTo(id: string, input: LoginInput): Promise<
+  null | { readonly kind: 'not_sent'; readonly why: string } | { readonly kind: 'unconfirmed' }
+> {
   const answer = await sendSetupLoginInput(id, input, 'host')
-  return answer.ok ? null : answer.error.message
+  switch (answer.kind) {
+    case 'accepted': return null
+    case 'refused': return { kind: 'not_sent', why: answer.message }
+    case 'unconfirmed': return answer
+  }
 }

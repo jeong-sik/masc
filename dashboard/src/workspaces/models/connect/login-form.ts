@@ -52,13 +52,13 @@ function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
     if (sent.kind === 'delivered' || (sent.kind === 'sending' && sent.what === 'key')) out.current = ''
   }, [sent])
   const send = () => {
-    if (sent.kind === 'sending' || !field.current) return
+    if (sent.kind === 'sending' || sent.kind === 'unconfirmed' || !field.current) return
     const line = field.current.value.trim()
     if (line === '') return field.current.focus()
     out.current = field.current.value
     onSay({ kind: 'text', text: line })
   }
-  const hasError = sent.kind === 'not_sent'
+  const hasError = sent.kind === 'not_sent' || sent.kind === 'unconfirmed'
   return html`
     <form className="mdl-key-form" autoComplete="off" onSubmit=${(event: SyntheticEvent) => { event.preventDefault(); send() }}>
       <label className="mdl-hint" htmlFor=${id}>${drawsScreen
@@ -75,8 +75,9 @@ function LineForm({ login: { drawsScreen, sent }, onSay }: LineProps) {
           spellCheck=${false}
           aria-describedby=${hasError ? errId : undefined}
         />
-        <${Press} isSubmit=${true} isWaiting=${sent.kind === 'sending'}>${say('보내기', 'Send')}<//>
+        <${Press} isSubmit=${true} isWaiting=${sent.kind === 'sending' || sent.kind === 'unconfirmed'}>${say('보내기', 'Send')}<//>
       </div>
+      ${sent.kind === 'unconfirmed' && html`<p id=${errId} className="ap-field-error" role="alert">${say('입력 접수를 확인하지 못했습니다. 프로그램의 응답을 기다려 주세요.', 'Input unconfirmed. Waiting for the program to respond.')}</p>`}
       ${sent.kind === 'not_sent' && html`<p id=${errId} className="ap-field-error" role="alert">${say('보내지 못했습니다.', 'Could not send it.')} ${sent.why}</p>`}
     </form>
   `
@@ -89,11 +90,12 @@ type Key = (typeof KEYS)[keyof typeof KEYS]
 function useKeys({ login: { sent }, onSay }: LineProps): (key: Key) => void {
   const waiting = useRef<Key[]>([])
   useEffect(() => {
-    if (sent.kind === 'not_sent') waiting.current = []
+    if (sent.kind === 'not_sent' || sent.kind === 'unconfirmed') waiting.current = []
     const next = sent.kind === 'delivered' ? waiting.current.shift() : undefined
     if (next) onSay({ kind: 'key', key: next })
   }, [sent, onSay])
   return (key) => {
+    if (sent.kind === 'unconfirmed') return
     if (sent.kind === 'sending') waiting.current.push(key)
     else onSay({ kind: 'key', key })
   }

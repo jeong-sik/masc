@@ -2,7 +2,8 @@
 
 import { afterEach, expect, it, vi } from 'vitest'
 import { resolveCopy } from '../../../lib/copy'
-import { readSignInEvent, signIn, type SignInEvent } from './sign-in'
+import { cancelSetupLogin } from '../../../core/setup-login-stream'
+import { readSignInEvent, sayTo, signIn, type SignInEvent } from './sign-in'
 import { OVERTAKEN } from './the-account-shown'
 
 const frames = (...events: readonly (readonly [string, unknown])[]) =>
@@ -30,7 +31,7 @@ it('tells the server to end the login that is out when it is stopped', async () 
   })
   vi.stubGlobal('fetch', vi.fn<typeof fetch>((url) => {
     sent.push(String(url))
-    return Promise.resolve(new Response('{"accepted":true}', { status: 202, headers: { 'Content-Type': 'application/json' } }))
+    return Promise.resolve(new Response('{"accepted":true,"login_id":"l1","action":"cancel"}', { status: 202, headers: { 'Content-Type': 'application/json' } }))
   }))
 
   const running = signIn({ service: 'made-up' }, { signal: controller.signal, fetchImpl, onEvent: (event) => { if (event.kind === 'started') begin() } })
@@ -41,6 +42,35 @@ it('tells the server to end the login that is out when it is stopped', async () 
   expect(sent[0]).toBe('{"service":"made-up"}')
   expect(sent[1]).toContain('/login/l1/cancel')
   vi.unstubAllGlobals()
+})
+
+it('binds admission to the requested login and action, and distinguishes a refusal from lost admission', async () => {
+  const input = { accepted: true, login_id: 'l1', action: 'input' }
+  const cancel = { ...input, action: 'cancel' }
+  const send = () => sayTo('l1', { kind: 'key', key: 'enter' })
+  const response = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', response)
+  try {
+    for (const body of [{}, { accepted: true }, { ...input, accepted: false }, { ...input, login_id: 'other' },
+      { ...input, error: 'contradiction' }, cancel]) {
+      response.mockResolvedValueOnce(Response.json(body, { status: 202 }))
+      expect(await send()).toEqual({ kind: 'unconfirmed' })
+    }
+    for (const status of [200, 503]) {
+      response.mockResolvedValueOnce(Response.json(input, { status }))
+      expect(await send()).toEqual({ kind: 'unconfirmed' })
+    }
+    response.mockResolvedValueOnce(Response.json({ message: 'busy' }, { status: 409 }))
+    expect((await send())?.kind).toBe('not_sent')
+    response.mockResolvedValueOnce(Response.json(input, { status: 202 }))
+    expect(await send()).toBeNull()
+    response.mockResolvedValueOnce(Response.json(input, { status: 202 }))
+    expect(await cancelSetupLogin('l1')).toEqual({ kind: 'unconfirmed' })
+    response.mockResolvedValueOnce(Response.json(cancel, { status: 202 }))
+    expect(await cancelSetupLogin('l1')).toEqual({ kind: 'accepted' })
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('ends with the login the account is connected by, or with the reason it did not finish', async () => {
@@ -74,6 +104,7 @@ it('asks the server how a login ended when the connection was cut before it said
 
   expect(await endAs(saying('complete'))).toEqual({ kind: 'done', id: 'l1' })
   expect(await endAs(saying('interrupted'))).toEqual({ kind: 'failed', message: '' })
+  expect(await endAs(Response.json({ login_id: 'other', status: 'complete' }))).toEqual({ kind: 'unheard' })
   expect(await endAs(saying('running'))).toEqual({ kind: 'unheard' })
   expect(await endAs(new Response('{}', { status: 502 }))).toEqual({ kind: 'unheard' })
 })

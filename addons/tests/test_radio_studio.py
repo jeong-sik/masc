@@ -234,11 +234,10 @@ class RecordingWindows(unittest.IsolatedAsyncioTestCase):
                     released.add(name)
 
         async with asyncio.timeout(5):
-            with patch.object(asyncio, "create_subprocess_exec", new=child):
-                with self.assertRaises(ExceptionGroup) as group:
-                    async with asyncio.TaskGroup() as tasks:
-                        for key in ("radio", "tv"):
-                            tasks.create_task(record("station", key, Path(key + ".mp4"), 120, Feed()))
+            with patch.object(asyncio, "create_subprocess_exec", new=child), self.assertRaises(ExceptionGroup) as group:
+                async with asyncio.TaskGroup() as tasks:
+                    for key in ("radio", "tv"):
+                        tasks.create_task(record("station", key, Path(key + ".mp4"), 120, Feed()))
         self.assertEqual(len(group.exception.exceptions), 1)
         self.assertIsInstance(group.exception.exceptions[0], RuntimeError)
         self.assertEqual(released, {"tv", "radio"})
@@ -256,13 +255,16 @@ class RecordingWindows(unittest.IsolatedAsyncioTestCase):
             return (header + "".join(f"#EXTINF:2,\n{key}-{i:09d}.m4s\n" for i in range(start, start + count))).encode()
 
         for a, b in ((0, 0), (15, 16), (16, 15)):
-            read = Mock(side_effect=lambda _, name: manifest(name.split(".")[0], a if name == "tv.m3u8" else b, 6))
+            lists = {"tv.m3u8": manifest("tv", a, 6), "radio.m3u8": manifest("radio", b, 6)}
+            read = Mock(side_effect=lambda _, name, lists=lists: lists[name])
             with patch.dict(pair.__globals__, read=read):
                 result = await pair("station")
             self.assertEqual({item.start for item in result.values()}, {max(a, b)})
-        with patch.dict(pair.__globals__, read=lambda _, name: manifest(name.split(".")[0], int(name == "tv.m3u8"), 1)):
-            with self.assertRaises(RuntimeError):
-                await pair("station")
+        with (
+            patch.dict(pair.__globals__, read=lambda _, name: manifest(name.split(".")[0], int(name == "tv.m3u8"), 1)),
+            self.assertRaises(RuntimeError),
+        ):
+            await pair("station")
         body = manifest("tv", 0, 2)
         for invalid in (b"radio-000000001.m4s", b"tv-000000003.m4s", b"sub/tv-000000001.m4s",
                         b"#EXT-X-DISCONTINUITY\ntv-000000001.m4s"):

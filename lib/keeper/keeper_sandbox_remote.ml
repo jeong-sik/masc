@@ -167,6 +167,7 @@ type probe_completion =
 
 type shared_state =
   { semaphore : Eio.Semaphore.t
+  ; workspace_trace : Keeper_workspace_trace.t
   ; probe_lock : Cross_context_mutex.t
     (* A probe must finish before the next probe for this endpoint begins.
        Otherwise a delayed older response can make a boot comparison run
@@ -254,6 +255,7 @@ let shared_state identity =
       in
       let state =
         { semaphore
+        ; workspace_trace = Keeper_workspace_trace.create ()
         ; probe_lock = Cross_context_mutex.create ()
         ; probe_completion = Atomic.make None
         ; probe_requests = Atomic.make 0
@@ -1426,6 +1428,15 @@ let observed_openssh ~base_path (o : openssh) =
   Stdlib.Mutex.protect shared_states_mu (fun () -> Hashtbl.find_opt shared_states identity)
 ;;
 
+let workspace_dispatch ~keeper_name ~base_path (o : openssh) ~ticket =
+  let o = bind_workspace ~keeper_name o in
+  match o.workspace_keeper with
+  | None -> None
+  | Some _ ->
+    Option.bind (observed_openssh ~base_path o) (fun shared ->
+      Keeper_workspace_trace.find shared.workspace_trace ~ticket)
+;;
+
 let report_openssh ~keeper_name ~base_path (o : openssh) =
   let o = bind_workspace ~keeper_name o in
   match observed_openssh ~base_path o with
@@ -2166,7 +2177,8 @@ let send_to_agent t agent ~budget ~frame ~on_request_write ~on_stdout_chunk
 ;;
 
 (* [session] is the slot of this request. *)
-let send_over_ssh (openssh : openssh) lease ~session ~deadline ~budget ~frame ~on_request_write
+let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_answer option)
+      ~session ~deadline ~budget ~frame ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk =
   let ready_within_sec =
     match deadline with
@@ -2176,12 +2188,23 @@ let send_over_ssh (openssh : openssh) lease ~session ~deadline ~budget ~frame ~o
       |> Float.min Keeper_ssh_connection.answers_within_sec
       |> Float.max 0.
   in
-  match
-    Keeper_ssh_connection.run lease
-      ~command:(ssh_command openssh Run_shim)
+  let send command on_request_write =
+    Keeper_ssh_connection.run lease ~command
       ~ready_line ~ready_within_sec ~timeout_sec:budget ~request:frame ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
-  with
+  in
+  let command = ssh_command openssh Run_shim in
+  let result =
+    match openssh.workspace_keeper, answer with
+    | Some keeper, Some probe when List.mem "masc-workspace-ticket-v1" probe.capabilities ->
+      (* No task, tool, command or file data in the SSH command line. *)
+      Keeper_workspace_trace.with_channel trace ~base_path
+        ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)
+        (fun ~ticket ~writing ->
+          send (command ^ " " ^ ticket) (fun () -> on_request_write (); writing ()))
+    | Some _, (Some _ | None) | None, _ -> send command on_request_write
+  in
+  match result with
   | Not_ready { cause; stderr; connection } ->
     Wire_not_ready
       { detail = request_not_ready ?connection ~waited_sec:ready_within_sec cause
@@ -2401,7 +2424,8 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
                     answer, and may not have done so yet. *)
                  Ok (v, Some answer))
           in
-          Ok (v, answer, send_over_ssh openssh lease ~session ~deadline)
+          Ok (v, answer, send_over_ssh openssh lease ~base_path:t.base_path
+                           ~trace:t.shared.workspace_trace ~answer ~session ~deadline)
       in
       let overhead =
         match carrier with

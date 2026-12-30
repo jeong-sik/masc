@@ -29,7 +29,7 @@ let record_token = function
   | Unreadable _ -> "unreadable"
 ;;
 
-type web_task = Check_guest | Replace_shim
+type web_task = Check_guest | Replace_shim | Replace_worker
 type helper = Prepare | Resume | Inspect | Console of web_task * worker_record
 
 let with_command ~base_path ~expected_port purpose run =
@@ -40,7 +40,11 @@ let with_command ~base_path ~expected_port purpose run =
     | Inspect -> Ok [ "--inspect" ]
     | Console (_, Unreadable detail) -> Error detail
     | Console (task, ((Missing | Observed _) as record)) ->
-      let flag = match task with Check_guest -> "--events" | Replace_shim -> "--update-shim" in
+      let flag = match task with
+        | Check_guest -> "--events"
+        | Replace_shim -> "--update-shim"
+        | Replace_worker -> "--update-worker"
+      in
       Ok [ flag; "--expected-record"; record_token record ]
   in
   let* python =
@@ -105,6 +109,7 @@ type selection =
   { pool : Config.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
   ; local_endpoints : local_endpoint list
+  ; managed_endpoint : Exec_ssh_endpoint.t option
   ; worker_record : worker_record
   }
 
@@ -127,7 +132,13 @@ let read ~base_path =
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let* text = Runtime_config_file.load_file_result path in
   let* pool, endpoints = Config.workspace_pool_and_endpoints text in
-  Ok { pool; marker; local_endpoints = List.filter_map local_endpoint endpoints
+  let managed_endpoint = match pool with
+    | Config.No_pool | Operator_pool _ -> None
+    | Managed_pool _ ->
+      List.find_opt (fun (ep : Exec_ssh_endpoint.t) -> String.equal ep.name Config.workspace_pool_name)
+        endpoints
+  in
+  Ok { pool; marker; managed_endpoint; local_endpoints = List.filter_map local_endpoint endpoints
      ; worker_record = worker_record ~base_path }
 ;;
 

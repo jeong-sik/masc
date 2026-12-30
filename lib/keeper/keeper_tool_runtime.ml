@@ -786,7 +786,9 @@ let rec handle ?prepared_file ctx ~descriptor ~args =
       | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in
-    (match run () with
+    (match Keeper_workspace_trace.with_tool
+             ~base_path:ctx.config.base_path ~keeper_name:ctx.meta.name
+             ~tool:descriptor.public_name ~source:ctx.source_context run with
      | answered -> after_the_call ctx ~descriptor call_effect answered
      | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as stop) ->
        raise stop

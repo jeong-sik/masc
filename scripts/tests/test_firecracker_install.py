@@ -169,7 +169,7 @@ class Installation(unittest.TestCase):
         second = hashlib.sha256(self.record.read_bytes()).hexdigest()
         mask = os.umask(0o077)
         self.addCleanup(os.umask, mask)
-        for flag in ("--events", "--update-shim"):
+        for flag in ("--events", "--update-shim", "--update-worker"):
             start = Mock(return_value=other)
             argv = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", flag,
                     "--worker-files", *(str(p.relative_to(self.base)) for p in self.files)]

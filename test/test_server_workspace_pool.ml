@@ -133,6 +133,7 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
     tasks := (task, expected_port) :: !tasks;
     match task with
     | Selection.Check_guest -> Ok 24871
+    | Selection.Replace_worker -> Ok expected_port
     | Selection.Replace_shim ->
       update { Server_workspace_pool_worker.stage = Idle; transfer = None };
       Error "guest appeared during confirmation"
@@ -141,6 +142,8 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   let first = read controller in
   check bool "cannot update before enrollment" true
     (Pool.start controller (input first "update_shim") ~settled:no_execution = Error Pool.Protected);
+  check bool "worker package also needs enrollment" true
+    (Pool.start controller (input first "update_worker") ~settled:no_execution = Error Pool.Protected);
   let installed = submit controller (input first "enable") in
   check bool "endpoint installed" true (installed ());
   let before = In_channel.with_open_bin file In_channel.input_all in
@@ -155,7 +158,12 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
     (!tasks = [Selection.Replace_shim, 24871; Selection.Check_guest, 0]);
   check string "worker update never edits runtime.toml" before (In_channel.with_open_bin file In_channel.input_all);
   check bool "failed update is not replayable" true
-    (Pool.start controller request ~settled:no_execution = Error Pool.Changed)
+    (Pool.start controller request ~settled:no_execution = Error Pool.Changed);
+  let update = submit controller (input (read controller) "update_worker") in
+  check bool "explicit service and guest update" true (update ());
+  check bool "only a separate confirmation can replace the service" true
+    (List.hd !tasks = (Selection.Replace_worker, 24871));
+  check string "service update preserves selection" before (In_channel.with_open_bin file In_channel.input_all)
 ;;
 
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->

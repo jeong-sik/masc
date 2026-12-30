@@ -106,7 +106,7 @@ remote_root = "/masc-work"
         (base / ".firecracker-smoke").write_text(str(base.resolve()) + "\n")
         started = time.monotonic()
         subprocess.run([root / "_build/default/test/firecracker/test_firecracker_smoke.exe",
-                        base, stage], check=True, env=env, timeout=90)
+                        base, stage, *([state] if pool else [])], check=True, env=env, timeout=90)
         elapsed = time.monotonic() - started
         machines = inventory()
         assert len(machines) == 1 and machines[0]["status"]["state"] == "running", machines

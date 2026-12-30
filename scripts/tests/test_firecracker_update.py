@@ -1,5 +1,6 @@
 """Exercise managed shim replacement with temporary files, never a real service."""
 
+from hashlib import sha256
 import io
 import json
 import os
@@ -38,6 +39,7 @@ class Mac(unittest.TestCase):
         program = base / "host.pyz"
         with ZipFile(program, "w") as archive:
             archive.writestr("workspace-linux.py", "fixture")
+            archive.writestr("worker.pyz", "new service")
         shim = base / ".masc/microvm/shim/masc-exec-shim"
         shim.parent.mkdir(parents=True)
         shim.write_bytes(binary(NEW))
@@ -71,6 +73,25 @@ class Mac(unittest.TestCase):
             self.assertEqual(payload.read("shim"), binary(NEW))
             self.assertEqual(payload.read("previous"), OLD.encode())
             self.assertEqual(payload.read("key"), PUBLIC)
+
+        # The explicit package update works even if an operator already
+        # changed the guest shim. A command on its own is not a service receipt.
+        current = {**after, "usage": {**after["usage"], "worker_current": False, "worker_hash": "d" * 64}}
+        upgraded = {**after, "usage": {**after["usage"], "worker_current": True}}
+        reported = {**upgraded, "usage": {**upgraded["usage"], "scheduler": {"capacity": {}}}}
+        inspect = Mock(side_effect=[current, upgraded, current, reported])
+        guest.reset_mock()
+        with patch.dict(update.__globals__, inspect_worker=inspect, check_guest=guest, capture=send,
+                        public_key=Mock(return_value=PUBLIC), sys=SimpleNamespace(argv=[program])):
+            with self.assertRaises(ValueError):
+                update(base, files, NEW, port, worker=True)
+            guest.assert_not_called()
+            self.assertEqual(update(base, files, NEW, port, worker=True), dict(name=name, port=port))
+        self.assertIn("--update-worker", send.call_args.args)
+        with ZipFile(io.BytesIO(send.call_args.kwargs["data"])) as payload:
+            self.assertEqual(payload.read("worker.pyz"), b"new service")
+            self.assertEqual(payload.read("previous_worker"), b"d" * 64)
+        guest.assert_called_once_with(files, port)
 
 
 class Linux(unittest.TestCase):
@@ -109,9 +130,12 @@ idle_sec = 30
         self.inventory = Mock(return_value=b"[]")
         self.ready = Mock()
         self.probe = Mock(return_value=answer(NEW))
+        self.operator = Mock(return_value=json.dumps({"ok": True, "result": {"capacity": {}}}).encode())
         self.service_state = Mock(return_value=("failed", 0))
 
         def worker(args, **kwargs):
+            if "compute-operator" in args:
+                return self.operator(args, **kwargs)
             if "workspace-pool-request" in args:
                 return self.probe(args, **kwargs)
             return self.inventory(args, **kwargs)
@@ -126,6 +150,43 @@ idle_sec = 30
             subprocess=Mock(check_output=worker), wait_ready=self.ready, service_state=self.service_state,
         ))
         self.unit.write_bytes(linux["service_definition"]())
+
+    def test_service_handoff_checks_the_old_package_and_recovers_both_files(self):
+        package = self.root / "worker.pyz"
+        package.write_bytes(b"original worker")
+        self.contents["worker.pyz"] = b"new worker"
+        self.contents["previous_worker"] = b"0" * 64
+        with self.assertRaises(ValueError):
+            self.update(self.bundle, worker=True)
+        self.drain.assert_not_called()
+        self.contents["previous_worker"] = sha256(package.read_bytes()).hexdigest().encode()
+        self.probe.return_value = b"ready\n" + json.dumps({
+            "source_identity": NEW, "capabilities": ["masc-workspace-ticket-v1"]}).encode()
+        self.operator.return_value = b'{"ok":false}'
+        with self.assertRaises(ValueError):
+            self.update(self.bundle, worker=True)
+        self.assertEqual(package.read_bytes(), b"original worker")
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.operator.return_value = b'{"ok":true,"result":{"capacity":{}}}'
+        self.update(self.bundle, worker=True)
+        self.assertEqual(package.read_bytes(), b"new worker")
+        self.assertEqual(tomllib.loads(self.config.read_text())["shim_source"], NEW)
+        self.assertEqual((self.root / "worker.previous.pyz").read_bytes(), b"original worker")
+        self.assertEqual(self.operator.call_args.kwargs["user"], os.getuid() or 65534)
+
+    def test_service_only_change_preserves_an_intervening_operator_edit(self):
+        package = self.root / "worker.pyz"
+        package.write_bytes(b"original")
+        self.contents.update(previous=NEW.encode(), **{"worker.pyz": b"candidate",
+                             "previous_worker": sha256(package.read_bytes()).hexdigest().encode()})
+        aligned = self.before.replace(OLD.encode(), NEW.encode())
+        self.config.write_bytes(aligned)
+        self.drain.side_effect = lambda: package.write_bytes(b"operator")
+        with self.assertRaises(ValueError):
+            self.update(self.bundle, worker=True)
+        self.assertEqual(self.config.read_bytes(), aligned)
+        self.assertEqual(package.read_bytes(), b"operator")
+        self.probe.assert_not_called()
 
     def test_updates_only_the_two_fields_and_retains_the_previous_slot(self):
         before = tomllib.loads(self.before.decode())

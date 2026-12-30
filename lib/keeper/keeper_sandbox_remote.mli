@@ -422,6 +422,11 @@ val outdated_shim_repair : t -> string
     For Docker the server knows only the path it execs in the container, and
     the sentence says no more than that. *)
 
+val workspace_dispatch :
+  keeper_name:string -> base_path:string -> openssh -> ticket:string ->
+  Keeper_workspace_trace.receipt option
+(** Read only an existing ticket on this Keeper's own pool channel. *)
+
 val report_openssh : keeper_name:string -> base_path:string -> openssh -> lane_report
 (** Read observations bound to this complete endpoint declaration and resolved
     transport configuration without creating a runner,

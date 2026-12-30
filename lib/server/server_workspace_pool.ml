@@ -4,7 +4,7 @@ module Pool = Managed_workspace_pool
 module Worker = Server_workspace_pool_worker
 module Config = Runtime_config_text
 
-type action = Enable | Disable | Verify | Update_shim
+type action = Enable | Disable | Verify | Update_shim | Update_worker
 type rejection = Invalid | Busy | Changed | Protected | Unavailable
 type phase = Running | Succeeded of float | Failed of float
 
@@ -19,6 +19,7 @@ type operation =
 type sample =
   { revision : string
   ; local_endpoints : Pool.local_endpoint list
+  ; managed_endpoint : Exec_ssh_endpoint.t option
   ; at : float
   ; result : (Yojson.Safe.t, string) result
   }
@@ -48,6 +49,7 @@ let action_name = function
   | Disable -> "disable"
   | Verify -> "verify"
   | Update_shim -> "update_shim"
+  | Update_worker -> "update_worker"
 ;;
 
 let decode = function
@@ -57,6 +59,7 @@ let decode = function
      | Some (`String "disable"), Some (`String rev) -> Ok (Disable, rev)
      | Some (`String "verify"), Some (`String rev) -> Ok (Verify, rev)
      | Some (`String "update_shim"), Some (`String rev) -> Ok (Update_shim, rev)
+     | Some (`String "update_worker"), Some (`String rev) -> Ok (Update_worker, rev)
      | _ -> Error Invalid)
   | _ -> Error Invalid
 ;;
@@ -162,7 +165,7 @@ let observe ?(refresh = false) t =
       let version = revision t choice in
       let sample =
         match t.sample with
-        | Some row when String.equal row.revision version
+        | Some row when String.equal row.revision version && row.managed_endpoint = choice.managed_endpoint
                         && row.local_endpoints = choice.local_endpoints -> Some row
         | Some _ | None -> None
       in
@@ -192,6 +195,8 @@ let observe ?(refresh = false) t =
             | Managed_pool _ -> `String Config.workspace_pool_name
             | No_pool -> `Null)
         ; "source", source; "revision", `String version
+        ; "server_started_at", `Float Server_routes_http_runtime_health_helpers.server_start_time
+        ; "server_pid", `Int (Unix.getpid ())
         ; "operation", (match t.operation with None -> `Null | Some op -> operation_json op)
         ; "refreshing", `Bool t.probing; "observed_at", at; "worker", worker ]
       in
@@ -203,7 +208,8 @@ let observe ?(refresh = false) t =
       let result = protect (fun () ->
         t.inspect ~base_path:t.base_path ~selection:choice) in
       let measured =
-        { revision = version; local_endpoints = choice.local_endpoints; at = Time_compat.now (); result }
+        { revision = version; local_endpoints = choice.local_endpoints
+        ; managed_endpoint = choice.managed_endpoint; at = Time_compat.now (); result }
       in
       let previous = locked t (fun () ->
         let previous = t.sample in
@@ -245,11 +251,12 @@ let perform t (expected : Pool.selection) action update =
     save (Enable_verified port)
   | Verify -> Result.map ignore (check Pool.Check_guest)
   | Update_shim -> Result.map ignore (check Pool.Replace_shim)
+  | Update_worker -> Result.map ignore (check Pool.Replace_worker)
 ;;
 
 let allowed (choice : Pool.selection) action =
   match choice.pool, action with
-  | Operator_pool _, _ | No_pool, (Verify | Update_shim) -> false
+  | Operator_pool _, _ | No_pool, (Verify | Update_shim | Update_worker) -> false
   | Managed_pool _, _ | No_pool, (Enable | Disable) -> true
 ;;
 

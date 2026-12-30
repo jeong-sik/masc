@@ -3,7 +3,7 @@ open Result.Syntax
 
 type stage =
   | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
-  | Worker | Image | Identity | Idle | Updating | Guest | Saving
+  | Worker | Image | Identity | Idle | Updating | Guest | Saving | Replaced
 
 type progress = { stage : stage; transfer : (int * int) option }
 
@@ -24,6 +24,7 @@ let wire = function
   | Updating -> "updating"
   | Guest -> "guest"
   | Saving -> "saving"
+  | Replaced -> "replaced"
 ;;
 
 let progress_json { stage; transfer } : Yojson.Safe.t =
@@ -48,6 +49,7 @@ let parse_progress line =
     (match List.assoc_opt "step" fields with
      | Some (`String "preflight") -> simple Preflight
      | Some (`String "busy") -> simple Busy
+     | Some (`String "replaced") -> simple Replaced
      | Some (`String "assets") -> simple Assets
      | Some (`String "firecracker") -> download fields Firecracker
      | Some (`String "kernel") -> download fields Kernel
@@ -135,7 +137,9 @@ let inspect ~base_path ~(selection : Pool.selection) =
   | None -> Error "worker inspection returned no data"
   | Some text ->
     (match Yojson.Safe.from_string text with
-     | `Assoc _ as report -> Ok report
+     | `Assoc _ as report ->
+       Ok (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+         Server_workspace_requests.project ~base_path ~endpoint:selection.managed_endpoint report))
      | _ | exception Yojson.Json_error _ -> Error "worker inspection returned invalid data")
 ;;
 

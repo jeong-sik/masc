@@ -150,6 +150,7 @@ class DraftRoundtrip(unittest.TestCase):
             self.assertEqual(len(pictures), 4, f"{name}: {pictures}")
         self.check_workbook(root / "page.xlsx")
         self.check_word(root / "page.docx")
+        self.check_page_that_ends_with_a_table(root)
         long_page = (root / "long.md").read_text(encoding="utf-8")
         self.assertEqual(long_page.count("data:image/png;base64,"), 40, "a chart of the long page is missing")
         print("Exported one HTML page in every format and read each result back.")
@@ -198,6 +199,25 @@ class DraftRoundtrip(unittest.TestCase):
         ]
         self.assertIn(sides[1], (["right"], ["end"]))
         self.assertNotIn(sides[0], (["right"], ["end"]))
+
+    def check_page_that_ends_with_a_table(self, root: Path) -> None:
+        text = (root / "ended.md").read_text(encoding="utf-8")
+        below = ("표 다음 글", "표 다음 목록")
+        for word in ("서울", *below, "끝 칸"):
+            self.assertIn(word, text)
+        with zipfile.ZipFile(root / "ended.docx") as document:
+            body = ET.fromstring(document.read("word/document.xml"))[0]
+            styles = ET.fromstring(document.read("word/styles.xml"))
+        above = {
+            style.get(WORD + "styleId"): int(space.get(WORD + "before", "0"))
+            for style in styles.iter(WORD + "style")
+            if (space := style.find(f"{WORD}pPr/{WORD}spacing")) is not None
+        }
+        texts = {"".join(part.itertext()).strip(): part for part in body if part.tag == WORD + "p"}
+        for word in below:
+            named = texts[word].find(f"{WORD}pPr/{WORD}pStyle").get(WORD + "val")
+            self.assertGreaterEqual(above.get(named, 0), 100, f"{word} touches the table")
+        self.assertIsNotNone(texts["표 다음 목록"].find(f"{WORD}pPr/{WORD}numPr"), "the list lost its mark")
 
     def test_draft_export_and_reopen(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

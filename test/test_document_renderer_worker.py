@@ -510,6 +510,46 @@ class PageTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(parts(block), expected)
 
+    def test_word_puts_space_between_a_table_and_the_text_after_it(self) -> None:
+        def box(*inner: dict[str, object], style: str = "") -> dict[str, object]:
+            return {"t": "Div", "c": [["", [], [["custom-style", style]] if style else []], list(inner)]}
+
+        def apart(block: dict[str, object]) -> dict[str, object]:
+            return box(block, style="After Table")
+
+        def numbered(*items: list[dict[str, object]]) -> dict[str, object]:
+            return {"t": "OrderedList", "c": [[3, {"t": "Decimal"}, {"t": "Period"}], list(items)]}
+
+        held, one, two = table([(1, 1, "값")]), para("하나"), para("둘")
+        short = {"t": "Plain", "c": one["c"]}
+        title = {"t": "Header", "c": [2, ["", [], []], words("제목")]}
+        for name, before, after in (
+            ("only the first text", [one, held, one, two], [one, held, apart(one), two]),
+            ("a heading has its own", [held, title, one], [held, title, one]),
+            ("two tables", [held, held, one], [held, held, apart(one)]),
+            ("the table ends a box", [box(one, box(held)), box(two, one)], [box(one, box(held)), box(apart(two), one)]),
+            ("an empty box between", [held, box(), one], [held, box(), apart(one)]),
+            ("a caption has its own", [held, box(one, style="Table Caption"), held, two],
+             [held, box(one, style="Table Caption"), held, apart(two)]),
+            ("a list after the table", [held, numbered([one], [two])], [held, numbered([apart(one)], [two])]),
+            ("a table in a list", [{"t": "BulletList", "c": [[one, held], [two]]}, one],
+             [{"t": "BulletList", "c": [[one, held], [apart(two)]]}, one]),
+            ("text without a paragraph", [held, box(short), short], [held, box(apart(one)), short]),
+            ("a list of short lines", [held, numbered([short], [short])],
+             [held, numbered([box(one, style="Compact After Table")], [short])]),
+        ):
+            with self.subTest(name):
+                self.assertEqual(page_blocks.word_document({"meta": {}, "blocks": before}), {"meta": {}, "blocks": after})
+
+        # pandoc makes up a plain style for a name that its reference lacks.
+        styles = ET.fromstring(f'<w:styles xmlns:w="{word_reference.W}">{word_reference.STYLES}</w:styles>')
+        spaces = {
+            style.find(f"{WORD}name").get(f"{WORD}val"): style.find(f"{WORD}pPr/{WORD}spacing")
+            for style in styles.iter(f"{WORD}style")
+        }
+        for name in ("After Table", "Compact After Table"):
+            self.assertGreater(int(spaces[name].get(f"{WORD}before")), 0)
+
     def test_a_slide_gets_each_table_and_picture_as_its_own_block(self) -> None:
         def picture(name: str, alt: str = "") -> dict[str, object]:
             return {"t": "Image", "c": [["", [], []], words(alt), [f"media/{name}.png", ""]]}

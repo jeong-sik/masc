@@ -74,7 +74,9 @@ val submit_dormant :
     A replayable [Blocked] operation is replayed to completion, closed as
     [Superseded (Boot_replay_abandoned _)] with a warning when a later
     operation or Keeper state overtook it, or left [Blocked] with fresh
-    evidence and a warning; the last two release admission. *)
+    evidence and a warning. One left [Blocked] releases admission only when it
+    is a [Supervisor_cleanup]; an operator's stop or purge keeps the Keeper
+    fenced for this process. *)
 val recover_operation_with_corrupt_owner_fence :
   config:Workspace.config ->
   corrupt_owner_fences:corrupt_owner_fence list ->

@@ -132,23 +132,6 @@ let restore_owner_shutdown_exn ~base_path ~keeper_name ~operation_id =
   | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
 ;;
 
-let transition_owner_shutdown_exn
-      ~base_path
-      ~keeper_name
-      ~from_operation_id
-      ~to_operation_id
-  =
-  match
-    Keeper_owner_registry.transition_shutdown
-      ~base_path
-      ~keeper_name
-      ~from_operation_id
-      ~to_operation_id
-  with
-  | Ok result -> result
-  | Error error -> fail (Keeper_owner_registry.command_error_to_string error)
-;;
-
 (* A turn asks for its Keeper's route (Keeper_meta_contract.runtime_route)
    and ends without one unless a default runtime is initialized. Reactive
    turns return before that point, so only the autonomous R2b test needs this.
@@ -3747,8 +3730,11 @@ let test_unsupported_shutdown_schema_retains_exact_fence () =
   Eio_main.run @@ fun env ->
   install_test_env env;
   let base_dir = temp_dir "unsupported-shutdown-schema" in
+  Shutdown_finalize.register_remove_pending_confirms_by_target
+    (fun _config ~target_type:_ ~target_id:_ -> Ok 0);
   Fun.protect
     ~finally:(fun () ->
+      Shutdown_finalize.For_testing.reset_remove_pending_confirms_by_target ();
       cleanup_dir base_dir)
     (fun () ->
       let config = Masc.Workspace.default_config base_dir in
@@ -3868,20 +3854,25 @@ let test_unsupported_shutdown_schema_retains_exact_fence () =
            (owner_shutdown_operation_id_exn
               ~base_path:config.base_path
               ~keeper_name:meta.name));
-      (match restored.corrupt_owner_fences with
-       | [ fence ] ->
-         (match
-            transition_owner_shutdown_exn
-              ~base_path:config.base_path
-              ~keeper_name:meta.name
-              ~from_operation_id:current_operation.operation_id
-              ~to_operation_id:(Some fence.operation_id)
-          with
-          | Masc.Keeper_turn_slot.Shutdown_transition_applied -> ()
-          | Masc.Keeper_turn_slot.Shutdown_transition_already_applied
-          | Masc.Keeper_turn_slot.Shutdown_transition_reserved_by_other _ ->
-            fail "current operation did not hand admission to its corrupt sibling")
-       | _ -> fail "corrupt owner fence cardinality changed");
+      check int "one corrupt owner fence" 1 (List.length restored.corrupt_owner_fences);
+      (* Another Keeper's fence comes first: recovery must pick this Keeper's. *)
+      let another_owner_fence : Shutdown_runtime.corrupt_owner_fence =
+        { keeper_name = "another-corrupt-owner"
+        ; operation_id = Shutdown_types.Operation_id.generate ()
+        }
+      in
+      (match
+         Shutdown_runtime.recover_operation_with_corrupt_owner_fence
+           ~config
+           ~corrupt_owner_fences:(another_owner_fence :: restored.corrupt_owner_fences)
+           current_operation
+       with
+       | Ok recovered ->
+         check bool
+           "current operation settles"
+           false
+           (Shutdown_types.requires_admission_fence recovered)
+       | Error detail -> fail detail);
       check
         (option string)
         "corrupt owner fence is restored after current recovery"

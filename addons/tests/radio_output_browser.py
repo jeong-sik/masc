@@ -256,6 +256,30 @@ async def check_offline(script: Path, directory: Path, capture: dict) -> dict:
         return report
 
 
+def check_black_at_eof(script: Path) -> None:
+    """Measure an exact-limit tail and a tail that exceeds it by one frame."""
+    measure = runpy.run_path(str(script))["measure"]
+    api = runpy.run_path(str(script.parent / "lib" / "radio_programme_limits.py"))
+    limits = api["Limits"](None, None, {"black": 1.})
+    with TemporaryDirectory() as work:
+        for black_frames in (30, 31):
+            file = Path(work) / f"tail-{black_frames}.mp4"
+            first_black = 60 - black_frames
+            subprocess.run([
+                *ANALYSIS, "ffmpeg", "-nostdin", "-v", "error",
+                "-f", "lavfi", "-i", "color=white:s=64x64:r=30",
+                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                "-vf", f"drawbox=c=black:t=fill:enable='gte(n,{first_black})'",
+                "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-t", "2", str(file),
+            ], check=True, timeout=20)
+            tv = measure(file, 2, {"width": 64, "height": 64, "fps": 30, "channels": 1}, video=True)
+            black = tv["intervals_s"]["black"]
+            assert len(black) == 1 and black[0][1] == 2., (black_frames, black)
+            verdict = api["check"](limits, {"tv": tv, "radio": {}})
+            assert verdict["within_limits"] == (black_frames == 30), (black_frames, verdict)
+    print("Aircheck: 30 black frames pass the one-second limit, 31 exceed it", flush=True)
+
+
 async def check_programme_limits(script: Path, recording: Path, limits: Path) -> None:
     """Use the same capture in both analyses. Neither file may be changed."""
     limits.mkdir()
@@ -579,6 +603,7 @@ class OutputExercise:
     async def capture(self) -> dict:
         station = self.station
         path = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
+        await asyncio.to_thread(check_black_at_eof, path)
         recording = self.folder / "recording"
         self.recorder = await asyncio.create_subprocess_exec(
             sys.executable, "-B", path, "--port", str(station.port), "--channel", "main",

@@ -8,9 +8,7 @@ import shutil
 import signal
 import socket
 import struct
-import subprocess
 import sys
-import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -112,30 +110,6 @@ class RecordedInput(unittest.TestCase):
 
 
 class ProgrammeLimits(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and ffprobe required")
-    def test_black_at_eof_includes_the_last_frame(self) -> None:
-        folder = Path(__file__).resolve().parents[2] / "scripts"
-        measure = runpy.run_path(str(folder / "radio-aircheck.py"))["measure"]
-        api = runpy.run_path(str(folder / "lib" / "radio_programme_limits.py"))
-        limits = api["Limits"](None, None, {"black": 1.})
-        with tempfile.TemporaryDirectory() as work:
-            for black_frames in (30, 31):
-                with self.subTest(black_frames=black_frames):
-                    file = Path(work) / f"tail-{black_frames}.mp4"
-                    first_black = 60 - black_frames
-                    subprocess.run([
-                        "ffmpeg", "-nostdin", "-v", "error",
-                        "-f", "lavfi", "-i", "color=white:s=64x64:r=30",
-                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
-                        "-vf", f"drawbox=c=black:t=fill:enable='gte(n,{first_black})'",
-                        "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-t", "2", str(file),
-                    ], check=True, timeout=20)
-                    tv = measure(file, 2, {"width": 64, "height": 64, "fps": 30, "channels": 1}, video=True)
-                    self.assertEqual(len(tv["intervals_s"]["black"]), 1)
-                    self.assertEqual(tv["intervals_s"]["black"][0][1], 2.)
-                    verdict = api["check"](limits, {"tv": tv, "radio": {}})
-                    self.assertEqual(verdict["within_limits"], black_frames == 30)
-
     def test_programme_results_are_separate_from_the_delivery_verdict(self) -> None:
         folder = Path(__file__).resolve().parents[2] / "scripts"
         api = runpy.run_path(str(folder / "lib" / "radio_programme_limits.py"))

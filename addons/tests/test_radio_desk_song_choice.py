@@ -136,13 +136,44 @@ class SongChoice(ScriptDeskCase):
         await self.air.tick()
         playing = await self.next_daily_item()
         self.assertEqual(playing["title"], "Theme")
-        entry = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
-        self.assertEqual(entry["songs"], [])
+        draft = await self.draft(track_id=None, text="목소리가 잦아들기를 기다렸어요.")
+        grant = self.event(draft)
+
+        async def observed(expected):
+            host = await self.call("host-a", "radio_status", channel="main", discussion=True)
+            editor = await self.call(EDITOR, "radio_scripts", grant=grant)
+            report = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
+            self.assertEqual(sum(song["starts"] for song in report["songs"]), expected)
+            self.assertEqual(host["channel"]["slot_progress"]["tracks_started"], expected)
+            self.assertEqual(editor["slot_progress"], host["channel"]["slot_progress"])
+            return report["songs"]
+
+        self.assertEqual(await observed(0), [])
         self.now += 6
-        page = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
-        self.assertEqual(page["songs"][0]["last_at"], self.now)
+        song, = await observed(1)
+        self.assertEqual(song["last_at"], self.now)
         hit = await self.call("host-a", "radio_search", channel="main", query=self.track["id"])
         self.assertEqual(hit["tracks"][0]["airplay"]["starts"], 1)
+
+    async def test_slot_counts_a_gap_song_by_its_music_start_and_only_if_it_played(self):
+        start = _kst_ts(0, 0)
+        self.now = start + 90
+
+        def gap(at, cut):
+            line = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station",
+                                              title="Reprise", duration=40, now=at)
+            self.store.record_station_play(line, "gap", None, None, original_sha256="b" * 64)
+            self.store.start_segment(line["id"], at)
+            self.store.record_interlude(line["id"], at + 5)
+            self.store.finish_segment(line["id"], SegmentStatus.SKIPPED, now=cut)
+
+        gap(start - 20, start - 6)  # Music in the previous slot.
+        gap(start - 5, start + 2)   # Introduction before midnight, music at midnight.
+        gap(start + 20, start + 24)  # Cut during the introduction.
+        gap(start + 30, start + 35)  # Cut at the first note.
+        gap(start + 40, start + 46)  # One second of music.
+        view = await self.call("host-a", "radio_status", channel="main")
+        self.assertEqual(view["channel"]["slot_progress"]["tracks_started"], 2)
 
     async def test_drop_track_keeps_the_place_and_revision_of_a_reviewed_story(self):
         self.next_song_policy(daily=True)

@@ -24,6 +24,9 @@ module Make (Mac : S) : sig
   val numbered : Desk.Make(Mac).t -> pid:int -> Mac.element Tree.item list -> numbered list
   val elements_of : shared -> window -> (Mac.element Tree.seen, string) result
 
+  val read : shared -> Desk.Make(Mac).t -> window -> (Mac.element Tree.seen, string) result
+  (** The same, for a Keeper that gets places in the window as it is. *)
+
   val told : Desk.Make(Mac).t -> View.t -> numbered list -> string list * int
   (** A line for each as long as there is room, and how many are left out. The
       Keeper then knows those with a line. *)

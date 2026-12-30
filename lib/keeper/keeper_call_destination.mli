@@ -42,6 +42,9 @@ val speech : keeper_name:string -> look
     anybody hear it, and as [Masc] if only the clip in the Keeper's own
     conversation is left. *)
 
+val mac_app : app:string -> window:string -> look
+(** The window of an app on this Mac that the call works in, by its title. *)
+
 (** {1 What is told} *)
 
 type slack_conversation =
@@ -63,6 +66,10 @@ type t =
   | Discord of
       { server : string option
       ; name : string option
+      }
+  | Mac_app of
+      { app : string
+      ; window : string  (** Its title, as the app gives it. Empty when it has none. *)
       }
 
 val slack_conversation :

@@ -2,7 +2,7 @@ open Mac_apps.Mac_port
 open Result.Syntax
 
 type mark = Disabled | Focused | Selected
-type told = { called : string; name : string; value : string; marks : mark list; row : string }
+type told = { called : string; name : string; value : string; turns : bool; marks : mark list; row : string }
 
 type 'element item = {
   element : 'element;
@@ -102,14 +102,27 @@ let dots text =
   let dot letter = if Char.code letter land 0xC0 = 0x80 then "" else "•" in
   String.concat "" (List.map dot (List.of_seq (String.to_seq text)))
 
-let is_the_same was { role; told = now; _ } =
+let is_the_same was { told = now; _ } =
   String.equal was.called now.called && String.equal was.name now.name && String.equal was.row now.row
-  && (String.equal was.value now.value || not (List.mem role turned))
+  && (String.equal was.value now.value || not now.turns)
 
 let holds_the_same (was : told) { told = now; _ } = was.name <> "" || String.equal was.value now.value
 
 let pages items =
   List.filter_map (fun ({ role; element; _ } : _ item) -> if role = web_area then Some element else None) items
+
+(* What lies on top of the window comes last, wherever its app lists it. *)
+let from_the_back items =
+  let rec split top = function
+    | [] -> [], []
+    | ({ role; depth; _ } as item) :: more ->
+      let top = match top with
+        | Some over when depth > over -> top
+        | Some _ | None -> if List.mem role on_top then Some depth else None in
+      let below, above = split top more in
+      if Option.is_none top then item :: below, above else below, item :: above in
+  let below, above = split None items in
+  below @ above
 
 let first_said texts = Option.value (List.find_opt (fun text -> text <> "") texts) ~default:""
 let text value = Option.fold (Value.text value) ~none:"" ~some:String.trim
@@ -265,7 +278,7 @@ module Make (Mac : S) = struct
     if worth_a_line || (by_text && name <> "") then
       { element; role = node.role; place; hides = node.subrole = secret; depth;
         told = { called = called_of node; name; value = (if value = name then "" else value);
-                 marks = marks_of ~has_focus node; row = "" } } :: inside
+                 turns = List.mem node.role turned; marks = marks_of ~has_focus node; row = "" } } :: inside
     else inside
 
   let walked ~focus read =
@@ -321,8 +334,8 @@ module Make (Mac : S) = struct
           | item :: _ as items when Mac.same item.element element -> items
           | items ->
             { element; role = node.role; place; hides = node.subrole = secret; depth = 0;
-              told = { called = called_of node; name = ""; value = ""; marks = marks_of ~has_focus:false node;
-                       row = "" } } :: items)
+              told = { called = called_of node; name = ""; value = ""; turns = List.mem node.role turned;
+                       marks = marks_of ~has_focus:false node; row = "" } } :: items)
 
   let gone = "it is no longer there"
 

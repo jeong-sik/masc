@@ -16,8 +16,14 @@
   started in. An install on a Mac declares the package, and no Keeper gets the
   tools before an admin turns `맥 앱 쓰기` on in its settings
   (`[keeper.tools] mac_apps = true`). See `docs/guides/mac-apps.md`.
+- Every `mac_run` is approved before it starts, wherever the work came from and
+  whatever the Keeper's approval settings say. The approval model reads it first
+  and a person decides what it leaves open. Both read the names of the app and of
+  what is pressed.
 - `world.tools.callers` of an Add-on takes `"keeper_with_mac_apps"`: its tools go
-  only to the Keepers with that setting, and no other Keeper carries its Skills.
+  only to the Keepers with that setting, no other Keeper carries its Skills, and
+  each call of a tool that is not in `read_tools` is approved. An Add-on worker can
+  say what the numbers in such a call stand for, with a `lane_explain` tool.
 - An Add-on tool can say that a picture is for the Keeper alone, with MCP's
   `annotations.audience`. The call still shows it, and the reply does not attach it.
 - An argument that is wrong inside a list is named with its place in the list,

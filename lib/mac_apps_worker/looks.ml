@@ -115,6 +115,14 @@ module Make (Mac : S) = struct
       Ok seen
     end
 
+  let read shared desk (window : window) =
+    let+ seen = elements_of shared window in
+    let view = View.of_window shared.limits window.frame in
+    let placed ({ place; told; _ } : Mac.element Tree.item) =
+      Option.map (fun place -> View.area view place, told) place in
+    Desk_of.tell_places desk ~window:window.number (List.filter_map placed (Tree.from_the_back seen.items));
+    seen
+
   (* -- Pictures. -- *)
 
   let whole_picture shared eye ?step (window : window) =
@@ -163,7 +171,7 @@ module Make (Mac : S) = struct
 
   let window shared eye desk (window : window) =
     let picture = whole_picture shared eye window in
-    let seen = elements_of shared window in
+    let seen = read shared desk window in
     if Result.is_ok picture || Result.is_ok seen then tell_size shared desk window;
     let list = match seen with
       | Error why -> [ Printf.sprintf "No elements: %s." why ]
@@ -180,7 +188,7 @@ module Make (Mac : S) = struct
     let* picture = close_up shared eye window region in
     tell_size shared desk window;
     let view = View.of_window shared.limits window.frame in
-    let list = match elements_of shared window with
+    let list = match read shared desk window with
       | Error why -> [ Printf.sprintf "No elements: %s." why ]
       | Ok seen ->
         let pid = window.pid in

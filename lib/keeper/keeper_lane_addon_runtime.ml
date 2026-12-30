@@ -221,6 +221,20 @@ let invoke ~config ~keeper_name ~export ~arguments =
     ~access:(Lane_addon_sources.Keeper keeper_name)
     ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
 
+let explain ~config ~keeper_name ~export ~arguments =
+  match
+    Lane_addon_tool_call.explain ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
+      ~access:(Lane_addon_sources.Keeper keeper_name)
+      ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
+  with
+  | Ok (Some explained) -> Ok explained
+  | Ok None -> Ok { Lane_addon_call_context.in_words = arguments; window = None }
+  | Error
+      ( Lane_addon_exports.Unavailable why | Outcome_unknown why
+      | Host_refusal
+          (Lane_addon_call_context.Rejected why | Unavailable why | Activity_disabled why | Activity_unobserved why) ) ->
+    Error why
+
 let complete ~config ~keeper_name ~tool_name ~start_time
     (result:(Mcp_protocol.Mcp_types.tool_result,Lane_addon_exports.tool_call_error) result) =
   let finish result = Keeper_tool_execution.of_tool_result result in

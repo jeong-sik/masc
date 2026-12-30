@@ -19,9 +19,18 @@ An admin turns on `맥 앱 쓰기` in the settings of a Keeper, or writes into
 mac_apps = true
 ```
 
+A Keeper that has an `allow` list there gets only what it names, so
+`addon:mac_windows`, `addon:mac_look` and `addon:mac_run` go into it too.
+
 No other Keeper has the tools or the Skill, in its turns or from the MCP server of
 masc. The settings of a Keeper that a person has made for themselves do not have
 the switch.
+
+Every `mac_run` of such a Keeper is approved before it starts, whatever its own
+approval settings say. The approval model reads it first, and a person decides what it
+leaves open, or everything where the workspace asks a person each time. They read the
+names of what the run presses, and not only its numbers. The MCP server of masc has
+nobody to ask, so it gives `mac_windows` and `mac_look` and not `mac_run`.
 
 masc brings the worker (`masc-addon-worker mac-apps`), which needs Apple Silicon and
 macOS 26 or newer. On such a Mac an install, `masc init`, `masc setup` and
@@ -87,6 +96,17 @@ the app a pointer event that names the window it is meant for. macOS has that fi
 and does not document it. When a version of macOS stops taking it, a step says so,
 and `front` still works: there the events are the ordinary ones.
 
+Such an event goes to whatever lies on top at that place. So before one goes out for an
+element, the worker asks the app what is at the middle of it. Where that is something
+else, such as a bar that a page scrolls below, it waits up to a second. Then the step
+fails, says what lies there, and nothing is pressed.
+
+A page knows exactly what is at a place. Other apps also tell of what they only draw over
+something else: Chrome has a group without a name over its tabs, and Safari shows an
+address as a text over the field for it. So outside of a page a text, a picture and a group
+without a name count only when they offer to be pressed. About a page, Chrome answers by
+what it knew and finds out for the next time, so it is asked twice.
+
 An app that is not in front leaves undone much of what a click does there. The first
 press only takes the window to the keyboard, and a tool bar or a menu finds no window
 to work on. So the worker tells the app that it is in front, with the event that macOS
@@ -111,12 +131,14 @@ that a Keeper uses. The app
 [waits two seconds](https://github.com/electron/electron/blob/main/shell/browser/mac/electron_application.mm)
 before it begins, so the first look at such an app takes that much longer.
 
-These apps let a page rest when other windows cover all of its own. The page then
-draws nothing and does not scroll, and it tells of what has changed in it only when
-somebody asks what is at a place there. The worker asks, chooses a shortcut from the
-menu bar, and says of a picture that it can be an old one. A page that has not shown
-since the app was asked tells of nothing at all. The Keeper hears that, and that one
-run with `front` is enough.
+These apps let a page rest when macOS tells them that nothing of its window shows. The
+page then draws nothing and does not scroll, and it tells of what has changed in it only
+when somebody asks what is at a place there. macOS tells that to the app alone, and a
+page can go on under a window of about its own size. So the worker takes a covered page
+for one that may be at rest. It asks, chooses a shortcut from the menu bar, says of a
+picture that it can be an old one, and turns the wheel by one point first to see whether
+the page moves. A page that has not shown since the app was asked tells of nothing at
+all. The Keeper hears that, and that one run with `front` is enough.
 
 The worker reads the window that a Keeper names, and keeps nothing after it stops.
 

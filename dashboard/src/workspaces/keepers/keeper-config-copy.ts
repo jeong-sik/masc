@@ -131,7 +131,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.tools.mac_apps', {
     label: '맥 앱 쓰기',
-    description: '켜면 이 Keeper가 masc가 도는 맥의 앱을 보고, 누르고, 글을 씁니다. 열려 있는 앱이면 무엇이든 쓸 수 있습니다.',
+    description: '켜면 이 Keeper가 masc가 도는 맥의 앱을 보고, 누르고, 글을 씁니다. 열려 있는 앱이면 무엇이든 쓸 수 있습니다. 누르고 쓰는 일은 부를 때마다 승인을 거칩니다.',
   }],
   ['keeper.voice_always_allow', {
     label: '음성 출력 승인 생략',

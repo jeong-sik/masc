@@ -20,6 +20,9 @@ let longest_uncovering = 1.
 (* Chromium says what is at a place by what it knew, and finds out for the next time that it is asked. *)
 let to_find_out = 0.1
 
+let not_told number =
+  Printf.sprintf "no list has given you an element %d of this app: look at the window first" number
+
 module Make (Mac : S) = struct
   module Tree_of = Tree.Make (Mac)
   module Desk_of = Desk.Make (Mac)
@@ -114,7 +117,7 @@ module Make (Mac : S) = struct
 
   let item run number =
     match Desk_of.find run.desk ~pid:run.pid number with
-    | None -> Error (Printf.sprintf "no list has given you an element %d of this app: look at the window first" number)
+    | None -> Error (not_told number)
     | Some (element, told) ->
       let* item =
         Result.map_error (fun why -> Printf.sprintf "%s: %s" (Words.called ~number told) why) (Tree_of.alone element) in

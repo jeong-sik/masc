@@ -50,6 +50,13 @@ val call_admitted :
     different worker and no such check or read is allowed, the refusal
     explains that a new turn is needed to see the current tools. *)
 
+val explain :
+  config:Workspace.config -> keeper_name:string -> export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
+  (Lane_addon_call_context.explained, string) result
+(** What this call stands for, for whoever approves it. The call is not made. A
+    worker that does not say leaves the arguments as they are. [Error] says why
+    the call cannot be made: nobody is asked about it. *)
+
 val call_checked_webhook :
   route:Lane_addon_tool_export.webhook_route ->
   recheck:Lane_addon_call_context.dispatch_check ->

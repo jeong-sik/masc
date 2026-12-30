@@ -3,11 +3,12 @@
 open Mac_apps.Mac_port
 
 type mark = Disabled | Focused | Selected
-type told = { called : string; name : string; value : string; marks : mark list; row : string }
+type told = { called : string; name : string; value : string; turns : bool; marks : mark list; row : string }
 (** What a list says of an element besides its number and its place: it is
-    [called] a ["button"], and its name is ["Save"]. [row] is the name of the row
-    that it is in, if it is in one. An app uses the same button again for another
-    row when it scrolls. *)
+    [called] a ["button"], and its name is ["Save"]. When it [turns], the same
+    press turns it on and off again, and its value says which of them is next.
+    [row] is the name of the row that it is in, if it is in one. An app uses the
+    same button again for another row when it scrolls. *)
 
 type 'element item = {
   element : 'element;
@@ -41,6 +42,9 @@ val holds : frame -> point -> bool
 
 val pages : 'element item list -> 'element list
 (** The web pages among them. A page can have others in it. *)
+
+val from_the_back : 'element item list -> 'element item list
+(** Each of them comes after those that it covers. *)
 
 (** {1 What macOS answers} *)
 

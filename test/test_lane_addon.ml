@@ -2445,7 +2445,7 @@ export = [%S]
   await_phase clock config live_id "detached")
 
 (* The settings of a Keeper are read at every listing and every call, so a turn that began with the tools loses
-   them with the switch. *)
+   them with the switch. Nobody answers for a run over MCP, so that way serves the look alone. *)
 let test_mac_apps_go_to_the_keepers_that_have_the_switch () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   ignore (Workspace.init config ~agent_name:(Some "fixture-operator"));
@@ -2459,20 +2459,35 @@ let test_mac_apps_go_to_the_keepers_that_have_the_switch () = with_fixture (fun 
     let settings = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path name in
     Fs_compat.mkdir_p (Filename.dirname settings);
     write settings ("[keeper]\ninstructions = \"Look after the desk.\"\n" ^ tools) in
-  let off = "[keeper.tools]\nmac_apps = false\n" in
-  keeper "with-apps" "[keeper.tools]\nmac_apps = true\n"; keeper "turned-off" off; keeper "never-asked" "";
-  let tool_name = "fixture_mac_look" in
+  let on = "[keeper.tools]\nmac_apps = true\n" and off = "[keeper.tools]\nmac_apps = false\n" in
+  keeper "with-apps" on; keeper "turned-off" off; keeper "never-asked" "";
+  let look = "fixture_mac_look" and run = "fixture_mac_run" in
   let path = manifest dir "good" in
   let original = In_channel.with_open_bin path In_channel.input_all in
   write path (original ^ Printf.sprintf {|
 [world.tools]
 invocation = "host_context"
 callers = "keeper_with_mac_apps"
-export = [%S]
-|} tool_name);
-  let id = unwrap (dispatch config Lane_addon_operation.Attach ["manifest_path",`String path;
-    "run_id",`String "world";"binding",`Assoc ["sources",`List []]]) |> text "instance_id" in
-  await clock (fun () -> int "observation_seq" (instance config id) > 0);
+export = [%S, %S]
+read_tools = [%S]
+|} look run look);
+  let directory = Filename.concat dir "declarations" in
+  Unix.mkdir directory 0o700;
+  let declare enabled =
+    write (Filename.concat directory "apps.toml") (Printf.sprintf {|id = "apps"
+operator_authority = true
+enabled = %b
+run_id = "this-mac"
+manifest_path = %S
+[binding]
+sources = []
+|} enabled (Unix.realpath path)) in
+  let in_a_turn name = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:name).exports in
+  let settle expected =
+    await clock (fun () ->
+      ignore (unwrap (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory));
+      List.length (in_a_turn "with-apps") = expected) in
+  declare true; settle 2;
   let server = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
   let request sender method_ fields =
     let metadata = `Assoc [
@@ -2484,36 +2499,40 @@ export = [%S]
       (Mcp_request_body.Json (`Assoc ["jsonrpc",`String "2.0"; "id",`Int 1;
         "method",`String method_; "params",`Assoc (("_meta",metadata)::fields)])) in
   let bearer name = Masc_test_deps.gate_principal ~role:Masc_domain.Worker name in
-  let over_mcp sender = request sender "tools/list" ["names",`List [`String tool_name]]
+  let over_mcp sender = request sender "tools/list" ["names",`List [`String look; `String run]]
     |> member "result" |> member "tools" |> Yojson.Safe.Util.to_list |> List.map (text "name") in
-  let in_a_turn name = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name:name).exports in
-  let gets name expected =
-    check (list string) (name ^ " in a turn") expected
-      (List.map (fun (export : Lane_addon_exports.tool_export) -> export.tool.name) (in_a_turn name));
-    check (list string) (name ^ " over MCP") expected (over_mcp (bearer name)) in
-  gets "with-apps" [tool_name]; gets "turned-off" []; gets "never-asked" [];
+  let gets name ~in_turn ~served =
+    check (list string) (name ^ " in a turn") in_turn
+      (List.sort String.compare
+         (List.map (fun (export : Lane_addon_exports.tool_export) -> export.tool.name) (in_a_turn name)));
+    check (list string) (name ^ " over MCP") served (over_mcp (bearer name)) in
+  gets "with-apps" ~in_turn:[look; run] ~served:[look];
+  gets "turned-off" ~in_turn:[] ~served:[]; gets "never-asked" ~in_turn:[] ~served:[];
   check (list string) "the operator sets it up and has no such tool" [] (over_mcp Masc_test_deps.operator_principal);
   let reached call =
     let before = List.length !(state.principals) in
     let went = call () in
     went, List.length !(state.principals) - before in
-  let export = List.hd (in_a_turn "with-apps") in
+  let export = List.find (fun (export : Lane_addon_exports.tool_export) -> export.tool.name = look)
+    (in_a_turn "with-apps") in
   let in_turn name = reached (fun () ->
     match (Keeper_lane_addon_runtime.call ~config ~keeper_name:name ~export ~arguments:(`Assoc [])).disposition with
     | Tool_result.Completed () -> true | _ -> false) in
-  let by_name name = reached (fun () ->
+  let by_name name tool_name = reached (fun () ->
     let reply = request (bearer name) "tools/call" ["name",`String tool_name;"arguments",`Assoc []] in
     member "error" reply = `Null && member "isError" (member "result" reply) <> `Bool true) in
   let outcome = pair bool Alcotest.int in
   check outcome "the Keeper with the switch uses it" (true, 1) (in_turn "with-apps");
-  check outcome "and over MCP" (true, 1) (by_name "with-apps");
+  check outcome "and over MCP" (true, 1) (by_name "with-apps" look);
+  check outcome "where a run goes nowhere, by its name either" (false, 0) (by_name "with-apps" run);
   check outcome "a Keeper cannot use what another was handed" (false, 0) (in_turn "never-asked");
-  check outcome "nor by its name" (false, 0) (by_name "never-asked");
+  check outcome "nor by its name" (false, 0) (by_name "never-asked" look);
   keeper "with-apps" off;
-  gets "with-apps" [];
+  gets "with-apps" ~in_turn:[] ~served:[];
   check outcome "a turn that has the tool loses it with the switch" (false, 0) (in_turn "with-apps");
-  detach config id;
-  await_phase clock config id "detached")
+  keeper "with-apps" on;
+  gets "with-apps" ~in_turn:[look; run] ~served:[look];
+  declare false; settle 0)
 
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in

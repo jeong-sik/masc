@@ -216,6 +216,14 @@ class Worker:
         caller = {"kind": "keeper", "name": keeper}
         return Pending(tool, self.tool("lane_call", {"tool": tool, "arguments": arguments, "caller": caller}), began)
 
+    def explain(self, tool: str, arguments: Row) -> Row:
+        """What whoever approves this call reads of it."""
+        caller = {"kind": "keeper", "name": "ada"}
+        told = self.tool("lane_explain", {"tool": tool, "arguments": arguments, "caller": caller})
+        if "structuredContent" not in told or told.get("isError") is True:
+            raise Missing(f"nothing explains {arguments}: {told}")
+        return row_in(told["structuredContent"])
+
     def finish(self, call: Pending) -> Answer:
         result = call.result
         while (ticket := row_in(result.get("_meta")).get("io.github.jeong-sik/masc.unfinished-call")) is not None:

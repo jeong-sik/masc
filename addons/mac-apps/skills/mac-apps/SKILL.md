@@ -29,6 +29,9 @@ Mac is looking at, and their cursor does not move.
 ```
 
 - Put everything into one run that you know already. End it where only what you see decides the next step.
+- Every run is approved before it starts. When the answer says that it waits for approval, nothing has reached the app.
+  You are told when it is decided, and send the same run once more if it was approved. One run of ten steps waits once,
+  and ten runs wait ten times.
 - Every run ends with a picture of the window and with the elements that are new or have changed. The next run can
   begin from that, without another look.
 - A `screenshot` in the middle shows what is gone by the end, such as an open menu or a message that fades.

@@ -108,6 +108,16 @@ module Scene () = struct
       (Option.to_list (Option.map (fun window -> "window", `Int window) window)
        @ (if front then [ "front", `Bool true ] else []) @ [ "steps", `List steps ])
 
+  let stands_for ?(keeper = "ada") ?(window = Some 1) steps =
+    let arguments = `Assoc (Option.to_list (Option.map (fun window -> "window", `Int window) window)
+                            @ [ "steps", `List steps ]) in
+    let told =
+      Work.answer worker Context.explain_tool
+        (Some (Context.to_json ~tool:"mac_run" ~arguments ~principal:(Keeper keeper))) in
+    match told.structured_content with
+    | Some words when told.is_error <> Some true -> Context.explained_of_json words
+    | Some _ | None -> Error (answer told).words
+
   let pressed : string list ref = ref []
   let note it () = pressed := !pressed @ [ it ]; Ok ()
 
@@ -638,6 +648,96 @@ let nobody_presses_a_number_that_they_were_not_told () =
   let module S = Scene () in
   let number = number_of (S.look 1) "button \"New\"" in
   stops_at 0 (S.run ~keeper:"bob" [ click [ on number ] ]);
+  S.nothing_is_sent ()
+
+(* Whoever approves a run has not seen the lists that its numbers come from. *)
+
+let words_of = function
+  | Ok { Context.in_words; window } -> in_words, window
+  | Error why -> Alcotest.failf "the run is refused: %s" why
+
+let steps_in words = Yojson.Safe.Util.to_list (member "steps" words)
+let element_in step = Yojson.Safe.Util.to_string (member "element" step)
+
+let a_run_says_what_its_numbers_stand_for () =
+  let module S = Scene () in
+  add S.window (table_row (at 720. 250. 160. 20.)
+                  [ S.label "Rye" (at 720. 250. 60. 20.); S.button "Delete" (at 800. 250. 60. 20.) ]);
+  let told = S.look 1 in
+  let delete = on (number_of told "button \"Delete\"") and page = on (number_of told "text area") in
+  let typed = write "window 1, element 2" in
+  let words, window =
+    words_of (S.stands_for [ click [ delete ]; step "drag" [ "from", `Assoc [ page ]; "to", `Assoc [ delete ] ]; typed ]) in
+  check bool "the window" true (window = Some { Context.app = "Notes"; title = "Bread" });
+  check bool "its number has the app" true (has (Yojson.Safe.Util.to_string (member "window" words)) "Notes");
+  (match steps_in words with
+   | [ pressed; dragged; as_it_was ] ->
+     check (list bool) "a button, and the row that it is for" [ true; true ]
+       (List.map (has (element_in pressed)) [ "Delete"; "Rye" ]);
+     check bool "what has no name by what it holds" true (has (element_in (member "from" dragged)) "Slow bread");
+     check bool "both ends of a drag" true (has (element_in (member "to" dragged)) "Delete");
+     check bool "a text is as it was" true (as_it_was = typed)
+   | steps -> Alcotest.failf "it has %d steps" (List.length steps));
+  let opens = [ step "open" [ "app", `String "Notes" ]; choose [ "File"; "New" ] ] in
+  let words, window = words_of (S.stands_for ~window:None opens) in
+  check bool "one that opens its window has none yet" true (window = None && steps_in words = opens);
+  S.nothing_is_sent ()
+
+let a_run_says_what_is_at_its_places () =
+  let module S = Scene () in
+  let sheet = element "AXSheet" (at 720. 240. 160. 100.) in
+  add sheet (S.button "Discard" (at 740. 260. 60. 20.));
+  List.iter (add S.window) [ sheet; S.button "Save" (at 740. 260. 60. 20.) ];
+  let press = click (there (660., 70.)) and beside = `Assoc (there (650., 500.)) in
+  let drag = step "drag" [ "from", `Assoc (there (300., 300.)); "to", beside ] in
+  let steps = [ press; drag; step "screenshot" [ area 0 50 600 500 ]; step "waitForWindow" []; press ] in
+  let told () = steps_in (fst (words_of (S.stands_for steps))) in
+  check bool "they stay as they are in a window that was not looked at" true (told () = steps);
+  let (_ : answer) = S.look 1 in
+  (match told () with
+   | pressed :: dragged :: others ->
+     let on_what it = Yojson.Safe.Util.to_string (member "y" it) in
+     check bool "the button of the sheet, and not the one below it" true (has (on_what pressed) "Discard");
+     check bool "where a drag starts" true (has (on_what (member "from" dragged)) "text area");
+     check bool "nothing where there is nothing" true (member "to" dragged = beside);
+     check bool "nor for a picture, or in a window that is still to open" true
+       (others = List.filteri (fun at _ -> at > 1) steps)
+   | [ _ ] | [] -> Alcotest.fail "the steps are gone");
+  S.nothing_is_sent ()
+
+(* An approval is for these words. *)
+let a_run_says_the_same_while_it_does_the_same () =
+  let module S = Scene () in
+  let name = element "AXTextField" (("AXTitle", Text "Name") :: ("AXValue", Text "Rye") :: at 720. 250. 100. 20.)
+  and loud = element "AXCheckBox" (("AXTitle", Text "Loud") :: ("AXValue", Number 0.) :: at 720. 290. 100. 20.) in
+  List.iter (add S.window) [ name; loud ];
+  let told = S.look 1 in
+  let steps = List.map (fun it -> click [ on (number_of told it) ]) [ "text field \"Name\""; "check box \"Loud\"" ] in
+  let now () = let (_ : answer) = S.look 1 in words_of (S.stands_for steps) in
+  let before, _ = now () in
+  set name "AXValue" (Text "Oat");
+  S.Mac.change 1 (fun (window : window) -> { window with title = "Oat" });
+  let after, window = now () in
+  check bool "a field holds another text, in a window with another title" true (after = before);
+  check bool "and that title is told beside it" true (window = Some { Context.app = "Notes"; title = "Oat" });
+  set loud "AXValue" (Number 1.);
+  check bool "the same press would turn it off by now" false (fst (now ()) = before);
+  set loud "AXValue" (Number 0.);
+  set name "AXTitle" (Text "Delete all");
+  check bool "the number stands for another thing" false (fst (now ()) = before)
+
+let a_run_that_nobody_can_make_is_refused_before_anybody_is_asked () =
+  let module S = Scene () in
+  let press = [ click [ on (number_of (S.look 1) "button \"New\"") ] ] in
+  let refused label told = check bool label true (Result.is_error told) in
+  refused "a number that there is not" (S.stands_for [ click [ on 999 ] ]);
+  refused "a number that another Keeper was told" (S.stands_for ~keeper:"bob" press);
+  refused "a step that there is not" (S.stands_for [ step "paint" [] ]);
+  S.Mac.may_use := false;
+  refused "without the permission of macOS" (S.stands_for press);
+  S.Mac.may_use := true;
+  S.Mac.close 1;
+  refused "a window that is closed" (S.stands_for press);
   S.nothing_is_sent ()
 
 let a_disabled_element_is_not_pressed () =
@@ -1834,6 +1934,11 @@ let () =
       case "a place in a window of another size is not clicked" a_place_in_a_window_of_another_size_is_not_clicked;
       case "a place outside of the window is not clicked" a_place_outside_of_the_window_is_not_clicked;
       case "a drag starts where things are by then" a_drag_starts_where_things_are_by_then ];
+    "whoever approves a run", [
+      case "reads what its numbers stand for" a_run_says_what_its_numbers_stand_for;
+      case "reads what is at its places" a_run_says_what_is_at_its_places;
+      case "reads the same while it does the same" a_run_says_the_same_while_it_does_the_same;
+      case "is not asked about one that nobody can make" a_run_that_nobody_can_make_is_refused_before_anybody_is_asked ];
     "a run", [
       case "ends at the first step that fails" a_run_ends_at_the_first_step_that_fails;
       case "tells what is new at the end" the_end_tells_what_is_new;

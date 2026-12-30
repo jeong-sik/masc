@@ -381,8 +381,11 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
                 ~pat_binding:bearer.caller.pat_binding
                 ~narrowing:bearer.caller.narrowing
                 ~tool_name:permission_tool) in
+      (* A Keeper's turn puts such a call to whoever approves it. This endpoint
+         has nobody to ask. *)
       let exports = List.filter (fun (export : Lane_addon_exports.tool_export) ->
-        permits export.tool.name) reading.exports in
+        permits export.tool.name
+        && not (Lane_addon_tool_export.is_always_reviewed export)) reading.exports in
       (* An installation that cannot serve keeps only the tools this caller
          could have called, so its reason never names a tool it may not see. *)
       let unready = List.filter_map (fun (unready : Lane_addon_unready.t) ->

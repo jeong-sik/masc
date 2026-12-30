@@ -15,6 +15,9 @@ type done_ = {
 val moment : float
 (** What an app wants between two events, in seconds. *)
 
+val not_told : int -> string
+(** Why an element with this number cannot be used: the Keeper has not read of it. *)
+
 module Make (Mac : S) : sig
   type caret = { field : Mac.element; before : Mac.element option }
   (** A field that somebody has pressed, and what had the keyboard before that. *)

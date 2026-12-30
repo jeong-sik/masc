@@ -28,6 +28,9 @@ val region : View.area Argument_shape.t
 val opens : t -> bool
 (** It opens the window that the others go on in, and needs none before it. *)
 
+val goes_elsewhere : t -> bool
+(** Those after it can be in another window. *)
+
 val elements : t -> int list
 (** The numbers of those that it uses. *)
 

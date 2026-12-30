@@ -464,7 +464,7 @@ callers = "keeper"
 | --- | --- |
 | `any` | 설치를 볼 수 있는 Keeper와 masc MCP 서버에 붙은 에이전트. 적지 않으면 이 값이다. |
 | `keeper` | Keeper만 |
-| `keeper_with_mac_apps` | 설정이 `[keeper.tools] mac_apps = true`인 Keeper만. 다른 Keeper의 턴에는 패키지의 Skill도 들어가지 않는다. |
+| `keeper_with_mac_apps` | 설정이 `[keeper.tools] mac_apps = true`인 Keeper만. 다른 Keeper의 턴에는 패키지의 Skill도 들어가지 않는다. `read_tools`에 없는 도구는 부를 때마다 [승인을 거친다](#부를-때마다-승인받는-도구). |
 
 ### 읽기만 하는 도구
 
@@ -488,6 +488,31 @@ read_tools = ["inbox_read"]
 - 작업자의 `readOnlyHint`와 `lane_tool_effects` 응답으로는 바뀌지 않는다.
 - 읽은 글의 글쓴이는 그대로 기록된다. 그 뒤에 밖으로 나가는 일은 계속 묻는다.
 - 이 키를 읽는 서버를 먼저 설치한다. 이전 서버는 `[world.tools]`에 모르는 키가 있는 패키지를 거절한다.
+
+### 부를 때마다 승인받는 도구
+
+`callers = "keeper_with_mac_apps"`인 패키지에서 `read_tools`에 없는 도구가 여기에 든다.
+Patchbay 규칙이 없어도, Keeper의 승인 설정이 무엇이어도 부를 때마다 판정 모델이 먼저 보고, 정하지 못하면 사람이 정한다.
+masc MCP 서버에서는 물을 곳이 없어 이 도구를 내주지 않는다.
+
+인자에 작업자만 아는 번호가 들어가면 승인하는 쪽은 무엇을 하는 호출인지 알 수 없다.
+그래서 작업자는 `tools/list`에 `lane_explain` 도구를 넣고 `inputSchema`에
+`"x-io.github.jeong-sik/masc.explained-calls": {"version": 1}`을 선언한다.
+호스트는 승인을 묻기 전에 `lane_call`과 같은 `tool`, `arguments`, `caller`로 이 도구를 부른다.
+작업자는 그 일을 하지 않고, 번호 옆에 뜻을 적은 인자를 `structuredContent`로 답한다.
+
+```json
+{
+  "arguments": {"window": "412, of Notes", "steps": [{"kind": "click", "element": "[17] button \"Save\""}]},
+  "window": {"app": "Notes", "title": "Slow bread"}
+}
+```
+
+- 뜻이 같은 호출에는 늘 같은 `arguments`를 답한다. 승인된 뒤 다시 부를 때 이 값이 다르면 새로 묻는다.
+- 창 제목처럼 저절로 바뀌는 것은 `window`에 적는다. 창이 아직 없으면 `window`를 뺀다.
+- 할 수 없는 호출이면 `isError`와 까닭을 답한다. 그러면 아무에게도 묻지 않고, Keeper가 그 까닭을 읽는다.
+- 이 답을 기다리는 동안 호스트는 같은 작업자에게 다른 호출을 보내지 않는다. 바로 답할 수 있는 것만 담는다.
+- `lane_explain`이 없는 작업자의 호출은 인자를 그대로 보여 준다.
 
 ### 답에 파일 넣기
 

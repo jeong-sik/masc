@@ -18,7 +18,7 @@ let longest_name = 160
 let longest_value = 400
 let name text = quoted ~most:longest_name text
 
-let called ?number { Tree.called; name = its_name; value = _; marks = _; row = _ } =
+let called ?number { Tree.called; name = its_name; value = _; turns = _; marks = _; row = _ } =
   let number = Option.fold number ~none:"" ~some:(Printf.sprintf "[%d] ") in
   number ^ called ^ if its_name = "" then "" else " " ^ name its_name
 
@@ -26,11 +26,16 @@ let mark = function Tree.Disabled -> "disabled" | Focused -> "focused" | Selecte
 
 let held ~most value = if value = "" then "" else " = " ^ quoted ~most value
 
-let state { Tree.called = _; name = _; value; marks; row = _ } =
+let state { Tree.called = _; name = _; value; turns = _; marks; row = _ } =
   held ~most:longest_value value ^ String.concat "" (List.map (fun it -> ", " ^ mark it) marks)
 
 let known ?number ({ Tree.value; row; _ } as told) =
   called ?number told ^ held ~most:longest_name value ^ if row = "" then "" else " in the row " ^ name row
+
+(* What a thing holds can be another a moment later. It counts where it says what a press does, and where there is no
+   name to know the thing by. *)
+let which ?number (told : Tree.told) =
+  known ?number (if told.turns || told.name = "" then told else { told with value = "" })
 
 let at ({ x; y } : point) = Printf.sprintf "%.0f,%.0f" x y
 

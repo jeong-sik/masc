@@ -36,6 +36,10 @@ val state : Tree.told -> string
 val known : ?number:int -> Tree.told -> string
 (** All that tells it from another: [[12] button "Delete" in the row "Rye"]. *)
 
+val which : ?number:int -> Tree.told -> string
+(** The same, and what it holds only where a press or the lack of a name makes it
+    matter: the same element is called the same a moment later. *)
+
 val at : point -> string
 val seconds : float -> string
 val titled : window -> string

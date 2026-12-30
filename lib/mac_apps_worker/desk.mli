@@ -39,6 +39,12 @@ module Make (Mac : S) : sig
 
   val list : t -> window:int -> int list
 
+  val tell_places : t -> window:int -> (View.area * Tree.told) list -> unit
+  (** Where everything in this window is. One comes after those that it covers. *)
+
+  val there : t -> window:int -> point -> Tree.told option
+  (** What was at this place when the Keeper last got places in the window. *)
+
   val keep : t -> window list -> unit
   (** These are all the windows there are. Forgets apps and windows that are gone. *)
 end

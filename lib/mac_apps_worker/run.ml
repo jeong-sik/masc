@@ -265,7 +265,7 @@ module Make (Mac : S) = struct
        else Printf.sprintf " The last %d steps were not done." left)
 
   let what_changed run (window : window) =
-    match Looks_of.elements_of run.shared window with
+    match Looks_of.read run.shared run.desk window with
     | Error why -> [ Printf.sprintf "No elements: %s." why ], true
     | Ok seen ->
       let items = Looks_of.numbered run.desk ~pid:window.pid seen.items in

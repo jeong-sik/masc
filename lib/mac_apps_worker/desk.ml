@@ -18,12 +18,13 @@ module Make (Mac : S) = struct
     mutable last : int;
     sizes : (int, int * int) Hashtbl.t;
     lists : (int, int list) Hashtbl.t;
+    places : (int, (View.area * Tree.told) list) Hashtbl.t;
     lock : Mutex.t;
   }
 
   let create () =
     { numbers = Numbers.create 256; known = Hashtbl.create 256; last = 0; sizes = Hashtbl.create 8;
-      lists = Hashtbl.create 8; lock = Mutex.create () }
+      lists = Hashtbl.create 8; places = Hashtbl.create 8; lock = Mutex.create () }
 
   let locked desk what = Mutex.protect desk.lock what
 
@@ -66,6 +67,11 @@ module Make (Mac : S) = struct
   let list desk ~window =
     locked desk (fun () -> Option.value (Hashtbl.find_opt desk.lists window) ~default:[])
 
+  let tell_places desk ~window places = locked desk (fun () -> Hashtbl.replace desk.places window places)
+  let there desk ~window at =
+    let places = locked desk (fun () -> Option.value (Hashtbl.find_opt desk.places window) ~default:[]) in
+    List.fold_left (fun found (area, told) -> if View.contains area at then Some told else found) None places
+
   let keep desk windows =
     locked desk (fun () ->
         let has_a_window pid = List.exists (fun (window : window) -> window.pid = pid) windows in
@@ -76,5 +82,6 @@ module Make (Mac : S) = struct
         let of_open table =
           Hashtbl.filter_map_inplace (fun number it -> if is_open number then Some it else None) table in
         of_open desk.sizes;
-        of_open desk.lists)
+        of_open desk.lists;
+        of_open desk.places)
 end

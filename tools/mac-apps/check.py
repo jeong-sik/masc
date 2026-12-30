@@ -26,7 +26,8 @@ from typing import NamedTuple
 
 from stage import (
     BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps, choose,
-    click, middle_of, place, pointer, press, put_pointer, put_up_cover, step, type_by_hand, wait_for, write,
+    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, step, type_by_hand, wait_for,
+    write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -154,6 +155,25 @@ def what_lies_over_a_button_is_not_pressed_for_it(s: Stage) -> None:
     s.expect(not s.target.rows("pressed"), "and nothing is pressed", s.target.rows("pressed"))
     s.went_well(s.run(click(below), click(Spot(at.x - 28, at.y))))
     s.expect(s.target.names("pressed") == ["Below"] * 2, "its app and a place where it shows both do", s.target.rows())
+
+
+@behind
+def whoever_approves_a_run_reads_what_it_presses(s: Stage) -> None:
+    look = s.look()
+    arguments: Row = {"window": s.window, "steps": [
+        click(look.number('button "Save"')), click(look.place("Loud")),
+        step("drag", **{"from": place(look.place("Save")), "to": place(look.number('table row "Row 5"'))})]}
+    began = time.monotonic()
+    told = s.worker.explain("mac_run", arguments)
+    s.fact("told after so many seconds", round(time.monotonic() - began, 3))
+    save, loud, drag = rows_in(row_in(told["arguments"])["steps"])
+    s.expect('button "Save"' in str(save["element"]), "an element by its name", save)
+    s.expect('check box "Loud"' in str(loud["y"]), "a place by what is there", loud)
+    s.expect("Save" in str(row_in(drag["from"])["y"]) and "Row 5" in str(row_in(drag["to"])["element"]),
+             "and both ends of a drag", drag)
+    s.expect("Target" in str(row_in(told["window"])["app"]), "in the window of its app", told["window"])
+    s.expect(s.worker.explain("mac_run", arguments) == told, "the same call reads the same", told)
+    s.expect(not s.target.rows("pressed", "down", "dragged"), "nothing of it is done", s.target.rows())
 
 
 @behind
@@ -797,6 +817,7 @@ def browsers_are_used(s: Stage) -> None:
 
 SCENARIOS: tuple[Scenario, ...] = (
     a_window_tells_what_is_in_it, elements_are_pressed, what_lies_over_a_button_is_not_pressed_for_it,
+    whoever_approves_a_run_reads_what_it_presses,
     texts_go_in_as_they_are, the_pointer_reaches_a_canvas, keys_reach_what_takes_no_text, a_list_scrolls_and_opens,
     the_menu_bar_is_chosen_from,
     what_has_no_target_finds_the_window, pop_up_menus_open, a_combo_box_is_filled_in_and_chosen_from,

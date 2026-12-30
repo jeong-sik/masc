@@ -19,6 +19,10 @@ type t =
       { server : string option
       ; name : string option
       }
+  | Mac_app of
+      { app : string
+      ; window : string
+      }
 
 let kind_name = function
   | Audience.Direct_message -> "direct_message"
@@ -47,6 +51,7 @@ let to_yojson told =
       ]
   | Discord { server; name } ->
     at Keeper_surface_post.discord_label [ text "server" server; text "name" name ]
+  | Mac_app { app; window } -> at "mac_app" [ [ "app", `String app; "window", `String window ] ]
 ;;
 
 let slack_conversation ~owner (said : Slack_rest_client.conversation_audience) =
@@ -86,6 +91,7 @@ let registered_owner ~environment ~keeper_name ~bot () =
 let nowhere () = None
 let told it = Some (to_yojson it)
 let masc () = told Masc
+let mac_app ~app ~window () = told (Mac_app { app; window })
 
 (* The operator lets speech be heard in one of two ways: [voice.local_playback]
    opens the host's own speakers to the Keeper, or a voice server plays what it is

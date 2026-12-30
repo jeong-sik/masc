@@ -365,7 +365,8 @@ let test_the_text_explains_every_name () =
     | Slack { kind = Some Audience.Private_channel; _ } -> Some (conversation Public_channel)
     | Slack { kind = Some Audience.Public_channel | None; _ } ->
       Some (Discord { server = Some "s"; name = Some "n" })
-    | Discord _ -> None
+    | Discord _ -> Some (Mac_app { app = "a"; window = "w" })
+    | Mac_app _ -> None
   in
   let rec from place = place :: Option.fold ~none:[] ~some:from (after place) in
   let words place =

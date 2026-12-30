@@ -123,6 +123,11 @@ let opens = function
   | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _ | Wait _ | Wait_for_quiet _
   | Wait_for_text _ | Wait_for_window _ | Picture _ -> false
 
+let goes_elsewhere = function
+  | Open _ | Wait_for_window _ -> true
+  | Click _ | Drag _ | Hover _ | Scroll _ | Fill _ | Type _ | Press _ | Menu _ | Wait _ | Wait_for_quiet _
+  | Wait_for_text _ | Picture _ -> false
+
 let elements step =
   let places = match step with
     | Click { on = place; press = _ } | Hover place | Scroll { over = place; right = _; down = _ } -> [ place ]

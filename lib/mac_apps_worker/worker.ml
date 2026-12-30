@@ -24,6 +24,8 @@ let tools =
     ~output_schema:Addon_worker.output_schema
   :: tool Context.tool_name "Use a tool for the principal that the host has admitted." Context.input_schema
   :: tool Context.effects_tool "What a call does to the last observation." Context.effects_input_schema ~only_looks:true
+  :: tool Context.explain_tool "What a call stands for, for whoever approves it." Context.explain_input_schema
+    ~only_looks:true
   :: List.map (fun { Tools.name; says; takes; only_looks } -> tool name says (Shape.schema takes) ~only_looks) Tools.all
 
 module Make (Mac : S) = struct
@@ -33,6 +35,7 @@ module Make (Mac : S) = struct
   module Eye_of = Eye.Make (Mac)
   module Session_of = Session.Make (Mac)
   module Active_of = Active.Make (Mac)
+  module Explained_of = Explained.Make (Mac)
 
   type t = {
     on_macos : bool;
@@ -86,28 +89,19 @@ module Make (Mac : S) = struct
           Looks_of.element worker.shared worker.eye desk window number ~from ~read_on in
       Answer.only parts)
 
+  (* Where a run begins, unless it opens its window itself. *)
+  let first_window = function
+    | None -> Ok None
+    | Some number -> Result.map Option.some (Looks_of.the_window ~number)
+
   let run worker desk ~window ~front steps =
     let* () = may (Mac.may_control ()) in
     Result.map_error wrong (
-      let* window = match window with
-        | None -> Ok None
-        | Some number -> Result.map Option.some (Looks_of.the_window ~number) in
+      let* window = first_window window in
       Run_of.start worker.shared worker.eye desk worker.turns ~front ~longest:worker.limits.longest_run window steps)
 
-  let for_a_keeper worker ~keeper asked =
-    if not worker.on_macos then Error (Answer.Unable only_on_macos)
-    else begin
-      let desk = desk worker keeper and windows = Mac.windows ~on_screen_only:false in
-      Desk_of.keep desk windows;
-      Pages.keep worker.shared.pages windows;
-      Eye_of.keep worker.eye windows;
-      match asked with
-      | Tools.Windows app -> Ok (Answer.only (Looks_of.overview worker.shared ~app))
-      | Look { at; part } -> look worker desk at part
-      | Run { window; front; steps } -> run worker desk ~window ~front steps
-    end
-
-  let called worker arguments =
+  (* The desk of the Keeper, its arguments as it sent them, and what it wants with them. *)
+  let read worker arguments =
     let* call = Result.map_error wrong (Context.of_json arguments) in
     let* tool =
       Option.to_result (List.find_opt (fun (tool : Tools.t) -> String.equal tool.name call.tool) Tools.all)
@@ -116,7 +110,29 @@ module Make (Mac : S) = struct
       | Keeper keeper -> Ok keeper
       | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> Error (wrong "only a Keeper can use this tool") in
     let* asked = Result.map_error wrong (Shape.read tool.takes "arguments" call.arguments) in
-    for_a_keeper worker ~keeper asked
+    if worker.on_macos then Ok (desk worker keeper, call.arguments, asked) else Error (Answer.Unable only_on_macos)
+
+  let called worker arguments =
+    let* desk, _, asked = read worker arguments in
+    let windows = Mac.windows ~on_screen_only:false in
+    Desk_of.keep desk windows;
+    Pages.keep worker.shared.pages windows;
+    Eye_of.keep worker.eye windows;
+    match asked with
+    | Tools.Windows app -> Ok (Answer.only (Looks_of.overview worker.shared ~app))
+    | Look { at; part } -> look worker desk at part
+    | Run { window; front; steps } -> run worker desk ~window ~front steps
+
+  (* The host waits for this answer before it takes another call, so no app is asked here. *)
+  let explained worker arguments =
+    let* desk, arguments, asked = read worker arguments in
+    match asked with
+    | Tools.Windows _ | Look _ -> Ok { Context.in_words = arguments; window = None }
+    | Run { window; front = _; steps } ->
+      let* () = may (Mac.may_control ()) in
+      Result.map_error wrong (
+        let* window = first_window window in
+        Explained_of.run desk window steps arguments)
 
   (* -- For the dashboard. -- *)
 
@@ -144,6 +160,10 @@ module Make (Mac : S) = struct
     let arguments = Option.value arguments ~default:(`Assoc []) in
     if String.equal name Context.tool_name then
       Answer.result ?id ~max_reply_bytes:worker.limits.max_reply_bytes (called worker arguments)
+    else if String.equal name Context.explain_tool then
+      (match explained worker arguments with
+       | Ok explained -> observed (Ok (Context.explained_to_json explained))
+       | Error refusal -> Answer.result ?id ~max_reply_bytes:worker.limits.max_reply_bytes (Error refusal))
     else if String.equal name Context.effects_tool then
       (* The observation tells of permissions, and no tool changes one. *)
       observed (Ok (Context.effects_to_json (List.map (fun (tool : Tools.t) -> tool.name, Context.Reads_only) Tools.all)))

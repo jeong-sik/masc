@@ -526,14 +526,29 @@ def worker_record(state, base, expected_port):
     return saved
 
 
-def manage(name, files, *operation):
-    """One fixed operation of the Linux half, for the worker that knows our key."""
-    data = io.BytesIO()
-    with ZipFile(sys.argv[0]) as resources, ZipFile(data, "w") as payload:
-        payload.writestr("key", public_key(files.identity))
+def change_linux(name, data, *operation):
+    # A fixed transient unit serializes changes in Linux and can finish the
+    # service handoff even if the Mac loses SSH after sending the payload.
+    with ZipFile(sys.argv[0]) as resources:
         program = resources.read("workspace-linux.py").decode()
-    capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-B", "-c",
-            program, *operation, data=data.getvalue(), quiet=True, timeout=240)
+    capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
+            "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update",
+            "/usr/bin/python3", "-I", "-B", "-c", program, *operation, data=data, quiet=True, timeout=240)
+
+
+def manage(name, files, operation, memory_mib):
+    data = io.BytesIO()
+    with ZipFile(data, "w") as payload:
+        payload.writestr("key", public_key(files.identity))
+    change_linux(name, data.getvalue(), operation, str(memory_mib))
+
+
+def set_memory(name, port, memory_mib):
+    capture("limactl", "edit", "--tty=false", "--set", f'.memory = "{memory_mib}MiB"', name, quiet=True)
+    row = instance(name)
+    check_instance(row, port)
+    require(row["memory"] == memory_mib << 20, "worker memory edit did not take effect")
+    return row
 
 
 def resize(row, files, port, memory_mib, installed):
@@ -541,15 +556,25 @@ def resize(row, files, port, memory_mib, installed):
     name = row["name"]
     if row["status"] == "Running":
         if installed:
-            # The service closes before the power does. A guest is never cut off.
+            # The service closes before the power does. A guest is never cut
+            # off, and a request that comes at the next boot finds the new split.
             report("idle")
-            manage(name, files, "--release")
+            manage(name, files, "--close", memory_mib)
         capture("limactl", "stop", name, quiet=True, timeout=90)
-    capture("limactl", "edit", "--tty=false", "--set", f'.memory = "{memory_mib}MiB"', name, quiet=True)
-    row = instance(name)
-    check_instance(row, port)
-    require(row["memory"] == memory_mib << 20, "worker memory edit did not take effect")
-    return row
+    return set_memory(name, port, memory_mib)
+
+
+def power_on(name, port, previous_mib, timeout):
+    try:
+        capture("limactl", "start", "--tty=false", name, timeout=timeout, quiet=True)
+    except (OSError, subprocess.SubprocessError):
+        # This Mac may be unable to give the new size. The worker does not keep it.
+        row = instance(name)
+        if row and row["status"] == "Stopped" and row["memory"] != previous_mib << 20:
+            set_memory(name, port, previous_mib)
+            progress(f"Worker {name} did not start with the new size and is off. "
+                     f"It is back at {previous_mib} MiB for the next start.")
+        raise
 
 
 def prepare(base, files, source, expected_port, resume, *, memory_mib, declared):
@@ -598,6 +623,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
             f"Lima worker {name} is not ready to start. Check its state with limactl list.")
     # A server that starts beside a running worker leaves its guests alone.
     follows = declared and (not resume or row["status"] == "Stopped")
+    previous_mib = row["memory"] >> 20
     if follows and row["memory"] != memory_mib << 20:
         with phase(f"[2/4] Giving the Linux worker {name} {memory_mib} MiB", silent=resume):
             row = resize(row, files, port, memory_mib, installed)
@@ -607,7 +633,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
         report("worker")
         with phase(f"[2/4] {action} Linux worker {name}", silent=resume):
             if was_stopped:
-                capture("limactl", "start", "--tty=false", name, timeout=90 if resume else 900, quiet=True)
+                power_on(name, port, previous_mib, 90 if resume else 900)
             live = instance(name)
             require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
         if payload is not None:
@@ -618,8 +644,8 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
         report("identity")
         with phase("[3/4] Checking the worker identity and service", silent=resume):
             host_key(name, port, files.pin, installed)
-            if follows:
-                manage(name, files, "--fit", str(live["memory"] >> 20))
+            if installed and (follows or not resume):
+                manage(name, files, "--fit" if follows else "--keep", live["memory"] >> 20)
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
             report("guest")
@@ -779,15 +805,9 @@ def update_shim(base, files, source, expected_port, *, worker=False):
         if worker:
             payload.writestr("worker.pyz", resources.read("worker.pyz"))
             payload.writestr("previous_worker", usage["worker_hash"])
-        program = resources.read("workspace-linux.py").decode()
     report("updating")
-    # A fixed transient unit serializes changes in Linux and can finish the
-    # service handoff even if the Mac loses SSH after sending the payload.
     try:
-        capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
-                "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update",
-                "/usr/bin/python3", "-I", "-B", "-c", program, "--update-worker" if worker else "--update-shim",
-                data=data.getvalue(), quiet=True, timeout=240)
+        change_linux(name, data.getvalue(), "--update-worker" if worker else "--update-shim")
     except subprocess.CalledProcessError as failure:
         # A timeout can leave the unit running. A fresh sample by itself
         # cannot distinguish that case from a completed restoration.

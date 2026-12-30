@@ -342,10 +342,10 @@ module Runtime = struct
   let firecracker_worker_memory_key = "MASC_FIRECRACKER_WORKER_MEMORY"
   let firecracker_worker_memory_toml_key = "sandbox.firecracker_worker_memory"
 
-  (* Linux keeps 1 GiB and two guests split the rest
-     (scripts/firecracker/workspace-linux.py). Below this a guest would boot
-     with less than 512 MiB. *)
-  let min_firecracker_worker_memory_mib = 2048
+  (* LINUX_MIB in scripts/firecracker/workspace-linux.py. Two guests split
+     the rest, and neither boots with less than 512 MiB. *)
+  let firecracker_worker_linux_mib = 1024
+  let min_firecracker_worker_memory_mib = firecracker_worker_linux_mib + (2 * 512)
 
   let firecracker_worker_memory_of_string raw =
     match Keeper_microvm_guest_size.memory_of_string raw with

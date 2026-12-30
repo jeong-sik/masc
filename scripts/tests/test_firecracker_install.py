@@ -51,7 +51,9 @@ class Installation(unittest.TestCase):
                 return b""
             raise AssertionError(args)
 
-        self.enterContext(patch.dict(self.host["prepare"].__globals__, capture=capture, check_guest=self.guest))
+        self.manage = Mock()
+        self.enterContext(patch.dict(self.host["prepare"].__globals__, capture=capture, check_guest=self.guest,
+                                     manage=self.manage))
 
     def prepare(self, *args, memory_mib=3072, declared=False):
         return self.host["prepare"](*args, memory_mib=memory_mib, declared=declared)
@@ -59,14 +61,20 @@ class Installation(unittest.TestCase):
     def test_a_declared_size_waits_for_guests_and_a_boot(self):
         space = self.host["prepare"].__globals__
         listing = space["capture"]
-        done = []
+        done: list[object] = []
+        broken = ""
+        memory = 3072
 
         def capture(*argv, **options):
+            nonlocal memory
+            if argv[1] == broken:
+                raise subprocess.CalledProcessError(1, "limactl")
             if argv[1] == "stop":
                 self.row["status"] = "Stopped"
             elif argv[1] == "edit":
                 self.assertEqual(self.row["status"], "Stopped")
-                self.row["memory"] = int(argv[argv.index("--set") + 1].split('"')[1].removesuffix("MiB")) << 20
+                memory = int(argv[argv.index("--set") + 1].split('"')[1].removesuffix("MiB"))
+                self.row["memory"] = memory << 20
             elif argv[1] == "start":
                 self.row["status"] = "Running"
             else:
@@ -74,30 +82,50 @@ class Installation(unittest.TestCase):
             done.append(argv[1])
             return b""
 
-        def manage(_name, _files, *operation):
-            if busy and operation == ("--release",):
+        def manage(_name, _files, operation, size):
+            if operation == broken:
                 raise subprocess.CalledProcessError(1, "limactl")
-            done.append(operation)
+            done.append((operation, size))
 
-        def follow(resume, status, **size):
+        def reset(status):
+            nonlocal memory
             done.clear()
-            self.row.update(status=status, memory=3072 << 20)
-            self.prepare(self.base, self.files, "", self.port, resume, **size)
-            return done, self.row["memory"] >> 20
+            memory = 3072
+            self.row.update(status=status, memory=memory << 20)
 
-        wanted = dict(memory_mib=4096, declared=True)
+        def follow(resume, *, memory_mib=4096, declared=True):
+            self.prepare(self.base, self.files, "", self.port, resume, memory_mib=memory_mib, declared=declared)
+            return done, memory
+
         with patch.dict(space, capture=capture, manage=manage):
-            busy = False
-            self.assertEqual(follow(False, "Running", **wanted),
-                             ([("--release",), "stop", "edit", "start", ("--fit", "4096")], 4096))
-            self.assertEqual(follow(True, "Stopped", **wanted), (["edit", "start", ("--fit", "4096")], 4096))
-            # A server starting beside a running worker, and a size nobody declared.
-            self.assertEqual(follow(True, "Running", **wanted), ([], 3072))
-            self.assertEqual(follow(False, "Running", memory_mib=4096), ([], 3072))
-            busy = True
+            reset("Running")
+            self.assertEqual(follow(False), ([("--close", 4096), "stop", "edit", "start", ("--fit", 4096)], 4096))
+            reset("Stopped")
+            self.assertEqual(follow(True), (["edit", "start", ("--fit", 4096)], 4096))
+            # A server that starts beside a running worker changes nothing.
+            reset("Running")
+            self.assertEqual(follow(True), ([], 3072))
+            # Nobody declared a size. The run check only opens the service.
+            self.assertEqual(follow(False, declared=False), ([("--keep", 3072)], 3072))
+            # The worker already has the size. Its guests may still have an older split.
+            done.clear()
+            self.assertEqual(follow(False, memory_mib=3072), ([("--fit", 3072)], 3072))
+
+            reset("Running")
+            broken = "--close"
             with self.assertRaises(subprocess.CalledProcessError):
-                follow(False, "Running", **wanted)
-            self.assertEqual((done, self.row["status"], self.row["memory"] >> 20), ([], "Running", 3072))
+                follow(False)
+            self.assertEqual((done, self.row["status"], memory), ([], "Running", 3072))
+
+            # This Mac cannot give the size: the worker is off with the one it had.
+            broken = "start"
+            with self.assertRaises(subprocess.CalledProcessError):
+                follow(False)
+            self.assertEqual((done, self.row["status"], memory),
+                             ([("--close", 4096), "stop", "edit", "edit"], "Stopped", 3072))
+            broken = ""
+            done.clear()
+            self.assertEqual(follow(False, declared=False), (["start", ("--keep", 3072)], 3072))
 
     def test_worker_files_stay_bound_to_their_base_and_supplied_locations(self):
         layout = self.host["worker_files"]

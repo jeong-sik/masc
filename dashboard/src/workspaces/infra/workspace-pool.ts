@@ -87,7 +87,10 @@ const snapshot = Schema.Struct({
   selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
   endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
   /** What the settings give the Linux worker. Only a declared size changes a worker that exists. */
-  worker_memory: Schema.Struct({ mib: positive, declared: Schema.Boolean }),
+  worker_memory: Schema.Union(
+    Schema.Struct({ mib: positive, linux_mib: positive, declared: Schema.Boolean }),
+    Schema.Struct({ error: name }),
+  ),
   terminal_revision: Schema.optional(name),
   server_started_at: Schema.optional(Schema.Finite), server_pid: Schema.optional(positive),
   refreshing: Schema.Boolean, observed_at: Schema.NullOr(Schema.Finite),
@@ -107,15 +110,23 @@ export type MeasurementFailure = Schema.Schema.Type<typeof failure>
 
 const MIB = 1024 * 1024
 
-/** The declared size, in bytes, when the worker that exists has another one. */
-export function pendingWorkerMemory({ worker, worker_memory: wanted }: PoolView): number | null {
-  if (!wanted.declared || !worker || !('memory' in worker)) return null
-  const bytes = wanted.mib * MIB
-  return worker.memory === bytes ? null : bytes
+/** What the run check would change to follow the declared size, in bytes. */
+export type MemoryChange = { of: 'worker' | 'guest'; bytes: number }
+
+export function pendingMemory({ worker, worker_memory: wanted }: PoolView): MemoryChange | null {
+  if ('error' in wanted || !wanted.declared || !worker || !('memory' in worker)) return null
+  if (worker.memory !== wanted.mib * MIB) return { of: 'worker', bytes: wanted.mib * MIB }
+  if (worker.state !== 'running') return null
+  // A worker set up by an earlier build has the size and another split.
+  const { usage } = worker
+  const guests = Math.floor(usage.max_cpus / usage.guest_cpus)
+  const guest = Math.floor((wanted.mib - wanted.linux_mib) / guests)
+  return usage.guest_memory_mib === guest ? null : { of: 'guest', bytes: guest * MIB }
 }
 
 /** The size a worker set up now would get, in bytes. */
-export const newWorkerMemory = (view: PoolView): number => view.worker_memory.mib * MIB
+export const newWorkerMemory = ({ worker_memory: wanted }: PoolView): number | null =>
+  'error' in wanted ? null : wanted.mib * MIB
 
 export function canMonitor(worker: PoolView['worker']): boolean {
   return !!worker && (['running', 'transition', 'stopped', 'unavailable'].includes(worker.state)

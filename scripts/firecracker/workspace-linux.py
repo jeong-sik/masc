@@ -426,27 +426,40 @@ def running_guests(account):
     return json.loads(worker_output(account, "list", "--workspace", scope, timeout=10))
 
 
-def release(account):
-    """Close the service with no guest left, so that the worker may be turned off."""
-    if service_state()[0] != "active":
-        return
-    if running_guests(account) != []:
-        raise ValueError("workspace busy")
-    drain()
+def open_service():
+    """Start the service unless it runs. An earlier change can have stopped after closing it."""
+    run("systemctl", "reset-failed", SERVICE.name)
+    run("systemctl", "start", SERVICE.name)
+    wait_ready()
 
 
-def fit(account, memory_mib):
+def close_resized(account, memory_mib):
+    """Give the next guests their part of [memory_mib] and leave the service closed.
+
+    The service must be open: only then has it settled what an interrupted
+    run left behind, so that an empty list means that no guest runs.
+    """
     config = ROOT / "compute.toml"
     before = protected(config)
     after = sized(before, memory_mib)
-    if after == before:
-        return
-    release(account)
+    if running_guests(account) != []:
+        raise ValueError("workspace busy")
+    drain()
     if protected(config) != before:
         raise ValueError("workspace settings changed during resize")
     write_new(config, after, 0o644, refresh=True)
-    run("systemctl", "start", SERVICE.name)
-    wait_ready()
+
+
+def fit(account, memory_mib, *, keep):
+    """Split a worker of [memory_mib]. [keep] leaves any split the worker can hold."""
+    before = protected(ROOT / "compute.toml")
+    if keep:
+        fits = tomllib.loads(before.decode())["max_memory_mib"] <= memory_mib - LINUX_MIB
+    else:
+        fits = sized(before, memory_mib) == before
+    if not fits:
+        close_resized(account, memory_mib)
+        open_service()
 
 
 def update_shim(bundle, *, worker=False):
@@ -491,10 +504,13 @@ def main():
                 wait_ready()
             case ["--update-shim" | "--update-worker" as operation]:
                 update_shim(bundle, worker=operation == "--update-worker")
-            case ["--release"]:
-                release(owned_account(bundle.read("key").decode("ascii")))
-            case ["--fit", memory_mib]:
-                fit(owned_account(bundle.read("key").decode("ascii")), int(memory_mib))
+            case ["--close" | "--fit" | "--keep" as operation, memory_mib]:
+                account = owned_account(bundle.read("key").decode("ascii"))
+                open_service()
+                if operation == "--close":
+                    close_resized(account, int(memory_mib))
+                else:
+                    fit(account, int(memory_mib), keep=operation == "--keep")
             case _:
                 raise ValueError("unknown worker operation")
 

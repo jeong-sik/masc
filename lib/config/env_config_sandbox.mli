@@ -189,6 +189,10 @@ module Runtime : sig
   (** The runtime.toml key of the memory of the Linux worker MASC sets up on a
       Mac for its Firecracker guests. *)
 
+  val firecracker_worker_linux_mib : int
+  (** What Linux and the workspace service keep of that memory. The guests
+      split the rest. *)
+
   val firecracker_worker_memory_configured :
     string -> (Keeper_microvm_guest_size.memory option, string) result
   (** What a [sandbox.firecracker_worker_memory] value names. Blank is unset,

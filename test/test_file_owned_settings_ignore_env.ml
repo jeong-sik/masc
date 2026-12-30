@@ -241,6 +241,7 @@ let file_owned_keys =
 let store_only_names =
   [ "MASC_KEEPER_MICROVM_MEMORY"
   ; "MASC_KEEPER_MICROVM_CPUS"
+  ; "MASC_FIRECRACKER_WORKER_MEMORY"
   ; Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
   ; Env_config_runtime.Lane_addon_control.store_name
   ]

@@ -161,7 +161,7 @@ type selection =
   ; local_endpoints : local_endpoint list
   ; managed_endpoint : Exec_ssh_endpoint.t option
   ; worker_record : worker_record
-  ; worker_memory : worker_memory
+  ; worker_memory : (worker_memory, string) result
   }
 
 let resume_port ~base_path =
@@ -181,7 +181,6 @@ let read ~base_path =
   let* marker = opt_out_revision (Paths.preference ~base_path) in
   let* text = runtime_text ~base_path in
   let* pool, endpoints = Config.workspace_pool_and_endpoints text in
-  let* worker_memory = worker_memory text in
   let managed_endpoint = match pool with
     | Config.No_pool | Operator_pool _ -> None
     | Managed_pool _ ->
@@ -189,7 +188,7 @@ let read ~base_path =
         endpoints
   in
   Ok { pool; marker; managed_endpoint; local_endpoints = List.filter_map local_endpoint endpoints
-     ; worker_record = worker_record ~base_path; worker_memory }
+     ; worker_record = worker_record ~base_path; worker_memory = worker_memory text }
 ;;
 
 let revision { pool; marker; worker_record; _ } =

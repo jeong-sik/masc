@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
-import { canMonitor, newWorkerMemory, pendingWorkerMemory, useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
+import { canMonitor, newWorkerMemory, pendingMemory, useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
 import { WorkspaceInventory, type Bindings } from './workspace-inventory-view'
 import { hostNotice, ResourceStamp, WorkerResources } from './workspace-resources'
 import './workspace-console.css'
@@ -104,7 +104,8 @@ function Review({ action, view, onCancel, onConfirm }: {
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus() }, [])
   const first = view.worker?.state === 'empty' || view.worker?.state === 'incomplete'
-  const memory = pendingWorkerMemory(view)
+  const memory = pendingMemory(view)
+  const fresh = newWorkerMemory(view)
   return html`
     <div className="fc-note fc-review" role="group" aria-label="적용 내용 확인"
       onKeyDown=${(ev: KeyboardEvent) => { if (ev.key === 'Escape') onCancel() }}>
@@ -126,12 +127,13 @@ function Review({ action, view, onCancel, onConfirm }: {
         <ol>
           <li>${first ? '필요한 파일을 내려받고 Linux 워커를 준비합니다. 처음에는 몇 분이 걸릴 수 있습니다.'
             : '기존 Linux 워커에 연결합니다. 꺼져 있으면 켭니다.'}</li>
-          ${memory !== null && html`<li>워커를 껐다 켜서 메모리를 <strong>${bytes(memory)}</strong>로 바꿉니다. 켜진 VM이 있으면 시작하지 않습니다.</li>`}
+          ${memory && html`<li>${memory.of === 'worker' ? '워커를 껐다 켜서 메모리를' : '작업 공간 서비스를 잠시 닫고 VM 한 대의 메모리를'}${' '}
+            <strong>${bytes(memory.bytes)}</strong>로 바꿉니다. 켜진 VM이 있으면 시작하지 않습니다. 바꾸는 동안에는 새 요청이 실패할 수 있습니다.</li>`}
           <li>점검용 VM 한 대를 켜고 Git, ripgrep, Python 실행을 확인합니다. 점검이 끝나면 유휴 시간이 지난 뒤 꺼집니다.</li>
           <li>${action === 'enable' ? '점검을 통과한 뒤 새 Keeper의 기본값을 저장합니다. 기존 Keeper는 그대로입니다.'
             : '배정과 파일을 유지합니다. 실행 점검에서는 기존 게스트 실행 파일을 교체하지 않습니다.'}</li>
         </ol>
-        ${first && html`<p><strong>2 vCPU · 메모리 ${bytes(newWorkerMemory(view))} · 디스크 최대 16 GiB</strong> · Linux 워커는 계속 켜져 있습니다.</p>`}
+        ${first && html`<p><strong>2 vCPU${fresh !== null && ` · 메모리 ${bytes(fresh)}`} · 디스크 최대 16 GiB</strong> · Linux 워커는 계속 켜져 있습니다.</p>`}
         <p>게스트에서는 인터넷을 사용할 수 없습니다. 작업 파일은 Keeper별로 따로 보관합니다.</p>
       `}
       <div className="fc-actions">
@@ -169,7 +171,8 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
   const notice = view && !applying ? hostNotice(view) : null
   const previous = worker?.state === 'running' ? worker.usage.shim_source : null
   const packageHash = worker?.state === 'running' ? worker.usage.worker_hash : undefined
-  const memory = view && !failure && !applying ? pendingWorkerMemory(view) : null
+  const memory = view && !failure && !applying ? pendingMemory(view) : null
+  const refusedMemory = view && 'error' in view.worker_memory ? view.worker_memory.error : null
   const workerName = worker && 'name' in worker ? worker.name : null
   const canConfirm = plan !== null && view?.revision === plan.revision
     && plan.state === worker?.state && plan.workerName === workerName && available.includes(plan.action)
@@ -238,8 +241,11 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
         <${WorkerResources} worker=${worker} view=${view}
           canManage=${!failure && !applying && (view.selection === 'default' || view.selection === 'manual')}
           upgrade=${available.filter(upgrade).map(action => offer(action, false))} />`}
-      ${memory !== null && available.includes('verify') && html`
-        <p className="fc-notice" role="status">설정한 워커 메모리는 ${bytes(memory)}입니다. ‘${actions.verify}’을 누르면 워커를 껐다 켜서 맞춥니다.</p>`}
+      ${memory && available.includes('verify') && html`
+        <p className="fc-notice" role="status">설정대로면 ${memory.of === 'worker' ? '워커' : 'VM 한 대의'} 메모리가 ${bytes(memory.bytes)}입니다.${' '}
+          ‘${actions.verify}’을 누르면 ${memory.of === 'worker' ? '워커를 껐다 켜서' : '작업 공간 서비스를 다시 시작해'} 맞춥니다.</p>`}
+      ${refusedMemory && html`
+        <p className="fc-notice" role="alert">워커 메모리 설정을 읽을 수 없습니다. 값을 고친 뒤 다시 확인하세요. <code>${refusedMemory}</code></p>`}
       ${view && !applying && html`
         <div className="fc-line fc-choice">
           <div>

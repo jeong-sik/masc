@@ -150,7 +150,8 @@ let tally_unused ~store ~live ~since blobs =
        else (
          let tally = { tally with unreferenced_count = tally.unreferenced_count + 1 } in
          match Tool_blob_store.blob_status store ~sha256 with
-         | Tool_blob_store.Present { bytes; modified_at } when modified_at < since ->
+         | Tool_blob_store.Present { bytes; modified_at }
+           when Tool_blob_store.is_unused ~since ~modified_at ->
            { tally with
              unused_digests = sha256 :: tally.unused_digests
            ; unused_count = tally.unused_count + 1
@@ -176,6 +177,14 @@ let scan ~unused_seconds ~base_path ~scope =
   let* scan_started_at = open_scan ~base_path in
   (* NDT-OK: scan duration is an operator measurement, not a decision. *)
   let clock_started = Unix.gettimeofday () in
+  (* The listing puts back what an interrupted deletion set aside, so it comes
+     before the records: one of them may name such a file as its manifest, and
+     what the manifest names is read from the file. *)
+  let* blobs =
+    Result.map_error
+      (fun error -> Listing_failed error)
+      (Tool_blob_store.list_all_putting_back store)
+  in
   let* live_references, malformed_warnings =
     Result.map_error
       (fun error -> Scan_failed error)
@@ -192,11 +201,6 @@ let scan ~unused_seconds ~base_path ~scope =
       live_references
       ~init:Digest_set.empty
       ~f:(fun live sha256 -> Digest_set.add sha256 live)
-  in
-  let* blobs =
-    Result.map_error
-      (fun error -> Listing_failed error)
-      (Tool_blob_store.list_all_putting_back store)
   in
   (* The mtime can be this much older than the last use. *)
   let since =

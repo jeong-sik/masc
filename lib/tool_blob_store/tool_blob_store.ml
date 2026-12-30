@@ -131,22 +131,30 @@ let note_read_mu = Mutex.create ()
 
 (* Moves the mtime before the read, so the snapshot the read caches is of the
    file as it stays. One of two readers that find the same old file moves it;
-   a second move would change the file while the first reads it. A failure here
-   changes nothing the caller sees: the read that follows reports a file it
-   cannot open. *)
+   a second move would change the file while the first reads it. A failure does
+   not fail the read, but the result keeps looking unused, so it is logged. An
+   absent file has no use to note, and the read that follows says so. *)
 let note_read path =
   if not (file_used_within_resolution path)
-  then
-    with_mutex note_read_mu (fun () ->
-      try
+  then (
+    match
+      with_mutex note_read_mu (fun () ->
         let stats = Unix.lstat path in
         if stats.st_kind = Unix.S_REG && not (used_within_resolution stats)
         then (
           let now = Unix.gettimeofday () in
-          Unix.utimes path now now)
-      with
-      | Unix.Unix_error _ -> ())
+          Unix.utimes path now now))
+    with
+    | () | (exception Unix.Unix_error (Unix.ENOENT, _, _)) -> ()
+    | exception Unix.Unix_error (code, fn, arg) ->
+      Log.Misc.warn
+        "tool blob read not noted, so the sweep may count it as unused: %s(%s): %s"
+        fn
+        arg
+        (Unix.error_message code))
 ;;
+
+let is_unused ~since ~modified_at = modified_at < since
 
 type fetch_error =
   | Owned_read_failed of Fs_compat.owned_regular_file_read_error
@@ -931,13 +939,11 @@ type put_back =
 (* A put may have written the address again in the meantime. That file is the
    newer one and stays. *)
 let put_back ~aside path =
-  let outcome =
-    match Unix.link aside path with
-    | () -> Put_back
-    | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Written_again
-  in
-  Unix.unlink aside;
-  outcome
+  match Fs_compat.rename_noreplace aside path with
+  | () -> Put_back
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+    Unix.unlink aside;
+    Written_again
 ;;
 
 type listed =
@@ -1134,7 +1140,8 @@ let delete_unused t ~sha256 ~unused_since =
   let aside = path ^ set_aside_suffix in
   let error reason = Error { sha256; path; reason } in
   let unused (stats : Unix.stats) =
-    stats.st_kind = Unix.S_REG && stats.st_mtime < unused_since
+    stats.st_kind = Unix.S_REG
+    && is_unused ~since:unused_since ~modified_at:stats.st_mtime
   in
   match
     Fs_compat.inspect_owned_directory_chain

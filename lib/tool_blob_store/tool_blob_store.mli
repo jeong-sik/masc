@@ -17,6 +17,10 @@ val use_resolution_seconds : float
 (** One day. A file with an older mtime than this may have been used up to this
     long after it. *)
 
+val is_unused : since:float -> modified_at:float -> bool
+(** Whether a file with this mtime was last used before [since]. The scan counts
+    by it and {!delete_unused} deletes by it. *)
+
 type t
 
 type fetch_error =
@@ -314,7 +318,8 @@ val delete_unused :
     [put*] and [fetch*] calls: the file is renamed to
     [<sha256>.deleting] in its shard, its mtime is read again there, and it is
     put back if it was used in between. A read in that moment answers
-    [Ok None]. It looks at no reference: {!Tool_blob_sweep} decides which blobs
+    [Ok None], or an error when the file is renamed while the read has it open.
+    Reading again answers with the file or with its absence. It looks at no reference: {!Tool_blob_sweep} decides which blobs
     no record names. *)
 
 type blob_status =

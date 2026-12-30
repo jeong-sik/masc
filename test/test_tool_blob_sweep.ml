@@ -231,6 +231,49 @@ let test_a_file_left_aside_comes_back () =
       Alcotest.(check (list bool)) "nothing is left aside" [ false; false; false ]
         (List.map (fun reference -> Sys.file_exists (aside reference)) all))
 
+let put_manifest store ~naming =
+  B.put_durable store
+    ~mime:O.artifact_manifest_mime
+    ~bytes:
+      (O.artifact_manifest_to_json
+         ~content:"a result with one artifact"
+         ~structured_content:
+           (`Assoc [ "output_artifact", O.normalized_artifact_ref_to_json naming ])
+       |> Yojson.Safe.to_string)
+
+(* The process ended while it deleted a manifest, and a record names that
+   manifest since. *)
+let test_a_manifest_left_aside_still_keeps_what_it_names () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let output = put store "output of the manifest left aside" in
+      let manifest = put_manifest store ~naming:output in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ output; manifest ];
+      let path = blob_path store manifest in
+      Unix.rename path (path ^ ".deleting");
+      reference_in_history ~base_path [ manifest ];
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "nothing is deleted" 0 deletion.deleted;
+      Alcotest.(check (list bool)) "the manifest and its output are there" [ true; true ]
+        (List.map (on_disk store) [ manifest; output ]))
+
+(* An old conversation still shows the address, and someone copies it into a
+   new record. *)
+let test_naming_a_deleted_manifest_does_not_stop_the_deletion () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let output = put store "output of the deleted manifest" in
+      let manifest = put_manifest store ~naming:output in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ output; manifest ];
+      let _report, first = sweep_ok ~base_path in
+      Alcotest.(check int) "the manifest and its output are deleted" 2 first.deleted;
+      reference_in_history ~base_path [ manifest ];
+      let stale = put store "a result nothing names" in
+      set_mtime store stale (long_ago ());
+      let _report, second = sweep_ok ~base_path in
+      Alcotest.(check int) "the next one is deleted" 1 second.deleted;
+      Alcotest.(check bool) "and gone" false (on_disk store stale))
+
 (* An entry the scope does not name may hold references the scan never
    reads, so the scan names it and nothing is deleted. *)
 let test_an_unclassified_entry_stops_the_deletion () =
@@ -1099,26 +1142,20 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
         (Sys.file_exists (blob_path store manifest_empty_mime));
       Alcotest.(check bool) "empty-mime child expanded and preserved" true
         (Sys.file_exists (blob_path store child_empty_mime));
-      (* An absent missing-mime legacy _blob cannot prove non-manifest -> fail closed. *)
-      let dead_if_absent = put store "aged blob beside absent untyped legacy _blob" in
-      set_mtime store dead_if_absent (long_ago ());
+      (* The store holds nothing under this address, so it keeps nothing. *)
+      let beside_absent = put store "aged blob beside absent untyped legacy _blob" in
+      set_mtime store beside_absent (long_ago ());
       let absent_sha = String.make 64 'f' in
       let row_absent =
         Yojson.Safe.to_string
           (`Assoc [ "_blob", `Assoc [ "sha256", `String absent_sha; "bytes", `Int 10 ] ])
       in
       Fs_compat.save_file history (row_absent ^ "\n");
-      let blocked_absent, kept_absent = sweep_ok ~base_path in
-      Alcotest.(check bool) "absent untyped legacy _blob emits unpinnable warning" true
-        (List.exists
-           (function
-             | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-             | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
-           blocked_absent.malformed_warnings);
-      Alcotest.(check int) "absent untyped legacy _blob deletes nothing" 0
-        kept_absent.deleted;
-      Alcotest.(check bool) "dead blob preserved when untyped ref is absent" true
-        (Sys.file_exists (blob_path store dead_if_absent));
+      let _report, _deletion = sweep_ok ~base_path in
+      Alcotest.(check bool) "an absent untyped _blob does not stop the deletion" false
+        (on_disk store beside_absent);
+      let beside_corrupt = put store "aged blob beside corrupt untyped legacy _blob" in
+      set_mtime store beside_corrupt (long_ago ());
       (* A corrupt/unreadable missing-mime legacy _blob also fails closed. *)
       let corrupt_blob = put store "valid before corruption" in
       Fs_compat.save_file (blob_path store corrupt_blob) "corrupted bytes breaking sha256";
@@ -1138,7 +1175,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
       Alcotest.(check int) "corrupt untyped legacy _blob deletes nothing" 0
         kept_corrupt.deleted;
       Alcotest.(check bool) "dead blob preserved when untyped ref is corrupt" true
-        (Sys.file_exists (blob_path store dead_if_absent)))
+        (on_disk store beside_corrupt))
 
 (* A person can save a capture beside the day files of a store. The scan knows
    no format for it, so the digests in it decide: the bodies it names stay,
@@ -1148,16 +1185,7 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
       let store = B.create ~base_path in
       let named = put store "a provider body the capture names" in
       let child = put store "output of the manifest the capture names" in
-      let manifest =
-        B.put_durable store
-          ~mime:O.artifact_manifest_mime
-          ~bytes:
-            (O.artifact_manifest_to_json
-               ~content:"a result with one artifact"
-               ~structured_content:
-                 (`Assoc [ "output_artifact", O.normalized_artifact_ref_to_json child ])
-             |> Yojson.Safe.to_string)
-      in
+      let manifest = put_manifest store ~naming:child in
       let dead = put store "a body nothing names" in
       List.iter (fun reference -> set_mtime store reference (long_ago ()))
         [ named; child; manifest; dead ];
@@ -1184,7 +1212,7 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
        | Ok report ->
          Alcotest.(check (list string)) "the offline scan names it too" [ capture ]
            report.foreign_files;
-         Alcotest.(check int) "and finds nothing to delete" 0 report.unreferenced_recorded
+         Alcotest.(check int) "and finds nothing to delete" 0 report.candidates_recorded
        | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error));
       (* The bodies a compressed copy names cannot be read from it. *)
       let doubtful = put store "a body a compressed copy may name" in
@@ -1320,6 +1348,10 @@ let () =
             test_every_unused_result_of_a_busy_day_goes
         ; Alcotest.test_case "a file left aside comes back" `Quick
             test_a_file_left_aside_comes_back
+        ; Alcotest.test_case "a manifest left aside still keeps what it names" `Quick
+            test_a_manifest_left_aside_still_keeps_what_it_names
+        ; Alcotest.test_case "naming a deleted manifest does not stop the deletion" `Quick
+            test_naming_a_deleted_manifest_does_not_stop_the_deletion
         ; Alcotest.test_case "an unclassified entry stops the deletion" `Quick
             test_an_unclassified_entry_stops_the_deletion
         ; Alcotest.test_case "a file that cannot be deleted does not stop the rest" `Quick

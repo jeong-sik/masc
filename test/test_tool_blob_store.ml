@@ -2506,10 +2506,8 @@ let test_maintenance_fails_closed_on_an_envelope_without_a_manifest_reference ()
         (envelope_with
            (`Assoc [ "_blob", `Assoc [ "sha256", `String (String.make 64 'a') ] ])))
 
-(* An envelope that names a manifest the store does not hold stops the scan,
-   as a bare marker for that manifest does: the result's artifacts cannot be
-   listed, so nothing may be deleted. *)
-let test_maintenance_stops_on_an_envelope_naming_an_absent_manifest () =
+(* The sweep deletes manifests, and a record may name one again afterwards. *)
+let test_maintenance_passes_an_envelope_naming_an_absent_manifest () =
   with_temp_dir (fun base_path ->
       let absent =
         match
@@ -2530,18 +2528,18 @@ let test_maintenance_stops_on_an_envelope_naming_an_absent_manifest () =
         |> Yojson.Safe.to_string
       in
       ignore (checkpoint_holding ~base_path (`Assoc [ "tool_result", `String envelope ]) : string);
-      (match M.run ~base_path ~scope ~mode:M.Observe_only with
-       | Error (M.Artifact_manifest_read_failed { sha256; _ }) ->
-         Alcotest.check digest "the scan names the manifest" absent.sha256 sha256
-       | Error error ->
-         Alcotest.failf "unexpected error: %s" (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "the strict scan passed");
+      let names_it live =
+        M.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
+          found || Agent_core_sha256.equal sha256 absent.sha256)
+      in
+      (match M.live_references ~base_path ~scope with
+       | Ok live -> Alcotest.(check bool) "the strict scan passes" true (names_it live)
+       | Error error -> Alcotest.fail (M.error_to_string error));
       match M.live_references_resilient ~base_path ~scope with
-      | Error (M.Artifact_manifest_read_failed { sha256; _ }) ->
-        Alcotest.check digest "the resilient scan names it too" absent.sha256 sha256
-      | Error error ->
-        Alcotest.failf "unexpected resilient error: %s" (M.error_to_string error)
-      | Ok _ -> Alcotest.fail "the resilient scan passed")
+      | Ok (live, warnings) ->
+        Alcotest.(check bool) "the resilient scan passes" true (names_it live);
+        Alcotest.(check int) "without a warning" 0 (List.length warnings)
+      | Error error -> Alcotest.fail (M.error_to_string error))
 
 let test_maintenance_rejects_malformed_typed_result_manifest () =
   with_temp_dir (fun base_path ->
@@ -3255,9 +3253,9 @@ let () =
             `Quick
             test_maintenance_fails_closed_on_an_envelope_without_a_manifest_reference;
           Alcotest.test_case
-            "an envelope naming an absent manifest stops the scan"
+            "an envelope naming an absent manifest passes the scan"
             `Quick
-            test_maintenance_stops_on_an_envelope_naming_an_absent_manifest;
+            test_maintenance_passes_an_envelope_naming_an_absent_manifest;
           Alcotest.test_case
             "maintenance rejects malformed typed result manifest"
             `Quick

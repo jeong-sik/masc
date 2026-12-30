@@ -261,7 +261,10 @@ prove_composition() {
 # docstring attachment in the compiler lexer so comparisons preserve literals
 # and explicit attributes without comparing the generated documentation.
 build_syntax_tree() (
-  cd "$WORK"
+  local build_dir
+  build_dir="$(mktemp -d)"
+  trap 'rm -rf "$build_dir"' EXIT
+  cd "$build_dir"
   cat > syntax_tree.ml <<'OCAML'
 let () =
   let path = Sys.argv.(1) in
@@ -281,7 +284,7 @@ let () =
     Location.report_exception Format.err_formatter error;
     exit 1
 OCAML
-  ocamlopt -I +compiler-libs ocamlcommon.cmxa syntax_tree.ml -o syntax_tree
+  ocamlopt -I +compiler-libs ocamlcommon.cmxa syntax_tree.ml -o "$WORK/syntax_tree"
 )
 
 syntax_tree() {

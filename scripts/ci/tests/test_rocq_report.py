@@ -189,8 +189,8 @@ class VerificationReportTest(unittest.TestCase):
             shutil.copyfile(ROOT / name, self.root / name)
         directory = self.root / "proofs/sample"
         (directory / "Sample.v").write_text(
-            "Definition accept (n : bool) := n.\n"
             "Definition marker : bool := true.\n"
+            "Definition accept (n : bool) := if marker then n else false.\n"
             "Example ordinary : True := I.\n"
             "Class Label (A : Type) := name : A.\n"
             "#[global] Instance enabled : Label bool := true.\n"
@@ -203,8 +203,8 @@ class VerificationReportTest(unittest.TestCase):
             "Print Assumptions ok.\nPrint Assumptions other.\n")
         (directory / "Extract.v").write_text(
             "From Stdlib Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
-            'Extract Constant marker => "(String.length {|(**|} = 3)".\n'
-            'Extraction "sample_laws.ml" accept marker.\n')
+            'Extract Inlined Constant marker => "(String.length {|(**|} = 3)".\n'
+            'Extraction "sample_laws.ml" accept.\n')
 
         def verify(*args, success=True):
             result = subprocess.run(

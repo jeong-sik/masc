@@ -1195,8 +1195,8 @@ Docker Keeper, and sync no repository registered in a Keeper's folder. If a Keep
 a Docker, SSH or microVM sandbox or answers through an official client, follow the same
 guide **before you install one**.
 
-If you build from `main` after `v0.93.0`, also check
-[the API changes since 0.93.0 (Korean)](guides/upgrade-after-0.93.ko.md)
+If you upgrade from `v0.93.0` or earlier to `v0.93.1` or later, also check
+[the API changes made in 0.93.1 (Korean)](guides/upgrade-after-0.93.ko.md)
 before switching the server. These changes affect memory, Task verification,
 shared prompts and Wiki clients.
 

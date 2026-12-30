@@ -117,7 +117,7 @@ type get_request =
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
   | Get_skills
-  | Get_connectors
+  | Get_connectors of int
   | Get_browser_lane
   | Get_lane_addons
   | Get_addon_history
@@ -371,6 +371,7 @@ type post_request =
       modal_submission_id : int;
     }
   | Post_connector_bind of {
+      modal_submission_id : int;
       connector : string;
       target : Wire_connectors.binding_target;
       keeper_name : string;
@@ -880,7 +881,7 @@ let get_request_path = function
   | Get_tool_series query -> Tool_usage.path query
   | Get_tools_catalog { keeper } -> Wire_tool_catalog.dashboard_tools_path ?keeper ()
   | Get_skills -> Wire_skills.skills_path
-  | Get_connectors -> Wire_connectors.connectors_path
+  | Get_connectors _ -> Wire_connectors.connectors_path
   | Get_browser_lane -> Wire_browser_lane.browser_lane_path
   | Get_lane_addons -> Wire_lane_addons.lane_addons_path
   | Get_addon_history -> Wire_lane_addons.lane_addon_history_path
@@ -1176,7 +1177,7 @@ let post_request_body = function
         ~shared ~operation_id ~expected_version ~expected_artifact_revision
         ~expected_artifact_sha256
   | Post_schedule_create { request; _ } -> Wire_schedules.encode_schedule_create request
-  | Post_connector_bind { connector = _; target; keeper_name; stance } ->
+  | Post_connector_bind { target; keeper_name; stance; _ } ->
       Wire_connectors.encode_connector_bind ~target ~keeper_name ~stance
   | Post_connector_unbind { connector = _; target; keeper_name } ->
       Wire_connectors.encode_connector_unbind ~target ~keeper_name
@@ -1395,7 +1396,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_wiki_page _
   | Get_artifact_checks
   | Get_setup_login_status _
-  | Get_connectors
+  | Get_connectors _
   | Get_mcp_clients
   | Get_tui_preferences _
   | Get_workspace_children _

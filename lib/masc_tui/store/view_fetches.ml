@@ -1574,7 +1574,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                             (Cmd.Get_connector_names { connector = c.connector_id; scope }))
           in
           ([]
-          |> add_if (needs_fetch ~force m.runtime.connectors) Cmd.Get_connectors
+          |> add_if (needs_fetch ~force m.runtime.connectors)
+               (Cmd.Get_connectors m.runtime.connector_generation)
           |> add_if (needs_fetch ~force m.runtime.mcp_clients) Cmd.Get_mcp_clients
           |> add_if (needs_fetch ~force m.runtime.browser_lane) Cmd.Get_browser_lane)
           @ name_reqs

@@ -65,7 +65,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   (* Connector status, bindings, Slack apps, and every Keeper's learned names
      belong to the operator (matching Query.gateConnectors and
      Query.gateConnectorNames). *)
-  | Cmd.Get_connectors
+  | Cmd.Get_connectors _
   | Cmd.Get_connector_names _ ->
       Rbac.Admin_only
   (* Workspace_read (Read_auth / CanReadState: Admin | Worker | Service) *)

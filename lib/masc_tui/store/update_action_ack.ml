@@ -403,6 +403,47 @@ let harness_overrule ~now ~notes_hash ~verdict ~modal_submission_id result m =
                { next with inline_modal = Some modal }, cmds @ [ Cmd.Http_get { epoch = next.epoch; req = read } ]
            | None, _ | Some _, None -> refresh_after_action (next, cmds))
 
+let binding_change ~now ~modal_submission_id result (m : Model.t) =
+  let open Masc_tui_protocol.Wire_connectors in
+  (* The binding list is affected even when the operator has left its view. *)
+  let runtime = Runtime_connectors_store.invalidate m.runtime in
+  let m = { m with runtime } in
+  let for_modal, ack_scope, label =
+    match modal_submission_id with
+    | Some modal_submission_id ->
+        let form = submitted_modal ~modal_submission_id m
+            ~accept:(Nav.equal_inline_action_kind Nav.Connector_form) in
+        form, Msg.Ack_close_modal_and_refresh,
+        Say.make ~ko:"커넥터 연결 설정 저장됨" ~en:"Connector binding saved"
+    | None ->
+        None, Msg.Ack_refresh_view,
+        Say.make ~ko:"커넥터 연결 설정 해제됨" ~en:"Connector binding removed"
+  in
+  match result with
+  | Ok observed ->
+      let level, label = match observed with
+        | Binding_as_written -> Model.Toast_success, label
+        | Binding_read_unconfirmed ->
+            Model.Toast_warning, Say.concat ~sep:" · "
+              [ label; Say.make ~ko:"최신 목록 미확인" ~en:"Latest bindings unavailable" ]
+        | Binding_now_different ->
+            Model.Toast_warning, Say.concat ~sep:" · "
+              [ label; Say.make ~ko:"다시 읽은 설정은 다릅니다" ~en:"Current bindings differ" ]
+      in
+      apply_with_level ~level ~now ~label ~ack_scope ~for_modal (Ok ()) m
+  | Error err ->
+      let label = Say.make ~ko:"커넥터 연결 변경" ~en:"Change connector binding" in
+      (match Msg.write_outcome err with
+       | Msg.Write_refused ->
+           apply ~now ~label ~ack_scope ~for_modal (Error err) m |> refresh_after_action
+       | Msg.Write_unknown ->
+           let next, cmds = Update_incident.record_http_incident ~now
+               ~source:Health.Source_client_http ~context:label err m in
+           let notice = Say.make
+             ~ko:"연결 설정 변경 미확인 · 다시 요청하기 전에 연결 목록을 확인하세요."
+             ~en:"Binding change unconfirmed · check the list before resubmitting." in
+           retain_and_refresh ~now ~for_modal notice next cmds)
+
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with
   | Published { unresolved = []; _ } -> Model.Toast_success, label

@@ -464,11 +464,11 @@ let test_streams_and_d4_elevations () =
   check_verdict "account Admin can read the learned name list" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.admin_session names);
   check_verdict "account Worker cannot read connector status and bindings"
-    (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session Cmd.Get_connectors);
+    (Rbac.Denied Rbac.Requires_admin) (Rbac_policy.decide_get Rbac.worker_session (Cmd.Get_connectors 0));
   check_verdict "account Admin PAT cannot read connector status and bindings"
-    (Rbac.Denied Rbac.Pat_cannot_admin) (Rbac_policy.decide_get Rbac.admin_pat Cmd.Get_connectors);
+    (Rbac.Denied Rbac.Pat_cannot_admin) (Rbac_policy.decide_get Rbac.admin_pat (Cmd.Get_connectors 0));
   check_verdict "account Admin can read connector status and bindings" Rbac.Allowed
-    (Rbac_policy.decide_get Rbac.admin_session Cmd.Get_connectors);
+    (Rbac_policy.decide_get Rbac.admin_session (Cmd.Get_connectors 0));
   let catalog = Cmd.Get_artifacts { generation = 1 } in
   check_verdict "account Worker can read the published catalog" Rbac.Allowed
     (Rbac_policy.decide_get Rbac.worker_session catalog);
@@ -511,6 +511,7 @@ let test_streams_and_d4_elevations () =
     [
       Cmd.Post_connector_bind
         {
+          modal_submission_id = 1;
           connector = "discord";
           target = Wire_connectors.Channel_target "ch-1";
           keeper_name = "alpha";

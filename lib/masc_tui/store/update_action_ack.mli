@@ -29,6 +29,11 @@ val board_create :
   Model.t -> Model.t * Cmd.t list
 (** Only the form that issued this POST can close or display its retry error. *)
 
+val binding_change :
+  now:Clock.Mono.t -> modal_submission_id:int option ->
+  (Masc_tui_protocol.Wire_connectors.binding_observation, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val refused :
   now:Clock.Mono.t ->
   for_modal:Nav.inline_action_kind option ->

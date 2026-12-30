@@ -564,7 +564,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let waiting = { m_server_kind with
                   runtime = Runtime_state.set_tab Nav.Runtime_connectors Runtime_state.empty } in
   let _, after_roster = Update.step ~now:t0 waiting
-      (Msg.Http_reply { epoch = waiting.epoch; reply = Msg.Reply_connectors (Ok picker_connectors) }) in
+      (Msg.Http_reply { epoch = waiting.epoch; reply = Msg.Reply_connectors { generation = waiting.runtime.connector_generation; result = Ok picker_connectors } }) in
   Alcotest.(check bool) "a connector list arriving during binding starts the server lookup" true
     (fetches_discord_servers after_roster);
   let scope = Wire_connectors.Server_names in

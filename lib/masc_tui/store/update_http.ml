@@ -219,8 +219,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_runtime.tools_dashboard ~now ~keeper ~started_at result m
   | Msg.Reply_skills result ->
       Update_http_runtime.skills ~now result m
-  | Msg.Reply_connectors result ->
-      Update_http_lanes.connectors ~now result m
+  | Msg.Reply_binding_change { modal_submission_id; result } ->
+      Update_action_ack.binding_change ~now ~modal_submission_id result m
+  | Msg.Reply_connectors { generation; result } ->
+      if Int.equal generation m.runtime.connector_generation then
+        Update_http_lanes.connectors ~now result m
+      else m, []
   | Msg.Reply_browser_lane result ->
       Update_http_lanes.browser_lane ~now result m
   | Msg.Reply_browser_tabs { client_id; generation; result } ->

@@ -164,6 +164,7 @@ type t = {
   tools_catalog_selected_index : int;
   tools_catalog_scroll_offset : int;
   connectors : Wire_connectors.connector_row list Observed.t;
+  connector_generation : int;
   connector_names : Wire_connectors.connector_names_page Observed.t Connector_names_map.t;
   browser_lane : Wire_browser_lane.browser_lane_status Observed.t;
   browser_tabs : Wire_browser_lane.browser_tabs_response Observed.t String_map.t;
@@ -327,6 +328,7 @@ let empty =
     tools_catalog_selected_index = 0;
     tools_catalog_scroll_offset = 0;
     connectors = Observed.unreported;
+    connector_generation = 0;
     connector_names = Connector_names_map.empty;
     browser_lane = Observed.unreported;
     browser_tabs = String_map.empty;

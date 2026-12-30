@@ -95,6 +95,11 @@ let selected_connector_binding t =
 
 (* A refresh can shrink the selected connector's binding list; the stored index
    stays on a row the screen draws. *)
+let invalidate (t : Runtime_state.t) =
+  { t with
+    connectors = Observed.invalidate t.connectors;
+    connector_generation = t.connector_generation + 1 }
+
 let apply_connectors ~observed_at connectors t =
   let t =
     {

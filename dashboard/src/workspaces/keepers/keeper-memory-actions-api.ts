@@ -1,5 +1,6 @@
 /** What a person does to the facts a Keeper remembers: retractions and corrections. */
 
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { err, type Result } from '../../lib/result'
 import {
   readCorrectionRecovery, readRetractionRecovery, recoveryMessage, type RetractionRecovery,
@@ -13,6 +14,43 @@ import { isRecord } from '../../lib/type-guards'
 // Only the writer can say a summary was retained in that same commit.
 function retainedSummary(row: Record<string, unknown>): boolean | null {
   return typeof row.working_state_retained === 'boolean' ? row.working_state_retained : null
+}
+
+type Correction = { readonly plan_id: string; readonly memory_id: string; readonly claim: string }
+
+function only(row: Record<string, unknown>, names: readonly string[]): boolean {
+  return Object.keys(row).every(key => names.includes(key))
+}
+
+const effectFields = ['revision', 'removed_memory_ids', 'support_invalidations', 'working_state_retained']
+const correctionFields = ['ok', 'keeper', 'plan_id', 'memory_id', 'corrected_memory_id', 'outcome']
+const memoryId = (id: unknown): id is string => typeof id === 'string' && id !== '' && id.trim() === id
+
+/** The writer removes the original plus each derived fact that lost support.
+ * A missing premise can predate this edit, so it need not be a new removal. */
+function removalCount(row: Record<string, unknown>, original: string, replacement?: string): number | null {
+  const { revision, removed_memory_ids: removed, support_invalidations: lost } = row
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision <= 0
+    || !Array.isArray(removed) || !removed.every(memoryId) || !Array.isArray(lost)) return null
+  const pending = new Set<string>(removed)
+  if (pending.size !== removed.length || !pending.delete(original) || (replacement && pending.has(replacement))) return null
+  for (const loss of lost) {
+    if (!isRecord(loss) || !only(loss, ['memory_id', 'missing_premise_ids'])
+      || !memoryId(loss.memory_id) || !pending.delete(loss.memory_id)) return null
+    const missing = loss.missing_premise_ids
+    if (!Array.isArray(missing) || !missing.length || !missing.every(memoryId) || new Set(missing).size !== missing.length) return null
+  }
+  return pending.size === 0 ? lost.length : null
+}
+
+/** Ordinary memory IDs are the SHA-256 of the exact UTF-8 claim in the request. */
+async function correctedId(claim: string): Promise<string | null> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(claim))
+    return 'sha256:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
+  }
 }
 
 type MemoryRetractionReceipt =
@@ -34,19 +72,22 @@ export async function postKeeperMemoryRetractions(
     },
     {
       signal,
-      decode: (raw) => {
-        if (!isRecord(raw) || raw.ok !== true || raw.keeper !== keeper || raw.plan_id !== planId
+      decode: (raw, status) => {
+        if (status !== 200 || !isRecord(raw) || raw.ok !== true || !only(raw, ['ok', 'keeper', 'plan_id', 'retractions']) || raw.keeper !== keeper || raw.plan_id !== planId
           || !Array.isArray(raw.retractions) || raw.retractions.length !== retractions.length) {
           throw new Error('메모리 철회 결과를 확인할 수 없습니다.')
         }
         return raw.retractions.map((row, index): MemoryRetractionReceipt => {
-          if (!isRecord(row) || typeof row.memory_id !== 'string' || row.memory_id !== retractions[index]?.memory_id
-            || (row.outcome !== 'retracted' && row.outcome !== 'not_current')) {
-            throw new Error('메모리 철회 응답에 확인 가능한 결과가 없습니다.')
+          if (isRecord(row) && memoryId(row.memory_id) && row.memory_id === retractions[index]?.memory_id) {
+            if (row.outcome === 'not_current' && only(row, ['memory_id', 'outcome'])) {
+              return { memoryId: row.memory_id, outcome: 'not_current' }
+            }
+            if (row.outcome === 'retracted' && only(row, ['memory_id', 'outcome', ...effectFields])
+              && removalCount(row, row.memory_id) !== null) {
+              return { memoryId: row.memory_id, outcome: 'retracted', workingStateRetained: retainedSummary(row) }
+            }
           }
-          return row.outcome === 'retracted'
-            ? { memoryId: row.memory_id, outcome: row.outcome, workingStateRetained: retainedSummary(row) }
-            : { memoryId: row.memory_id, outcome: row.outcome }
+          throw new Error('메모리 철회 응답에 확인 가능한 결과가 없습니다.')
         })
       },
     },
@@ -70,26 +111,29 @@ export type MemoryCorrectionAnswer =
   /** It is not known whether anything was written. */
   | { readonly kind: 'unanswered' }
 
-function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
+function correctionFailure(error: ApiError, keeper: string, correction: Correction): MemoryCorrectionAnswer {
+  const row = error.body
+  if (isRecord(row) && ('effect_disposition' in row || row.ok === true)) return { kind: 'unanswered' }
   switch (error.code) {
     case 'memory_fact_not_current':
-      return { kind: 'not_current' }
+      return error.status === 409 ? { kind: 'not_current' } : { kind: 'unanswered' }
     case 'memory_claim_rests_on_fact':
+      if (error.status !== 409) return { kind: 'unanswered' }
       return {
         kind: 'refused',
         invalidInput: true,
         text: '이 기억을 근거로 한 다른 기억과 같은 글입니다. 저장하면 두 기억이 모두 사라지므로 다르게 적어 주세요.',
       }
     case 'memory_unwritable':
-      // A receipt that names an effect reached the writer. This one could not be
-      // read, so what became of the write is not known.
-      if (!isRecord(error.body) || 'effect_disposition' in error.body) return { kind: 'unanswered' }
+      if (error.status !== 503 || !isRecord(row) || row.ok !== false || row.code !== error.code
+        || row.keeper !== keeper || row.plan_id !== correction.plan_id || row.memory_id !== correction.memory_id
+        || !only(row, ['ok', 'code', 'unwritable', 'keeper', 'plan_id', 'memory_id'])
+        || (row.unwritable !== 'keeper_not_registered' && row.unwritable !== 'no_writer_in_process')) return { kind: 'unanswered' }
       return {
-        kind: 'refused',
-        invalidInput: false,
-        text: error.body.unwritable === 'keeper_not_registered'
+        kind: 'refused', invalidInput: false,
+        text: row.unwritable === 'keeper_not_registered'
           ? '실행 중이 아닌 Keeper의 기억은 고칠 수 없습니다. Keeper를 시작한 뒤 다시 저장하세요.'
-          : `지금은 이 Keeper의 기억을 저장할 수 없습니다. (${String(error.body.unwritable)})`,
+          : '현재 이 서버에서 기억을 수정할 수 없습니다.',
       }
   }
   switch (error.kind) {
@@ -100,11 +144,9 @@ function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
     case 'decode':
       return { kind: 'unanswered' }
     case 'server':
-      // The route names each of its refusals. A 5xx without a code is a handler
-      // that raised or a proxy in between, and the write may have been made.
-      return error.code === null
-        ? { kind: 'unanswered' }
-        : { kind: 'refused', invalidInput: false, text: `저장하지 못했습니다: ${error.message}` }
+      return error.status === 503 && error.code === 'snapshot_unreadable'
+        ? { kind: 'refused', invalidInput: false, text: '현재 기억을 읽지 못해 수정하지 않았습니다.' }
+        : { kind: 'unanswered' }
     case 'unauthorized':
     case 'forbidden':
     case 'csrf_rejected':
@@ -123,20 +165,29 @@ function correctionFailure(error: ApiError): MemoryCorrectionAnswer {
 /** Replaces the text of one ordinary fact. Sending the same correction again writes nothing. */
 export async function postKeeperMemoryCorrection(
   keeper: string,
-  correction: { readonly plan_id: string; readonly memory_id: string; readonly claim: string },
+  submitted: Correction,
 ): Promise<MemoryCorrectionAnswer> {
+  const epoch = currentSessionEpoch()
+  const correction = { ...submitted }
+  const expected = await correctedId(correction.claim)
+  if (!isEpochCurrent(epoch)) return { kind: 'unanswered' }
+  if (expected === null) return {
+    kind: 'refused', invalidInput: false, text: '기억 ID를 확인할 수 없어 수정 요청을 보내지 않았습니다. 브라우저의 Web Crypto 지원을 확인하세요.',
+  }
   const result = await apiMutate<MemoryCorrectionAnswer>(
     'POST',
     `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/corrections`,
     correction,
     {
       timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-      decode: (raw) => {
-        if (isRecord(raw) && raw.ok === true && raw.keeper === keeper
-          && raw.plan_id === correction.plan_id && raw.memory_id === correction.memory_id) {
-          if (raw.outcome === 'already_corrected') return { kind: 'already_corrected' }
-          if (raw.outcome === 'corrected' && Array.isArray(raw.support_invalidations)) {
-            return { kind: 'corrected', lostSupport: raw.support_invalidations.length, workingStateRetained: retainedSummary(raw) }
+      decode: (raw, status) => {
+        if (status === 200 && isRecord(raw) && raw.ok === true && raw.keeper === keeper
+          && raw.plan_id === correction.plan_id && raw.memory_id === correction.memory_id
+          && raw.corrected_memory_id === expected && expected !== correction.memory_id) {
+          if (raw.outcome === 'already_corrected' && only(raw, correctionFields)) return { kind: 'already_corrected' }
+          if (raw.outcome === 'corrected' && only(raw, [...correctionFields, ...effectFields])) {
+            const lostSupport = removalCount(raw, correction.memory_id, expected)
+            if (lostSupport !== null) return { kind: 'corrected', lostSupport, workingStateRetained: retainedSummary(raw) }
           }
         }
         throw new Error('기억을 고친 결과를 확인할 수 없습니다.')
@@ -145,5 +196,5 @@ export async function postKeeperMemoryCorrection(
   )
   if (result.ok) return result.value
   const receipt = readCorrectionRecovery(result.error, keeper, correction.plan_id, correction.memory_id)
-  return receipt ? { kind: 'recovery', receipt } : correctionFailure(result.error)
+  return receipt ? { kind: 'recovery', receipt } : correctionFailure(result.error, keeper, correction)
 }

@@ -1,6 +1,8 @@
 // ONLYOFFICE Docs in a container for a browser test, set up as an operator of
 // masc does, and what a person does in its spreadsheet.
+import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -41,6 +43,34 @@ export async function until(what, limit, ready) {
 export const editorStarts = ({ where }) => until('an editor to start', START_MS,
   () => fetch(`${where}/healthcheck`).then(async answer => (await answer.text()) === 'true', () => false))
 
+/** masc and the editor sign what they tell each other with one secret. */
+export function signer(secret) {
+  const encoded = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const signature = text => createHmac('sha256', secret).update(text).digest()
+  const signed = (payload) => {
+    const text = `${encoded({ alg: 'HS256', typ: 'JWT' })}.${encoded(payload)}`
+    return `${text}.${signature(text).toString('base64url')}`
+  }
+  /** What the editor's server signed: a `payload`, which the configuration that a browser holds does not have. */
+  function said(request) {
+    const [head = '', body = '', proof = ''] = (request.headers.authorization ?? '').replace(/^Bearer /, '').split('.')
+    const [given, right] = [Buffer.from(proof, 'base64url'), signature(`${head}.${body}`)]
+    if (given.length !== right.length || !timingSafeEqual(given, right)) return null
+    return JSON.parse(Buffer.from(body, 'base64url')).payload ?? null
+  }
+  return { signed, said }
+}
+
+/** The file at the path that the message names, always from the editor that we know. */
+export async function fetchFrom({ where }, named) {
+  const { protocol, pathname, search } = new URL(named), address = new URL(where)
+  assert.match(protocol, /^https?:$/)
+  Object.assign(address, { pathname, search })
+  const answer = await fetch(address, { redirect: 'error' })
+  assert.equal(answer.status, 200)
+  return Buffer.from(await answer.arrayBuffer())
+}
+
 export const spreadsheet = view => view.frames().find(frame => frame.url().includes('/spreadsheeteditor/'))
 
 /** The change that `kept.py` is told of as `Z1=1`. */
@@ -53,5 +83,6 @@ export async function typeOneInZ1(view) {
   await view.keyboard.press('Enter')
 }
 
-export const compared = (before, after) => execFileSync('python3',
-  ['-I', `${root}scripts/harness/excel/kept.py`, '--nothing-lost', before, after, 'Z1=1'], { encoding: 'utf8' })
+/** What `kept.py` says of two files. */
+export const report = (...args) => execFileSync('python3', ['-I', `${root}scripts/harness/excel/kept.py`, ...args], { encoding: 'utf8' })
+export const compared = (before, after) => report('--nothing-lost', before, after, 'Z1=1')

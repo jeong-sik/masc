@@ -6,13 +6,13 @@
 //
 //   node e2e/excel-editor.mjs <folder to save to> <workbook>...
 import assert from 'node:assert/strict'
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, extname, resolve } from 'node:path'
 import * as playwright from 'playwright'
 import {
-  compared, docker, editorStarts, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, spreadsheet, startEditor, typeOneInZ1, until,
+  compared, docker, editorStarts, fetchFrom, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, signer, spreadsheet, startEditor, typeOneInZ1, until,
 } from './onlyoffice.mjs'
 
 const LOOK_MS = 2_000
@@ -24,19 +24,7 @@ if (workbooks.length === 0) throw new Error('Give a folder to save to and a work
 await mkdir(folder, { recursive: true })
 
 const secret = randomUUID() + randomUUID()
-const encoded = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-const signature = text => createHmac('sha256', secret).update(text).digest()
-const signed = (payload) => {
-  const text = `${encoded({ alg: 'HS256', typ: 'JWT' })}.${encoded(payload)}`
-  return `${text}.${signature(text).toString('base64url')}`
-}
-/** What the editor's server signed: a `payload`, which the configuration that a browser holds does not have. */
-function said(request) {
-  const [head = '', body = '', proof = ''] = (request.headers.authorization ?? '').replace(/^Bearer /, '').split('.')
-  const [given, right] = [Buffer.from(proof, 'base64url'), signature(`${head}.${body}`)]
-  if (given.length !== right.length || !timingSafeEqual(given, right)) return null
-  return JSON.parse(Buffer.from(body, 'base64url')).payload ?? null
-}
+const { signed, said } = signer(secret)
 
 const tickets = new Map() // ticket -> its workbook, the key of the edit, how often it was used, and what was handed back
 const outside = new Set() // what an editor asked for without a ticket, by the name of the editor
@@ -130,16 +118,6 @@ async function forgedReadsNothing(view, workbook) {
   const heard = await open(view, closed, { ...forged, token: `${forged.token.slice(0, -4)}AAAA` })
   await until('the editor to refuse a forged configuration', OPEN_MS, async () => (await heard('error')).length > 0)
   return () => assert.equal(tickets.get(ticket).uses, 0, 'a forged configuration asks for nothing')
-}
-
-/** The file at the path that the message names, always from the editor that we know. */
-async function fetchFrom({ where }, named) {
-  const { protocol, pathname, search } = new URL(named), address = new URL(where)
-  assert.match(protocol, /^https?:$/)
-  Object.assign(address, { pathname, search })
-  const answer = await fetch(address, { redirect: 'error' })
-  assert.equal(answer.status, 200)
-  return Buffer.from(await answer.arrayBuffer())
 }
 
 /** Puts a picture in by its address, as a person can, and waits for the editor to fetch it. */

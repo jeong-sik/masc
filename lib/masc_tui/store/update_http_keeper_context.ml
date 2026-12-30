@@ -52,7 +52,7 @@ let apply_operator_note_read ~now ~keeper ~modal_prefill_id ~requested_at result
         Keeper_context_store.apply_operator_note ~observed_at:now ~requested_at ~keeper note
           m.keeper_context
       in
-      let text = if note.pending then note.text else "" in
+      let text = match note.delivery with Pending -> note.text | Consumed _ -> "" in
       finish_prefill ~text ~error:None { m with keeper_context }, []
   | Error (Msg.Http_error { status = 404; _ }) ->
       let keeper_context =
@@ -120,13 +120,21 @@ let apply_operator_note_save ~now ~keeper ~modal_submission_id result (m : Model
        | Keeper_context_store.Await_note_writes | Keeper_context_store.Reread_note ->
            followup m)
   | Error ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err) ->
+      let level, notice, detail =
+        match Msg.write_outcome err with
+        | Msg.Write_refused -> Model.Toast_error, Msg.http_error_summary err, Msg.http_error_detail err
+        | Msg.Write_unknown ->
+            let notice = Say.make ~ko:"메모 저장 미확인 · 다시 보내기 전에 저장된 메모를 확인하세요"
+                ~en:"Note save unconfirmed · check the saved note before sending again" in
+            Model.Toast_warning, notice, Say.resolve m.lang notice
+      in
       let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
-          if owned then { modal with submitting = false; error = Some (Msg.http_error_detail err) }
+          if owned then { modal with submitting = false; error = Some detail }
           else modal) m.inline_modal in
       let m, cmds = Update_incident.record_http_incident ~now ~source ~context err { m with inline_modal } in
       let m =
         if owned || Option.is_none modal_submission_id then
-          Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) m
+          Model.with_toast ~now ~level notice m
         else m
       in
       let m, read_cmds = followup m in

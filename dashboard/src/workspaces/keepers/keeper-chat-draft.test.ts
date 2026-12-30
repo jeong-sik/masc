@@ -285,7 +285,7 @@ describe('the draft in the composer', () => {
   it('empties the box once a turn of this Keeper has read the words, even one that never succeeds', async () => {
     const keeper = 'code-reviewer-sister'
     let observer!: ReadableStreamDefaultController<Uint8Array>
-    let note = { keeper, pending: true, note: { text: 'Resume task 195', created_at: 10, consumed_turn: null as number | null } }
+    let note = { keeper, pending: true, note: { text: 'Resume task 195', created_by: 'admin', created_at: 10, consumed_at: null as number | null, consumed_turn: null as number | null } }
     let noteReads = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -316,7 +316,7 @@ describe('the draft in the composer', () => {
       await waitFor(() => expect(noteReads).toBe(before + 1))
       expect(box.value).toBe('Resume task 195')
 
-      note = { ...note, pending: false, note: { ...note.note, consumed_turn: 12 } }
+      note = { ...note, pending: false, note: { ...note.note, consumed_at: 13, consumed_turn: 12 } }
       await turnMoves('another-keeper')
       await turnMoves(keeper)
       await waitFor(() => expect(box.value).toBe(''))

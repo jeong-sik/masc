@@ -183,6 +183,18 @@ let test_oversized_note_is_rejected_not_truncated () =
       Alcotest.failf "expected No_note, got %s" (Note.read_error_to_string error))
 ;;
 
+let test_never_invent_the_creator_or_consume_an_unrelated_note () =
+  with_workspace (fun config ->
+    let text = "the same instruction" in
+    let original = Note.write ~config ~keeper ~text ~created_by:"alice" |> Result.get_ok in
+    Note.mark_consumed ~config ~keeper ~note:{ original with created_by = "other" } ~absolute_turn:7;
+    (match Note.write ~config ~keeper ~text ~created_by:" " with
+     | Error Note.Missing_author -> ()
+     | Error _ | Ok _ -> Alcotest.fail "cannot store an anonymous operator note");
+    match Note.pending ~config ~keeper with
+    | Some note -> Alcotest.(check string) "original author still waiting" "alice" note.created_by
+    | None -> Alcotest.fail "wrong note was consumed")
+
 let test_empty_and_invalid_inputs_are_refused () =
   with_workspace (fun config ->
     (match Note.write ~config ~keeper ~text:"   \n " ~created_by:"operator" with
@@ -223,6 +235,8 @@ let () =
     ; ( "input"
       , [ Alcotest.test_case "oversized note is rejected, not truncated" `Quick
             test_oversized_note_is_rejected_not_truncated
+        ; Alcotest.test_case "delivery and replacement require the author" `Quick
+            test_never_invent_the_creator_or_consume_an_unrelated_note
         ; Alcotest.test_case "empty and invalid inputs are refused" `Quick
             test_empty_and_invalid_inputs_are_refused
         ] )

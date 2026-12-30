@@ -250,7 +250,33 @@ let test_wave4_layer1_wire_codecs () =
               }
             }|}))
   in
-  Alcotest.(check bool) "note pending" true note.pending;
+  Alcotest.(check bool) "note pending" true (note.delivery = Pending);
+  let saved = Wire_keeper_control.decode_operator_note_write ~keeper:"alpha" ~text:" text " in
+  let receipt ok words =
+    `Assoc [ "ok", `Bool ok; "keeper", `String "alpha"; "pending", `Bool true;
+             "note", `Assoc [ "created_by", `String "dana"; "created_at", `Float 5.;
+                              "consumed_at", `Null; "consumed_turn", `Null; "text", `String words ] ] in
+  Alcotest.(check bool) "only exact submitted text and a positive save receipt close a draft" true
+    (Result.is_ok (saved (receipt true " text "))
+     && Result.is_error (saved (receipt true "text"))
+     && Result.is_error (saved (receipt false " text ")));
+  let read ~pending ~author ~at ~turn =
+    Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
+      (`Assoc [ "keeper", `String "alpha"; "pending", pending;
+                "note", `Assoc [ "created_by", author; "created_at", `Float 5.;
+                                  "consumed_at", at; "consumed_turn", turn; "text", `String " text " ] ])
+  in
+  let consumed = read ~pending:(`Bool false) ~author:(`String "dana") ~at:(`Float 7.) ~turn:(`Int 4) in
+  (match consumed with
+   | Ok { delivery = Consumed { turn = 4; _ }; created_by = "dana"; text = " text "; _ } -> ()
+   | Ok _ | Error _ -> Alcotest.fail "lost the delivery or the exact note");
+  List.iter (fun answer ->
+    Alcotest.(check bool) "ambiguous consumption and absent authors never prefill a note" true (Result.is_error answer))
+    [ read ~pending:`Null ~author:(`String "dana") ~at:`Null ~turn:`Null;
+      read ~pending:(`Bool true) ~author:`Null ~at:`Null ~turn:`Null;
+      read ~pending:(`Bool true) ~author:(`String "dana") ~at:(`Float 7.) ~turn:(`Int 4);
+      read ~pending:(`Bool false) ~author:(`String "dana") ~at:`Null ~turn:`Null;
+      read ~pending:(`Bool false) ~author:(`String "dana") ~at:(`Float 7.) ~turn:`Null ];
   let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in

@@ -1,13 +1,13 @@
 (** See [keeper_operator_note.mli]. *)
 
-type delivery =
+type delivery = Shared_types.Operator_note.delivery =
   | Pending
   | Consumed of
       { at : float
       ; turn : int
       }
 
-type note =
+type note = Shared_types.Operator_note.t =
   { text : string
   ; created_at : float
   ; created_by : string
@@ -17,6 +17,7 @@ type note =
 type write_error =
   | Unknown_keeper of string
   | Empty_text
+  | Missing_author
   | Too_large of
       { bytes : int
       ; max_bytes : int
@@ -31,6 +32,7 @@ type read_error =
 let write_error_to_string = function
   | Unknown_keeper keeper -> Printf.sprintf "invalid keeper name: %s" keeper
   | Empty_text -> "an operator note needs text"
+  | Missing_author -> "an operator note needs an identified author"
   | Too_large { bytes; max_bytes } ->
     Printf.sprintf
       "operator note is %d bytes; the cap is %d. It is rejected rather than \
@@ -55,51 +57,8 @@ let path_for config keeper =
   Filename.concat keeper_dir filename
 ;;
 
-(* A note is one instruction for one turn. The cap is a constant rather than a
-   knob because nothing has asked to tune it, and an operator who needs more
-   than this is describing standing context, which belongs in the keeper's
-   instructions or in memory rather than in a note that expires next turn. *)
-let max_note_bytes = 4 * 1024
-let max_bytes () = max_note_bytes
-
-let to_json note =
-  let consumed_at, consumed_turn =
-    match note.delivery with
-    | Pending -> `Null, `Null
-    | Consumed { at; turn } -> `Float at, `Int turn
-  in
-  `Assoc
-    [ "text", `String note.text
-    ; "created_at", `Float note.created_at
-    ; "created_by", `String note.created_by
-    ; "consumed_at", consumed_at
-    ; "consumed_turn", consumed_turn
-    ]
-;;
-
-(* A stamp that cannot be read is not a note that was never delivered: read
-   that way, the note would reach a second turn. *)
-let delivery_of_fields fields =
-  match List.assoc_opt "consumed_at" fields, List.assoc_opt "consumed_turn" fields with
-  | Some `Null, Some `Null -> Ok Pending
-  | Some (`Float at), Some (`Int turn) -> Ok (Consumed { at; turn })
-  | _ -> Error "note consumed_at/consumed_turn must be both null or a time and a turn"
-;;
-
-let of_json = function
-  | `Assoc fields ->
-    (match
-       ( List.assoc_opt "text" fields
-       , List.assoc_opt "created_at" fields
-       , List.assoc_opt "created_by" fields )
-     with
-     | Some (`String text), Some (`Float created_at), Some (`String created_by) ->
-       Result.map
-         (fun delivery -> { text; created_at; created_by; delivery })
-         (delivery_of_fields fields)
-     | _ -> Error "note is missing text/created_at/created_by")
-  | _ -> Error "note is not a JSON object"
-;;
+let to_json = Shared_types.Operator_note.to_json
+let of_json = Shared_types.Operator_note.of_json
 
 let save config keeper note =
   let path = path_for config keeper in
@@ -121,9 +80,11 @@ let write ~config ~keeper ~text ~created_by =
   then Error (Unknown_keeper keeper)
   else if String.equal (String.trim text) ""
   then Error Empty_text
+  else if String.equal (String.trim created_by) ""
+  then Error Missing_author
   else (
     let bytes = String.length text in
-    let cap = max_bytes () in
+    let cap = Shared_types.Operator_note.max_bytes in
     if bytes > cap
     then Error (Too_large { bytes; max_bytes = cap })
     else (
@@ -171,6 +132,7 @@ let mark_consumed ~config ~keeper ~note ~absolute_turn =
         (read_error_to_string err)
     | Ok ({ delivery = Pending; _ } as stored)
       when String.equal stored.text note.text
+           && String.equal stored.created_by note.created_by
            && Float.equal stored.created_at note.created_at ->
       let consumed = Consumed { at = Time_compat.now (); turn = absolute_turn } in
       (match save config keeper { stored with delivery = consumed } with

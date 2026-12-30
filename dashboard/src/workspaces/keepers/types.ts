@@ -711,14 +711,15 @@ export interface KeeperLinkedTasksData {
   readonly retained: KeeperRetainedProjection | null
 }
 
-export interface KeeperOperatorNoteData {
+export type KeeperOperatorNoteData = {
   readonly keeper: string
-  readonly pending: boolean
   readonly text: string
   readonly created_by: string
   readonly created_at: number
-  readonly consumed_turn: number | null
-}
+} & (
+  | { readonly pending: true; readonly consumed_at: null; readonly consumed_turn: null }
+  | { readonly pending: false; readonly consumed_at: number; readonly consumed_turn: number }
+)
 
 export type SandboxToolObservation =
   | {

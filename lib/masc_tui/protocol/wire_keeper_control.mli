@@ -11,12 +11,10 @@ val keeper_run_next_path : string
 
 type keeper_operator_note = {
   keeper : string;
-  pending : bool;
   text : string;
   created_at : float;
   created_by : string;
-  consumed_at : float option;
-  consumed_turn : int option;
+  delivery : Shared_types.Operator_note.delivery;
 }
 
 type keeper_directive =
@@ -25,6 +23,10 @@ type keeper_directive =
   | Directive_resume of { operator_operation_id : string }
 val decode_keeper_operator_note :
   keeper:string -> Yojson.Safe.t -> (keeper_operator_note, string) result
+
+val decode_operator_note_write :
+  keeper:string -> text:string -> Yojson.Safe.t -> (keeper_operator_note, string) result
+(** Require a pending note with the exact submitted text. *)
 
 val encode_keeper_up_body :
   ?expected_workspace:Wire_common.expected_workspace -> unit -> Yojson.Safe.t

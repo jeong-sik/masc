@@ -431,8 +431,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_discord_reply { request; workspace } ->
       let result = read (Wire_discord_reply.decode request) in
       say (Reply_discord_reply { request; workspace; result })
-  | Post_keeper_operator_note { keeper; modal_submission_id; _ } ->
-      let result = read (Wire_keeper_control.decode_keeper_operator_note ~keeper) in
+  | Post_keeper_operator_note { keeper; text; modal_submission_id } ->
+      let result = read (Wire_keeper_control.decode_operator_note_write ~keeper ~text) in
       say (Reply_keeper_operator_note_saved { keeper; modal_submission_id; result })
   | Post_keeper_run_next { keeper; request_id; _ } ->
       say (Reply_keeper_run_next { keeper; request_id; result = ack () })

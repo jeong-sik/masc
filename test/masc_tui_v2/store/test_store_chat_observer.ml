@@ -192,12 +192,10 @@ let suites =
               let note : Wire_keeper_control.keeper_operator_note =
                 {
                   keeper = "alpha";
-                  pending = true;
+                  delivery = Pending;
                   text = "existing note";
                   created_at = 1795252000.0;
                   created_by = "admin";
-                  consumed_at = None;
-                  consumed_turn = None;
                 }
               in
               let read_result ?(keeper = "alpha") ?(requested_at = t0) modal_prefill_id result =

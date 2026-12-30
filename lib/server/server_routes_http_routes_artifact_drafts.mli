@@ -84,6 +84,11 @@ val import_draft :
   body:string ->
   unit ->
   response
+(** [import_id] optionally identifies one attempt (canonical UUIDv7).
+    Both a successful import and a published document whose draft could
+    not be opened name the source attachment and format. The latter
+    preserves its refusal and adds [import_status = "published"]. An
+    attempt ID does not make creating a new document idempotent. *)
 
 val normalize_imported_markdown :
   is_keeper:(Keeper_id.Keeper_name.t -> bool) ->

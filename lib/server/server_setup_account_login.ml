@@ -34,9 +34,14 @@ let parse body =
     | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
       && List.for_all
            (fun (key, _) ->
-             List.mem key ["integration_id"; "service"; "terminal_size"; "expected_scope_id"])
+             List.mem key ["integration_id"; "service"; "terminal_size"; "expected_scope_id"; "expected_revision"])
            fields ->
       let* terminal_size = parse_terminal_size (List.assoc_opt "terminal_size" fields) in
+      let* expected_revision =
+        if List.mem_assoc "expected_revision" fields then
+          Result.map Option.some (Server_model_connection.expected_revision (`Assoc fields))
+        else Ok None
+      in
       let* expected_scope_id =
         match List.assoc_opt "expected_scope_id" fields with
         | None -> Ok None
@@ -47,11 +52,11 @@ let parse body =
          List.assoc_opt "integration_id" fields, List.assoc_opt "service" fields, expected_scope_id
        with
        | Some (`String integration_id), None, _ when String.trim integration_id <> "" ->
-         Ok (Row { integration_id; expected_scope_id }, terminal_size)
-       | None, Some (`String service), None when String.trim service <> "" ->
-         Ok (New_account (Runtime_service.of_name service), terminal_size)
+         Ok (Row { integration_id; expected_scope_id }, terminal_size, expected_revision)
+       | None, Some (`String service), None when String.trim service <> "" && Option.is_none expected_revision ->
+         Ok (New_account (Runtime_service.of_name service), terminal_size, None)
        | _ -> Error "integration_id is required, or service for a new account.")
-    | _ -> Error "Expected integration_id or service, with optional terminal_size and expected_scope_id."
+    | _ -> Error "Expected integration_id or service, with optional terminal_size. Only an account row accepts expected_scope_id or expected_revision."
   with Yojson.Json_error _ -> Error "Invalid login request."
 
 let session_status = function
@@ -276,9 +281,20 @@ let start ~owner ~base_path ~body request reqd =
     status, error_message error, None
   in
   let prepared =
-    let* subject, terminal_size = parse body |> Result.map_error bad_request in
-    let* config = Server_runtime_setup_actions.config ~base_path
+    let* subject, terminal_size, expected = parse body |> Result.map_error bad_request in
+    let* config, revision = Server_runtime_setup_actions.config_with_revision ~base_path
       |> Result.map_error target_error in
+    let* () =
+      match owner, expected with
+      | (Person _ | Operator _), None -> Ok ()
+      | Person _, Some _ -> Error (bad_request "Only a host account can select a settings revision.")
+      | Operator _, Some selected ->
+        if Runtime_config_projection.equal_config_source_revision selected revision then Ok ()
+        else Error
+          ( `Conflict
+          , "The model settings changed. Refresh Accounts and select the login again."
+          , Some Server_refusal.Code.Revision_conflict )
+    in
     let* () = check_selection ~owner ~config subject in
     let* target = match owner, subject with
       | Person _, New_account _ -> Error (bad_request "integration_id is required.")

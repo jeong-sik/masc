@@ -41,6 +41,12 @@ val config_path : base_path:string -> string
     A writer of the file for the routes that call {!config} writes this
     path. *)
 
+val config_with_revision :
+  base_path:string ->
+  (Runtime_schema.config * Runtime_config_projection.config_source_revision, error) result
+(** The parsed configuration and the revision of the very same read. The parse
+    cache may reuse a configuration only for matching source and home. *)
+
 val config : base_path:string -> (Runtime_schema.config, error) result
 (** The runtime.toml of the workspace, parsed. A file that cannot be read is
     [Configuration_unavailable (Unreadable _)] and one that does not parse is

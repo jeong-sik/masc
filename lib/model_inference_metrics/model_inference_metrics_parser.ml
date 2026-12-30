@@ -397,6 +397,7 @@ let parse_decoded_cost_entry
     let usage_reported, input_tokens, output_tokens, cost_usd =
       match row.usage with
       | Cost_ledger.Usage_missing -> false, None, None, None
+      | Cost_ledger.Usage_partial { input; output; price } -> false, input, output, price
       | Cost_ledger.Usage_reported { input_tokens; output_tokens; cost_usd } ->
         let cost_usd =
           match Cost_ledger.cost_reporting_of_json json with

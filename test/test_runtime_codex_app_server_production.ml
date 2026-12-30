@@ -1015,6 +1015,7 @@ let raw_cost_rows ~base_path =
       let input =
         match usage with
         | Cost_ledger.Usage_reported { input_tokens; _ } -> Some input_tokens
+        | Cost_ledger.Usage_partial { input; _ } -> input
         | Cost_ledger.Usage_missing -> None
       in
       Some (Runtime_usage_scope.to_string scope, input)

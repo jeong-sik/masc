@@ -1539,7 +1539,7 @@ let spend_observation_of_row json =
 ;;
 
 let test_the_completion_hook_rows_by_attempt () =
-  let rows_for ~attempt ~usage =
+  let rows_for ?telemetry ?(inspect = fun _ _ -> ()) ~attempt ~usage () =
     with_temp_base_path @@ fun base_path ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1560,17 +1560,19 @@ let test_the_completion_hook_rows_by_attempt () =
       | Some hook -> hook | None -> fail "after_turn hook missing" in
     let response : Agent_core.Types.api_response =
       { id = "resp-ledger"; model = "model"; unreadable_tool_uses = []; stop_reason = Agent_core.Types.EndTurn
-      ; content = [ Llm_provider.Types.Text "done" ]; usage; telemetry = None } in
+      ; content = [ Llm_provider.Types.Text "done" ]; usage; telemetry } in
     ignore (after_turn (Agent_core.Hooks.AfterTurn { turn = 0; response; tool_source_map = None }));
     Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 10
     |> List.map (fun json ->
       match Cost_ledger.of_json json with
-      | Ok { Cost_ledger.usage_projection = Cost_ledger.Raw_observation scope; usage; _ } ->
+      | Ok ({ Cost_ledger.usage_projection = Cost_ledger.Raw_observation scope; usage; _ } as row) ->
+        inspect row json;
         check bool "a hook without a direct operation names none" false
           (Yojson.Safe.Util.to_assoc json |> List.mem_assoc "operation_id");
         ( Runtime_usage_scope.to_string scope
         , (match usage with
            | Cost_ledger.Usage_missing -> "missing"
+           | Cost_ledger.Usage_partial _ -> "partial"
            | Cost_ledger.Usage_reported _ -> "reported")
         , spend_observation_of_row json )
       | Ok
@@ -1587,19 +1589,56 @@ let test_the_completion_hook_rows_by_attempt () =
     Some (Masc.Keeper_hooks_agent_core_response.Client_stream_attempt { reported }) in
   let rows = list (triple string string string) in
   check rows "a reported client response is not written again" []
-    (rows_for ~attempt:(client ~reported:true) ~usage:(Some usage));
+    (rows_for ~attempt:(client ~reported:true) ~usage:(Some usage) ());
   check rows "a client response without usage after reports"
     [ "unavailable", "missing", "none" ]
-    (rows_for ~attempt:(client ~reported:true) ~usage:None);
+    (rows_for ~attempt:(client ~reported:true) ~usage:None ());
   check rows "a client response no report preceded"
     [ "unavailable", "missing", "none" ]
-    (rows_for ~attempt:(client ~reported:false) ~usage:None);
+    (rows_for ~attempt:(client ~reported:false) ~usage:None ());
   check rows "an AGENT_CORE response is one request"
     [ "per_request", "reported", "agent_core_response" ]
-    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt) ~usage:(Some usage));
+    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt) ~usage:(Some usage) ());
   check rows "an AGENT_CORE response without usage has no scope"
     [ "unavailable", "missing", "agent_core_response_without_usage" ]
-    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt) ~usage:None)
+    (rows_for ~attempt:(Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt) ~usage:None ());
+  let zero = Some Agent_core.Types.zero_api_usage in
+  check rows "a reported zero is written by the official client's stream only" []
+    (rows_for ~attempt:(client ~reported:true) ~usage:zero ());
+  let attempt = Some Masc.Keeper_hooks_agent_core_response.Agent_core_attempt in
+  let telemetry reported_input_tokens reported_output_tokens =
+    { Agent_core.Types.default_inference_telemetry with
+      reported_token_usage = Some { reported_input_tokens; reported_output_tokens } }
+  in
+  check rows "two zeroes are a measured response"
+    [ "per_request", "reported", "agent_core_response" ]
+    (rows_for ~attempt ~usage:zero ~telemetry:(telemetry (Some 0) (Some 0)) ());
+  let partial ~input ~output ~price =
+    let inspect row json =
+      let observed = Cost_ledger.observed_usage row json in
+      check (option int) "only reported input" input observed.input;
+      check (option int) "only reported output" output observed.output;
+      check (option (float 0.)) "reported price remains auditable" price observed.price;
+      check (option string) "partial coverage is explicit" (Some "partial")
+        Yojson.Safe.Util.(json |> member "usage_trust" |> to_string_option);
+      let settled = { row with Cost_ledger.usage_projection = Cost_ledger.Resolved_delta } in
+      check bool "a partial pair cannot be read as settled spend" true
+        (Result.is_error (Cost_ledger.of_json (Cost_ledger.to_json settled)))
+    in
+    check rows "incomplete provider report remains a raw request without a spend pair"
+      [ "per_request", "partial", "agent_core_response_without_usage" ]
+      (rows_for ~attempt ~inspect ~usage:(Some { usage with cost_usd = price })
+         ~telemetry:(telemetry input output) ())
+  in
+  partial ~input:(Some 900) ~output:None ~price:(Some 0.25);
+  partial ~input:None ~output:(Some 0) ~price:None;
+  partial ~input:None ~output:None ~price:(Some 0.);
+  check rows "neither counter nor charge"
+    [ "unavailable", "missing", "agent_core_response_without_usage" ]
+    (rows_for ~attempt ~usage:(Some usage) ~telemetry:(telemetry None None) ());
+  check rows "a partial terminal report cannot duplicate its stream" []
+    (rows_for ~attempt:(client ~reported:true) ~usage:(Some usage)
+       ~telemetry:(telemetry (Some 900) None) ())
 ;;
 
 (* An AGENT_CORE response's reading carries the cache counts its raw row
@@ -1746,6 +1785,20 @@ let client_counts cache_creation_input_tokens : Masc.Keeper_client_usage_report.
 (* An official client's report is the turn's reading of its stream, and its
    row records the report as it was observed, a replaced count included. *)
 let test_a_client_report_row_records_the_report () =
+  let zero : Masc.Keeper_client_usage_report.counts =
+    { input_tokens = 0; output_tokens = 0; cache_creation_input_tokens = None
+    ; cache_read_input_tokens = Some 0; cost_usd = None } in
+  let observe count =
+    let json = `Assoc (client_report_row (client_report count)) in
+    let row = Result.get_ok (Cost_ledger.of_json json) in
+    let observed = Cost_ledger.observed_usage row json in
+    observed.input, observed.output, fst (Cost_ledger.observed_cache_tokens json)
+  in
+  let axes = triple (option int) (option int) (option int) in
+  check axes "reported zeros survive the cost reader" (Some 0, Some 0, Some 0)
+    (observe (Masc.Keeper_client_usage_report.Running_count zero));
+  check axes "an explicit replacement has no counts" (None, None, None)
+    (observe Masc.Keeper_client_usage_report.Count_replaced);
   let row_for (report : Masc.Keeper_client_usage_report.t) =
     let operation_id = Result.get_ok (Keeper_operation_id.of_string "kmsg-client-reading") in
     let fields = client_report_row ~operation_id report in

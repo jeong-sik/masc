@@ -22,9 +22,10 @@ val record_cost_emit_source : string -> unit
 
 val cache_miss_input_tokens
   :  input_tokens:int
-  -> cache_creation_input_tokens:int
-  -> cache_read_input_tokens:int
-  -> int
+  -> cache_creation_input_tokens:int option
+  -> cache_read_input_tokens:int option
+  -> int option
+(** The remainder requires two reported counts that fit together. *)
 
 val assemble_cost_event_payload
   :  agent_name:string
@@ -44,10 +45,10 @@ val assemble_cost_event_payload
   -> ?spend_observation:Keeper_spend_observation.t
   -> ?vendor_total_tokens:int
   -> ?resolution_status:Keeper_usage_resolution.status
+  -> ?terminal_usage_reported:bool
   -> ?cache_creation_input_tokens:int
   -> ?cache_read_input_tokens:int
   -> ?usage_missing:bool
-  -> ?usage_trust:Keeper_usage_trust.t
   -> ?telemetry:Agent_core.Types.inference_telemetry
   -> unit
   -> assembled_cost_event_payload
@@ -59,7 +60,9 @@ val assemble_cost_event_payload
     are emitted for raw observations and for an attempt's resolved reading
     ([Resolved_attempt_delta]); a turn's settlement may aggregate multiple
     responses and carries null. [resolution_status] says how a resolved
-    row's delta came out. [non_cached_input_tokens]
+    row's delta came out. [terminal_usage_reported] records the final
+    response's coverage independently of the delta. Resolved cache counts are the resolver's
+    optional counts, independent of the last response's telemetry. [non_cached_input_tokens]
     includes cache creation and is null for missing/invalid input partitions.
     A negative or non-finite charge leaves a pricing issue on the usage
     row. An unobserved usage row has no amount or pricing annotation. *)
@@ -70,6 +73,10 @@ type append_failure =
   | Append_raised of string
       (** The append raised before the row was in the file; the exception. *)
 
+type reading =
+  | Sample of Keeper_usage_resolution.sample option
+  | Partial of Cost_ledger.observed_usage
+
 val emit_cost_event
   :  masc_root:string
   -> agent_name:string
@@ -78,9 +85,7 @@ val emit_cost_event
   -> keeper_turn_id:int
   -> agent_core_turn_ordinal:int
   -> model:string
-  -> input_tokens:int
-  -> output_tokens:int
-  -> cost_usd:float option
+  -> usage:reading
   -> usage_projection:Cost_ledger.usage_projection
   -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
@@ -89,14 +94,14 @@ val emit_cost_event
   -> ?spend_observation:Keeper_spend_observation.t
   -> ?vendor_total_tokens:int
   -> ?resolution_status:Keeper_usage_resolution.status
-  -> ?cache_creation_input_tokens:int
-  -> ?cache_read_input_tokens:int
-  -> ?usage_missing:bool
-  -> ?usage_trust:Keeper_usage_trust.t
+  -> ?terminal_usage_reported:bool
   -> ?telemetry:Agent_core.Types.inference_telemetry
   -> unit
   -> (unit, append_failure) result
-(** Append one cost row. [Ok] means the row is in the ledger file. A failure
+(** [usage] is one raw reading or the resolver's own delta. [Sample None]
+    records a gap. A [Partial] has no complete count to settle. Only a
+    raw response carries the individual observations.
+    Append one cost row. [Ok] means the row is in the ledger file. A failure
     is also logged and counted here, so a caller only decides what a row the
     ledger does not have means for it. *)
 

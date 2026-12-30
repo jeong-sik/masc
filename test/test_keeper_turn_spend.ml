@@ -537,7 +537,7 @@ let test_attempt_rows_decode_under_distinct_keys () =
               | ( Cost_ledger.Resolved_attempt_delta { lane_attempt_index; reading_index; _ }
                 , Cost_ledger.Usage_reported { input_tokens; _ } ) ->
                 lane_attempt_index, reading_index, input_tokens
-              | Cost_ledger.Resolved_attempt_delta _, Cost_ledger.Usage_missing ->
+              | Cost_ledger.Resolved_attempt_delta _, (Cost_ledger.Usage_missing | Usage_partial _) ->
                 fail "a resolved reading was written as missing"
               | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_delta), _ ->
                 fail "an attempt reading was written as another projection")
@@ -787,6 +787,10 @@ let start_execution config (meta : Keeper_meta_contract.keeper_meta) =
 (* The raw row an execution that did not commit leaves: reading the ledger
    before the next execution settles it. *)
 let leave_raw_row config (meta : Keeper_meta_contract.keeper_meta) =
+  let usage : Keeper_usage_resolution.sample option =
+    Some { input_tokens = 50; output_tokens = 5; cache_creation_input_tokens = Some 0
+         ; cache_read_input_tokens = Some 0; cost_usd = None }
+  in
   match
     Keeper_hooks_agent_core.emit_cost_event
       ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
@@ -796,23 +800,14 @@ let leave_raw_row config (meta : Keeper_meta_contract.keeper_meta) =
       ~keeper_turn_id:(meta.runtime.usage.total_turns + 2)
       ~agent_core_turn_ordinal:1
       ~model:"fixture-model"
-      ~input_tokens:50
-      ~output_tokens:5
-      ~cost_usd:None
+      ~usage
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~spend_observation:
         (Keeper_spend_observation.Agent_core_response
            { response_id = ""
            ; ordinal = 1
            ; model = "fixture-model"
-           ; usage =
-               Some
-                 { Keeper_usage_resolution.input_tokens = 50
-                 ; output_tokens = 5
-                 ; cache_creation_input_tokens = Some 0
-                 ; cache_read_input_tokens = Some 0
-                 ; cost_usd = None
-                 }
+           ; usage
            })
       ~runtime_attempt:("run-left", "fixture.runtime", 0)
       ()

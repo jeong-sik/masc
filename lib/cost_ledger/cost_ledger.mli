@@ -59,8 +59,18 @@ type usage_projection =
   | Resolved_delta
   | Resolved_attempt_delta of attempt_reading
 
+type observed_usage = {
+  input : int option;
+  output : int option;
+  price : float option;
+}
+
 type usage =
   | Usage_missing
+  | Usage_partial of observed_usage
+      (** Only a raw provider reading may carry an incomplete pair. Its
+          independently observed counts and charge stay available for audit.
+          A resolved row cannot settle it as a pair with a made-up zero. *)
   | Usage_reported of
       { input_tokens : int
       ; output_tokens : int
@@ -115,12 +125,6 @@ val cost_reporting_of_json : Yojson.Safe.t -> cost_reporting
 (** A reported amount is independent of token validity. A charge requires
     one finite nonnegative amount with consistent cost fields. A no-token
     verdict cannot certify zero after an estimation failure. *)
-
-type observed_usage = {
-  input : int option;
-  output : int option;
-  price : float option;
-}
 
 val observed_usage : t -> Yojson.Safe.t -> observed_usage
 (** Supply a decoded row and the JSON it came from. A token gap and a

@@ -20,7 +20,6 @@ open Alcotest
 
 module H = Masc.Keeper_hooks_agent_core
 module Cost_events = Masc.Keeper_hooks_agent_core_cost_events
-module Trust = Keeper_usage_trust
 
 let string_field payload key =
   match payload with
@@ -67,10 +66,6 @@ let check_absent_field payload key =
   | _ -> Alcotest.fail "payload not an object"
 ;;
 
-(* Objective invalid-token signal used to prove cost remains independent. *)
-let invalid_tokens : Trust.t =
-  Trust.Usage_untrusted [ "negative_input_tokens" ]
-
 let payload
     ?telemetry
     ?(input_tokens = 0)
@@ -79,7 +74,6 @@ let payload
     ?(cache_read_input_tokens = 0)
     ?(usage_missing = false)
     ~cost_usd
-    ~usage_trust
     () =
   (Cost_events.assemble_cost_event_payload
     ~agent_name:"test_agent"
@@ -96,14 +90,13 @@ let payload
     ~cache_creation_input_tokens
     ~cache_read_input_tokens
     ~usage_missing
-    ~usage_trust
     ()).Cost_events.payload
 
 (* --- the decoupling: untrusted tokens must not drop a real reported cost --- *)
 
 let test_untrusted_tokens_positive_cost_is_accounted () =
   let p =
-    payload ~input_tokens:(-1) ~cost_usd:(Some 0.0123) ~usage_trust:invalid_tokens ()
+    payload ~input_tokens:(-1) ~cost_usd:(Some 0.0123) ()
   in
   check (float 1e-9) "positive cost_usd is accounted, not masked to 0.0" 0.0123
     (float_field p "cost_usd");
@@ -116,7 +109,7 @@ let test_untrusted_tokens_still_surface_trust () =
   (* Token-trust visibility is preserved: decoupling cost does NOT silence the
      usage_trust signal that operators alert on. *)
   let p =
-    payload ~input_tokens:(-1) ~cost_usd:(Some 0.0123) ~usage_trust:invalid_tokens ()
+    payload ~input_tokens:(-1) ~cost_usd:(Some 0.0123) ()
   in
   check string "usage_trust still surfaces untrusted" "untrusted"
     (string_field p "usage_trust")
@@ -125,7 +118,7 @@ let test_untrusted_tokens_still_surface_trust () =
 
 let test_untrusted_tokens_zero_cost_stays_zero () =
   let p =
-    payload ~input_tokens:(-1) ~cost_usd:None ~usage_trust:invalid_tokens ()
+    payload ~input_tokens:(-1) ~cost_usd:None ()
   in
   check (float 1e-9) "zero cost stays 0.0" 0.0 (float_field p "cost_usd");
   check string "cost source is independent of token validity"
@@ -141,7 +134,7 @@ let test_reported_zero_cost_is_reported () =
      [usage.cost = 0]. The row says the usage carried that cost. *)
   let p =
     payload ~input_tokens:100 ~output_tokens:50 ~cost_usd:(Some 0.0)
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   check (float 1e-9) "reported zero is written as 0.0" 0.0
     (float_field p "cost_usd");
@@ -155,7 +148,7 @@ let test_reported_zero_cost_is_reported () =
 let test_absent_cost_is_unreported () =
   let p =
     payload ~input_tokens:100 ~output_tokens:50 ~cost_usd:None
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   check (float 1e-9) "absent cost is written as 0.0" 0.0
     (float_field p "cost_usd");
@@ -167,7 +160,7 @@ let test_absent_cost_is_unreported () =
 let test_invalid_charge_never_settles_a_zero () =
   let row ?telemetry ?(usage_missing=false) amount =
     payload ?telemetry ~usage_missing ~cost_usd:(Some amount)
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
     |> Yojson.Safe.to_string ~std:true |> Yojson.Safe.from_string
   in
   let issues json =
@@ -194,7 +187,7 @@ let test_invalid_charge_never_settles_a_zero () =
   check_null_field absent "cost_usd";
   check_absent_field absent "pricing_issues";
   check bool "missing usage cannot settle a charge" false (complete absent);
-  let paid = payload ~input_tokens:(-1) ~cost_usd:(Some 1.) ~usage_trust:invalid_tokens () in
+  let paid = payload ~input_tokens:(-1) ~cost_usd:(Some 1.) () in
   check bool "bad token counter does not erase payment evidence" true (complete paid);
   match paid with
   | `Assoc fields ->
@@ -211,7 +204,7 @@ let test_unrepresentable_cost_keeps_its_reason () =
     { Agent_core.Types.default_inference_telemetry with pricing_issues = [Unrepresentable_cost] }
   in
   let p = payload ~telemetry ~input_tokens:1 ~output_tokens:2 ~cost_usd:None
-      ~usage_trust:Trust.Usage_trusted () in
+      () in
   check string "cost remains unavailable" "agent_core_cost_unreported" (string_field p "cost_status");
   check (list string) "request-level reason" ["unrepresentable_cost"]
     Yojson.Safe.Util.(p |> member "pricing_issues" |> to_list |> List.map to_string)
@@ -221,7 +214,7 @@ let test_zero_counters_after_pricing_failure () =
   let row pricing_issues cost_usd =
     let telemetry = { Agent_core.Types.default_inference_telemetry with pricing_issues } in
     payload ~telemetry ~input_tokens:0 ~output_tokens:0 ~cost_usd
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   let complete json = Cost_ledger.cost_reporting_of_json json = Cost_ledger.Cost_complete in
   List.iter (fun issue ->
@@ -245,7 +238,7 @@ let test_cache_only_usage_distinguishes_zero_from_missing_cost () =
     (fun (cache_creation_input_tokens, cache_read_input_tokens) ->
       let row cost_usd =
         payload ~cache_creation_input_tokens ~cache_read_input_tokens ~cost_usd
-          ~usage_trust:Trust.Usage_trusted ()
+          ()
       in
       let missing = row None and free = row (Some 0.0) in
       check string "cache-only usage without cost is unpriced"
@@ -259,13 +252,13 @@ let test_cache_only_usage_distinguishes_zero_from_missing_cost () =
 let test_zero_tokens_with_reported_zero_is_no_tokens () =
   let p =
     payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:(Some 0.0)
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   check string "no tokens is not a billable call" "no_tokens"
     (string_field p "cost_status");
   let absent =
     payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:None
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   check string "no tokens and no cost field is no_tokens too" "no_tokens"
     (string_field absent "cost_status")
@@ -277,7 +270,7 @@ let test_trusted_tokens_positive_cost_unchanged () =
       ~trace_id:"test-trace" ~keeper_turn_id:1 ~agent_core_turn_ordinal:0
       ~model:"test-model" ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~input_tokens:100 ~output_tokens:50 ~cost_usd:(Some 0.0042)
-      ~usage_trust:Trust.Usage_trusted ()).Cost_events.payload
+      ()).Cost_events.payload
   in
   check (float 1e-9) "trusted positive cost accounted" 0.0042
     (float_field p "cost_usd");
@@ -296,7 +289,6 @@ let test_trusted_tokens_include_cache_delta () =
       ~cache_creation_input_tokens:10
       ~cache_read_input_tokens:20
       ~cost_usd:(Some 0.0042)
-      ~usage_trust:Trust.Usage_trusted
       ()
   in
   check int "cache creation tokens are recorded" 10
@@ -314,26 +306,25 @@ let test_invalid_tokens_retain_cache_delta () =
       ~cache_creation_input_tokens:10
       ~cache_read_input_tokens:20
       ~cost_usd:None
-      ~usage_trust:invalid_tokens
       ()
   in
   check int "cache creation remains visible" 10
     (int_field p "cache_creation_tokens");
   check int "cache read remains visible" 20
     (int_field p "cache_read_tokens");
-  check int "negative cache delta is not clamped" (-31)
-    (int_field p "cache_miss_input_tokens")
+  check_null_field p "cache_miss_input_tokens";
+  check_null_field p "non_cached_input_tokens"
 
 let test_zero_and_large_counts_are_retained () =
   let zero =
     payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:None
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   check int "zero input retained" 0 (int_field zero "input_tokens");
   check int "zero output retained" 0 (int_field zero "output_tokens");
   let large =
     payload ~input_tokens:2_000_000 ~output_tokens:3_000_000 ~cost_usd:None
-      ~usage_trust:Trust.Usage_trusted ()
+      ()
   in
   check int "large input retained" 2_000_000 (int_field large "input_tokens");
   check int "large output retained" 3_000_000 (int_field large "output_tokens")
@@ -341,7 +332,7 @@ let test_zero_and_large_counts_are_retained () =
 let test_missing_usage_is_explicit_null () =
   let missing =
     payload ~input_tokens:123 ~output_tokens:456 ~cost_usd:(Some 7.89)
-      ~usage_missing:true ~usage_trust:Trust.Usage_missing ()
+      ~usage_missing:true ()
   in
   check_null_field missing "input_tokens";
   check_null_field missing "output_tokens";
@@ -959,8 +950,8 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~input_tokens:ollama_usage.input_tokens
       ~output_tokens:ollama_usage.output_tokens
       ~cost_usd:None
-      ~cache_creation_input_tokens:ollama_usage.cache_creation_input_tokens
-      ~cache_read_input_tokens:ollama_usage.cache_read_input_tokens
+      ?cache_creation_input_tokens:(Agent_core.Types.reported_cache_creation_input_tokens ollama_resp)
+      ?cache_read_input_tokens:(Agent_core.Types.reported_cache_read_input_tokens ollama_resp)
       ?telemetry:ollama_resp.telemetry
       ()).Cost_events.payload
   in
@@ -968,6 +959,27 @@ let test_unreported_wire_cache_is_null_not_zero () =
   check_null_field settled_ollama_payload "cache_read_tokens";
   check_null_field settled_ollama_payload "cache_miss_input_tokens";
   check_null_field settled_ollama_payload "non_cached_input_tokens";
+  let settled ?write read =
+    (Cost_events.assemble_cost_event_payload
+      ~agent_name:"keeper" ~task_id:None ~trace_id:"stream"
+      ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
+      ~usage_projection:Cost_ledger.Resolved_delta
+      ~input_tokens:100 ~output_tokens:20 ~cost_usd:None
+      ?cache_creation_input_tokens:write ~cache_read_input_tokens:read
+      ?telemetry:ollama_resp.telemetry ()).Cost_events.payload
+  in
+  let partial = settled 20 in
+  check int "terminal telemetry cannot mask a resolved cache read" 20
+    (int_field partial "cache_read_tokens");
+  check int "input outside the read prefix includes possible writes" 80
+    (int_field partial "non_cached_input_tokens");
+  check_null_field partial "cache_miss_input_tokens";
+  check int "a measured zero write makes the remainder known" 80
+    (int_field (settled ~write:0 20) "cache_miss_input_tokens");
+  List.iter (fun row ->
+    check_null_field row "non_cached_input_tokens";
+    check_null_field row "cache_miss_input_tokens")
+    [ settled ~write:1 100; settled ~write:max_int 20; settled ~write:0 101 ];
   let openai_zero_json =
     {|{"id":"c1","model":"glm-5.3","choices":[{"index":0,"finish_reason":"stop","message":{"content":"ok"}}],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}}|}
   in
@@ -999,8 +1011,8 @@ let test_unreported_wire_cache_is_null_not_zero () =
   check_null_field openai_zero_payload "cache_creation_tokens";
   check int "reported zero cache read stays 0" 0
     (int_field openai_zero_payload "cache_read_tokens");
-  check int "reported zero cache read yields 100 miss" 100
-    (int_field openai_zero_payload "cache_miss_input_tokens");
+  (* The read prefix is known to be empty. Writes were not reported. *)
+  check_null_field openai_zero_payload "cache_miss_input_tokens";
   check int "reported zero cache read yields 100 non-cached" 100
     (int_field openai_zero_payload "non_cached_input_tokens");
   let claude_turn_resp ?cache_creation ?cache_read () =

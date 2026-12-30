@@ -93,6 +93,10 @@ let scope_of_basis = function
   | Unavailable -> Runtime_usage_scope.Usage_scope_unavailable
 ;;
 
+let delta_trust t =
+  Keeper_usage_trust.of_usage (Option.map spend_usage t.delta)
+;;
+
 let position_to_string = function Fresh -> "fresh" | Resumed -> "resumed"
 
 let position_of_string = function

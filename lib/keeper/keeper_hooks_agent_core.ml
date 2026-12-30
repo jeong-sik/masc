@@ -12,6 +12,15 @@ include Keeper_hooks_agent_core_cost_events
 module Response = Keeper_hooks_agent_core_response
 module Tool_call = Keeper_hooks_agent_core_tool_call
 
+(* Resolvers and client counters supply only whole samples. Only the
+   response hook can record a partial report from a provider frame. *)
+let emit_cost_event ~masc_root ~agent_name ~task_id ~trace_id ~keeper_turn_id
+      ~agent_core_turn_ordinal ~model ~usage =
+  Keeper_hooks_agent_core_cost_events.emit_cost_event
+    ~masc_root ~agent_name ~task_id ~trace_id ~keeper_turn_id ~agent_core_turn_ordinal
+    ~model ~usage:(Sample usage)
+;;
+
 let sse_turn_complete = "keeper_turn_complete"
 
 let broadcast_resolved_turn_complete

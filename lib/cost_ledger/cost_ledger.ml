@@ -20,8 +20,15 @@ type usage_projection =
   | Resolved_delta
   | Resolved_attempt_delta of attempt_reading
 
+type observed_usage = {
+  input : int option;
+  output : int option;
+  price : float option;
+}
+
 type usage =
   | Usage_missing
+  | Usage_partial of observed_usage
   | Usage_reported of
       { input_tokens : int
       ; output_tokens : int
@@ -250,8 +257,37 @@ let source_of_fields fields =
   | _ -> invalid "source" "must be manual_cli or auto_trajectory"
 ;;
 
-let usage_of_fields fields source =
+let occurrences fields key =
+  List.filter_map (fun (name, value) ->
+    if String.equal key name then Some value else None) fields
+;;
+
+(* Older readers require a gap's three top-level amounts to be null.
+   Only a raw row can add this independently observed evidence. Reject
+   malformed or contradictory parts before any reader sees a number. *)
+let partial_of_fields fields =
+  let nullable key read =
+    match occurrences fields key with
+    | [ `Null ] -> Ok None
+    | [ _ ] -> Result.map Option.some (read fields key)
+    | [] | _ :: _ :: _ -> invalid key "must occur once in partial_usage"
+  in
+  let* input = nullable "input_tokens" required_nonnegative_int in
+  let* output = nullable "output_tokens" required_nonnegative_int in
+  let* price = nullable "cost_usd" required_finite_float in
+  if List.length fields <> 3 || Option.exists (fun amount -> amount < 0.) price
+  then invalid "partial_usage" "unexpected field or negative price"
+  else
+    match input, output, price with
+    | Some _, Some _, _ | None, None, None ->
+      invalid "partial_usage" "expected an incomplete report with at least one measurement"
+    | Some _, None, _ | None, Some _, _ | None, None, Some _ ->
+      Ok (Usage_partial { input; output; price })
+;;
+
+let usage_of_fields fields source projection =
   let* usage_missing = required_bool fields "usage_missing" in
+  let partial = occurrences fields "partial_usage" in
   if usage_missing
   then (
     match source with
@@ -260,7 +296,12 @@ let usage_of_fields fields source =
       let* () = required_null fields "input_tokens" in
       let* () = required_null fields "output_tokens" in
       let* () = required_null fields "cost_usd" in
-      Ok Usage_missing)
+      (match projection, partial with
+       | _, [] -> Ok Usage_missing
+       | Raw_observation _, [ `Assoc counts ] -> partial_of_fields counts
+       | (Raw_observation _ | Resolved_delta | Resolved_attempt_delta _), _ :: _ ->
+         invalid "partial_usage" "expected one object on a raw observation"))
+  else if partial <> [] then invalid "partial_usage" "cannot accompany complete usage"
   else (
     let* input_tokens = required_int fields "input_tokens" in
     let* output_tokens = required_int fields "output_tokens" in
@@ -288,7 +329,7 @@ let of_json = function
     in
     let* source = source_of_fields fields in
     let* usage_projection = usage_projection_of_fields fields source in
-    let* usage = usage_of_fields fields source in
+    let* usage = usage_of_fields fields source usage_projection in
     Ok { agent; task_id; model; usage; usage_projection; timestamp; ts_unix; source }
   | _ -> invalid "cost row" "must be a JSON object"
 ;;
@@ -300,11 +341,6 @@ type cost_reporting =
 let manual_input = "manual_input_tokens_reported"
 let manual_output = "manual_output_tokens_reported"
 let manual_cost = "manual_cost_reported"
-
-let occurrences fields key =
-  List.filter_map (fun (name, value) ->
-    if String.equal key name then Some value else None) fields
-;;
 
 let usable_counters fields =
   match occurrences fields "usage_trust", occurrences fields "usage_anomaly",
@@ -373,15 +409,10 @@ let cost_reporting_of_json json =
   | _ -> Cost_incomplete
 ;;
 
-type observed_usage = {
-  input : int option;
-  output : int option;
-  price : float option;
-}
-
 let observed_usage row json =
   match row.usage with
   | Usage_missing -> { input = None; output = None; price = None }
+  | Usage_partial reading -> reading
   | Usage_reported { input_tokens; output_tokens; cost_usd } ->
     let fields = match json with `Assoc fields -> fields | _ -> [] in
     let usable = usable_counters fields in
@@ -414,6 +445,7 @@ let reserved_fields =
   ; "output_tokens"
   ; "cost_usd"
   ; "usage_missing"
+  ; "partial_usage"
   ; "usage_projection"
   ; "usage_scope"
   ; "timestamp"
@@ -426,11 +458,19 @@ let reserved_fields =
 ;;
 
 let to_json ?(extra_fields = []) row =
-  let input_tokens, output_tokens, cost_usd, usage_missing =
+  let input_tokens, output_tokens, cost_usd, usage_missing, partial =
     match row.usage with
-    | Usage_missing -> `Null, `Null, `Null, true
+    | Usage_missing -> `Null, `Null, `Null, true, []
+    | Usage_partial { input; output; price } ->
+      let measured =
+        `Assoc
+          [ "input_tokens", Json_encode.int_opt input
+          ; "output_tokens", Json_encode.int_opt output
+          ; "cost_usd", Json_encode.float_opt price ]
+      in
+      `Null, `Null, `Null, true, [ "partial_usage", measured ]
     | Usage_reported { input_tokens; output_tokens; cost_usd } ->
-      `Int input_tokens, `Int output_tokens, `Float cost_usd, false
+      `Int input_tokens, `Int output_tokens, `Float cost_usd, false, []
   in
   let trace_id, keeper_turn_id, agent_core_turn_ordinal =
     match row.source with
@@ -478,6 +518,7 @@ let to_json ?(extra_fields = []) row =
      ; "agent_core_turn_ordinal", agent_core_turn_ordinal
      ]
      @ attempt_fields
+     @ partial
      @ extra_fields)
 ;;
 

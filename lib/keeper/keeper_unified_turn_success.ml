@@ -177,18 +177,12 @@ let emit_activity_graph
          | Some usage -> Json_encode.int_opt (f usage)
          | None -> `Null
        in
-       (* The turn's cost row reads a cache miss the same way: it needs a
-          reported cache read, and an unreported cache write adds none. *)
        let cache_miss_input_tokens =
          Option.bind delta (fun (usage : Keeper_usage_resolution.sample) ->
-           Option.map
-             (fun cache_read_input_tokens ->
-                Keeper_hooks_agent_core.cache_miss_input_tokens
-                  ~input_tokens:usage.input_tokens
-                  ~cache_creation_input_tokens:
-                    (Option.value usage.cache_creation_input_tokens ~default:0)
-                  ~cache_read_input_tokens)
-             usage.cache_read_input_tokens)
+           Keeper_hooks_agent_core.cache_miss_input_tokens
+             ~input_tokens:usage.input_tokens
+             ~cache_creation_input_tokens:usage.cache_creation_input_tokens
+             ~cache_read_input_tokens:usage.cache_read_input_tokens)
        in
        let event =
          Activity_graph.emit
@@ -392,20 +386,7 @@ let emit_resolved_cost_event
       ~agent_core_turn_ordinal
       ~(result : Keeper_agent_run.run_result)
       ~(usage_resolution : Keeper_usage_resolution.t)
-      ~usage_trust
   =
-  let usage, usage_missing =
-    match usage_resolution.delta with
-    | Some usage -> usage, false
-    | None ->
-      ( { Keeper_usage_resolution.input_tokens = 0
-        ; output_tokens = 0
-        ; cache_creation_input_tokens = None
-        ; cache_read_input_tokens = None
-        ; cost_usd = None
-        }
-      , true )
-  in
   Keeper_hooks_agent_core.emit_cost_event
     ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
     ~agent_name:meta.Keeper_meta_contract.name
@@ -414,14 +395,10 @@ let emit_resolved_cost_event
     ~keeper_turn_id
     ~agent_core_turn_ordinal
     ~model:result.model_used
-    ~input_tokens:usage.input_tokens
-    ~output_tokens:usage.output_tokens
-    ~cost_usd:usage.cost_usd
-    ?cache_creation_input_tokens:usage.cache_creation_input_tokens
-    ?cache_read_input_tokens:usage.cache_read_input_tokens
-    ~usage_missing
+    ~usage:usage_resolution.delta
     ~usage_projection:Cost_ledger.Resolved_delta
-    ~usage_trust
+    ~resolution_status:usage_resolution.status
+    ~terminal_usage_reported:result.usage_reported
     ?telemetry:result.inference_telemetry
     ()
 ;;
@@ -671,7 +648,7 @@ let handle
     ~latency_ms
     ~usage_resolution
     ~turn_cost
-    ~usage_trust
+    ~usage_trust:(Keeper_usage_resolution.delta_trust usage_resolution)
     ~turn_mode_label
     ~lifecycle
     ~wall_tokens_per_second
@@ -776,8 +753,7 @@ let handle
           ~keeper_turn_id
           ~agent_core_turn_ordinal
           ~result
-          ~usage_resolution
-          ~usage_trust)
+          ~usage_resolution)
     (* No provider turn ended the run, so no turn row is written. A turn that
        read nothing leaves nothing to settle. A reading with no row is held
        only by its raw row, which the next execution's read settles. *)

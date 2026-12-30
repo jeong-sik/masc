@@ -124,7 +124,7 @@ type turn_log_fields =
   { turn : int
   ; total_turns : int
   ; runtime_lane : string
-  ; tokens : int
+  ; tokens : int option
   ; context_window : int option
   ; wall_tok_s : float option
   ; prompt_tok_s : float option
@@ -136,7 +136,8 @@ type turn_log_fields =
   }
 
 val turn_log_line : turn_log_fields -> string
-(** [turn=… total_turns=… runtime_lane=… tokens=… thinking_kind=…] with the
+(** [turn=… total_turns=… runtime_lane=… thinking_kind=…] with a token total
+    only for a complete, nonnegative pair that fits and the
     optional counters only when present; the thinking counters only when
     [thinking_present], and [redacted_thinking_blocks] only when non-zero. *)
 
@@ -177,12 +178,6 @@ val tool_execution_summary :
   model:string -> disposition:Tool_measurement.disposition -> duration_ms:float -> tool_execution_summary
 (** Build a [tool_execution_summary] from raw turn fields. *)
 
-val usage_has_tokens : Agent_core.Types.api_usage -> bool
-(** [true] when the usage record carries a non-zero token count. *)
-
-(** [true] when the tool writes to the shared MASC board; subject to
-    extra guard rules. *)
-
 val current_keeper_model : 'a -> string
 (** Neutral runtime lane used for keeper-facing tool-call telemetry.
     Concrete provider/model identity is AGENT_CORE-owned. *)
@@ -193,8 +188,7 @@ val stop_reason_to_label : Agent_core.Types.stop_reason -> string
     the provider/model stop-reason SSOT. *)
 
 val zero_usage : Agent_core.Types.api_usage
-(** Internal: zero-token api_usage marker used by classify_usage_trust
-    when telemetry is missing. *)
+(** Additive identity for counters. Its value cannot establish presence. *)
 
 val telemetry_has_canonical_model_id :
   Agent_core.Types.inference_telemetry option -> bool

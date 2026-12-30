@@ -40,7 +40,6 @@ let alias_response_model_metric =
 let empty_response_content_metric =
   Otel_metric_store.metric_after_turn_response_content_empty
 
-(* zero_usage moved to Keeper_hooks_agent_core_types (intra-library file split). *)
 
 (* telemetry_has_canonical_model_id / is_runtime_selector_alias / ms_per_second
    moved to Keeper_hooks_agent_core_types (intra-library file split, 2026-05-16). *)
@@ -135,19 +134,6 @@ let record_keeper_tool_duration_bucket ~labels duration_seconds =
        emit_bucket le ~increment:(duration_seconds <= upper_bound))
     tool_call_duration_bucket_bounds;
   emit_bucket "+Inf" ~increment:true
-
-(* Cost-only usage (all token counters zero, only cost_usd set) is not
-   usage evidence: [usage_reported] delegates to [usage_has_tokens] so a
-   cost-only turn classifies as [Usage_missing] — consistent with
-   [Keeper_hooks_agent_core_response.usage_missing_of_usage] — instead of producing the
-   contradictory pair usage_trust=trusted + usage_missing=true. *)
-let classify_usage_trust ?usage () =
-  let usage_reported, usage =
-    match usage with
-    | Some usage -> usage_has_tokens usage, usage
-    | None -> false, zero_usage
-  in
-  Keeper_usage_trust.classify ~usage_reported ~usage
 
 let record_usage_anomaly_metrics ~keeper_name usage_trust =
   match usage_trust with

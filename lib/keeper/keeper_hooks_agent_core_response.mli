@@ -12,9 +12,6 @@ type attempt_usage =
 (** How the dispatched attempt's usage becomes visible. {!record} decides from
     it whether the response still needs a raw row. *)
 
-val usage_missing_of_usage : Agent_core.Types.api_usage option -> bool
-(** Whether the usage record says anything about tokens. *)
-
 val task_for_usage : meta:Keeper_meta_contract.keeper_meta -> string option
 (** The turn's current Task, for the reading in memory and its durable row.
     [None] means the turn has none. *)

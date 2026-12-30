@@ -3,7 +3,28 @@ open Llm_provider
 open Provider_http_codec
 
 let rules =
-  [ holds "kind owns codec; path and model strings do not infer it" (fun () ->
+  [ holds "Gemini reports billed axes independently, including explicit zero" (fun () ->
+      let read fields =
+        let observed =
+          Token_usage.observe gemini_generate_content Token_usage.empty
+            (`Assoc [ "usageMetadata", `Assoc fields ])
+        in
+        let response =
+          Token_usage.attach gemini_generate_content observed
+            { Types.id = "gem"; model = "fixture"; unreadable_tool_uses = []
+            ; stop_reason = Types.EndTurn; content = []
+            ; usage = Some { Types.zero_api_usage with input_tokens = 3 }; telemetry = None }
+        in
+        let counts = Types.reported_tokens response in
+        counts.reported_input_tokens, counts.reported_output_tokens
+      in
+      read [ "toolUsePromptTokenCount", `Int 3; "thoughtsTokenCount", `Int 0 ]
+        = (Some 3, Some 0)
+      && read [ "promptTokenCount", `Int 3 ] = (Some 3, None)
+      && read [ "candidatesTokenCount", `Int 0 ] = (None, Some 0)
+      && read [ "candidatesTokenCount", `Int 0; "thoughtsTokenCount", `Int (-1) ]
+         = (None, None))
+  ; holds "kind owns codec; path and model strings do not infer it" (fun () ->
       let codec ?request_path ~kind ~model_id () =
         Provider_config.make ?request_path ~kind ~model_id ~base_url:"https://example.test" ()
         |> of_config

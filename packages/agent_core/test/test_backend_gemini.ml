@@ -2521,6 +2521,17 @@ let test_gemini_stream_thoughts_token_count_finalizes () =
   (match Complete_stream_acc.finalize_stream_acc blocked_acc with
    | Error _ -> fail "expected finalized Gemini prompt-blocked stream"
    | Ok response ->
+     let module Codec = Provider_http_codec in
+     let codec = Codec.gemini_generate_content in
+     let observed =
+       Codec.Token_usage.observe codec Codec.Token_usage.empty (Yojson.Safe.from_string blocked_data)
+     in
+     let response = Codec.Token_usage.attach codec observed response in
+     let counts = Types.reported_tokens response in
+     check (option int) "blocked prompt remains reported" (Some 25) counts.reported_input_tokens;
+     check (option int) "thoughts alone are billed output" (Some 11) counts.reported_output_tokens;
+     check bool "codec can settle the blocked stream" true
+       (Option.is_some (Codec.Token_usage.subtotal response));
      (match response.usage with
       | Some usage ->
         check int "blocked input tokens" 25 usage.input_tokens;

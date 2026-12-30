@@ -16,11 +16,6 @@ val record_response_content_quality_metric
   -> Agent_core.Types.api_response
   -> unit
 
-val classify_usage_trust
-  :  ?usage:Agent_core.Types.api_usage
-  -> unit
-  -> Keeper_usage_trust.t
-
 val record_usage_anomaly_metrics
   :  keeper_name:string -> Keeper_usage_trust.t -> unit
 

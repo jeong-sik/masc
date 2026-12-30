@@ -458,10 +458,12 @@ let activity_refusal lane verb =
   Option.map (fun rejection -> Rejected_before_effect (activity_rejection_message rejection))
     (activity_rejection lane verb)
 
-type browser = Ego_lite
-let browser_name = function Ego_lite -> "ego_lite"
+type browser = Ego_lite | Masc_browser
+let browser_name = function Ego_lite -> "ego_lite" | Masc_browser -> "masc_browser"
+let browser_title = function Ego_lite -> "ego lite" | Masc_browser -> "masc browser"
 let browser_of_string = function
-  | "ego_lite" -> Ok Ego_lite | _ -> Error "unsupported_browser"
+  | "ego_lite" -> Ok Ego_lite | "masc_browser" -> Ok Masc_browser | _ -> Error "unsupported_browser"
+let browser_of_backend = function Backend.Ego -> Ego_lite | Backend.Masc -> Masc_browser
 type client_id = Uuidm.t
 let client_id_to_string = Uuidm.to_string
 let client_id_of_string value =

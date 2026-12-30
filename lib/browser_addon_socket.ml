@@ -4,8 +4,13 @@ module Requirement = Resource_requirement
    the worker's arguments. *)
 type source =
   | Ego
+  | Masc
 let source_backend = function
   | Ego -> Browser_lane.Backend.Ego
+  | Masc -> Browser_lane.Backend.Masc
+let source_of_backend = function
+  | Browser_lane.Backend.Ego -> Ego
+  | Browser_lane.Backend.Masc -> Masc
 type t = {path:string;incarnation:string;backend:Browser_lane.Backend.t;device:int;inode:int}
 type acquisition = Missing | Acquired of int * int | Cleaning of int * int | Retained of int * int | Released
 type settlement = Allocation_released | Allocation_retained
@@ -26,7 +31,7 @@ let leaf instance_id =
 let source_to_json source =
   let backend=Browser_lane.Backend.to_wire (source_backend source) in
   `Assoc (("backend",`String backend) :: match source with
-    | Ego -> [])
+    | Ego | Masc -> [])
 let source_of_json = function
   | `Assoc fields ->
     let alone source = match List.map fst fields with
@@ -36,7 +41,7 @@ let source_of_json = function
     (match List.assoc_opt "backend" fields with
      | Some (`String wire) ->
        (match Browser_lane.Backend.of_wire wire with
-        | Some Browser_lane.Backend.Ego -> alone Ego
+        | Some backend -> alone (source_of_backend backend)
         | None -> Error ("browser source descriptor backend must be one of " ^ Browser_lane.Backend.expected))
      | Some found -> Error ("browser source descriptor backend must be a string; it is " ^ Yojson.Safe.to_string found)
      | None -> Error "browser source descriptor has no backend")
@@ -250,9 +255,10 @@ let cleanup_contents ~root ~source ~confirm =
     else Error (what ^ " allocation contains unknown resources") in
   let* ()=match source with
     | None -> only [] "browser socket"
-    (* Ego's downloads land in this allocation; its browser is ego lite's own. *)
-    | Some Ego ->
-      let* ()=only ["downloads"] "ego" in
+    (* The downloads land in this allocation. The browser and its profile are
+       not in it. *)
+    | Some (Ego|Masc as source) ->
+      let* ()=only ["downloads"] (Browser_lane.Backend.to_wire (source_backend source)) in
       empty_tree (Filename.concat root "downloads") in
   let* ()=confirm () in
   List.fold_left (fun acc name -> let* ()=acc in

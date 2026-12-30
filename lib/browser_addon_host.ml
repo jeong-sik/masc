@@ -98,18 +98,21 @@ let connection_inventory ~config ~access =
   | [],[] -> Error (Snapshot_unavailable (absent ~config ~access reading))
   | (_::_),_|[],(_::_) ->
     let module I=Browser_connection_inventory in
-    let issues=List.map (fun (unready:Lane_addon_unready.t) ->
-      I.Source_unready {instance_id=unready.instance_id;message=Lane_addon_unready.message unready}) reading.unready in
+    let issues=List.filter_map (fun (unready:Lane_addon_unready.t) -> match unready.service with
+      | Browser_service backend -> Some (I.Source_unready {instance_id=unready.instance_id;
+          browser=Browser_lane.browser_of_backend backend;reason=unready.reason;message=Lane_addon_unready.message unready})
+      | Mcp_tools -> None) reading.unready in
     let observations,issues=List.fold_left (fun (observations,issues) (service:Lane_addon_browser_service.browser_service) ->
+      let browser=Browser_lane.browser_of_backend service.backend in
       match snapshot_service ~config ~access ~service with
       | Error (Browser_addon_client.Unavailable detail|Outcome_unknown detail) ->
           Log.Misc.warn "Browser inventory could not read worker %s: %s" service.instance_id detail;
-          observations,I.Source_unavailable {instance_id=service.instance_id;message="worker snapshot could not be read"}::issues
+          observations,I.Source_unavailable {instance_id=service.instance_id;browser;message="worker snapshot could not be read"}::issues
       | Ok value ->
         let decoded=let* _=Lane_addon_action.canonical value in Browser_addon_observation.decode_snapshot value in
         (match decoded with
-         | Error message -> observations,I.Source_unreadable {instance_id=service.instance_id;message}::issues
-         | Ok published -> {I.instance_id=service.instance_id;published}::observations,issues))
+         | Error message -> observations,I.Source_unreadable {instance_id=service.instance_id;browser;message}::issues
+         | Ok published -> {I.instance_id=service.instance_id;browser;published}::observations,issues))
       ([],List.rev issues) reading.services in
     Ok (I.build ~observations:(List.rev observations) ~issues:(List.rev issues))
 let published_of t served =
@@ -129,7 +132,6 @@ type gathered = {
   holders : (string * served) list;
   conflicts : Browser_addon_observation.live_conflict list;
   listed : Browser_lane.client_info list;
-  incomplete : bool;
   ego_identities : Browser_addon_observation.ego_identity_knowledge;
   (* The live workers whose own snapshot reports an unavailable backend, each
      with that snapshot, so a lane-level recovery reaches the one worker that
@@ -177,11 +179,18 @@ let gather t ~reach =
       | Ok (published:Browser_addon_observation.published) -> Browser_addon_observation.Observed_clients published.clients
       | Error _ -> Browser_addon_observation.Unobserved_clients) answers @ unready in
     let ego_identities=Browser_addon_observation.ego_identity_knowledge identities in
-    let incomplete=List.exists (fun (_,answer) -> Result.is_error answer) answers || unready<>[] in
-    Ok {published;conflicts;listed;incomplete;ego_identities;
+    let doubts=
+      List.filter_map (fun ((served:served),answer) -> match answer with
+        | Ok _ -> None
+        | Error _ -> Some (Browser_lane.browser_of_backend served.service.backend,Browser_selection.Unread)) answers
+      @ List.filter_map (fun (unready:Lane_addon_unready.t) -> match unready.service with
+        | Browser_service backend -> Some (Browser_lane.browser_of_backend backend,Browser_connection_inventory.doubt_of_unready unready.reason)
+        | Mcp_tools -> None) current.unready
+      @ Browser_connection_inventory.doubts_of_conflicts conflicts listed in
+    Ok {published;conflicts;listed;ego_identities;
         unavailable=List.filter (fun (_, (listed:Browser_addon_observation.published)) -> listed.unavailable<>[]) live;
         selection={live_activity=(match live with [] -> Browser_lane.Unobserved | _::_ -> Browser_lane.Enabled);
-          live_clients=published.clients;live_space_presence=published.space_presence};
+          live_clients=published.clients;live_space_presence=published.space_presence;doubts};
         holders=List.concat_map (fun (served,(listed:Browser_addon_observation.published)) ->
           List.map (fun (client:Browser_lane.client_info) ->
             Browser_lane.client_id_to_string client.client_id,served) listed.clients) live}
@@ -277,7 +286,8 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
         let listed=match List.sort_uniq (fun a b -> String.compare (id a) (id b))
                 (List.filter (fun client -> List.mem (id client) mine) gathered.listed) with
           | [client] -> Browser_opening_laws.One_connection client
-          | [] -> if gathered.incomplete then List_not_read else No_connection
+          | [] -> if Browser_addon_observation.identities_known gathered.ego_identities
+                (Browser_lane.browser_of_backend opened.ego_service.backend) then No_connection else List_not_read
           | _::_::_ -> Several_connections in
         match Browser_opening_laws.to_answer so_far (Option.is_some replacing) listed with
         | Ask_its_worker client -> ask_its_worker client;confirm Browser_opening_laws.Asked_its_worker
@@ -294,7 +304,8 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
                     to others only, so it is not among the conflicts above. *)
                  match client.space with
                  | Some {Browser_lane.id;_}
-                   when Lane_addon_ego_space.ego_space_declared_by_number ~config ~except:opened.ego_service.instance_id id ->
+                   when Lane_addon_ego_space.ego_space_declared_by_number ~config ~backend:opened.ego_service.backend
+                     ~except:opened.ego_service.instance_id id ->
                      dropped ~second_controller:true (Printf.sprintf
                        "ego Space %d is declared by its number by another installation, and a Space has one controller; open a Space of another name" id)
                  | Some _|None -> Ok {client;already_open=not opened.attached;profile=opened.ego_profile})
@@ -508,11 +519,6 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
             ~effect_disposition:Tool_result.Proven_pre_effect
             ("browser snapshot is unreadable; no browser command was dispatched: " ^ detail) in
       let published=gathered.published and snapshot=gathered.selection in
-      let* ()=match preference,goal_space with
-        | Browser_selection.Automatic,None when gathered.incomplete ->
-            fail ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect
-              "browser worker observations are incomplete; no automatic browser fallback was dispatched"
-        | (Automatic|Exact (Browser_lane.Live_route _)),(None|Some _) -> Ok () in
       (* A Goal Space resolves only among the connections the service of its
          own installation lists; the chosen client then meets the same
          native identity conflict refusal as an explicit one. *)
@@ -537,13 +543,15 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
             (match client_conflict gathered id with
              | Some conflict -> refuse (Browser_addon_observation.conflict_message conflict)
              | None -> Ok ())
-        | Automatic ->
-            (match gathered.conflicts with
-             | conflict::_ -> refuse (Browser_addon_observation.conflict_message conflict)
-             | [] -> Ok ())
-        | Exact (Browser_lane.Live_route None) -> Ok () in
+        | Automatic|Exact (Browser_lane.Live_route None) -> Ok () in
       let* selected=Browser_selection.choose ~required_actions ~bound:(Browser_selection.bound verb) ~snapshot preference
-        |> Result.fold ~ok:Result.ok ~error:(unchosen ~clients:published.clients) in
+        |> Result.fold ~ok:Result.ok ~error:(fun error -> match error,gathered.conflicts with
+          | Browser_selection.Observations_incomplete,conflict::_ -> refuse (Browser_addon_observation.conflict_message conflict)
+          | Observations_incomplete,[] -> fail ~data:(selection_detail ~clients:published.clients error)
+              ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect
+              (Browser_selection.error_message error)
+          | (Binding_required|No_available_browser|Ambiguous_browsers _|Required_actions_unavailable _|Unsupported_required_actions _),_ ->
+              unchosen ~clients:published.clients error) in
       let* client=Browser_selection.target ~verb ~snapshot selected.route
         |> Result.fold ~ok:Result.ok ~error:(fun error -> refuse (Browser_lane.selection_error_message error)) in
       let* ()=Browser_addon_observation.check_ego_identity gathered.ego_identities client

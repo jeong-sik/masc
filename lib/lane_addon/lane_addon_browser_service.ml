@@ -146,12 +146,23 @@ let document_route_services ~services ~unready ~backend ~clients route =
     @ List.map (fun backend -> backend,Browser_addon_observation.Unobserved_clients) unready in
   let knowledge=Browser_addon_observation.ego_identity_knowledge identities in
   match route with
-  | Browser_lane.Live_route None -> (match knowledge,live with
-      | Browser_addon_observation.Unknown_ego_identities,_ ->
-          Error "live browser controller identities are incomplete; the document read requires an explicit observed non-Ego client"
-      | Known_ego_identities,[] -> Ok None
-      | Known_ego_identities,[service] -> Ok (Some service)
-      | Known_ego_identities,_::_::_ -> Error "a live document read requires an explicit client when multiple workers are visible")
+  | Browser_lane.Live_route None ->
+      (* The unnamed live browser is the one a command without a client goes
+         to ({!Browser_selection.target}): the first that lists a client. *)
+      let first=List.find_opt (fun candidate -> List.exists (function
+        | service,Browser_addon_observation.Observed_clients (_::_) -> backend service=candidate
+        | _,(Observed_clients []|Unobserved_clients) -> false) observed) Browser_lane.Backend.all in
+      let theirs,known=match first with
+        | Some backend' -> List.filter (fun service -> backend service=backend') live,
+            Browser_addon_observation.identities_known knowledge (Browser_lane.browser_of_backend backend')
+        | None -> live,List.for_all (fun candidate ->
+            Browser_addon_observation.identities_known knowledge (Browser_lane.browser_of_backend candidate)) Browser_lane.Backend.all in
+      (match theirs with
+      | _ when not known ->
+          Error "live browser controller identities are incomplete; the document read requires an explicit observed client of another browser"
+      | [] -> Ok None
+      | [service] -> Ok (Some service)
+      | _::_::_ -> Error "a live document read requires an explicit client when multiple workers are visible")
   | Live_route (Some client_id) ->
       let listed=List.concat_map (function
         | _,Browser_addon_observation.Observed_clients clients -> clients

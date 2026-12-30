@@ -313,15 +313,15 @@ let unfinished_ego = "#!/bin/sh\necho 'ego-browser 0.6.0.16'\n"
    the setup checklist, [--mode ego] and the worker read the same rule. One
    that exits 0 without them is Failed, and the walk goes on past it. *)
 let test_an_ego_browser_answers_only_with_its_versions () =
-  (match B.ego_versions "ego-browser 0.6.0.16\n  chromium 154.0.8037.44\n  node v24.21.0\n" with
+  (match B.versions B.Ego_browser "ego-browser 0.6.0.16\n  chromium 154.0.8037.44\n  node v24.21.0\n" with
    | Ok (version, engine) ->
      check string "ego lite" "0.6.0.16" version; check string "Chromium" "154.0.8037.44" engine
    | Error detail -> fail detail);
   check bool "an answer naming no Chromium is refused" true
-    (Result.is_error (B.ego_versions "ego-browser 0.6.0.16\n"));
-  (match B.ego_versions (String.concat "" (List.init 2_000 (fun _ -> "한"))) with
+    (Result.is_error (B.versions B.Ego_browser "ego-browser 0.6.0.16\n"));
+  (match B.versions B.Ego_browser (String.concat "" (List.init 2_000 (fun _ -> "한"))) with
    | Error detail ->
-     let refusal = "ego-browser --version named no ego lite and Chromium versions: " in
+     let refusal = "ego-browser --version named no version of its own and of Chromium: " in
      check bool "a long answer is cut to an excerpt" true
        (String.length detail <= String.length refusal + 400 + String.length "...");
      check bool "the excerpt is cut between characters" true (String.is_valid_utf_8 detail)
@@ -330,8 +330,8 @@ let test_an_ego_browser_answers_only_with_its_versions () =
     let unfinished = write_program path_dir "ego-browser" unfinished_ego in
     (match B.probe_program B.Ego_browser unfinished with
      | B.Failed {status = Unix.WEXITED 0; detail; _} ->
-       check bool "it says which versions were missing" true
-         (String.starts_with ~prefix:"ego-browser --version named no ego lite" detail)
+       check bool "it is refused for what it printed" true
+         (B.versions B.Ego_browser "ego-browser 0.6.0.16\n" = Error detail)
      | B.Started _ | B.Failed _ | B.Missing _ -> fail "an ego-browser without its versions answered");
     with_directory (fun home ->
       let local = Filename.concat home ".local" in

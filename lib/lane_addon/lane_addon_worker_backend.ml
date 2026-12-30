@@ -72,19 +72,15 @@ let backend ~store ~artifact_store ~base_path () = match !override with
             let* cleanup_context,live_ego=match package.worker_service with
               | Mcp_tools -> Ok (None,None)
               | Browser_service backend -> Lane_addon_instance.offload (fun () ->
-                  let table source =
-                    browser_source_table (Runtime.browser_configuration ()) ~backend source in
-                  let* source,live_ego=match backend with
-                    (* Ego owns its browser; the SDK session follows the
-                       worker's IPC lifetime. Its configuration rides the
-                       worker's arguments, not the cleanup descriptor. *)
-                    | Browser_lane.Backend.Ego ->
-                      let* default=table Browser_configuration.Live_ego in
-                      let* target=Browser_ego_installation.target binding in
-                      let* ego=Browser_ego_installation.resolve ~default target in
-                      Ok (Browser_addon_socket.Ego,Some ego) in
-                  Browser_addon_socket.context ~instance_id ~source
-                  |> Result.map (fun context -> Some context,live_ego))
+                  (* The browser outlives its worker; the SDK session follows
+                     the worker's IPC lifetime. Its configuration rides the
+                     worker's arguments, not the cleanup descriptor. *)
+                  let* default=browser_source_table (Runtime.browser_configuration ()) ~backend
+                    (Browser_ego_installation.table backend) in
+                  let* target=Browser_ego_installation.target binding in
+                  let* served=Browser_ego_installation.resolve ~backend ~default target in
+                  Browser_addon_socket.context ~instance_id ~source:(Browser_addon_socket.source_of_backend backend)
+                  |> Result.map (fun context -> Some context,Some served))
                   |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* admission = Lane_addon_native_claim.prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_live_instance in
             let retire () = Lane_addon_instance.offload (fun () -> Native_addon_lease.retire admission) |> Lane_addon_native_claim.native_result in

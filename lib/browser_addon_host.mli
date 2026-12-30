@@ -123,9 +123,11 @@ val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?re
     visible live service; reacquire it after service topology changes.
     Topology and unready metadata are re-read after snapshot I/O. This does
     not serialize lifecycle changes after admission with command dispatch.
-    Incomplete live observations never authorize an automatic fallback or an
-    Ego route (including an exact or Goal-bound route), because an unreadable
-    live publisher may still control the same native Space. Explicit non-Ego
+    An automatic choice follows {!Browser_selection.choose}: what is not known
+    of one browser does not hold back another. Incomplete observations of a
+    browser never authorize a route to it (including an exact or Goal-bound
+    route), because an unreadable live publisher may still control the same
+    native Space. Explicit non-Ego
     clients remain usable; unrelated owned backend failures do not block Ego.
     An explicit owned
     route without [required_actions] needs no snapshot. The receipt names the

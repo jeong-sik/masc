@@ -47,21 +47,23 @@ val read : Lane_addon_types.output -> (published, string) result
 (** A worker of this source serves a live connection. *)
 val serves_live : Browser_lane.Backend.t -> bool
 
-type live_conflict = Duplicate_client of Browser_lane.client_id | Duplicate_ego_space of int
+type live_conflict = Duplicate_client of Browser_lane.client_id | Duplicate_ego_space of Browser_lane.browser * int
 val live_conflicts : Browser_lane.client_info list -> live_conflict list
-(** Conflicting client IDs or multiple controllers of one native Ego Space.
-    Space IDs are scoped to the single Ego native runtime served by this MASC
-    workspace; they are not globally unique across independent Ego runtimes. *)
+(** Conflicting client IDs or multiple controllers of one native Space. Each
+    browser numbers its Spaces itself, so the same number in another browser
+    is another Space. *)
 val conflicts_with : Browser_lane.client_info -> live_conflict -> bool
 val conflict_message : live_conflict -> string
 
 type client_observation = Observed_clients of Browser_lane.client_info list | Unobserved_clients
-type ego_identity_knowledge = Known_ego_identities | Unknown_ego_identities
+type ego_identity_knowledge
 val ego_identity_knowledge :
   (Browser_lane.Backend.t * client_observation) list -> ego_identity_knowledge
 (** Every live-source publisher can report an Ego controller under the current
     snapshot contract. An unreadable or unready live publisher can therefore
-    hide a conflicting controller. *)
+    hide a conflicting controller of its own browser's Spaces. It says
+    nothing about another browser's. *)
+val identities_known : ego_identity_knowledge -> Browser_lane.browser -> bool
 val check_ego_identity : ego_identity_knowledge -> Browser_lane.client_info -> (unit, string) result
 (** An Ego route requires all possible controllers' identities. Explicit
     non-Ego clients remain usable when another publisher is unreadable. *)

@@ -1,6 +1,6 @@
 ---
 name: browser-ego
-description: "Operates an ego lite task space: reads pages through snapshots and refs, fills, types and runs several native steps as one workflow, uploads and downloads files, answers dialogs and stops a stuck navigation. Also covers the space itself: opening a task space of the Keeper's own in a chosen Profile, listing the browser's Profiles and spaces, reading who controls a space, handing a step to a person and taking the space back. Use whenever the selected browser connection's transport is ego_task_space."
+description: "Operates a task space of ego lite or of masc's own browser: reads pages through snapshots and refs, fills, types and runs several native steps as one workflow, uploads and downloads files, answers dialogs and stops a stuck navigation. Also covers the space itself: opening a task space of the Keeper's own in a chosen Profile, listing the browser's Profiles and spaces, reading who controls a space, handing a step to a person and taking the space back. Use whenever the selected browser connection's transport is ego_task_space."
 ---
 
 For assigned Task work, first call `BrowserTabs {}` without `mode`, `lane` or
@@ -11,6 +11,11 @@ calls and leave `lane` out; BrowserInteract and BrowserGoto refuse it. Preserve 
 current Task's Goal. Never pick its first listed client as a substitute for
 Task-aware discovery. An intentional `clientId` override selects
 that browser instead of consulting the Task's Goal.
+
+A client whose `browser` is `masc_browser` is the Chromium that MASC runs itself.
+Everything below holds for it too, wherever it says ego. It has one Profile,
+`Default`, with its own sign-ins: a site that shows a sign-in page there needs
+a person to sign in once (`masc-browser login URL` on the host).
 
 When the selected client's transport is `ego_task_space`, start with
 `BrowserRead` `mode = "snapshot"` (`snapshotScope = "viewport"`, the default),

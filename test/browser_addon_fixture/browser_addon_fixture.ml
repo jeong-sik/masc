@@ -245,6 +245,10 @@ max-context = 400000
 command = "/bin/false"
 [browser.live.ego.space]
 agent_space_id = 0
+[browser.live.masc]
+command = "/bin/false"
+[browser.live.masc.space]
+agent_space_id = 0
 |};
           require (Runtime.init_default ~config_path:path);
           run ~sw ~root ~settle:(fun () -> settled:=true)))))

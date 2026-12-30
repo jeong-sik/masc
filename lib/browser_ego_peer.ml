@@ -90,7 +90,7 @@ type downloads = { root : string; publish : string -> (Yojson.Safe.t, string) re
 (* What is kept of a confirmed end: whether the files behind the Pages may go. *)
 type files_released = (unit, string) result
 
-type t = { run : runner; run_native : string -> (string, run_failure) result; now : unit -> float; space : Browser_lane.ego_space; version : string; capture_directory : string;
+type t = { run : runner; run_native : string -> (string, run_failure) result; now : unit -> float; space : Browser_lane.ego_space; browser : Browser_lane.browser; version : string; capture_directory : string;
   downloads : downloads; published : (string, Yojson.Safe.t) Hashtbl.t; uploads : Browser_lane.Upload_lease.owner;
   input : Input.t; mutable finishing : files_released Outcome.finishing; mutable space_observation : Browser_ego_space_observation.t option;
   mutable space_presence : Browser_ego_space_observation.presence;
@@ -407,7 +407,7 @@ let run_native_step t ~step ~args body =
 let ask t ~step ~args body =
   run_step t ~window_s:read_window_s ~step ~args body |> Result.map_error step_failure_message
 
-let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~downloads =
+let open_space ~run ~run_native ~now ~admission ~browser ~version ~capture_directory ~downloads =
   let* () = Browser_configuration.validate_admission admission in
   let other_profile ~name ~actual ~declared = Printf.sprintf
     "ego task space %S is in Profile %S, not the declared Profile %S; no replacement or fallback is permitted"
@@ -474,7 +474,7 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
     (match space_owner_of_wire ownership with
      | Some owner when Space_laws.an_agents owner ->
        let input=Input.create ~space_id:bound_space.id in
-       Ok {run; run_native; now; space=bound_space; version; capture_directory; downloads; published = Hashtbl.create 16;
+       Ok {run; run_native; now; space=bound_space; browser; version; capture_directory; downloads; published = Hashtbl.create 16;
          uploads = Browser_lane.Upload_lease.create_owner ();
          input; finishing=Outcome.Working; space_observation=Some observation;
          space_presence={space_id=bound_space.id;observed_at=observation.observed_at;state=Present}; pages=[]; next_tab=0; captures=0}
@@ -2947,7 +2947,7 @@ let workflow ?actor t args =
 let dispatch_raw ?actor t ~verb args =
   let pre result = Result.map_error (fun detail -> Live.Before_effect detail) result in
   match (verb : Live.verb) with
-  | Browser_info -> Ok (obj ["name",str "ego lite";"version",str t.version])
+  | Browser_info -> Ok (obj ["name",str (Browser_lane.browser_title t.browser);"version",str t.version])
   | Tabs_list -> pre (tab_rows t)
   | Page_read -> pre (read t args)
   | Page_elements -> pre (elements t args)

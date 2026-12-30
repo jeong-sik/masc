@@ -585,7 +585,7 @@ MASC 도구와 API로 변경하세요.
 | `masc-tui --base-path <dir>` | TUI를 명시적으로 실행 |
 | `masc dashboard --base-path <dir>` | 로컬 브라우저에서 로그인된 대시보드 열기 |
 | `masc doctor --base-path <dir>` | 모델을 띄우거나 파일을 바꾸지 않고 작업 공간·모델·샌드박스 상태 점검 |
-| `masc browser-lane-setup` | 브라우저 Lane 설정(`addon` 또는 `ego`) |
+| `masc browser-lane-setup` | 브라우저 Lane 설정(`addon`, `ego`, `masc`) |
 | `masc web-search-setup --base-path <dir>` | 작업 공간 웹 검색 점검·설정(`searxng`, `zai` 등) |
 | `masc --help` | 명령 목록 출력(세부 옵션은 `<command> --help`) |
 

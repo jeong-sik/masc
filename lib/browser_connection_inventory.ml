@@ -1,9 +1,9 @@
 module B = Browser_lane
 module S = Browser_selection
 type issue =
-  | Source_unavailable of {instance_id:string; message:string}
-  | Source_unreadable of {instance_id:string; message:string}
-  | Source_unready of {instance_id:string; message:string}
+  | Source_unavailable of {instance_id:string; browser:B.browser; message:string}
+  | Source_unreadable of {instance_id:string; browser:B.browser; message:string}
+  | Source_unready of {instance_id:string; browser:B.browser; reason:Lane_addon_unready.reason; message:string}
   | Duplicate_client of {client_id:B.client_id; instances:string list}
   | Duplicate_ego_space of {space_id:int; instances:string list}
   | Ego_user_owned_space of {instance_id:string; space:string; observed_at:float}
@@ -15,9 +15,9 @@ let issue_to_json issue =
   let ended kind instance_id space space_id observed_at = `Assoc ["kind",`String kind;
     "instanceId",`String instance_id;"space",`String space;"spaceId",`Int space_id;"observedAt",`Float observed_at] in
   match issue with
-  | Source_unavailable {instance_id;message} -> source "unavailable" instance_id message
-  | Source_unreadable {instance_id;message} -> source "unreadable" instance_id message
-  | Source_unready {instance_id;message} -> source "unready" instance_id message
+  | Source_unavailable {instance_id;message;browser=_} -> source "unavailable" instance_id message
+  | Source_unreadable {instance_id;message;browser=_} -> source "unreadable" instance_id message
+  | Source_unready {instance_id;message;browser=_;reason=_} -> source "unready" instance_id message
   | Ego_user_owned_space {instance_id;space;observed_at} -> `Assoc ["kind",`String "ego_user_owned_space";
     "instanceId",`String instance_id;"space",`String space;"observedAt",`Float observed_at]
   | Ego_space_missing {instance_id;space;space_id;observed_at} ->
@@ -31,12 +31,21 @@ let issue_to_json issue =
       "spaceId",`Int space_id;"instances",`List (List.map (fun id -> `String id) instances)]
 let issues_to_json issues = `List (List.map issue_to_json issues)
 
-type observation = {instance_id:string; published:Browser_addon_observation.published}
-type decision = Selected of S.selected | Refused of S.error | Incomplete | Worker_scope_required
+let doubt_of_unready = function
+  | Lane_addon_unready.Starting | Stopping | Detaching -> S.Settling
+  | Failed _ -> S.Unread
+let doubts_of_conflicts conflicts clients =
+  List.filter_map (fun (client:B.client_info) ->
+    if List.exists (Browser_addon_observation.conflicts_with client) conflicts then Some (client.browser,S.Settling) else None) clients
+let doubt = function
+  | Source_unavailable {browser;_} | Source_unreadable {browser;_} -> Some (browser,S.Unread)
+  | Source_unready {browser;reason;_} -> Some (browser,doubt_of_unready reason)
+  | Duplicate_client _ | Duplicate_ego_space _ | Ego_user_owned_space _ | Ego_space_missing _ | Ego_end_unconfirmed _ -> None
+
+type observation = {instance_id:string; browser:B.browser; published:Browser_addon_observation.published}
+type decision = Selected of S.selected | Refused of S.error | Worker_scope_required
 type t = {client_rows:Yojson.Safe.t list; issues:issue list; browse:decision}
 module Instance_set = Set.Make (String)
-let snapshot (published:Browser_addon_observation.published) : S.snapshot =
-  {live_activity=B.Enabled;live_clients=published.clients;live_space_presence=published.space_presence}
 let decide snapshot = match S.choose ~bound:false ~snapshot S.Automatic with
   | Ok selected -> Selected selected | Error error -> Refused error
 let breaks_completeness (issue : issue)=match issue with
@@ -60,34 +69,28 @@ let build ~observations ~issues =
       | [],_::_ | _::_,[] -> None in
     match align [] observation.published.clients observation.published.client_rows with
     | Some rows -> List.rev_append rows pairs,issues
-    | None -> pairs,Source_unreadable {instance_id=observation.instance_id;
+    | None -> pairs,Source_unreadable {instance_id=observation.instance_id;browser=observation.browser;
         message="client metadata and row inventory do not match"}::issues) ([],List.rev (ego_issues @ issues)) observations in
   let pairs=List.rev pairs and issues=List.rev issues in
   let conflicts=Browser_addon_observation.live_conflicts (List.map (fun (_,client,_) -> client) pairs) in
+  let doubts=List.filter_map doubt issues @ doubts_of_conflicts conflicts (List.map (fun (_,client,_) -> client) pairs) in
   let duplicate_issues=List.map (fun conflict ->
     let instances=List.fold_left (fun owners (instance_id,client,_) ->
       if Browser_addon_observation.conflicts_with client conflict then Instance_set.add instance_id owners else owners)
       Instance_set.empty pairs |> Instance_set.elements in
     match conflict with
     | Browser_addon_observation.Duplicate_client client_id -> Duplicate_client {client_id;instances}
-    | Duplicate_ego_space space_id -> Duplicate_ego_space {space_id;instances}) conflicts in
+    | Duplicate_ego_space (_,space_id) -> Duplicate_ego_space {space_id;instances}) conflicts in
   let issues=issues @ duplicate_issues in
   let pairs=List.filter (fun (_,client,_) -> not (List.exists (Browser_addon_observation.conflicts_with client) conflicts)) pairs in
   (* An ego Space that is refused or ended is a lane fact the worker answered completely, not
-     a missing observation: it stays listed as an issue but does not make
-     the inventory incomplete, so a healthy client on the same worker is
-     still chosen automatically. *)
-  let incomplete=List.exists breaks_completeness issues in
-  let browse=match incomplete,observations with
-    | true,_ -> Incomplete
-    | false,[observation] -> decide (snapshot observation.published)
-    | false,([]|_::_::_) ->
-      let snapshot:S.snapshot={live_activity=B.Enabled;live_clients=List.map (fun (_,client,_) -> client) pairs;
-        live_space_presence=List.concat_map (fun observation -> observation.published.space_presence) observations} in
-      (match decide snapshot with
-       | Refused S.No_available_browser -> Worker_scope_required
-       | Selected _|Refused (Binding_required|Ambiguous_browsers _|Required_actions_unavailable _|Unsupported_required_actions _) as value -> value
-       | Incomplete|Worker_scope_required -> Worker_scope_required) in
+     a missing observation: it stays listed as an issue and leaves no doubt
+     about its browser, so a healthy client on the same worker is still
+     chosen automatically. *)
+  let browse=match decide {S.live_activity=B.Enabled;live_clients=List.map (fun (_,client,_) -> client) pairs;
+      live_space_presence=List.concat_map (fun observation -> observation.published.space_presence) observations;doubts},observations with
+    | Refused S.No_available_browser,([]|_::_::_) -> Worker_scope_required
+    | ((Selected _|Refused _|Worker_scope_required) as value),_ -> value in
   {client_rows=List.map (fun (_,_,row) -> row) pairs;issues;browse}
 let scoped_refusal message =
   `Assoc ["ok",`Bool false;"error",`Assoc ["code",`String (B.choice_case_code B.Binding_required_case);
@@ -95,7 +98,6 @@ let scoped_refusal message =
 let decision_to_json = function
   | Selected selected -> `Assoc ["ok",`Bool true;"data",S.to_json selected]
   | Refused error -> `Assoc ["ok",`Bool false;"error",S.error_to_json error]
-  | Incomplete -> scoped_refusal "Browser worker observations are incomplete. Inspect the inventory issues and choose an observed client explicitly."
   | Worker_scope_required -> scoped_refusal "Choose an observed client explicitly; this inventory spans several browser workers and none of them serves the request alone."
 let to_json t =
   `Assoc ["clients",`List t.client_rows;"inventoryIssues",issues_to_json t.issues;

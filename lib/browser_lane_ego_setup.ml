@@ -1,12 +1,16 @@
 type request =
   { store : Runtime_table_edit.store
+  ; source : Browser_lane.Backend.t
   ; command : string option
   }
 
-type key = Command
+type key =
+  | Command
+  | Space
 
 let key_name = function
   | Command -> "command"
+  | Space -> "space"
 
 type change =
   | Created
@@ -17,17 +21,31 @@ type error =
   | Configuration_missing of string
   | Configuration_unreadable of { path : string; reason : string }
   | Configuration_refused of string
-  | Ego_not_found
-  | Ego_not_executable of string
-  | Ego_unusable of { path : string; detail : string }
+  | Program_not_found
+  | Program_not_executable of string
+  | Program_unusable of { path : string; detail : string }
   | Table_refused of string
   | Configuration_changed
   | Not_written of string
   | Outcome_unknown of string
 
-let table_path = "browser.live.ego"
+let source_table source = Browser_ego_installation.table source
+let table_path source = Browser_configuration.source_path (source_table source)
+let program_name source =
+  Browser_runtime_dependencies.(name (of_backend source))
+let command_flag source = "--" ^ Browser_lane.Backend.to_wire source ^ "-command"
 
-let error_message = function
+(* How a program that is not there, or that does not answer, comes to answer. *)
+let how_it_answers = function
+  | Browser_lane.Backend.Ego ->
+    "Install ego lite and finish its onboarding, which puts ego-browser there"
+  | Browser_lane.Backend.Masc ->
+    "It is tools/browser/cli.ts of the masc sources after pnpm install there, and needs Node.js and \
+     a Chromium"
+
+let error_message ~source error =
+  let table_path = table_path source and program = program_name source and flag = command_flag source in
+  match error with
   | Configuration_missing path ->
     Printf.sprintf
       "%s does not exist, so there is no workspace configuration to add the table to. Run \
@@ -37,16 +55,20 @@ let error_message = function
     Printf.sprintf "%s cannot be read: %s." path reason
   | Configuration_refused reason ->
     Printf.sprintf "runtime.toml would not load, so [%s] was not written: %s." table_path reason
-  | Ego_not_found ->
-    "No ego-browser answered on PATH or in ~/.local/bin. Install ego lite and finish its \
-     onboarding, which puts ego-browser there, or name it with --ego-command."
-  | Ego_not_executable path ->
-    Printf.sprintf "--ego-command must be an executable file, and %s is not one." path
-  | Ego_unusable { path; detail } ->
+  | Program_not_found ->
+    Printf.sprintf "No %s answered on PATH or in ~/.local/bin. %s. Or name it with %s." program
+      (how_it_answers source) flag
+  | Program_not_executable path ->
+    Printf.sprintf "%s must be an executable file, and %s is not one." flag path
+  | Program_unusable { path; detail } ->
     Printf.sprintf
-      "The ego-browser at %s did not answer --version with ego lite's and Chromium's \
-       versions: %s. Finish ego lite's onboarding, or name another with --ego-command."
-      path detail
+      "The %s at %s did not answer --version with its own and Chromium's versions: %s. %s. \
+       Or name another with %s."
+      program path detail
+      (match source with
+       | Browser_lane.Backend.Ego -> "Finish ego lite's onboarding"
+       | Browser_lane.Backend.Masc -> how_it_answers source)
+      flag
   | Table_refused reason ->
     Printf.sprintf "The [%s] table would not load as written, so it was not written: %s." table_path
       reason
@@ -64,98 +86,120 @@ let configuration_of_text text =
   | Error reason -> Error reason
   | Ok toml -> Browser_configuration.parse toml
 
-let set_key ~(table : Browser_configuration.live_ego) text = function
-  | Command ->
-    Toml_line_editor.edit_table_scalar text ~path:table_path ~key:"command" ~value:(Some table.command)
+let set_key ~source ~(table : Browser_configuration.live_ego) text key =
+  let path = table_path source in
+  let space = path ^ "." ^ key_name Space in
+  let set text (key, value) = Toml_line_editor.edit_table_scalar text ~path:space ~key ~value:(Some value) in
+  match key, table.space with
+  | Command, (Some _ | None) ->
+    Toml_line_editor.edit_table_scalar text ~path ~key:(key_name Command) ~value:(Some table.command)
+  | Space, Some (Browser_configuration.Profiled_space { name; profile_id }) ->
+    Result.bind (set text ("name", name)) (fun text -> set text ("profile", profile_id))
+  (* Only the Space of [own_space] is ever written. *)
+  | Space, (Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None) -> Ok text
 
-let edit_text ~table ~set text =
+let edit_text ~source ~table ~set text =
   List.fold_left
-    (fun edited key -> Result.bind edited (fun text -> set_key ~table text key))
+    (fun edited key -> Result.bind edited (fun text -> set_key ~source ~table text key))
     (Ok text)
     set
 
 (* What the loader reads from the edited text is the table that was asked for. *)
-let reads_back ~table text =
+let reads_back ~source ~table text =
   match configuration_of_text text with
   | Error reason -> Error (Table_refused reason)
-  | Ok { Browser_configuration.live_ego = Some written; _ }
-    when Browser_configuration.equal_live_ego written table -> Ok ()
-  | Ok { Browser_configuration.live_ego = Some _ | None; _ } ->
-    Error (Table_refused "the file loads with other values than the ones written")
+  | Ok configuration ->
+    (match Browser_configuration.source_table (source_table source) configuration with
+     | Some written when Browser_configuration.equal_live_ego written table -> Ok ()
+     | Some _ | None -> Error (Table_refused "the file loads with other values than the ones written"))
 
-let table_path_list = [ "browser"; "live"; "ego" ]
+let table_path_list source = [ "browser"; "live"; Browser_lane.Backend.to_wire source ]
 let ancestors = [ [ "browser" ]; [ "browser"; "live" ] ]
 
-let editable ~existing text =
+let editable ~source ~existing text =
+  let table_path = table_path_list source in
   Runtime_table_edit.check_editable
-    ~table_path:table_path_list
+    ~table_path
     ~ancestors
     ~declared:(Option.is_some existing)
     text
   |> Result.map_error (fun unreachable ->
-    Table_refused (Runtime_table_edit.unreachable_message ~table_path:table_path_list unreachable))
+    Table_refused (Runtime_table_edit.unreachable_message ~table_path unreachable))
 
-let edited ~existing ~table ~set text =
-  let* () = editable ~existing text in
+let edited ~source ~existing ~table ~set text =
+  let* () = editable ~source ~existing text in
   let* text =
-    edit_text ~table ~set text
+    edit_text ~source ~table ~set text
     |> Result.map_error (fun refusal ->
       Table_refused (Toml_line_editor.refusal_message refusal))
   in
-  let* () = reads_back ~table text in
+  let* () = reads_back ~source ~table text in
   Ok text
 
-let installed_ego () =
-  Browser_runtime_dependencies.observe Browser_runtime_dependencies.Ego_browser
+let installed source =
+  Browser_runtime_dependencies.(observe (of_backend source))
 
-(* An ego-browser that answered named ego lite's and Chromium's versions
+(* A program that answered named its own and Chromium's versions
    (Browser_runtime_dependencies.probe_program); they are read from its answer. *)
-let versions_of ~path output =
-  Browser_runtime_dependencies.ego_versions output
-  |> Result.map_error (fun detail -> Ego_unusable { path; detail })
+let versions_of ~source ~path output =
+  Browser_runtime_dependencies.(versions (of_backend source)) output
+  |> Result.map_error (fun detail -> Program_unusable { path; detail })
 
-let discovered ~find_ego =
-  match find_ego () with
+let discovered ~source ~find =
+  match find () with
   | Browser_runtime_dependencies.Started { path; output; _ } ->
-    let* versions = versions_of ~path output in
+    let* versions = versions_of ~source ~path output in
     Ok (path, versions)
-  | Browser_runtime_dependencies.Missing _ -> Error Ego_not_found
-  | Browser_runtime_dependencies.Failed { path; detail; _ } -> Error (Ego_unusable { path; detail })
+  | Browser_runtime_dependencies.Missing _ -> Error Program_not_found
+  | Browser_runtime_dependencies.Failed { path; detail; _ } -> Error (Program_unusable { path; detail })
 
 (* A named command is started as it is: the worker runs exactly the path the
    table holds. *)
-let named path =
+let named ~source path =
   if not (String.equal (String.trim path) path) || Filename.is_relative path
-  then Error (Ego_not_executable path)
+  then Error (Program_not_executable path)
   else
-    match Browser_runtime_dependencies.(probe_program Ego_browser) path with
-    | Browser_runtime_dependencies.Missing _ -> Error (Ego_not_executable path)
-    | Browser_runtime_dependencies.Failed { detail; _ } -> Error (Ego_unusable { path; detail })
-    | Browser_runtime_dependencies.Started { output; _ } -> versions_of ~path output
+    match Browser_runtime_dependencies.(probe_program (of_backend source)) path with
+    | Browser_runtime_dependencies.Missing _ -> Error (Program_not_executable path)
+    | Browser_runtime_dependencies.Failed { detail; _ } -> Error (Program_unusable { path; detail })
+    | Browser_runtime_dependencies.Started { output; _ } -> versions_of ~source ~path output
 
-(* A table that is not there is written with the command alone: the Space it
-   serves is the operator's to declare, with its Profile, and no name stands
-   in for it. A table that is there keeps its values and changes only
+(* The Space a new table declares. ego lite has the operator's Profiles and
+   Spaces, so which one a Keeper works in is the operator's to say, and no name
+   stands in for it. masc's own browser has one Profile, made for this
+   (tools/browser/src/space.ts), and no Space of anyone's yet. *)
+let own_space = function
+  | Browser_lane.Backend.Ego -> None
+  | Browser_lane.Backend.Masc ->
+    Some (Browser_configuration.Profiled_space { name = "masc"; profile_id = "Default" })
+
+(* A table that is not there is written with the command, and with the Space
+   of [own_space] where there is one. A table that is there keeps its values and changes only
    what was named and differs from what it holds. The command written is
    started once to read its versions; a command the table keeps is not started
    for them. *)
-let decide ~find_ego request = function
+let decide ~find request =
+  let source = request.source in
+  function
   | None ->
     let* command, versions =
       match request.command with
-      | Some path -> let* versions = named path in Ok (path, versions)
-      | None -> discovered ~find_ego
+      | Some path -> let* versions = named ~source path in Ok (path, versions)
+      | None -> discovered ~source ~find
     in
-    Ok ({ Browser_configuration.command; space = None }, [ Command ], Created, Some versions)
+    let space = own_space source in
+    let set = if Option.is_some space then [ Command; Space ] else [ Command ] in
+    Ok ({ Browser_configuration.command; space }, set, Created, Some versions)
   | Some (current : Browser_configuration.live_ego) ->
     let command = Option.value request.command ~default:current.command in
     let set = if String.equal command current.command then [] else [ Command ] in
-    let* versions = if List.mem Command set then Result.map Option.some (named command) else Ok None in
+    let* versions = if List.mem Command set then Result.map Option.some (named ~source command) else Ok None in
     let change = match set with [] -> Unchanged | keys -> Updated keys in
     Ok ({ current with Browser_configuration.command }, set, change, versions)
 
 type plan =
   { store : Runtime_table_edit.store
+  ; source : Browser_lane.Backend.t
   ; revision : Runtime_config_projection.config_source_revision
   ; existing : Browser_configuration.live_ego option
   ; table : Browser_configuration.live_ego
@@ -181,22 +225,23 @@ let observe (store : Runtime_table_edit.store) =
   in
   Ok (observation, configuration)
 
-let validated ~path ~existing ~table ~set text =
+let validated ~source ~path ~existing ~table ~set text =
   match set with
   | [] -> Ok ()
   | set ->
-    let* edited = edited ~existing ~table ~set text in
+    let* edited = edited ~source ~existing ~table ~set text in
     Runtime_config_commit.validate_config_text ~runtime_config_path:path edited
     |> Result.map_error (fun reason -> Configuration_refused reason)
 
-let plan ~find_ego (request : request) =
-  let path = request.store.path in
+let plan ~find (request : request) =
+  let path = request.store.path and source = request.source in
   let* observation, configuration = observe request.store in
-    let existing = configuration.Browser_configuration.live_ego in
-    let* table, set, change, versions = decide ~find_ego request existing in
-    let* () = validated ~path ~existing ~table ~set observation.source_text in
+    let existing = Browser_configuration.source_table (source_table source) configuration in
+    let* table, set, change, versions = decide ~find request existing in
+    let* () = validated ~source ~path ~existing ~table ~set observation.source_text in
     Ok
       { store = request.store
+      ; source
       ; revision = observation.source_revision
       ; existing
       ; table
@@ -215,7 +260,7 @@ let apply plan =
     (match
        plan.store.commit
          ~revision:plan.revision
-         ~edit:(edited ~existing:plan.existing ~table:plan.table ~set:plan.set)
+         ~edit:(edited ~source:plan.source ~existing:plan.existing ~table:plan.table ~set:plan.set)
      with
      | Ok () -> Ok ()
      | Error Runtime_table_edit.Changed_meanwhile -> Error Configuration_changed

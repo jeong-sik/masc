@@ -7,7 +7,11 @@
     [ego-browser]; the [\[browser.live.ego.space\]] table is the
     {!admission} of the Space an installation serves when its own binding
     declares none. One installation serves one Space. Nothing here grants
-    takeover authority beyond what a declaration says. *)
+    takeover authority beyond what a declaration says.
+
+    [live_masc] ([\[browser.live.masc\]], RFC-browser-of-mascs-own): the same
+    two settings for the Chromium masc runs itself; [command] is the absolute
+    path of [masc-browser]. *)
 
 type profiled = Browser_space_laws.profiled = { name : string; profile_id : string }
 [@@deriving show, eq]
@@ -49,10 +53,11 @@ type live_ego = { command : string; space : admission option }
 
 type served_ego = { executable : string; admission : admission }
 [@@deriving show, eq]
-(** What one worker is started with: the configured [ego-browser] and the one
-    Space it serves. *)
+(** What one worker is started with: the configured program of its source and
+    the one Space it serves. *)
 type t = {
   live_ego : live_ego option;
+  live_masc : live_ego option;
 }
 [@@deriving show, eq]
 
@@ -77,6 +82,7 @@ val of_text : string -> (t, string) result
     parses to. *)
 type _ source =
   | Live_ego : live_ego source
+  | Live_masc : live_ego source
 
 (** Where runtime.toml writes [source]'s table. *)
 val source_path : _ source -> string

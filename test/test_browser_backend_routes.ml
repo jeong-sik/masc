@@ -10,6 +10,8 @@ let client n browser transport = {B.client_id=require (B.client_id_of_string
     (Printf.sprintf "0c000000-0000-4000-8000-%012d" n));browser;version="1";engine_version="1";transport;
     space=(match transport with B.Ego_task_space -> Some {B.id=50+n;name="Route fixture"})}
 let ego=client 2 B.Ego_lite B.Ego_task_space
+(* Each browser numbers its Spaces from the start, so both have a 52. *)
+let own=let c=client 7 B.Masc_browser B.Ego_task_space in {c with space=Some {B.id=52;name="Route fixture"}}
 let one backend clients={F.serves=backend;clients;exports=true}
 let tabs=B.Answered (`Assoc ["ok",`Bool true;"data",`Assoc ["tabs",`List []]])
 let run_with ?opened workers check_routes =
@@ -63,13 +65,33 @@ let refuses_before_dispatch name attached class_ call =
   check bool (name ^ ": no worker received a command") true (ledger attached=before)
 
 let every_source_reaches_its_own_worker () =
-  run_with [one Ego [ego]]
+  run_with [one Masc [own];one Ego [ego]]
     (fun ~config:_ ~host ~issue ~attached:_ ->
       reaches "an ego client reaches the ego worker" ~issue (live ego) B.Backend.Ego;
-      check (list string) "the choice lists the clients of the worker"
-        (ids [ego]) (ids (snapshot host).clients);
+      reaches "a client of masc's own browser reaches its worker" ~issue (live own) B.Backend.Masc;
+      check (list string) "the choice lists the clients of both workers"
+        (ids [ego;own]) (ids (snapshot host).clients);
       List.iter (fun backend -> check bool (B.Backend.to_wire backend ^ " is observed on its own worker") true
         (Result.is_ok (Browser_addon_host.snapshot host ~backend))) B.Backend.all)
+
+(* ego lite has the operator's sign-ins, so it is chosen while it has a
+   connection. Whatever becomes of one browser stays with it. *)
+let mascs_own_browser_stands_in_for_ego () =
+  run_with [one Masc [own];one Ego [ego]]
+    (fun ~config:_ ~host ~issue ~attached ->
+      let own_worker=List.nth attached 0 and ego_worker=List.nth attached 1 in
+      let unnamed name intended client=
+        reaches_instance name attached intended (live client) B.Tabs_list
+          (fun () -> Browser_addon_host.issue host ~preference:Browser_selection.Automatic B.Tabs_list) in
+      unnamed "ego lite is chosen while it has a connection" ego_worker ego;
+      own_worker.F.set_snapshot F.Snapshot_unavailable;
+      unnamed "ego lite serves while masc's own browser cannot be read" ego_worker ego;
+      own_worker.F.set_snapshot (F.Snapshot_clients [own]);
+      ego_worker.F.set_snapshot (F.Snapshot_clients []);
+      unnamed "masc's own browser is chosen when ego lite has no connection" own_worker own;
+      ego_worker.F.set_snapshot F.Snapshot_unavailable;
+      unnamed "masc's own browser is chosen when ego lite cannot be read" own_worker own;
+      reaches "and is reached by its name" ~issue (live own) B.Backend.Masc)
 
 let a_user_owned_refusal_routes_its_reclaim () =
   run_with [one Ego []]
@@ -259,6 +281,25 @@ let a_caller_opens_its_own_space () =
     (* The connection it answered takes commands, on its own installation. *)
     answers ~config mine;
     answers ~config ego)
+
+(* A new name opens in ego lite while the operator has it here, and otherwise in
+   masc's own browser. The scripted ego of the first case does not know the
+   name, so a Space that opened there anyway would be the wrong browser's. *)
+let a_space_opens_in_mascs_own_browser_without_ego () =
+  let mine={(opened_client 6 "Keeper space") with browser=B.Masc_browser} in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=mine}] [one Masc [own]] (fun ~config ~own:_ ~attached:_ ->
+    check_space_receipt ~config ~profile:"Default" ~expected:mine ~profile_id:"Default"
+      ~source:"requested" ~already_open:false "Keeper space";
+    answers ~config mine;
+    answers ~config own);
+  let theirs=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Default";client=theirs}] [one Masc [own];one Ego [ego]]
+    (fun ~config ~own:_ ~attached:_ ->
+      let opened=opened_or_fail (open_space ~config ~name:"Keeper space" ~profile:"Default") in
+      check bool "ego lite opens it" true (opened.client.client_id=theirs.client_id);
+      let service=List.find (fun (service:Lane_addon_browser_service.browser_service) -> service.caller_opened)
+        (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration) in
+      check bool "on an installation of its own source" true (service.backend=B.Backend.Ego))
 
 (* A name is not one Keeper's: the runtime records that a caller opened an
    installation, not which one. *)
@@ -650,11 +691,13 @@ let a_space_that_cannot_be_confirmed_is_not_kept () =
    is refused before any worker. *)
 let () = run "browser backend routes" ["one worker per source",[
   test_case "every source reaches its own worker" `Slow every_source_reaches_its_own_worker;
+  test_case "masc's own browser stands in for ego lite" `Slow mascs_own_browser_stands_in_for_ego;
   test_case "a user-owned refusal routes its reclaim" `Slow a_user_owned_refusal_routes_its_reclaim;
   test_case "independent Ego Spaces route exact clients and reject duplicate controllers" `Slow independent_ego_spaces_route_exact_clients;
   test_case "unknown live controllers refuse Ego input and reads before dispatch" `Slow unreadable_live_controller_never_authorizes_ego_input];
   "a caller opens an ego Space by name",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
+  test_case "without ego lite a Space opens in masc's own browser" `Slow a_space_opens_in_mascs_own_browser_without_ego;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
   test_case "a caller with no Keeper opens nothing" `Slow a_caller_with_no_keeper_opens_nothing;
   test_case "another Keeper that asks for the name shares the Space" `Slow

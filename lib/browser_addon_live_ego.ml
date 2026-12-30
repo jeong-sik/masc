@@ -273,11 +273,11 @@ let end_session t = match t.current with
   | None -> ()
   | Some process -> t.current <- None; process.close ()
 
-let version ~env ~command =
+let version ~env ~program ~command =
   let* output = run_command ~env ~timeout_s:version_timeout_s ~stdin:"" ~command ["--version"]
     (* Named, so that a slow version probe is not read as a slow script. *)
-    |> Result.map_error (fun failure -> "ego-browser --version: " ^ Peer.run_failure_message failure) in
-  Browser_runtime_dependencies.ego_versions output
+    |> Result.map_error (fun failure -> Browser_runtime_dependencies.name program ^ " --version: " ^ Peer.run_failure_message failure) in
+  Browser_runtime_dependencies.versions program output
 
 let capture_directory () = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   match Runtime_process_folder.create ~purpose:"ego" with
@@ -314,7 +314,7 @@ let downloads_folder = "ego"
 type connection_end = Connected | Broke of string
   | Waits_for_recovery of Browser_addon_observation.unavailable Eio.Promise.t
 
-let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_configuration.served_ego) work =
+let run ?(on_lane_ended=fun () -> ()) ~backend ~env ~owner ~downloads (served : Browser_configuration.served_ego) work =
   let command = served.executable and admission = served.admission in
   let label, by = match admission with
     | Browser_configuration.Profiled_space {name; _} -> name, Peer.By_name name
@@ -434,11 +434,11 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
     | Owner_not_known detail ->
       Error (Printf.sprintf "ego task space %s was not opened: ego's task space listing could not be read (%s), and opening a Space the operator owns by its number ends the ego process" label detail)
     | Go_on ->
-    let* peer = Peer.open_space ~admission ~version ~capture_directory:directory ~downloads
+    let* peer = Peer.open_space ~admission ~browser:(B.browser_of_backend backend) ~version ~capture_directory:directory ~downloads
         ~now:(fun () -> Eio.Time.now (Eio.Stdenv.clock env))
         ~run:(runner session) ~run_native:(native_runner session) in
     let client_id = Uuidm.v4_gen (Random.State.make_self_init ()) () in
-    let client = {B.client_id; browser = B.Ego_lite; version; engine_version; transport = B.Ego_task_space;
+    let client = {B.client_id; browser = B.browser_of_backend backend; version; engine_version; transport = B.Ego_task_space;
       space=Some (Peer.space peer)} in
     (* One connection cycle owns its own stop pair: this cycle's cleanup
        waits for this cycle's own end, never for an earlier refusal's, and
@@ -505,7 +505,7 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
     ignore (Eio.Promise.try_resolve settle_cycle (Ok ()));
     served) in
   let connect () =
-    let* version, engine_version = version ~env ~command in
+    let* version, engine_version = version ~env ~program:(Browser_runtime_dependencies.of_backend backend) ~command in
     let* directory = capture_directory () in
     let removed () = Eio.Cancel.protect (fun () -> remove_capture_directory directory)
       |> Result.map_error (fun detail -> "the ego screenshot directory was not removed: " ^ detail) in

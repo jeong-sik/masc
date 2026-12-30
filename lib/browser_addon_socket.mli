@@ -5,6 +5,8 @@ type t
     ride the worker's arguments. *)
 type source =
   | Ego
+  | Masc
+val source_of_backend : Browser_lane.Backend.t -> source
 val context : instance_id:string -> source:source -> (Yojson.Safe.t, string) result
 (** Selects a per-instance directory in {!Runtime_process_folder.private_dir}
     without creating it. The worker listens there, and the browser reads what a

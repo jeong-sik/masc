@@ -208,6 +208,9 @@ agent Space를 번호로 재개한다. `operator_space_id`는 운영자가 만�
 바꾸지 않는다. Space를 여럿 쓰려면 설치를 여럿 둔다. 실행 파일은 기존 host 설정을 유지한다.
 서로 다른 Space의 연결은 함께 표시되며 정확한 `clientId`로 해당 worker에만 보낸다.
 같은 client 또는 같은 native Space를 여러 controller가 광고하면 입력 전에 거절한다.
+
+`browser-masc` 설치도 같은 `space` 선언을 쓴다. 기본값은 `[browser.live.masc.space]`에서 읽고,
+Profile은 `Default` 하나뿐이다. Space 번호와 충돌은 브라우저마다 따로 본다.
 live publisher 관측이 실패했거나 아직 준비되지 않았으면 다른 Ego controller가
 숨겨져 있을 수 있으므로 명시한 Ego 연결·Goal 경로와 document read도 거절한다.
 Space ID는 이 workspace가 사용하는 단일 Ego native runtime 안의 식별자다.
@@ -429,8 +432,8 @@ detach가 확인되면 해당 source는 이후 discovery에서 빠진다. 이미
 공개 도구가 아니라서 이 목록에 오르지 않는다. Keeper 는 host 의 `Browser*` 도구를 쓰고,
 host 가 고른 설치의 export 를 그 신원으로 부른다.
 Browser 서비스 패키지는 `browser_backend` 로 자기 worker 가 맡는 browser 출처 하나를 적는다
-(`ego`). 이 키가 없는 browser 패키지는
-manifest 오류다. masc 가 가진 패키지는 `browser-ego` 하나다. 한 출처는 붙은 설치 하나만 맡는다. 맡은 설치가 없거나 둘이면 그 출처만 쓰지 못하고, 다른
+(ego lite 는 `ego`, masc 가 직접 띄우는 Chromium 은 `masc`). 이 키가 없는 browser 패키지는
+manifest 오류다. masc 가 가진 패키지는 `browser-ego` 와 `browser-masc` 다. 한 출처는 붙은 설치 하나만 맡는다. 맡은 설치가 없거나 둘이면 그 출처만 쓰지 못하고, 다른
 출처는 그대로 쓴다. live 출처를 두 설치가 맡으면 그 두 설치가 올린 연결은 쓰지 않는다. 연결은 자기가
 어느 출처에서 왔는지 말하지 않기 때문이다.
 설치별 도구 접근 권한과 Keeper의 `tool_deny`는 검색 전에 적용한다.

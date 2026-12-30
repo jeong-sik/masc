@@ -56,14 +56,18 @@ let packages_directory base = Filename.concat base ".masc/packages"
    it independently of setup; setup names the package [browser-<folder>]. *)
 let folder = function
   | B.Ego -> "ego"
+  | B.Masc -> "masc"
 
 let declaration_path base backend =
   Filename.concat (lane_directory base) (S.package_name backend ^ ".toml")
 
 (* The files the binary carries for [backend]'s package, named relative to
-   that package. *)
-let embedded_files backend =
+   that package. The Skill of the ego package describes both sources. *)
+let rec embedded_files backend =
   let prefix = folder backend ^ "/" in
+  (match backend with
+   | B.Ego -> []
+   | B.Masc -> List.filter (fun (name, _) -> name <> manifest_name) (embedded_files B.Ego)) @
   List.filter_map
     (fun carried ->
        if String.starts_with ~prefix carried

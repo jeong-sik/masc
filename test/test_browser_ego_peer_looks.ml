@@ -23,7 +23,7 @@ let run_on ~page steps =
       Ok !output
     | other -> failf "unexpected step %s" other in
   let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:directory with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:directory with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let result = dispatch peer Live.Page_native_workflow

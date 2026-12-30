@@ -3,22 +3,33 @@
 type preference = Automatic | Exact of Browser_lane.route
 type reason = Explicit_browser | Existing_login
 type selected = { route : Browser_lane.route; reason : reason }
-type error = Binding_required | No_available_browser
+type error = Binding_required | No_available_browser | Observations_incomplete
   | Ambiguous_browsers of Browser_lane.route list
   | Required_actions_unavailable of { required : Browser_capabilities.operation list;
       candidates : (Browser_lane.route * Browser_capabilities.operation list) list }
   | Unsupported_required_actions of { route : Browser_lane.route;
       missing : Browser_capabilities.operation list }
+(** Why the connections that were read may not be all that a browser has. *)
+type doubt =
+  | Settling
+      (** An installation of it is starting or leaving, or one of its Spaces
+          has more than one controller. *)
+  | Unread  (** An installation of it failed, or did not answer. *)
 type snapshot =
   { live_activity : Browser_lane.activity; live_clients : Browser_lane.client_info list
-  ; live_space_presence : (Browser_lane.client_id * Browser_ego_space_observation.presence) list }
+  ; live_space_presence : (Browser_lane.client_id * Browser_ego_space_observation.presence) list
+  ; doubts : (Browser_lane.browser * doubt) list }
 (** What one browser worker reported in its [Snapshot] reply, read by the host
     when it chooses. *)
 val choose : ?required_actions:Browser_capabilities.operation list ->
   bound:bool -> snapshot:snapshot -> preference ->
   (selected, error) result
 (** Pure selection. Automatic requests containing a tab/document binding must
-    first provide its exact browser identity. Explicit routes never fall back. *)
+    first provide its exact browser identity. Explicit routes never fall back.
+    The browsers take turns in [Browser_lane.Backend.all]'s order, so masc's
+    own browser is chosen only while ego lite has no ready client. A browser
+    that is [Settling], or has a ready client and a doubt, keeps its turn and
+    the answer is [Observations_incomplete]. *)
 val bound : Browser_lane.verb -> bool
 (** The verb addresses a tab or document a browser already showed, so an
     automatic choice could land on another browser. *)

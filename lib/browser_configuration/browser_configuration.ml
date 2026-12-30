@@ -77,11 +77,12 @@ type served_ego = { executable : string; admission : admission }
 [@@deriving show, eq]
 type t = {
   live_ego : live_ego option;
+  live_masc : live_ego option;
 }
 [@@deriving show, eq]
 
 let browser_table = Runtime_toml_namespace.(key Browser)
-let none = { live_ego = None }
+let none = { live_ego = None; live_masc = None }
 
 let table ~path ~keys = function
   | None -> Ok None
@@ -118,7 +119,7 @@ let field_of_toml = function
           | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTable _
           | TomlInlineTable _ | TomlTableArray _) -> Unsupported
 
-(* The [browser.live.ego.space] table, or an inline table. A table without it
+(* The [browser.live.<source>.space] table, or an inline table. A table without it
    declares no Space. A string or a number, the way a Space was once named,
    is not a declaration: it says neither the Profile nor whose the Space is. *)
 let space ~path entries =
@@ -137,8 +138,8 @@ let space ~path entries =
     Error (Printf.sprintf "%s must be a table that declares %s with %s, or %s, or %s"
       path name_key profile_key agent_space_key operator_space_key)
 
-(* A table that is there names an ego-browser to run, so [command] is needed. *)
-let parse_live_ego ~path = function
+(* A table that is there names a program to run, so [command] is needed. *)
+let parse_live_source ~path = function
   | None -> Ok None
   | Some entries ->
     let* command = absolute ~path entries "command" in
@@ -149,27 +150,33 @@ let parse_live_ego ~path = function
 
 let live_path = browser_table ^ ".live"
 let live_ego_path = live_path ^ ".ego"
+let live_masc_path = live_path ^ ".masc"
 
 let parse toml =
   let* root = table ~path:browser_table
     ~keys:["live"]
     (Otoml.find_opt toml Fun.id [browser_table]) in
   let root = fields root in
-  let* live_table = table ~path:live_path ~keys:["ego"] (List.assoc_opt "live" root) in
-  let* live_ego_table = table ~path:live_ego_path
-    ~keys:["command"; "space"] (List.assoc_opt "ego" (fields live_table)) in
-  let* live_ego = parse_live_ego ~path:live_ego_path live_ego_table in
-  Ok { live_ego }
+  let* live_table = table ~path:live_path ~keys:["ego"; "masc"] (List.assoc_opt "live" root) in
+  let source ~path name =
+    let* declared = table ~path ~keys:["command"; "space"] (List.assoc_opt name (fields live_table)) in
+    parse_live_source ~path declared in
+  let* live_ego = source ~path:live_ego_path "ego" in
+  let* live_masc = source ~path:live_masc_path "masc" in
+  Ok { live_ego; live_masc }
 
 type _ source =
   | Live_ego : live_ego source
+  | Live_masc : live_ego source
 
 let source_path : type a. a source -> string = function
   | Live_ego -> live_ego_path
+  | Live_masc -> live_masc_path
 
 let source_table : type a. a source -> t -> a option = fun source t ->
   match source with
   | Live_ego -> t.live_ego
+  | Live_masc -> t.live_masc
 
 (* The file parser returns most syntax errors but raises on a repeated
    table. *)

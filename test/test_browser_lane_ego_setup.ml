@@ -102,22 +102,22 @@ let with_fixture ?(with_table = false) ?config f =
     write runtime config;
     f { root; runtime; ego; started })
 
-let request ?command fixture =
-  { E.store = Masc.Runtime_table_edit.file_store ~runtime_config_path:fixture.runtime; command }
+let request ?command ?(source = Browser_lane.Backend.Ego) fixture =
+  { E.store = Masc.Runtime_table_edit.file_store ~runtime_config_path:fixture.runtime; source; command }
 
 let found fixture () = R.probe_program R.Ego_browser fixture.ego
 
 let never_asked () : R.check = fail "ego-browser was looked for, and nothing needed one"
 
 let plan_ok ?(find = never_asked) request =
-  match E.plan ~find_ego:find request with
+  match E.plan ~find:find request with
   | Ok plan -> plan
-  | Error error -> fail (E.error_message error)
+  | Error error -> fail (E.error_message ~source:Ego error)
 
 let apply_ok plan =
   match E.apply plan with
   | Ok () -> ()
-  | Error error -> fail (E.error_message error)
+  | Error error -> fail (E.error_message ~source:Ego error)
 
 let configured fixture =
   match C.of_file fixture.runtime with
@@ -129,9 +129,9 @@ let contains = String_util.contains_substring
 
 let refused label expected fixture request ?(find = never_asked) () =
   let before = read fixture.runtime in
-  (match E.plan ~find_ego:find request with
+  (match E.plan ~find:find request with
    | Error error when expected error -> ()
-   | Error error -> failf "%s was refused for another reason: %s" label (E.error_message error)
+   | Error error -> failf "%s was refused for another reason: %s" label (E.error_message ~source:Ego error)
    | Ok _ -> failf "%s was planned" label);
   check string (label ^ " leaves the file as it was") before (read fixture.runtime)
 
@@ -160,6 +160,32 @@ let test_a_named_command () =
     let plan = plan_ok (request ~command:fixture.ego fixture) in
     apply_ok plan;
     check string "as named" fixture.ego (configured fixture).command)
+
+(* masc's own browser has one Profile and nobody's Spaces, so its table starts
+   as it is written. The operator's ego table beside it is not touched, and an
+   ego-browser is not taken for a masc-browser. *)
+let test_mascs_own_browser_is_written_ready_to_start () =
+  with_fixture ~with_table:true (fun fixture ->
+    refused "an ego-browser named as masc's own" (function E.Program_unusable _ -> true | _ -> false) fixture
+      (request ~source:Masc ~command:fixture.ego fixture) ();
+    let own = Filename.concat fixture.root "masc-browser" in
+    fake_ego ~started:fixture.started ~path:own
+      ~script:"echo 'masc-browser 0.1.0'; echo '  chromium 159.0.8154.59'";
+    let ego = configured fixture in
+    let plan = plan_ok (request ~source:Masc ~command:own fixture) in
+    check (option (pair string string)) "the versions it answered" (Some ("0.1.0", "159.0.8154.59")) (E.versions plan);
+    apply_ok plan;
+    (match C.of_file fixture.runtime with
+     | Ok { C.live_masc = Some table; live_ego = Some kept } ->
+       check string "the command named" own table.command;
+       check bool "a Space in its one Profile" true
+         (table.space = Some (C.Profiled_space { name = "masc"; profile_id = "Default" }));
+       check bool "the ego table is as it was" true (C.equal_live_ego ego kept)
+     | Ok _ -> fail "runtime.toml does not hold both tables"
+     | Error reason -> fail ("runtime.toml does not load: " ^ reason));
+    let once = read fixture.runtime in
+    apply_ok (plan_ok (request ~source:Masc fixture));
+    check string "applying again writes the same file" once (read fixture.runtime))
 
 (* --- a table that is there ---------------------------------------------- *)
 
@@ -192,7 +218,7 @@ let test_a_named_command_changes_the_command_and_no_declared_space () =
 
 let test_no_ego_to_name_is_refused () =
   with_fixture (fun fixture ->
-    refused "no ego-browser" (function E.Ego_not_found -> true | _ -> false) fixture (request fixture)
+    refused "no ego-browser" (function E.Program_not_found -> true | _ -> false) fixture (request fixture)
       ~find:(fun () -> R.Missing "ego-browser") ())
 
 (* An ego lite whose onboarding is not finished answers without its versions;
@@ -201,33 +227,33 @@ let test_an_ego_that_names_no_versions_is_refused () =
   with_fixture (fun fixture ->
     let unfinished = Filename.concat fixture.root "unfinished" in
     fake_ego ~started:fixture.started ~path:unfinished ~script:"echo 'ego-browser: not signed in'; exit 3";
-    refused "an ego-browser that fails --version" (function E.Ego_unusable _ -> true | _ -> false) fixture
+    refused "an ego-browser that fails --version" (function E.Program_unusable _ -> true | _ -> false) fixture
       (request ~command:unfinished fixture) ();
     let silent = Filename.concat fixture.root "silent" in
     fake_ego ~started:fixture.started ~path:silent ~script:"echo 'ego-browser 0.6.0.16'";
-    refused "an ego-browser that names no Chromium" (function E.Ego_unusable _ -> true | _ -> false) fixture
+    refused "an ego-browser that names no Chromium" (function E.Program_unusable _ -> true | _ -> false) fixture
       (request ~command:silent fixture) ();
     refused "a discovered ego-browser that names no versions"
-      (function E.Ego_unusable { detail; _ } -> contains detail "named no ego lite" | _ -> false) fixture
+      (function E.Program_unusable { detail; _ } -> contains detail "named no version of its own" | _ -> false) fixture
       (request fixture) ~find:(fun () -> R.probe_program R.Ego_browser silent) ())
 
 let test_a_named_command_must_be_an_absolute_file_that_runs () =
   with_fixture (fun fixture ->
     List.iter (fun (label, command) ->
-      refused label (function E.Ego_not_executable _ -> true | _ -> false) fixture (request ~command fixture) ())
+      refused label (function E.Program_not_executable _ -> true | _ -> false) fixture (request ~command fixture) ())
       [ "a relative path", "ego-browser";
         "a missing file", Filename.concat fixture.root "missing";
         "a space around it", " " ^ fixture.ego ];
     let directory = Filename.concat fixture.root "a directory" in
     Unix.mkdir directory 0o700;
-    refused "a directory" (function E.Ego_not_executable _ -> true | _ -> false) fixture (request ~command:directory fixture) ())
+    refused "a directory" (function E.Program_not_executable _ -> true | _ -> false) fixture (request ~command:directory fixture) ())
 
 let test_a_missing_runtime_toml_is_refused () =
   with_fixture (fun fixture ->
     let path = Filename.concat fixture.root "absent.toml" in
-    match E.plan ~find_ego:never_asked { E.store = Masc.Runtime_table_edit.file_store ~runtime_config_path:path; command = None } with
+    match E.plan ~find:never_asked { E.store = Masc.Runtime_table_edit.file_store ~runtime_config_path:path; source = Ego; command = None } with
     | Error (E.Configuration_missing named) -> check string "names the file" path named
-    | Error error -> fail (E.error_message error)
+    | Error error -> fail (E.error_message ~source:Ego error)
     | Ok _ -> fail "a missing runtime.toml was planned")
 
 (* The retired single-Space key no longer loads, so a runtime.toml that still
@@ -256,7 +282,8 @@ let () =
   run "browser_lane_ego_setup"
     [ ( "a new table"
       , [ test_case "the ego found and no space written" `Quick test_the_ego_found_and_no_space_written
-        ; test_case "a named command" `Quick test_a_named_command ] )
+        ; test_case "a named command" `Quick test_a_named_command
+        ; test_case "masc's own browser" `Quick test_mascs_own_browser_is_written_ready_to_start ] )
     ; ( "a table that is there"
       , [ test_case "keeps its values and its declared Space" `Quick test_a_table_that_is_there_keeps_its_values
         ; test_case "a named command changes that key and no declared Space" `Quick

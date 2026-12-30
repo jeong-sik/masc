@@ -116,7 +116,7 @@ let test_the_space_opens_by_name_in_its_profile_and_is_held_by_number () =
     | "space.finish" -> answered (obj ["spaceId",`Int 51;"closedSpace",`Bool true;
         "keptManagedLabels",`List [];"closedManagedLabels",`List [];"preservedUnmanagedCount",`Int 0])
     | other -> failf "unexpected step %s" other in
-  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(profiled "SDK Space" "p0") ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(profiled "SDK Space" "p0") ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   check int "space number" 51 (Peer.space_id peer);
   check string "attachment matches the declared name" "SDK Space" (Peer.space peer).name;
@@ -126,7 +126,7 @@ let test_the_space_opens_by_name_in_its_profile_and_is_held_by_number () =
     [ "space.named \"SDK Space\""; "space.open \"SDK Space\" in \"p0\""; "space.profile 51"; "tabs.list 51"; "space.finish 51" ]
     (List.rev_map rendered !spaces);
   let refused ~admission ~run = Peer.open_space ~run_native:(fun _ -> Error (Peer.Unstarted "no native command in this fixture"))
-    ~downloads:no_downloads ~now ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) ~admission ~run in
+    ~downloads:no_downloads ~now ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) ~admission ~run in
   let user = refused ~admission:(Browser_configuration.Agent_space 7)
     ~run:(fun ~window_s:_ _ -> answered (obj ["spaceId",`Int 7;"name",str "SDK Space";"ownership",str "user"])) in
   check bool "a space the operator owns is refused" true (Result.is_error user);
@@ -153,7 +153,7 @@ let test_exact_numeric_space_resume () =
   let open_reference ?(named=fun () -> answered (`List [])) ?(profile=fun () -> answered (`List [str "p0"])) admission reply =
     calls:=[]; profile_reads:=0;
     Peer.open_space ~run_native:(fun _ -> Error (Peer.Unstarted "no native action in attachment test"))
-      ~downloads:no_downloads ~now ~version:"fixture" ~capture_directory:(capture_directory ()) ~admission
+      ~downloads:no_downloads ~now ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) ~admission
       ~run:(fun ~window_s script ->
         let sent=sent_of ~window_s script in
         (match sent.step with
@@ -310,7 +310,7 @@ let test_a_declared_space_opens_under_node_whether_or_not_it_exists () =
     Ok output in
   let open_declared name profile = Peer.open_space ~downloads:no_downloads ~run
     ~run_native:(fun _ -> Error (Peer.Unstarted "no native command in this fixture")) ~now
-    ~admission:(profiled name profile) ~version:"0.6.4.31" ~capture_directory:directory in
+    ~admission:(profiled name profile) ~browser:Browser_lane.Ego_lite ~version:"0.6.4.31" ~capture_directory:directory in
   let operators = row 3 "operator work" "Profile 1" "user" and keepers = row 28 "masc-keepers" "Default" "agent" in
   listing [operators; keepers];
   (match open_declared "masc-keepers" "Default" with
@@ -476,7 +476,7 @@ const taskSpace=async()=>({spaceId:51,ownership:%s,
 |js} (Yojson.Safe.to_string (str !owner)) in
     output:=in_node (shim^script);Ok !output in
   let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore(dispatch peer Live.Tabs_list (obj []));
   let activate ()=dispatch peer Live.Page_interact (interact_args Lane.Activate_tab) in
@@ -522,7 +522,7 @@ let test_a_snapshot_reads_egos_own_tree () =
       output := in_node (snapshot_stand_in !text ^ script);
       Ok !output
     | other -> failf "unexpected step %s" other in
-  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let snapshot ?(tab_id=1) ?(max_chars=1000) scope =
@@ -596,7 +596,7 @@ const taskSpace=async id=>({spaceId:id,name:'SDK Space',ownership:%s,
         "receipt",obj [];"error",str "native drag interrupted";"tab",obj ["url",str observed_url;"title",str "Slack"]])
     | other -> failf "unexpected control wait step %s" other in
   let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   let wait options=dispatch peer Live.Page_act (obj ["action",str "wait_for_control";"controlOptions",options]) in
   let seen ()=match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
@@ -666,7 +666,7 @@ const taskSpace=async id=>({spaceId:id,name:'SDK Space',ownership:%s,
         "receipt",obj [];"error",str "native drag interrupted";"tab",obj ["url",str "https://mail.example/";"title",str "Mail"]])
     | other -> failf "unexpected Page management step %s" other in
   let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   let act control=dispatch peer Live.Page_act (act_args (Lane.Action.Control control)) in
   let adopt=Lane.Action.Adopt_tab {tab_id=1;label=Some "borrowed"} and release=Lane.Action.Release_tab 1 in
@@ -772,7 +772,7 @@ const taskSpace=async reference=>{
     calls:=List.map text (Yojson.Safe.Util.to_list (field "seen" state));
     Ok output in
   let open_peer ()=match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
     | Ok peer->peer | Error detail->fail detail in
   let served label=function Ok value->value|other->failf "%s was %s" label (failure_kind other) in
   let peer=open_peer () in
@@ -851,7 +851,7 @@ let test_the_space_goes_to_the_operator_and_back () =
     match sent.step with
     | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str !ownership])
     | _ -> output := in_node (control_stand_in ~ownership:!ownership ~user_page:!user_page ^ script); Ok !output in
-  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   let seen () = match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
     | Some line -> after ~prefix:"seen " line
@@ -911,7 +911,7 @@ let test_the_space_goes_to_the_operator_and_back () =
     (contains (before_effect "a needless take-over" (act Lane.Action.Take_over)) "already holds");
   check string "and ego is not asked to take it" "[]" (seen ());
   let open_owned_by owner = Peer.open_space ~run_native:(fun _ -> Error (Peer.Unstarted "no native command in this fixture")) ~downloads:no_downloads ~run:(fun ~window_s:_ _ -> answered (obj ["spaceId",`Int 52;"name",str "SDK Space";"ownership",str owner]))
-      ~now ~admission:(Browser_configuration.Agent_space 52) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) in
+      ~now ~admission:(Browser_configuration.Agent_space 52) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) in
   check bool "a space handed to the operator still opens, so take_over can bring it back" true
     (Result.is_ok (open_owned_by "agentDelegatedToUser"));
   check bool "a space the operator made does not" true (Result.is_error (open_owned_by "user"))
@@ -1046,7 +1046,7 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');const row={id:%d,name
     | "space.hand_off" -> answered (obj ["spaceId",`Int 51;"spaceName",str "SDK Space"])
     | other -> failf "unexpected Space status fixture step %s" other in
   let peer=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
-    ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
+    ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture"
     ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
     | Ok peer -> peer | Error detail -> fail detail in
   check bool "attachment metadata is retained" true (Option.is_some (Peer.space_observation peer));
@@ -1116,7 +1116,7 @@ const listTaskSpaces=async()=>{seen.push('listTaskSpaces');return %s;};
       output:=in_node (shim ^ script);Ok !output
     | other -> failf "unexpected listing fixture step %s" other in
   let peer=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
-    ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
+    ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture"
     ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
     | Ok peer -> peer | Error detail -> fail detail in
   let listing ()=dispatch peer Live.Page_act (obj ["action",str "list_spaces"]) in
@@ -1200,7 +1200,7 @@ let test_a_space_that_did_not_open_is_looked_up_once () =
            obj ["spaceId",`Int id;"name",str "SDK Space";"ownership",str "agent"]) ids)))
     | other -> failf "unexpected step %s" other in
   let peer=match Peer.open_space ~run ~run_native:(run ~window_s:0.) ~now
-    ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture"
+    ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture"
     ~capture_directory:(capture_directory ()) ~downloads:no_downloads with
     | Ok peer -> peer | Error detail -> fail detail in
   let presence ()=(Peer.space_presence peer).state in

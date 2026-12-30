@@ -1,13 +1,14 @@
 module Addon_setup = Masc.Browser_addon_setup
 module Ego_setup = Masc.Browser_lane_ego_setup
 
-type mode = Addon | Ego
+(* [Source] writes the table one browser source starts from. *)
+type mode = Addon | Source of Browser_lane.Backend.t
 
-let all_modes = [ Addon; Ego ]
+let all_modes = Addon :: List.map (fun source -> Source source) Browser_lane.Backend.all
 
 let mode_name = function
   | Addon -> "addon"
-  | Ego -> "ego"
+  | Source source -> Browser_lane.Backend.to_wire source
 
 let refuse_with status message =
   prerr_endline message;
@@ -36,15 +37,16 @@ let misplaced ~modes options =
        else None)
     options
 
-let ego_plan ~modes ~store ~ego_command =
-  if not (List.mem Ego modes)
-  then Ok None
-  else
+let source_plan ~store = function
+  | None -> Ok None
+  | Some (source, command) ->
     Ego_setup.plan
-      ~find_ego:Ego_setup.installed_ego
-      { Ego_setup.store; command = ego_command }
+      ~find:(fun () -> Ego_setup.installed source)
+      { Ego_setup.store; source; command }
     |> Result.map Option.some
-    |> Result.map_error Ego_setup.error_message
+    |> Result.map_error (Ego_setup.error_message ~source)
+
+let table_path source = Browser_configuration.source_path (Masc.Browser_ego_installation.table source)
 
 let describe_space = function
   | Browser_configuration.Profiled_space { name; profile_id } ->
@@ -52,49 +54,53 @@ let describe_space = function
   | Agent_space id -> Printf.sprintf "#%d (existing agent Space)" id
   | Claim_operator_space id -> Printf.sprintf "#%d (the operator's, claimed when the Keeper asks)" id
 
-let print_space = function
-  | None -> print_endline "  space    none declared; add a [browser.live.ego.space] table to runtime.toml"
+let print_space source = function
+  | None -> Printf.printf "  space    none declared; add a [%s.space] table to runtime.toml\n" (table_path source)
   | Some space -> Printf.printf "  space    %s\n" (describe_space space)
 
-(* Without a mode nothing is written: this says which ego lite task space
-   runtime.toml declares. *)
+(* Without a mode nothing is written: this says which task space runtime.toml
+   declares for each browser source. *)
 let show ~base_path ~(store : Masc.Runtime_table_edit.store) =
   Printf.printf "Browser lane for %s\n" base_path;
   (match store.observe () with
    | Error (Masc.Runtime_table_edit.Missing _) ->
-     Printf.printf "%s is not there yet; --mode ego writes its [browser.live.ego] table.\n" store.path
+     Printf.printf "%s is not there yet; run masc init first.\n" store.path
    | Error (Masc.Runtime_table_edit.Unreadable { reason; _ }) ->
      Printf.printf "%s cannot be read: %s\n" store.path reason
    | Ok observation ->
      (match Browser_configuration.of_text observation.Runtime_config_projection.source_text with
       | Error detail -> Printf.printf "%s does not parse: %s\n" store.path detail
-      | Ok { Browser_configuration.live_ego = None } ->
-        Printf.printf "%s has no [browser.live.ego] table; --mode ego writes it.\n" store.path
-      | Ok { Browser_configuration.live_ego = Some { command; space } } ->
-        Printf.printf "[browser.live.ego] in %s:\n" store.path;
-        Printf.printf "  command  %s\n" command;
-        print_space space));
+      | Ok configuration ->
+        List.iter (fun source ->
+          let path = table_path source in
+          match Browser_configuration.source_table (Masc.Browser_ego_installation.table source) configuration with
+          | None ->
+            Printf.printf "%s has no [%s] table; --mode %s writes it.\n" store.path path
+              (mode_name (Source source))
+          | Some { Browser_configuration.command; space } ->
+            Printf.printf "[%s] in %s:\n" path store.path;
+            Printf.printf "  command  %s\n" command;
+            print_space source space) Browser_lane.Backend.all));
   0
 
 let ego_key_names keys = String.concat ", " (List.map Ego_setup.key_name keys)
 
-let print_ego ~runtime_config_path plan =
-  let { Browser_configuration.command; space } = Ego_setup.table plan in
-  print_endline "";
-  (match Ego_setup.change plan with
-   | Ego_setup.Created -> Printf.printf "Wrote [browser.live.ego] to %s:\n" runtime_config_path
-   | Ego_setup.Updated keys ->
-     Printf.printf "Changed %s in [browser.live.ego] of %s:\n" (ego_key_names keys) runtime_config_path
-   | Ego_setup.Unchanged ->
-     Printf.printf
-       "[browser.live.ego] in %s was already there and is left as it is. To change the \
-        command, name it with --ego-command:\n"
-       runtime_config_path);
-  Printf.printf "  command  %s\n" command;
-  print_space space;
-  Option.iter (fun (version, engine) -> Printf.printf "  answered ego lite %s, Chromium %s\n" version engine)
-    (Ego_setup.versions plan);
-  print_endline "";
+let print_next ~command : Browser_lane.Backend.t -> unit = function
+  | Masc ->
+    print_endline "Next, for masc's own browser:";
+    print_endline
+      "  Restart the MASC server to load runtime.toml. The Add-on then starts the browser and \
+       opens the Space. While ego lite serves a connection too, an automatic choice takes ego \
+       lite; this browser is taken when it has none.";
+    Printf.printf
+      "  Sign in to the sites the Keepers work on: %s login URL\n\
+      \  It opens this browser's own profile in an ordinary window, and the sign-ins stay there. \
+       Close that window before a Keeper uses the browser.\n"
+      (Filename.quote command);
+    print_endline
+      "Keepers act with the cookies of that profile: they can read and post as whoever is \
+       signed in there."
+  | Ego ->
   print_endline "Next, for the ego lite task spaces:";
   print_endline
     "  Restart the MASC server to load runtime.toml. A browser Add-on that was attached \
@@ -112,6 +118,31 @@ let print_ego ~runtime_config_path plan =
   print_endline
     "Keepers act only on the pages the space opens, with the cookies of your ego lite \
      profile: they can read and post as you on the sites you are logged in to there."
+
+let print_source ~runtime_config_path ~source plan =
+  let { Browser_configuration.command; space } = Ego_setup.table plan in
+  let path = table_path source in
+  print_endline "";
+  (match Ego_setup.change plan with
+   | Ego_setup.Created -> Printf.printf "Wrote [%s] to %s:\n" path runtime_config_path
+   | Ego_setup.Updated keys ->
+     Printf.printf "Changed %s in [%s] of %s:\n" (ego_key_names keys) path runtime_config_path
+   | Ego_setup.Unchanged ->
+     Printf.printf
+       "[%s] in %s was already there and is left as it is. To change the command, name it \
+        with --%s-command:\n"
+       path runtime_config_path (mode_name (Source source)));
+  Printf.printf "  command  %s\n" command;
+  print_space source space;
+  Option.iter (fun (version, engine) ->
+      Printf.printf "  answered %s %s, Chromium %s\n"
+        (match source with
+         | Browser_lane.Backend.Ego -> "ego lite"
+         | Masc -> Masc.Browser_runtime_dependencies.(name Masc_browser))
+        version engine)
+    (Ego_setup.versions plan);
+  print_endline "";
+  print_next ~command source
 
 (* Every route runs in a browser Add-on, one per source, so every mode
    declares the sources the workspace runs. *)
@@ -194,10 +225,9 @@ let addon_plan_status : Addon_setup.error -> int = function
    its declaration's enabled. The second list holds the sources that run
    only once this run writes their table. *)
 let addon_sources ~(configuration : Browser_configuration.t) ~modes =
-  let table_present : Browser_lane.Backend.t -> bool = function
-    | Ego -> Option.is_some configuration.live_ego in
-  let written_here : Browser_lane.Backend.t -> bool = function
-    | Ego -> List.mem Ego modes in
+  let table_present source =
+    Option.is_some (Browser_configuration.source_table (Masc.Browser_ego_installation.table source) configuration) in
+  let written_here source = List.mem (Source source) modes in
   let sources = List.filter (fun backend -> table_present backend || written_here backend)
       Browser_lane.Backend.all in
   sources, List.filter (fun backend -> written_here backend && not (table_present backend)) sources
@@ -237,7 +267,7 @@ let install
       ~(store : Masc.Runtime_table_edit.store)
       ~modes
       ~addon_choice
-      ~ego_command
+      ~table
   =
   (* Every refusal of the modes' own steps comes before the first write. The
      browser Add-on step refuses what it can there too, and the rest after it
@@ -245,29 +275,28 @@ let install
   let planned =
     let refused result = Result.map_error (fun message -> 1, message) result in
     let* addon = plan_addon ~base_path ~store ~modes addon_choice in
-    let* ego = refused (ego_plan ~modes ~store ~ego_command) in
-    Ok (addon, ego)
+    let* source = refused (source_plan ~store table) in
+    Ok (addon, source)
   in
   match planned with
   | Error (status, message) -> refuse_with status message
-  | Ok (addon, ego) ->
-    (* Write the ego table, then the browser source's package and declaration.
+  | Ok (addon, source_table) ->
+    (* Write the table, then the browser source's package and declaration.
        A source whose table this run writes is declared only once that table
        is written, since its worker fails without it. A refusal retains what
        was completed before it. Setup does not attach the browser Add-on or
        start its browser. *)
     let written, refusal =
-      match ego with
-      | None -> None, None
-      | Some plan ->
+      match table, source_table with
+      | None, (None | Some _) | Some _, None -> None, None
+      | Some (source, _), Some plan ->
         (match Ego_setup.apply plan with
-         | Ok () -> Some plan, None
-         | Error error -> None, Some (Ego_setup.error_message error))
+         | Ok () -> Some (source, plan), None
+         | Error error -> None, Some (Ego_setup.error_message ~source error))
     in
-    Option.iter (print_ego ~runtime_config_path:store.path) written;
-    let table_written : Browser_lane.Backend.t -> bool = function
-      | Ego -> Option.is_some written
-    in
+    Option.iter (fun (source, plan) ->
+      print_source ~runtime_config_path:store.path ~source plan) written;
+    let table_written source = Option.equal ( = ) (Option.map fst written) (Some source) in
     let addon =
       match addon with
       | Not_run -> Ok ()
@@ -302,26 +331,22 @@ let install
      | None, Error message -> refuse message
      | None, Ok () -> 0)
 
-(* The modes that write a table of runtime.toml. *)
-let writes_a_table = function
-  | Ego -> true
-  | Addon -> false
-
 let run
       ~base_path
       ~runtime_config_path
       ~server_port
       ~modes:requested
       ~no_addon
-      ~ego_command
+      ~commands
   =
   let modes = List.filter (fun mode -> List.mem mode requested) all_modes in
+  let sources = List.filter_map (function Source source -> Some source | Addon -> None) modes in
   match
     misplaced
       ~modes
-      [ "--ego-command", Option.is_some ego_command, [ Ego ]
-      ; "--no-addon", no_addon, [ Ego ]
-      ]
+      (List.map (fun (source, command) ->
+          "--" ^ mode_name (Source source) ^ "-command", Option.is_some command, [ Source source ]) commands
+       @ [ "--no-addon", no_addon, List.map (fun source -> Source source) Browser_lane.Backend.all ])
   with
   | Some message -> refuse message
   | None ->
@@ -329,7 +354,13 @@ let run
      | [] -> show ~base_path ~store:(Masc.Runtime_table_edit.file_store ~runtime_config_path)
      | _ :: _ when List.mem Addon modes && no_addon ->
        refuse "--no-addon contradicts --mode addon."
+     | _ :: _ when List.compare_length_with sources 1 > 0 ->
+       refuse
+         (Printf.sprintf "%s each write a table of runtime.toml. Run this once for each."
+            (String.concat " and " (List.map (fun source -> "--mode " ^ mode_name (Source source)) sources)))
      | _ :: _ ->
+       let table = List.nth_opt sources 0
+         |> Option.map (fun source -> source, Option.join (List.assoc_opt source commands)) in
        let install_with store =
          install
            ~base_path
@@ -339,10 +370,10 @@ let run
              (if List.mem Addon modes then Require_addon
               else if no_addon then Skip_addon
               else Offer_addon)
-           ~ego_command
+           ~table
        in
        let file = Masc.Runtime_table_edit.file_store ~runtime_config_path in
-       if not (List.exists writes_a_table modes)
+       if Option.is_none table
        then install_with file
        else
          (* RFC-0482 §3.2: while the process that holds the workspace lease
@@ -391,8 +422,9 @@ let cmd =
              browser source the workspace runs to .masc/packages/browser-<source> and \
              declares it when no declaration of that source exists, which every other \
              mode also does; ego writes the [browser.live.ego] table so the browser \
-             Add-on serves ego lite task spaces. Give it more than once for more than \
-             one. Without a mode nothing is written and the current state is printed.")
+             Add-on serves ego lite task spaces; masc writes the [browser.live.masc] table \
+             so it serves the Chromium masc runs itself. addon can be given beside one of \
+             the others. Without a mode nothing is written and the current state is printed.")
   in
   let ego_command =
     Arg.(
@@ -406,6 +438,18 @@ let cmd =
              the first ego-browser that answers --version, on PATH or in ~/.local/bin. It \
              must answer with ego lite's and Chromium's versions. A table that is already \
              there keeps its value unless this is given.")
+  in
+  let masc_command =
+    Arg.(
+      value
+      & opt (some string) None
+      & info
+          [ "masc-command" ]
+          ~docv:"FILE"
+          ~doc:
+            "With --mode masc, the masc-browser executable, an absolute path. By default \
+             the first masc-browser that answers --version, on PATH or in ~/.local/bin. A \
+             table that is already there keeps its value unless this is given.")
   in
   let no_addon =
     Arg.(
@@ -430,8 +474,8 @@ let cmd =
              "Every route runs in a browser Lane Add-on, one per browser source, so every \
               mode also writes the package of each source the workspace runs to \
               .masc/packages/browser-<source> and, when the workspace has no declaration of \
-              that source, creates browser-<source>.toml in its Lane directory: ego \
-              when runtime.toml has its table or the mode writes it. A source \
+              that source, creates browser-<source>.toml in its Lane directory. A source \
+              runs when runtime.toml has its table or the mode writes it. A source \
               whose table the mode writes is declared once that table is written. A declaration's enabled switches its source on or off. An existing \
               declaration is left as it is. \
               The server attaches the Add-ons when it starts and on its maintenance pass. \
@@ -444,7 +488,12 @@ let cmd =
               the Profile it lives in. An existing table keeps its values unless they are \
               named. The server reads the table when it starts."
          ; `P
-             "While a server holds this workspace and announces its port, the ego table \
+             "--mode masc writes [browser.live.masc]: the masc-browser the browser Add-on \
+              runs, and the Space masc in that browser's one Profile, so the Add-on starts \
+              without another edit. masc-browser login URL signs that Profile in. An \
+              automatic choice takes ego lite while it serves a connection."
+         ; `P
+             "While a server holds this workspace and announces its port, the table \
               is planned against the runtime.toml the server holds and saved through it; \
               with nothing holding the workspace it is written to the file. The server's \
               port is MASC_HTTP_PORT, the workspace's saved port or the default. While \
@@ -454,7 +503,7 @@ let cmd =
          ])
     Term.(
       const (fun base_path requested_base_path modes no_addon
-                  ego_command ->
+                  ego_command masc_command ->
         run
           ~base_path
           (* The file the server and masc doctor read. *)
@@ -465,9 +514,11 @@ let cmd =
             (Masc_cli_workspace.resolve_connection_port requested_base_path None
              |> Result.map Workspace_connection.to_int
              |> Result.map_error Workspace_connection.error_message)
-          ~modes ~no_addon ~ego_command)
+          ~modes ~no_addon
+          ~commands:[ Browser_lane.Backend.Ego, ego_command; Browser_lane.Backend.Masc, masc_command ])
       $ Masc_cli_workspace.base_path
       $ Masc_cli_workspace.requested_base_path
       $ modes
       $ no_addon
-      $ ego_command)
+      $ ego_command
+      $ masc_command)

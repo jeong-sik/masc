@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 MASC = Path(sys.argv.pop(1)).resolve()
@@ -163,6 +164,34 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         self.assertEqual(declared(base), ["browser-ego.toml"])
         self.assertTrue((package(base, "ego") / "lane.toml").is_file())
 
+    # masc's own browser needs nothing of the operator's: one run writes a
+    # table that starts, beside the ego lite table that is there.
+    def test_the_masc_route_writes_a_source_that_starts(self):
+        root = self.scratch()
+        base = workspace(root)
+        runtime_toml(base).write_text(RUNTIME_TOML + EGO_TABLE)
+        own = root / "home/.local/bin/masc-browser"
+        own.parent.mkdir(parents=True)
+        own.write_text("#!/bin/sh\nprintf '%s\\n' 'masc-browser 0.1.0' '  chromium 159.0.8154.59'\n")
+        own.chmod(0o755)
+        result = masc(root, "--base-path", str(base), "--mode", "masc")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        live = tomllib.loads(runtime_toml(base).read_text())["browser"]["live"]
+        self.assertEqual(live["masc"], {"command": str(own), "space": {"name": "masc", "profile": "Default"}})
+        self.assertEqual(live["ego"], tomllib.loads(EGO_TABLE)["browser"]["live"]["ego"])
+        self.assertEqual(declared(base), ["browser-ego.toml", "browser-masc.toml"])
+        self.assertTrue((package(base, "masc") / "lane.toml").is_file())
+        self.assertTrue((package(base, "masc") / "skills/browser-ego/SKILL.md").is_file(), "the tools are described")
+
+    def test_two_tables_take_two_runs(self):
+        root = self.scratch()
+        base = workspace(root)
+        before = runtime_toml(base).read_text()
+        result = masc(root, "--base-path", str(base), "--mode", "ego", "--mode", "masc",
+                      "--ego-command", str(fake_ego(root / "ego")))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(runtime_toml(base).read_text(), before)
+
     def test_no_addon_leaves_the_addon_alone(self):
         root = self.scratch()
         base = workspace(root)
@@ -256,6 +285,7 @@ class BrowserLaneSetupCommand(unittest.TestCase):
         before = runtime_toml(base).read_text()
         for arguments, sentence in (
             (("--mode", "addon", "--ego-command", "/bin/sh"), "--ego-command only applies with --mode ego"),
+            (("--mode", "ego", "--masc-command", "/bin/sh"), "--masc-command only applies with --mode masc"),
         ):
             with self.subTest(arguments):
                 result = masc(root, "--base-path", str(base), *arguments)

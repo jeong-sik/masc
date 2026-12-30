@@ -67,7 +67,7 @@ let test_an_installation_declares_its_own_space () =
   let module I=Masc.Browser_ego_installation in
   let default={Browser_configuration.command="/opt/ego-browser";space=Some (profiled "workspace" "p0")} in
   let served admission=Ok {Browser_configuration.executable="/opt/ego-browser";admission} in
-  let resolve ?(default=default) fields=Result.bind (I.target (`Assoc fields)) (I.resolve ~default) in
+  let resolve ?(default=default) fields=Result.bind (I.target (`Assoc fields)) (I.resolve ~backend:B.Backend.Ego ~default) in
   check bool "omission alone serves the workspace Space" true (resolve []=served (profiled "workspace" "p0"));
   check bool "an installation's Space replaces the workspace one" true
     (resolve ["space",`Assoc ["name",`String "first Goal";"profile",`String "p1"]]=served (profiled "first Goal" "p1"));
@@ -839,7 +839,7 @@ let scenario mode =
           check bool "explicit completion ran" true (finished ());
           check bool "retirement cleans a confirmed closed Space" true (dispatch W.Retire = W.Receipt));
         check bool "no client is left" true (B.connected_clients () = []))) in
-      let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {Browser_configuration.executable=command; admission=declared_space mode} work; None with
+      let failure = try Ego.run ~backend:Browser_lane.Backend.Ego ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {Browser_configuration.executable=command; admission=declared_space mode} work; None with
         | Invalid_argument detail | Sys_error detail -> Some detail in
       (match mode, failure with
        | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again"

@@ -1,0 +1,14 @@
+### Added
+
+- Keepers can use a Chromium that MASC runs itself. `masc browser-lane-setup
+  --mode masc` writes `[browser.live.masc]` and declares its Add-on. It answers
+  the same browser tools as ego lite, and is chosen when ego lite has no ready
+  connection. Its program is `tools/browser` of the sources, with sign-ins of
+  its own (`tools/browser/cli.ts login <url>`).
+
+### Changed
+
+- A browser installation that cannot be read holds back the commands of its own
+  browser only.
+- `masc browser-lane-setup` without a mode prints the table of every browser
+  source.

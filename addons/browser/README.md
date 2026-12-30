@@ -1,8 +1,11 @@
 # Browser workers
 
-The browser source has its package here: `ego/`, with the id `browser-ego`.
-The package runs `masc-browser-addon-worker` as a native Add-on for the
-source its `lane.toml` names in `browser_backend`. The server finds the worker
+Each browser source has its package here: `ego/` (id `browser-ego`) for ego
+lite, and `masc/` (id `browser-masc`) for the Chromium that MASC runs itself
+(`tools/browser`). Both speak to their browser through the same SDK, so setup
+writes the Skill of `ego/` into both packages. A package runs
+`masc-browser-addon-worker` as a native Add-on for the source its `lane.toml`
+names in `browser_backend`. The server finds the worker
 on its PATH, and `masc-native-addon-launcher` beside the masc executable or on
 its PATH.
 The host supplies the private socket, incarnation and message bound; package
@@ -24,8 +27,8 @@ release into its prefix beside masc. It does not declare the Add-on; a
 masc carries these packages. After installing, `install-local-build.sh` runs
 `masc browser-lane-setup --mode addon` for the workspace, and every other
 `browser-lane-setup` mode does the same, when `runtime.toml` has
-`[browser.live.ego]` or the run writes it. The source is declared once its
-table is written.
+`[browser.live.ego]` or `[browser.live.masc]`, or the run writes it. A source
+is declared once its table is written.
 
 - It writes each package to `<base-path>/.masc/packages/browser-<source>/`. An
   upgraded masc rewrites the files there, so the declaration does not change.
@@ -43,6 +46,12 @@ that source detached. `browser-lane-setup --no-addon` makes a mode other than
 
 Distinct Ego installations are routed by their observed client and native
 Space identities.
+
+What this file says of Ego installations and Spaces holds for each source by
+itself: Space numbers, controller conflicts and unread publishers of one browser
+say nothing of the other's. An automatic choice, and a new Space, take ego lite
+while it has a ready connection or a live installation of the operator's, and
+masc's own browser otherwise.
 
 An Ego installation can declare its own Space without changing the workspace's
 `[browser.live.ego]` table:
@@ -74,8 +83,8 @@ Discover the resulting live clients and retain the exact client UUID/Space.
 Distinct Spaces on distinct workers remain visible; an automatic ambiguous
 choice is refused. A UUID advertised by multiple controllers, or two controllers
 of the same native Space ID, is refused before Page dispatch. Space IDs are
-interpreted inside the single Ego native runtime this workspace serves; separate
-Ego runtimes need a distinct namespace before they can share this registry.
+interpreted inside one browser source, and a workspace serves one ego lite and one
+masc browser.
 
 `masc_browser_session action=bind_goal` can select an already observed Space for
 an existing Goal. It is selection metadata, not an ACL or a provisioning receipt.
@@ -87,8 +96,8 @@ not inherit a binding silently. Task completion requires a confirmed native
 retirement alone preserves an active Space, and an unknown finish is never replayed.
 
 An unreadable or unready live-source publisher can hide another controller of
-the same native Space. Until every live publisher's identity is observed, Ego
-commands and Goal pins are refused before dispatch, including exact-client and
+the same native Space. Until the identity of every live publisher of a source is
+observed, that source's commands and Goal pins are refused before dispatch, including exact-client and
 stored Goal routes. Cached
 `browser_document` reads preserve the same unknown-identity refusal.
 The host rechecks topology after snapshot I/O; this admission observation does

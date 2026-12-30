@@ -77,7 +77,7 @@ val end_session : session -> unit
     Screenshots pass through a private directory this run creates and
     removes. Downloads its agent pages start are saved under [downloads],
     the worker's download folder, and published through [owner]. *)
-val run : ?on_lane_ended:(unit -> unit) -> env:Eio_unix.Stdenv.base -> owner:Browser_addon_owner.t ->
+val run : ?on_lane_ended:(unit -> unit) -> backend:Browser_lane.Backend.t -> env:Eio_unix.Stdenv.base -> owner:Browser_addon_owner.t ->
   downloads:string ->
   Browser_configuration.served_ego -> (unit -> unit) -> unit
 (** [on_lane_ended] runs when a connection breaks after the run started: the

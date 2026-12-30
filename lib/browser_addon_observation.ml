@@ -5,14 +5,14 @@ type unavailable =
   | Ego_space_missing of { space : string; space_id : int; observed_at : float }
   | Ego_end_unconfirmed of { space : string; space_id : int; observed_at : float }
 let unavailable_to_json = function
-  | Ego_user_owned_name {space; ids; observed_at} -> `Assoc ["backend",`String "ego";
+  | Ego_user_owned_name {space; ids; observed_at} -> `Assoc [
       "reason",`String "user_owned_name";"space",`String space;
       "ids",`List (List.map (fun id -> `Int id) ids);
       "observedAt",`Float observed_at;"recheck",`String "take_over"]
-  | Ego_space_missing {space; space_id; observed_at} -> `Assoc ["backend",`String "ego";
+  | Ego_space_missing {space; space_id; observed_at} -> `Assoc [
       "reason",`String "space_missing";"space",`String space;"spaceId",`Int space_id;
       "observedAt",`Float observed_at;"recheck",`String "take_over"]
-  | Ego_end_unconfirmed {space; space_id; observed_at} -> `Assoc ["backend",`String "ego";
+  | Ego_end_unconfirmed {space; space_id; observed_at} -> `Assoc [
       "reason",`String "end_unconfirmed";"space",`String space;"spaceId",`Int space_id;
       "observedAt",`Float observed_at;"recheck",`String "take_over"]
 
@@ -27,10 +27,10 @@ let unavailable_of_json = function
     let invalid = Error "invalid unavailable browser backend" in
     (* Space 0 is one like any other: the first that ego made. *)
     let names_a_space id = Result.is_ok (Browser_configuration.validate_space_id id) in
-    (match List.assoc_opt "backend" fields, List.assoc_opt "reason" fields,
+    (match List.assoc_opt "reason" fields,
            List.assoc_opt "space" fields, seconds (List.assoc_opt "observedAt" fields),
            List.assoc_opt "recheck" fields with
-     | Some (`String "ego"), Some (`String reason), Some (`String space), Some observed_at,
+     | Some (`String reason), Some (`String space), Some observed_at,
        Some (`String "take_over") when space <> "" && Float.is_finite observed_at && observed_at >= 0. ->
        (match reason, List.assoc_opt "ids" fields, List.assoc_opt "spaceId" fields with
         | "user_owned_name", Some (`List rows), None ->
@@ -139,11 +139,11 @@ let read (output : Lane_addon_types.output) = match output.rows with
   | [] | _::_::_ -> Error "the browser observation does not hold exactly the browser worker row"
 
 let serves_live backend = Browser_lane.Backend.lane backend = Browser_lane.Lane_name.Live
-type live_conflict = Duplicate_client of Browser_lane.client_id | Duplicate_ego_space of int
+type live_conflict = Duplicate_client of Browser_lane.client_id | Duplicate_ego_space of Browser_lane.browser * int
 module Client_map = Map.Make (struct type t=Browser_lane.client_id let compare=compare end)
-module Space_map = Map.Make (Int)
+module Space_map = Map.Make (struct type t=Browser_lane.browser * int let compare=compare end)
 let ego_space_id (client:Browser_lane.client_info) = match client.transport,client.space with
-  | Browser_lane.Ego_task_space,Some space -> Some space.id
+  | Browser_lane.Ego_task_space,Some space -> Some (client.browser,space.id)
   | Ego_task_space,None -> None
 let live_conflicts clients =
   let duplicate = function None -> Some false | Some _ -> Some true in
@@ -155,25 +155,26 @@ let live_conflicts clients =
   (Client_map.bindings client_counts |> List.filter_map (fun (id,duplicate) ->
     if duplicate then Some (Duplicate_client id) else None)) @
   (Space_map.bindings space_counts |> List.filter_map (fun (id,duplicate) ->
-    if duplicate then Some (Duplicate_ego_space id) else None))
+    if duplicate then Some (Duplicate_ego_space (fst id,snd id)) else None))
 let conflicts_with (client:Browser_lane.client_info) = function
   | Duplicate_client id -> client.client_id=id
-  | Duplicate_ego_space id -> ego_space_id client=Some id
+  | Duplicate_ego_space (browser,id) -> ego_space_id client=Some (browser,id)
 let conflict_message = function
   | Duplicate_client id -> "Browser client " ^ Browser_lane.client_id_to_string id ^ " is advertised by multiple browser controllers"
-  | Duplicate_ego_space id -> Printf.sprintf "Ego Space %d is advertised by multiple browser controllers; no input was dispatched" id
+  | Duplicate_ego_space (browser,id) -> Printf.sprintf "Space %d of %s is advertised by multiple browser controllers; no input was dispatched"
+      id (Browser_lane.browser_name browser)
 type client_observation = Observed_clients of Browser_lane.client_info list | Unobserved_clients
-type ego_identity_knowledge = Known_ego_identities | Unknown_ego_identities
+type ego_identity_knowledge = { unobserved : Browser_lane.browser list }
 let ego_identity_knowledge observations =
-  if List.exists (function
-    | backend,Unobserved_clients -> serves_live backend
-    | _,Observed_clients _ -> false) observations
-  then Unknown_ego_identities else Known_ego_identities
+  {unobserved=List.filter_map (function
+    | backend,Unobserved_clients when serves_live backend -> Some (Browser_lane.browser_of_backend backend)
+    | _,(Unobserved_clients|Observed_clients _) -> None) observations}
+let identities_known knowledge browser = not (List.mem browser knowledge.unobserved)
 let check_ego_identity knowledge (client:Browser_lane.client_info) =
-  match knowledge,client.transport with
-  | Unknown_ego_identities,Browser_lane.Ego_task_space ->
+  match client.transport with
+  | Browser_lane.Ego_task_space when not (identities_known knowledge client.browser) ->
       Error "live browser controller identities are incomplete; the Ego Space may have another controller, so no browser command was dispatched"
-  | Known_ego_identities,Ego_task_space -> Ok ()
+  | Ego_task_space -> Ok ()
 let merge workers =
   let live=List.filter_map (fun (backend,published) -> if serves_live backend then published else None) workers in
   let clients=List.concat_map (fun published -> published.clients) live in

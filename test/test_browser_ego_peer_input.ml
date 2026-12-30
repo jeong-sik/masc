@@ -850,7 +850,7 @@ let test_a_snapshot_target_is_found_by_ego_and_checked_first () =
       output := in_node (target_stand_in ~url:!url ~blocked:!blocked ~act:!act ^ script);
       Ok !output
     | other -> failf "unexpected step %s" other in
-  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let printed prefix = match List.find_opt (String.starts_with ~prefix) (String.split_on_char '\n' !output) with
@@ -1098,7 +1098,7 @@ let test_dialog_scripts_in_node () =
         | Some value -> "page.acceptDialog = page.dismissDialog = async () => " ^ value ^ ";\n" in
       output := in_node (dialog_stand_in ~open_ ~opening ~opens_on ~canned:(canned step) ^ answer ^ script);
       Ok !output in
-  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let seen () = match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
@@ -1191,7 +1191,7 @@ let test_the_press_scripts_answer_for_the_release_in_node () =
     | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
     | "tabs.list" -> answered tabs
     | _ -> output := in_node (press_stand_in ~fails:!fails ^ script); Ok !output in
-  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
     | Ok peer -> peer | Error detail -> fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let seen () = match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
@@ -1260,7 +1260,7 @@ const taskSpace = async () => ({ownership:'agent',
       output:=in_node (shim ^ script ^ "\nconsole.log('evaluation-calls '+JSON.stringify(seen));");
       Ok !output in
     let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native ~now
-        ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+        ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
       | Ok peer -> peer | Error detail -> fail detail in
     ignore (dispatch peer Live.Tabs_list (obj []));
     let args=obj ["tabId",`Int 1;"expectedUrl",str "https://app.slack.com/";"maxChars",`Int 100;
@@ -1334,7 +1334,7 @@ const taskSpace = async () => ({ownership:'agent',
       output:=in_node (shim ^ script ^ "\nconsole.log('dialog-calls '+JSON.stringify(seen));");
       Ok !output in
     let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native ~now
-        ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+        ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
       | Ok peer -> peer | Error detail -> fail detail in
     ignore (dispatch peer Live.Tabs_list (obj []));
     let action=if stage="click" then obj ["method",str "click";"selector",str "#interrupt"]
@@ -1449,7 +1449,7 @@ let test_takeover_receipt_and_native_runner_preserve_pending_input () =
        | `Lost->Error (Peer.Unobserved "takeover effect ran but response was lost"))
     | step->failf "unexpected native step %s" step in
   let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native ~now
-      ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+      ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
     | Ok peer->peer | Error detail->fail detail in
   ignore (dispatch peer Live.Tabs_list (obj []));
   let input=obj ["tabId",`Int 1;"expectedUrl",str "https://app.slack.com/";"maxChars",`Int 100;
@@ -1675,7 +1675,7 @@ let test_explicit_completion_is_terminal_and_never_replayed () =
       | "space.finish" -> incr calls; reply sent
       | other -> failf "unexpected post-completion SDK call %s" other in
     let peer=match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
-        ~admission:(Browser_configuration.Agent_space 51) ~version:"fixture" ~capture_directory:(capture_directory ()) with
+        ~admission:(Browser_configuration.Agent_space 51) ~browser:Browser_lane.Ego_lite ~version:"fixture" ~capture_directory:(capture_directory ()) with
       | Ok peer -> peer | Error detail -> fail detail in
     check bool "active Space cannot justify retirement deletion" true (Result.is_error (Peer.retirement_settlement peer));
     let args=Browser_lane.Action.to_json (Control (Finish_space keep)) in

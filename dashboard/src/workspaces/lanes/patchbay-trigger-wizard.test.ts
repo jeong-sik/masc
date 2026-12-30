@@ -451,6 +451,7 @@ describe('the trigger wizard', () => {
           writes=${writes}
           onReplaced=${vi.fn()}
           onForget=${vi.fn()}
+          onUnconfirmed=${vi.fn()}
           onKey=${vi.fn()}
         />
       `

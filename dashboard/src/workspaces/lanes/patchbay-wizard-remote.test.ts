@@ -264,8 +264,104 @@ describe('the sending service, set up from the wizard', () => {
       />
     `)
 
-    return { view, registerPayloads }
+    return { view, registerPayloads, editor }
   }
+
+  it.each(['occupied', 'missing', 'appeared', 'changed', 'leave', 'read denied', 'write denied'] as const)(
+    'recovers an uncertain rotation without reusing the old key or replaying delivery (%s)', async scenario => {
+      const { view, registerPayloads, editor } = renderRemoteWizard()
+      await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+      const remote = await view.findByTestId('pb-wiz-remote-submit')
+      await act(async () => { fireEvent.click(remote) })
+      expect(view.getByTestId('pb-wiz-remote-receipt').textContent).toContain('#778899')
+      const example = () => view.getByTestId('pb-wiz-command').textContent
+      const blank = example()
+      const instructions = () => view.queryByRole('list', { name: '발신자 설정 순서' })
+      expect(instructions()).toBeTruthy()
+      fireEvent.click(view.getByTestId('pb-wiz-fill-secret'))
+      expect(example()).not.toBe(blank)
+      fireEvent.click(view.getByTestId('pb-wiz-replace-secret-toggle'))
+      const input = view.getByTestId('pb-wiz-replace-secret-input') as HTMLInputElement
+      const draft = 'new-fixture-key'
+      fireEvent.input(input, { target: { value: draft } })
+      const submit = async () => act(async () => { fireEvent.submit(input.form!) })
+      const writes: { key: string; create_only?: boolean; expected_source_revision: string }[] = []
+      let reads = 0
+      let resume!: () => void
+      const waiting = new Promise<void>(resolve => { resume = resolve })
+      const respond = globalThis.fetch
+      globalThis.fetch = vi.fn<typeof fetch>(async (target, init) => {
+        if (String(target).endsWith('/webhooks?installation_id=webhook')) {
+          reads++
+          if (scenario === 'leave' && reads === 2) await waiting
+          if (scenario === 'read denied' && reads === 2) return jsonResponse({ error: 'forbidden' }, 403)
+          const revision = scenario === 'changed' && reads === 2 ? 'rev-remote-2' : 'rev-remote-1'
+          const missing = scenario === 'missing' || (scenario === 'appeared' && reads === 1)
+          return editor.inventory('webhook', 'ops', revision, missing ? 'missing' : 'ready')
+        }
+        if (String(target).endsWith('/webhook-credentials') && init?.method === 'POST') {
+          writes.push(JSON.parse(String(init.body)))
+          if (writes.length === 1) {
+            if (scenario === 'write denied') return jsonResponse({ code: 'credential_exists', error: 'forbidden' }, 403)
+            if (scenario === 'missing') throw new TypeError('response lost')
+            return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'another' })
+          }
+        }
+        return respond(target, init)
+      })
+
+      await submit()
+      if (scenario === 'write denied') {
+        expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+        expect(view.queryByTestId('pb-wiz-replace-secret-input')).toBeNull()
+        expect(writes).toHaveLength(1)
+        expect(registerPayloads).toHaveLength(1)
+        return
+      }
+      expect(view.getByTestId('pb-wiz-replace-secret-input')).toBe(input)
+      expect(input.value).toBe(draft)
+      expect(input.type).toBe('password')
+      expect(view.queryByTestId('pb-wiz-fill-secret')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-clear-secret')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-remote-register')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-command')).toBeNull()
+      expect(instructions()).toBeNull()
+      await submit()
+      expect(reads).toBe(0)
+      const inspect = view.getByRole('button', { name: '키 상태만 확인' })
+      await act(async () => { fireEvent.click(inspect); fireEvent.click(inspect) })
+      expect(reads).toBe(1)
+      expect(writes).toHaveLength(1)
+      expect(instructions()).toBeNull()
+      expect(view.queryByTestId('pb-wiz-command')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
+      await submit()
+      expect(reads).toBe(2)
+      if (scenario === 'leave') {
+        await act(async () => { window.dispatchEvent(new Event('pagehide')); resume(); await waiting })
+        expect(input.value).toBe('')
+      }
+      if (scenario === 'occupied' || scenario === 'missing') {
+        expect(writes).toHaveLength(2)
+        expect(writes[1]).toMatchObject({ key: draft, expected_source_revision: 'rev-remote-1' })
+        expect(writes[1]?.create_only).toBe(scenario === 'missing' ? true : undefined)
+        expect(view.getByTestId('pb-wiz-test-poke')).toBeTruthy()
+        expect(instructions()).toBeTruthy()
+        expect(view.queryByTestId('pb-wiz-remote-receipt')).toBeNull()
+        fireEvent.click(view.getByTestId('pb-wiz-fill-secret'))
+        expect(example()).toContain(draft)
+      } else {
+        expect(writes).toHaveLength(1)
+        expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
+        if (scenario === 'changed' || scenario === 'read denied') {
+          expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+        }
+        if (scenario === 'appeared') expect(input.value).toBe(draft)
+      }
+      expect(registerPayloads).toHaveLength(1)
+    },
+  )
 
   it.each(['register', 'replace'] as const)('serializes Step 3 mutations when %s starts first', async first => {
     const { view } = renderRemoteWizard()

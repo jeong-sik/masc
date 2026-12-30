@@ -915,9 +915,10 @@ let unreadable_stores keepers =
      Keeper once for that reason, and once in each affected store. *)
   let add id state set causes =
     match state with
-    | Context.Unavailable { reason; _ } ->
+    | Context.Unavailable { reason; also; _ } ->
       let remember before = Some (Keeper_ids.add id (Option.value before ~default:Keeper_ids.empty)) in
-      Keeper_ids.add id set, Causes.update reason remember causes
+      let add_reason counts why = Causes.update why remember counts in
+      Keeper_ids.add id set, List.fold_left add_reason causes (reason :: also)
     | Context.Missing | Context.Available _ -> set, causes
   in
   let ordinary, bound, history, causes =
@@ -1197,7 +1198,9 @@ module Status = struct
     let kind = match reason with
       | Snapshot_read_failed -> "snapshot_read_failed"
       | History_read_failed -> "history_read_failed"
-      | History_incomplete -> "history_incomplete"
+      | History_unreadable_entries -> "history_unreadable_entries"
+      | History_head_unconfirmed -> "history_head_unconfirmed"
+      | History_sequence_unconfirmed -> "history_sequence_unconfirmed"
       | Store_mismatch -> "store_mismatch"
       | Writer_busy -> "writer_busy"
       | Writer_changed -> "writer_changed"

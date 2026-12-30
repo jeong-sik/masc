@@ -4,7 +4,9 @@
 type gap_reason =
   | Snapshot_read_failed
   | History_read_failed
-  | History_incomplete
+  | History_unreadable_entries
+  | History_head_unconfirmed
+  | History_sequence_unconfirmed
   | Store_mismatch
   | Writer_busy
   | Writer_changed
@@ -17,9 +19,16 @@ type gap_reason =
   | Writer_history_mismatch
   | Unconfirmed
 
-(** Only the reason may enter a workspace-wide count. The diagnostic
-    belongs to the existing scoped read of this store. *)
-type gap = { reason : gap_reason; detail : string }
+(** A read can fail several checks at once. The nonempty set of observed
+    reasons may be counted across Keepers. The diagnostic text belongs
+    only to the existing scoped read of this store. *)
+type gap = private
+  { reason : gap_reason
+  ; also : gap_reason list
+  ; detail : string
+  }
+
+val gap : ?also:gap_reason list -> gap_reason -> string -> gap
 
 (** What one read of one store saw. [Missing] is a store with no file, which
     the store reads as fresh empty state. *)

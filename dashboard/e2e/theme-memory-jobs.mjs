@@ -19,8 +19,14 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const seconds = 15 * 60
   const started = new Date(Date.parse(ended) - seconds * 1000).toISOString()
   const gaps = {
-    kind: 'partial', ordinary: 2, source_bound: 1, departures: 3,
-    causes: [{ kind: 'snapshot_read_failed', keepers: 2 }, { kind: 'history_read_failed', keepers: 1 }],
+    kind: 'partial', ordinary: 2, source_bound: 1, departures: 5,
+    causes: [
+      { kind: 'snapshot_read_failed', keepers: 2 },
+      { kind: 'history_read_failed', keepers: 1 },
+      { kind: 'history_unreadable_entries', keepers: 2 },
+      { kind: 'history_head_unconfirmed', keepers: 1 },
+      { kind: 'history_sequence_unconfirmed', keepers: 1 },
+    ],
   }
   const disabled = { subjects: 9, confirmed: 0 }
   const history = {
@@ -106,6 +112,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.deepEqual(await values('누적 분류'), recorded(history))
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('직전 수집'), previous)
+  assert(await row('직전 수집').getByText(/이전 근거를 철회하지 않습니다/).isVisible())
   assert.deepEqual(await recordTimes(), [history.since, history.latest.committed_at])
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')

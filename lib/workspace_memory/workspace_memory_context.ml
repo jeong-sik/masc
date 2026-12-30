@@ -259,7 +259,7 @@ let writer_gap ~mismatch ~detail (verdict : Keeper_memory_observation.assessment
       | Some Retired -> Writer_retired
       | None -> Unconfirmed
     in
-    Some { reason; detail }
+    Some (gap reason detail)
 ;;
 
 let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; journal; _ } : files) =
@@ -270,11 +270,17 @@ let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; j
       in
       revision, Librarian_log.snapshot_after line) journal.live
   in
-  let continuous = journal.suffix_covered && (not had_journal || Option.is_some named) in
+  (* These are the checks supplied to the inventory law. Keep all failed
+     checks from this read, including when a damaged entry also breaks the
+     sequence. A checkpoint may cover a valid suffix without a full past. *)
+  let interruptions =
+    let range = if journal.suffix_covered then [] else [History_sequence_unconfirmed] in
+    if had_journal && Option.is_none named then History_head_unconfirmed :: range else range
+  in
   let same (a : Agent_core.Checkpoint_objects.digest) (b : Agent_core.Checkpoint_objects.digest) =
     String.equal (a :> string) (b :> string)
   in
-  match Laws.inventory_read same file named continuous unreadable with
+  match Laws.inventory_read same file named (interruptions = []) unreadable with
   | Joined -> ordinary, departures
   | Current_only when not had_journal && Option.is_none named && unreadable = 0 ->
     (* A standalone snapshot is a valid source for current facts.
@@ -282,11 +288,18 @@ let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; j
     ordinary, Available { molted = []; absorbed = []; extent = Since_start [] }
   | Current_only ->
     let detail = "Memory history is incomplete. Earlier support remains unresolved." in
-    ordinary, Unavailable { reason = History_incomplete; detail }
+    let observed =
+      if unreadable = 0 then interruptions else History_unreadable_entries :: interruptions
+    in
+    let missing = match observed with
+      | reason :: also -> gap ~also reason detail
+      | [] -> gap Unconfirmed detail
+    in
+    ordinary, Unavailable missing
   | Split_store ->
     let detail = "Memory and its journal disagree. Recheck after recovery." in
-    let gap = { reason = Store_mismatch; detail } in
-    Unavailable gap, Unavailable gap
+    let mismatch = gap Store_mismatch detail in
+    Unavailable mismatch, Unavailable mismatch
 ;;
 
 (* The writer is asked on every read: it can stop vouching for files that did
@@ -303,7 +316,7 @@ let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
       | None -> ordinary
       | Some gap -> Unavailable gap
     in
-    (current, Unavailable { reason = History_read_failed; detail }), None
+    (current, Unavailable (gap History_read_failed detail)), None
   | Ok row ->
     let verdict = Keeper_memory_observation.assess_journal watch row.journal in
     match writer_gap ~mismatch:Writer_history_mismatch
@@ -429,7 +442,7 @@ let observe_statements ~base_path ~reads_keeper ~sources =
         | None -> Missing
   in
   observe_requested ~base_path ~reads_keeper ~sources ~project ~missing:Missing
-    ~unavailable:(Unavailable { reason = Unconfirmed; detail = "Cannot confirm the requested Keeper source." })
+    ~unavailable:(Unavailable (gap Unconfirmed "Cannot confirm the requested Keeper source."))
 ;;
 
 let read_keeper ~base_path ~keepers_dir ~journals keeper_id =

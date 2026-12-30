@@ -18,6 +18,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import uuid
 from unittest.mock import patch
 
 from setup_cli_fixtures import ModelServer, signed_in_client
@@ -162,6 +163,83 @@ class Screen(unittest.TestCase):
     def asked(self):
         return [[(step['model'], *step['accounts']) for step in request['steps']]
                 for request in self.calls('models', 'check')]
+
+
+class ModelReceipts(Screen):
+    def test_setup_pins_the_file_and_uses_a_fresh_id_for_each_operation(self):
+        self.workspace(found=[login('claude-code'), login('codex')])
+        self.connect('')
+        [save] = self.calls('models', 'connect')
+        [check] = self.calls('models', 'check')
+        self.assertEqual(save['expected_revision'], 'first')
+        self.assertEqual(check['expected_revision'], 'first+')
+        ids = {save['connection_id'], check['check_id']}
+        self.assertEqual(len(ids), 2)
+        self.assertTrue(all(uuid.UUID(value).version == 7 and str(uuid.UUID(value)) == value for value in ids))
+
+    def test_an_unknown_or_incomplete_batch_cannot_leave_any_model_ready(self):
+        self.workspace(**calling(CLAUDE, CODEX))
+        setup = SETUP.ModelStep(self.masc, self.root, PORT)
+        setup.look()
+
+        def corrupted(argv, request, waiting, on_line):
+            sent = json.loads(request)
+            first = dict(step=0, account='claude-code', answered=True, usable=True,
+                         model=None, seconds=0.5, check_id=sent['check_id'], source_revision=sent['expected_revision'])
+            other = dict(first, step=1, account='codex')
+            on_line(json.dumps(first))
+            if problem == 'repeated field':
+                on_line('{"step":1,' + json.dumps(other)[1:])
+            elif problem == 'duplicate step':
+                on_line(json.dumps(first))
+                on_line(json.dumps(other))
+            elif problem != 'stopped':
+                on_line(json.dumps(dict(other, **problem)))
+            return 0, [], ''
+
+        for problem in [
+            'stopped', 'repeated field', 'duplicate step', {'step': -1}, {'step': True}, {'step': 2},
+            {'account': 'claude-code'}, {'account': None}, {'usable': False}, {'answered': 1},
+            {'model': ' '}, {'code': 'timed_out'}, {'seconds': True}, {'seconds': -1}, {'seconds': float('inf')},
+            {'check_id': 'unstated'}, {'source_revision': 'another file'},
+        ]:
+            with self.subTest(problem=problem), patch.object(SETUP, 'run_masc', corrupted), typing(self, (), ()):
+                with self.assertRaises(SETUP.SetupError):
+                    setup.answered()
+                self.assertEqual(setup.answers, {})
+
+    def test_replies_cannot_authorize_an_account_that_was_not_sent(self):
+        self.workspace(found=[login('claude-code')])
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        run = SETUP.run_masc
+
+        def corrupted(argv, request, waiting, on_line):
+            if argv[2] != 'connect':
+                return run(argv, request=request, waiting=waiting, on_line=on_line)
+            sent = json.loads(request)
+            receipt = dict(ok=True, connection_id=sent['connection_id'], expected_revision=sent['expected_revision'],
+                           revision='second', accounts=[{'account': 'claude-code'}], undo=None,
+                           keys_left=[], warnings=[])
+            on_line(json.dumps(dict(receipt, **problem)))
+            return 0, [], ''
+
+        for problem in [
+            {'ok': False}, {'connection_id': 'other'}, {'expected_revision': 'moved'},
+            {'accounts': []}, {'accounts': [{'account': 'a'}, {'account': 'b'}]}, {'revision': 'first'},
+            {'error': 'unknown'}, {},  # Even a plausible response needs a matching read.
+        ]:
+            with self.subTest(problem=problem), patch.object(SETUP, 'run_masc', corrupted), typing(self, (), ()):
+                with self.assertRaises(SETUP.SetupError):
+                    step.connect(OWN_LOGINS[:1], [])
+        self.assertEqual(self.asked(), [])
+
+    def test_an_ambiguous_account_list_cannot_initiate_a_call(self):
+        self.workspace(**dict(calling(CLAUDE), accounts=[account('claude-code')] * 2))
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        with self.assertRaises(SETUP.SetupError):
+            step.look()
+        self.assertEqual(self.asked(), [])
 
 
 class OneStop(Screen):

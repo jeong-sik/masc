@@ -21,6 +21,7 @@ import termios
 import time
 import tty
 from urllib.parse import urlsplit
+import uuid
 
 
 class SetupError(Exception):
@@ -682,6 +683,55 @@ def serving_context(binary, kind, address, model, key=None):
         raise SetupError('MASC could not read what ' + model + ' takes: ' + said)
 
 
+def model_request_id():
+    """One UUIDv7 per request, including on Python 3.8–3.13 used by the installer."""
+    try:
+        if hasattr(uuid, 'uuid7'):
+            return str(uuid.uuid7())
+        # RFC 9562 §5.7. Unix milliseconds, then random bits except for version and variant.
+        raw = bytearray((time.time_ns() // 1_000_000).to_bytes(6, 'big') + os.urandom(10))
+        raw[6] = 0x70 | (raw[6] & 0x0f)
+        raw[8] = 0x80 | (raw[8] & 0x3f)
+        return str(uuid.UUID(bytes=bytes(raw)))
+    except (OSError, OverflowError, ValueError) as cause:
+        raise SetupError('Could not create a model request ID. Nothing was sent.') from cause
+
+
+def model_object(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate field in model reply')
+    return fields
+
+
+def nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def confirmed_answer(answer, account, check_id, revision):
+    """The CLI validates the provider result. Match its full verdict to this run of setup."""
+    if answer.get('check_id') != check_id or answer.get('source_revision') != revision:
+        return False
+    common = {'check_id', 'source_revision', 'step', 'answered', 'account', 'usable'}
+    if not common <= answer.keys() or type(answer['usable']) is not bool or type(answer['answered']) is not bool:
+        return False
+    shape = answer.keys() - common
+    if answer['account'] is None:
+        return (shape == {'refusals'} and not answer['answered'] and not answer['usable']
+                and isinstance(answer['refusals'], list) and bool(answer['refusals'])
+                and all(isinstance(row, dict) and nonblank(row.get('code')) for row in answer['refusals']))
+    if answer['account'] != account:
+        return False
+    if answer['answered']:
+        seconds = answer.get('seconds')
+        return (shape == {'model', 'seconds'} and answer['usable']
+                and (answer['model'] is None or nonblank(answer['model']))
+                and type(seconds) in (int, float) and 0 <= seconds <= sys.float_info.max)
+    return (shape == {'code', 'message', 'detail'} and nonblank(answer['code']) and nonblank(answer['message'])
+            and (answer['detail'] is None or isinstance(answer['detail'], str))
+            and answer['usable'] == (answer['code'] in ('rate_limited', 'quota_exhausted')))
+
+
 class ModelStep:
     """The models of a workspace while step 2 connects them: what `masc models
     found` said last, and what each account has answered since."""
@@ -699,7 +749,10 @@ class ModelStep:
         answers = []
 
         def read(line):
-            answers.append(json.loads(line))
+            answer = json.loads(line, object_pairs_hook=model_object)
+            if not isinstance(answer, dict):
+                raise ValueError('missing model reply')
+            answers.append(answer)
             # The last line of a command that stopped says why, and answers nothing.
             if on_answer is not None and 'error' not in answers[-1]:
                 on_answer(answers[-1])
@@ -712,6 +765,9 @@ class ModelStep:
             raise SetupError('masc models ' + command + ' did not answer with JSON')
         if code:
             answer = answers[-1] if answers else {}
+            if command == 'connect' and (not nonblank(answer.get('error')) or 'revision' in answer
+                                         or 'accounts' in answer or answer.get('ok') is True):
+                raise SetupError('The connection may have been saved. Check the account list before trying again.')
             raise Refused(answer.get('error') or said or 'masc models ' + command + ' stopped',
                           refusals=answer.get('refusals', ()))
         return answers
@@ -719,9 +775,23 @@ class ModelStep:
     # --- What is here
 
     def look(self):
-        [self.found] = self.models('found', waiting=lambda: 'Looking for logins, keys and model servers')
-        self.services = {row['service']: row for row in self.found['services']}
-        self.accounts = {row['name']: row for row in self.found['accounts']}
+        reports = self.models('found', waiting=lambda: 'Looking for logins, keys and model servers')
+        if len(reports) != 1 or not nonblank(reports[0].get('revision')):
+            raise SetupError('Could not identify the model settings in this workspace.')
+        found = reports[0]
+        try:
+            services = {row['service']: row for row in found['services']}
+            accounts = {row['name']: row for row in found['accounts']}
+            if (not isinstance(found['accounts'], list) or len(accounts) != len(found['accounts'])
+                    or not all(map(nonblank, accounts))
+                    or any(not nonblank(row.get('service')) or not nonblank(row.get('label'))
+                           or type(row.get('enabled')) is not bool for row in accounts.values())):
+                raise ValueError('ambiguous account')
+        except (KeyError, TypeError, ValueError):
+            raise SetupError('Could not identify the accounts in the model settings.')
+        if getattr(self, 'found', {}).get('revision') != found['revision']:
+            self.answers = {}
+        self.found, self.services, self.accounts = found, services, accounts
 
     def looked(self):
         """Look, again as long as that fails and the reader asks for it. False when they leave it for later."""
@@ -741,8 +811,18 @@ class ModelStep:
     def first_calls(self):
         """The first step that calls each account, by account, in the order Keepers call them."""
         calls = {}
-        for step in self.found['default']['calls'] if self.found['default'] else ():
-            calls.setdefault(step['accounts'][0], step)
+        default = self.found.get('default')
+        if default is None:
+            return calls
+        if not isinstance(default, dict) or not isinstance(default.get('calls'), list):
+            raise SetupError('The default order does not identify its model calls.')
+        for step in default['calls']:
+            selected = step.get('accounts') if isinstance(step, dict) else None
+            if (not isinstance(selected, list) or len(selected) != 1 or not nonblank(selected[0])
+                    or self.accounts.get(selected[0], {}).get('enabled') is not True
+                    or not nonblank(step.get('model')) or self.accounts[selected[0]]['service'] != step.get('service')):
+                raise SetupError('The list of model calls does not identify one enabled account for each step.')
+            calls.setdefault(selected[0], step)
         return calls
 
     def names(self, accounts):
@@ -1014,25 +1094,48 @@ class ModelStep:
             self.connect(accounts, changes)
 
     def connect(self, accounts, changes):
+        revision = self.found['revision']
+        connection_id = model_request_id()
         try:
-            [answer] = self.models('connect', waiting=lambda: 'Connecting', request={
-                'expected_revision': self.found['revision'], 'accounts': accounts, 'changes': changes})
+            replies = self.models('connect', waiting=lambda: 'Connecting', request={
+                'expected_revision': revision, 'connection_id': connection_id,
+                'accounts': accounts, 'changes': changes})
         except Refused as refused:
             if changes and refused.refusals and not refused.absent():
                 # The settings are in the way, and this screen shows a part of them.
                 raise Refused(str(refused) + '. The Models screen can change that.', refusals=refused.refusals)
             raise
         try:
+            [answer] = replies
+            made = answer['accounts']
+            if (answer.get('ok') is not True or answer.get('connection_id') != connection_id
+                    or answer.get('expected_revision') != revision or not nonblank(answer.get('revision'))
+                    or 'error' in answer or 'refusals' in answer or 'code' in answer or 'account' in answer
+                    or not isinstance(made, list) or len(made) != len(accounts)
+                    or not all(isinstance(row, dict) and nonblank(row.get('account')) for row in made)
+                    or len({row['account'] for row in made}) != len(made)
+                    or (made and answer['revision'] == revision)
+                    or any(not isinstance(answer[key], list) or not all(map(nonblank, answer[key]))
+                           for key in ('keys_left', 'warnings'))):
+                raise ValueError('unconfirmed connection')
             keys = ['The key of ' + label + ' is still on this computer. If nothing else uses it, revoke it where it was made.'
                     for label in answer['keys_left']]
             warnings = keys + answer['warnings']
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, ValueError):
             # The command hands on what the running server says, and that can be another version.
             raise SetupError('MASC answered in a form setup does not know, so the accounts may be connected already. '
                              'If MASC was updated while its server was running, restart the server, then run masc setup again')
         for warning in warnings:
             print(paint('! ', 'warn') + terminal_text(warning), file=sys.stderr)
         self.look()
+        if self.found['revision'] != answer['revision']:
+            raise SetupError('Model settings changed after the save. Check the account list before continuing.')
+        for wanted, receipt in zip(accounts, made):
+            now = self.accounts.get(receipt['account'])
+            if (not now or ('service' in wanted and now['service'] != wanted['service'])
+                    or ('service' not in wanted and (now['label'] != wanted.get('label')
+                                                     or not isinstance(receipt.get('models'), list)))):
+                raise SetupError('The saved account did not match this connection. Check the account list.')
         return answer
 
     def ask(self):
@@ -1072,20 +1175,33 @@ class ModelStep:
         called = {account: model_name(calls[account]) for account in accounts}
         wide, wide_model = max(map(len, named.values())), max(map(len, called.values()))
 
+        revision, check_id = self.found['revision'], model_request_id()
+        received = {}
+
         def heard(answer):
-            account = accounts[answer['step']]
-            waiting.remove(account)
-            self.answers[account] = answer
-            self.say(named[account].ljust(wide), account, called[account].ljust(wide_model))
+            index = answer.get('step')
+            if type(index) is not int or not 0 <= index < len(accounts):
+                return
+            account = accounts[index]
+            if account in waiting and confirmed_answer(answer, account, check_id, revision):
+                waiting.remove(account)
+                received[account] = answer
 
         print('\nAsking each one a short question…', file=sys.stderr)
         try:
-            self.models('check', request={'steps': [calls[account] for account in accounts]}, on_answer=heard,
-                        waiting=lambda: 'Waiting for ' + ', '.join(self.names(waiting)))
-        except Refused:
-            # Somebody was not asked, so the answers do not say what would help.
+            replies = self.models('check', request={
+                'steps': [calls[account] for account in accounts],
+                'check_id': check_id, 'expected_revision': revision,
+            }, on_answer=heard, waiting=lambda: 'Waiting for ' + ', '.join(self.names(waiting)))
+            if waiting or len(replies) != len(accounts):
+                raise SetupError('Could not confirm every reply for this model check. Check the settings before retrying.')
+        except SetupError:
             self.answers = {}
             raise
+        # A later duplicate or a failed command can invalidate the whole batch.
+        self.answers.update(received)
+        for account in accounts:
+            self.say(named[account].ljust(wide), account, called[account].ljust(wide_model))
 
     def say(self, name, account, model):
         answer = self.answers[account]

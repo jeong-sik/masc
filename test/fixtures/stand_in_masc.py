@@ -74,18 +74,21 @@ def connect(workspace, request):
                           if row['name'] == change['account'] and row.get('has_key_file')]
             workspace['accounts'] = [row for row in workspace['accounts'] if row['name'] != change['account']]
     workspace['revision'] += '+'
-    say(dict({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made},
+    say(dict({'ok': True, 'revision': workspace['revision'], 'undo': None, 'warnings': [], 'accounts': made,
+              'expected_revision': request['expected_revision'], 'connection_id': request['connection_id']},
              **({} if workspace['is_earlier'] else {'keys_left': keys_left})))
     return 0
 
 
 def check(workspace, request):
+    assert request['expected_revision'] == workspace['revision'], 'checking a different file'
     steps = list(enumerate(request['steps']))
     heard = workspace['stops'].pop(0) if workspace['stops'] else len(steps)
     for index, step in steps[:-heard - 1:-1]:
         [account] = step['accounts']
         silent = workspace['silent'].get(account)
         say(dict({'step': index, 'account': account, 'answered': silent is None,
+                  'check_id': request['check_id'], 'source_revision': workspace['revision'],
                   'usable': silent is None or account in workspace['used_up']},
                  **({'model': step['model'], 'seconds': 1.8} if silent is None
                     else {'code': silent, 'message': 'the words of the binary', 'detail': None})))

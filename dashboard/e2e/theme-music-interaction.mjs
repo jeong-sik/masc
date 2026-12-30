@@ -80,8 +80,43 @@ async function sample(app, click) {
   }
 }
 
-async function wheel(page, target, amount) {
+async function firefoxWheel(page, target, amount) {
+  const view = await target.elementHandle()
+  const [from,height,length] = await view.evaluate(el => [el.scrollTop,el.clientHeight,el.scrollHeight])
+  const goal = from + amount <= 0 ? 0 : from + amount >= length - height ? length - height : null
+  let top = from
+  const turns = []
+  try {
+    for (let i=0; i < 3 + Math.ceil(length / Math.max(1, height/3)); i++) {
+      await page.mouse.wheel(0,amount)
+      const result = await view.evaluate((el,{top,amount}) => new Promise((resolve,reject)=>{
+        const start = performance.now()
+        let previous=top, still=0
+        const read = ()=>{
+          if(!el.isConnected) return reject(new Error('Replaced scrolling area'))
+          const here = el.scrollTop
+          const edge = amount<0 ? 0 : el.scrollHeight-el.clientHeight
+          still = here===previous ? still+1 : 0
+          previous = here
+          if(still>=5 && ((here-top)*amount>0 || here===edge))return resolve([here,el.clientHeight,el.scrollHeight])
+          if(performance.now()-start>5000)return reject(new Error('No wheel progress '+JSON.stringify({top,here,edge,amount})))
+          requestAnimationFrame(read)
+        }
+        requestAnimationFrame(read)
+      }),{top,amount})
+      turns.push(result)
+      top=result[0]
+      if(goal===null || (goal===0 ? top===0 : Math.abs(result[2]-result[1]-top)<1)) return result
+    }
+    throw new Error('Could not reach the requested edge with wheel input')
+  } finally {
+    console.info('WHEEL_TRAVEL', JSON.stringify({from,height,length,amount,goal,turns}))
+    await view.dispose()
+  }
+}
+export async function wheel(page, target, amount) {
   await target.hover()
+  if (page.context().browser().browserType().name()==='firefox') return firefoxWheel(page,target,amount)
   // Ignore scrolling caused by hover. A fractional distance to the edge
   // can already round to zero while this wheel is still moving the list.
   const view = await target.evaluateHandle((node, delta) => {
@@ -337,6 +372,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   await page.waitForFunction(sent => sent.played, preview)
   await preview.dispose()
   assert.deepEqual(fonts, loaded, 'The preview must use the instruments loaded with the score')
+  console.info('PREVIEW_SENT '+JSON.stringify({loaded,keys:[0,1,2,3,0],final:fonts.slice()}))
   assert.equal(await el('copyNotes').isEnabled(), true)
   const panel = el('composition').locator('.ms-composition')
   const summary = panel.locator(':scope > summary')

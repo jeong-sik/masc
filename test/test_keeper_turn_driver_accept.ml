@@ -1569,7 +1569,9 @@ let test_official_failure_observation_reaches_receipt () =
     Alcotest.(check bool) "attempt detail availability remains honest" false
       observed.attempt_details_available;
     match observed.execution_evidence with
-    | Runtime_observation.Uncaptured_failure detail ->
+    | Runtime_observation.Uncaptured_failure { detail; handoff } ->
+        Alcotest.(check bool) "the client reported the send independently of capture" true
+          (handoff = Runtime_observation.Client_prompt_sent);
         Alcotest.(check string) "runtime boundary failure retained"
           (Agent_core.Error.to_string error) detail
     | Captured_execution -> Alcotest.fail "raw Error cannot supply an execution capture"

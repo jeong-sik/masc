@@ -191,17 +191,15 @@ let runtime_outcome_of_observation
     (match obs.execution_evidence with
      | Runtime_observation.Uncaptured_failure _ -> Keeper_execution_receipt.Runtime_failed
      | Runtime_observation.Captured_execution ->
-       (match obs.host_acceptance with
-        | Some (Runtime_observation.Rejected _) -> Keeper_execution_receipt.Runtime_failed
-        | None | Some Runtime_observation.Accepted ->
-          (* [obs.attempts] is chronological (see [Runtime_observation.runtime_observation]),
-             so an earlier failed attempt recovered by a later attempt is still a completed
-             runtime execution; only the terminal attempt determines completion vs failure. *)
-          (match last_attempt obs.attempts with
-           | None -> Keeper_execution_receipt.Runtime_completed
-           | Some attempt ->
-             (match attempt.error with
-              | Some _ -> Keeper_execution_receipt.Runtime_failed
-              | None -> Keeper_execution_receipt.Runtime_completed))))
+       (* Only the terminal request determines the transport outcome.
+          An empty capture needs an explicit host decision. *)
+       (match obs.host_acceptance, last_attempt obs.attempts with
+        | Some (Runtime_observation.Rejected _), _
+        | (None | Some Accepted), Some { error = Some _; _ } ->
+          Keeper_execution_receipt.Runtime_failed
+        | Some Accepted, None
+        | (None | Some Accepted), Some { error = None; _ } ->
+          Keeper_execution_receipt.Runtime_completed
+        | None, None -> Keeper_execution_receipt.Runtime_not_observed))
   | None -> Keeper_execution_receipt.Runtime_not_observed
 ;;

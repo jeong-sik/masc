@@ -151,7 +151,7 @@ let test_a_refused_turn_keeps_its_dispatched_capture () =
     (fun (observation : Runtime_observation.runtime_observation) ->
        (match observation.execution_evidence with
         | Runtime_observation.Captured_execution -> ()
-        | Runtime_observation.Uncaptured_failure detail ->
+        | Runtime_observation.Uncaptured_failure { detail; _ } ->
           failf "a dispatched failure lost its capture: %s" detail);
        check bool "the refused attempt carries the provider error" true
          (List.exists

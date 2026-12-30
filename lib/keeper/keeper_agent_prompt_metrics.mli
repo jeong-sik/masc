@@ -109,6 +109,11 @@ type ctx_composition_metrics =
   ; attribution : ctx_attribution
   }
 
+type transmitted_input = private
+  { conversation : Agent_core.Types.message list
+  ; context_bytes : int option
+  }
+
 (** Remove the AGENT_CORE-generated per-request turn context carriers
     ([System_context] and/or [Outside_context], at most one of each) from a
     list a runtime actually transmitted, by their typed
@@ -123,7 +128,17 @@ type ctx_composition_metrics =
     {!provenance_failure}.
 
     A carrier the window cut away returns
-    [Prompt_context_presence_mismatch]. *)
+    [Prompt_context_presence_mismatch]. [context_bytes] counts the exact text
+    of those fresh carriers, including any local framing, at this handoff.
+    An absent carrier or an unsupported payload has no byte measurement.
+    A present empty text measures zero. *)
+val inspect_transmitted :
+  outside_context_present:bool ->
+  prompt_context_present:bool ->
+  messages:Agent_core.Types.message list ->
+  (transmitted_input, provenance_failure) result
+
+(** The conversation component of {!inspect_transmitted}. *)
 val provider_content_of_transmitted :
   outside_context_present:bool ->
   prompt_context_present:bool ->

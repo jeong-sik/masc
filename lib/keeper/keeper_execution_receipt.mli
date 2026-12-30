@@ -102,6 +102,9 @@ type t =
   ; ended_at : string
   ; extra_system_context_digest : string option
   ; extra_system_context_injected_size : int option
+    (** Text bytes of the observed fresh context carriers at MASC's last
+        local handoff. This may differ from the assembled carrier below.
+        Neither measurement establishes what a remote model retained. *)
   ; extra_system_context_computed_size : int option
   }
 

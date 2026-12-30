@@ -24,6 +24,7 @@ type hook_accumulator =
     (** The renderer-issued proof from the latest assembly. [None] means the
         assembly hook has not produced a value yet. Prefix coverage and empty
         carrier presence are preserved inside the immutable proof. *)
+  ; mutable injected_context_bytes : int option
   ; mutable issued_ordinary_digest :
       (string * Keeper_memory_os_recall.ordinary_digest_proof) option
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
@@ -48,6 +49,7 @@ let create ~meta ~tool_surface ~turn_started =
   ; requested_tool_names = []
   ; prompt_blocks = []
   ; extra_system_context_assembly = None
+  ; injected_context_bytes = None
   ; issued_ordinary_digest = None
   ; wire_prompt_tokens = None
   ; delivered_source_invalidations = None
@@ -64,6 +66,12 @@ let set_delivered_source_invalidations (acc : hook_accumulator) ~keepers_dir inv
     match invalidations with
     | [] -> None
     | _ :: _ -> Some { keepers_dir; invalidations }
+;;
+
+let record_assembly acc ~prompt_blocks assembly =
+  acc.prompt_blocks <- prompt_blocks;
+  acc.extra_system_context_assembly <- Some assembly;
+  acc.injected_context_bytes <- None
 ;;
 
 let extra_system_context_receipt (acc : hook_accumulator) =

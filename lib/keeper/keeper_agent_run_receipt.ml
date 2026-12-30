@@ -12,26 +12,9 @@ let lane_attempt_facts ~turn_succeeded ~last_attempt_index =
   Turn_fsm_laws.Lane.facts turn_succeeded last_attempt_index
 ;;
 
-(** Whether the runtime walk got as far as a provider on this turn.
-
-    [runtime_observation] is written from the runtime's own observation hook
-    and from the settled result, so it is [None] exactly when no provider
-    attempt was observed: a deferred head that has left the catalog, a
-    checkpoint continuation with nothing to continue, any pre-dispatch
-    refusal. Named rather than passed as a bool so the only way to say
-    [Provider_attempt_observed] is to hold an observation. *)
-type provider_reached =
-  | Provider_attempt_observed
-  | No_provider_attempt
-
-let provider_reached_of_observation = function
-  | Some (_ : Runtime_observation.runtime_observation) -> Provider_attempt_observed
-  | None -> No_provider_attempt
-;;
-
 (** The lane an earlier turn deferred to, when this turn is the one that took
     it up. Empty when no lane was deferred, and empty when the turn ended
-    before any provider answered.
+    without an observed request attempt or confirmed client send.
 
     A turn does not choose whether to honour the lane it was handed.
     [Keeper_turn_driver.run_named] builds its candidate list from the walk
@@ -45,7 +28,7 @@ let provider_reached_of_observation = function
     provider stated (RFC-provider-path-rest 6.1, K1).
 
     So the fact left to establish is whether the walk got that far, which is
-    what [provider_reached] carries.
+    what [Keeper_run_facts.contact] carries.
 
     Two earlier readings were wrong in opposite directions. The caller used to
     assert a bool, and the unified path asserted [Option.is_some hint] with no
@@ -56,11 +39,11 @@ let provider_reached_of_observation = function
     client's checkpoint runtime while [run_named] still walks the lane. *)
 let degraded_retry_taken_up
       ~(hint : Keeper_error_classify.degraded_retry option)
-      ~(provider_reached : provider_reached)
+      ~(provider_reached : Keeper_run_facts.contact)
   =
   match provider_reached with
-  | No_provider_attempt -> None
-  | Provider_attempt_observed -> hint
+  | No_contact_observed -> None
+  | Provider_attempt_observed | Client_handoff_observed -> hint
 ;;
 
 (* Called after the turn record attempt, before exiting the turn log
@@ -97,6 +80,7 @@ let finalize
     ~turn_result
     ~run:
       { Keeper_run_facts.answer
+      ; contact
       ; runtime = runtime_observation
       ; last_candidate
       ; walk = runtime_lane_evidence
@@ -115,14 +99,26 @@ let finalize
            |> Keeper_execution_receipt.error_kind_of_string)
       , Some (Agent_core.Error.to_string err) )
   in
-  let terminal_reason : Keeper_terminal_reason.t =
+  (* A returned run can pause or yield. Its final stop, response and
+     completion belong together. On failure a recorded answer may still
+     describe the run that preceded the error. *)
+  let terminal_reason, stop_reason, agent_core_turn_count, response_text_present,
+      completion_contract_result =
     match turn_result with
-    | Ok _ ->
+    | Ok (result : Keeper_agent_result.run_result) ->
+      ( Keeper_execution_receipt.terminal_reason_of_stop_reason result.stop_reason
+      , Some result.stop_reason
+      , Some result.turn_count
+      , result.response_text <> ""
+      , result.completion_contract_result )
+    | Error err ->
       (match answer with
-       | Some { stop_reason; _ } ->
-         Keeper_execution_receipt.terminal_reason_of_stop_reason stop_reason
-       | None -> Keeper_terminal_reason.Completed)
-    | Error err -> Keeper_terminal_reason.Failed err
+       | Some { stop_reason; agent_core_turns; has_text; completion; _ } ->
+         ( Keeper_terminal_reason.Failed err, Some stop_reason, Some agent_core_turns
+         , has_text, completion )
+       | None ->
+         ( Keeper_terminal_reason.Failed err, None, None, false
+         , Keeper_execution_receipt.Completion_observation_unknown ))
   in
   let terminal_reason_code = Keeper_terminal_reason.to_wire terminal_reason in
   (* Both attempt and error callbacks observe the candidate, including a
@@ -136,11 +132,8 @@ let finalize
       ~turn_succeeded:(Result.is_ok turn_result)
       ~last_attempt_index:last_candidate
   in
-  (* #20936: the before_turn_params hook retains the final assembled
-     extra_system_context assembly in the accumulator each agent-core turn;
-     the receipt reports the last assembly's digest and byte size. Both size
-     fields currently describe that issuer-side carrier; neither by itself
-     proves what a provider or an official client actually transmitted. *)
+  (* Issuance and handoff are independent. A handoff can omit or split
+     context and a refused request may have only an assembly. *)
   let extra_context_receipt =
     Keeper_run_tools_hook_accumulator.extra_system_context_receipt acc
   in
@@ -150,7 +143,7 @@ let finalize
   let extra_system_context_computed_size = Option.map
       (fun (receipt : Keeper_context_assembly.receipt) -> receipt.bytes)
       extra_context_receipt in
-  let extra_system_context_injected_size = extra_system_context_computed_size in
+  let extra_system_context_injected_size = acc.injected_context_bytes in
   let runtime_outcome =
     Keeper_agent_error.runtime_outcome_of_observation
       ~lane_failover_applied
@@ -159,14 +152,13 @@ let finalize
   let degraded_retry_applied =
     degraded_retry_taken_up
       ~hint:degraded_retry_hint
-      ~provider_reached:(provider_reached_of_observation runtime_observation)
+      ~provider_reached:contact
   in
   let receipt =
     { Keeper_execution_receipt.keeper_name = meta.name
     ; trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id
     ; turn_count = Some manifest_keeper_turn_id
-    ; agent_core_turn_count =
-        Option.map (fun (answer : Keeper_run_facts.answer) -> answer.agent_core_turns) answer
+    ; agent_core_turn_count
     ; current_task_id =
         Option.map Keeper_id.Task_id.to_string acc.meta.current_task_id
     ; outcome =
@@ -175,14 +167,8 @@ let finalize
          | Error err ->
            Keeper_agent_error.receipt_outcome_kind_of_core_error err)
     ; terminal_reason
-    ; response_text_present =
-        Option.fold ~none:false
-          ~some:(fun (answer : Keeper_run_facts.answer) -> answer.has_text)
-          answer
-    ; completion_contract_result =
-        Option.fold ~none:Keeper_execution_receipt.Completion_observation_unknown
-          ~some:(fun (answer : Keeper_run_facts.answer) -> answer.completion)
-          answer
+    ; response_text_present
+    ; completion_contract_result
     ; actionable_signal =
         Option.bind answer (fun (answer : Keeper_run_facts.answer) -> answer.actionable_signal)
     ; tool_surface =
@@ -213,8 +199,7 @@ let finalize
          | None -> false)
     ; degraded_retry_applied
     ; degraded_retry_deferred
-    ; stop_reason =
-        Option.map (fun (answer : Keeper_run_facts.answer) -> answer.stop_reason) answer
+    ; stop_reason
     ; error_kind
     ; error_message
     ; started_at = receipt_started_at

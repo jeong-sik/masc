@@ -579,7 +579,10 @@ let test_returned_histories mode ~append () =
     | _ -> fail "one matching turn log end") ()
 ;;
 
-let run_finalize_with_observation (place : Recorder.place) ~runtime_observation =
+let run_finalize_with_observation
+      ?(arrange = fun _ _ -> ())
+      ?(stop_reason = Runtime_agent.Completed { provider_turn_ordinal = 0 })
+      (place : Recorder.place) ~runtime_observation =
   let open Masc in
   let module Finish = Keeper_turn_finish in
   let config = Workspace.default_config place.base_path in
@@ -599,10 +602,15 @@ let run_finalize_with_observation (place : Recorder.place) ~runtime_observation 
       ~turn_started:(Mtime_clock.now ())
   in
   let n = 12 and runtime_id = "test-runtime" in
+  let requests =
+    Keeper_turn_requests.create ~config ~keeper_name ~trace_id:meta.runtime.trace_id
+      ~keeper_turn_id:n ~accumulator:acc ~built_tools:[] ~agent_cell:(ref None)
+  in
+  arrange acc requests;
   let turn_result : (Keeper_agent_result.run_result, Agent_core.Error.t) result =
     Ok
       { response_text = "done"
-      ; turn_outcome = Visible_reply
+      ; turn_outcome = Keeper_turn_outcome.of_result_surface ~response_text:"done" stop_reason
       ; terminal_effect_receipt = None
       ; model_used = "model"
       ; runtime_id
@@ -617,7 +625,7 @@ let run_finalize_with_observation (place : Recorder.place) ~runtime_observation 
           }
       ; runtime_observation
       ; turn_count = 1
-      ; final_agent_core_turn_ordinal = Some 0
+      ; final_agent_core_turn_ordinal = Runtime_agent.final_provider_turn_ordinal stop_reason
       ; usage = Inference_utils.zero_usage
       ; usage_reported = false
       ; usage_scope = Per_request
@@ -629,7 +637,7 @@ let run_finalize_with_observation (place : Recorder.place) ~runtime_observation 
       ; cooperative_boundary = None
       ; trace_ref = None
       ; run_validation = None
-      ; stop_reason = Completed { provider_turn_ordinal = 0 }
+      ; stop_reason
       ; inference_telemetry = None
       ; wire_prompt_tokens = None
       ; tool_surface
@@ -652,6 +660,86 @@ let run_finalize_with_observation (place : Recorder.place) ~runtime_observation 
            ~spend:[] ~settled_start:None ())
   in
   config, settled
+;;
+
+let test_final_receipt_evidence =
+  in_workspace
+  @@ fun place ->
+  let open Masc in
+  let module Requests = Keeper_turn_requests in
+  let module Acc = Keeper_run_tools_hook_accumulator in
+  let host = "상태" and outside = "recall" in
+  let assembly =
+    Keeper_context_assembly.assemble ~dynamic_context_partition:None
+      ~existing_extra_system_context:None
+      ~blocks:[ Prompt_block_id.Temporal_summary, host; Prompt_block_id.Memory_os_recall, outside ]
+  in
+  let arrange acc requests =
+    let issue () = Acc.record_assembly acc ~prompt_blocks:[] assembly in
+    let measured label bytes =
+      check (option int) label bytes acc.injected_context_bytes
+    in
+    let handoff transmitted =
+      Requests.note_handed_to_client requests ~runtime_id:"test-runtime" ~tools:[] ~transmitted
+    in
+    let carrier = { (message System host) with origin = System_context } in
+    let sent = Keeper_official_client_host.Whole_input_transmitted [ carrier ] in
+    issue ();
+    measured "assembly alone" None;
+    handoff sent;
+    measured "only the handed-off content counts" (Some (String.length host));
+    handoff Held_by_client_session;
+    measured "held history is unobserved" None;
+    handoff sent;
+    issue ();
+    measured "next assembly clears the previous handoff" None;
+    handoff (Whole_input_transmitted [ carrier; carrier ]);
+    measured "ambiguous carriers" None;
+    handoff (Whole_input_transmitted [ { carrier with content = [ Text "" ] } ]);
+    measured "an observed empty carrier is distinguishable" (Some 0);
+    Requests.begin_attempt requests
+      { routing_run_id = "route"; runtime_id = "test-runtime"; lane_attempt_index = 1
+      ; checkpoint_owner = Masc_agent_core; supports_request_only_context = true
+      ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
+      ; tool_surface_enabled = false; usage_report = Each_agent_core_response };
+    measured "another runtime cannot inherit a measurement" None;
+    issue ();
+    let projected =
+      [ message User "a conversation is outside this measurement"
+      ; { (message User outside) with origin = Outside_context }
+      ; { (message User ("[system context] " ^ host)) with origin = System_context } ]
+    in
+    (match Requests.project requests (fun messages -> Ok messages) projected with
+     | Error err -> fail (Agent_core.Error.to_string err)
+     | Ok _ -> ());
+    measured "projection is before handoff" None;
+    let sent projected_messages =
+      Requests.note_sent requests ~runtime_id:"test-runtime" ~body_bytes:271
+        ~serialized:None ~projected_messages
+    in
+    sent (Some projected);
+    measured "two typed carriers" (Some (String.length ("[system context] " ^ host ^ outside)));
+    sent None;
+    measured "request size cannot substitute for unobserved messages" None;
+    sent (Some projected)
+  in
+  let stop_reason =
+    Runtime_agent.Rolled_over
+      { turns_used = 1; provider_turn_ordinal = 0; peak_tokens = 900; input_limit = 880 }
+  in
+  let config, _ = run_finalize_with_observation ~stop_reason ~arrange place ~runtime_observation:None in
+  match Keeper_execution_receipt.latest_json config keeper_name with
+  | None -> fail "expected the committed receipt"
+  | Some json ->
+    let open Yojson.Safe.Util in
+    check string "returned run yielded without an answer callback" "checkpoint"
+      (json |> member "terminal_reason_code" |> to_string);
+    check string "actual rollover" "rolled_over:1" (json |> member "stop_reason" |> to_string);
+    check int "the run supplies the turn count" 1 (json |> member "agent_core_turn_count" |> to_int);
+    check int "assembled carrier" (String.length (host ^ "\n\n" ^ outside))
+      (json |> member "extra_system_context_computed_size" |> to_int);
+    check int "handed-off carriers" (String.length ("[system context] " ^ host ^ outside))
+      (json |> member "extra_system_context_injected_size" |> to_int)
 ;;
 
 let test_finalize_evaluates_operator_disposition_once =
@@ -1288,6 +1376,8 @@ let () =
         ; test_case "closing save fails the turn" `Quick (test_returned_histories `Save_error ~append:true)
         ; test_case "stale save and confirmed reply" `Quick (test_returned_histories `Stale ~append:true)
         ; test_case "stale save and declined receipt" `Quick (test_returned_histories `Stale ~append:false)
+        ; test_case "final receipt follows the actual handoff and stop" `Quick
+            test_final_receipt_evidence
         ; test_case "finalize evaluates operator_disposition once on commit" `Quick
             test_finalize_evaluates_operator_disposition_once
         ; test_case "finalize classifies recovered multi-attempt turn as completed and healthy"

@@ -301,6 +301,7 @@ let observe_outcome (ctx : Keeper_attempt_context.try_provider_ctx) ~captured re
     | None, Error error, Some _ ->
       Some
         (Runtime_observation.observe_uncaptured_failure
+           ~handoff:Handoff_unobserved
            ~runtime_id:ctx.runtime.id
            ~keeper_name
            ?turn_id

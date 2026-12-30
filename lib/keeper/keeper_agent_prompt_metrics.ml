@@ -116,6 +116,28 @@ let segment_bytes_total
     segments
 ;;
 
+type transmitted_input =
+  { conversation : Agent_core.Types.message list
+  ; context_bytes : int option
+  }
+
+let carrier_bytes (message : Agent_core.Types.message) =
+  match message.content with
+  | [ Text text ] -> Some (String.length text)
+  | [] | _ :: _ :: _
+  | [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _
+      | ToolResult _ | ToolReference _ | Image _ | Document _ | Audio _) ] -> None
+;;
+
+let context_bytes system outside =
+  match system, outside with
+  | None, None -> None
+  | Some message, None | None, Some message -> carrier_bytes message
+  | Some system, Some outside ->
+    Option.bind (carrier_bytes system) (fun a ->
+      Option.map (( + ) a) (carrier_bytes outside))
+;;
+
 (* Carrier removal alone, with no statement about ordering. The caller holds
    only the list a runtime actually transmitted, and a lane whose tail window
    cuts the head by design has no prefix to compare it against.
@@ -128,12 +150,13 @@ let segment_bytes_total
    either expected carrier or emitting an unannounced second carrier fails
    with [Prompt_context_presence_mismatch], and repeating either channel fails
    with [Prompt_context_carrier_repeated]. *)
-let remove_prompt_context ~outside_context_present ~prompt_context_present messages =
-  let rec walk seen_system seen_outside rev_retained = function
+let inspect_transmitted ~outside_context_present ~prompt_context_present ~messages =
+  let rec walk system outside rev_retained = function
     | [] ->
+      let seen_system = Option.is_some system and seen_outside = Option.is_some outside in
       if Bool.equal seen_system prompt_context_present
          && Bool.equal seen_outside outside_context_present
-      then Ok (List.rev rev_retained)
+      then Ok { conversation = List.rev rev_retained; context_bytes = context_bytes system outside }
       else
         let carrier_observed, prompt_context_present =
           if not (Bool.equal seen_system prompt_context_present)
@@ -148,30 +171,30 @@ let remove_prompt_context ~outside_context_present ~prompt_context_present messa
        | Agent_core.Types.Conversation
        | Agent_core.Types.Historical_system_context
        | Recovery_instruction | Tool_result_followup | Agent_instruction ->
-         walk seen_system seen_outside (message :: rev_retained) rest
+         walk system outside (message :: rev_retained) rest
        | Agent_core.Types.Outside_context
          when Runtime_model_input_tail_window.is_compaction_anchor message ->
-         walk seen_system seen_outside (message :: rev_retained) rest
+         walk system outside (message :: rev_retained) rest
        | Agent_core.Types.System_context ->
-         if seen_system
+         if Option.is_some system
          then Error Prompt_context_carrier_repeated
          else if not prompt_context_present
          then
            Error
              (Prompt_context_presence_mismatch
                 { carrier_observed = true; prompt_context_present = false })
-         else walk true seen_outside rev_retained rest
+         else walk (Some message) outside rev_retained rest
        | Agent_core.Types.Outside_context ->
-         if seen_outside
+         if Option.is_some outside
          then Error Prompt_context_carrier_repeated
          else if not outside_context_present
          then
            Error
              (Prompt_context_presence_mismatch
                 { carrier_observed = true; prompt_context_present = false })
-         else walk seen_system true rev_retained rest)
+         else walk system (Some message) rev_retained rest)
   in
-  walk false false [] messages
+  walk None None [] messages
 ;;
 
 let provider_content_of_transmitted
@@ -179,7 +202,8 @@ let provider_content_of_transmitted
       ~prompt_context_present
       ~messages
   =
-  remove_prompt_context ~outside_context_present ~prompt_context_present messages
+  inspect_transmitted ~outside_context_present ~prompt_context_present ~messages
+  |> Result.map (fun input -> input.conversation)
 ;;
 
 let prompt_segment_metrics_of_sanitized_text (text : string) : prompt_segment_metrics =

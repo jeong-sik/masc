@@ -9,15 +9,23 @@ type answer =
   ; actionable_signal : Keeper_contract_classifier.actionable_signal option
   }
 
+type contact =
+  | No_contact_observed
+  | Provider_attempt_observed
+  | Client_handoff_observed
+
 type facts =
   { answer : answer option
+  ; contact : contact
+      (** Evidence across the whole candidate walk. A later refusal
+          cannot erase an earlier attempt or a confirmed client send. *)
   ; runtime : Runtime_observation.runtime_observation option
   ; last_candidate : int option
   ; walk : Evidence.t option
   ; deferred : Keeper_error_classify.degraded_retry option
   }
 
-let none = { answer = None; runtime = None; last_candidate = None; walk = None; deferred = None }
+let none = { answer = None; contact = No_contact_observed; runtime = None; last_candidate = None; walk = None; deferred = None }
 
 type t = { mutable facts : facts }
 
@@ -61,11 +69,24 @@ let lane_deferred t lane =
   t.facts <- { t.facts with deferred }
 ;;
 
-let runtime_observed t observation = t.facts <- { t.facts with runtime = Some observation }
+let runtime_observed t (observation : Runtime_observation.runtime_observation) =
+  let contact =
+    match observation.execution_evidence, observation.attempts with
+    | Captured_execution, _ :: _ -> Provider_attempt_observed
+    | Uncaptured_failure { handoff = Client_prompt_sent; _ }, _ ->
+      (match t.facts.contact with
+       | Provider_attempt_observed -> Provider_attempt_observed
+       | No_contact_observed | Client_handoff_observed -> Client_handoff_observed)
+    | Uncaptured_failure { handoff = Handoff_unobserved; _ }, _
+    | Captured_execution, [] -> t.facts.contact
+  in
+  t.facts <- { t.facts with contact; runtime = Some observation }
+;;
 
 let answered t ~has_text ~completion ~actionable_signal
       (run : Keeper_turn_driver.named_run_result) =
   let { Runtime_agent.turns; stop_reason; runtime_observation; _ } = run.run_result in
+  Option.iter (runtime_observed t) runtime_observation;
   let selected_model =
     Option.bind runtime_observation (fun observation ->
       observation.Runtime_observation.selected_model)

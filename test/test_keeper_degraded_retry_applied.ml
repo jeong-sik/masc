@@ -31,6 +31,7 @@
 open Alcotest
 
 module EC = Masc.Keeper_error_classify
+module Facts = Masc.Keeper_run_facts
 module Receipt_finalize = Masc.Keeper_agent_run_receipt
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_turn_driver = Masc.Keeper_turn_driver
@@ -43,7 +44,7 @@ let deferred_lane_to next_runtime =
    to answer it for the receipt with [Option.is_some hint], with no condition
    on the turn having run at all.
 
-   Of the five cases below, one discriminates against that rule: the first,
+   One case that discriminates against that rule is the first,
    where a lane was handed to a turn that reached no provider. The rest hold
    under both rules and are here for what they pin, not for what they catch --
    that a lane reported at all is the one the turn was handed, that it carries
@@ -61,7 +62,7 @@ let deferred_lane_to next_runtime =
    provider-reached pair, and whether the reported runtime is the one the turn
    started on is the head-order case at the end. *)
 
-let taken_up ?(provider_reached = Receipt_finalize.Provider_attempt_observed) ~hint () =
+let taken_up ?(provider_reached = Facts.Provider_attempt_observed) ~hint () =
   Receipt_finalize.degraded_retry_taken_up ~hint ~provider_reached
 ;;
 
@@ -81,9 +82,48 @@ let test_receipt_hint_without_a_provider_attempt_is_not_taken_up () =
     None
     (runtime_of
        (taken_up
-          ~provider_reached:Receipt_finalize.No_provider_attempt
+          ~provider_reached:Facts.No_contact_observed
           ~hint:(deferred_lane_to "glm-coding.glm-5-turbo")
           ()))
+;;
+
+let test_evidence_across_candidates () =
+  let hint = deferred_lane_to "provider.test" in
+  let run = Facts.create () in
+  let note observation = Facts.runtime_observed run observation in
+  let check_retry label expected =
+    let provider_reached = (Facts.facts run).contact in
+    check lane_runtime label expected (runtime_of (taken_up ~provider_reached ~hint ()))
+  in
+  let uncaptured handoff =
+    Runtime_observation.observe_uncaptured_failure
+      ~runtime_id:"provider.test" ~handoff ~error:"attempt failed" ()
+  in
+  let refusal = uncaptured Handoff_unobserved in
+  note refusal;
+  check_retry "failure before dispatch" None;
+  let capture = Runtime_observation.create_attempt_capture ~runtime_id:"provider.test" () in
+  let snapshot () =
+    Runtime_observation.runtime_observation_of_capture ~capture
+      ~selected_model:(Some "configured-model") ~attempt_details_source:"fixture" ()
+  in
+  let empty = snapshot () in
+  note empty;
+  check_retry "an empty capture is not a dispatch" None;
+  check bool "an empty capture alone cannot prove completion" true
+    (Masc.Keeper_agent_error.runtime_outcome_of_observation
+       ~lane_failover_applied:false (Some empty) = Masc.Keeper_execution_receipt.Runtime_not_observed);
+  note (uncaptured Client_prompt_sent);
+  check_retry "client sent its input even though the terminal is missing" (Some "provider.test");
+  note refusal;
+  check_retry "a later refusal cannot erase that send" (Some "provider.test");
+  Runtime_observation.record_attempt_terminal capture ~latency_ms:None ~error:(Some "failed");
+  let native = Facts.create () in
+  Facts.runtime_observed native (snapshot ());
+  Facts.runtime_observed native refusal;
+  check lane_runtime "a failed provider request is still an attempt"
+    (Some "provider.test")
+    (runtime_of (taken_up ~provider_reached:(Facts.facts native).contact ~hint ()))
 ;;
 
 let test_receipt_hint_with_a_provider_attempt_is_taken_up () =
@@ -108,7 +148,7 @@ let test_receipt_no_hint_is_never_taken_up () =
     "and a turn that ran nothing with no lane is still nothing"
     None
     (runtime_of
-       (taken_up ~provider_reached:Receipt_finalize.No_provider_attempt ~hint:None ()))
+       (taken_up ~provider_reached:Facts.No_contact_observed ~hint:None ()))
 ;;
 
 (* The reason travels with the lane it belongs to, so a receipt cannot print
@@ -152,6 +192,7 @@ let () =
             "a hint on a turn that reached no provider is not on the receipt"
             `Quick
             test_receipt_hint_without_a_provider_attempt_is_not_taken_up
+        ; test_case "a receipt needs a request attempt or client send" `Quick test_evidence_across_candidates
         ; test_case
             "a hint on a turn that reached a provider is on the receipt"
             `Quick

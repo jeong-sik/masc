@@ -106,15 +106,16 @@ let with_mention_checks ~base_path ~keepers ~readers page =
   let observation = function
     | External_activity.Installation -> None
     | Keeper { name; _ } ->
-      match Authz_keeper_state.engine_owner keepers name with
-      | None | Some (Person _) -> None
-      | Some Operator ->
-        Channels.last_check ~base_path ~keeper_name:name
-        |> Option.map (fun (check : Channels.mention_check) ->
-          `Assoc [ "keeper", `String name
-                 ; "failed_at", `Float check.failed_at
-                 ; "reason", `String (Channels.failure_code check.reason)
-                 ; "received_at", (match check.received_at with None -> `Null | Some at -> `Float at) ])
+      match Channels.last_check ~base_path ~keeper_name:name with
+      | None -> None
+      | Some check ->
+        match Authz_keeper_state.engine_owner keepers name with
+        | None | Some (Person _) -> None
+        | Some Operator ->
+          Some (`Assoc [ "keeper", `String name
+                       ; "failed_at", `Float check.failed_at
+                       ; "reason", `String (Channels.failure_code check.reason)
+                       ; "received_at", (match check.received_at with None -> `Null | Some at -> `Float at) ])
   in
   match List.filter_map observation readers, page with
   | (_ :: _ as checks), `Assoc fields -> `Assoc (("slack_mention_checks", `List checks) :: fields)

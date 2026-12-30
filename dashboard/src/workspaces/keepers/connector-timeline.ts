@@ -74,6 +74,7 @@ interface TimelineProps {
   readonly sourcesReady?: boolean
   readonly notice?: ReactNode
   readonly slackMentionChecks?: readonly SlackMentionCheck[]
+  readonly refreshReceipts?: () => void
   readonly actions?: ReactNode
   readonly onResetTarget?: () => void
   readonly onKeeper?: (name: string) => void
@@ -160,7 +161,7 @@ interface TimelineViewProps extends TimelineProps {
 }
 
 function TimelineView({ target, sources, rows: initialRows, renderResult, notice, slackMentionChecks, busy, incomplete, moreReceipts, sourcesReady,
-  actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
+  actions, refreshReceipts, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook, personal, summaries, decisions, changes, scopeSwitch, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
     const saved = preferences?.view.columns
@@ -1132,7 +1133,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             }}
             onReject=${() => patch({ outcome: filters.outcome === 'rejected' ? undefined : 'rejected' })} />`}
         ${slackMentionChecks?.length && !linked && !directWebhook
-          ? html`<${SlackMentionChecks} checks=${slackMentionChecks} filters=${filters} />` : null}
+          ? html`<${SlackMentionChecks} checks=${slackMentionChecks} filters=${filters} refresh=${refreshReceipts} />` : null}
         ${notice}
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>

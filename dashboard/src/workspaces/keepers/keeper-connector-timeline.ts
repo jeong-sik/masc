@@ -489,7 +489,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   `
   return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
-    slackMentionChecks=${slackMentionChecks}
+    slackMentionChecks=${slackMentionChecks} refreshReceipts=${external.pending ? undefined : external.refresh}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || clockReversed || props.unavailable || (failureLookup ? partialCalls
       : decisions.incomplete || issues.length > 0 || !!external.failed || !!patchIssue)} notice=${notice}

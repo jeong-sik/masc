@@ -11,9 +11,10 @@ function stamp(seconds: number) {
 
 // These checks precede a receipt, so they have no message, source,
 // operation, outcome or turn to match. Never turn them into timeline rows.
-export function SlackMentionChecks({ checks, filters }: {
+export function SlackMentionChecks({ checks, filters, refresh }: {
   checks: readonly SlackMentionCheck[]
   filters: TimelineFilters
+  refresh?: () => void
 }) {
   if (filters.query?.trim() || filters.tool || filters.outcome || filters.scopes?.length || filters.period
     || (filters.flow && filters.flow !== 'in')
@@ -29,13 +30,19 @@ export function SlackMentionChecks({ checks, filters }: {
   const recovered = shown.every(check => check.receivedAt !== null)
   return html`<details className="ct-mention-checks" data-recovered=${recovered ? 'true' : 'false'}>
     <summary>Slack 멘션 · ${recovered ? '재접수 확인' : '채널 확인 실패'}</summary>
-    <div>Patchbay 허용 목록을 통과한 뒤 채널 확인에 실패한 마지막 시도입니다. 앱을 다시 연결하면 초기화됩니다.</div>
-    ${shown.map(check => html`<div key=${check.keeper}>
-      <strong>${check.keeper}</strong> · ${stamp(check.failedAt)} · ${mentionFailures[check.reason]}
-      ${check.receivedAt === null
-        ? html`<span>이 시도는 접수되지 않았습니다. 새로고침하면 같은 멘션의 재접수 여부를 확인할 수 있습니다.</span>
-          <a href=${'#' + keeperSlackBotPath(check.keeper)}>Slack 봇 설정</a>`
-        : html`<span>같은 멘션 접수 · ${stamp(check.receivedAt)}. 답변 여부는 수발신 기록에서 확인하세요.</span>`}
-    </div>`)}
+    <div className="ct-mention-body">
+      ${shown.map(check => html`<div className="ct-mention-event" key=${check.keeper}>
+        <span><strong>${check.keeper}</strong> · ${stamp(check.failedAt)}</span>
+        <span>${mentionFailures[check.reason]}</span>
+        ${check.receivedAt === null
+          ? html`<span>이 시도는 접수되지 않았습니다.</span>
+            <a href=${'#' + keeperSlackBotPath(check.keeper)}>Slack 봇 설정</a>`
+          : html`<span>같은 멘션 접수 · ${stamp(check.receivedAt)}. 답변 여부는 수발신 기록에서 확인하세요.</span>`}
+      </div>`)}
+      <div className="ct-mention-actions">
+        ${!recovered && html`<button type="button" disabled=${!refresh} onClick=${refresh}>수발신 새로고침</button>`}
+        <span>Patchbay 허용 목록을 통과한 뒤의 마지막 실패만 표시합니다. 앱을 다시 연결하면 초기화됩니다.</span>
+      </div>
+    </div>
   </details>`
 }

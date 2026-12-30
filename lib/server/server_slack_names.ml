@@ -169,10 +169,14 @@ type sender_lookup =
   | Message of { channel_id : string; ts : string }
   | Session_stop
 
-let sender_kind ~diagnostic (profile : Slack_user_directory.lookup_result) =
+type sender_profile =
+  | Verified_person of { team_id : string; info : Slack_rest_client.user_info_ok }
+  | No_person of Gw.ignored_reason
+
+let sender_profile ~diagnostic (profile : Slack_user_directory.lookup_result) =
   let unknown reason =
     Log.Server.warn "%s" (diagnostic reason);
-    Ok Slack_user_kind.Unknown
+    Ok (No_person Gw.Sender_unjudged)
   in
   match profile with
   | Error Different_user -> unknown "different_account"
@@ -180,7 +184,8 @@ let sender_kind ~diagnostic (profile : Slack_user_directory.lookup_result) =
   | Ok info ->
     match Slack_user_kind.of_user_info info with
     | Unknown -> unknown "incomplete_profile"
-    | (Person _ | Bot) as kind -> Ok kind
+    | Bot -> Ok (No_person Gw.Bot_echo)
+    | Person { team_id } -> Ok (Verified_person { team_id; info })
 ;;
 
 (* The writer's own workspace, asked of Slack when a person's message or
@@ -212,10 +217,10 @@ let lookup_sender_team ~clock ~user_directory ~keeper_name ~source ~user_id =
        with
        | None -> refused "deadline"
        | Some profile ->
-         (match sender_kind ~diagnostic profile with
+         (match sender_profile ~diagnostic profile with
           | Error error -> refused (Slack_app.error_kind error)
-          | Ok (Person { team_id }) -> Ok (Some team_id)
-          | Ok (Bot | Unknown) -> Ok None))
+          | Ok (Verified_person { team_id; _ }) -> Ok (Some team_id)
+          | Ok (No_person _) -> Ok None))
 ;;
 
 let with_sender_team ~clock ~keeper_name ?user_directory (ev : Gw.slack_event) submit =

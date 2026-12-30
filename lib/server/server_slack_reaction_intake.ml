@@ -76,11 +76,10 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
   | Some directory ->
     let keeper_name = app.Server_slack_gateway_app.keeper_name in
     let profile = Slack_user_directory.user_info directory ~user_id in
-    (match Server_slack_names.sender_kind ~diagnostic:(diagnostic ~app reaction) profile with
+    (match Server_slack_names.sender_profile ~diagnostic:(diagnostic ~app reaction) profile with
      | Error error -> from_slack "users.info" (Error (Slack_app.error_kind error))
-     | Ok Bot -> ignored Gw.Bot_echo
-     | Ok Unknown -> ignored Gw.Sender_unjudged
-     | Ok (Person { team_id = reactor_team_id }) ->
+     | Ok (No_person reason) -> ignored reason
+     | Ok (Verified_person { team_id = reactor_team_id; info }) ->
        (* A guest can send messages. Reactions never grant a turn. *)
        (match
           Server_slack_sender_gate.gate ~direct_mention:false ~base_path:base_dir ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None

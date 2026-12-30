@@ -445,6 +445,8 @@ let the_profile_has_to_name_the_reactor () =
   check string "a fresh reaction checks the corrected account immediately" "durable"
     (react rig (reaction ~user_id ~event_ts:"1710000002.000100" ()));
   check int "one admitted turn" 1 !(rig.turns);
+  check (list string) "one mismatched and one corrected profile, no third lookup for the label"
+    [user_id; user_id] !(rig.looked_up);
   check (option string) "the reactor's own name" (Some (Rig.display_name user_id))
     (rig.remembered user_id)
 ;;

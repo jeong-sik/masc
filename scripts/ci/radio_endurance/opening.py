@@ -14,21 +14,68 @@ sys.path.insert(0, str(Path("addons/tests").resolve()))
 from test_radio_desk_panel_turns import PanelTurns, EDITOR
 
 
-def render(who, words, dest):
-    pitch = "34" if who == "host-a" else "63"
-    wav = subprocess.check_output(["espeak-ng", "-v", "ko", "-s", "200", "-p", pitch, "--stdout", words])
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-nostdin", "-i", "pipe:0", "-af",
-                    "apad=whole_dur=6,atrim=duration=6", "-ar", "48000", "-ac", "1",
-                    "-c:a", "libmp3lame", "-b:a", "128k", str(dest)], input=wav, check=True)
+def media(*args,source=None):
+    return subprocess.check_output(["ffmpeg","-v","error","-nostdin","-xerror","-threads","1","-filter_threads","1",*args],input=source)
+def read_pcm(dest):
+    return media("-i",str(dest),"-map","0:a:0","-ar","48000","-ac","1","-f","s16le","-")
+def render(who,words,dest):
+    style={"host-a":"F2","guest-c":"M2"}[who]
+    if tag=="previous":
+        model=out.parent/"model"
+        cli=[sys.executable,"-B","addons/radio/say_live.py","--model",str(model),"--style",style,"--threads","2","--lang","ko"]
+        scan=json.loads(subprocess.check_output(cli+["--check"],input=words.encode(),timeout=60))
+        assert not scan["refused"]
+        wav=subprocess.check_output(cli,input=words.encode(),timeout=90)
+        raw=media("-i","pipe:0","-af","highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000",
+                  "-ar","48000","-ac","1","-f","s16le","pipe:1",source=wav)
+        xs=array("h",raw)
+        sound=[i for i,x in enumerate(xs) if abs(x)>=33]
+        assert len(sound)>4800
+        start=sound[0]
+        end=sound[-1]+1
+        # Leave a short breath either side. Keep every voiced sample.
+        before,after=(21000 if dest.name=="spoken_00.mp3" else 7200),(22000 if dest.name=="spoken_04.mp3" else 8400)
+        n,m=max(0,start-before),min(len(xs),end+after)
+        assert all(abs(sample)<33 for sample in xs[:n]+xs[m:])
+        voiced=bytes(2*(before-start+n))+xs[n:m].tobytes()+bytes(2*(after-m+end))
+        media("-f","s16le","-ar","48000","-ac","1","-i","pipe:0","-c:a","libmp3lame","-b:a","160k",str(dest),source=voiced)
+    else:
+        i=int(dest.stem.rsplit("_",1)[1])
+        previous=json.loads((out/"previous.json").read_text())["recordings"][i]
+        assert (previous["voice"],previous["text"])==(who,words)
+        dest.write_bytes((out/("previous-"+dest.name)).read_bytes())
     dest.chmod(0o600)
-    data = subprocess.check_output(["ffmpeg", "-loglevel", "error", "-nostdin", "-i", str(dest),
-                                    "-ar", "48000", "-ac", "1", "-f", "s16le", "-"])
-    samples = array("h", data)
-    peak = max(map(abs, samples))
-    assert len(samples) == 288000 and peak > 256
-    return dict(samples=len(samples), peak_dbfs=round(20 * math.log10(peak/32768), 2),
-                sha256=hashlib.sha256(data).hexdigest(), voice=who, text=words)
-
+    samples=array("h",read_pcm(dest))
+    peak=max(map(abs,samples))
+    assert len(samples)>48000 and peak>256
+    return dict(samples=len(samples),peak_dbfs=round(20*math.log10(peak/32768),2),
+                sha256=hashlib.sha256(dest.read_bytes()).hexdigest(),voice=who,style=style,text=words)
+def stamp(sec):
+    ms=round(sec*1000)
+    return f"00:{ms//60000:02}:{ms//1000%60:02}.{ms%1000:03}"
+def listen(segments,voices):
+    outpcm=bytearray()
+    subs=["WEBVTT",""]
+    for i,part in enumerate(segments):
+        assert part["audio_file"]==f"spoken_{i:02d}.mp3"
+        dest=out/(tag+"-"+part["audio_file"])
+        assert hashlib.sha256(dest.read_bytes()).hexdigest()==voices[i]["sha256"] and part["text"]==voices[i]["text"]
+        data=read_pcm(dest)
+        assert len(data)==2*voices[i]["samples"]
+        start=len(outpcm)/96000
+        outpcm.extend(data)
+        stop=len(outpcm)/96000
+        speaker="유진" if part["speaker"]=="host-a" else "지호"
+        subs.extend([stamp(start)+" --> "+stamp(stop),speaker+" · "+part["text"],""])
+    (out/"window.ko.vtt").write_text("\n".join(subs)+"\n")
+    for suffix,opts in (("wav",["-c:a","pcm_s16le"]),("m4a",["-c:a","aac","-b:a","160k","-movflags","+faststart"])):
+        media("-ar","48000","-ac","1","-f","s16le","-i","pipe:0",*opts,str(out/("window."+suffix)),source=bytes(outpcm))
+    assert outpcm==read_pcm(out/"window.wav")
+    decoded=read_pcm(out/"window.m4a")
+    assert abs(len(decoded)-len(outpcm))<4096
+    return dict(bytes=len(outpcm),samples=len(outpcm)//2,seconds=len(outpcm)/96000,
+                sha256=hashlib.sha256(outpcm).hexdigest(),aac_samples=len(decoded)//2,
+                method="join the separately decoded recordings in playout order, without broadcast effects or bed")
 
 class Demonstration(PanelTurns):
     async def runTest(self):
@@ -98,10 +145,11 @@ class Demonstration(PanelTurns):
         self.assertFalse(self.store.queued_segments())
         result={"version":tag,"prepared":prep.get("guidance"),"offers":sorted(k for k in options if k.startswith("panel_")),
                 "invited":2,"open":self.store.count_open_panel_asks(),"playing":[p["text"] for p in played],"status":states,
-                "recordings":voices,"same_thread":True,"song_paired":False,"human_written":True}
+                "recordings":voices,"same_thread":True,"song_paired":False,"script":"Original fixed Korean dialogue supplied by Codex. Neither a Keeper output nor live audio."}
         if tag=="candidate":
             old=json.loads((out/"previous.json").read_text())
             self.assertEqual(old["recordings"],voices)
+            result["listening_copy"]=listen(played,voices)
         print(json.dumps(result, ensure_ascii=False))
         (out / (tag + ".json")).write_text(json.dumps(result, ensure_ascii=False, indent=2))
 

@@ -31,12 +31,13 @@ DRAW_CHARTS = """(() => {
   mascCharts.enhanceMascChartFigures(document)
 })()"""
 
-# Paper cannot be clicked, so nothing on it may stay folded.
-UNFOLD = """(() => {
+LOAD_PICTURES = """(() => {
   if (document.URL !== %s) throw new Error('the page moved to another address')
-  for (const folded of document.querySelectorAll('details')) folded.open = true
   for (const picture of document.images) picture.loading = 'eager'
 })()"""
+
+# Paper cannot be clicked, so nothing on it may stay folded.
+UNFOLD = "for (const folded of document.querySelectorAll('details')) folded.open = true"
 
 PICTURES_READY = "[...document.images].every((picture) => picture.complete)"
 
@@ -250,19 +251,27 @@ def page_with_pictures(files: dict[str, str]) -> str:
         return PICTURE_ADDRESS.sub(inside, page.read())
 
 
-def settle(browser: page_browser.PageBrowser) -> None:
+def finish_loading(browser: page_browser.PageBrowser) -> None:
+    """The page as the Dashboard shows it: charts drawn and pictures in place."""
     with open(CHARTS, encoding="utf-8") as charts:
         browser.run(DRAW_CHARTS % charts.read())
-    browser.run(UNFOLD % json.dumps(page_browser.PAGE_URL))
+    browser.run(LOAD_PICTURES % json.dumps(page_browser.PAGE_URL))
     while browser.run(PICTURES_READY) is not True:
         time.sleep(PICTURES_POLL_SECONDS)
+
+
+def settle(browser: page_browser.PageBrowser) -> None:
+    browser.run(UNFOLD)
+    finish_loading(browser)
     browser.run(NAME_MISSING_PICTURES)
 
 
-def open_page(files: dict[str, str], workdir: str) -> page_browser.PageBrowser:
+def open_page(
+    files: dict[str, str], workdir: str, screen: page_browser.Screen = page_browser.PAPER
+) -> page_browser.PageBrowser:
     with open(files["page.html"], "rb") as page:
         return page_browser.PageBrowser(
-            page.read(), stored_pictures(files), os.path.join(workdir, "browser")
+            page.read(), stored_pictures(files), os.path.join(workdir, "browser"), screen
         )
 
 

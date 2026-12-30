@@ -279,10 +279,140 @@ let test_links_on_the_public_address () =
   Alcotest.(check bool) "find has no link on a public address it does not know" false
     (has_field "public_url" (found ~public_base:None))
 
+let png =
+  "\137PNG\r\n\026\n\000\000\000\rIHDR\000\000\000\001\000\000\000\001\008\002\000\000\000\144wS\222"
+
+(* A Keeper sees its page as pictures. The page goes to the renderer with the
+   styles its reader gets and with the pictures that this Keeper may open. *)
+let test_a_keeper_looks_at_its_page () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let store = Attachment_store.create ~base_path in
+  let picture_of keeper =
+    Attachment_store.put store ~bytes:(png ^ keeper) ~origin:Attachment_store.User_upload
+      ~created_by:keeper ~retention:(Attachment_store.Ephemeral { keeper })
+    |> Result.map_error Attachment_store.put_error_to_string
+    |> require
+  in
+  let own = picture_of "keeper-editor" and other = picture_of "keeper-other" in
+  let publish format content =
+    let request =
+      Published_artifact.request_of_json
+        (`Assoc
+           [ "title", `String "A page"
+           ; "summary", `String "Seen before it is told"
+           ; "format", `String format
+           ; "content", `String content
+           ])
+      |> require
+    in
+    let artifact, _ =
+      Published_artifact_store.publish ~base_path ~author:"keeper-editor" request
+      |> Result.map_error Published_artifact_store.error_message
+      |> require
+    in
+    artifact.Published_artifact.id
+  in
+  let id =
+    publish "html"
+      (Printf.sprintf
+         {|<!doctype html><h1>A page</h1><img src="/api/v1/attachments/%s"><img src="/api/v1/attachments/%s">|}
+         own.Attachment_store.id other.Attachment_store.id)
+  in
+  let asked = ref [] in
+  let screens = 6 in
+  let answer ~first =
+    let shown = List.filter (fun n -> n <= screens) [ first; first + 1 ] in
+    Document_renderer_tar.create_tar
+      (("manifest.json", Printf.sprintf {|{"screens":%d,"wider_by":40}|} screens)
+       :: List.map (fun n -> Printf.sprintf "screen-%d.png" n, png) shown)
+    |> require
+  in
+  let renderer : Document_renderer.runner =
+    { resolve_renderer =
+        (fun () ->
+          Ok
+            { Document_renderer.runtime = Lane_addon_types.Docker
+            ; image_digest = "sha256:" ^ String.make 64 '3'
+            ; revision = "1"
+            })
+    ; run =
+        (fun ~renderer:_ ~base_path:_ ~op ~stdin ->
+          asked := (op, stdin) :: !asked;
+          match op with
+          | Document_renderer.Look { screen = _; first } ->
+            Document_renderer.Reply_tar { stdout = answer ~first; stderr = "" }
+          | Document_renderer.Render _
+          | Document_renderer.Page _
+          | Document_renderer.Pdf _
+          | Document_renderer.Export _
+          | Document_renderer.Export_page _ ->
+            Document_renderer.Reply_unavailable (Document_renderer.Output_invalid "unexpected op"))
+    ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+    }
+  in
+  let look ?(renderer = renderer) ?(id = id) fields =
+    Keeper_artifact_draft.handle ~renderer ~base_path ~public_base:None ~keeper:"keeper-editor"
+      ~args:(`Assoc (("action", `String "look") :: ("artifact_id", `String id) :: fields)) ()
+  in
+  let phone = "screen", `String "phone" in
+  let seen = look [ phone; "first_screen", `Int 5 ] in
+  let data = success seen in
+  Alcotest.(check int) "the revision that was drawn" 1 (member "revision" data |> int_of);
+  Alcotest.(check int) "how many screens the page has" screens (member "screens" data |> int_of);
+  Alcotest.(check int) "how far it reaches past the edge" 40
+    (member "wider_than_screen_px" data |> int_of);
+  Alcotest.(check string) "the numbers of the pictures" "[5,6]"
+    (member "shown" data |> Yojson.Safe.to_string);
+  let pictures =
+    Option.value seen.content_blocks ~default:[]
+    |> List.filter_map (function
+      | Llm_provider.Types.Image { media_type; source = Llm_provider.Types.Base64 bytes } ->
+        Some (media_type, Base64.decode_exn bytes)
+      | _ -> None)
+  in
+  Alcotest.(check (list (pair string string))) "one picture for each number"
+    [ "image/png", png; "image/png", png ] pictures;
+  (match !asked with
+   | [ (op, input) ] ->
+     Alcotest.(check (list string)) "what the renderer was asked" [ "look"; "phone"; "5" ]
+       (Document_renderer.worker_command op);
+     let sent part = String_util.contains_substring input part in
+     let entry (meta : Attachment_store.meta) =
+       "media/" ^ Agent_core_sha256.to_hex meta.sha256 ^ "."
+     in
+     Alcotest.(check bool) "with the styles its reader gets" true
+       (sent "data-masc-artifact-foundation");
+     Alcotest.(check (pair bool bool)) "only the picture this Keeper may open" (true, false)
+       (sent (entry own), sent (entry other))
+   | _ -> Alcotest.fail "the renderer was not asked exactly once");
+  let refused name expected exec =
+    expect_failure ~expected_class:Tool_result.Policy_rejection exec;
+    Alcotest.(check bool) (name ^ ": " ^ exec.Keeper_tool_execution.raw_output) true
+      (String_util.contains_substring exec.raw_output expected)
+  in
+  refused "past the end" "6 screens" (look [ phone; "first_screen", `Int 7 ]);
+  let drawn = List.length !asked in
+  refused "no such screen" "phone or laptop" (look [ "screen", `String "watch" ]);
+  refused "a screen before the first" "first_screen" (look [ phone; "first_screen", `Int 0 ]);
+  refused "Markdown has no page of its own" "Markdown" (look ~id:(publish "markdown" "# A\n") [ phone ]);
+  Alcotest.(check int) "a refused look draws nothing" drawn (List.length !asked);
+  let no_image =
+    { renderer with
+      Document_renderer.resolve_renderer = (fun () -> Error Document_renderer.Image_missing)
+    }
+  in
+  let unavailable = look ~renderer:no_image [ phone ] in
+  expect_failure ~expected_class:Tool_result.Runtime_failure unavailable;
+  Alcotest.(check bool) "it says how to get the renderer" true
+    (String_util.contains_substring unavailable.raw_output "masc document-renderer-setup")
+
 let () =
   Alcotest.run "keeper_artifact_draft"
     [ "schema", [ Alcotest.test_case "descriptor has zero schema errors" `Quick test_schema_descriptor_clean ]
     ; "refusals", [ Alcotest.test_case "tool matrix & removed legacy actions" `Quick test_tool_matrix_and_legacy_actions ]
     ; "workflow", [ Alcotest.test_case "open, edit, read delta, discuss, publish" `Quick test_full_keeper_draft_workflow ]
+    ; "look", [ Alcotest.test_case "a Keeper sees its page as pictures" `Quick test_a_keeper_looks_at_its_page ]
     ; "links", [ Alcotest.test_case "links on the public address" `Quick test_links_on_the_public_address ]
     ]

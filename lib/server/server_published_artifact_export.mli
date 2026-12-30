@@ -4,17 +4,10 @@
     names. Nothing is stored: the revision never changes, so asking again gives
     the same document. *)
 
-type page =
+type page = Published_page_input.page =
   { html : string  (** The whole HTML document. *)
   ; media_refs : Agent_core_sha256.t list
   }
-
-type may_read =
-  Attachment_store.t
-  -> Attachment_store.meta
-  -> (bool, Attachment_store.get_error) result
-(** Whether the one who asks may read this attachment. Reading an artifact does
-    not open the pictures it names. *)
 
 type error =
   | No_table  (** A workbook was asked for and the page has no table. *)
@@ -32,7 +25,7 @@ val input_unavailable : string -> error
 
 val export :
   ?runner:Document_renderer.runner ->
-  may_read:may_read ->
+  may_read:Published_page_input.may_read ->
   base_path:string ->
   format:Page_export_format.t ->
   page:(unit -> (page, error) result) ->

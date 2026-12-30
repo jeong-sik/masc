@@ -366,7 +366,7 @@ let peer_artifact =
 let artifact_draft =
   of_input Keeper_artifact_draft.Action.of_json (function
     | Keeper_artifact_draft.Action.Find | Keeper_artifact_draft.Action.Published
-    | Keeper_artifact_draft.Action.Read ->
+    | Keeper_artifact_draft.Action.Look | Keeper_artifact_draft.Action.Read ->
       known L.Within unknown
     (* Opening a published document makes a draft of it. *)
     | Keeper_artifact_draft.Action.Open -> known L.Persists unknown

@@ -494,12 +494,31 @@ let rendition_etag ~renderer ~content_digest =
 
 (* --- Worker operations & container arguments ----------------------------- *)
 
+type screen =
+  | Phone
+  | Laptop
+
+let screen_to_string = function
+  | Phone -> "phone"
+  | Laptop -> "laptop"
+;;
+
+let screen_of_string = function
+  | "phone" -> Some Phone
+  | "laptop" -> Some Laptop
+  | _ -> None
+;;
+
 type operation =
   | Render of Document_format.t
   | Page of int
   | Pdf of Document_format.t
   | Export of Export_format.t
   | Export_page of Page_export_format.t
+  | Look of
+      { screen : screen
+      ; first : int
+      }
 
 let worker_command = function
   | Render fmt -> [ "render"; format_token fmt ]
@@ -507,6 +526,7 @@ let worker_command = function
   | Pdf fmt -> [ "pdf"; format_token fmt ]
   | Export fmt -> [ "export"; Export_format.to_string fmt ]
   | Export_page fmt -> [ "export-page"; Page_export_format.to_string fmt ]
+  | Look { screen; first } -> [ "look"; screen_to_string screen; string_of_int first ]
 ;;
 
 let container_resources runtime =
@@ -555,10 +575,14 @@ let is_valid_utf8 s =
   loop 0
 ;;
 
-let parse_page_png_name name =
-  if String.starts_with ~prefix:"page-" name && String.ends_with ~suffix:".png" name
+let parse_numbered_png ~prefix name =
+  let suffix = ".png" in
+  let around = String.length prefix + String.length suffix in
+  if String.length name > around
+     && String.starts_with ~prefix name
+     && String.ends_with ~suffix name
   then (
-    let body = String.sub name 5 (String.length name - 9) in
+    let body = String.sub name (String.length prefix) (String.length name - around) in
     if String.length body > 0
        && body.[0] <> '0'
        && String.for_all (fun c -> c >= '0' && c <= '9') body
@@ -566,6 +590,8 @@ let parse_page_png_name name =
     else None)
   else None
 ;;
+
+let parse_page_png_name = parse_numbered_png ~prefix:"page-"
 
 let allowed_render_entry format name =
   match name with
@@ -962,6 +988,67 @@ let validate_page_export_tar ~format =
        | Page_export_format.Html | Page_export_format.Markdown -> verify_text_bytes
        | Page_export_format.Document format ->
          verify_document_bytes ~expected:(Export_format.to_document_format format))
+;;
+
+type look =
+  { pictures : (int * string) list
+  ; screens : int
+  ; wider_by : int
+  }
+
+let validate_look_tar ~first archive =
+  let picture_number = parse_numbered_png ~prefix:"screen-" in
+  let* entries =
+    Document_renderer_tar.extract_closed
+      ~allowed:(fun name ->
+        String.equal name "manifest.json" || Option.is_some (picture_number name))
+      ~max_bytes:render_output_max_bytes
+      archive
+    |> Result.map_error (fun err ->
+      Output_invalid (Document_renderer_tar.error_to_string err))
+  in
+  let count name fields =
+    let* n =
+      (assoc_field fields name >>= expect_int name)
+      |> Result.map_error (fun m -> Output_invalid m)
+    in
+    if n >= 0 then Ok n else Error (Output_invalid (name ^ " must not be negative"))
+  in
+  let* manifest_raw =
+    List.assoc_opt "manifest.json" entries
+    |> Option.to_result ~none:(Output_invalid "missing manifest.json")
+  in
+  let* fields =
+    match Yojson.Safe.from_string manifest_raw with
+    | json -> expect_object json |> Result.map_error (fun m -> Output_invalid m)
+    | exception Yojson.Json_error msg ->
+      Error (Output_invalid ("invalid manifest.json: " ^ msg))
+  in
+  let* screens = count "screens" fields in
+  let* wider_by = count "wider_by" fields in
+  let pictures =
+    List.filter_map
+      (fun (name, bytes) -> Option.map (fun n -> n, bytes) (picture_number name))
+      entries
+    |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+  in
+  let in_order =
+    List.equal Int.equal
+      (List.map fst pictures)
+      (List.init (List.length pictures) (fun i -> first + i))
+  in
+  let last = first + List.length pictures - 1 in
+  if not in_order
+  then Error (Output_invalid "the pictures do not start at the screen that was asked for")
+  else if last > max screens (first - 1)
+  then Error (Output_invalid "more pictures than the page has screens")
+  else if List.is_empty pictures && first <= screens
+  then Error (Output_invalid "no picture of a screen the page has")
+  else
+    let+ _ =
+      Masc_result_list.map (fun (index, bytes) -> verify_png_bytes ~index bytes) pictures
+    in
+    { pictures; screens; wider_by }
 ;;
 
 (* --- Container execution runner ------------------------------------------ *)
@@ -1878,14 +1965,12 @@ type export_error =
   | Export_refused of refusal
   | Export_unavailable of unavailable
 
-let run_export ~runner ~renderer ~base_path ~op ~validate input_tar =
+let run_validated ~runner ~renderer ~base_path ~op ~validate input_tar =
   match runner.run ~renderer ~base_path ~op ~stdin:input_tar with
   | Reply_unavailable reason -> Error (Export_unavailable reason)
   | Reply_refused reason -> Error (Export_refused reason)
   | Reply_tar { stdout; stderr = _ } ->
-    (match validate stdout with
-     | Error reason -> Error (Export_unavailable reason)
-     | Ok (bytes, sha) -> Ok (bytes, sha, renderer))
+    validate stdout |> Result.map_error (fun reason -> Export_unavailable reason)
 ;;
 
 let export_document ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
@@ -1893,31 +1978,47 @@ let export_document ?(runner = default_docker_runner ()) ~base_path ~format ~inp
   | Error reason -> Error (Export_unavailable reason)
   | Ok renderer ->
     with_serial_turn (fun () ->
-      run_export
-        ~runner
-        ~renderer
-        ~base_path
-        ~op:(Export format)
-        ~validate:(validate_export_tar ~format)
-        input_tar)
+      let+ bytes, sha =
+        run_validated
+          ~runner
+          ~renderer
+          ~base_path
+          ~op:(Export format)
+          ~validate:(validate_export_tar ~format)
+          input_tar
+      in
+      bytes, sha, renderer)
 ;;
 
 type 'input page_export_error =
   | Page_input of 'input
   | Page_export of export_error
 
-let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
+let with_page ~runner ~base_path ~op ~validate ~input_tar =
   match runner.resolve_renderer () with
   | Error reason -> Error (Page_export (Export_unavailable reason))
   | Ok renderer ->
     with_serial_turn (fun () ->
       let* input_tar = input_tar () |> Result.map_error (fun error -> Page_input error) in
-      run_export
-        ~runner
-        ~renderer
-        ~base_path
-        ~op:(Export_page format)
-        ~validate:(validate_page_export_tar ~format)
-        input_tar
-      |> Result.map_error (fun error -> Page_export error))
+      let+ answer =
+        run_validated ~runner ~renderer ~base_path ~op ~validate input_tar
+        |> Result.map_error (fun error -> Page_export error)
+      in
+      answer, renderer)
+;;
+
+let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_tar () =
+  let+ (bytes, sha), renderer =
+    with_page ~runner ~base_path ~op:(Export_page format)
+      ~validate:(validate_page_export_tar ~format) ~input_tar
+  in
+  bytes, sha, renderer
+;;
+
+let look_at_page ?(runner = default_docker_runner ()) ~base_path ~screen ~first ~input_tar () =
+  let+ look, _ =
+    with_page ~runner ~base_path ~op:(Look { screen; first })
+      ~validate:(validate_look_tar ~first) ~input_tar
+  in
+  look
 ;;

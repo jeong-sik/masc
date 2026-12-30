@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import subprocess
+from dataclasses import dataclass
 from types import TracebackType
 
 BROWSER = "chromium-headless-shell"
@@ -29,8 +30,6 @@ PICTURE_PATHS = ("/api/v1/attachments/att_", "/api/v1/media/att_", "/api/v1/medi
 PAPER_WIDTH_IN = 210 / 25.4
 PAPER_HEIGHT_IN = 297 / 25.4
 MARGIN_IN = 12 / 25.4
-VIEWPORT_WIDTH = 960
-VIEWPORT_HEIGHT = 1280
 DRAWING_SCALE = 2
 # Chromium reads commands on descriptor 3 and answers on 4.
 BROWSER_READS = 3
@@ -43,6 +42,23 @@ class PageError(Exception):
     """The browser could not do what the export needs."""
 
 
+@dataclass(frozen=True, slots=True)
+class Screen:
+    """What the page is opened on."""
+
+    width: int
+    height: int
+    # Device pixels for one CSS pixel.
+    scale: int
+    # Whether the page's own viewport tag decides its width, as on a phone.
+    mobile: bool
+    # Whether the page may move.
+    motion: bool
+
+
+PAPER = Screen(width=960, height=1280, scale=1, mobile=False, motion=False)
+
+
 def picture_name(url: str) -> str | None:
     """The stored picture a page address names, without its extension."""
     path = url.removeprefix(ORIGIN).split("?", 1)[0].split("#", 1)[0]
@@ -53,11 +69,14 @@ def picture_name(url: str) -> str | None:
 
 
 class PageBrowser:
-    def __init__(self, page: bytes, pictures: dict[str, str], profile: str) -> None:
+    def __init__(
+        self, page: bytes, pictures: dict[str, str], profile: str, screen: Screen = PAPER
+    ) -> None:
         """[pictures] maps the digest in an address to a file with its extension."""
         self.page = page
         self.pictures = pictures
         self.profile = profile
+        self.screen = screen
         self.next_id = 0
         self.session: str | None = None
         self.buffer = bytearray()
@@ -200,14 +219,15 @@ class PageBrowser:
         self.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
         self.call("Emulation.setScriptExecutionDisabled", {"value": True})
         self.call("Emulation.setDeviceMetricsOverride", {
-            "width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT,
-            "deviceScaleFactor": 1, "mobile": False,
+            "width": self.screen.width, "height": self.screen.height,
+            "deviceScaleFactor": self.screen.scale, "mobile": self.screen.mobile,
         })
         # Paper is white, whatever the reader's screen prefers.
         self.call("Emulation.setEmulatedMedia", {
             "features": [
                 {"name": "prefers-color-scheme", "value": "light"},
-                {"name": "prefers-reduced-motion", "value": "reduce"},
+                {"name": "prefers-reduced-motion",
+                 "value": "no-preference" if self.screen.motion else "reduce"},
             ],
         })
         self.call("Page.enable")
@@ -236,6 +256,13 @@ class PageBrowser:
             "captureBeyondViewport": True,
             "clip": {"x": x, "y": y, "width": width, "height": height, "scale": DRAWING_SCALE},
         }):
+            case {"data": str(data)}:
+                return base64.b64decode(data)
+        raise PageError("the browser drew no picture")
+
+    def screen_picture(self) -> bytes:
+        """What the screen shows where the page is scrolled to now."""
+        match self.call("Page.captureScreenshot", {"format": "png"}):
             case {"data": str(data)}:
                 return base64.b64decode(data)
         raise PageError("the browser drew no picture")

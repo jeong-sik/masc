@@ -1,10 +1,12 @@
-(** The artifact foundation stylesheet for the shared-link view of a published
-    artifact: an HTML body as stored, or Markdown after it is rendered.
+(** The artifact foundation stylesheet for a published artifact that is opened
+    outside the Dashboard: an HTML body as stored, or Markdown after it is
+    rendered.
 
     The Dashboard puts a stylesheet built from
     [dashboard/src/lib/artifact-foundation/] first in [<head>] when it previews
-    an artifact. A shared link is read outside the Dashboard, so the server adds
-    the same stylesheet here. The stored bytes never change. *)
+    an artifact. A shared link, an export and the look that a Keeper takes at a
+    page have no Dashboard around them, so they get the same stylesheet here.
+    The stored bytes never change. *)
 
 val inject : string -> string
 (** [inject html] is [html] with one [<style data-masc-artifact-foundation="v1">]

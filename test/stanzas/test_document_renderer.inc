@@ -3,7 +3,8 @@
  (modules test_document_renderer)
  (deps ../assets/document-renderer/Dockerfile ../assets/document-renderer/hwpx_inline.py
   ../assets/document-renderer/page_blocks.py ../assets/document-renderer/page_browser.py
-  ../assets/document-renderer/page_export.py ../assets/document-renderer/word_reference.py
+  ../assets/document-renderer/page_export.py ../assets/document-renderer/page_look.py
+  ../assets/document-renderer/word_reference.py
   ../assets/document-renderer/workbook.py ../assets/document-renderer/worker.py
   ../dashboard/src/lib/artifact-masc-charts.ts
   fixtures/document_renderer/rhwp.hwp)

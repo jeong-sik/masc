@@ -99,7 +99,7 @@ let export_long_page ~base_path ~save =
 <title>긴 보고</title></head><body><h1>긴 보고</h1>|}
     ^ String.concat "" (List.init 40 (fun n -> section (n + 1)))
     ^ "</body></html>"
-    |> Server_artifact_foundation.inject
+    |> Artifact_foundation.inject
   in
   List.iter
     (fun format ->
@@ -142,7 +142,7 @@ let export_page_in_every_format ~base_path ~picture ~save =
 <script>document.body.textContent = '스크립트'</script></body></html>|}
       picture
       (String.make 64 '0')
-    |> Server_artifact_foundation.inject
+    |> Artifact_foundation.inject
   in
   List.iter
     (fun format ->
@@ -174,6 +174,70 @@ let export_page_that_ends_with_a_table ~base_path ~save =
   in
   save "ended.docx" bytes;
   save "ended.md" (reopened ~base_path ~format:Document_format.Docx bytes)
+
+(* What a Keeper sees of a page it published. *)
+let look ~base_path ~save ~name ~screens page =
+  let request =
+    Masc.Published_artifact.request_of_json
+      (`Assoc
+         [ "title", `String name; "summary", `String "화면마다 하나"; "format", `String "html"
+         ; "content", `String page
+         ])
+    |> or_fail Fun.id
+  in
+  let artifact, _ =
+    Publications.publish ~base_path ~author:"example" request |> or_fail Publications.error_message
+  in
+  List.iter
+    (fun screen ->
+       let started = Unix.gettimeofday () in
+       let answer =
+         Masc.Keeper_artifact_draft.handle ~base_path ~public_base:None ~keeper:"example"
+           ~args:
+             (`Assoc
+                [ "action", `String "look"
+                ; "artifact_id", `String artifact.Masc.Published_artifact.id
+                ; "screen", `String screen
+                ])
+           ()
+       in
+       let pictures =
+         Option.value answer.content_blocks ~default:[]
+         |> List.filter_map (function
+           | Llm_provider.Types.Image { media_type = _; source = Llm_provider.Types.Base64 bytes } ->
+             Some (Base64.decode_exn bytes)
+           | _ -> None)
+       in
+       match answer.data, pictures with
+       | Some data, _ :: _ ->
+         Printf.printf "%s on a %s: %d pictures in %.1f s\n%!" name screen (List.length pictures)
+           (Unix.gettimeofday () -. started);
+         save (Printf.sprintf "%s-%s.json" name screen) (Yojson.Safe.to_string data);
+         List.iteri
+           (fun i bytes -> save (Printf.sprintf "%s-%s-%d.png" name screen (i + 1)) bytes)
+           pictures
+       | _ -> failwith ("no pictures of the page: " ^ answer.raw_output))
+    screens
+
+(* A bar stays at the top of every screen, each scene fills one, a veil is gone
+   only when its entrance is over, and a script would paint the page black. *)
+let look_at_pages ~base_path ~picture ~save =
+  Printf.sprintf
+    {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>세 장면</title><style>
+body { margin: 0 } section { height: 100vh } header { position: sticky; top: 0; height: 40px; background: #7a1fa2 }
+@keyframes leave { to { opacity: 0 } }
+.veil { position: fixed; inset: 0; background: #fff; animation: leave 60s both }
+</style></head><body><header></header><section style="margin-top: -40px; background: #c62828"></section>
+<section style="background: #2e7d32"><img src="/api/v1/attachments/%s" alt="" style="display: block; margin: 0 auto; padding-top: 200px"></section>
+<section style="background: #1565c0"></section><div class="veil"></div>
+<script>document.body.style.filter = 'brightness(0)'</script></body></html>|}
+    picture
+  |> look ~base_path ~save ~name:"scenes" ~screens:[ "phone"; "laptop" ];
+  look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
+    {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0"><div style="width: 700px">표가 화면보다 넓다</div></body></html>|}
 
 let run base_path =
   let path = Filename.concat base_path in
@@ -217,6 +281,7 @@ let run base_path =
   save "reopened.md" (reopened ~base_path ~format:Document_format.Hwpx source_bytes);
   export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save;
   export_page_that_ends_with_a_table ~base_path ~save;
+  look_at_pages ~base_path ~picture:(picture_id "first.png") ~save;
   export_long_page ~base_path ~save
 
 let () =

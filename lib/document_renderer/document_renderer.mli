@@ -120,12 +120,24 @@ val rendition_etag : renderer:renderer -> content_digest:Agent_core_sha256.t -> 
 (** Weak-free ETag value binding a derived response to both the active
     {!renderer} key and the response payload's digest. *)
 
+(** What a page is looked at on. The worker holds the sizes. *)
+type screen =
+  | Phone
+  | Laptop
+
+val screen_to_string : screen -> string
+val screen_of_string : string -> screen option
+
 type operation =
   | Render of Document_format.t
   | Page of int
   | Pdf of Document_format.t
   | Export of Export_format.t
   | Export_page of Page_export_format.t
+  | Look of
+      { screen : screen
+      ; first : int  (** The number of the first screen to draw, from 1. *)
+      }
 
 val worker_command : operation -> string list
 
@@ -183,6 +195,19 @@ val validate_page_export_tar :
   (string * Agent_core_sha256.t, unavailable) result
 (** {!validate_export_tar} for a worker [export-page <fmt>] archive. HTML and
     Markdown are checked to be UTF-8. *)
+
+type look =
+  { pictures : (int * string) list
+    (** PNG bytes of one screen after another, each with its number. Empty when
+        the page ends before the first one asked for. *)
+  ; screens : int  (** How many screens the whole page takes. *)
+  ; wider_by : int
+    (** How far the page reaches past the right edge, in CSS pixels. *)
+  }
+
+val validate_look_tar : first:int -> string -> (look, unavailable) result
+(** Strictly validate a worker [look <screen> <first>] archive: [manifest.json]
+    and [screen-<n>.png] for each [n] from [first] on. *)
 
 val parse_structured_refusal : string -> refusal option
 (** Parse a worker stderr [MASC_DOC_REFUSAL:<kind>:<detail>] line into a closed
@@ -337,3 +362,17 @@ val export_page :
 
     [input_tar] is called once, when the turn in the queue has come, so a
     request that waits holds no archive. *)
+
+val look_at_page :
+  ?runner:runner ->
+  base_path:string ->
+  screen:screen ->
+  first:int ->
+  input_tar:(unit -> (string, 'input) result) ->
+  unit ->
+  (look, 'input page_export_error) result
+(** The page as a reader meets it, from screen number [first] on. The browser
+    scrolls down one screen at a time, so what follows the scroll stands where
+    the reader sees it. A page has more screens than one answer holds: ask again
+    from the next number. The archive and the browser are those of
+    {!export_page}. *)

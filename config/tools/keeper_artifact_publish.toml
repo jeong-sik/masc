@@ -18,7 +18,8 @@ revision that result reported. Each revision keeps its own title and summary, so
 a new date or version can go in the title while the id stays. A different \
 subject is a new artifact without id. Previous revisions remain readable. When \
 the id is not at hand, keeper_artifact_draft find lists candidate ids and current \
-revisions by title, summary, author, Task and Goal. When the revision has moved, \
+revisions by title, summary, author, Task and Goal, and its look answers with \
+pictures of a published HTML page on a phone and a laptop. When the revision has moved, \
 the error reports the current revision. HTML with format html renders inside a strict sandbox="" \
 iframe (inline CSS, CSS variables, Grid/Flexbox, <details>/<summary>, pure-CSS \
 :checked tabs, and inline <svg viewBox> work; scripts, forms, <canvas> JS \

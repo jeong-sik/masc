@@ -311,7 +311,7 @@ let shared_markdown_renderer =
 
 let render_document (selected : Published_artifact.revision) content =
   match selected.format with
-  | Html | Html_with_scripts -> Server_artifact_foundation.inject content
+  | Html | Html_with_scripts -> Artifact_foundation.inject content
   | Markdown ->
     let title = Buffer.create (String.length selected.title) in
     Cmarkit_html.buffer_add_html_escaped_string title selected.title;
@@ -322,7 +322,7 @@ let render_document (selected : Published_artifact.revision) content =
     (* The rendered Markdown is plain prose, so it takes the themed foundation:
        one .masc-section gives running-text spacing and .masc-doc the reading
        width, as in an HTML artifact. *)
-    Server_artifact_foundation.inject
+    Artifact_foundation.inject
       ("<!doctype html><html data-masc-foundation=\"on\"><meta charset=\"utf-8\">\n"
        ^ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
        ^ "<title>" ^ Buffer.contents title ^ "</title>"

@@ -181,6 +181,7 @@ let test_memory_rewrite_identity_stays_stable () =
     { tool_name = "keeper_memory_write"
     ; provider = "test"
     ; execution_outcome = Tool_result.Ok
+    ; command_result = None
     ; typed_outcome = None
     ; latency_ms = 1.
     ; task_id = None

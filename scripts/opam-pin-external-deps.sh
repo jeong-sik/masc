@@ -179,7 +179,22 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # ROM; one written on this pin is refused by a build on 2f79bf4. The
 # top-level lib source digest moves
 # 12b57c3d8eb8dba33f64b936fa9ddf63 -> 8e860f777bd8b574bda51610dd24f7b3.
-readonly OCAML_MSX_SHA="024fa834cfc454f7e79b0baa0c72dab08e8f03dc"
+# bde7743 = ocaml-msx main, #168 squash-merged on dd0fe04 (#167), thirteen
+# commits after 024fa83. #176 moves the disk interface out of slot 2 into slot
+# 3-3, as an NMS 8250 has it, so a disk leaves slot 2 to a cartridge.
+# #177-#181 add an MSX-AUDIO and a Moonsound, which nothing plugs unless a
+# caller asks; lib/msx_lane does not. Msx.slot1 gains Msx_audio_slot1, which
+# lib/msx_lane matches on. The rest follow openMSX: R#8 VR wires the VRAM
+# (#97), MegaROM banks reset and wrap as RomBlocks does (#90), VDP commands
+# leave DY, NY and SY where they ended (#167), LMCM reads VRAM through S#7
+# (#168), a real disk ROM's WRITE SECTOR reaches the image (#74), and sectors
+# are placed by the image's own geometry (#75). #124 passes the bus cycle of
+# each memory access inside the core. Save-state format moves 12 -> 18 and the
+# reader takes 1-18, so a checkpoint written on 024fa83 restores, with its disk
+# interface where it was; one written on this pin is refused by a build on
+# 024fa83. The top-level lib source digest moves
+# 8e860f777bd8b574bda51610dd24f7b3 -> 0337be9d57852123487d7f492eb68b00.
+readonly OCAML_MSX_SHA="bde774312ec09f2423467bc4c6b6eac7a180e718"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

@@ -69,7 +69,8 @@ or null). A checkpoint keeps the FM-PAC with its SRAM, and a restore brings
 them back. A new load starts the SRAM blank.
 
 The SCC and SCC+ sound cartridges are not offered. The core keeps them in
-slot 2, which the game cartridge or the disk interface already holds.
+slot 2, where a game cartridge goes. A disk game leaves slot 2 empty, but a
+load has no way to ask for one there.
 
 ## What the machine accepts
 

@@ -358,12 +358,13 @@ let is_bitmap_mode (mode : Msx.display_mode) =
 
 (* Read from the machine, not kept beside it: the core's save state carries
    slot 1 (format v12), so a restored checkpoint and the copy a disk change
-   runs on name what they hold, however the machine was made. A PAC is SRAM,
-   not sound, and the lane never plugs one. *)
+   runs on name what they hold, however the machine was made. The lane plugs
+   only an FM-PAC: a PAC is SRAM, not sound, and an MSX-AUDIO needs a BIOS ROM
+   no load takes. *)
 let sound_cartridge_of_machine m =
   match Msx.slot1 m with
   | Msx.Fmpac_slot1 _ -> Some Fm_pac
-  | Msx.Pac_slot1 _ | Msx.Empty_slot1 -> None
+  | Msx.Pac_slot1 _ | Msx.Msx_audio_slot1 _ | Msx.Empty_slot1 -> None
 ;;
 
 let observe st =
@@ -665,14 +666,14 @@ let install ~ledger_dir ~roms ~fmpac ~cart_path ~disk_path =
       let m = Msx.create ~machine:{ Msx.ram_kb = 512; vram_kb = 128; roms } in
       (* Plugged at power-on, as openMSX plugs an extension, so the C-BIOS
          slot scan finds the FM-BIOS during the boot. Slot 1 is the FM-PAC's
-         alone: the cartridge and the disk interface ROM both sit in slot 2,
-         so it goes with either. *)
+         alone: the cartridge sits in slot 2 and the disk interface in slot
+         3-3, so it goes with either. *)
       Option.iter (fun rom -> Msx.insert_fmpac m (fmpac_cartridge rom)) fmpac;
       (* Before the boot runs, so the first clip holds the boot's sound. *)
       let sound = start_sound m in
       (* A disk wins over a cartridge: the image boots through the warm-up
-         replay, which wants the cartridge slot empty -- a C-BIOS boot that
-         finds the interface ROM re-enters the sector boot every cycle. *)
+         replay, which wants no interface ROM showing -- a C-BIOS boot that
+         finds it re-enters the sector boot every cycle. *)
       let boot_result =
         match disk with
         | Some (_, bytes) ->
@@ -1380,7 +1381,7 @@ let change_disk ~path ~backup_path =
    _build/default/lib/identity/msx_core_identity.ml. The digest covers only
    lib/ top-level (dune plus *.ml/*.mli, by base name), so an additive-only
    core change in a subdirectory keeps the value. *)
-let pinned_core_source_digest = "8e860f777bd8b574bda51610dd24f7b3"
+let pinned_core_source_digest = "0337be9d57852123487d7f492eb68b00"
 
 (* The Git commit [scripts/opam-pin-external-deps.sh] pins as OCAML_MSX_SHA.
    This is the build-time identity of the core a pinned build links, recorded
@@ -1388,7 +1389,7 @@ let pinned_core_source_digest = "8e860f777bd8b574bda51610dd24f7b3"
    still names the exact commit. Bump together with the script and with
    [pinned_core_source_digest]; nothing checks that this constant matches the
    script. *)
-let pinned_core_commit = "024fa834cfc454f7e79b0baa0c72dab08e8f03dc"
+let pinned_core_commit = "bde774312ec09f2423467bc4c6b6eac7a180e718"
 
 (* The exact commit of the linked core, when this build can establish it:
    the pinned commit when the running core's digest matches the pin, else

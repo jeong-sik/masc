@@ -105,6 +105,20 @@ let written (result : Host.dynamic_tool_result) =
   | Some notify -> notify ()
   | None -> fail "the result has no physical-write token"
 
+(* Check disclosure on the MCP items that actually reach the client. *)
+let preview (result : Host.dynamic_tool_result) =
+  let items = get (Runtime_official_client_tool.mcp_content
+      ~content:result.content ~content_blocks:result.content_blocks) in
+  match List.map (fun item -> Yojson.Safe.Util.(item |> member "text" |> to_string)) items with
+  | [answer] -> check string "only the answer" tool_text answer; None
+  | [answer; rows] -> check string "the answer stays separate" tool_text answer; Some rows
+  | _ -> fail "unexpected MCP tool response"
+
+let listed result =
+  match preview result with
+  | Some rows -> rows
+  | None -> fail "readable arrivals were not delivered"
+
 let test_read_the_comment_that_arrived () =
   with_workspace @@ fun ~base_path ~config ->
   let meta = register_keeper ~base_path in
@@ -159,13 +173,14 @@ let test_read_the_comment_that_arrived () =
       Some (id, has body "Earlier assignment", has body "Revised assignment")
     | _ -> None
   in
-  let reads = String.split_on_char '\n' result.content |> List.filter_map read in
+  let rows = listed result in
+  let reads = String.split_on_char '\n' rows |> List.filter_map read in
   check (list (triple string bool bool)) "each address opens just its comment"
     (List.sort compare [first_id, true, false; next_id, false, true]) (List.sort compare reads);
   check bool "an unreadable Direct comment supplies no address" false
-    (has result.content hidden_id || has result.content (Board.Post_id.to_string direct.id));
+    (has rows hidden_id || has rows (Board.Post_id.to_string direct.id));
   check bool "checking a preview leaves the content on the Board" false
-    (has result.content "Revised assignment" || has result.content "Earlier assignment");
+    (has rows "Revised assignment" || has rows "Earlier assignment");
   written result;
   check int "the preview and both Board reads leave the arrivals queued" (List.length queued)
     (List.length (get (Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name)))
@@ -178,25 +193,25 @@ let test_a_tool_result_lists_only_the_rows_the_keeper_can_read () =
   let tool = project ~arrived_stimuli:Host.Arrived_stimuli_from_workspace ~result_scope ~base_path in
   let queued = arrive ~base_path in
   let as_outsider = tool.call ~call_id:"as-outsider" (`Assoc []) in
-  check bool "the tool's own text comes first" true
-    (String.starts_with ~prefix:tool_text as_outsider.content);
+  let outsider = listed as_outsider in
   check bool "a Board row of a post the Keeper can read is listed" true
-    (has as_outsider.content "title=PUBLIC_TITLE_ONLY");
+    (has outsider "title=PUBLIC_TITLE_ONLY");
   check bool "a row that is not a Board row is listed" true
-    (has as_outsider.content ("tool_result_ready receipt_id=" ^ receipt_id));
+    (has outsider ("tool_result_ready receipt_id=" ^ receipt_id));
   check bool "a Direct post addressed to another reader is not named" false
-    (has as_outsider.content "DIRECT_TITLE_ONLY");
+    (has outsider "DIRECT_TITLE_ONLY");
   check bool "a Board row whose routing is unresolved is not listed" false
-    (has as_outsider.content "board_routing_pending");
+    (has outsider "board_routing_pending");
   written as_outsider;
   declare_reader_aliases ~base_path [addressed_reader];
   let as_reader = tool.call ~call_id:"as-reader" (`Assoc []) in
+  let reader = listed as_reader in
   check bool "the Direct row is listed once the Keeper reads as its addressee" true
-    (has as_reader.content "title=DIRECT_TITLE_ONLY");
+    (has reader "title=DIRECT_TITLE_ONLY");
   check bool "a row the client already received is not listed again" false
-    (has as_reader.content "PUBLIC_TITLE_ONLY");
+    (has reader "PUBLIC_TITLE_ONLY");
   check bool "the unresolved row stays unlisted" false
-    (has as_reader.content "board_routing_pending");
+    (has reader "board_routing_pending");
   check int "the block leaves every row queued" queued
     (List.length (get (Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name)))
 
@@ -207,8 +222,7 @@ let test_without_readership_metadata_a_tool_result_lists_nothing () =
   let tool = project ~arrived_stimuli:Host.Arrived_stimuli_from_workspace ~result_scope ~base_path in
   ignore (arrive ~base_path : int);
   let result = tool.call ~call_id:"no-metadata" (`Assoc []) in
-  check string "readership cannot be judged, so the result goes out as it was" tool_text
-    result.content
+  check (option string) "unknown readership discloses no rows" None (preview result)
 
 let latest_ring_seq () =
   match Log.Ring.recent ~limit:1 () with
@@ -250,8 +264,8 @@ let test_completion_review_disables_arrived_stimuli () =
       ignore (arrive ~base_path : int);
       let since_seq = latest_ring_seq () in
       let result = tool.call ~call_id:"completion-review-no-meta" (`Assoc []) in
-      check string "Completion_review without metadata returns bare tool result" tool_text
-        result.content;
+      check (option string) "Completion_review without metadata discloses no rows"
+        None (preview result);
       let entries = Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq () in
       check bool "no arrived-stimuli warning is logged for Completion_review" false
         (List.exists
@@ -271,7 +285,7 @@ let test_completion_review_disables_arrived_stimuli () =
   in
   ignore (arrive ~base_path : int);
   let result = tool.call ~call_id:"completion-review-with-meta" (`Assoc []) in
-  check string "Completion_review suppresses readable arrived rows" tool_text result.content
+  check (option string) "Completion_review suppresses readable arrived rows" None (preview result)
 
 let () =
   run "Arrived-row preview follows Board readership"

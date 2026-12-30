@@ -72,16 +72,15 @@ type loading =
   | Upfront  (** The definition is in the model's context from the start. *)
   | On_demand  (** Only the name is listed; the model loads it by searching. *)
 
-(** How large one result of a dynamic tool can be when it reaches the client.
-    The Keeper tool bundle knows it: a built-in or attached-service
-    result is held to the inline ceiling of the
-    {!Tool_output.model_projection} it crosses. Claude Code reads a bound as
-    [_meta."anthropic/maxResultSizeChars"] (code.claude.com/docs/en/mcp); the
-    ceiling is in bytes and a UTF-8 character is at least one byte, so the same
-    number is a safe character count. *)
+(** The tool bundle's inline text budget from {!Tool_output.model_projection}.
+    For a host notice, count the larger of the fallback text and the sum of
+    the visible text items, then add the notice. Counts use UTF-8 bytes after
+    repair. Media, JSON framing and escaping are outside that count.
+    The Claude Code transport also advertises this number as
+    [_meta."anthropic/maxResultSizeChars"] (code.claude.com/docs/en/mcp). *)
 type result_bound =
-  | Bounded_bytes of int  (** No result is longer than this many bytes. *)
-  | Unbounded  (** MASC does not cap the result; nothing is declared. *)
+  | Bounded_bytes of int  (** Inline text budget in bytes. *)
+  | Unbounded  (** No inline text budget is declared. *)
 
 type dynamic_tool =
   { name : string
@@ -121,19 +120,15 @@ val append_host_text :
   limit:result_bound ->
   on_response_sent:(unit -> unit) ->
   dynamic_tool_result option
-(** The result with a block of MASC's own text after the tool's, or [None] when
-    [content] with the text would pass [limit]. A result without
-    [content_blocks] carries the text in [content]; with them the blocks are
-    what the client reads, so a [Text] block follows them, and [content] gets
-    the same text so the two stay one view of the result. [text] is sanitized
-    to valid UTF-8 first, and [limit] is judged on the sanitized text: repair
-    can make it longer.
+(** Add the host notice as its own final [Text] item. [content] stays the
+    tool's original answer. When the tool supplied no blocks the first item
+    carries that answer, so even a JSON string can be read on its own.
+    Existing blocks keep their order, including an explicitly empty list.
 
-    The result's own [on_response_sent] still runs, and [on_response_sent]
-    runs after it, both at the actual write of the whole response. The
-    original result is a prefix of what is written, so a retention marker on it
-    still describes delivered bytes. Appending is the last step on a result:
-    an observer that parses [content] has seen it before. *)
+    Returns [None] if the notice would exceed [limit]. The text budget
+    includes UTF-8 repair and counts the larger of the fallback and the
+    visible text items. Only a complete write of the projected items runs
+    the original [on_response_sent] and then the notice's callback. *)
 
 val response_observer :
   content_transport -> dynamic_tool_result -> (unit -> unit) option

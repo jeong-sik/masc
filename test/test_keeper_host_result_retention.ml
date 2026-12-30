@@ -18,6 +18,7 @@ let with_workspace f = with_workspace_in (fun ~env:_ ~sw:_ base_path -> f base_p
 
 let project_with_producer ?descriptor ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     ?(effect_state = Keeper_tools_agent_core.Terminal_effect_open)
+    ?(content_transport = Runtime_official_client_tool.Mcp)
     ?(loading_plan = Host.All_on_demand) ?read_arrived ?(raw_trace_run = None)
     ~base_path ~stop ~terminal_error handler =
   let tool = Agent_core.Tool.create ?descriptor ~name:"CompleteEffect" ~description:"Complete an effect once"
@@ -29,7 +30,7 @@ let project_with_producer ?descriptor ?(result_scope=None) ?(hooks=Agent_core.Ho
     | None -> Host.Arrived_stimuli_from_workspace
   in
   match Host.dynamic_tools ~continuation_channel:None ~result_scope ~base_path ~arrived_stimuli
-    ~content_transport:Runtime_official_client_tool.Mcp
+    ~content_transport
     ~accepts_image_input:true ~tool_approval:None ~runtime_label:"host-result-fixture"
     ~keeper_name ~turn_count:7 ~tools:[tool] ~loading_plan
     ~hooks ~event_bus:None ~context_injector:None
@@ -1465,13 +1466,61 @@ let arrived_row ~arrival ~arrived_at receipt : Keeper_event_queue_state.pending_
   }
 
 let after_projection () = Time_compat.now () +. 60.
-let arrival_banner = "--- Arrived While This Turn Ran ---"
 let has text needle = String_util.contains_substring text needle
 
+(* Check the items a client would receive, including when the producer's
+   fallback differs from its model-visible text. *)
+let mcp_texts (result : Host.dynamic_tool_result) =
+  let items, is_error =
+    Runtime_official_client_tool.mcp_tool_result_content ~success:result.success
+      ~content:result.content ~content_blocks:result.content_blocks in
+  check bool "MCP delivered the producer's answer" false is_error;
+  check string "the fallback remains the producer's" marker result.content;
+  List.map (fun item -> Yojson.Safe.Util.(item |> member "text" |> to_string)) items
+
+let mcp_arrival result =
+  match mcp_texts result with
+  | ["original-block-bytes"] -> None
+  | ["original-block-bytes"; notice] -> Some notice
+  | _ -> fail "expected the producer's text item and at most one notice"
+
+let notice_of result =
+  match mcp_arrival result with
+  | Some text -> text
+  | None -> fail "the arrival was missing"
+
 let notify (result : Host.dynamic_tool_result) =
-  match result.on_response_sent with
-  | Some notify -> notify ()
-  | None -> fail "the result has no physical-write token"
+  let module Tool = Runtime_official_client_tool in
+  match Tool.response_observer Mcp result with
+  | Some _ as observer -> Tool.notify_response_sent observer
+  | None -> fail "the projected result has no physical-write token"
+
+let test_notice_keeps_an_explicitly_empty_payload_empty () = with_workspace (fun _ ->
+  let module Tool = Runtime_official_client_tool in
+  let fallback = "private fallback" in
+  let original : Tool.dynamic_tool_result =
+    { success = true; content = fallback; content_blocks = Some []
+    ; abort_turn = None; on_response_sent = None }
+  in
+  let notice = "새 알림" in
+  let append bytes =
+    Tool.append_host_text original ~text:notice ~limit:(Bounded_bytes bytes)
+      ~on_response_sent:(fun () -> ())
+  in
+  let budget = String.length fallback + String.length notice in
+  check bool "the longer fallback still reserves its bytes" true
+    (Option.is_none (append (budget - 1)));
+  let result = match append budget with
+    | Some result -> result
+    | None -> fail "the exact text budget permits the notice"
+  in
+  check string "the stored fallback is unchanged" fallback result.content;
+  List.iter (fun transport ->
+    let items = get (Tool.project_content transport ~content:result.content
+                       ~content_blocks:result.content_blocks) in
+    check (list string) "only the notice is visible" [notice]
+      (List.map Yojson.Safe.Util.(fun item -> member "text" item |> to_string) items))
+    [Tool.Codex; Tool.Mcp])
 
 let test_arrived_rows_follow_the_tool_text_and_the_original_stays_marked () = with_workspace (fun base_path ->
   Eio.Switch.run (fun result_scope ->
@@ -1481,34 +1530,63 @@ let test_arrived_rows_follow_the_tool_text_and_the_original_stays_marked () = wi
       ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
     let producer = match producer with Some producer -> producer | None -> fail "missing actual producer" in
     let first = tool.call ~call_id:"first-with-arrival" (`Assoc []) in
-    check bool "the tool's own text comes first" true (String.starts_with ~prefix:marker first.content);
-    check bool "the block follows it" true (has first.content arrival_banner);
-    check bool "the block names the row" true
-      (has first.content "tool_result_ready receipt_id=background-run");
-    (match first.content_blocks with
-     | Some [Llm_provider.Types.Text original; Llm_provider.Types.Text block] ->
-       check string "the original block is untouched" "original-block-bytes" original;
-       check bool "the client reads the block as its own item" true (has block arrival_banner)
-     | Some _ | None -> fail "the original block and one block of arrived rows");
-    check bool "the response can be observed as projected" true
-      (Option.is_some (Runtime_official_client_tool.response_observer Mcp first));
+    check bool "the separate item names the row" true (has (notice_of first) "background-run");
     notify first;
     let second = tool.call ~call_id:"second-after-the-write" (`Assoc []) in
-    check string "a row the client already received is not listed again" marker second.content;
+    check (option string) "the client saw this row already" None (mcp_arrival second);
     notify second;
     check int "the marker of each original ran at its write, block or not" 2
       (List.length (Outbox.receipt_ids (Outbox.close_delivery_frontier producer)))))
 
-let test_a_text_only_result_carries_the_block_in_its_content () = with_workspace (fun base_path ->
+(* A turn may close before the Codex response is written. The outbox then
+   stores each inputText by itself. Reading the original blob as JSON must
+   still be possible without knowing how a notice is formatted. *)
+let test_codex_retains_the_command_apart_from_the_notice () = with_workspace (fun base_path ->
+  let module Codex = Runtime_codex_tool_messages in
+  let open Yojson.Safe.Util in
   let rows = [arrived_row ~arrival:1L ~arrived_at:(after_projection ()) "background-run"] in
-  let tool = project ~read_arrived:(fun () -> Ok rows)
+  let output = String.make (2 * Tool_blob_store.preview_max) 'x' in
+  let original = Yojson.Safe.to_string (`Assoc [
+      "ok", `Bool false; "status", `Assoc ["kind", `String "exit"; "code", `Int 124];
+      "output", `String output ]) in
+  let tool, _ = project_with_producer ~content_transport:Runtime_official_client_tool.Codex
+    ~read_arrived:(fun () -> Ok rows)
     ~base_path ~stop:None ~terminal_error:(ref None)
-    (fun _ -> Ok {Agent_core.Types.content=marker;content_blocks=None;_meta=None}) in
-  let result = tool.call ~call_id:"text-only" (`Assoc []) in
-  check bool "the block follows the text" true
-    (String.starts_with ~prefix:marker result.content && has result.content arrival_banner);
-  check bool "no blocks are invented for a text-only result" true
-    (Option.is_none result.content_blocks))
+    (fun _ -> Ok {Agent_core.Types.content=original;content_blocks=None;_meta=None}) in
+  let request : Codex.request = { id = `Int 7; call_id = "text-only"; tool; arguments = `Assoc [] } in
+  let result = tool.call ~call_id:request.call_id request.arguments in
+  check string "original answer preserved" original result.content;
+  let response = Codex.response_json request (Codex.answer_of_result result) in
+  let text_items frame =
+    frame |> member "result" |> member "contentItems" |> to_list
+    |> List.map (fun item -> item |> member "text" |> to_string) in
+  let notice =
+    match text_items response with
+    | [body; notice] ->
+      check string "Codex can read the original result" original body;
+      check bool "Codex can see the receipt id" true (has notice "background-run");
+      notice
+    | _ -> fail "expected separate answer and notice items" in
+  let saved = get (Outbox.codex_response ~base_path ~min_result_bytes:0 response) in
+  let read ~inline item =
+    match Tool_output.decode_from_agent_core item with
+    | Tool_output.Decoded ref_ ->
+      (match held (blob_store base_path) ref_.Tool_output.sha256 with
+       | Some text -> text
+       | None -> fail "outbox blob is missing")
+    | Tool_output.Not_marker ->
+      if inline then item else fail "expected a stored command result"
+    | Tool_output.Invalid_marker _ -> fail "outbox marker is invalid" in
+  match text_items saved with
+  | [reference; message] ->
+    let body = read ~inline:false reference in
+    check string "the retained item addresses the original bytes" original body;
+    let recovered = Yojson.Safe.from_string body in
+    check int "the exit code survived a late result" 124
+      (recovered |> member "status" |> member "code" |> to_int);
+    check string "the output is complete" output (recovered |> member "output" |> to_string);
+    check string "the separate arrival survived too" notice (read ~inline:true message)
+  | _ -> fail "outbox lost the item boundary")
 
 let test_results_asked_before_a_write_both_list_the_row () = with_workspace (fun base_path ->
   let rows = [arrived_row ~arrival:1L ~arrived_at:(after_projection ()) "background-run"] in
@@ -1516,21 +1594,32 @@ let test_results_asked_before_a_write_both_list_the_row () = with_workspace (fun
     ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
   let first = tool.call ~call_id:"side-by-side-one" (`Assoc []) in
   let second = tool.call ~call_id:"side-by-side-two" (`Assoc []) in
-  check bool "the first lists the row" true (has first.content arrival_banner);
-  check bool "the second lists it too: nothing was written yet" true (has second.content arrival_banner);
+  check bool "the first lists the row" true (has (notice_of first) "background-run");
+  check bool "a response prepared before the write still lists it" true
+    (has (notice_of second) "background-run");
   notify first;
   let third = tool.call ~call_id:"side-by-side-three" (`Assoc []) in
-  check string "the first write counted the row" marker third.content)
+  check (option string) "the first write counted the row" None (mcp_arrival third))
 
-let test_a_result_the_block_would_push_past_its_bound_goes_out_as_it_was () = with_workspace (fun base_path ->
+let test_oversized_notice_waits_for_the_next_result () = with_workspace (fun base_path ->
   let rows = [arrived_row ~arrival:1L ~arrived_at:(after_projection ()) "background-run"] in
+  let first = String.make Tool_blob_store.preview_max 'a' and second = "end" in
+  let bound = String.length first + String.length second in
   let loading_plan = Host.declared_plan ~on_demand:[]
-    ~result_bounds:["CompleteEffect", String.length marker + 5] in
+    ~result_bounds:["CompleteEffect", bound] in
+  let long = ref true in
   let tool = project ~loading_plan ~read_arrived:(fun () -> Ok rows)
-    ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
+    ~base_path ~stop:None ~terminal_error:(ref None) (fun _ ->
+      if !long then Ok {Agent_core.Types.content=marker;
+        content_blocks=Some [Llm_provider.Types.Text first; Llm_provider.Types.Text second];_meta=None}
+      else returned ()) in
   let result = tool.call ~call_id:"bounded" (`Assoc []) in
-  check string "the bounded result is unchanged" marker result.content;
-  check bool "its own marker is still there" true (Option.is_some result.on_response_sent))
+  check (list string) "the visible items fill the bound" [first; second] (mcp_texts result);
+  notify result;
+  long := false;
+  let next = tool.call ~call_id:"shorter" (`Assoc []) in
+  check bool "the unsent row still follows the next result" true
+    (has (notice_of next) "background-run"))
 
 let test_a_result_that_ends_the_turn_carries_no_block () = with_workspace (fun base_path ->
   let rows = [arrived_row ~arrival:1L ~arrived_at:(after_projection ()) "background-run"] in
@@ -1538,13 +1627,13 @@ let test_a_result_that_ends_the_turn_carries_no_block () = with_workspace (fun b
     ~base_path ~stop:(Some stop) ~terminal_error:(ref None) (fun _ -> returned ()) in
   let result = tool.call ~call_id:"terminal" (`Assoc []) in
   check bool "the result stops the turn" true (Option.is_some result.abort_turn);
-  check string "so nothing follows it" marker result.content)
+  check (option string) "so nothing follows it" None (mcp_arrival result))
 
 let test_an_unreadable_queue_costs_the_result_nothing () = with_workspace (fun base_path ->
   let tool = project ~read_arrived:(fun () -> Error "queue file locked")
     ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
   let result = tool.call ~call_id:"unreadable" (`Assoc []) in
-  check string "the result goes out as it was" marker result.content;
+  check (option string) "the result goes out as it was" None (mcp_arrival result);
   check bool "its own marker is still there" true (Option.is_some result.on_response_sent))
 
 let test_a_row_name_cut_inside_a_character_keeps_the_marker_bound () = with_workspace (fun base_path ->
@@ -1553,8 +1642,7 @@ let test_a_row_name_cut_inside_a_character_keeps_the_marker_bound () = with_work
   let tool = project ~read_arrived:(fun () -> Ok rows)
     ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
   let result = tool.call ~call_id:"cut-row-name" (`Assoc []) in
-  check bool "the block was appended" true (has result.content arrival_banner);
-  check bool "the string sent to the client is valid UTF-8" true (String.is_valid_utf_8 result.content);
+  check bool "the notice is valid UTF-8" true (String.is_valid_utf_8 (notice_of result));
   check bool "so the observer is still bound" true
     (Option.is_some (Runtime_official_client_tool.response_observer Mcp result)))
 
@@ -1569,18 +1657,19 @@ let test_the_bound_is_judged_on_the_text_the_client_receives () = with_workspace
     tool.call ~call_id (`Assoc []) in
   let bounded limit =
     Host.declared_plan ~on_demand:[] ~result_bounds:["CompleteEffect", limit] in
-  let full = String.length (call Host.All_on_demand "unbounded").content in
-  check string "one byte under the repaired length: left alone" marker
-    (call (bounded (full - 1)) "one-under").content;
-  check bool "at the repaired length: appended" true
-    (has (call (bounded full) "exact").content arrival_banner))
+  let notice = notice_of (call Host.All_on_demand "unbounded") in
+  let full = String.length marker + String.length notice in
+  check (option string) "one byte under the repaired length: left alone" None
+    (mcp_arrival (call (bounded (full - 1)) "one-under"));
+  check string "at the repaired length: appended" notice
+    (notice_of (call (bounded full) "exact")))
 
 let test_a_row_older_than_the_projection_is_not_listed () = with_workspace (fun base_path ->
   let rows = [arrived_row ~arrival:1L ~arrived_at:(Time_compat.now () -. 60.) "background-run"] in
   let tool = project ~read_arrived:(fun () -> Ok rows)
     ~base_path ~stop:None ~terminal_error:(ref None) (fun _ -> returned ()) in
   let result = tool.call ~call_id:"older-row" (`Assoc []) in
-  check string "the turn's first request already carried it" marker result.content)
+  check (option string) "the turn's first request already carried it" None (mcp_arrival result))
 
 (* The measurement reads this record: each listed row by queue entry number and
    arrival time, and the tool whose result carried the block. *)
@@ -1859,14 +1948,16 @@ let () = run "Original official-client host result retention"
     test_case "representation choice matches serialized size" `Quick test_representation_choice_uses_exact_serialized_size;
     test_case "mixed groups match serialized size" `Quick test_mixed_groups_use_exact_serialized_size];
    "arrived rows after a tool result",[
+    test_case "an empty payload leaves its fallback private when a notice arrives" `Quick
+      test_notice_keeps_an_explicitly_empty_payload_empty;
     test_case "rows follow the tool text and the original stays marked" `Quick
       test_arrived_rows_follow_the_tool_text_and_the_original_stays_marked;
-    test_case "a text-only result carries the block in its content" `Quick
-      test_a_text_only_result_carries_the_block_in_its_content;
+    test_case "Codex retains a JSON command result apart from the arrival" `Quick
+      test_codex_retains_the_command_apart_from_the_notice;
     test_case "results asked before a write both list the row" `Quick
       test_results_asked_before_a_write_both_list_the_row;
-    test_case "a result past its bound goes out as it was" `Quick
-      test_a_result_the_block_would_push_past_its_bound_goes_out_as_it_was;
+    test_case "a notice with no room waits for the next result" `Quick
+      test_oversized_notice_waits_for_the_next_result;
     test_case "a result that ends the turn carries no block" `Quick
       test_a_result_that_ends_the_turn_carries_no_block;
     test_case "an unreadable queue costs the result nothing" `Quick

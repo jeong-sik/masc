@@ -16,6 +16,8 @@ import { type Answer, type Place, type Request, lines } from './wire.ts'
 
 const fields = (value: Json | undefined): Fields => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
 const EVENT_MS = 30_000
+// How long the browser has to outlive a closed tab for the tab to count as closed.
+const OUTLIVED_MS = 2_000
 const limitOf = (given: Json | undefined) => { const { timeout } = fields(given); return typeof timeout === 'number' ? timeout : EVENT_MS }
 
 /** What a script gets to know of a page. */
@@ -46,13 +48,16 @@ export class Host {
   #nextSpace = 1
   #tabs!: Tabs
   #saving: Promise<void> = Promise.resolve()
+  #held = true
 
   private constructor(place: Home, headless: boolean) { this.#place = place; this.#headless = headless }
 
   static async start(running: Running, place: Home, headless: boolean): Promise<Host> {
     const host = new Host(place, headless)
-    host.#tabs = await Tabs.of(running.browser, tab => { host.#came(tab) }, tab => { tab.space?.leave(tab); host.#save() })
+    host.#tabs = await Tabs.of(running.browser, tab => { host.#came(tab) }, tab => { host.#left(tab) })
     await host.#restore()
+    host.#held = false
+    host.#save()
     return host
   }
 
@@ -64,14 +69,24 @@ export class Host {
     this.#save()
   }
 
+  // A browser that ends closes its tabs one by one first. They are what the
+  // next one opens again, so a closed tab is written down once the browser has
+  // outlived it.
+  #left(tab: Tab): void {
+    tab.space?.leave(tab)
+    setTimeout(() => { this.#save() }, OUTLIVED_MS).unref()
+  }
+
   #save(): void {
+    if (this.#held) return
     this.#saving = this.#saving.then(async () => {
       const draft = `${this.#place.spaces}.new`
       await writeFile(draft, JSON.stringify({ nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
       await rename(draft, this.#place.spaces)
     }).catch((error: unknown) => { console.error(`the spaces were not saved: ${reason(error)}`) })
   }
-  async settled(): Promise<void> { await this.#saving }
+  /** Nothing is written down after this. */
+  async settled(): Promise<void> { this.#held = true; await this.#saving }
 
   /** Opens the spaces again that were there when the browser last ended. */
   async #restore(): Promise<void> {
@@ -286,7 +301,11 @@ export class Host {
     })
   }
 
-  async quit(): Promise<undefined> { await this.#tabs.root.send('Browser.close'); return undefined }
+  async quit(): Promise<undefined> {
+    await this.settled()
+    await this.#tabs.root.send('Browser.close')
+    return undefined
+  }
 }
 
 async function toPerson(download: Download): Promise<void> {

@@ -92,6 +92,17 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   assert.equal(await authors.inputValue(), 'default')
   await authors.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await show('author-defaults')
+  if (size === 'phone') {
+    // A title squeezed to two characters beside the buttons still passes
+    // horizontal overflow checks. It needs its own row below the controls.
+    const below = await library.locator('.pb-recipe-nav h3').evaluate(title => {
+      const box = title.getBoundingClientRect()
+      const header = title.parentElement
+      return box.bottom <= header.getBoundingClientRect().bottom
+        && [...header.children].every(el => el === title || el.getBoundingClientRect().bottom <= box.top)
+    })
+    assert.ok(below, 'The recipe title should have its own row on the narrow editor')
+  }
   await activate('trial')
   const state = () => control('conditions').locator('[data-effect]').evaluateAll(items => items.map(el => el.dataset.effect))
   assert.deepEqual(await state(), ['open', 'outside', 'closed', 'outside', 'open', 'outside'])

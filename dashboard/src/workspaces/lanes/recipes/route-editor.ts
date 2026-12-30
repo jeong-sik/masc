@@ -69,7 +69,7 @@ function useAuthorControl(exclusion: RouteActorExclusion | null, chosen: boolean
       : primaryDefault ? '주 경로만 제외' : '대체 경로만 제외'
     const mode = chosen === null ? 'default' : chosen ? 'exclude' : 'include'
     return {
-      summary: ' · 작성자 ' + (chosen === null ? defaults : chosen ? exclude : include),
+      summary: ' · 작성자(' + (chosen === null ? defaults : chosen ? exclude : include) + ')',
       field: html`<label>두 경로의 사건 작성자
         <select value=${mode} onChange=${(e: Change) => {
           switch (e.currentTarget.value) {

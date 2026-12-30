@@ -406,7 +406,8 @@
   .pb-recipe-actions p { max-height: 16dvh; overflow: auto; }
   .pb-recipe-actions .pb-btn { flex: 1 1 auto; }
   .pb-recipe-flow li, .pb-recipe-start, .pb-recipe-proof, .pb-recipe-exception { gap: var(--sp-2); }
-  .pb-recipe-nav h3 { flex: 1; font-size: var(--fs-14); }
+  /* Let the compact header reserve a full row for the title. */
+  .pb-recipe-nav h3 { flex-grow: 1; font-size: var(--fs-14); }
   .pb-recipe-wire-group { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
   .pb-recipe-wire-link { justify-self: start; padding-inline-start: var(--sp-2); }
   .pb-recipe-wire-line { display: none; }

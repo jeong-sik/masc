@@ -53,7 +53,7 @@ let scenario () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
   let base=private_root "browser-artifact-host-" in
   let incarnation="0b000000-0000-4000-8000-000000000051" in
   (* The ego connection's allocation, which holds the downloads this test reads. *)
-  let context=ok (Socket.context ~instance_id:incarnation ~source:Socket.Ego) in
+  let context=ok (Socket.context ~instance_id:incarnation ~source:Browser_lane.Backend.Ego) in
   let allocation=member "directory" context |> Yojson.Safe.Util.to_string in
   Fun.protect ~finally:(fun () ->
     if Sys.file_exists allocation then Fs_compat.remove_tree allocation;

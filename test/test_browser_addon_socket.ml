@@ -15,7 +15,7 @@ let kept_root directory = directory ^ "-kept"
 let cleanup ~admission ~directory = Socket.cleanup ~admission ~directory ~kept_root:(kept_root directory)
 (* Without a [source], the allocation is an ego worker's: masc starts no
    browser for it. *)
-let with_claim ?(source=fun _ -> Socket.Ego) ?(context=Fun.id) work =
+let with_claim ?(source=fun _ -> Browser_lane.Backend.Ego) ?(context=Fun.id) work =
   let directory=Filename.temp_file "browser-addon-slot-" "" in
   Unix.unlink directory;Unix.mkdir directory 0o700;
   let instance_id=Uuidm.(to_string (v4_gen (Random.State.make_self_init ()) ())) in
@@ -64,7 +64,7 @@ let interrupted_acquisition () = with_claim (fun admission directory root ->
    record of the allocation stays, and the server reads it before it starts. *)
 let a_cleared_temporary_folder () = with_claim (fun admission directory root ->
   let instance_id=Lease.instance_id admission in
-  let context=Some (ok (Socket.context ~instance_id ~source:Socket.Ego)) in
+  let context=Some (ok (Socket.context ~instance_id ~source:Browser_lane.Backend.Ego)) in
   let readable ()=ok (Socket.check_retained ~instance_id ~slot:(Unix.realpath directory) context) in
   socket (Socket.socket_path (ok (Socket.acquire ~admission ~directory)));
   lease (Lease.retire admission);
@@ -86,7 +86,7 @@ let replaced_directory () = with_claim (fun admission directory root ->
   check "different directory identity is retained" true (Result.is_error (cleanup ~admission ~directory));
   check "replacement preserved" true (Sys.file_exists root))
 let owned_backend_cleanup () =
-  with_claim ~source:(fun _ -> Socket.Ego)
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
     (fun admission directory root ->
       ignore (ok (Socket.acquire ~admission ~directory));
       let downloads=Filename.concat root "downloads" in
@@ -96,7 +96,7 @@ let owned_backend_cleanup () =
       released (cleanup ~admission ~directory);
       check "a settled worker and empty trees release the allocation" false (Sys.file_exists root))
 let interrupted_owned_cleanup () =
-  with_claim ~source:(fun _ -> Socket.Ego)
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
     (fun admission directory root ->
       ignore (ok (Socket.acquire ~admission ~directory));
       (* A known leaf cannot be removed: fail during deletion, then resume
@@ -126,7 +126,7 @@ let foreign_source_resources () =
       Unix.unlink path;
       released (cleanup ~admission ~directory);
       check "the allocation of its own source's resources is released" false (Sys.file_exists root)))
-    [Socket.Ego,"live-bidi.json"]
+    [Browser_lane.Backend.Ego,"live-bidi.json"]
 let acquisition_state directory =
   match List.filter (fun name -> String.starts_with ~prefix:"browser-" name) (Array.to_list (Sys.readdir directory)) with
   | [name] -> (match Yojson.Safe.from_file (Filename.concat directory name) with
@@ -139,7 +139,7 @@ let acquisition_state directory =
    released. *)
 let keeper_files_move_out () =
   List.iter (fun tree ->
-    with_claim ~source:(fun _ -> Socket.Ego)
+    with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
       (fun admission directory root ->
         ignore (ok (Socket.acquire ~admission ~directory));
         let parent=Filename.concat root tree in
@@ -178,7 +178,7 @@ let every_source_moves_keeper_files () =
          | Ok (Socket.Cleanup_kept {files;_}) -> files=1
          | Ok (Socket.Cleanup_released|Cleanup_retained) | Error _ -> false);
       check "the allocation is gone" false (Sys.file_exists root)))
-    [Socket.Ego]
+    [Browser_lane.Backend.Ego]
 (* A directory that is not the one acquired moves nothing out of it. *)
 let a_replaced_directory_moves_nothing () = with_claim (fun admission directory root ->
   ignore (ok (Socket.acquire ~admission ~directory));
@@ -194,7 +194,7 @@ let a_replaced_directory_moves_nothing () = with_claim (fun admission directory 
 (* A destination that already holds the tree refuses the move and leaves the
    allocation unreleased with its file in place. *)
 let an_occupied_destination_moves_nothing () =
-  with_claim ~source:(fun _ -> Socket.Ego) (fun admission directory root ->
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego) (fun admission directory root ->
     ignore (ok (Socket.acquire ~admission ~directory));
     Unix.mkdir (Filename.concat root "downloads") 0o700;
     let left=Filename.concat (Filename.concat root "downloads") "left" in
@@ -209,7 +209,7 @@ let an_occupied_destination_moves_nothing () =
 (* A cleanup that stopped part way leaves the claim cleaning; a file found on
    the next pass still moves out before the release. *)
 let a_cleaning_allocation_moves_keeper_files () =
-  with_claim ~source:(fun _ -> Socket.Ego) (fun admission directory root ->
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego) (fun admission directory root ->
     ignore (ok (Socket.acquire ~admission ~directory));
     let obstruction=Filename.concat root "s" in
     Unix.mkdir obstruction 0o700;
@@ -227,7 +227,7 @@ let a_cleaning_allocation_moves_keeper_files () =
     check "the allocation is gone" false (Sys.file_exists root))
 (* A file left for the Keeper in an allocation of [source], beside whatever
    [extra] adds, with the worker settled. *)
-let with_left_file ?(source=Socket.Ego) ~extra work =
+let with_left_file ?(source=Browser_lane.Backend.Ego) ~extra work =
   with_claim ~source:(fun _ -> source) (fun admission directory root ->
     ignore (ok (Socket.acquire ~admission ~directory));
     let downloads=Filename.concat root "downloads" in
@@ -295,7 +295,7 @@ let a_failure_after_the_move_names_the_kept_folder () =
       check "the moved file stays" true (Sys.file_exists moved))
 (* An allocation with a Keeper file in both [uploads] and [downloads]. *)
 let with_two_trees work =
-  with_claim ~source:(fun _ -> Socket.Ego) (fun admission directory root ->
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego) (fun admission directory root ->
     ignore (ok (Socket.acquire ~admission ~directory));
     let left tree=
       let parent=Filename.concat root tree in
@@ -339,7 +339,7 @@ let a_partial_move_names_the_kept_folder () =
       (Sys.file_exists (Filename.concat (Filename.concat into "downloads") "left"));
     check "the allocation is gone" false (Sys.file_exists root))
 let operator_retains_unconfirmed_allocation () =
-  with_claim ~source:(fun _ -> Socket.Ego)
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
     (fun admission directory root ->
       ignore (ok (Socket.acquire ~admission ~directory));
       let file=Filename.concat root "foreign.json" in
@@ -358,7 +358,7 @@ let operator_retains_unconfirmed_allocation () =
       check "the operator retains the allocation" true (retain_ok (Socket.retain ~admission ~directory) = Socket.Allocation_retained);
       check "a repeated retain changes nothing" true (Sys.file_exists file && acquisition_state directory = "retained"))
 let retain_refuses_replaced_directory () =
-  with_claim ~source:(fun _ -> Socket.Ego)
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
     (fun admission directory root ->
       ignore (ok (Socket.acquire ~admission ~directory));
       let original=Filename.concat directory "original" in
@@ -367,7 +367,7 @@ let retain_refuses_replaced_directory () =
       refused "a different directory identity is not retained" (Socket.retain ~admission ~directory);
       check "the refused retain keeps the acquisition" true (acquisition_state directory = "acquired"))
 let retain_reports_a_released_allocation () =
-  with_claim ~source:(fun _ -> Socket.Ego)
+  with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
     (fun admission directory _root ->
       ignore (ok (Socket.acquire ~admission ~directory));
       lease (Lease.retire admission);
@@ -377,7 +377,7 @@ let retain_reports_a_released_allocation () =
 let retain_reports_where_a_record_write_failed () =
   let failing stage _path _contents = Error {Fs_compat.path="record";stage;
     exception_=Failure "disk full";backtrace=Printexc.get_callstack 0} in
-  let attempt save = with_claim ~source:(fun _ -> Socket.Ego)
+  let attempt save = with_claim ~source:(fun _ -> Browser_lane.Backend.Ego)
     (fun admission directory _root ->
       ignore (ok (Socket.acquire ~admission ~directory));
       lease (Lease.retire admission);

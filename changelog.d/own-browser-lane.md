@@ -14,3 +14,10 @@
   browser only.
 - `masc browser-lane-setup` without a mode prints the table of every browser
   source.
+
+### Upgrade notes
+
+- Settle the tool approvals that wait for Codex and ACP Keepers that are given
+  `masc_browser_act` or `masc_browser_tabs` before the upgrade. Their
+  descriptions changed, and a conversation that waits for an approval cannot be
+  resumed after that.

@@ -1500,6 +1500,50 @@ let test_http_range_and_video_poster () =
            Alcotest.(check string) "poster and format=png return identical cached PNG" body_p1 body_p2))
 ;;
 
+let test_gc_keeps_what_a_panel_question_names () =
+  with_temp_base_path (fun base_path ->
+    let store = Att.create ~base_path in
+    let put seed =
+      Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store
+        ~bytes:(make_png ~width:8 ~height:8 ~seed)
+      |> Result.get_ok
+    in
+    let asked = put 31 in
+    let orphan = put 32 in
+    let no_answer : Panel_types.deliberation_evidence =
+      { question = Printf.sprintf "Is ![[media:%s]] ready to publish?" (hex asked)
+      ; panel = []
+      ; judge = Error Panel_types.Timeout
+      ; judges = []
+      ; panel_usage = Panel_types.empty_usage
+      ; judge_usage = Panel_types.empty_usage
+      ; tool_trace = Panel_types.empty_tool_trace
+      ; seat_routes = []
+      }
+    in
+    let masc_dir = Common.masc_dir_from_base_path ~base_path in
+    (match
+       Panel_evidence_store.write_terminal ~masc_dir
+         { run_id = "patchbay-panel:asked"
+         ; preset = "review"
+         ; target = Patchbay_signal_target { patch_id = "p"; cable_id = "c" }
+         ; body = Settled_evidence no_answer
+         }
+     with
+     | Ok _ -> ()
+     | Error err -> Alcotest.fail err);
+    match
+      Tool_blob_sweep.scan_attachment_reachability ~base_path
+        ~scope:Server_tool_blob_scope.scope
+    with
+    | Error err -> Alcotest.fail err
+    | Ok reach ->
+      Alcotest.(check bool) "the attachment in the question is live" true
+        (Digest_set.mem asked.sha256 reach.live_sha256s);
+      Alcotest.(check bool) "the other attachment is unreferenced" true
+        (Digest_set.mem orphan.sha256 reach.unreferenced_sha256s))
+;;
+
 let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
   with_temp_base_path (fun base_path ->
     let store = Att.create ~base_path in
@@ -1698,6 +1742,7 @@ let () =
         ; Alcotest.test_case "HTTP Range 206/416 streaming and video ?poster=1" `Quick test_http_range_and_video_poster
         ; Alcotest.test_case "HTTP opaque attachment download-only and ephemeral keeper scope" `Quick test_opaque_serve_and_ephemeral_scope
         ; Alcotest.test_case "GC scope non-halt, reachability, and fail-closed sweep" `Quick test_gc_scope_non_halt_and_reachability
+        ; Alcotest.test_case "GC keeps what a panel question names" `Quick test_gc_keeps_what_a_panel_question_names
         ; Alcotest.test_case "GC protects wiki, tasks, goals, and published artifact bodies" `Quick test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies
         ; Alcotest.test_case "MCP masc://attachments/{id} template, BlobResourceContents, and ephemeral scope" `Quick test_mcp_attachment_resource
         ] )

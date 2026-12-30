@@ -318,9 +318,9 @@ let classify entry =
   (* A finished request keeps the tool's answer as it was given, so a
      reference in that answer lives as long as the record. *)
   | Mcp_tasks -> tree name
-  (* A panel record holds the question, the answers as free text and what
-     they cost. No type it is made of carries a reference. *)
-  | Panel -> no_reference name
+  (* A panel record has no field for a tool result. Its question can quote a
+     Board post, a Task or a Goal, and so the attachments they name. *)
+  | Panel -> attachment_only name
   (* A receipt keeps the digest of the reply it sent, not the reply. *)
   | Discord_operator_replies -> no_reference name
   (* A reading is named after its original's digest but does not own the

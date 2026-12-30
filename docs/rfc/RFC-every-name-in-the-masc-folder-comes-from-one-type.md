@@ -28,7 +28,7 @@ related: ["storage-cleanup-steps-come-from-one-list-and-leave-a-result"]
 | 이름 | 만드는 곳 | 도구 결과를 가리키는가 |
 |---|---|---|
 | `mcp-tasks` | `Mcp_task_store` | 그럴 수 있다. 끝난 요청의 답을 받은 그대로 저장한다 |
-| `panel` | `Panel_evidence_store` | 아니다. 질문, 자유 글로 쓴 답, 사용량이다. 결과 주소를 담는 타입이 없다 |
+| `panel` | `Panel_evidence_store` | 도구 결과는 아니다. 결과 주소를 담는 타입이 없다. 질문에 옮겨 적힌 글이 첨부를 가리킬 수 있어 첨부만 지킨다 |
 | `discord-operator-replies` | `Server_discord_operator_reply` | 아니다. 보낸 답의 해시와 상태다 |
 | `media-readings` | `Keeper_media_reading` | 아니다. 이름에 원본의 sha256 이 있지만 원본을 붙잡지 않는다. 원본이 사라지면 같이 치운다 |
 | `skill-history` | `Workspace_skill_update` | 아니다. 고치기 전 Skill 본문이다 |

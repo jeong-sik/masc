@@ -60,6 +60,10 @@ out=$(run --from "$B") || fail "--from $B exited non-zero: $out"
 grep -qF "stub repo=$DEPLOY head=$B held=1 args=" <<<"$out" || fail "the deploy worktree did not move to $B: $out"
 [ -f "$DEPLOY/_build/kept" ] || fail "moving the deploy worktree removed its build output"
 
+# The commit's script can be older than --verbose, so it is told in another way.
+out=$(run --verbose --from "$B" --prefix "$FIXTURE_DIR/prefix") || fail "--verbose --from $B exited non-zero: $out"
+grep -qF "args=--prefix $FIXTURE_DIR/prefix" <<<"$out" || fail "--verbose reached the script of commit $B: $out"
+
 # A deploy worktree with changes is refused and left where it was.
 echo edit >>"$DEPLOY/marker"
 if out=$(run --from "$A"); then fail "a changed deploy worktree was moved: $out"; fi

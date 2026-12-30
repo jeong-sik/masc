@@ -179,6 +179,17 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 "$HOME/.local/bin/masc" setup --base-path "$HOME/MASC"
 ```
 
+On a terminal the installer shows one line for each step, then what was left
+undone and what to do next. It names the log that holds everything the steps
+printed. `--verbose` prints all of it as it happens, as every run without a
+terminal does.
+
+With Docker running, it also builds the image that exports documents and
+artifacts to Word, Excel, PDF and other formats, when this build needs a new
+one. A server that still runs an older build exports again after
+`masc restart`. All installations on a computer share the image; pass
+`--no-document-image` to a trial installation beside a running server.
+
 On a clean `main` in the primary checkout, the installer builds the starting
 commit in `.worktrees/deploy`. Pulling new commits during the build leaves its
 inputs unchanged. Other branches and checkouts with local edits build in

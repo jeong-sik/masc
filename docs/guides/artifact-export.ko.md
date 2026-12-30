@@ -38,7 +38,9 @@
 
 변환기가 설치되지 않았다는 안내가 나오면 서버를 실행하는 컴퓨터에서
 `masc document-renderer-setup`을 실행한다. Docker가 필요하다.
-MASC를 갱신한 뒤에도 같은 명령으로 변환 이미지를 다시 만든다.
+변환 코드가 바뀐 MASC로 갱신하면 변환 이미지도 다시 만들어야 한다.
+소스에서 `scripts/install-local-build.sh`로 설치하면 이 이미지까지 만든다. 이미 맞는 이미지가 있으면 그대로 둔다.
+배포판으로 갱신했다면 같은 명령을 한 번 실행한다.
 
 프로그램에서는 `GET /api/v1/published-artifact-exports/<id>?format=<형식>&revision=<번호>`를 부른다.
 형식은 `pdf`, `hwpx`, `hwp`, `docx`, `pptx`, `xlsx`, `markdown`, `html` 중 하나다.

@@ -31,8 +31,9 @@ def executable(path, text):
 # workspace whose path holds "addon-refused" and 3, as for a workspace with no
 # config root yet, for one that holds "addon-unconfigured". The real command is
 # run by test_browser_lane_setup_cli.py. An init call is recorded the same way in
-# skill-calls and exits 1 for a workspace whose path holds "skill-refused". Any
-# other call only says which binary it is.
+# skill-calls and exits 1 for a workspace whose path holds "skill-refused". A
+# document-renderer-setup call is counted in document-calls and exits 1 beside a
+# file named document-refused. Any other call only says which binary it is.
 FAKE_MASC = '''#!{python}
 import json, sys
 from pathlib import Path
@@ -49,6 +50,13 @@ if sys.argv[1:2] == ["init"]:
     with open(here / "skill-calls", "a") as log:
         log.write(json.dumps(sys.argv[1:]) + "\\n")
     sys.exit(1 if "skill-refused" in sys.argv[-1] else 0)
+if sys.argv[1:2] == ["document-renderer-setup"]:
+    with open(here / "document-calls", "a") as log:
+        log.write("called\\n")
+    if (here / "document-refused").exists():
+        print("fixture: no Docker answers", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
 if sys.argv[1:2] != ["browser-lane-setup"]:
     print("masc")
     sys.exit(0)

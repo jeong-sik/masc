@@ -4657,6 +4657,25 @@
  (name runtest)
  (deps (alias runtest-test_install_local_build_pele)))
 
+; Somebody at a terminal sees a local install as a list of steps, and what the
+; steps printed is kept in a log. The suite runs the installer on a terminal of
+; its own and borrows the fixtures of test_install_local_build.py.
+(rule
+ (alias runtest-test_install_progress)
+ (deps
+  test_install_progress.py
+  test_install_local_build.py
+  ../scripts/install-local-build.sh
+  ../scripts/release-companions.json
+  ../scripts/lib/install_progress.py
+  ../scripts/lib/install-dashboard-beside-binary.sh)
+ (action
+  (run python3 %{dep:test_install_progress.py})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_install_progress)))
+
 ; A local install hands an installed radio station to scripts/install-radio.py
 ; upgrade. The suite stands a fake in for it and borrows the fixtures of
 ; test_install_local_build.py and test_install_local_build_pele.py.
@@ -4769,7 +4788,8 @@
   ../scripts/install-local-build.sh
   ../scripts/release-companions.json
   ../scripts/check-runtime-deployment-preflight.sh
-  ../scripts/lib/install-dashboard-beside-binary.sh)
+  ../scripts/lib/install-dashboard-beside-binary.sh
+  ../scripts/lib/install_progress.py)
  (action
   (run python3 %{dep:test_runtime_install_artifact.py})))
 

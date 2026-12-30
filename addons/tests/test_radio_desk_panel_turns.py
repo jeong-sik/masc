@@ -1037,7 +1037,6 @@ class PanelTurns(ScriptDeskCase):
         self.assertNotIn("panel_followup", await self.panel_choices())
 
     async def test_presenter_can_answer_with_a_reviewed_comment_without_inviting_or_promising_music(self):
-        self.music_review_show()
         self.cfg.write_text(self.cfg.read_text().replace(
             "[station]", "[station]\nexplicit_panel_turns = true\nauto_dj_enabled = false"))
         self.cfg_live.reload_strict()
@@ -1048,7 +1047,14 @@ class PanelTurns(ScriptDeskCase):
         for reader in ("guest-c", None):
             self.assertNotIn("panel_comment", await self.panel_choices(reader))
         self.assertNotIn("panel_comment", json.dumps(self.air.public_on_air("main")))
-        offer = (await self.panel_choices())["panel_comment"]
+        for output in ("script_review", "script-host-a"):
+            self.air.wired_outputs.remove(output)
+            self.assertNotIn("panel_comment", await self.panel_choices())
+            self.air.wired_outputs.add(output)
+        choices = await self.panel_choices()
+        self.assertNotIn("panel_song_intro", choices)
+        self.assertNotIn("panel_followup", choices)
+        offer = choices["panel_comment"]
         call = offer["suggested_call"]
         self.assertEqual(offer["required"], ["text", "consent"])
         self.assertEqual(call["thread_id"], speech["thread_id"])
@@ -1070,6 +1076,7 @@ class PanelTurns(ScriptDeskCase):
         self.assertEqual((await self.panel_choices())["panel_comment"], offer)
         draft = await self.call("host-a", **call, text=words, consent=True)
         ref = {"script_id": draft["script_id"], "revision": draft["revision"]}
+        self.assertNotIn("aired_dialogue", await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))
         copy = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
         self.assertEqual(copy["aired_dialogue"]["latest"]["answer"], answer)
         self.assertEqual(self.voice.calls, before)
@@ -1095,6 +1102,7 @@ class PanelTurns(ScriptDeskCase):
         await self.next_daily_item()
         choices = await self.panel_choices()
         cue = choices["panel_followup"]
+        self.assertIn("panel_comment", choices)
         self.assertIn("panel_song_intro", choices)
         self.assertEqual(cue["basis"], "aired")
         self.assertNotIn("panel_followup", await self.panel_choices("guest-c"))

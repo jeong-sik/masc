@@ -124,17 +124,7 @@ module Code : sig
     | Machine_mark_superseded
     | Machine_sound_absent
 
-  type ide =
-    | Invalid_codebase
-    | Missing_ide_scope
-    | Invalid_file_path
-    | Tool_activity_unavailable
-    | Invalid_ask
-    | Ask_store_unavailable
-    | Lsp_process_manager_unavailable
-    | Keeper_unknown
-    | Playground_missing
-    | Keeper_language_server_not_run
+  type ide = Invalid_file_path
 
   type attachment =
     | Attachment_unreadable

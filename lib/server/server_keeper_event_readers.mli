@@ -33,8 +33,8 @@ val still_admitted : admission -> bool
     uncertain zone is false. A request the route admits without a credential
     stays admitted.
 
-    A response or a socket that outlives its request asks this before it
-    writes ({!Server_sse_response}, {!Server_ide_lsp_proxy}). It does not
+    A response that outlives its request asks this before it writes
+    ({!Server_sse_response}). It does not
     block, read a file, raise or log. *)
 
 val reads : state:Authz_state.t -> Auth_gate.authenticated -> Sse.About.t -> bool

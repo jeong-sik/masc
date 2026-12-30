@@ -120,7 +120,7 @@ status: reference
 - `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-patchbay-panel-deliberation))
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
-- `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence` — durable Keeper writes by repository file and live collaboration presence
+- `GET /api/v1/ide/file-activity` — durable Keeper writes by repository file
 
 ## SSE Expectations
 - SSE is the freshness transport; canonical hydration comes from GraphQL and REST read models.

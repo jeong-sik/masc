@@ -106,7 +106,7 @@ jobs:
               ;;
             code-references)
               command -v python3 >/dev/null
-              targets+=(bin/main_eio.exe test/test_lsp_workspace_pool.exe test/test_lsp_questions.exe test/test_lsp_message_router.exe test/test_lsp_process_manager.exe test/test_server_ide_lsp_proxy.exe)
+              targets+=(bin/main_eio.exe test/test_lsp_workspace_pool.exe test/test_lsp_questions.exe test/test_lsp_message_router.exe test/test_lsp_process_manager.exe)
               ;;
             tui-performance)
               targets+=("${v2_tui_tests[@]}")

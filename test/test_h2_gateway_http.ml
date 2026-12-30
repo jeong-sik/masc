@@ -108,14 +108,6 @@ let status ?token ~meth client path = fst (request ?token ~meth client path)
 
 let production ~sw ~clock = Server_routes_http.make_routes ~sw ~clock
 
-(* The IDE LSP route is an HTTP/1.1 upgrade and RFC 8441 CONNECT is not
-   offered, so HTTP/2 answers it 426. *)
-let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
-  with_gateway ~https_port:8938 ~make_routes:production
-    (fun ~player:_ ~reader:_ client ->
-      check int "the upgrade-only LSP route is unavailable on h2" 426
-        (status ~meth:`GET client "/api/v1/ide/lsp"))
-
 (* A route registered as [Ready_read_signed_in] asks for a credential under unified
    Auth_gate RBAC on HTTP/2 as on HTTP/1.1. *)
 let test_public_read_follows_the_router () =

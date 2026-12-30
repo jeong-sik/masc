@@ -62,13 +62,11 @@ let failure_of_request = function
     Server_disconnected { reason = Lsp_message_router.request_failure_to_string failure }
 ;;
 
-(* [initialize] is the one request whose timeout this pool owns — the same 10s
-   [Server_ide_lsp_proxy]'s [Lsp_proxy_limits] gives it. *)
+(* [initialize] starts the server, so it has its own timeout. *)
 let initialize_timeout_sec = 10.0
 
 (* Transport writes and answer/analysis observations use this request window.
-   It bounds a stalled peer, not cumulative turn time or work. The proxy's
-   dashboard client owns its own transport request policy. *)
+   It bounds a stalled peer, not cumulative turn time or work. *)
 let request_timeout_sec = 30.0
 
 (* [Lsp_message_router] correlates answers by JSON-RPC id; [client_id] only tags

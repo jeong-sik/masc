@@ -98,7 +98,7 @@ graph TB
 | TUI 관찰과 현재 상태 조회 | 관찰 이벤트는 observer SSE에서, Keeper 수와 운영자 조치 여부는 `GET /api/v1/stream/fleet`에서 읽는다. 서버는 이 스트림에 연결된 클라이언트가 있을 때만 fleet 을 잰다. 초기 상태나 재동기화에 필요한 스냅샷은 해당 HTTP 조회 API에서 읽는다. |
 | Presence | `GET /events/presence`의 SSE는 연결 중 발생한 상태 변화를 전한다. |
 | AG-UI | `POST /api/v1/keepers/chat/stream`은 Keeper 대화 프레임을, `GET /ag-ui/events`는 MASC 이벤트를 AG-UI 프레임으로 보낸다. 둘 다 SSE 응답이다. |
-| IDE 언어 서버 | 양방향 LSP는 HTTP/1.1의 `GET /api/v1/ide/lsp`에서 WebSocket으로 업그레이드한다(§9). |
+| VM 터미널 | HTTP/1.1의 `GET /api/v1/infra/sandboxes/workspace-pool/terminal`에서 WebSocket으로 업그레이드한다(§9). |
 
 ## 4. MCP Protocol
 
@@ -564,7 +564,7 @@ TLS 리스너(8938, `transport.https_port`, 0 이면 끔): TLS 1.3 handshake 의
 
 H2 연결 설정은 `Server_bootstrap_http.h2_config` 하나가 만들고 cleartext·TLS 가 같이 쓴다: server push 끔(RFC 9113 §8.4), `transport.h2_max_concurrent_streams`(100), `transport.h2_initial_window_size`(기본 134217728 = 2^27, h2 라이브러리 기본). 최대 프레임 크기는 라이브러리 기본 16384 로 고정이고 키는 두지 않는다(#49940).
 
-HTTP/1.1 과 다른 점: 한 연결에 SSE 스트림을 여럿 둘 수 있다(브라우저의 origin 당 6연결 상한 밖). WebSocket 업그레이드 경로(`/api/v1/ide/lsp`)는 426 이다(h2 에 RFC 8441 extended CONNECT 가 없다). `subscriptions/listen` 의 막힌 구독자는 HTTP/1.1 과 같은 규칙으로 내려간다(stall 또는 reset). 스트림·연결 하나의 예외는 그 H2 연결 안에서만 처리되고 리스너나 다른 세션을 멈추지 않는다.
+HTTP/1.1 과 다른 점: 한 연결에 SSE 스트림을 여럿 둘 수 있다(브라우저의 origin 당 6연결 상한 밖). WebSocket 업그레이드 경로(`/api/v1/infra/sandboxes/workspace-pool/terminal`)는 426 이다(h2 에 RFC 8441 extended CONNECT 가 없다). `subscriptions/listen` 의 막힌 구독자는 HTTP/1.1 과 같은 규칙으로 내려간다(stall 또는 reset). 스트림·연결 하나의 예외는 그 H2 연결 안에서만 처리되고 리스너나 다른 세션을 멈추지 않는다.
 
 ### 8.3 Cloudflare Tunnel
 
@@ -580,13 +580,13 @@ cloudflared 는 origin 에 HTTP/2 를 TLS 로만 보낸다. `service: https://12
 
 **소스**: `lib/server/server_websocket_upgrade.ml`
 
-IDE LSP 프록시는 RFC 6455 업그레이드로 양방향 연결을 연다.
+관리하는 Firecracker VM 의 터미널은 RFC 6455 업그레이드로 양방향 연결을 연다.
 
 - `ws_upgrade_accept`: 업그레이드 요청의 `Sec-WebSocket-Key`(16바이트)와 `Sec-WebSocket-Version: 13` 을 검사하고 accept 토큰을 만든다.
 - `respond_and_drive_upgrade`: 101 을 보낸 뒤 소켓을 ws-direct 런타임에 넘긴다.
 - 인바운드 상한: `[transport] ws_max_inbound_frame_bytes`(기본 1 MiB), `ws_max_inbound_message_bytes`(기본 2 MiB). 넘으면 close code 1009 로 닫는다.
 
-이 도구를 부르는 경로는 IDE LSP 프록시(`/api/v1/ide/lsp`, `server_ide_lsp_proxy.ml`) 하나다.
+이 도구를 부르는 경로는 VM 터미널(`/api/v1/infra/sandboxes/workspace-pool/terminal`, `server_workspace_terminal.ml`) 하나다.
 
 ---
 

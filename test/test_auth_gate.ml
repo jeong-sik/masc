@@ -438,12 +438,10 @@ let each_kind_of_route_judges_the_request () =
       rows)
 ;;
 
-(* Both language-server routes are the operator's (RFC
+(* The language-server route is the operator's (RFC
    keeper-lsp-runs-inside-the-sandbox D5): an answer carries a Keeper's
-   files, and a question starts a server in that Keeper's sandbox. The
-   question route is read from its registration, the proxy from the
-   permission its upgrade handler asks for. *)
-let the_language_server_routes_are_the_operators () =
+   files, and a question starts a server in that Keeper's sandbox. *)
+let the_language_server_route_is_the_operators () =
   with_credentials (fun trusted c ->
     let question =
       match
@@ -455,24 +453,16 @@ let the_language_server_routes_are_the_operators () =
       | `Method_not_allowed | `Not_found -> Alcotest.fail "no GET /api/v1/lsp/question route"
     in
     List.iter
-      (fun (route, access) ->
-        List.iter
-          (fun (who, presented, expected) ->
-            Alcotest.(check string)
-              (route ^ ", " ^ who)
-              expected
-              (outcome trusted access (request presented)))
-          [ "Admin session", Cookie c.admin_session, "admin by session-admin"
-          ; ( "Member session"
-            , Cookie c.member_session
-            , refused (G.Permission_denied Masc_domain.CanAdmin) )
-          ; ( "PAT of the Admin"
-            , Bearer c.admin_pat
-            , refused (G.Pat_admin_permission Masc_domain.CanAdmin) )
-          ; "token in the query", Query_token, refused G.Query_credential
-          ])
-      [ "question", question
-      ; "proxy upgrade", Route_access.Token_permission Server_ide_lsp_proxy.upgrade_permission
+      (fun (who, presented, expected) ->
+        Alcotest.(check string) who expected (outcome trusted question (request presented)))
+      [ "Admin session", Cookie c.admin_session, "admin by session-admin"
+      ; ( "Member session"
+        , Cookie c.member_session
+        , refused (G.Permission_denied Masc_domain.CanAdmin) )
+      ; ( "PAT of the Admin"
+        , Bearer c.admin_pat
+        , refused (G.Pat_admin_permission Masc_domain.CanAdmin) )
+      ; "token in the query", Query_token, refused G.Query_credential
       ])
 ;;
 
@@ -868,7 +858,7 @@ let () =
         ; Alcotest.test_case
             "the language-server routes are the operator's"
             `Quick
-            the_language_server_routes_are_the_operators
+            the_language_server_route_is_the_operators
         ; Alcotest.test_case
             "permission set narrows member across paths and role transitions"
             `Quick

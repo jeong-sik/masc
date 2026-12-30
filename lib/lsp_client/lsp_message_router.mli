@@ -47,16 +47,9 @@ type t
 
 val create : unit -> t
 
-val send_request : t ->
-  Lsp_process_manager.lsp_process ->
-  method_:string ->
-  params:Yojson.Safe.t ->
-  client_id:int ->
-  (Yojson.Safe.t, request_failure) result Eio.Promise.t
-
-(** Like {!send_request}, also returning a cancel-safe cleanup thunk that
-    removes the pending table entry when the caller abandons the wait on
-    timeout or cancellation.
+(** Send a request to the server. The promise resolves with its answer. The
+    thunk is a cancel-safe cleanup: it removes the pending table entry when the
+    caller abandons the wait on timeout or cancellation.
 
     A process whose reader has stopped gets nothing written: the promise is
     already [Error (Disconnected _)] with the reader's stop. *)

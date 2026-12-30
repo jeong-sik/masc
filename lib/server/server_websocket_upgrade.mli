@@ -1,6 +1,6 @@
 (** Server_websocket_upgrade — RFC 6455 upgrade helpers for the routes that
-    attach a WebSocket on the HTTP/1.1 listener, including IDE language
-    servers and managed Firecracker terminals. *)
+    attach a WebSocket on the HTTP/1.1 listener: managed Firecracker
+    terminals. *)
 
 val sec_websocket_accept : string -> string
 (** [sec_websocket_accept key] computes the RFC 6455 §1.3 handshake response

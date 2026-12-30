@@ -16,6 +16,20 @@ export function readDeclaration(sourcePath: string, signal?: AbortSignal) {
   })
 }
 
+/** A create can lose its reply before the wizard learns an absolute path. */
+export function readCreatedDeclaration(fileName: string) {
+  return apiReadOnce({
+    method: 'GET', cache: 'no-store',
+    path: `${DECLARATION_PATH}?file_name=${encodeURIComponent(fileName)}`,
+  }, {
+    decode: raw => {
+      const document = decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`)
+      if (document.fileName !== fileName) throw new Error('요청한 선언과 다른 파일입니다.')
+      return document
+    },
+  })
+}
+
 export type DeclarationOutcome = DeclarationReceipt
   | { readonly kind: 'stale' }
   | { readonly kind: 'refused'; readonly error: ApiError }

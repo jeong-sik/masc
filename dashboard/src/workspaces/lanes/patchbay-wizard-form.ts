@@ -100,7 +100,7 @@ export function WizardForm(props: WizardFormProps) {
   const canSubmit = props.patchReady && props.targetListed && !busy && !loadingModule
   const jacks = plannedJacks(draft, target, {
     runId: installation?.runId ?? 'default',
-    installationId: installation?.installationId ?? newInstallationId(choice, inventory),
+    installationId: installation?.installationId ?? draft.retry?.id ?? newInstallationId(choice, inventory),
     port: draft.port.trim() || choice.defaultPort,
   })
 
@@ -289,7 +289,7 @@ function ModuleSection(props: Section & {
           </option>
         `)}
         <option value=${NEW_INSTALLATION}>
-          + 새 모듈 만들기 (${newInstallationId(draft.choice, inventory)})
+          + 새 모듈 만들기 (${draft.retry?.mode === 'create' ? draft.retry.id : newInstallationId(draft.choice, inventory)})
         </option>
       </select>
     </label>

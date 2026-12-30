@@ -1,13 +1,16 @@
 import { authSession, canWriteWorkspaceContent, resolveWorkspaceUrl } from '../../core/auth'
 import { DECLARATION_PATH } from '../runtime/addon-declaration'
-import { readDeclaration } from '../runtime/addon-declaration-api'
+import { readCreatedDeclaration, readDeclaration } from '../runtime/addon-declaration-api'
 import { isRecord } from '../../lib/type-guards'
-import type { PendingTrigger } from './patchbay-wizard-connect'
-import type { WizardInventory } from './patchbay-wizard-draft'
+import type { CheckedDraft, PendingTrigger } from './patchbay-wizard-connect'
+import { WIZARD_TRIGGER_CHOICES } from '../runtime/addon-trigger-choices'
+import { inDirection, newDraft, type WizardDraft, type WizardInventory } from './patchbay-wizard-draft'
 
 export interface WriteTicket {
-  readonly choiceId: string
+  readonly choiceId: string | null
   readonly baseRevision: string | null
+  readonly port: string | null
+  readonly direction: 'inbound' | 'outbound' | null
   readonly fileName: string
   readonly sourcePath: string | null
   readonly installationId: string
@@ -25,7 +28,7 @@ export function triggerTicketKey(): string | null {
     : null
 }
 
-export async function makeTriggerTicket(pending: PendingTrigger, bindingId: string, choiceId: string): Promise<WriteTicket> {
+export async function makeTriggerTicket(pending: PendingTrigger, checked: CheckedDraft): Promise<WriteTicket> {
   const { change } = pending
   let revision: string | null = null
   try {
@@ -35,10 +38,12 @@ export async function makeTriggerTicket(pending: PendingTrigger, bindingId: stri
     // An unidentified result stays pending when a digest is unavailable.
   }
   return {
-    choiceId, baseRevision: change.mode === 'save' ? change.from.sourceRevision : null,
     fileName: change.mode === 'create' ? change.fileName : change.from.fileName,
     sourcePath: change.mode === 'save' ? change.from.sourcePath : null,
-    installationId: pending.installationId, runId: pending.runId, bindingId, revision,
+    installationId: pending.installationId, runId: pending.runId, bindingId: checked.webhookId, revision,
+    baseRevision: change.mode === 'save' ? change.from.sourceRevision : null,
+    choiceId: checked.draft.choice.id, direction: checked.spec.direction,
+    port: checked.spec.direction === 'inbound' ? checked.spec.outputId : checked.spec.actionId,
   }
 }
 
@@ -52,9 +57,13 @@ export function readTriggerTicket(key: string | null): WriteTicket | null {
       || typeof runId !== 'string' || typeof bindingId !== 'string'
       || (sourcePath !== null && typeof sourcePath !== 'string')
       || (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)))) return null
-    const choiceId = typeof value.choiceId === 'string' ? value.choiceId : ''
-    const baseRevision = typeof value.baseRevision === 'string' ? value.baseRevision : null
-    return { fileName, sourcePath, installationId, runId, bindingId, revision, choiceId, baseRevision }
+    return {
+      fileName, sourcePath, installationId, runId, bindingId, revision,
+      choiceId: typeof value.choiceId === 'string' ? value.choiceId : null,
+      baseRevision: typeof value.baseRevision === 'string' ? value.baseRevision : null,
+      port: typeof value.port === 'string' ? value.port : null,
+      direction: value.direction === 'inbound' || value.direction === 'outbound' ? value.direction : null,
+    }
   } catch {
     return null
   }
@@ -70,26 +79,45 @@ export function keepTriggerTicket(key: string | null, ticket: WriteTicket | null
   }
 }
 
-export async function observeTriggerTicket(
-  ticket: WriteTicket, inventory: WizardInventory, refreshId?: number,
-): Promise<'observed' | 'not_applied' | 'changed' | 'unknown'> {
-  const listed = inventory.declarations.filter(declaration =>
-    declaration.fileName === ticket.fileName || declaration.installationId === ticket.installationId,
-  )
-  if (listed.length > 1) return 'changed'
+export type TicketState = 'observed' | 'not_applied' | 'changed' | 'unknown'
+
+/** An inventory may skip a file that has errors. Read the file even when
+ * it has not appeared there. A generic 404 from a gateway proves nothing. */
+export async function observeTriggerTicket(ticket: WriteTicket, inventory: WizardInventory): Promise<TicketState> {
+  const listed = inventory.declarations.filter(d => d.fileName === ticket.fileName || d.installationId === ticket.installationId)
+  if (listed.length > 1 || listed.some(d => d.fileName !== ticket.fileName)) return 'changed'
   const path = ticket.sourcePath ?? listed[0]?.sourcePath
-  if (!path) {
-    return !inventory.loading && inventory.read?.complete === true
-      && refreshId !== undefined && inventory.read.id >= refreshId ? 'not_applied' : 'unknown'
+  const read = path ? await readDeclaration(path) : await readCreatedDeclaration(ticket.fileName)
+  if (!read.ok) {
+    if (read.error.status !== 404 || read.error.code !== 'not_found') return 'unknown'
+    if (ticket.sourcePath !== null) return 'changed'
+    return 'not_applied'
   }
-  const read = await readDeclaration(path)
-  if (!read.ok) return 'unknown'
   const doc = read.value
-  if (doc.fileName !== ticket.fileName || doc.installationId !== ticket.installationId || doc.runId !== ticket.runId) {
-    return 'changed'
+  if (doc.fileName !== ticket.fileName || doc.installationId !== ticket.installationId
+    || doc.runId !== ticket.runId || doc.messages.length !== 0) return 'changed'
+  if (ticket.sourcePath !== null && doc.sourceRevision === ticket.baseRevision) return 'not_applied'
+  if (ticket.revision === null) return 'unknown'
+  return doc.sourceRevision === ticket.revision && doc.enabled === true
+    && doc.webhookPorts?.some(binding => binding.id === ticket.bindingId
+      && (ticket.port === null || binding.port === ticket.port)
+      && (ticket.direction === null || binding.direction === ticket.direction)) === true
+    ? 'observed' : 'changed'
+}
+
+/** Restoring a target is never permission to write. A fresh form generates
+ * its own keys and requires the operator to enter any destination again. */
+export function draftForTicket(ticket: WriteTicket, inventory: WizardInventory): WizardDraft | null {
+  const choice = WIZARD_TRIGGER_CHOICES.find(item => item.id === ticket.choiceId)
+  if (!choice || !ticket.direction || !ticket.port) return null
+  const existing = ticket.sourcePath === null ? null : inventory.open.find(d =>
+    d.installationId === ticket.installationId && d.fileName === ticket.fileName
+      && d.sourcePath === ticket.sourcePath && d.sourceRevision === ticket.baseRevision)
+  if (existing === undefined || (existing === null && ticket.fileName !== ticket.installationId + '.toml')) return null
+  return {
+    ...inDirection(newDraft(choice, existing), ticket.direction, existing),
+    bindingId: ticket.bindingId, port: ticket.port,
+    retry: { mode: existing === null ? 'create' : 'save', id: ticket.installationId },
+    notice: '이전 요청의 파일과 연결을 선택했습니다. 키와 세부 설정은 다시 확인한 뒤 저장하세요.',
   }
-  if (doc.sourceRevision === ticket.revision && doc.messages.length === 0 && doc.enabled === true
-    && doc.webhookPorts?.some(binding => binding.id === ticket.bindingId)) return 'observed'
-  if (doc.sourceRevision === ticket.baseRevision) return 'not_applied'
-  return ticket.revision === null ? 'unknown' : 'changed'
 }

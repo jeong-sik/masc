@@ -200,6 +200,10 @@ export function checkDraft(
   if (!key.ok) return refuse(key.error)
 
   const installation = draftInstallation(draft, inventory)
+  if (draft.retry?.mode === 'save' && (installation === null
+    || installation.installationId !== draft.retry.id || webhookSelectionKey(installation) !== draft.installation?.key)) {
+    return refuse(BINDING_CHANGED)
+  }
   const typed = draft.identity
   const identity: WebhookIdentity = lockedIdentity(installation)
     ?? (typed.kind === 'keeper' ? { kind: 'keeper', keeper: typed.keeper.trim() } : typed)
@@ -304,10 +308,9 @@ async function createModule(
   wanted: () => boolean,
   say: (stage: string) => void,
   beforeWrite: BeforeTriggerWrite,
-  originalInstallationId?: string,
 ): Promise<Saved | Stopped> {
   const { choice } = checked.draft
-  const installationId = originalInstallationId ?? newInstallationId(choice, inventory)
+  const installationId = checked.draft.retry?.id ?? newInstallationId(choice, inventory)
   const runId = 'default'
   say('2/4 트리거 잭 선언 생성 중...')
   const text = await edited(
@@ -422,7 +425,6 @@ export async function connectTrigger(
     readonly around: () => WizardSurroundings
     readonly say: (stage: string) => void
     readonly beforeWrite: BeforeTriggerWrite
-    readonly originalInstallationId?: string
   },
 ): Promise<ConnectResult> {
   const { draft, key, identity, webhookId, spec, installation } = checked
@@ -430,7 +432,7 @@ export async function connectTrigger(
   const asked = around()
   say('1/4 트리거 모듈 준비 중...')
   const saved = installation === null
-    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite, run.originalInstallationId)
+    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite)
     : await addToModule(checked, installation, wanted, say, run.beforeWrite)
   if (saved.kind !== 'saved') return saved
 

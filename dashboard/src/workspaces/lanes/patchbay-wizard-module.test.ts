@@ -188,6 +188,7 @@ describe('the module that the wizard writes to', () => {
     const edited = triggerEditor()
     const writes: string[] = []
     const filenames: string[] = []
+    let lookups = 0
     let answer: (response: Response) => void = () => { throw new Error('save did not start') }
     const blocked = new Promise<Response>(resolve => { answer = resolve })
     globalThis.fetch = async (input, init) => {
@@ -198,14 +199,22 @@ describe('the module that the wizard writes to', () => {
         filenames.push(JSON.parse(String(init.body)).file_name)
         return filenames.length === 1 ? blocked : jsonResponse({})
       }
+      if (url.endsWith('?file_name=signal-hub.toml')) {
+        lookups++
+        if (lookups === 1) return jsonResponse({}, 404)
+        if (lookups === 2) return jsonResponse({ error: 'unavailable' }, 503)
+        return jsonResponse({ code: 'not_found', error: 'declaration file is absent', current: null }, 404)
+      }
       return jsonResponse({}, 404)
     }
-    const wizard = (complete = false) => html`<${PatchbayTriggerWizard} declarations=${[]} keepers=${['maker']} groups=${[]}
+    const wizard = (complete = false, declarations: readonly WebhookDeclarationInventory[] = []) =>
+      html`<${PatchbayTriggerWizard} declarations=${declarations} keepers=${['maker']} groups=${[]}
       inventoryRead=${{ id: 2, complete }} recoveryRef=${{ current: null }}
       onSelectInstallation=${vi.fn()} onRefreshAll=${() => 2} />`
     const view = render(wizard())
+    fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    const firstKey = (view.getByTestId('pb-wiz-secret') as HTMLInputElement).value
     try {
-      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
       await waitFor(() => expect(writes).toHaveLength(2))
       const ticket = readTriggerTicket(triggerTicketKey())
@@ -224,7 +233,12 @@ describe('the module that the wizard writes to', () => {
     expect(view.queryByRole('button', { name: '같은 파일에 설정 다시 입력' })).toBeNull()
     view.rerender(wizard(true))
     await check()
+    expect(view.queryByRole('button', { name: '같은 파일에 설정 다시 입력' })).toBeNull()
+    await check()
     fireEvent.click(view.getByRole('button', { name: '같은 파일에 설정 다시 입력' }))
+    expect(filenames).toHaveLength(1)
+    expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).not.toBe(firstKey)
+    view.rerender(wizard(true, [{ ...multiPortWebhookDecl, installationId: 'signal-hub' }]))
     fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     await waitFor(() => expect(filenames).toEqual(['signal-hub.toml', 'signal-hub.toml']))
     await waitFor(() => expect(view.getByTestId('pb-wiz-pending')).toBeTruthy())

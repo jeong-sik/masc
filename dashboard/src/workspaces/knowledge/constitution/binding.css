@@ -9,7 +9,7 @@
   color: var(--fg-2);
   padding-bottom: var(--sp-3);
   margin-bottom: var(--sp-3);
-  border-bottom: 1px solid var(--line-2);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .cb-binding-intro .up-theme-swatch { justify-content: center; padding-inline: .85rem; }
 .cb-binding-intro .up-swatch-label { font-size: var(--fs-14); }

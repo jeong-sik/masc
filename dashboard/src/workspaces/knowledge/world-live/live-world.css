@@ -4,7 +4,7 @@
   margin-inline: auto;
   color: var(--fg-1);
   line-height: 1.5;
-  --wl-rule: 1px solid var(--line-1);
+  --wl-rule: 1px solid var(--line-quiet);
   --wl-beacon: var(--brass-1);
 }
 .wl-world :where(h1,h2,h3,p,ul,ol) { margin: 0; }
@@ -29,7 +29,7 @@
   font: inherit;
   background: var(--input-bg);
   color: var(--input-fg);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);
 }
@@ -199,7 +199,7 @@
   color: var(--fg-1);
   background: var(--bg-2);
   box-shadow: none;
-  border-color: var(--line-1);
+  border-color: var(--line-quiet);
 }
 .wl-world[data-memory="true"] .wl-place small { color: var(--fg-2); }
 .wl-world[data-memory="true"] .wl-place svg { color: var(--focus); }
@@ -372,6 +372,12 @@
 }
 
 @media (forced-colors: active) {
+  .wl-panorama,
+  .wl-person,
+  .wl-reading > :last-child,
+  .wl-archive :is(.wl-results, .wl-paper) {
+    border-color: CanvasText;
+  }
   .wl-review button[aria-pressed="true"]:not(:focus-visible),
   .wl-world .wl-place[aria-pressed="true"]:not(:focus-visible),
   .wl-person[aria-pressed="true"]:not(:focus-visible) {

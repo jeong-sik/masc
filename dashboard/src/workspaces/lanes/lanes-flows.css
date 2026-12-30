@@ -7,7 +7,7 @@
   gap: var(--sp-2);
   padding: var(--card-pad);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
 }
 
@@ -34,7 +34,7 @@
   isolation: isolate;
   min-width: 0;
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
 }
 
@@ -213,7 +213,7 @@
   min-width: 0;
   max-width: 100%;
   padding: var(--sp-0) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
 }
@@ -234,7 +234,7 @@ button.ln-flow-station {
   cursor: pointer;
 }
 
-button.ln-flow-station:hover { border-color: var(--line-3); background: var(--bg-3); }
+button.ln-flow-station:hover { border-color: var(--line-2); background: var(--bg-3); }
 button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline; }
 
 /* The row lights up and underlines its name while a click would open the patch. Over a Keeper's station the

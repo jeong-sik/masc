@@ -1,5 +1,5 @@
 .wm-matrix {
-  --wm-matrix-rule: var(--atlas-rule, var(--line-1));
+  --wm-matrix-rule: var(--atlas-rule, var(--line-quiet));
   --wm-matrix-paper: var(--atlas-surface, var(--bg-1));
   --wm-matrix-accent: var(--atlas-blue, var(--info-fg));
   min-width: 0;

@@ -50,7 +50,7 @@
 .wm-categories-bar {
   grid-column: 1 / -1;
   height: 2px;
-  background: var(--atlas-rule, var(--line-1));
+  background: var(--atlas-rule, var(--line-quiet));
 }
 
 .wm-categories-bar::before {
@@ -78,9 +78,9 @@
   list-style: none;
   padding: 0;
   margin: 0.85rem 0;
-  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+  border-block-start: 1px solid var(--atlas-rule, var(--line-quiet));
 }
-.wm-categories-records li { border-block-end: 1px solid var(--atlas-rule, var(--line-1)); }
+.wm-categories-records li { border-block-end: 1px solid var(--atlas-rule, var(--line-quiet)); }
 .wm-categories-records li button {
   display: flex;
   width: 100%;

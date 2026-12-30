@@ -10,7 +10,7 @@
   flex-shrink: 0;
   gap: 0.75rem;
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   padding: 0.9rem 1rem;
   min-width: 0;
@@ -60,7 +60,7 @@
   padding: var(--sp-1);
   border-radius: var(--radius-md);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 
 .mg-seg-btn {
@@ -115,7 +115,7 @@
 
 .mg-cat-btn {
   appearance: none;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   color: var(--fg-2);
   font-size: 0.75rem;
@@ -161,7 +161,7 @@
   width: 9.5rem;
   padding: 0.22rem 0.5rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--input-edge-border);
   background: var(--bg-1);
   color: var(--fg-1);
   font-size: 0.74rem;
@@ -175,7 +175,7 @@
 
 .mg-zoom-btn {
   appearance: none;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   color: var(--fg-2);
   font-family: var(--font-mono);
@@ -245,7 +245,7 @@
 /* Interactive SVG Stage */
 .mg-stage-wrap {
   position: relative;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background:
     radial-gradient(circle at 1px 1px, color-mix(in oklch, var(--line-1) 55%, transparent) 1px, transparent 0) 0 0 / 20px 20px,
@@ -268,7 +268,7 @@
   bottom: 10px;
   padding: 0.18rem 0.5rem;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: color-mix(in oklch, var(--bg-0) 84%, transparent);
   color: var(--fg-3);
   font-size: 0.7rem;
@@ -435,7 +435,7 @@
   width: 176px;
   height: 112px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   background: color-mix(in oklch, var(--bg-0) 88%, transparent);
   backdrop-filter: blur(4px);
   overflow: hidden;
@@ -494,7 +494,7 @@
 
 /* Node Detail Inspector */
 .mg-inspector {
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
   padding: 0.75rem 0.9rem;
@@ -537,7 +537,7 @@
 
 .mg-evidence,
 .mg-relations {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding-top: 0.5rem;
   font-size: 0.78rem;
   min-width: 0;
@@ -580,7 +580,7 @@
 
 .mg-link-btn {
   appearance: none;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   color: var(--fg-2);
   font-size: 0.74rem;
@@ -630,7 +630,7 @@
 }
 
 .mg-tree-cluster {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
   padding: 0.5rem 0.75rem;
@@ -652,7 +652,7 @@
   list-style: none;
   margin: 0.5rem 0 0;
   padding: 0 0 0 0.7rem;
-  border-left: 1px solid var(--line-2);
+  border-left: 1px solid var(--line-quiet);
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
@@ -665,7 +665,7 @@
   padding: 0.42rem 0.55rem;
   border-radius: var(--radius-md);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 
 .mg-tree-item-head {
@@ -693,7 +693,7 @@
   text-align: center;
   color: var(--fg-3);
   font-size: 0.82rem;
-  border: 1px dashed var(--line-1);
+  border: 1px dashed var(--line-quiet);
   border-radius: var(--radius-md);
 }
 
@@ -723,7 +723,7 @@
 .mg-diff-pane {
   padding: 0.55rem 0.7rem;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   display: flex;
   flex-direction: column;
@@ -767,7 +767,7 @@
   border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 
 .mg-cat-bar-seg {
@@ -935,6 +935,14 @@
 }
 
 @media (forced-colors: active) {
+  .mg-shell,
+  .mg-segmented,
+  .mg-inspector,
+  .mg-stage-wrap,
+  .mg-cat-btn,
+  .mg-zoom-btn {
+    border-color: CanvasText;
+  }
   .mg-seg-btn:is([aria-selected='true'], [aria-pressed='true']) { border-color: Highlight; }
   .mg-atlas-selection-corners, .mg-atlas-selection-ring { stroke: Highlight; }
 }

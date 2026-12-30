@@ -212,7 +212,7 @@
   min-width: 0;
   max-width: 100%;
   background: var(--pb-surface-subtle);
-  border: 1px solid var(--pb-hairline);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
@@ -220,6 +220,10 @@
 .pb-select-wrap:focus-within {
   border-color: var(--input-border-focus, var(--focus));
   box-shadow: var(--focus-ring);
+}
+
+.pb-select-wrap > .pb-select:focus-visible {
+  outline: none;
 }
 
 .pb-select {
@@ -252,6 +256,10 @@
 }
 
 @media (forced-colors: active) {
+  .pb-header,
+  .pb-lane-head {
+    border-color: CanvasText;
+  }
   .pb-lane-head[aria-expanded="true"] {
     border-color: Highlight;
     outline: 2px solid Highlight;

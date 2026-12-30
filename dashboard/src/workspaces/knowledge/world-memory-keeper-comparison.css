@@ -52,7 +52,7 @@
   padding-inline: 0.52rem;
   color: var(--fg-1);
   background: var(--bg-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
   font: inherit;
 }
@@ -87,7 +87,7 @@
 .wk-comparison-record {
   --wk-link: var(--info-fg);
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   padding: 0.48rem;
   background: var(--bg-2);
@@ -168,7 +168,7 @@
   min-width: 0;
   gap: 0.85rem;
   padding-block-start: 0.6rem;
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
 }
 
 .wk-direct-content { display: grid; min-width: 0; gap: 0.85rem; }
@@ -266,7 +266,7 @@
   gap: 0.35rem 0.55rem;
   min-width: 0;
   padding: 0.57rem 0.65rem;
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
   color: var(--fg-2);
   font-size: 0.8rem;
   list-style: none;

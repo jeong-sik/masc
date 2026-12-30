@@ -19,6 +19,7 @@
     cursor: pointer;
   }
   .panel :where(button:not(.pb-btn), select) { padding: var(--sp-2); }
+  .panel select { border-color: var(--input-edge-border); }
   :is(button:enabled, select):hover { border-color: var(--theme-accent); }
   .panel button.run:enabled { color: var(--pb-primary-ink); background: var(--pb-primary); border-color: transparent; font-weight: 650; }
   .panel button.run:enabled:hover { background: var(--pb-primary-hover); }
@@ -28,7 +29,7 @@
   .bench, .panel { display: grid; min-width: 0; gap: var(--sp-4); }
   .panel, .bench .pb-route, .wiring .pb-route {
     padding: var(--pb-lesson-padding, clamp(var(--sp-4), 2vw, var(--sp-6)));
-    border: 1px solid var(--line-2);
+    border: 1px solid var(--line-quiet);
     border-radius: var(--card-radius);
     font-size: var(--fs-14);
     box-shadow: var(--look-shadow, var(--shadow-1));
@@ -40,7 +41,7 @@
   }
   .pb-route h2 { margin-bottom: var(--sp-4); }
   .pb-route .pb-node-path + h2 {
-    border-top: 1px solid var(--line-2);
+    border-top: 1px solid var(--line-quiet);
     margin-block-start: var(--sp-5);
     padding-block-start: var(--sp-4);
   }
@@ -103,7 +104,7 @@
     align-items: center;
     gap: var(--sp-1);
     padding: var(--sp-3) var(--sp-1);
-    background: var(--look-panel, none), var(--bg-2);
+    background: var(--bg-2);
     box-shadow: var(--pb-relief);
   }
   .jack:enabled:hover { background-color: var(--bg-3); }

@@ -54,7 +54,7 @@
   display: block;
   width: 100%;
   max-width: 100%;
-  border: 1px solid var(--pb-hairline-strong);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   /* Keep the shared picker chevron and the space reserved for it. */
   background-color: var(--pb-chassis-bg);

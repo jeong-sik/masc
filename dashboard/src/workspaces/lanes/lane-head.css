@@ -67,7 +67,7 @@
   --lh-pop-bg: var(--bg-2);
   --lh-pop-subtle: var(--bg-1);
   --lh-pop-hover: var(--bg-3);
-  --lh-pop-line: var(--line-1);
+  --lh-pop-line: var(--line-quiet);
   --lh-pop-line-strong: var(--line-2);
   --lh-pop-fg: var(--fg-1);
   --lh-pop-fg-soft: var(--fg-2);
@@ -395,7 +395,7 @@
   padding: var(--sp-1) var(--sp-3);
   border: 1px solid var(--lh-pop-line);
   border-radius: var(--radius-sm);
-  background: transparent;
+  background: var(--button-ghost-bg);
   color: var(--lh-pop-fg-soft);
   font: inherit;
   font-size: var(--fs-11);

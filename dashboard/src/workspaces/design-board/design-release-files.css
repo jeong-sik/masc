@@ -47,8 +47,9 @@
 .db-file-details a {
   min-height: 44px;
   padding-inline: var(--sp-3);
-  background: var(--bg-2);
+  background: var(--button-ghost-bg);
   color: var(--fg-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   cursor: pointer;
 }
@@ -58,13 +59,15 @@
   min-width: 0;
   font-size: var(--fs-16);
   text-overflow: ellipsis;
-  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  border: 1px solid var(--input-edge-border);
 }
 
 .db-file-details a {
   display: inline-flex;
   align-items: center;
   font-weight: 650;
+  border-color: transparent;
   background: var(--fg-1);
   color: var(--bg-1);
 }
@@ -76,7 +79,7 @@
   overscroll-behavior: contain;
   padding: var(--sp-4);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   font-family: var(--font-mono);
   line-height: 1.65;

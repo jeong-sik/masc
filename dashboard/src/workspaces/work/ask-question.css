@@ -28,7 +28,7 @@
   gap: var(--sp-1);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }
@@ -85,4 +85,13 @@
 
 :where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card:has(> .wk-chip:active:not(:disabled)) {
   background: color-mix(in oklch, var(--fg-1) 6%, var(--bg-1));
+}
+
+@media (forced-colors: active) {
+  .wk-ask-choice-card {
+    border-color: CanvasText;
+  }
+  .wk-ask-choice-card[data-selected="true"] {
+    border-color: Highlight;
+  }
 }

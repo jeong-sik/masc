@@ -5,7 +5,7 @@ import { extname, join, normalize } from 'node:path'
 import puppeteer from 'puppeteer-core'
 
 const [out, ...pages] = process.argv.slice(2), WIDTHS = [360, 390, 430], TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' }
-const html = '<!doctype html><html lang="ko" style="height:100%"><meta charset="utf-8"><link rel="stylesheet" href="faces.css"><style>body{margin:0;height:100%}#root{display:flex;height:100%}#root *{transform:none!important}</style><body><div id="root"></div><script src="bundle.js"></script>'
+const html = '<!doctype html><html lang="ko" style="height:100%"><meta charset="utf-8"><link rel="stylesheet" href="faces.css"><style>body{margin:0;height:100%}#root{display:flex;height:100%}#root *{transform:none!important}#root span{line-height:0!important}</style><body><div id="root"></div><script src="bundle.js"></script>'
 const server = createServer(async (asked, answer) => {
   const path = normalize(decodeURIComponent(new URL(asked.url, 'http://x').pathname))
   if (path.endsWith('/')) { answer.writeHead(200, { 'content-type': TYPES['.html'] }); answer.end(html); return }
@@ -23,7 +23,7 @@ for (const name of pages) {
     is[width] = await page.evaluate(async () => {
       await document.fonts.ready
       await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
-      return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(view => { const at = view.getBoundingClientRect(); return [view.dataset.testid, [at.x, at.y, at.width, at.height, 0]] }))
+      return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(view => { const at = view.getBoundingClientRect(), { position, top } = getComputedStyle(view); return [view.dataset.testid, [at.x, at.y - (position === 'relative' ? parseFloat(top) || 0 : 0), at.width, at.height, 0]] }))
     })
     if (width !== 390) continue
     // The whole of it, as high as it is.

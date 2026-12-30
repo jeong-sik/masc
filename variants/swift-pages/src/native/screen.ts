@@ -8,7 +8,8 @@ import type { Area } from '../eyes/layout.ts'
 /** How much of a side something takes. */
 export type Size =
   | { readonly is: 'hug' }
-  | { readonly is: 'fixed'; readonly px: number }
+  /** One that `gives` gets narrower where a row has less room than all of them ask for. */
+  | { readonly is: 'fixed'; readonly px: number; readonly gives?: true }
   /** All that there is. In a row or a column it is what the others leave, shared by these numbers. `from` is what it has before that, where it does not begin with nothing. */
   | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number | Part }
   | Part
@@ -129,7 +130,7 @@ export type Stack = Placed & {
   readonly is: 'row' | 'column'; readonly gap: number; readonly along: Along; readonly across: Across
   /** What finds no room goes on in the next line, so far below. */
   readonly wraps?: number
-  /** It is as wide as what holds it, and what it holds goes on to the side. */
+  /** It is as wide as what holds it, and what it holds goes on to the side, where somebody drags it in. */
   readonly scrolls: boolean
   readonly kids: readonly Node[]
 }
@@ -162,6 +163,8 @@ export interface Screen {
   readonly under: readonly Free[]
 }
 
+/** As wide as the narrowest phone. */
+export const NARROWEST = 320
 export const NOWHERE: Sides = { top: 0, right: 0, bottom: 0, left: 0 }
 export const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 export const BARE: Look = { ground: [], edges: {}, corners: [0, 0, 0, 0], shades: [], opacity: 1, cuts: false }

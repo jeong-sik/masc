@@ -6,7 +6,7 @@ import type { Loss } from '../loss.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px, UNSAID_OF_WORDS } from './looks.ts'
-import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
+import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
@@ -178,12 +178,23 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     return { ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...lineOf(thing as readonly Said[], box, at ?? page.at) }
   }
   const scrollsIn = ({ style }: LayoutBox): boolean => /auto|scroll/.test(style['overflow-x'] ?? '')
-  const flexOf = (box: LayoutBox): Inner => {
+  /** As wide as it would be on the narrowest phone, where it is as wide as the screen. */
+  const narrowly = ({ w }: Area): number => w - Math.max(0, frame.width - NARROWEST)
+  const flexOf = (box: LayoutBox, inside: Area): Inner => {
     const { style } = box, direction = style['flex-direction'] ?? 'row', is = direction.startsWith('column') ? 'column' : 'row', across = acrossOf(style['align-items'], 'stretch'), along = alongOf(style['justify-content'])
-    const place: Place = is === 'row' ? { among: 'row', x: 'start', y: across } : { among: 'column', x: across, y: 'start' }, kids = thingsIn(box).map(thing => thingOf(thing, box, place)), back = direction.endsWith('reverse')
-    const [gap, lines] = is === 'row' ? ['column-gap', 'row-gap'] as const : ['row-gap', 'column-gap'] as const
+    const place: Place = is === 'row' ? { among: 'row', x: 'start', y: across } : { among: 'column', x: across, y: 'start' }, things = thingsIn(box), back = direction.endsWith('reverse')
+    const [gap, lines] = is === 'row' ? ['column-gap', 'row-gap'] as const : ['row-gap', 'column-gap'] as const, nodes = things.map(thing => thingOf(thing, box, place)), scrolls = scrollsIn(box)
+    const asked = nodes.reduce((sum, { width, apart }) => sum + (width.is === 'fixed' ? width.px : 0) + apart.left + apart.right, px(style[gap]) * (nodes.length - 1)), isTight = is === 'row' && style['flex-wrap'] === undefined && !scrolls && asked > narrowly(inside)
+    const kids = !isTight ? nodes : nodes.map((node, i): Node => { const thing = things[i]!; return node.width.is === 'fixed' && !Array.isArray(thing) && (thing as LayoutBox).style['flex-shrink'] === undefined ? { ...node, width: { ...node.width, gives: true } } : node })
     if (is === 'column' && style['flex-wrap'] !== undefined) missAt(box)('a column that goes on beside itself', 'All of it stands in one column.')
-    return { is, gap: px(style[gap]), along: back ? flipped(along) : along, across, ...(style['flex-wrap'] !== undefined && is === 'row' ? { wraps: px(style[lines]) } : {}), scrolls: scrollsIn(box), kids: back ? kids.toReversed() : kids }
+    return { is, gap: px(style[gap]), along: back ? flipped(along) : along, across, ...(style['flex-wrap'] !== undefined && is === 'row' ? { wraps: px(style[lines]) } : {}), scrolls, kids: back ? kids.toReversed() : kids }
+  }
+  /** Lines of code, or a table that is wider than a phone. */
+  const rolled = (box: LayoutBox, inner: Inner, inside: Area): Inner => {
+    if (!scrollsIn(box) || inner.is === 'picture' || inner.is === 'drawing' || inner.is === 'field' || (inner.is !== 'words' && inner.is !== 'grid' && inner.scrolls)) return inner
+    const held = inner.is === 'words' ? [] : inner.is === 'grid' ? inner.cells.map(cell => cell.node) : inner.kids, wide = inner.is === 'words' ? inner.wide : Math.max(0, ...held.map(({ at }) => (at ? at.x + at.w - inside.x : 0)))
+    if (inner.is === 'words' ? !inner.straight || wide <= narrowly(inside) : wide <= inside.w + 1) return inner
+    return { ...EMPTY, is: 'row', across: 'start', scrolls: true, kids: [{ ...PLAINLY, width: inner.is === 'words' ? HUGS : { is: 'fixed', px: tenth(wide) }, height: HUGS, ...inner }] }
   }
   const gridOf = (box: LayoutBox, inside: Area): Inner => {
     const { style } = box, gapX = px(style['column-gap']), gapY = px(style['row-gap']), place: Place = { among: 'grid', x: acrossOf(style['justify-items'], 'stretch'), y: acrossOf(style['align-items'], 'stretch') }
@@ -244,13 +255,13 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
     if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w)
     if (isSized(box) && tag !== 'button') return fieldOf(box)
-    return /flex$/.test(display) ? flexOf(box) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box) : flowOf(box, inside)
+    return /flex$/.test(display) ? flexOf(box, inside) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box) : flowOf(box, inside)
   }
   function nodeOf(box: LayoutBox, place: Place): Node {
     const { style } = box, area = box.at ?? { x: 0, y: 0, w: px(style['width']), h: px(style['height']) }, pad = padOf(style), placed = placedOf(box, place, area)
     const holder: Holder | undefined = isHolder(box) ? { at: area, edges: edgeWidths(style), hung: [] } : undefined
     if (holder) holders.push(holder)
-    const inner = innerOf(box, { x: area.x + pad.left, y: area.y + pad.top, w: area.w - pad.left - pad.right, h: area.h - pad.top - pad.bottom })
+    const inside = { x: area.x + pad.left, y: area.y + pad.top, w: area.w - pad.left - pad.right, h: area.h - pad.top - pad.bottom }, inner = rolled(box, innerOf(box, inside), inside)
     hangIn(box.kids)
     if (holder) holders.pop()
     return { ...placed, ...hungOf(holder), ...inner }

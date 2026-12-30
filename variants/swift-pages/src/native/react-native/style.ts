@@ -2,7 +2,7 @@
 // are close to those of CSS, but a view there is a column, does not get smaller
 // by itself, and has no grid.
 import type { Hex } from '../../colour.ts'
-import type { Across, Along, Edge, Look, Node, Paint, Part, Sides, Size } from '../screen.ts'
+import type { Across, Along, Edge, Look, Node, Paint, Part, Sides, Size, Words } from '../screen.ts'
 import { Said, type Style, type Value } from './code.ts'
 
 export type Ink = (colour: Hex) => Value
@@ -12,7 +12,10 @@ export interface Place { readonly in: 'row' | 'column' | 'free'; readonly across
 const ENDS: Readonly<Record<string, string>> = { start: 'flex-start', end: 'flex-end', between: 'space-between', around: 'space-around', evenly: 'space-evenly' }
 export const said = (word: Across | Along): string => ENDS[word] ?? word
 export const shareOf = ({ of }: Part): string => `${Math.round(of * 10000) / 100}%`
-const isStill = (node: Node): boolean => node.is === 'words' ? node.straight : node.is === 'row' || node.is === 'column' ? node.kids.every(isStill) : true
+/** A line of Chinese, Japanese or Korean ends between any two letters, where its author does not keep the words whole. */
+const ANYWHERE = /[\u2e80-\u9fff\uac00-\ud7a3]./u
+const isOneWord = ({ runs, byWord }: Words): boolean => { const text = runs.map(run => run.text).join('').trim(); return !/[\s-]/.test(text) && (byWord || !ANYWHERE.test(text)) }
+const isStill = (node: Node): boolean => node.is === 'words' ? node.straight || isOneWord(node) : node.is === 'row' || node.is === 'column' ? node.kids.every(isStill) : true
 
 export function roomOf(node: Node, place: Place): Style {
   const { width, height, least, most, ratio, self, apart, pushes } = node, sits = self ?? place.across, isRow = place.in === 'row'
@@ -21,7 +24,7 @@ export function roomOf(node: Node, place: Place): Style {
   const one = (side: 'width' | 'height', size: Size): Style => {
     const along = place.in !== 'free' && isRow === (side === 'width')
     switch (size.is) {
-      case 'fixed': return { [side]: size.px }
+      case 'fixed': return { [side]: size.px, ...(size.gives ? { flexShrink: 1 } : {}) }
       case 'part': return { [side]: shareOf(size) }
       // What holds words that go on in the next line gives way to the others.
       case 'hug': return along ? (isRow && !isStill(node) ? { flexShrink: 1 } : {}) : place.in !== 'free' && sits === 'stretch' ? { alignSelf: 'flex-start' } : {}

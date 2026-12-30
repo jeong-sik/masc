@@ -1,23 +1,23 @@
 // What a release has for apps: the page as its elements came out on a phone, in
 // a form that any program can read, and that page as code for each toolkit.
 import { type Hex, toHex } from '../colour.ts'
-import { type Asset, dataUrl } from '../compose.ts'
 import type { LayoutBox } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import type { Family } from '../faces.ts'
 import type { Finder } from '../fonts.ts'
 import type { Loss } from '../loss.ts'
-import { reactNativeFiles } from '../native/react-native/files.ts'
 import { typeFor } from '../native/code.ts'
+import { reactNativeFiles } from '../native/react-native/files.ts'
 import type { Screen } from '../native/screen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { SCREEN_JSON, screenOf } from '../native/tree.ts'
 import { dressed } from '../native/typeface.ts'
 import type { Values } from '../values.ts'
+import { endingsOf, handed, SVG } from './pictures.ts'
 
 export const SWIFT = 'swift/', REACT_NATIVE = 'react-native/'
-/** The page as it came out in one frame. */
-export interface Measured { readonly frame: Frame; readonly layout: LayoutBox }
+/** The page as it came out on a phone, and where its fonts are found. */
+export interface Phone { readonly frame: Frame; readonly layout: LayoutBox; readonly fonts: Finder }
 
 const COLOUR = /#[\da-f]{6}(?:[\da-f]{2})?\b/g, STEP = 1
 const bytesOf = (hex: string): readonly number[] => [...Buffer.from(hex.slice(1).padEnd(8, 'f'), 'hex')]
@@ -46,26 +46,33 @@ function callsBy(design: string, licenceOf: (family: string) => string | undefin
 }
 
 /** A picture that is written out in the styles themselves. */
-const INLINE = /^data:(image\/[\w.+-]+)((?:;[\w=-]+)*),([^]*)$/, SVG = 'image/svg+xml'
+const INLINE = /^data:(image\/[\w.+-]+)((?:;[\w=-]+)*),([^]*)$/, BYTE = /(%[\da-f]{2})/i
+/** A browser takes a % that stands for no byte as it is. */
+const bytesIn = (text: string): Buffer => Buffer.concat(text.split(BYTE).map(piece => (BYTE.test(piece) ? Buffer.from(piece.slice(1), 'hex') : Buffer.from(piece))))
 interface Given {
   readonly name: string
-  readonly measured: Measured
+  readonly phone: Phone
   readonly values: Values | undefined
-  /** The pictures of the design that go out, each with its file. */
-  readonly pictures: ReadonlyMap<Asset, string>
-  readonly fonts: Finder
+  /** The files of the pictures, by the address that the page has each of them under. */
+  readonly pictures: ReadonlyMap<string, string>
+  /** The text of those that are drawings, by their files. */
+  readonly svgs: ReadonlyMap<string, string>
   readonly licenceOf: (family: string) => string | undefined
 }
-export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly lost: readonly Loss[] }
-export async function nativeOf({ name, measured: { frame, layout }, values, pictures, fonts, licenceOf }: Given): Promise<Native> {
-  const known = new Map([...pictures].map(([{ type, data }, file]) => [dataUrl(type, data), file])), svgs = new Map([...pictures].flatMap(([{ type, data }, file]) => (type === SVG ? [[file, data.toString('utf8')] as const] : [])))
-  const files = new Map<string, string | Buffer>()
+/** `asks` are the fonts and the pictures that the code for iOS needs. */
+export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly lost: readonly Loss[] }
+export async function nativeOf({ name, phone: { frame, layout, fonts }, values, pictures, svgs: own, licenceOf }: Given): Promise<Native> {
+  const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt = (address: string): string | undefined => {
-    const before = known.get(address), [, type = '', how = '', text = ''] = INLINE.exec(address) ?? []
-    if (before !== undefined || !type) return before
-    const data = how.includes('base64') ? Buffer.from(text, 'base64') : Buffer.from(decodeURIComponent(text)), file = `styles-${svgs.size + files.size + 1}.${type === SVG ? 'svg' : type.slice('image/'.length)}`
-    if (type === SVG) svgs.set(file, data.toString('utf8'))
+    const before = known.get(address), [, type, how = '', text = ''] = INLINE.exec(address) ?? []
+    if (before !== undefined || type === undefined) return before
+    const taken = new Set(known.values())
+    let file = '', n = 1
+    do file = `styles-${n++}.${endingsOf(type)[0]}`; while (taken.has(file))
+    const { data, lost } = handed(`pictures/${file}`, { type, data: how.includes('base64') ? Buffer.from(text, 'base64') : bytesIn(text) })
+    if (type === SVG) svgs.set(file, data.toString())
     files.set(`pictures/${file}`, data)
+    found.push(...lost)
     known.set(address, file)
     return file
   }
@@ -78,5 +85,9 @@ export async function nativeOf({ name, measured: { frame, layout }, values, pict
   for (const [file, { font }] of made) files.set(file, font.bytes)
   const at = (folder: string) => (one: Loss): Loss => (one.in.includes('/') ? one : { ...one, in: `${folder}${one.in}` })
   const renamed = [...made].flatMap(([file, { family, isMade, postscript }]): Loss[] => (isMade && !postscript.startsWith(`${family.replace(/[^A-Za-z\d]/g, '')}-`) ? [{ in: file, what: family, outcome: 'approximated', say: 'It is one weight of that font. The licence keeps the name for the whole font, so this file has another.' }] : []))
-  return { files, lost: [...lost, ...unset, ...renamed, ...swift.lost.map(at(SWIFT)), ...native.lost.map(at(REACT_NATIVE))] }
+  const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
+  return {
+    files, asks: [...new Set([...swift.fonts.map(face => `fonts/${face.file}`), ...swift.pictures.map(file => `pictures/${file}`)])],
+    lost: [...found, ...lost, ...night, ...unset, ...renamed, ...swift.lost.map(at(SWIFT)), ...native.lost.map(at(REACT_NATIVE))],
+  }
 }

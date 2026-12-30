@@ -26,6 +26,7 @@ jobs:
         include:
           - { os: macos-26, what: swift-pages }
           - { os: ubuntu-24.04, what: rn-pages }
+          - { os: macos-26, what: release-app }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

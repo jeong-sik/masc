@@ -1,6 +1,7 @@
 // How somebody begins to build with a design: what to open first, and the lines
 // that load it in a page or in a site of React. DESIGN.md has it before the rest.
 import { picture } from '../compose.ts'
+import { typeFor } from '../native/code.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
 
@@ -41,6 +42,20 @@ export interface Begins {
   readonly address: (picture: string) => string | undefined
 }
 
+/** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
+function inApps(name: string, files: ReadonlySet<string>): string[] {
+  const screen = `${typeFor(name)}Screen`, isDrawn = files.has('react-native/drawings.ts')
+  return [
+    '### On iOS, in SwiftUI',
+    'In Xcode, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 17 on.',
+    fenced('swift', [`import ${typeFor(name)}`, '', `${screen}()`]),
+    `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does.`,
+    '### In React Native',
+    `Put this folder into the app.${isDrawn ? ' Its drawings need `react-native-svg`.' : ''} The fonts are loaded once, before the first screen:`,
+    fenced('tsx', ["import { useFonts } from 'expo-font'", `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '', 'const [loaded] = useFonts(fontFiles)', `return loaded ? <${screen} /> : null`]),
+  ]
+}
+
 export function beginning({ name, foundation, components, called, files, address }: Begins): string[] {
   const page = called.get(PAGE) ?? PAGE, parts = [...components.values()].filter(c => c.name !== PAGE), example = exampleIn(components, address), wears = `data-wear="${foundation}"`
   const loads = (file: string) => `<link rel="stylesheet" href="${name}/${file}">`, runs = (part: Component) => `<script src="${name}/components/${part.name}.js" defer></script>`, imports = (file: string) => `import './${name}/${file}'`
@@ -79,6 +94,7 @@ export function beginning({ name, foundation, components, called, files, address
     `The page is a component${parts.length ? `, and so is each part. \`components/${page}.tsx\` shows them in use` : ''}. The style sheets are loaded once, where the site begins, in this order:`,
     fenced('tsx', [...styles(withNeeds([PAGE], components), false).map(imports), `import { ${page} } from './${name}/components/${page}'`]),
     'In the drawings it stands right in the body. An element between the two, such as the one that React draws in, lays it out the same with `display: contents`.',
+    ...(files.has('Package.swift') ? inApps(name, files) : []),
     ...elsewhere,
   ]
 }

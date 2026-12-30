@@ -16,5 +16,11 @@ export interface Given {
   /** Whether every view tells where it came to lie, for a test. */
   readonly tells?: boolean
 }
-/** The fonts lie in a folder that all toolkits share. `lost` is what this one has no word for. */
-export interface Made { readonly files: ReadonlyMap<string, string>; readonly fonts: readonly Typeface[]; readonly lost: readonly Loss[] }
+export interface Made {
+  readonly files: ReadonlyMap<string, string>
+  /** What the code asks for by its file. These lie in folders that all toolkits share. */
+  readonly fonts: readonly Typeface[]
+  readonly pictures: readonly string[]
+  /** What this toolkit has no word for. */
+  readonly lost: readonly Loss[]
+}

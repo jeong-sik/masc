@@ -1,7 +1,7 @@
 #!/bin/bash
 # The example pages as React Native: written, held against its types, drawn by React Native Web at three widths and held against Chromium.
 set -uo pipefail
-out="$1"; mkdir -p "$out" /tmp/pages; engine="$PWD"; PAGES="${PAGES:-tasteful-pills tasteful-bakery plain-energy tasteful-incident tasteful-pricing tasteful-brand tasteful-energy plain-essay}"
+out="$1"; mkdir -p "$out" /tmp/pages; engine="$PWD"; PAGES="${PAGES:-tasteful-pills tasteful-bakery plain-energy tasteful-incident tasteful-pricing tasteful-brand tasteful-energy plain-essay photos}"
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }
 log "begins"
 # The page maker and the packages take their time side by side.
@@ -19,7 +19,7 @@ one() {
   local page="$1" at="/tmp/pages/$1"
   sed -i 's|<Text lineBreakStrategyIOS="hangul-word" wordBreak="auto-phrase" {...given} />|<Text {...given} style={[given.style, { wordBreak: "keep-all" } as object]} />|' "$at/theme.tsx"
   grep -q keep-all "$at/theme.tsx" || grep -q "const Words" "$at/theme.tsx" && ! grep -q keep-all "$at/theme.tsx" && log "$page: Words is written in another way"
-  ( cd /tmp/pages && timeout 120 "$engine/node_modules/.bin/esbuild" "$page/entry.tsx" --bundle --jsx=automatic --alias:react-native=react-native-web --resolve-extensions=.web.tsx,.web.ts,.web.js,.tsx,.ts,.js,.json --loader:.js=jsx --loader:.ttf=file --loader:.otf=file '--define:process.env.NODE_ENV="production"' --define:__DEV__=false --outfile="$page/bundle.js" ) > "$out/$page/bundled.txt" 2>&1; log "$page bundled: $?"
+  ( cd /tmp/pages && timeout 120 "$engine/node_modules/.bin/esbuild" "$page/entry.tsx" --bundle --jsx=automatic --alias:react-native=react-native-web --resolve-extensions=.web.tsx,.web.ts,.web.js,.tsx,.ts,.js,.json --loader:.js=jsx --loader:.ttf=file --loader:.otf=file --loader:.webp=file --loader:.png=file --loader:.jpg=file '--define:process.env.NODE_ENV="production"' --define:__DEV__=false --outfile="$page/bundle.js" ) > "$out/$page/bundled.txt" 2>&1; log "$page bundled: $?"
 }
 for page in $PAGES; do one "$page" & done; wait $(jobs -p)
 cp run/draw.mjs /tmp/pages/draw.mjs; ( cd /tmp/pages && timeout 240 node draw.mjs "$out" $PAGES ) 2>&1 | tee "$out/drawn.txt"; log "drawn"

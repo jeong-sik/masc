@@ -22,10 +22,15 @@ export function camel(called: string): string | undefined {
   return /^\p{L}/u.test(name) ? name : undefined
 }
 export const typeFor = (called: string): string => { const name = camel(called) ?? 'design'; return name[0]!.toUpperCase() + name.slice(1) }
-/** Gives every name once, and a number to those that come again. */
+/** Gives every name once, and a number to those that come again. Many disks take Loaf and loaf for one file. */
 export function naming(): (wanted: string) => string {
-  const taken = new Map<string, number>()
-  return wanted => { const many = (taken.get(wanted) ?? 0) + 1; taken.set(wanted, many); return many === 1 ? wanted : `${wanted}${many}` }
+  const taken = new Set<string>()
+  return wanted => {
+    let name = wanted
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${wanted}${n}`
+    taken.add(name.toLowerCase())
+    return name
+  }
 }
 
 /** What the weights of a font are called. */

@@ -1,19 +1,23 @@
 // A release: a design as files that live anywhere, without the studio.
 import { createHash } from 'node:crypto'
-import { type Asset, assetsIn, compose, withPictures } from '../compose.ts'
+import { type Asset, assetsIn, compose, dataUrl, withPictures } from '../compose.ts'
 import { write } from '../cross.ts'
 import type { Part } from '../expand.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
-import { still, stillText } from '../still.ts'
-import { partOf, xmlOf } from '../tree.ts'
+import { typeFor } from '../native/code.ts'
+import { PACKAGE, packageFile } from '../native/swift/package.ts'
+import { stillText } from '../still.ts'
+import { partOf } from '../tree.ts'
 import type { Values } from '../values.ts'
 import { elementFile } from './components/element.ts'
 import { asksIn, componentsOf, lossesOf, PAGE, scopeRootOf } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
 import { fontsOf, handedOn } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
+import { nativeOf, type Phone, SWIFT } from './native.ts'
+import { handed, picturesOf, SVG } from './pictures.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
@@ -38,25 +42,12 @@ export interface Release {
   /** As the engine drew it, with everything inside: the page, or the specimen of the foundation where there is none. */
   readonly page: string
   readonly drawings: readonly { readonly frame: string; readonly picture: Buffer }[]
+  /** What the code for apps is written from. None where there is no page. */
+  readonly phone: Phone | undefined
 }
 
 /** What a release can be called, and its version. Both name files. */
 export const NAME = /^[a-z][a-z\d]*(-[a-z\d]+)*$/, VERSION = /^\d+\.\d+\.\d+$/
-
-const ENDINGS: Readonly<Record<string, readonly string[]>> = { 'image/jpeg': ['jpg', 'jpeg'], 'image/svg+xml': ['svg'] }
-const LONGEST_NAME = 60
-/** A file for every picture. Its ending is that of its type, since a page that lies on a disk has nothing else to go by. */
-function picturesOf(pictures: readonly Asset[]): ReadonlyMap<string, string> {
-  const taken = new Set<string>()
-  return new Map(pictures.map(({ name, type }) => {
-    const endings = ENDINGS[type] ?? [type.slice('image/'.length).replace(/\W/g, '-')], plain = name.split('/').map(folder => folder.replace(/^\.+/, '')).filter(Boolean).join('-').slice(0, LONGEST_NAME)
-    let file = endings.some(e => plain.toLowerCase().endsWith(`.${e}`)) ? plain : `${plain}.${endings[0]}`
-    // Many disks take Photo.jpg and photo.jpg for one file.
-    while (taken.has(file.toLowerCase())) file = `other-${file}`
-    taken.add(file.toLowerCase())
-    return [name, file]
-  }))
-}
 
 /** Every file of a release stands in a folder of its name. A newer version takes the place of that folder, and what a site says of the files stays right. */
 export async function carry(release: Release, fonts: WholeFonts): Promise<{ readonly files: readonly Parcel[]; readonly lost: readonly Loss[] }> {
@@ -74,10 +65,11 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   // A part goes out as it was written, also with what no drawing shows.
   const shown = [...new Set([...asked, ...parts.flatMap(p => assetsIn(p.html))])].flatMap(asset => release.assets.get(asset) ?? [])
   const pictures = picturesOf(shown), from = (folder: string) => (asset: string) => { const file = pictures.get(asset); return file && `${folder}${file}` }
-  for (const { name: asset, type, data } of shown) {
-    const file = `pictures/${pictures.get(asset)}`, drawing = type === 'image/svg+xml' ? partOf(data.toString('utf8')) : undefined, left = drawing ? lossesOf(still(drawing), file) : []
-    // A drawing runs nothing as a picture, and somebody can open the file itself.
-    files.set(file, drawing && left.length ? xmlOf(drawing) : data)
+  const svgs = new Map<string, string>()
+  for (const asset of shown) {
+    const name = pictures.get(asset.name)!, { data, lost: left } = handed(`pictures/${name}`, asset)
+    files.set(`pictures/${name}`, data)
+    if (asset.type === SVG) svgs.set(name, data.toString())
     lost.push(...left)
   }
 
@@ -115,14 +107,20 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   })
   files.set(drawn, handedOn(page))
   if (isPage) files.set(SHEET, opens.page)
+  const native = release.phone && await nativeOf({
+    name, phone: release.phone, values: foundation?.values, pictures: new Map(shown.map(({ name: asset, type, data }) => [dataUrl(type, data), pictures.get(asset)!])), svgs,
+    licenceOf: family => files.get(`fonts/${inPath(family)}.licence.txt`)?.toString(),
+  })
+  for (const [file, data] of native?.files ?? []) files.set(file, data)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 
   lost.push(...lossesOf(opens.stilled, SHEET))
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
-  lost.push(...worn.lost, ...undone, ...react.lost)
+  lost.push(...worn.lost, ...undone, ...react.lost, ...native?.lost ?? [])
   const list = 'release.json'
   files.set(VERIFY, verifyFile())
+  if (native) files.set(PACKAGE, packageFile({ module: typeFor(name), code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
   files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), fonts: worn.levelled, address: from(`${name}/pictures/`), lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))

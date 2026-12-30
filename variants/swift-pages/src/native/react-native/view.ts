@@ -88,7 +88,8 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
       return own === undefined && to === undefined ? [worded(text)] : element('Text', [own, to !== undefined && 'role="link"'], [worded(text)])
     }
     const { set, style } = setBy(main.type, leadOf(runs)), all: Style = { ...style, ...around, ...(align === 'start' ? {} : { textAlign: align === 'center' ? 'center' : 'right' }), ...room }
-    const rows = mostRows ?? (straight ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => HANGUL.test(run.text))
+    // More of them than one end where their author ends them.
+    const rows = mostRows ?? (straight && !runs.some(run => run.text.includes('\n')) ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => HANGUL.test(run.text))
     return element(use(isKorean ? 'Words' : 'Text'), [
       styled(called, all, set), node.means.heading !== undefined && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"',
     ], runs.length === 1 ? [worded(runs[0]!.text)] : runs.flatMap(inside))

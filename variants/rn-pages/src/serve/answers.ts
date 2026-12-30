@@ -8,9 +8,10 @@ import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
 import { Refusal } from '../expression.ts'
+import type { Frame } from '../eyes/look.ts'
 import { few } from '../few.ts'
 import type { Fetcher } from '../fetch.ts'
-import { besides, type FontFolder, withCustomWhole } from '../fonts.ts'
+import { besides, type FontFolder, withCustomFound, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
 import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
@@ -37,6 +38,11 @@ type Asked = Exclude<Ask, 'hello'>
 export type Answerer = { readonly [A in Asked]: (question: Extract<Question, { readonly ask: A }>) => Promise<Answers[A]> }
 
 const MARKED = /^e\d+(\/e\d+)*$/
+/** Most phones are about so wide, and none is wider, in CSS px. */
+const PHONE = 390, WIDEST_PHONE = 480
+/** The phone that somebody had the design drawn for. */
+const phoneAmong = (frames: readonly Frame[]): Frame =>
+  frames.filter(frame => frame.width <= WIDEST_PHONE && !frame.dark).toSorted((a, b) => Math.abs(a.width - PHONE) - Math.abs(b.width - PHONE))[0] ?? frameOf(`${PHONE}`)
 const heavy = (problem: unknown): never => { throw problem instanceof TooMuch ? new Refused('too_heavy', [problem.message]) : problem }
 const unread = (problem: unknown): never => { throw problem instanceof Refusal ? new Refused('unreadable', [problem.message]) : problem }
 
@@ -158,9 +164,10 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       return { picture: await bytes.put(picture), width, height }
     }),
     async carry({ draft, page, pictures, name, version, story }) {
-      const { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
+      const job = await jobOf(draft, [], bytes), { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = job, drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
+      const frame = phoneAmong(pictures.map(p => frameOf(p.frame))), phone = specimen ? undefined : { frame, layout: await inTurn(hand => hand.layout(job, frame)), fonts: withCustomFound(fonts, customFonts) }
+      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings, phone }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },
     lift: ({ from, bytes: name, name: called, lang }) => inTurn(async () => lift(from, await bytes.find(name, 'what is to be read'), called, lang, eyes).catch(unread)),

@@ -7,19 +7,24 @@ import { nameFor, quoted, Said, type Value } from './code.ts'
 
 export interface Theme { readonly ink: (colour: Hex) => Value; readonly face: (type: Type) => string | undefined; readonly code: () => Code; readonly worn: () => readonly Typeface[] }
 export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap<Hex, string>): Theme {
-  const inks = new Map<string, Hex>(), used = new Map<string, { readonly name: string; readonly face: Typeface }>(), once = naming()
-  const ink = (hex: Hex): Value => { const name = nameFor(named.get(hex) ?? ''); if (name === undefined) return hex; inks.set(name, hex); return new Said(`colors.${name}`) }
+  const inks = new Map<Hex, string>(), inkOnce = naming(), used = new Map<string, { readonly name: string; readonly face: Typeface }>(), faceOnce = naming()
+  const ink = (hex: Hex): Value => {
+    const wanted = nameFor(named.get(hex) ?? '')
+    if (wanted === undefined) return hex
+    if (!inks.has(hex)) inks.set(hex, inkOnce(wanted))
+    return new Said(`colors.${inks.get(hex)}`)
+  }
   const face = (type: Type): string | undefined => {
     const one = faces.get(faceKey(type)), known = one && used.get(one.postscript)
     if (known) return `fonts.${known.name}`
     if (!one) return undefined
-    const name = once(`${nameFor(one.family) ?? 'text'}${one.style.replace('Regular', '')}`)
+    const name = faceOnce(`${nameFor(one.family) ?? 'text'}${one.style.replace('Regular', '')}`)
     used.set(one.postscript, { name, face: one })
     return `fonts.${name}`
   }
   const code = (): Code => [
     '// The colours and the fonts of this design.', "import { Platform, Text, type TextProps, type TextStyle } from 'react-native'", '',
-    ...(inks.size ? ['export const colors = {', ...[...inks].toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([name, hex]) => `  ${name}: ${quoted(hex)},`), '} as const', ''] : []),
+    ...(inks.size ? ['export const colors = {', ...[...inks].toSorted(([, a], [, b]) => (a < b ? -1 : 1)).map(([hex, name]) => `  ${name}: ${quoted(hex)},`), '} as const', ''] : []),
     '/** `family` is the name of its file. One font draws its letters larger than another at the same size, and higher in the line: `scale` and `lift` bring them to where the design means them. `tall` is how high the font would have a line. */',
     'export interface Face { readonly family: string; readonly scale: number; readonly lift: number; readonly tall: number }',
     'export const fonts = {', ...[...used.values()].map(({ name, face: one }) => `  ${name}: { family: ${quoted(one.postscript)}, scale: ${thousandth(one.scale)}, lift: ${thousandth(one.lift)}, tall: ${thousandth(one.tall)} },`), '} as const satisfies Record<string, Face>',

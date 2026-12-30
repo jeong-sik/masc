@@ -1,8 +1,7 @@
 // The Swift file that goes with every screen: what SwiftUI has no view for.
 // Rows and columns are written as HStack and VStack wherever these do the same.
 
-export const KIT = String.raw`// What the screens of this design need and SwiftUI does not have.
-// Nothing in here belongs to one design, so one copy of it is enough for an app.
+export const KIT = String.raw`// What the screens of a design need and SwiftUI does not have.
 import CoreText
 import SwiftUI
 

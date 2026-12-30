@@ -1,7 +1,7 @@
 // Writes the code of a screen in SwiftUI from its tree.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
 import type { Miss } from '../looks.ts'
-import { type Across, type Drawing, type End, type Field, type Free, type Grid, type Inset, isBare, leadOf, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
+import { type Across, type Drawing, type End, type Field, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
 
@@ -20,8 +20,6 @@ type Way = 'column' | 'row' | 'flex' | 'grid' | 'free'
 interface Views { readonly name: string; readonly code: Code }
 export interface Written { readonly body: Code; readonly views: readonly Views[]; readonly states: readonly string[]; readonly held: Code }
 
-/** As wide as the narrowest phone. */
-const NARROWEST = 320
 /** So many lines of one view are easier to read, and to check for the compiler, under a name of their own. */
 const LONG = 26
 const ACROSS_ROW: Readonly<Record<Across, string>> = { start: '.top', center: '.center', end: '.bottom', stretch: '.top', baseline: '.firstTextBaseline' }
@@ -78,7 +76,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     leasts.set(node, inside + node.pad.left + node.pad.right)
     return inside + node.pad.left + node.pad.right
   }
-  const leastOf = (node: Node, way: Way): number => (node.width.is === 'fixed' ? node.width.px : sticksOut(node, way) ? 0 : Math.max(node.least.width ?? 0, node.width.is === 'hug' && !kidsOf(node).length ? node.at?.w ?? 0 : leastIn(node)))
+  const leastOf = (node: Node, way: Way): number => (node.width.is === 'fixed' ? (node.width.gives ? 0 : node.width.px) : sticksOut(node, way) ? 0 : Math.max(node.least.width ?? 0, node.width.is === 'hug' && !kidsOf(node).length ? node.at?.w ?? 0 : leastIn(node)))
   /** A browser leaves what stands in a column as wide as that, also where what it holds has to stick out, on this frame or on the narrowest phone. SwiftUI would make it, and all around it, wider.
    *  In a row or a grid it gets as wide as what it holds in a browser as well. Where a page keeps it from that, it came out narrower on this frame. */
   const sticksOut = (node: Node, way: Way): boolean => node.look.cuts || (node.width.is === 'fill' && node.at !== undefined && node.at.w * (way === 'column' || way === 'free' ? NARROWEST / frame.width : 1) < leastIn(node) - 1)
@@ -93,7 +91,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
   /** An HStack gives the same as a browser where at most one thing gives way to the others. */
   const isShared = ({ kids, wraps, along }: Stack): boolean => {
     const grow = kids.map(k => k.width).filter(isFill), broken = kids.filter(k => !isFill(k.width) && k.width.is !== 'fixed' && isBroken(k))
-    return wraps !== undefined || along === 'around' || kids.some(k => k.width.is === 'part') || (grow.length > 1 && grow.some(g => g.share !== grow[0]!.share || g.from !== undefined)) || broken.length > 1 || (broken.length > 0 && grow.length > 0)
+    return wraps !== undefined || along === 'around' || kids.some(k => k.width.is === 'part' || (k.width.is === 'fixed' && k.width.gives)) || (grow.length > 1 && grow.some(g => g.share !== grow[0]!.share || g.from !== undefined)) || broken.length > 1 || (broken.length > 0 && grow.length > 0)
   }
   const rowOf = (row: Stack): Code => {
     const { kids, gap, along, across, wraps } = row
@@ -135,7 +133,8 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     if (only && !second && (node.is === 'row' || node.is === 'column') && !node.scrolls && node.wraps === undefined && only.width.is !== 'part' && !only.pushes.top && !only.pushes.bottom) return viewOf(only, node.is, node.across)
     switch (node.is) {
       case 'words': return wordsOf(node)
-      case 'row': return node.scrolls ? block('ScrollView(.horizontal, showsIndicators: false)', rowOf({ ...node, scrolls: false })) : rowOf(node)
+      // What it keeps free goes to the side with what it holds.
+      case 'row': return node.scrolls ? block('ScrollView(.horizontal, showsIndicators: false)', changed(rowOf(node), paddingOf(node.pad))) : rowOf(node)
       case 'column': return columnOf(node)
       case 'grid': return gridOf(node)
       case 'drawing': return [`Image(${quoted(drawing(node))}, bundle: .design).resizable()`]
@@ -158,7 +157,8 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     const side = (name: 'width' | 'height', size: Size) => {
       const Name = name === 'width' ? 'Width' : 'Height', lower = least[name], upper = most[name], [a, b] = name === 'width' ? [pad.left, pad.right] : [pad.top, pad.bottom]
       // In a stack that has no height to give away, what grows downwards takes what it holds.
-      if (size.is === 'fixed') fixed.push(`${name}: ${number(Math.min(Math.max(size.px, lower ?? 0), upper ?? Infinity))}`)
+      if (size.is === 'fixed' && size.gives) open.push('minWidth: 0', `maxWidth: ${number(size.px)}`)
+      else if (size.is === 'fixed') fixed.push(`${name}: ${number(Math.min(Math.max(size.px, lower ?? 0), upper ?? Infinity))}`)
       else if (size.is === 'hug' && isBlank && lower === undefined && ratio === undefined) fixed.push(`${name}: ${number(a + b)}`)
       else {
         if (lower !== undefined) open.push(`min${Name}: ${number(lower)}`)
@@ -177,7 +177,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
 
   function viewOf(node: Node, way: Way, across: Across): Code {
     const { width, most, apart, pushes, pad, over, under, look, means, at, self, ratio, mark } = node
-    let code = changed(contentOf(node), paddingOf(pad))
+    let code = node.is === 'row' && node.scrolls ? contentOf(node) : changed(contentOf(node), paddingOf(pad))
     // A block is as wide as there is room. One that hugs is as wide as the widest that it holds, and those fill that.
     const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || kids.some(k => k.width.is === 'part' || (k.width.is === 'fill' && !(node.is === 'column' && isLoose(k, 'column', node.across))))) && !(node.is === 'row' && node.scrolls)
     if (isHugging) code = block(call('Fit', [most.width !== undefined && `most: ${number(most.width)}`]).replace('()', ''), code)
@@ -206,6 +206,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
       const sits = isOwn ? `.${across}` : undefined
       if (x) all.push(call('.grows', ['from: nil', sits && `across: ${sits}`]))
       else if (isFill(width)) all.push(call('.grows', [width.share !== 1 && number(width.share), ...(typeof width.from === 'object' ? [`part: ${fine(width.from.of)}`, width.from.and !== undefined && `and: ${number(width.from.and)}`] : [width.from === 'content' ? 'from: nil' : (width.from ?? 0) + sideways !== 0 && `from: ${number((width.from ?? 0) + sideways)}`]), sits && `across: ${sits}`]))
+      else if (width.is === 'fixed' && width.gives) all.push(call('.grows', ['0', `from: ${number(width.px)}`, sits && `across: ${sits}`]))
       else if (width.is === 'part') all.push(call('.takes', [fine(width.of), width.and !== undefined && `and: ${number(width.and)}`, sits && `across: ${sits}`]))
       else if (sits) all.push(`.sits(${sits})`)
     }

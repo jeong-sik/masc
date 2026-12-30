@@ -5388,6 +5388,7 @@ type ModelsMetricsModel {
   entryCount: Int!
   successCount: Int!
   errorCount: Int!
+  unobservedOutcomeCount: Int!
   avgTokPerSec: Float
   p50LatencyMs: Float
   p95LatencyMs: Float
@@ -7171,6 +7172,7 @@ type RuntimeMetricsBucket {
   entryCount: Int!
   successCount: Int!
   errorCount: Int!
+  unobservedOutcomeCount: Int!
   p50LatencyMs: Float
   p95LatencyMs: Float
   errorRate: Float!
@@ -7205,6 +7207,7 @@ type RuntimeMetricsRuntime {
   entryCount: Int!
   successCount: Int!
   errorCount: Int!
+  unobservedOutcomeCount: Int!
   avgTokPerSec: Float
   p50LatencyMs: Float
   p95LatencyMs: Float

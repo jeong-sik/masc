@@ -52,6 +52,10 @@ let decode_runtime_metrics_bucket
     (b : Runtime_metrics_graphql_t.runtime_metrics_bucket) :
     (Wire_model_metrics.model_metrics_bucket, string) result =
   let* entry_count = nonnegative ~what:"bucket entryCount" b.entry_count in
+  let* () =
+    Wire_model_metrics.validate_outcomes ~entry_count ~success_count:b.success_count
+      ~error_count:b.error_count ~unobserved_outcome_count:b.unobserved_outcome_count
+  in
   let* cached_input = decode_runtime_cached_input b.cached_input in
   let* input_tokens = nonnegative_opt ~what:"bucket inputTokens" b.input_tokens in
   let* output_tokens =
@@ -66,6 +70,7 @@ let decode_runtime_metrics_bucket
       entry_count;
       success_count = b.success_count;
       error_count = b.error_count;
+      unobserved_outcome_count = b.unobserved_outcome_count;
       p50_latency_ms = b.p50_latency_ms;
       p95_latency_ms = b.p95_latency_ms;
       error_rate = b.error_rate;
@@ -85,6 +90,10 @@ let decode_runtime_metrics_runtime
     Error "runtimeMetrics.runtimes[].runtimeId must not be blank"
   else
     let* entry_count = nonnegative ~what:"runtime entryCount" r.entry_count in
+    let* () =
+      Wire_model_metrics.validate_outcomes ~entry_count ~success_count:r.success_count
+        ~error_count:r.error_count ~unobserved_outcome_count:r.unobserved_outcome_count
+    in
     let* total_input_tokens =
       nonnegative_opt ~what:"runtime totalInputTokens" r.total_input_tokens
     in
@@ -115,6 +124,7 @@ let decode_runtime_metrics_runtime
         entry_count;
         Wire_model_metrics.success_count = r.success_count;
         Wire_model_metrics.error_count = r.error_count;
+        unobserved_outcome_count = r.unobserved_outcome_count;
         Wire_model_metrics.avg_tok_per_sec = r.avg_tok_per_sec;
         Wire_model_metrics.p50_latency_ms = r.p50_latency_ms;
         Wire_model_metrics.p95_latency_ms = r.p95_latency_ms;
@@ -209,7 +219,7 @@ let decode_runtime_metrics ~observed_at json =
           , fleet_cache_creation_tokens
           , fleet_tool_calls
           , _p95 ) =
-        Wire_model_metrics.summarize_metrics_rows ~observed_at runtimes hourly_buckets
+        Wire_model_metrics.summarize_metrics_rows ~observed_at runtimes
       in
       Ok
         {

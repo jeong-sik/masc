@@ -232,9 +232,9 @@ function followResync(): () => void {
 describe('Models metrics cache-pair decoding', () => {
   it('conserves model outcomes by bucket, including rested turns and ledger-only rows', () => {
     const window = { windowMinutes: 1440, bucketMinutes: 60 }
-    const count = { entry_count: 2, error_count: 0, success_count: 1, total_cost_usd: null }
+    const count = { entry_count: 2, error_count: 0, success_count: 1, unobserved_outcome_count: 0, total_cost_usd: null }
     const first = { ts_start: 3600, ...count }
-    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0, total_cost_usd: null }
+    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0, unobserved_outcome_count: 0, total_cost_usd: null }
     function accepts(buckets: unknown[]) {
       const payload = decodeModelsMetricsPayload({
         window_minutes: 1440, bucket_minutes: 60, total_entries: 2, total_error_entries: 0,
@@ -246,13 +246,15 @@ describe('Models metrics cache-pair decoding', () => {
     expect(accepts([{ ...first, entry_count: 99 }])).toBe(false)
     expect(accepts([{ ...first, success_count: 2 }])).toBe(false)
     expect(accepts([{ ...first, error_count: 1 }])).toBe(false)
+    expect(accepts([{ ...first, unobserved_outcome_count: 1 }])).toBe(false)
+    expect(accepts([{ ...first, unobserved_outcome_count: -1 }])).toBe(false)
     expect(accepts([{ ...first, ts_start: 3601 }])).toBe(false)
     expect(accepts([first, usage, usage])).toBe(false)
     expect(accepts([usage, first])).toBe(false)
   })
 
   it('applies one paired-cache contract to model and bucket rows', () => {
-    const none = { entry_count: 0, error_count: 0, success_count: 0, total_cost_usd: null }
+    const none = { entry_count: 0, error_count: 0, success_count: 0, unobserved_outcome_count: 0, total_cost_usd: null }
     const result = decodeModelsMetricsPayload({ window_minutes: 1440, bucket_minutes: 60, total_entries: 0, total_error_entries: 0, models: [
       {
         ...none,
@@ -285,6 +287,7 @@ describe('Usage coverage aggregation', () => {
     ts_start: 100,
     entry_count: 10,
     success_count: 10,
+    unobserved_outcome_count: 0,
     error_count: 0,
     p50_latency_ms: null,
     p95_latency_ms: null,
@@ -297,6 +300,7 @@ describe('Usage coverage aggregation', () => {
     model_id: 'lane-a',
     entry_count: 10,
     success_count: 10,
+    unobserved_outcome_count: 0,
     total_input_tokens: 1000,
     total_cache_read_tokens: 900,
     cached_input: { input_tokens: 100, cache_read_tokens: 90, sample_count: 1 },
@@ -349,7 +353,7 @@ describe('Usage coverage aggregation', () => {
     })
   })
 
-  it('limits cache sample coverage text to intervals with paired reports', () => {
+  it('counts the unreported intervals in the cache coverage denominator', () => {
     const buckets = aggregateModelBuckets({ models: [
       model({ buckets: [
         bucket({ ts_start: 100 }),
@@ -357,7 +361,31 @@ describe('Usage coverage aggregation', () => {
       ] }),
     ] } as never)
     expect(buckets.map((row) => row.cacheHitPct)).toEqual([50, null])
-    expect(cacheBucketCoverageLabel(buckets)).toBe('샘플 1/10')
+    expect(cacheBucketCoverageLabel(buckets)).toBe('샘플 1/20')
+  })
+
+  it('shows price gaps for ledger-only entries and keeps their cache pairs in the same cohort', () => {
+    const counts = { entry_count: 1, success_count: 0, error_count: 0, unobserved_outcome_count: 1 }
+    const ledger = model({ ...counts, buckets: [bucket({ ...counts, total_cost_usd: null })] })
+    const buckets = aggregateModelBuckets({ models: [model(), ledger] } as never)
+    expect(reportedCost(buckets)).toEqual({ usd: 1, shortBuckets: 1 })
+    expect(cacheBucketCoverageLabel(buckets)).toBe('샘플 2/11')
+    expect(pairedCacheCoverage([ledger] as never)).toEqual({ hitPct: 90, reportedSamples: 1, expectedSamples: 1 })
+    const rested = bucket({ ...counts, unobserved_outcome_count: 0, total_cost_usd: null, cached_input: null })
+    expect(reportedCost(aggregateModelBuckets({ models: [model(), model({ buckets: [rested] })] } as never)))
+      .toEqual({ usd: 1, shortBuckets: 0 })
+  })
+
+  it('preserves real endpoints and leaves unsafe sums unconfirmed', () => {
+    const near = { input_tokens: 100000, cache_read_tokens: 99999, sample_count: 1 }
+    const large = { ...near, input_tokens: Number.MAX_SAFE_INTEGER }
+    const withPair = (pair: typeof near) => model({ cached_input: pair, buckets: [bucket({ cached_input: pair })] })
+    const hourly = (models: unknown[]) => aggregateModelBuckets({ models } as never)[0]?.cacheHitPct
+    expect(hourly([withPair(near)])).toBeCloseTo(99.999, 4)
+    expect(hourly([withPair({ ...near, cache_read_tokens: near.input_tokens })])).toBe(100)
+    expect(hourly([withPair({ ...near, cache_read_tokens: 0 })])).toBe(0)
+    expect(hourly([withPair(large), withPair(near)])).toBeNull()
+    expect(pairedCacheCoverage([withPair(large), withPair(near)] as never).hitPct).toBeNull()
   })
 
   it('preserves explicit zero bucket cost and single-model paired cache rate', () => {
@@ -1080,12 +1108,13 @@ describe('workspaces/runtime', () => {
                 cachedInput: { inputTokens: 10_000, cacheReadTokens: 7_500, sampleCount: 23 },
                 totalCacheCreationTokens: 500,
                 successCount: 23,
+                unobservedOutcomeCount: 0,
                 errorCount: 1,
                 totalCostUsd: 1.25,
                 totalToolCalls: 15,
                 buckets: [
-                  { tsStart: first, entryCount: 12, successCount: 12, errorCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
-                  { tsStart: first + params.bucketMinutes * 60, entryCount: 12, successCount: 11, errorCount: 1, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
+                  { tsStart: first, entryCount: 12, successCount: 12, errorCount: 0, unobservedOutcomeCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
+                  { tsStart: first + params.bucketMinutes * 60, entryCount: 12, successCount: 11, errorCount: 1, unobservedOutcomeCount: 0, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
                 ],
               }],
             },

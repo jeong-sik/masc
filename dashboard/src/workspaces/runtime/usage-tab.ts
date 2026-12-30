@@ -21,6 +21,7 @@ import type {
 import { useMetricStream } from './use-metric-stream'
 import type uPlot from 'uplot'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { formatSharePercent } from '../../lib/format-metrics'
 import { decodeCachedInput } from '../../lib/cached-input'
 import { err, ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
@@ -46,7 +47,6 @@ import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
 import {
   decodeModelsMetricsPayload,
   formatCompactNumber,
-  formatPercent,
   formatUsd,
   snapshotUnavailableReason,
   type ModelsMetricsPayload,
@@ -85,6 +85,7 @@ const usageTabModelsMetricsQuery = graphql`
         entryCount
         successCount
         errorCount
+        unobservedOutcomeCount
         cachedInput {
           inputTokens
           cacheReadTokens
@@ -95,6 +96,7 @@ const usageTabModelsMetricsQuery = graphql`
           entryCount
           successCount
           errorCount
+          unobservedOutcomeCount
           totalCostUsd
           cachedInput {
             inputTokens
@@ -136,11 +138,13 @@ function mapModelsMetricsData(
       cached_input: mapRelayCachedInput(m.cachedInput),
       success_count: m.successCount,
       error_count: m.errorCount,
+      unobserved_outcome_count: m.unobservedOutcomeCount,
       buckets: m.buckets.map((b: UsageTabModelsMetricsQuery$data['modelsMetrics']['models'][number]['buckets'][number]) => ({
         ts_start: b.tsStart,
         entry_count: b.entryCount,
         success_count: b.successCount,
         error_count: b.errorCount,
+        unobserved_outcome_count: b.unobservedOutcomeCount,
         total_cost_usd: b.totalCostUsd ?? null,
         cached_input: mapRelayCachedInput(b.cachedInput),
       })),
@@ -375,7 +379,7 @@ export function UsageTab(props: WorkspaceViewProps) {
               id="usage-cache-chart"
               title="프롬프트 캐시 적중률"
               subtitle=${html`<${ChartTotal}
-                value=${cacheHitPct !== null ? formatPercent(cacheHitPct) : null}
+                value=${cacheHitPct !== null ? formatSharePercent(cacheHitPct) : null}
                 note=${cacheBucketCoverage}
               />`}
               data=${charts.cache}

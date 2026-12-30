@@ -9,7 +9,8 @@
 
 type recent_entry = Model_inference_metrics_entry.recent_entry = {
   re_ts_unix : float;
-  re_outcome : string;
+  re_outcome : string option;
+  (** Absent when only the ledger measurement is available. *)
   re_stop_reason : string option;
   re_turn_lane : string option;
   re_input_tokens : int option;
@@ -49,20 +50,22 @@ type bucket_metric = Model_inference_metrics_entry.bucket_metric = {
   b_entry_count : int;
   b_success_count : int;
   b_error_count : int;
+  b_unobserved_outcome_count : int;
   b_p50_latency_ms : float option;
   b_p95_latency_ms : float option;
   b_error_rate : float;
-    (** error_count / entry_count; 0.0 when bucket is empty. *)
+    (** Errors per recorded decision. The required wire rate is 0.0
+        when the bucket has no decisions. *)
   b_total_cost_usd : float option;
-    (** Complete cost sum for every entry in the bucket; [None] if any cost
-        is unreported or the bucket has no entries. Explicit zero is known. *)
+    (** Includes known charges on failures. A success or ledger-only
+        entry with no price prevents a complete sum. *)
   b_cache_hit_ratio : float option;
     (** Sum of cache reads divided by inclusive input tokens from the same
-        successful entries reporting both fields, with positive input and
+        eligible entries reporting both fields, with positive input and
         cache reads between zero and input. [None] when no such pair exists;
         [Some 0.0] when valid pairs report zero cache reads. *)
   b_cached_input : cached_input option;
-    (** Paired totals from the same successful entries used by
+    (** Paired totals from the same eligible entries used by
         [b_cache_hit_ratio]. *)
   b_input_tokens : int option;
     (** Inclusive input tokens of the entries the row's token totals read,
@@ -132,9 +135,12 @@ type model_stats = {
   coverage_reason_counts : coverage_reason_count list;
   success_count : int;
   error_count : int;
+  rested_count : int;
+  unobserved_outcome_count : int;
+    (** Ledger readings without a matching turn decision. *)
   total_cost_usd : float option;
-    (** Complete cost sum across successful entries for the model; [None]
-        if any cost is unreported or there are no successful entries.
+    (** Sums reported charges, including failed calls. [None] when there
+        are no charges or a success or ledger-only entry lacks a price.
         Explicit zero is known. *)
   avg_tool_calls_per_turn : float;
   total_tool_calls : int;
@@ -221,8 +227,7 @@ val aggregate_buckets :
 
 val fleet_cost_usd : model_stats list -> float option
 (** The cost of all the models together. [None] when no model has a known cost,
-    or when a model with a successful turn has none: the rest would be a part
-    of the total. A model whose turns all failed without a reported cost does
+    or when a model with a successful or ledger-only entry has none. A model whose turns all failed without a reported cost does
     not hide the total. *)
 
 val public_runtime_lane_label : string -> string
@@ -243,7 +248,7 @@ val render_keeper_prompt_feedback : aggregate -> string
     are observation-only and are never included in this planning input. *)
 
 (** Token/cost fields and matrix cells preserve unreported values as null.
-    Totals require each successful sample to report that field; partial sums
+    Totals require each eligible sample to report that field; partial sums
     are not complete totals. Explicit reported zero remains zero. Global cost
     is {!fleet_cost_usd} of the lanes. *)
 val compute_cost_latency_json :

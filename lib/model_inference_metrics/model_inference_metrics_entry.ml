@@ -19,7 +19,7 @@ module IntMap = Map.Make (Int)
 
 type recent_entry =
   { re_ts_unix : float
-  ; re_outcome : string
+  ; re_outcome : string option
   ; re_stop_reason : string option
   ; re_turn_lane : string option
   ; re_input_tokens : int option
@@ -58,6 +58,7 @@ type bucket_metric =
   ; b_entry_count : int
   ; b_success_count : int
   ; b_error_count : int
+  ; b_unobserved_outcome_count : int
   ; b_p50_latency_ms : float option
   ; b_p95_latency_ms : float option
   ; b_error_rate : float
@@ -128,6 +129,8 @@ type model_stats =
   ; coverage_reason_counts : coverage_reason_count list
   ; success_count : int
   ; error_count : int
+  ; rested_count : int
+  ; unobserved_outcome_count : int
   ; total_cost_usd : float option
   ; avg_tool_calls_per_turn : float
   ; total_tool_calls : int
@@ -192,7 +195,8 @@ type raw_entry =
   ; inference_key : Cost_ledger.inference_key option
   ; ledger_row : ledger_row
   ; ts_unix : float
-  ; outcome : Keeper_decision_outcome.t
+  ; outcome : Keeper_decision_outcome.t option
+    (** A ledger row alone makes no claim about the turn outcome. *)
   ; stop_reason : string option
   ; turn_lane : string option
   ; tok_per_sec : float option
@@ -223,6 +227,12 @@ type raw_entry =
   ; streaming_inter_chunk_count : int option
   ; streaming_inter_chunk_avg_ms : float option
   }
+
+let measurement_eligible (entry : raw_entry) =
+  match entry.outcome with
+  | None | Some Keeper_decision_outcome.(Success | Checkpoint | Input_required) -> true
+  | Some Keeper_decision_outcome.(Failed | Rested) -> false
+;;
 
 type counted =
   | Turn of raw_entry
@@ -325,11 +335,23 @@ let complete_sum add field = function
       (field first) rest
 ;;
 
-let sum_int_opt values =
+let complete_token_sum field values =
+  let rec sum total = function
+    | [] -> Some total
+    | entry :: rest ->
+      (match field entry with
+       | None -> None
+       | Some n ->
+         if (n > 0 && total > max_int - n) || (n < 0 && total < min_int - n)
+         then None
+         else sum (total + n) rest)
+  in
   match values with
   | [] -> None
-  | xs -> Some (List.fold_left ( + ) 0 xs)
+  | _ :: _ -> sum 0 values
 ;;
+
+let sum_int_opt values = complete_token_sum Option.some values
 
 (* ── JSON field readers ─────────────────────────────────── *)
 
@@ -349,12 +371,6 @@ let json_positive_float_field_opt key fields =
 let json_int_field_opt key (fields : (string * Yojson.Safe.t) list) =
   match List.assoc_opt key fields with
   | Some (`Int n) -> Some n
-  | _ -> None
-;;
-
-let json_bool_field_opt key (fields : (string * Yojson.Safe.t) list) =
-  match List.assoc_opt key fields with
-  | Some (`Bool b) -> Some b
   | _ -> None
 ;;
 
@@ -395,7 +411,8 @@ let infer_usage_trust_from_fields
   | Some trust -> Some trust, emitted_reasons
   | None ->
     (match usage_reported with
-     | None | Some false -> Some "missing", []
+     | None -> None, []
+     | Some false -> Some "missing", []
      | Some true ->
     (
       let reasons = ref [] in
@@ -418,6 +435,10 @@ let infer_usage_trust_from_fields
        | Some n when n < 0 -> add "negative_reasoning_tokens"
        | _ -> ());
       match List.rev !reasons with
-      | [] -> Some "trusted", []
+      | [] ->
+        (match input_tokens, output_tokens with
+         | Some _, Some _ -> Some "trusted", []
+         | None, None -> None, []
+         | Some _, None | None, Some _ -> Some "partial", [])
       | reasons -> Some "untrusted", reasons))
 ;;

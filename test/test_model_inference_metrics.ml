@@ -799,7 +799,7 @@ let test_coverage_diagnostics_survive_aggregation () =
       s.primary_coverage_stage;
     check int "coverage reason counts" 1 (List.length s.coverage_reason_counts);
     let recent = List.hd s.recent_entries in
-    check string "recent outcome" "success" recent.re_outcome;
+    check (option string) "recent outcome" (Some "success") recent.re_outcome;
     check (option string) "recent stop reason"
       (Some "completed")
       recent.re_stop_reason;
@@ -980,7 +980,15 @@ let test_cost_ledger_backfills_wall_tok_per_sec () =
     check (option (float 0.001)) "wall tok/sec from cost latency"
       (Some 200.0) s.avg_tok_per_sec;
     check int "usage sample" 1 s.usage_sample_count;
-    check int "telemetry sample" 1 s.telemetry_sample_count)
+    check int "latency alone cannot certify a telemetry report" 0 s.telemetry_sample_count;
+    check int "the absent flag is not an explicit denial" 0 s.telemetry_missing_count;
+    check int "a ledger entry cannot certify success" 0 s.success_count;
+    check int "a ledger entry cannot certify a rest" 0 s.rested_count;
+    check int "no decision for this entry" 1 s.unobserved_outcome_count;
+    let recent = List.hd s.recent_entries in
+    check (option string) "no decision outcome" None recent.re_outcome;
+    check (option bool) "no telemetry report flag" None recent.re_telemetry_reported;
+    check (option string) "no inferred stage" None recent.re_coverage_stage)
 
 let test_cost_model_field_is_not_rewritten_from_provider () =
   let base = test_dir () in
@@ -1028,6 +1036,90 @@ let test_cost_ledger_zero_latency_is_missing () =
         0 agg.latency_buckets
     in
     check int "zero latency skipped from buckets" 0 bucket_total)
+
+let test_control_stops_and_unobserved_outcomes () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
+    let path = make_keeper_dir base "control" in
+    let now = now_unix () -. 5. in
+    let at n = now -. float_of_int n in
+    let model = "control" in
+    let decision n outer inner overrides =
+      match success_entry ~model ~ts:(at n) ~cache_read_tokens:80 () with
+      | `Assoc fields ->
+        let telemetry = Yojson.Safe.Util.to_assoc (List.assoc "telemetry" fields) in
+        let updates = ("outcome", `String inner) :: overrides in
+        let telemetry = updates @ List.filter (fun (k, _) -> not (List.mem_assoc k updates)) telemetry in
+        `Assoc (("outcome", `String outer) :: ("telemetry", `Assoc telemetry)
+                :: List.remove_assoc "telemetry" fields)
+      | _ -> fail "decision fixture"
+    in
+    let old_checkpoint = decision 1 "checkpoint" "success" [] in
+    let pause = decision 2 "input_required" "input_required" [] in
+    let pause_before_request =
+      decision 3 "input_required" "success"
+        [ "agent_core_turn_ordinal", `Null; "usage_reported", `Bool false
+        ; "telemetry_reported", `Bool false; "input_tokens", `Null
+        ; "output_tokens", `Null; "cache_read_tokens", `Null; "cost_usd", `Null ]
+    in
+    write_decisions path [old_checkpoint; pause; pause_before_request];
+    write_costs base (List.map (fun n -> cost_entry ~model ~ts:(at n) ()) [1; 2; 4]);
+    let stats =
+      List.hd (compute_with_buckets ~base_path:base ~window_minutes:60 ~bucket_minutes:5).models
+    in
+    check int "only decisions with real ordinals join" 4 stats.entry_count;
+    check int "a ledger reading cannot turn into a fourth decision" 3 stats.success_count;
+    check int "no implicit rest" 0 stats.rested_count;
+    check int "unjoined ledger reading remains visible" 1 stats.unobserved_outcome_count;
+    check int "the bucket counts the same unjoined reading" 1
+      (List.fold_left (fun n (b : M.bucket_metric) -> n + b.b_unobserved_outcome_count)
+         0 stats.buckets);
+    check (option int) "two controls and one ledger reading count once each"
+      (Some 300) stats.total_input_tokens;
+    check (list (option string)) "controls and the unknown ledger outcome"
+      [ Some "checkpoint"; Some "input_required"; Some "input_required"; None ]
+      (List.map (fun (e : M.recent_entry) -> e.re_outcome) stats.recent_entries);
+    let rejected json =
+      Result.is_error (Model_inference_metrics_parser.parse_telemetry_entry ~since_unix:0. json)
+    in
+    check bool "conflicting decisions are refused" true
+      (rejected (decision 5 "error" "checkpoint" []));
+    check bool "a duplicate ordinal cannot join a cost" true
+      (rejected (decision 6 "checkpoint" "checkpoint"
+                   [ "agent_core_turn_ordinal", `Int 0; "agent_core_turn_ordinal", `Int 1 ])))
+;;
+
+let test_measurements_dont_infer_coverage () =
+  let base = test_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
+    let ts = now_unix () -. 1. and model = "coverage" in
+    let path = make_keeper_dir base "coverage" in
+    let decision =
+      match success_entry ~model ~ts ~cache_read_tokens:99 () with
+      | `Assoc fields ->
+        let before = Yojson.Safe.Util.to_assoc (List.assoc "telemetry" fields) in
+        let flags =
+          [ "usage_reported", `Bool false; "telemetry_reported", `Bool false
+          ; "usage_trust", `String "missing" ]
+        in
+        let fields' = flags @ List.filter (fun (k, _) -> not (List.mem_assoc k flags)) before in
+        `Assoc (("telemetry", `Assoc fields') :: List.remove_assoc "telemetry" fields)
+      | _ -> fail "decision fixture"
+    in
+    let other = success_entry ~model ~ts:(ts -. 1.) ~cache_read_tokens:90 ~cache_creation_tokens:11 () in
+    write_decisions path [decision; other];
+    write_costs base [cost_entry ~model ~ts ~latency_ms:30 ()];
+    let s = List.hd (compute ~base_path:base ~window_minutes:60).models in
+    check int "only the explicit report counts" 1 s.usage_sample_count;
+    check int "a latency does not override a denied report" 1 s.telemetry_sample_count;
+    check int "one missing telemetry report" 1 s.telemetry_missing_count;
+    check bool "denied and internally impossible cache pairs are excluded"
+      true (Option.is_none s.cached_input);
+    let r = List.hd s.recent_entries in
+    check (option bool) "the decision keeps its own telemetry flag" (Some false) r.re_telemetry_reported;
+    check (option string) "the decision keeps its own trust" (Some "missing") r.re_usage_trust;
+    check (option string) "no invented producer stage" None r.re_coverage_stage)
+;;
 
 let test_exact_identity_merges_decision_and_cost () =
   let base = test_dir () in
@@ -1775,6 +1867,8 @@ let zero_model_stats (model_id : string) ~entry_count
     primary_coverage_reason = None;
     coverage_reason_counts = [];
     success_count = entry_count;
+    rested_count = 0;
+    unobserved_outcome_count = 0;
     error_count = 0;
     total_cost_usd = None;
     avg_tool_calls_per_turn = 0.0;
@@ -1868,14 +1962,14 @@ let test_prompt_feedback_is_cost_independent () =
          (String_util.contains_substring baseline forbidden))
     [ "cost="; "cost_usd"; "$" ]
 
-let test_usage_signal_uses_tokens_not_cost () =
+let test_raw_measurements_without_report_flags () =
   let entry : Model_inference_metrics_entry.raw_entry =
     { model = "runtime"
     ; executed_runtime_id = None
     ; inference_key = None
     ; ledger_row = Model_inference_metrics_entry.Own_ledger_row
     ; ts_unix = 0.0
-    ; outcome = Keeper_decision_outcome.Success
+    ; outcome = Some Keeper_decision_outcome.Success
     ; stop_reason = None
     ; turn_lane = None
     ; tok_per_sec = None
@@ -1903,13 +1997,21 @@ let test_usage_signal_uses_tokens_not_cost () =
     ; streaming_inter_chunk_avg_ms = None
     }
   in
-  check bool "billing alone is not usage evidence" false
-    (Model_inference_metrics_reader.usage_signal_present entry);
-  let cache_creation_only =
-    { entry with cost_usd = None; cache_creation_tokens = Some 1 }
+  let aggregate inputs = List.hd (Model_inference_metrics_aggregate.aggregate_by_model inputs) in
+  let cache_only = { entry with cost_usd = None; cache_creation_tokens = Some 1 } in
+  let measured = aggregate [ entry; cache_only ] in
+  check (option int) "cache evidence survives" (Some 1) measured.total_cache_creation_tokens;
+  check int "price and cache leave reporting unconfirmed" 0 measured.usage_sample_count;
+  check int "an unknown report is not an explicit omission" 0 measured.usage_missing_count;
+  check (option string) "an unknown report has no reason" None measured.primary_coverage_reason;
+  let counted n =
+    { entry with usage_reported = Some true; input_tokens = Some n
+               ; cache_read_tokens = Some n; cache_creation_tokens = Some 0 }
   in
-  check bool "cache creation is usage evidence" true
-    (Model_inference_metrics_reader.usage_signal_present cache_creation_only)
+  let overflow = aggregate [ counted max_int; counted 1 ] in
+  check (option int) "an overflowing input sum stays unknown" None overflow.total_input_tokens;
+  check bool "an overflowing pair cannot give a cache ratio" true (Option.is_none overflow.cached_input)
+;;
 
 (* ── Runner ──────────────────────────────────────── *)
 
@@ -2113,7 +2215,7 @@ let test_runtime_history_keeps_non_error_outcomes () =
       | _ -> fail "expected object") outcomes);
     let stats = (List.hd (complete (read_history base)).rh_runtimes).rh_stats in
     check int "all three supported non-error outcomes count" 3 stats.success_count;
-    check (list string) "recent records retain yielded outcome identity" outcomes
+    check (list (option string)) "recent records retain yielded outcome identity" (List.map Option.some outcomes)
       (List.map (fun (entry : M.recent_entry) -> entry.re_outcome) stats.recent_entries))
 
 (* One ledger row as the Keeper writes it, with the cache reads the
@@ -2590,6 +2692,10 @@ let () =
         test_cost_ledger_zero_latency_is_missing;
       test_case "exact identity merges decision and cost" `Quick
         test_exact_identity_merges_decision_and_cost;
+      test_case "control stops join exactly while cost-only outcomes stay unknown" `Quick
+        test_control_stops_and_unobserved_outcomes;
+      test_case "fields and cost rows do not override the reporting contract" `Quick
+        test_measurements_dont_infer_coverage;
       test_case "nearby equal usage stays distinct" `Quick
         test_nearby_equal_usage_without_identity_match_stays_distinct;
       test_case "duplicate exact identity is excluded" `Quick
@@ -2636,7 +2742,7 @@ let () =
     "pricing_firewall", [
       test_case "prompt feedback is cost independent" `Quick
         test_prompt_feedback_is_cost_independent;
-      test_case "usage signal uses tokens, not cost" `Quick
-        test_usage_signal_uses_tokens_not_cost;
+      test_case "raw measurements preserve unknown coverage and check overflow" `Quick
+        test_raw_measurements_without_report_flags;
     ];
   ]

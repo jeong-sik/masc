@@ -52,6 +52,11 @@ let runtime_metrics_bucket_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (b : Model_inference_metrics.bucket_metric) ->
             b.b_error_count)
+      ; Schema.field "unobservedOutcomeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (b : Model_inference_metrics.bucket_metric) ->
+            b.b_unobserved_outcome_count)
       ; Schema.field "p50LatencyMs"
           ~typ:Schema.float
           ~args:Arg.[]
@@ -122,6 +127,11 @@ let runtime_metrics_runtime_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Model_inference_metrics.runtime_history_row) ->
             r.rh_stats.error_count)
+      ; Schema.field "unobservedOutcomeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Model_inference_metrics.runtime_history_row) ->
+            r.rh_stats.unobserved_outcome_count)
       ; Schema.field "avgTokPerSec"
           ~typ:Schema.float
           ~args:Arg.[]
@@ -332,6 +342,11 @@ let models_metrics_model_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
             s.error_count)
+      ; Schema.field "unobservedOutcomeCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
+            s.unobserved_outcome_count)
       ; Schema.field "avgTokPerSec" ~typ:Schema.float ~args:Arg.[]
           ~resolve:(fun _ (s : Model_inference_metrics.model_stats) ->
             s.avg_tok_per_sec)

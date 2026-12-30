@@ -38,6 +38,7 @@ let bucket_metric_to_json (b : bucket_metric) : Yojson.Safe.t =
     ; "entry_count", `Int b.b_entry_count
     ; "success_count", `Int b.b_success_count
     ; "error_count", `Int b.b_error_count
+    ; "unobserved_outcome_count", `Int b.b_unobserved_outcome_count
     ; "p50_latency_ms", Json_encode.float_opt b.b_p50_latency_ms
     ; "p95_latency_ms", Json_encode.float_opt b.b_p95_latency_ms
     ; "error_rate", `Float b.b_error_rate
@@ -106,6 +107,8 @@ let model_stats_to_json ?(model_label = public_runtime_label) (s : model_stats)
              s.coverage_reason_counts) )
     ; "success_count", `Int s.success_count
     ; "error_count", `Int s.error_count
+    ; "rested_count", `Int s.rested_count
+    ; "unobserved_outcome_count", `Int s.unobserved_outcome_count
     ; "total_cost_usd", Json_encode.float_opt s.total_cost_usd
     ; "avg_tool_calls_per_turn", `Float s.avg_tool_calls_per_turn
     ; "total_tool_calls", `Int s.total_tool_calls
@@ -120,7 +123,7 @@ let model_stats_to_json ?(model_label = public_runtime_label) (s : model_stats)
              (fun (r : recent_entry) ->
                 `Assoc
                   [ "ts_unix", `Float r.re_ts_unix
-                  ; "outcome", `String r.re_outcome
+                  ; "outcome", Json_encode.string_opt r.re_outcome
                   ; "stop_reason", Json_encode.string_opt r.re_stop_reason
                   ; "turn_lane", Json_encode.string_opt r.re_turn_lane
                   ; "input_tokens", Json_encode.int_opt r.re_input_tokens
@@ -183,9 +186,13 @@ let to_json (agg : aggregate) : Yojson.Safe.t =
 
 (* ── Keeper prompt feedback rendering ───────────────────── *)
 
+let reported_turns (stats : model_stats) =
+  stats.success_count + stats.error_count + stats.rested_count
+;;
+
 let pct numerator denominator =
-  if denominator <= 0 then 0.0
-  else Float.of_int numerator *. 100.0 /. Float.of_int denominator
+  if denominator <= 0 then "unknown"
+  else Printf.sprintf "%.1f%%" (Float.of_int numerator *. 100.0 /. Float.of_int denominator)
 ;;
 
 let float_field ?(suffix = "") = function
@@ -200,19 +207,19 @@ let int_field = function
 
 let prompt_lane_line (index : int) (stats : model_stats) =
   let lane = public_runtime_lane_label stats.model_id in
-  let error_rate = pct stats.error_count stats.entry_count in
+  let turns = reported_turns stats in
   Printf.sprintf
-    "- lane %d %s: turns=%d success=%d errors=%d rested=%d error_rate=%.1f%% \
+    "- lane %d %s: turns=%d success=%d errors=%d rested=%d outcome_unobserved=%d error_rate=%s \
      p95_latency_ms=%s avg_tok_per_sec=%s input_tokens=%s output_tokens=%s \
      coverage=%s"
     index
     lane
-    stats.entry_count
+    turns
     stats.success_count
     stats.error_count
-    (* A turn that neither succeeded nor failed rested. *)
-    (stats.entry_count - stats.success_count - stats.error_count)
-    error_rate
+    stats.rested_count
+    stats.unobserved_outcome_count
+    (pct stats.error_count turns)
     (float_field stats.p95_latency_ms)
     (float_field stats.avg_tok_per_sec)
     (int_field stats.total_input_tokens)
@@ -228,14 +235,15 @@ let render_keeper_prompt_feedback (agg : aggregate) =
       |> List.sort (fun a b -> Int.compare b.entry_count a.entry_count)
       |> List.take 3
     in
+    let turns = List.fold_left (fun n m -> n + reported_turns m) 0 agg.models in
     let header =
       Printf.sprintf
         "Recent model telemetry (last %d minutes): total_turns=%d \
-         error_turns=%d error_rate=%.1f%% observed_lanes=%d"
+         error_turns=%d error_rate=%s observed_lanes=%d"
         agg.window_minutes
-        agg.total_entries
+        turns
         agg.total_error_entries
-        (pct agg.total_error_entries agg.total_entries)
+        (pct agg.total_error_entries turns)
         (List.length agg.models)
     in
     let lane_lines = List.mapi (fun i stats -> prompt_lane_line (i + 1) stats) models in
@@ -260,18 +268,17 @@ let compute_cost_latency_json ~base_path ~window_minutes =
   let* entries, cost_read = read_complete_entries ~base_path ~since_unix in
   let samples_by_model = List.fold_left
     (fun samples (entry : raw_entry) ->
-       match entry.outcome with
-       | Keeper_decision_outcome.(Failed | Rested) -> samples
-       | Keeper_decision_outcome.(Success | Checkpoint | Input_required) ->
-         StringMap.update entry.model
-           (fun previous -> Some (entry :: Option.value ~default:[] previous)) samples)
+       if measurement_eligible entry
+       then StringMap.update entry.model
+              (fun previous -> Some (entry :: Option.value ~default:[] previous)) samples
+       else samples)
     StringMap.empty entries in
   let model_stats_list = aggregate_by_model entries |> List.map (fun stats ->
     let samples = match StringMap.find_opt stats.model_id samples_by_model with
       | Some samples -> samples | None -> [] in
     { stats with
-      total_input_tokens = complete_sum ( + ) (fun (e : raw_entry) -> e.input_tokens) samples;
-      total_output_tokens = complete_sum ( + ) (fun (e : raw_entry) -> e.output_tokens) samples;
+      total_input_tokens = complete_token_sum (fun (e : raw_entry) -> e.input_tokens) samples;
+      total_output_tokens = complete_token_sum (fun (e : raw_entry) -> e.output_tokens) samples;
       total_cost_usd = complete_sum ( +. ) (fun (e : raw_entry) -> e.cost_usd) samples }) in
   (* Keep explicit zero and unreported lanes; sort reported costs first. *)
   let per_agent =

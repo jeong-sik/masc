@@ -55,10 +55,6 @@ val read_complete_entries :
 (** Existing aggregate projections require a complete decision read. Cost read
     diagnostics stay separate so callers retain their cost coverage contract. *)
 
-val usage_signal_present : raw_entry -> bool
-(** Input, output, cache-read, cache-creation, and reasoning token counters are
-    usage evidence. A billing-only [cost_usd] value is not. *)
-val telemetry_signal_present : raw_entry -> bool
 val coverage_reason_of_entry : raw_entry -> string option
 val coverage_stage_of_entry : raw_entry -> string option
 

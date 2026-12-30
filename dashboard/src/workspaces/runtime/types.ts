@@ -450,6 +450,7 @@ export interface ModelMetricsBucket {
   readonly entry_count: number
   readonly success_count: number
   readonly error_count: number
+  readonly unobserved_outcome_count: number
   readonly total_cost_usd: number | null
   readonly cached_input: ModelMetricsCachedInput | null
 }
@@ -459,6 +460,7 @@ export interface ModelMetricsRow {
   readonly cached_input: ModelMetricsCachedInput | null
   readonly success_count: number
   readonly error_count: number
+  readonly unobserved_outcome_count: number
   readonly buckets: readonly ModelMetricsBucket[]
 }
 
@@ -1121,6 +1123,7 @@ export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
     entry_count: expectRequiredNumberField(row, 'entry_count', at),
     success_count: expectRequiredNumberField(row, 'success_count', at),
     error_count: expectRequiredNumberField(row, 'error_count', at),
+    unobserved_outcome_count: expectRequiredNumberField(row, 'unobserved_outcome_count', at),
     cached_input: decodeCachedInput(row.cached_input),
   })
   return {

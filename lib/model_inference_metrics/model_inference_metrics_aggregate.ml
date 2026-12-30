@@ -17,33 +17,36 @@ open Model_inference_metrics_reader
 
 let is_error_entry (e : raw_entry) =
   match e.outcome with
-  | Keeper_decision_outcome.Failed -> true
-  | Keeper_decision_outcome.(Success | Checkpoint | Input_required | Rested) -> false
+  | Some Keeper_decision_outcome.Failed -> true
+  | None | Some Keeper_decision_outcome.(Success | Checkpoint | Input_required | Rested) -> false
 ;;
 
 (* A rest is neither: the provider asked the turn to stop, so it has no usage
    to sample and is no error. *)
 let is_success_entry (e : raw_entry) =
   match e.outcome with
-  | Keeper_decision_outcome.(Success | Checkpoint | Input_required) -> true
-  | Keeper_decision_outcome.(Failed | Rested) -> false
+  | Some Keeper_decision_outcome.(Success | Checkpoint | Input_required) -> true
+  | None | Some Keeper_decision_outcome.(Failed | Rested) -> false
 ;;
 
 let cached_input_of_entries (entries : raw_entry list) : cached_input option =
-  List.fold_left (fun total e ->
-    match e.outcome, e.input_tokens, e.cache_read_tokens with
-    | Keeper_decision_outcome.(Success | Checkpoint | Input_required), Some input, Some cached
-      when input > 0 && cached >= 0 && cached <= input ->
-      let previous = Option.value total
-          ~default:{ ci_input_tokens = 0; ci_cache_read_tokens = 0; ci_sample_count = 0 } in
-      Some { ci_input_tokens = previous.ci_input_tokens + input;
-             ci_cache_read_tokens = previous.ci_cache_read_tokens + cached;
-             ci_sample_count = previous.ci_sample_count + 1 }
-    (* Guard misses (absent or out-of-range token fields) keep the running
-       total, as does a Failed or Rested entry. Every outcome constructor is named so a
-       new one fails this match instead of silently falling through. *)
-    | Keeper_decision_outcome.(Success | Checkpoint | Input_required), _, _
-    | Keeper_decision_outcome.(Failed | Rested), _, _ -> total) None entries
+  let rec sum input_total cached_total samples = function
+    | [] ->
+      if samples = 0 then None
+      else Some { ci_input_tokens = input_total; ci_cache_read_tokens = cached_total
+                ; ci_sample_count = samples }
+    | (e : raw_entry) :: rest ->
+      (match e.usage_reported, e.input_tokens, e.cache_read_tokens with
+       | Some true, Some input, Some cached
+         when measurement_eligible e && input > 0 && cached >= 0 && cached <= input
+              && Option.for_all (fun n -> n >= 0 && n <= input - cached) e.cache_creation_tokens ->
+         (* The read total cannot exceed the input total. *)
+         if input > max_int - input_total then None
+         else sum (input_total + input) (cached_total + cached) (samples + 1) rest
+       | (Some _ | None), _, _ -> sum input_total cached_total samples rest)
+  in
+  sum 0 0 0 entries
+;;
 
 let counted_entry = function
   | Turn entry | Turn_without_ledger_row entry | Reading entry -> entry
@@ -62,12 +65,12 @@ let spend_of_counted = function
   | Turn_without_ledger_row (_ : raw_entry) -> None
 ;;
 
-(* What a group spent: each successful entry whose usage is its own ledger
+(* What a group spent: each eligible entry whose usage is its own ledger
    row, and every reading. A failed decision carries no usage, so its
    readings are all here and nothing counts twice. *)
 let spend_entries_of (counted : counted list) : raw_entry list =
   List.filter_map spend_of_counted counted
-  |> List.filter (fun e -> is_success_entry e)
+  |> List.filter measurement_eligible
 ;;
 
 let as_turns (entries : raw_entry list) : counted list =
@@ -90,14 +93,14 @@ let group_counted (counted : counted list) : counted list StringMap.t =
 
 (* The cost of a set of turns. A failed call can still incur a reported
    charge. Failed calls without reported cost did not contribute to the
-   model total before; successful calls still need complete cost coverage.
+   model total before; successes and ledger-only entries require prices.
    Readings do not add cost yet, also where their row reports one, so a
    runtime's cost leaves out the earlier requests of its turns.
    A row and each of its buckets read cost the same way, so the hours of a
    row never say "unknown" where the row says a number. *)
 let turn_cost_total (entries : raw_entry list) : float option =
   entries
-  |> List.filter (fun e -> Option.is_some e.cost_usd || is_success_entry e)
+  |> List.filter (fun e -> Option.is_some e.cost_usd || measurement_eligible e)
   |> complete_sum ( +. ) (fun e -> e.cost_usd)
 ;;
 
@@ -111,7 +114,7 @@ let fleet_cost_usd (models : model_stats list) : float option =
   in
   models
   |> List.filter (fun (m : model_stats) ->
-    Option.is_some (known_cost m) || m.success_count > 0)
+    Option.is_some (known_cost m) || m.success_count > 0 || m.unobserved_outcome_count > 0)
   |> complete_sum ( +. ) known_cost
 ;;
 
@@ -142,58 +145,53 @@ let aggregate_counted (counted : counted list) : model_stats list =
     (fun model_id counted acc ->
        let entries = List.filter_map turn_of_counted counted in
        let n = List.length entries in
-       let success_entries = List.filter (fun e -> is_success_entry e) entries in
+       let samples = List.filter measurement_eligible entries in
        let spend_entries = spend_entries_of counted in
        let tok_vals =
-         List.filter_map (fun e -> e.tok_per_sec) success_entries |> Array.of_list
+         List.filter_map (fun e -> e.tok_per_sec) samples |> Array.of_list
        in
        let prompt_vals =
-         List.filter_map (fun e -> e.prompt_tok_per_sec) success_entries |> Array.of_list
+         List.filter_map (fun e -> e.prompt_tok_per_sec) samples |> Array.of_list
        in
        let hw_vals =
-         List.filter_map (fun e -> e.hw_decode_tok_per_sec) success_entries
+         List.filter_map (fun e -> e.hw_decode_tok_per_sec) samples
          |> Array.of_list
        in
        let peak_vals =
-         List.filter_map (fun e -> e.peak_memory_gb) success_entries |> Array.of_list
+         List.filter_map (fun e -> e.peak_memory_gb) samples |> Array.of_list
        in
        Array.sort Float.compare peak_vals;
        let lat_vals =
-         List.filter_map (fun e -> e.latency_ms) success_entries |> Array.of_list
+         List.filter_map (fun e -> e.latency_ms) samples |> Array.of_list
        in
-       let success_count = List.length success_entries in
+       let sample_count = List.length samples in
+       let success_count = count_if is_success_entry samples in
        let error_count = count_if is_error_entry entries in
+       let rested_count = count_if (fun e -> e.outcome = Some Keeper_decision_outcome.Rested) entries in
+       let unobserved_outcome_count = count_if (fun e -> Option.is_none e.outcome) entries in
        let total_tool_calls =
          List.fold_left (fun acc e -> acc + e.tool_call_count) 0 entries
        in
-       let usage_sample_count =
-         List.fold_left
-           (fun acc e -> if usage_signal_present e then acc + 1 else acc)
-           0
-           success_entries
-       in
-       let telemetry_sample_count =
-         List.fold_left
-           (fun acc e -> if telemetry_signal_present e then acc + 1 else acc)
-           0
-           success_entries
-       in
-       let usage_missing_count = max 0 (success_count - usage_sample_count) in
-       let telemetry_missing_count = max 0 (success_count - telemetry_sample_count) in
-       let coverage_reason_counts = coverage_reason_counts_of_entries success_entries in
+       (* Delivery flags and field availability are separate. A legacy
+          row without a flag contributes neither a yes nor a no. *)
+       let usage_sample_count = count_if (fun e -> e.usage_reported = Some true) samples in
+       let telemetry_sample_count = count_if (fun e -> e.telemetry_reported = Some true) samples in
+       let usage_missing_count = count_if (fun e -> e.usage_reported = Some false) samples in
+       let telemetry_missing_count = count_if (fun e -> e.telemetry_reported = Some false) samples in
+       let coverage_reason_counts = coverage_reason_counts_of_entries samples in
        let primary_coverage_reason =
          match coverage_reason_counts with
          | first :: _ -> Some first.crc_reason
          | [] -> None
        in
-       let primary_coverage_stage = most_common_stage_of_entries success_entries in
+       let primary_coverage_stage = most_common_stage_of_entries samples in
        let coverage_status =
-         if success_count = 0 && error_count > 0
+         if sample_count = 0 && error_count > 0
          then Coverage_error_only
-         else if success_count = 0
+         else if sample_count = 0
          then (* Only rests: no turn reported usage or telemetry. *)
            Coverage_none
-         else if usage_missing_count = 0 && telemetry_missing_count = 0
+         else if usage_sample_count = sample_count && telemetry_sample_count = sample_count
          then Coverage_full
          else if usage_sample_count = 0 && telemetry_sample_count = 0
          then Coverage_none
@@ -204,7 +202,7 @@ let aggregate_counted (counted : counted list) : model_stats list =
        rows, providers that don't expose it) are excluded from denominator —
        None when no reporter at all. *)
        let thinking_fraction =
-         let reported = List.filter_map (fun e -> e.thinking_enabled) success_entries in
+         let reported = List.filter_map (fun e -> e.thinking_enabled) samples in
          match reported with
          | [] -> None
          | xs ->
@@ -257,6 +255,8 @@ let aggregate_counted (counted : counted list) : model_stats list =
          ; coverage_reason_counts
          ; success_count
          ; error_count
+         ; rested_count
+         ; unobserved_outcome_count
          ; total_cost_usd = turn_cost_total entries
          ; total_tool_calls
          ; avg_tool_calls_per_turn =
@@ -278,10 +278,10 @@ let aggregate_counted (counted : counted list) : model_stats list =
                    if cmp <> 0 then cmp else String.compare tool_a tool_b)
               |> List.take 10)
          ; recent_entries =
-             newest_entries ~count:5 success_entries
+             newest_entries ~count:5 samples
              |> List.map (fun e ->
                { re_ts_unix = e.ts_unix
-               ; re_outcome = Keeper_decision_outcome.to_string e.outcome
+               ; re_outcome = Option.map Keeper_decision_outcome.to_string e.outcome
                ; re_stop_reason = e.stop_reason
                ; re_turn_lane = e.turn_lane
                ; re_input_tokens = e.input_tokens
@@ -372,8 +372,12 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
            Float.of_int paired.ci_cache_read_tokens /. Float.of_int paired.ci_input_tokens)
            cached_input
        in
+       let unobserved_outcome_count =
+         count_if (fun e -> Option.is_none e.outcome) bucket_entries
+       in
        let error_rate =
-         if n = 0 then 0.0 else Float.of_int error_count /. Float.of_int n
+         let decided = n - unobserved_outcome_count in
+         if decided = 0 then 0.0 else Float.of_int error_count /. Float.of_int decided
        in
        let b_p50_latency_ms, b_p95_latency_ms = median_and_p95 lat_vals in
        let bucket =
@@ -381,6 +385,7 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
          ; b_entry_count = n
          ; b_success_count = success_count
          ; b_error_count = error_count
+         ; b_unobserved_outcome_count = unobserved_outcome_count
          ; b_p50_latency_ms
          ; b_p95_latency_ms
          ; b_error_rate = error_rate

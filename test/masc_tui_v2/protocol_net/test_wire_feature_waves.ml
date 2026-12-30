@@ -288,13 +288,12 @@ let test_v25_data_pipeline_decoders () =
       Alcotest.(check bool) "cache hit ~97.97% (not capped at 49.5%)" true
         (pct > 97.5 && pct < 98.5)
   | None -> Alcotest.fail "expected Some cache_hit_pct");
-  (match
-     Wire_model_metrics.compute_cache_hit_pct ~input_tokens:100
-       ~cache_read_tokens:150
-   with
-  | Some pct ->
-      Alcotest.(check (float 0.01)) "clamped to 100.0" 100.0 pct
-  | None -> Alcotest.fail "expected clamped Some 100.0");
+  Alcotest.(check (option (float 0.01))) "reads exceeding the input are unconfirmed" None
+    (Wire_model_metrics.compute_cache_hit_pct ~input_tokens:100 ~cache_read_tokens:150);
+  Alcotest.(check (option (float 0.01))) "an explicit full hit remains visible" (Some 100.)
+    (Wire_model_metrics.compute_cache_hit_pct ~input_tokens:100 ~cache_read_tokens:100);
+  Alcotest.(check (option (float 0.01))) "a reported zero stays zero" (Some 0.)
+    (Wire_model_metrics.compute_cache_hit_pct ~input_tokens:100 ~cache_read_tokens:0);
   (* 2. The model metrics window and stream + hourly bucket aggregation + runtime/metrics *)
   Alcotest.(check bool) "models_metrics_path reads Query.modelsMetrics" true
     (String.starts_with ~prefix:"/graphql?query="
@@ -315,6 +314,7 @@ let test_v25_data_pipeline_decoders () =
             "entry_count": 20,
             "success_count": 19,
             "error_count": 1,
+            "unobserved_outcome_count": 0,
             "p95_latency_ms": 4200.0,
             "total_input_tokens": 100000,
             "total_output_tokens": 5000,
@@ -324,8 +324,8 @@ let test_v25_data_pipeline_decoders () =
             "total_cost_usd": 1.25,
             "total_tool_calls": 40,
             "buckets": [
-              { "ts_start": 1795250000.0, "entry_count": 10, "success_count": 10, "error_count": 0, "p95_latency_ms": 3000.0, "error_rate": 0.0, "total_cost_usd": 0.50, "cache_hit_ratio": 0.85, "cached_input": { "input_tokens": 1000, "cache_read_tokens": 850, "sample_count": 10 } },
-              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 9, "error_count": 1, "p95_latency_ms": 4200.0, "error_rate": 0.1, "total_cost_usd": 0.75, "cache_hit_ratio": 0.95, "cached_input": { "input_tokens": 1000, "cache_read_tokens": 950, "sample_count": 9 } }
+              { "ts_start": 1795250000.0, "entry_count": 10, "success_count": 10, "error_count": 0, "unobserved_outcome_count": 0, "p95_latency_ms": 3000.0, "error_rate": 0.0, "total_cost_usd": 0.50, "cache_hit_ratio": 0.85, "cached_input": { "input_tokens": 1000, "cache_read_tokens": 850, "sample_count": 10 } },
+              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 9, "error_count": 1, "unobserved_outcome_count": 0, "p95_latency_ms": 4200.0, "error_rate": 0.1, "total_cost_usd": 0.75, "cache_hit_ratio": 0.95, "cached_input": { "input_tokens": 1000, "cache_read_tokens": 950, "sample_count": 9 } }
             ]
           },
           {
@@ -333,6 +333,7 @@ let test_v25_data_pipeline_decoders () =
             "entry_count": 10,
             "success_count": 10,
             "error_count": 0,
+            "unobserved_outcome_count": 0,
             "p95_latency_ms": 2100.0,
             "total_input_tokens": 50000,
             "total_output_tokens": 3000,
@@ -340,7 +341,7 @@ let test_v25_data_pipeline_decoders () =
             "total_cost_usd": 0.25,
             "total_tool_calls": 10,
             "buckets": [
-              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 10, "error_count": 0, "p95_latency_ms": 2100.0, "error_rate": 0.0, "total_cost_usd": 0.25, "cache_hit_ratio": 0.75, "cached_input": { "input_tokens": 3000, "cache_read_tokens": 2250, "sample_count": 10 } }
+              { "ts_start": 1795253600.0, "entry_count": 10, "success_count": 10, "error_count": 0, "unobserved_outcome_count": 0, "p95_latency_ms": 2100.0, "error_rate": 0.0, "total_cost_usd": 0.25, "cache_hit_ratio": 0.75, "cached_input": { "input_tokens": 3000, "cache_read_tokens": 2250, "sample_count": 10 } }
             ]
           }
         ]
@@ -362,6 +363,36 @@ let test_v25_data_pipeline_decoders () =
     (Observed.to_option mm.fleet_cost_usd);
   Alcotest.(check (option (float 0.1))) "fleet cache hit = 90.0" (Some 90.0)
     (Observed.to_option mm.fleet_cache_hit_pct);
+  let ledger = parse_json
+    {|{ "model_id": "ledger", "entry_count": 1, "success_count": 0,
+        "error_count": 0, "unobserved_outcome_count": 1, "total_cost_usd": null,
+        "total_input_tokens": 100, "total_cache_read_tokens": 100,
+        "buckets": [{ "ts_start": 1795253600.0, "entry_count": 1,
+          "success_count": 0, "error_count": 0, "unobserved_outcome_count": 1,
+          "error_rate": 0.0, "total_cost_usd": null, "cache_hit_ratio": 1.0 }] }|}
+  in
+  let read rows =
+    Wire_model_metrics.decode_models_metrics ~observed_at:t0
+      (`Assoc [ "window_minutes", `Int 1440; "models", `List rows ])
+  in
+  let single = expect_ok "decode ledger-only row" (read [ ledger ]) in
+  Alcotest.(check (option (float 0.01))) "two independent totals cannot make a paired hit"
+    None (Observed.to_option single.fleet_cache_hit_pct);
+  Alcotest.(check (option (float 0.01))) "a ratio alone has no paired sample"
+    None (List.hd single.hourly_buckets).cache_hit_pct;
+  let rows = Yojson.Safe.Util.(models_metrics_json |> member "models" |> to_list) in
+  let mixed = expect_ok "priced and unpriced readings" (read (ledger :: rows)) in
+  Alcotest.(check (option (float 0.01))) "unpriced reading makes fleet cost unknown"
+    None (Observed.to_option mixed.fleet_cost_usd);
+  Alcotest.(check (option (float 0.01))) "unpriced reading makes bucket cost unknown"
+    None (List.nth mixed.hourly_buckets 1).total_cost_usd;
+  Alcotest.(check (option (float 0.01))) "a separate priced bucket survives" (Some 0.5)
+    (List.hd mixed.hourly_buckets).total_cost_usd;
+  let incomplete = List.remove_assoc "unobserved_outcome_count" (Yojson.Safe.Util.to_assoc ledger) in
+  Alcotest.(check bool) "a missing outcome count is not an explicit zero" true
+    (Result.is_error (read [ `Assoc incomplete ]));
+  Alcotest.(check bool) "an outcome count must fit within the entries" true
+    (Result.is_error (read [ `Assoc (("unobserved_outcome_count", `Int 2) :: incomplete) ]));
   let partial_cost =
     expect_ok "decode models metrics with an unpriced model"
       (Wire_model_metrics.decode_models_metrics ~observed_at:t0
@@ -373,18 +404,22 @@ let test_v25_data_pipeline_decoders () =
                   "model_id": "priced",
                   "entry_count": 1,
                   "success_count": 1,
+                  "error_count": 0,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": 0.5,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "error_count": 0, "unobserved_outcome_count": 0, "error_rate": 0.0, "total_cost_usd": 0.5 }
                   ]
                 },
                 {
                   "model_id": "unpriced",
                   "entry_count": 1,
                   "success_count": 1,
+                  "error_count": 0,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": null,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": null }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "error_count": 0, "unobserved_outcome_count": 0, "error_rate": 0.0, "total_cost_usd": null }
                   ]
                 },
                 {
@@ -392,9 +427,10 @@ let test_v25_data_pipeline_decoders () =
                   "entry_count": 1,
                   "success_count": 0,
                   "error_count": 1,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": null,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": null }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "unobserved_outcome_count": 0, "error_rate": 1.0, "total_cost_usd": null }
                   ]
                 }
               ]
@@ -415,9 +451,11 @@ let test_v25_data_pipeline_decoders () =
                   "model_id": "priced",
                   "entry_count": 1,
                   "success_count": 1,
+                  "error_count": 0,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": 0.5,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "error_count": 0, "unobserved_outcome_count": 0, "error_rate": 0.0, "total_cost_usd": 0.5 }
                   ]
                 },
                 {
@@ -425,9 +463,10 @@ let test_v25_data_pipeline_decoders () =
                   "entry_count": 1,
                   "success_count": 0,
                   "error_count": 1,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": null,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": null }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "unobserved_outcome_count": 0, "error_rate": 1.0, "total_cost_usd": null }
                   ]
                 }
               ]
@@ -448,9 +487,11 @@ let test_v25_data_pipeline_decoders () =
                   "model_id": "priced",
                   "entry_count": 1,
                   "success_count": 1,
+                  "error_count": 0,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": 0.5,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "error_count": 0, "unobserved_outcome_count": 0, "error_rate": 0.0, "total_cost_usd": 0.5 }
                   ]
                 },
                 {
@@ -458,9 +499,10 @@ let test_v25_data_pipeline_decoders () =
                   "entry_count": 1,
                   "success_count": 0,
                   "error_count": 1,
+                  "unobserved_outcome_count": 0,
                   "total_cost_usd": 0.25,
                   "buckets": [
-                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": 0.25 }
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "unobserved_outcome_count": 0, "error_rate": 1.0, "total_cost_usd": 0.25 }
                   ]
                 }
               ]
@@ -510,6 +552,7 @@ let test_v25_data_pipeline_decoders () =
                       "entryCount": 10,
                       "successCount": 10,
                       "errorCount": 0,
+                      "unobservedOutcomeCount": 0,
                       "avgTokPerSec": null,
                       "p50LatencyMs": null,
                       "p95LatencyMs": null,

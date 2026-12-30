@@ -1,6 +1,25 @@
 import { SECONDS_PER_MINUTE } from '../../lib/format-time'
 import type { ModelsMetricsPayload } from './types'
 
+type Outcomes = Pick<ModelsMetricsPayload['models'][number],
+  'entry_count' | 'success_count' | 'error_count' | 'unobserved_outcome_count'>
+
+function validOutcomes(row: Outcomes): boolean {
+  return [row.entry_count, row.success_count, row.error_count, row.unobserved_outcome_count]
+    .every(n => Number.isSafeInteger(n) && n >= 0)
+    && row.success_count + row.error_count + row.unobserved_outcome_count <= row.entry_count
+}
+
+function measurementCount(row: Outcomes): number {
+  return row.success_count + row.unobserved_outcome_count
+}
+
+function pairedPercentage(input: number, read: number): number | null {
+  if (!Number.isSafeInteger(input) || !Number.isSafeInteger(read)
+    || input <= 0 || read < 0 || read > input) return null
+  return (read / input) * 100
+}
+
 export function matchesModelWindow(
   data: ModelsMetricsPayload,
   expected: { readonly windowMinutes: number; readonly bucketMinutes: number },
@@ -10,24 +29,26 @@ export function matchesModelWindow(
   let entries = data.total_entries
   let errors = data.total_error_entries
   for (const model of data.models) {
-    if (!model.buckets.length) return false
+    if (!validOutcomes(model) || !model.buckets.length) return false
     entries -= model.entry_count
     errors -= model.error_count
     if (entries < 0 || errors < 0) return false
     let turns = model.entry_count
     let succeeded = model.success_count
     let failed = model.error_count
+    let unobserved = model.unobserved_outcome_count
     let previous = -Infinity
     for (const bucket of model.buckets) {
       const t = bucket.ts_start
-      if (t % width !== 0 || t <= previous) return false
+      if (!validOutcomes(bucket) || t % width !== 0 || t <= previous) return false
       previous = t
       turns -= bucket.entry_count
       succeeded -= bucket.success_count
       failed -= bucket.error_count
-      if (turns < 0 || succeeded < 0 || failed < 0) return false
+      unobserved -= bucket.unobserved_outcome_count
+      if (turns < 0 || succeeded < 0 || failed < 0 || unobserved < 0) return false
     }
-    if (turns !== 0 || succeeded !== 0 || failed !== 0) return false
+    if (turns !== 0 || succeeded !== 0 || failed !== 0 || unobserved !== 0) return false
   }
   return entries === 0 && errors === 0
 }
@@ -38,11 +59,11 @@ interface AggregatedModelBucket {
   readonly entries: number
   /** The sum over the models that reported a cost; null when none did. */
   readonly costUsd: number | null
-  /** A model answered here without saying what it cost, so `costUsd` is short of the whole. */
+  /** A successful or ledger-only entry has no price, so `costUsd` is short of the whole. */
   readonly costShort: boolean
   readonly cacheHitPct: number | null
-  readonly cacheReportedSamples: number | null
-  readonly cacheExpectedSamples: number | null
+  readonly cacheReportedSamples: number
+  readonly cacheExpectedSamples: number
 }
 
 export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): readonly AggregatedModelBucket[] {
@@ -70,11 +91,11 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
         expectedSamples: 0,
       }
       cur.entries += b.entry_count
-      cur.expectedSamples += b.success_count
+      cur.expectedSamples += measurementCount(b)
       if (b.total_cost_usd !== null) {
         cur.cost += b.total_cost_usd
         cur.costReports += 1
-      } else if (b.success_count > 0) {
+      } else if (measurementCount(b) > 0) {
         cur.costShort = true
       }
       if (b.cached_input) {
@@ -93,11 +114,9 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
       costUsd: agg.costReports > 0 ? agg.cost : null,
       costShort: agg.costShort,
       // Paired totals combine exactly across models, including partial telemetry.
-      cacheHitPct: agg.pairedInputTokens > 0
-        ? Number((agg.pairedCacheReadTokens * 100 / agg.pairedInputTokens).toFixed(1))
-        : null,
-      cacheReportedSamples: agg.pairedInputTokens > 0 ? agg.pairedSamples : null,
-      cacheExpectedSamples: agg.pairedInputTokens > 0 ? agg.expectedSamples : null,
+      cacheHitPct: pairedPercentage(agg.pairedInputTokens, agg.pairedCacheReadTokens),
+      cacheReportedSamples: agg.pairedSamples,
+      cacheExpectedSamples: agg.expectedSamples,
     }))
 }
 
@@ -107,7 +126,7 @@ export function pairedCacheCoverage(models: ModelsMetricsPayload['models']) {
   let reportedSamples = 0
   let expectedSamples = 0
   for (const model of models) {
-    expectedSamples += model.success_count
+    expectedSamples += measurementCount(model)
     const paired = model.cached_input
     if (!paired) continue
     inputTokens += paired.input_tokens
@@ -115,7 +134,7 @@ export function pairedCacheCoverage(models: ModelsMetricsPayload['models']) {
     reportedSamples += paired.sample_count
   }
   return {
-    hitPct: inputTokens > 0 ? Math.min(100, (cacheReadTokens / inputTokens) * 100) : null,
+    hitPct: pairedPercentage(inputTokens, cacheReadTokens),
     reportedSamples,
     expectedSamples,
   }
@@ -151,7 +170,7 @@ export function wholeWindow(
 }
 
 export function cacheBucketCoverageLabel(buckets: readonly AggregatedModelBucket[]): string {
-  const reported = buckets.reduce((sum, bucket) => sum + (bucket.cacheReportedSamples ?? 0), 0)
-  const expected = buckets.reduce((sum, bucket) => sum + (bucket.cacheExpectedSamples ?? 0), 0)
+  const reported = buckets.reduce((sum, bucket) => sum + bucket.cacheReportedSamples, 0)
+  const expected = buckets.reduce((sum, bucket) => sum + bucket.cacheExpectedSamples, 0)
   return reported > 0 ? `샘플 ${reported}/${expected}` : '보고한 샘플 없음'
 }

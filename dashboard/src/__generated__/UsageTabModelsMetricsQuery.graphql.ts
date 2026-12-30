@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<2664fffb085b50b4c714448b9dd3b4b3>>
- * @relayHash b0d885c18c2641170a652331f20a0a73
+ * @generated SignedSource<<c8890a9026725e638f92f34dc5c0e7b2>>
+ * @relayHash d67b9e17e5c72c1d73b6634ca57d3252
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 009698c8778c5dd4daae67d72deca387270a54c932fe327d3dc133d23dd8c42d
+// @relayRequestID ab03247415c72f82c247aa3af89906fbd9c3af4743c1685159b623eced3f0272
 
 import { ConcreteRequest } from 'relay-runtime';
 export type UsageTabModelsMetricsQuery$variables = {
@@ -30,6 +30,7 @@ export type UsageTabModelsMetricsQuery$data = {
         readonly successCount: number;
         readonly totalCostUsd: number | null | undefined;
         readonly tsStart: number;
+        readonly unobservedOutcomeCount: number;
       }>;
       readonly cachedInput: {
         readonly cacheReadTokens: number;
@@ -39,6 +40,7 @@ export type UsageTabModelsMetricsQuery$data = {
       readonly entryCount: number;
       readonly errorCount: number;
       readonly successCount: number;
+      readonly unobservedOutcomeCount: number;
     }>;
     readonly totalEntries: number;
     readonly totalErrorEntries: number;
@@ -85,6 +87,13 @@ v4 = {
 v5 = {
   "alias": null,
   "args": null,
+  "kind": "ScalarField",
+  "name": "unobservedOutcomeCount",
+  "storageKey": null
+},
+v6 = {
+  "alias": null,
+  "args": null,
   "concreteType": "RuntimeMetricsCachedInput",
   "kind": "LinkedField",
   "name": "cachedInput",
@@ -114,7 +123,7 @@ v5 = {
   ],
   "storageKey": null
 },
-v6 = [
+v7 = [
   {
     "alias": null,
     "args": [
@@ -174,6 +183,7 @@ v6 = [
           (v3/*:: as any*/),
           (v4/*:: as any*/),
           (v5/*:: as any*/),
+          (v6/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -192,6 +202,7 @@ v6 = [
               (v2/*:: as any*/),
               (v3/*:: as any*/),
               (v4/*:: as any*/),
+              (v5/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -199,7 +210,7 @@ v6 = [
                 "name": "totalCostUsd",
                 "storageKey": null
               },
-              (v5/*:: as any*/)
+              (v6/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -219,7 +230,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "UsageTabModelsMetricsQuery",
-    "selections": (v6/*:: as any*/),
+    "selections": (v7/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -231,19 +242,19 @@ return {
     ],
     "kind": "Operation",
     "name": "UsageTabModelsMetricsQuery",
-    "selections": (v6/*:: as any*/)
+    "selections": (v7/*:: as any*/)
   },
   "params": {
-    "cacheID": "b0d885c18c2641170a652331f20a0a73",
-    "id": "009698c8778c5dd4daae67d72deca387270a54c932fe327d3dc133d23dd8c42d",
+    "cacheID": "d67b9e17e5c72c1d73b6634ca57d3252",
+    "id": "ab03247415c72f82c247aa3af89906fbd9c3af4743c1685159b623eced3f0272",
     "metadata": {},
     "name": "UsageTabModelsMetricsQuery",
     "operationKind": "query",
-    "text": "query UsageTabModelsMetricsQuery(\n  $windowMinutes: Int!\n  $bucketMinutes: Int\n) {\n  modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {\n    windowMinutes\n    bucketMinutes\n    totalEntries\n    totalErrorEntries\n    models {\n      entryCount\n      successCount\n      errorCount\n      cachedInput {\n        inputTokens\n        cacheReadTokens\n        sampleCount\n      }\n      buckets {\n        tsStart\n        entryCount\n        successCount\n        errorCount\n        totalCostUsd\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query UsageTabModelsMetricsQuery(\n  $windowMinutes: Int!\n  $bucketMinutes: Int\n) {\n  modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {\n    windowMinutes\n    bucketMinutes\n    totalEntries\n    totalErrorEntries\n    models {\n      entryCount\n      successCount\n      errorCount\n      unobservedOutcomeCount\n      cachedInput {\n        inputTokens\n        cacheReadTokens\n        sampleCount\n      }\n      buckets {\n        tsStart\n        entryCount\n        successCount\n        errorCount\n        unobservedOutcomeCount\n        totalCostUsd\n        cachedInput {\n          inputTokens\n          cacheReadTokens\n          sampleCount\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "b21cc97bdb59b16c1f1acfe7e5961b5f";
+(node as any).hash = "b3354a326b86c5ccda1fa50275231641";
 
 export default node;

@@ -35,6 +35,13 @@
   button { font:inherit; font-size:.84rem; font-variant-numeric:tabular-nums; min-height:42px; color:var(--cue);
     background:#201d1b; border:1px solid #735e41; border-radius:6px; padding:6px 12px; cursor:pointer }
   button:hover,button:focus-visible { color:#101117; background:var(--cue) }
+  .events button { text-align:left; max-width:100% }
+  .events button[aria-current="true"] { outline:2px solid var(--on); outline-offset:2px }
+  .input { display:block; font-weight:650 }
+  #overlap { border-left:3px solid var(--cue); padding:10px 14px; background:#201d1b; margin-top:12px }
+  #overlap ul { margin:.3rem 0; font-size:.9rem; padding-left:1.2em }
+  #overlap strong { font-size:.92rem; color:var(--cue) }
+  #input-help { margin-bottom:12px }
   footer { border-top:1px solid var(--line); padding-top:16px }
   #player-note, #publisher-warning, #comparison[data-match="false"] { color:var(--cue) }
   #publisher-warning { border-left:3px solid; padding:10px 16px; margin-bottom:18px; background:#28221d }
@@ -58,6 +65,7 @@
       <button type="button" id="to-tv" disabled>영상도 이 시각으로</button></div>
     <p>시각을 맞추면 두 파일이 일시 정지됩니다. 영상은 음소거로 시작합니다. 비교할 때 영상의 음소거를 직접 풀어 주세요.</p>
     <p id="player-note" role="status"></p>
+    <div role="status" id="overlap" hidden></div>
   </div>
   <aside id="meters"></aside>
 </main>
@@ -148,6 +156,37 @@
   }
   controls();
   const names = { silence: "무음", freeze: "정지 화면", black: "검은 화면" };
+  const states = {
+    unapproved:"송출 승인 없음", unreadable:"녹음 읽기 실패", ended:"녹음 끝", none:"입력 없음",
+    air:"재생 중 무음", cut:"편성 전환", slate:"시험 화면",
+  };
+  const describe = item => states[item.state] + " " + ((item.to_sample - item.from_sample) / 48000).toFixed(3) + "초";
+  const help = add(id("timelines"), "p");
+  help.id = "input-help";
+  if (data.input_overlaps) {
+    const log = data.input_silence;
+    const omitted = log.completed - log.intervals.length;
+    help.textContent = "수신 무음과 시간이 겹친 송출 입력 상태입니다. 입력은 한 프레임의 모든 음성 샘플이 0일 때 기록합니다."
+      + (omitted ? " 이 송출에서 저장하지 못한 이전 입력 구간이 " + omitted + "개 있습니다." : "");
+  } else {
+    help.textContent = "이 녹화의 송출 입력 이력 또는 시각을 확인할 수 없습니다. 수신 파일에서 측정한 구간만 표시합니다.";
+  }
+  function showInput(source, start, end, matches) {
+    const card = id("overlap");
+    card.replaceChildren();
+    card.hidden = !matches;
+    if (!matches) return;
+    add(card, "strong", source + " · 수신 무음 " + start.toFixed(3) + "–" + end.toFixed(3) + "초");
+    const list = add(card, "ul");
+    let rest = Math.round(end * 48000) - Math.round(start * 48000);
+    for (const item of matches) {
+      const note = item.number === null ? " · 마지막 확인 때 진행 중" : " · 입력 기록 #" + item.number;
+      add(list, "li", describe(item) + note);
+      rest -= item.to_sample - item.from_sample;
+    }
+    if (rest > 0) add(list, "li", "겹치는 입력 기록 없음 " + (rest / 48000).toFixed(3) + "초");
+    add(card, "p", "입력 상태는 녹화에서 확인한 무음과 겹친 시간만 표시합니다.");
+  }
   for (const [key, name] of [["tv", "영상과 소리"], ["radio", "소리 전용"]]) {
     const info = data[key], player = id(key), panel = add(id("meters"), "section");
     add(panel, "h2", name);
@@ -178,13 +217,23 @@
     list.className = "events";
     const position = t => (t / duration * 100) + "%";
     const events = Object.entries(info.intervals_s)
-      .flatMap(([kind, entries]) => entries.map(([start,end]) => ({kind, start, end}))).sort((a,b) => a.start-b.start);
-    for (const {kind, start, end} of events) {
+      .flatMap(([kind, entries]) => entries.map(([start,end], index) => ({kind, start, end, index}))).sort((a,b) => a.start-b.start);
+    for (const {kind, start, end, index} of events) {
       const block = add(strip, "span");
       block.style.left = position(start);
       block.style.width = position(end - start);
       const button = add(list, "button", names[kind] + " " + start.toFixed(2) + "–" + end.toFixed(2) + "초");
+      const matches = kind === "silence" && data.input_overlaps?.[key][index];
+      if (matches) {
+        const label = matches.length ? [...new Set(matches.map(item => states[item.state]))].join(" · ")
+          : "겹치는 입력 기록 없음";
+        add(button, "span", label).className = "input";
+        button.setAttribute("aria-current", "false");
+      }
       button.onclick = () => {
+        for (const item of timeline.querySelectorAll('[aria-current="true"]')) item.setAttribute("aria-current", "false");
+        if (matches) button.setAttribute("aria-current", "true");
+        showInput(name, start, end, matches);
         id("tv").pause();
         id("radio").pause();
         player.currentTime = Math.max(start - .5, 0);

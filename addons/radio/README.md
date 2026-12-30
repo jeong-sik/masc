@@ -1118,6 +1118,37 @@ to the encoder timeline. A recording can start at a later HLS segment.
 The list belongs to one transmission and clears on stop. Save it before
 stopping. It contains no track paths, grants or listener identifiers.
 
+#### Compare the two recordings with the studio input
+
+Select a quiet interval in the offline aircheck. The card lists how
+long it overlapped each recorded input state. An unapproved recording
+and a read failure can occur during the same quiet passage. The card
+also shows the portion with no corresponding input record. A quiet
+voice can fall below the receiver's threshold without producing a
+full frame of zero PCM at the encoder.
+
+With a station that reports input history, both recording modes read
+the local status every two seconds and at the end. The receipt retains
+each observed interval once, including a range still silent at the
+final read. It keeps frame numbers, sequence numbers and states. If more
+than 12 records roll out of view between reads, the missing numbers
+remain absent. Earlier events can also predate the recorder. The page
+reports the count of omitted events for the whole transmission.
+
+The comparison requires a confirmed publisher, matching audio and
+continuous packet times. For each file it uses the source PTS of the
+first AAC packet, the audio start in the recording, and the station's
+[FFmpeg AAC padding](https://ffmpeg.org/doxygen/trunk/aacenc_8c_source.html)
+of 1,024 samples. This works when the two playlists start on different
+packets. Each entry in `input_overlaps.tv` and `input_overlaps.radio`
+corresponds to the quiet interval at the same index in that file.
+Sample times are half-open ranges at 48 kHz on the file's playback
+clock. The edges are limited by the precision of FFmpeg's silence
+measurements. An overlap alone cannot establish causation.
+
+Older receipts without input history still open. If history or timing
+is unavailable, the player shows only the received measurements.
+
 #### Check the actual return in the console
 
 Select **Video + sound** or **Radio** in **Check the broadcast**. This plays

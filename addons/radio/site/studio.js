@@ -23,6 +23,7 @@ import { outputMonitor } from "./monitor.mjs";
   let picker;
   const monitor = outputMonitor(t);
   let signal = null;
+  let stoppedPublisher = null;
   let clock = null;
   let busy = false;
   let clip;
@@ -137,7 +138,9 @@ import { outputMonitor } from "./monitor.mjs";
     document.body.toggleAttribute("data-sending", live);
     document.body.toggleAttribute("data-engaged", !!signal);
     $("state").textContent = live ? t("Sending", "송출 중")
-      : signal ? t("Connecting", "연결 중") : busy ? t("Another console is live", "다른 콘솔에서 송출 중")
+      : signal ? t("Connecting", "연결 중")
+      : busy && stoppedPublisher ? t("Stopping", "송출 종료 중")
+      : busy ? t("Another console is live", "다른 콘솔에서 송출 중")
       : t("Standby", "대기");
     action($("toggle"), live ? t("Stop video", "영상 송출 종료")
       : signal ? t("Cancel connection", "연결 취소") : t("Start local video", "이 기기에 송출 시작"),
@@ -165,10 +168,13 @@ import { outputMonitor } from "./monitor.mjs";
       const recovered = !clock;
       receive(data.programme, requestedAt);
       void picker.offer(data.auto_scenes === true);
+      // A status reply can still describe our own socket while the
+      // publisher's close is in flight. Leave its controls cleared.
       busy = data.occupied;
+      if (!busy || data.publisher !== stoppedPublisher) stoppedPublisher = null;
       monitor.offer(data.simulcast, data.profile, data.programme, data.input_revision, clock.cut);
-      monitor.show(data.transmission);
-      $("viewers").textContent = busy ? String(data.viewers) : "–";
+      monitor.show(stoppedPublisher ? null : data.transmission);
+      $("viewers").textContent = busy && !stoppedPublisher ? String(data.viewers) : "–";
       if (recovered) inform("");
       controls();
       return data.programme;
@@ -193,6 +199,7 @@ import { outputMonitor } from "./monitor.mjs";
     const prior = signal;
     signal = null;
     if (prior) {
+      stoppedPublisher = prior.publisher || null;
       clearTimeout(prior.deadline);
       prior.encoder?.close();
       prior.socket.close();
@@ -243,6 +250,7 @@ import { outputMonitor } from "./monitor.mjs";
       try {
         const frame = JSON.parse(event.data);
         if (!session.encoder) {
+          session.publisher = frame.publisher;
           // Paint at the encoder's native size. The independent preview
           // and ordinary JPEG feed keep their own dimensions.
           output.canvas.width = frame.output?.width ?? preview.canvas.width;

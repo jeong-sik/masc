@@ -127,6 +127,8 @@ class Transmission:
             started = time.monotonic()
             programme = self.programme
             request = self.readings(seen_silences=seen_silences)
+            if not self.accepted:
+                request["publisher"] = self.identity
             if self.output and self.accepted:
                 seen_silences = self.output.silence_count
             if programme is None or not self.current(programme) or started >= next_read:

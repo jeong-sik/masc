@@ -16,6 +16,7 @@ import {
   cableDelivery,
   cableSignature,
   carriesConnector,
+  connectorRoute,
   describeCableFlow,
   formatCableRecordKo,
   isFusionSeat,
@@ -184,7 +185,7 @@ export function CableStrip(props: CableStripProps) {
   const ownerMentions = bringsOwnerMentions(cable)
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'
   const source = parseOutJack(cable.fromJack)
-  const answersChannel = source?.port.kind === 'connector_answer'
+  const route = connectorRoute(cable)
   // Add-on producers have no Keeper actor to exclude. Keep an existing flag editable.
   const canExcludeAuthor = cable.excludeActor || (source !== null && source.owner.kind !== 'addon')
   const toolCalls = judgesToolCalls(cable)
@@ -265,7 +266,7 @@ export function CableStrip(props: CableStripProps) {
         `)}
       </div>`}
       ${inspector && !internalSeat && html`<h4>신호 조건</h4>`}
-      ${answersChannel && html`
+      ${route?.kind === 'answer' && html`
         <${NamedField}
           title=${WALK_CARD_TEXT.reviewer}
           label="채널 답변 검토자"
@@ -303,9 +304,11 @@ export function CableStrip(props: CableStripProps) {
           onChange=${(whenFilter: string) => onChange({ whenFilter })}
         />
       `}
-      ${connector && html`
+      ${connector && !route && html`<span role="note">같은 Keeper의 커넥터 입력과 출력을 연결하세요.</span>`}
+      ${route && html`
         <${ConnectorFilter}
-          allowMentions=${props.canListSlackGuests && source?.port.kind === 'connector_message'}
+          direction=${route.kind}
+          canListSlackGuests=${props.canListSlackGuests}
           replySettings=${props.replySettings}
           channels=${props.slackChannels}
           value=${cable.whenFilter}

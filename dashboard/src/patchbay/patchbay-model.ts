@@ -6,7 +6,7 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
-import { writerDraft, writerFilterLabel } from './patchbay-writer-filter'
+import { declaresGuestList, writerFilterLabel } from './patchbay-writer-filter'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
 import { GOAL_PHASES, parseCanonicalGoalPhase, type CanonicalGoalPhase as GoalPhase } from '../lib/goal-phase-tone'
@@ -1194,7 +1194,7 @@ export function patchRequiresOperatorAuthority(patch: PatchAuthoritySource): boo
     || (patch.walks !== undefined && patch.walks.length > 0)
     || (patch.judges?.length ?? 0) > 0
     || patch.cables.some((cable) => {
-      if (bringsOwnerMentions(cable) || judgesToolCalls(cable) || writerDraft(cable.whenFilter).mentions) return true
+      if (bringsOwnerMentions(cable) || judgesToolCalls(cable) || declaresGuestList(cable.whenFilter)) return true
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
       return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.access?.owner == null)
@@ -1208,6 +1208,29 @@ export function isConnectorOutPort(port: ParsedOutPort): boolean {
 
 export function isConnectorInPort(port: ParsedInPort): boolean {
   return port.kind === 'connector_turn' || port.kind === 'connector_reply'
+}
+
+/** Patchbay_signal limits guest lists to the message → turn direction.
+ * Patchbay_walks requires a single Keeper for the enabled path. */
+function matchConnector(from: ParsedOutJack, to: ParsedInJack) {
+  if (from.owner.kind !== 'keeper' || to.target.kind !== 'keeper' || from.owner.name !== to.target.name) return null
+  if (from.port.kind === 'connector_message' && to.port.kind === 'connector_turn') {
+    return { kind: 'message' as const, keeper: from.owner.name }
+  }
+  if (from.port.kind === 'connector_answer' && to.port.kind === 'connector_reply') {
+    return { kind: 'answer' as const, keeper: from.owner.name }
+  }
+  return null
+}
+
+export function connectorRoute(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>) {
+  const from = parseOutJack(cable.fromJack)
+  const to = parseInJack(cable.toJack)
+  return from && to ? matchConnector(from, to) : null
+}
+
+export function hasGuestMentions(cable: Pick<PatchbayCable, 'fromJack' | 'toJack' | 'whenFilter'>): boolean {
+  return connectorRoute(cable)?.kind === 'message' && declaresGuestList(cable.whenFilter)
 }
 
 /** Both directions carry the original message writer, including the Keeper's answer. */
@@ -1279,9 +1302,7 @@ export function canConnectJacks(
     return { ok: false, reason: 'invalid_to_jack' }
   }
   if (isConnectorOutPort(from.port) || isConnectorInPort(to.port)) {
-    const matched = (from.port.kind === 'connector_message' && to.port.kind === 'connector_turn')
-      || (from.port.kind === 'connector_answer' && to.port.kind === 'connector_reply')
-    if (!matched || from.owner.kind !== 'keeper' || to.target.kind !== 'keeper' || from.owner.name !== to.target.name) {
+    if (!matchConnector(from, to)) {
       return { ok: false, reason: 'incompatible_module_port' }
     }
     // The server verifies that an owned patch and its Keeper have the same owner.

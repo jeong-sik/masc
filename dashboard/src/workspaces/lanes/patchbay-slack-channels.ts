@@ -9,8 +9,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { fetchSlackAppChannelsGql, type GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
-import { writerDraft } from '../../patchbay/patchbay-writer-filter'
-import { parseOutJack, type PatchbayCable } from '../../patchbay/patchbay-model'
+import { hasGuestMentions, parseOutJack, type PatchbayCable } from '../../patchbay/patchbay-model'
 
 export type SlackAppChannels =
   | { readonly kind: 'ready'; readonly channels: readonly GateConnectorNameMapping[] }
@@ -22,15 +21,14 @@ type SlackChannelsByKeeper = ReadonlyMap<string, SlackAppChannels>
 const NOT_READ: SlackChannelsByKeeper = new Map()
 const BETWEEN_NAMES = '\n'
 
-type ChannelCable = Pick<PatchbayCable, 'fromJack'> & Partial<Pick<PatchbayCable, 'whenFilter'>>
+type ChannelCable = Pick<PatchbayCable, 'fromJack' | 'toJack' | 'whenFilter'>
 
 /** Fetch only where the cable actually has a channel selection to edit or show. */
 export function slackChannelKeeper(cable: ChannelCable): string | null {
   const from = parseOutJack(cable.fromJack)
   if (from?.owner.kind !== 'keeper') return null
   if (from.port.kind === 'owner_mention') return from.owner.name
-  return from.port.kind === 'connector_message' && writerDraft(cable.whenFilter ?? '').mentions !== null
-    ? from.owner.name : null
+  return hasGuestMentions(cable) ? from.owner.name : null
 }
 
 export function useSlackAppChannels(cables: readonly ChannelCable[]): SlackChannelsByKeeper {

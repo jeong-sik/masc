@@ -485,6 +485,22 @@ describe('patchbay-model', () => {
   })
 
   // As `Patchbay_toml.to_toml_string`: the server refuses an answer cable that does not say who reviews it.
+  it('keeps authority on a declared guest list until removed, independently of route validity', () => {
+    const access = { editable: true, deletable: true, owner: { id: 'u', mine: true } }
+    const authority = (fromJack: string, toJack: string, whenFilter = 'writer:guest;slack_mention:C123:U123') =>
+      patchRequiresOperatorAuthority({ access, operatorAuthority: false, cables: [{
+        id: 'settings', fromJack, toJack, whenFilter, wake: 'NOW', gate: null, excludeActor: false,
+      }] })
+    const source = 'keeper:imp.out.connector_message'
+    const turn = 'keeper:imp.in.connector_turn'
+    expect(authority(source, turn)).toBe(true)
+    expect(authority(source, turn, 'writer:guest')).toBe(false)
+    expect(authority('keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')).toBe(true)
+    expect(authority(source, turn, 'any;slack_mention:C123:')).toBe(true)
+    expect(authority('addon:run1/wkbl.out.connector_message', 'keeper:imp.in.inbox',
+      'goal:not-a-writer;slack_mention:C123:U123')).toBe(false)
+  })
+
   it('writes who reviews a connector answer cable, and nothing of it on another cable', () => {
     const answer = {
       id: 'guest-out', fromJack: 'keeper:imp.out.connector_answer', toJack: 'keeper:imp.in.connector_reply',

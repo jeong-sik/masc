@@ -15,6 +15,7 @@ import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import { slackChannelNames, useSlackAppChannels, type SlackAppChannels } from './patchbay-slack-channels'
 
 const CALLS = 'keeper:desk.out.owner_mention'
+const toInbox = (fromJack: string) => ({ fromJack, toJack: 'keeper:desk.in.inbox', whenFilter: 'channel:C0123456789' })
 const APP_CHANNELS: SlackAppChannels = {
   kind: 'ready',
   channels: [{ id: 'C0123456789', name: 'general' }, { id: 'C0987654321', name: 'ops' }],
@@ -108,8 +109,8 @@ describe('useSlackAppChannels', () => {
   })
 
   function Names({ jacks }: { readonly jacks: readonly string[] }) {
-    const namesFor = slackChannelNames(useSlackAppChannels(jacks.map((fromJack) => ({ fromJack }))))
-    const names = namesFor({ fromJack: CALLS })
+    const namesFor = slackChannelNames(useSlackAppChannels(jacks.map(toInbox)))
+    const names = namesFor(toInbox(CALLS))
     return h('output', {}, [...names.values()].join(','))
   }
 
@@ -117,6 +118,25 @@ describe('useSlackAppChannels', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const view = render(h(Names, { jacks: [CALLS, CALLS, 'keeper:other.out.turn_closed'] }))
     await waitFor(() => expect(view.getByRole('status').textContent).toBe('general'))
+    expect(asked).toEqual([['GateSlackAppChannelsReadQuery', { keeper: 'desk' }]])
+  })
+
+  it('requests a guest list only for a message entering the same Keeper’s turn', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const whenFilter = 'writer:guest;slack_mention:C0123456789:U123'
+    const cables = [
+      { fromJack: 'keeper:desk.out.connector_message', toJack: 'keeper:desk.in.connector_turn', whenFilter },
+      { fromJack: 'keeper:other.out.connector_message', toJack: 'keeper:desk.in.connector_turn', whenFilter },
+      { fromJack: 'keeper:reply.out.connector_answer', toJack: 'keeper:reply.in.connector_reply', whenFilter },
+      { fromJack: 'keeper:another.out.connector_message', toJack: 'keeper:another.in.inbox', whenFilter },
+      { fromJack: 'keeper:feed.out.turn_closed', toJack: 'keeper:desk.in.inbox', whenFilter },
+    ]
+    function Channels() {
+      const namesFor = slackChannelNames(useSlackAppChannels(cables))
+      return h('output', {}, cables.map(c => namesFor(c).get('C0123456789') ?? '-').join(','))
+    }
+    const view = render(h(Channels, {}))
+    await waitFor(() => expect(view.getByRole('status').textContent).toBe('general,-,-,-,-'))
     expect(asked).toEqual([['GateSlackAppChannelsReadQuery', { keeper: 'desk' }]])
   })
 
@@ -130,7 +150,7 @@ describe('useSlackAppChannels', () => {
       return new Promise<Response>((resolve) => pending.set(keeper, resolve))
     })
     function Both() {
-      const cables = jacks.map((fromJack) => ({ fromJack }))
+      const cables = jacks.map(toInbox)
       const namesFor = slackChannelNames(useSlackAppChannels(cables))
       return h('output', {}, cables.map((cable) => namesFor(cable).get('C01') ?? 'C01').join(','))
     }
@@ -202,11 +222,11 @@ it('never borrows a name for an unread, failed or non-channel source', () => {
     ['desk', APP_CHANNELS], ['other', { kind: 'failed' }],
   ]))
   const id = 'C0987654321'
-  expect(namesFor({ fromJack: CALLS }).get(id)).toBe('ops')
+  expect(namesFor(toInbox(CALLS)).get(id)).toBe('ops')
   for (const fromJack of [
     'keeper:other.out.owner_mention', 'keeper:missing.out.owner_mention', 'keeper:desk.out.task_created',
   ]) {
-    expect(namesFor({ fromJack }).has(id)).toBe(false)
+    expect(namesFor(toInbox(fromJack)).has(id)).toBe(false)
   }
 })
 
@@ -222,7 +242,7 @@ it('names a passage line by the channel of the post that called the owner', asyn
     channelNames: slackChannelNames(new Map<string, SlackAppChannels>([
       ['desk', APP_CHANNELS],
       ['other', { kind: 'ready', channels: [{ id: 'C0987654321', name: 'sales' }, { id: 'G0987', name: 'another' }] }],
-    ]))({ fromJack: CALLS }),
+    ]))(toInbox(CALLS)),
     read: async () => ok({
       kind: 'lines' as const,
       total: 2,

@@ -8,7 +8,7 @@ import type { CableFocus } from './patchbay-cable-focus'
 import { channelSelectionError } from '../../patchbay/patchbay-channel-filter'
 import { writerDraft } from '../../patchbay/patchbay-writer-filter'
 import { forgetUnwiredHidden, hiddenModulesByPatch, withoutPatch } from './patchbay-hidden-modules'
-import { bringsOwnerMentions, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { bringsOwnerMentions, carriesConnector, connectorRoute, renderPatchToml, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { currentPatchEdit } from './patchbay-edit-rights'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import type { RackForms } from './patchbay-rack-forms'
@@ -29,6 +29,18 @@ export interface LatestRack {
   readonly hasFormInput: boolean
   readonly hasPendingEntry: boolean
   readonly patches: readonly PatchbayPatch[]
+}
+
+function channelProblem(cable: PatchbayCable, enabled: boolean): string | null {
+  if (bringsOwnerMentions(cable)) return channelSelectionError(cable.whenFilter, 'owner')
+  if (!carriesConnector(cable)) return null
+  const route = connectorRoute(cable)
+  // The store permits an unfinished route in a disabled patch. Writer
+  // input still needs to be valid while the patch is off.
+  if (enabled && !route) return '같은 Keeper의 커넥터 입력과 출력을 연결하세요.'
+  const writer = writerDraft(cable.whenFilter)
+  if (route?.kind === 'answer' && writer.mentions) return 'Slack 멘션 허용 목록은 메시지를 받는 연결에서만 지정할 수 있습니다.'
+  return writer.error
 }
 
 export interface PatchSaves {
@@ -106,9 +118,7 @@ export function usePatchSaves(input: {
     if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
     const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
     for (const cable of draft.cables) {
-      const reason = bringsOwnerMentions(cable)
-        ? channelSelectionError(cable.whenFilter, 'owner')
-        : writerDraft(cable.whenFilter).error
+      const reason = channelProblem(cable, draft.enabled)
       if (reason === null) continue
       // Compare the exact documents the editor would send. The server
       // checks the typed cables and current authority under the store lock.

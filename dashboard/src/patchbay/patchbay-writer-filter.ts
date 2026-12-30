@@ -70,6 +70,14 @@ export function joinWriterFilter(selection: string, mentions: SlackMentionList |
   return selection + MENTIONS + draftField(channels) + ':' + draftField(mentions.members)
 }
 
+/** As in Patchbay_toml.parse_filter, only a writer selection including
+ * guests can declare a mention list. Keep its authority requirement while
+ * the user corrects incomplete channel or member inputs. */
+export function declaresGuestList(raw: string): boolean {
+  const { filter, mentions } = writerDraft(raw)
+  return mentions !== null && selectsGuests(filter) === true
+}
+
 export function parseWriterFilter(raw: string): WriterFilter {
   const { filter, error } = writerDraft(raw)
   return error === null ? filter : { kind: 'unsupported' }

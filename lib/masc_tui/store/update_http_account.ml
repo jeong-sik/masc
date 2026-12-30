@@ -397,7 +397,7 @@ let close_input ~login_id ~modal_submission_id m =
   else m
 
 let input_delivered ~login_id (m : Model.t) =
-  if not (current_login ~login_id m) then m
+  if m.runtime.setup_login_stream_lost || not (current_login ~login_id m) then m
   else
     let next =
       match m.runtime.setup_login_pending_input with
@@ -611,11 +611,15 @@ let setup_login_interrupted ~now ~attempt ~login_id
       ~ko:context.ko ~en:context.en error m
   else
     let next = Update_session.close_setup_login_input ~login_id m in
-    if not (Runtime_accounts_store.is_setup_login ~login_id m.runtime) && next == m then
+    if not (current_login ~login_id m) then
       Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_runtime "setup_login")
-        ~ko:context.ko ~en:context.en error m
+        ~ko:context.ko ~en:context.en error next
     else
-      let runtime = Runtime_accounts_store.mark_setup_login_input_ready false next.runtime in
+      (* The server may still have acted. A later status poll cannot
+         restore this stream, so do not invite another write on it. *)
+      let runtime = { next.runtime with
+          setup_login_input_ready = false; setup_login_pending_input = None;
+          setup_login_stream_lost = true } in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context error { next with runtime }
@@ -624,5 +628,6 @@ let setup_login_interrupted ~now ~attempt ~login_id
       | Msg.Workspace_mismatch _ -> (next, cmds)
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
           ( Model.with_toast ~now ~level:Model.Toast_error
-              (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next
-          , cmds ))
+              (Say.make ~ko:"로그인 연결이 끊겼습니다. [L] 상태 확인 · [l] 새 로그인"
+                 ~en:"Login disconnected. [L] Check status · [l] Start a new login") next
+          , cmds @ [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_setup_login_status { login_id } } ] ))

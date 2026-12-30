@@ -127,6 +127,11 @@ let with_active_login ~now ~none (m : Model.t) act =
   | Some login_id -> act login_id
   | None -> Notice.info ~now none m
 
+let disconnected ~now m =
+  Notice.warn ~now
+    (Say.make ~ko:"로그인 연결이 끊겼습니다. [L] 상태 확인 · [l] 새 로그인"
+       ~en:"Login disconnected. [L] Check status · [l] Start a new login") m
+
 let answer_login ~now (m : Model.t) =
   with_active_login ~now
     ~none:
@@ -134,7 +139,8 @@ let answer_login ~now (m : Model.t) =
          ~en:"No active CLI login session")
     m
     (fun login_id ->
-      if Runtime_accounts_store.may_send_setup_login_input ~login_id m.runtime then
+      if m.runtime.setup_login_stream_lost then disconnected ~now m
+      else if Runtime_accounts_store.may_send_setup_login_input ~login_id m.runtime then
         Nav_forms.open_inline_modal m (Nav.Setup_login_input_form { login_id })
       else
         Notice.info ~now
@@ -148,7 +154,8 @@ let cancel_login ~now (m : Model.t) =
          ~en:"No active CLI login session to cancel")
     m
     (fun login_id ->
-      if m.runtime.setup_login_cancelling then
+      if m.runtime.setup_login_stream_lost && m.runtime.setup_login_cancelling then disconnected ~now m
+      else if m.runtime.setup_login_cancelling then
         Notice.info ~now
           (Say.make ~ko:"로그인 취소 결과를 기다립니다"
              ~en:"Waiting for the result of the cancellation") m

@@ -442,6 +442,30 @@ let test_oauth_auto_open_input_and_event_reads () =
   in
   Alcotest.(check bool) "another login cannot release the input" false
     (can_send (deliver lost (Some "other")) || can_send (deliver lost None));
+  let broken, recover =
+    Update.step ~now:t0 lost (Msg.Http_reply { epoch = lost.epoch;
+      reply = Msg.Reply_setup_login_interrupted
+        { attempt = lost.runtime.setup_login_attempt; login_id = "login-9";
+          error = Msg.Transport Health.Stream_eof } })
+  in
+  Alcotest.(check bool) "EOF drops the form and pending submission, then reads the status" true
+    (Option.is_none broken.inline_modal && Option.is_none broken.runtime.setup_login_pending_input
+     && Cmd.reads (Cmd.Get_setup_login_status { login_id = "login-9" }) recover);
+  let old_status = match m_running.runtime.setup_login with
+    | Some receipt -> receipt
+    | None -> Alcotest.fail "missing running login"
+  in
+  let polled, _ = Update.step ~now:t0 broken (Msg.Http_reply { epoch = broken.epoch;
+      reply = Msg.Reply_setup_login_receipt
+        { origin = Login_status { login_id = "login-9" }; result = Ok old_status } }) in
+  let another, _ = Update.step ~now:t0 polled (Msg.Key_event (char_key "e")) in
+  Alcotest.(check bool) "a running status cannot restore delivery on a lost stream" true
+    (polled.runtime.setup_login_stream_lost && not (can_send polled)
+     && Option.is_none another.inline_modal);
+  let fresh = Runtime_accounts_store.apply_setup_login_receipt
+      { old_status with login_id = "fresh" } polled.runtime in
+  Alcotest.(check bool) "a new login accepts input" true
+    (Runtime_accounts_store.may_send_setup_login_input ~login_id:"fresh" fresh);
   let delivered = deliver lost (Some "login-9") in
   Alcotest.(check bool) "the matching delivery settles unknown admission" true
     (can_send delivered && Option.is_none delivered.inline_modal);

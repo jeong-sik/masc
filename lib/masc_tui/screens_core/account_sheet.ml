@@ -130,6 +130,8 @@ let login lang session (runtime : Runtime_state.t) =
   |> Option.map (fun (receipt : Wire_setup_login.setup_login_receipt) ->
          let name =
            match Runtime_accounts_store.active_setup_login_id runtime with
+           | Some _ when runtime.setup_login_stream_lost ->
+               say lang ~ko:"연결 끊김 · [L] 상태 확인 · [l] 새 로그인" ~en:"Disconnected · [L] Poll · [l] New login"
            | Some _ -> say lang ~ko:"진행 중인 CLI 로그인" ~en:"Active CLI login"
            | None -> say lang ~ko:"CLI 로그인" ~en:"CLI login"
          in

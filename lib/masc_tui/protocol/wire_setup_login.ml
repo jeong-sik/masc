@@ -12,6 +12,8 @@ let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/ca
 
 type control = Input | Cancel
 
+(* A closed three-field receipt. In particular do not accept contradictory
+   success and error information or an echo of the submitted value. *)
 let decode_control ~login_id control ~status json =
   let* fields =
     Json_decode_fields.object_fields ~context:"login control"

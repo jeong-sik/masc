@@ -99,6 +99,7 @@ type t = {
   setup_login : Wire_setup_login.setup_login_receipt option;
   setup_login_auth_url : External_url.t option;
   setup_login_device_code : string option;
+  setup_login_stream_lost : bool;
   setup_login_pending_input : int option;
   setup_login_cancelling : bool;
   setup_login_input_ready : bool;
@@ -271,6 +272,7 @@ let empty =
     setup_login = None;
     setup_login_auth_url = None;
     setup_login_device_code = None;
+    setup_login_stream_lost = false;
     setup_login_pending_input = None;
     setup_login_cancelling = false;
     setup_login_input_ready = false;

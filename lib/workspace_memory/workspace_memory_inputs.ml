@@ -61,8 +61,13 @@ type continuity =
   | Broken
   | Tracked of { image : Commits.snapshot; remaining : Ids.t; history_stable : bool }
 
-type t = continuity Stores.t
-let empty = Stores.empty
+(* A notification can precede or follow the read of this particular
+   Keeper. Only the initial read needs this order. No queue or model
+   wait keeps the stream, nor can a later proof repair a gap. *)
+type stream = Gap | Writes of Commits.rewrite * Commits.rewrite list
+type captured = continuity Stores.t
+type t = Collecting of stream Stores.t | Installed of captured
+let empty = Collecting Stores.empty
 
 (* Bound each Keeper's set by the original authorized read. A long
    queue wait can only shrink it, even if the writer never stops. *)
@@ -76,24 +81,64 @@ let capture ~bases (read : Ledger.reconciliation) =
         (Set_util.StringMap.find_opt keeper bases)) inputs
 ;;
 
+let advance read (step : Commits.rewrite) =
+  match read with
+  | Tracked { image; remaining; history_stable } when step.before = image ->
+    let remaining = List.fold_left (Fun.flip Ids.remove) remaining step.affected in
+    (* Restoring an earlier version can change which previous
+       claims reach a row without removing the row itself. *)
+    let history_stable = history_stable && List.is_empty step.affected in
+    Tracked { image = step.after; remaining; history_stable }
+  | Tracked _ | Broken -> Broken
+;;
+
+(* Work backwards to the exact image confirmed by the open writer.
+   The prefix is already in the read. Apply only the suffix, in order,
+   with the same checks as a notification arriving after installation. *)
+let join captured stream =
+  match captured, stream with
+  | Some (Tracked { image; _ } as read), Writes (last, earlier) ->
+    let rec find suffix (step : Commits.rewrite) prior =
+      if step.after = image then List.fold_left advance read suffix
+      else if step.before = image then List.fold_left advance read (step :: suffix)
+      else match prior with
+        | [] -> Broken
+        | earlier :: rest -> find (step :: suffix) earlier rest
+    in
+    find [] last earlier
+  | None, _ | Some Broken, _ | Some (Tracked _), Gap -> Broken
+;;
+
 let install ~during_read captured =
-  Stores.union (fun _ _ _ -> Some Broken) during_read captured
+  match during_read with
+  | Installed _ -> invalid_arg "curator inputs already installed"
+  | Collecting streams ->
+    Installed (Stores.fold (fun key stream stores ->
+      Stores.update key (fun prior -> Some (join prior stream)) stores) streams captured)
 ;;
 
 let observe (event : Commits.event) (rewrite : Commits.rewrite option) read =
-  let advance = function
-    | Some (Tracked { image; remaining; history_stable }) ->
-      (match rewrite with
-       | Some { before; after; affected } when before = image ->
-         let remaining = List.fold_left (Fun.flip Ids.remove) remaining affected in
-         (* Restoring an earlier version can change which previous
-            claims reach a row without removing the row itself. *)
-         let history_stable = history_stable && List.is_empty affected in
-         Some (Tracked { image = after; remaining; history_stable })
-       | None | Some _ -> Some Broken)
-    | Some Broken | None -> Some Broken
+  let key = event.keeper_id, event.store in
+  let update f entries =
+    Stores.update key (fun prior -> Some (f prior rewrite)) entries
   in
-  Stores.update (event.keeper_id, event.store) advance read
+  match read with
+  | Collecting streams ->
+    let append prior (step : Commits.rewrite option) =
+      match prior, step with
+      | None, Some step -> Writes (step, [])
+      | Some (Writes (last, earlier)), Some step when last.after = step.before ->
+        Writes (step, last :: earlier)
+      | Some (Gap | Writes _), _ | None, None -> Gap
+    in
+    Collecting (update append streams)
+  | Installed stores ->
+    let apply prior step =
+      match prior, step with
+      | Some current, Some step -> advance current step
+      | None, _ | Some _, None -> Broken
+    in
+    Installed (update apply stores)
 ;;
 
 type loss =
@@ -110,9 +155,13 @@ module Loss = Set.Make (struct type t = loss let compare = Stdlib.compare end)
 (* This is the admission decision itself. A later observation cannot
    explain a retired request. Keep all failed roles at this check. *)
 let losses read inputs =
+  let lookup key = match read with
+    | Collecting _ -> Some Broken
+    | Installed stores -> Stores.find_opt key stores
+  in
   let check role dependencies lost =
     Stores.fold (fun ((_, store) as key) required lost ->
-      match Stores.find_opt key read with
+      match lookup key with
       | None | Some (Tracked { history_stable = true; _ }) -> lost
       | Some Broken ->
         let reason = match store with

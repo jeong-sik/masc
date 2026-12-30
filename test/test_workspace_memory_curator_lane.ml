@@ -1008,6 +1008,76 @@ let settled_writer ~sw ~clock ~base_path ~config keeper_id =
     | Refused _ | Not_a_snapshot _ | Unavailable _ -> fail "expected a durable memory change"
 ;;
 
+(* The same writer stream can straddle a Keeper read at different
+   boundaries. Capture actual journals, projections and requests and
+   vary when the owner installs the read without racing a scheduler. *)
+let test_collection_overlap () =
+  with_fixture @@ fun ~sw ~net:_ ~clock ~base_path ~config ->
+  let module Context = Workspace_memory_context in
+  let module Request = Workspace_memory_request in
+  let module Commits = Keeper_memory_commit_notifications in
+  let keeper_id = "ferry" in
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let add claim = write (Remember { claim; category = Types.Fact; basis = Observed Transcript }) in
+  let capture () =
+    let context = get (Context.collect ~base_path) in
+    let _, read = Ledger.reconcile Ledger.empty (Context.keepers context)
+                  |> Workspace_memory_operator.capture |> get in
+    let bases = Context.ordinary_bases context in
+    let batch =
+      match Request.prepare ~search:Request.Selected_only ~render:(fun json -> Ok (Yojson.Safe.to_string json))
+              ~ledger:read.ledger ~current:read.current_facts ~previous_claims:read.previous_claims
+              ~pending:read.new_facts ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) with
+      | Ok (Some batch) -> batch
+      | Ok None | Error _ -> fail "expected a readable request"
+    in
+    let required = Inputs.required ~ledger:read.ledger batch in
+    fun ?(bases = bases) during_read ->
+      let installed = Inputs.install ~during_read (Inputs.capture ~bases read) in
+      Inputs.losses installed required
+  in
+  ignore (add "river crossing");
+  let first = capture () in
+  let seen = Atomic.make Inputs.empty in
+  let collect event proof = Atomic.set seen (Inputs.observe event proof (Atomic.get seen)) in
+  let unsubscribe = Commits.subscribe_with_rewrites (fun event proof ->
+      if event.keeper_id = keeper_id then collect event proof) in
+  Fun.protect ~finally:unsubscribe @@ fun () ->
+  let route = "island landing" in
+  let landing = add route in
+  let middle = capture () in
+  let prefix = Atomic.get seen in
+  let upper = add "upper deck" in
+  let uninterrupted = Atomic.get seen in
+  check bool "a read may precede every unrelated addition" true (first uninterrupted = None);
+  check bool "an addition already in the read cannot withdraw its own row" true
+    (middle uninterrupted = None);
+  let unconfirmed = Some (Inputs.Continuity_unconfirmed, []) in
+  check bool "notices on their own cannot attest to an unchecked read" true
+    (middle ~bases:Set_util.StringMap.empty uninterrupted = unconfirmed);
+  let crossed = Set_util.StringMap.singleton keeper_id (landing.revision, upper.after) in
+  check bool "a revision cannot be matched to another image in the chain" true
+    (middle ~bases:crossed uninterrupted = unconfirmed);
+  ignore (write (Retract { id = Types.memory_id_of_claim route; reason = "change of route" }));
+  let restored = add route in
+  let final = capture () in
+  let history = Atomic.get seen in
+  check bool "a later return cannot restore an interrupted subject" true
+    (middle history = Some (Inputs.Subject_affected, []));
+  check bool "the inventory can include every announced line" true (final history = None);
+  check bool "a different revision lies outside the announced interval" true
+    (final prefix = unconfirmed);
+  let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
+  Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = restored.revision };
+  check bool "a bare recovery at the same revision still breaks the read" true
+    (final (Atomic.get seen) = unconfirmed);
+  Atomic.set seen prefix;
+  ignore (add "wharf");
+  let current = capture () in
+  check bool "missing transitions break even a matching final image" true
+    (current (Atomic.get seen) = unconfirmed)
+;;
+
 let test_ordinary_commits scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
     let keeper_id = "harbor" in
@@ -1176,7 +1246,8 @@ let test_restored_predecessor () =
     | Ok None | Error _ -> fail "expected a request for the revision" in
   check int "earlier claim is shown" 1 (List.length (Request.claim_ids batch));
   let required = Inputs.required ~ledger batch in
-  let seen = ref (Inputs.capture ~bases:(Context.ordinary_bases context) read) in
+  let captured = Inputs.capture ~bases:(Context.ordinary_bases context) read in
+  let seen = ref (Inputs.install ~during_read:Inputs.empty captured) in
   let unsubscribe = Commits.subscribe_with_rewrites (fun event proof ->
       if event.keeper_id = keeper_id then seen := Inputs.observe event proof !seen) in
   Fun.protect ~finally:unsubscribe (fun () ->
@@ -2469,6 +2540,8 @@ let () =
             (test_replaced_subject `Classification)
         ; test_case "a replacement retrieved as evidence still guards the answer" `Quick
             (test_replaced_subject `Neighbor)
+        ; test_case "only the connected writes after a verified read can retire its sources" `Quick
+            test_collection_overlap
         ; test_case "append, touch and independent replacements preserve pending inputs" `Quick
             (test_ordinary_commits `Continuous)
         ; test_case "retracting another claim of a ranked Keeper keeps the answer" `Quick

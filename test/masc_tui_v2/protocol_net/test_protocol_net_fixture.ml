@@ -12,6 +12,16 @@ let expect_err label = function
   | Error msg -> msg
   | Ok _ -> Alcotest.failf "%s: expected Error, got Ok" label
 
+(* The sandbox in a [Query.keeperSandbox] answer that found one. *)
+let expect_found_sandbox label read =
+  match expect_ok label read with
+  | Masc_tui_protocol.Wire_infra.Keeper_sandbox_found found -> found
+  | Keeper_sandbox_pending { message; _ }
+  | Keeper_sandbox_not_found { message; _ }
+  | Keeper_sandbox_invalid_name { message; _ }
+  | Keeper_sandbox_unavailable { message } ->
+      Alcotest.failf "%s: expected a sandbox, got %S" label message
+
 (* A [Query.runtimeResolved] answer as the server sends it. *)
 let resolved_runtime_json ?effort ?(is_local = false)
     ?(credential_state = "CONFIGURED") ~id ~provider_id ~provider ~model () :

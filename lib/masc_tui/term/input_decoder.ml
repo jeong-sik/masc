@@ -135,7 +135,6 @@ type pending =
   | Sequence
   | Character
   | Pasting
-  | Draining
 
 let enable_kitty_keyboard = "\x1b[>1u"
 let disable_kitty_keyboard = "\x1b[<u"
@@ -594,7 +593,6 @@ type state =
   | Apc of body
   | Utf8 of { buf : Buffer.t; expected_length : int }
   | In_paste of paste_decoder
-  | Draining_paste of paste_decoder
 
 type t = {
   mutable state : state;
@@ -874,12 +872,6 @@ let rec feed t byte =
           t.state <- Ground;
           [ Paste paste ]
       | None -> [])
-  | Draining_paste pd -> (
-      match paste_feed pd byte with
-      | Some _ ->
-          t.state <- Ground;
-          []
-      | None -> [])
 
 and ground t byte =
   if byte = escape_ch then begin
@@ -927,9 +919,6 @@ let idle t =
       t.state <- Ground;
       if Buffer.length pd.buf = 0 && pd.dropped = 0 then []
       else [ Paste (paste_snapshot pd) ]
-  | Draining_paste _ ->
-      t.state <- Ground;
-      []
 
 let pending t =
   match t.state with
@@ -948,7 +937,6 @@ let pending t =
   | Csi _ -> Some Sequence
   | Utf8 _ -> Some Character
   | In_paste _ -> Some Pasting
-  | Draining_paste _ -> Some Draining
 
 let has_pending t = Option.is_some (pending t)
 
@@ -957,7 +945,6 @@ let idle_timeout_s = function
   | Sequence -> 0.100
   | Character -> 0.100
   | Pasting -> 5.0
-  | Draining -> 0.200
 
 let cancel_pending t =
   match t.state with
@@ -972,23 +959,4 @@ let cancel_pending t =
   | Apc _
   | Utf8 _ ->
       t.state <- Ground
-  | Ground | In_paste _ | Draining_paste _ -> ()
-
-let recover_paste t =
-  match t.state with
-  | In_paste pd ->
-      t.state <- Draining_paste pd;
-      Some (paste_snapshot pd)
-  | Ground
-  | Escape_prefix
-  | Csi _
-  | Ss3 _
-  | X10_awaiting_button
-  | X10_awaiting_column _
-  | X10_awaiting_row _
-  | Osc _
-  | Apc_prefix
-  | Apc _
-  | Utf8 _
-  | Draining_paste _ ->
-      None
+  | Ground | In_paste _ -> ()

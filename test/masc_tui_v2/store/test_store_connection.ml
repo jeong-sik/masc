@@ -76,14 +76,14 @@ let test_three_channel_separation () =
   (* Channel 3 captured all 4 historical incidents *)
   Alcotest.(check int) "4 incidents logged" 4 (Incidents.count m5.incidents);
   Alcotest.(check int) "stream gap counted in infra" 5 m5.infra.stream_gap_count;
-  (* Channel 2 live health MUST remain Healthy! *)
+  (* What went wrong before says nothing about how the Keeper is doing now. *)
   let alpha =
     match Fleet_state.find_keeper ~name:"alpha" m5.fleet with
     | Some k -> k
     | None -> Alcotest.fail "alpha missing"
   in
   Alcotest.(check bool) "live keeper stays Healthy" true
-    (Health.equal_live_state (Fleet_live_state.keeper_live_state alpha) Health.Healthy);
+    (alpha.health = Wire_keepers_roster.Keeper_healthy);
   (* Bounded cap 200 on Channel 3 incidents *)
   let inc_capped =
     let rec push_n n st =

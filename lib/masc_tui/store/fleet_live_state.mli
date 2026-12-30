@@ -30,9 +30,6 @@ val open_activity_phrase : Wire_keeper_turns.turn_open_activity -> Say.t
 val open_activity_since : Wire_keeper_turns.turn_open_activity -> float
 (** When the activity's channel or stage last changed. *)
 
-val keeper_live_state : Wire_keepers_roster.keeper_summary -> Health.live_state
-(** Project authoritative [keeper_health] onto Channel 2 {!Health.live_state}. *)
-
 (** What a context cell shows for one [Wire_keepers_roster.context_reading]. *)
 type context_display =
   | Context_fill of { ratio : float; estimated : bool }

@@ -1928,27 +1928,7 @@ let test_p1_7_fleet_health_counts_ssot () =
   Alcotest.(check int) "active partition invariant" hc.active
     (hc.working + hc.healthy + hc.degraded);
   Alcotest.(check int) "total partition invariant" hc.total
-    (hc.active + hc.failing + hc.paused + hc.offline);
-  let k_off = mk_k ~name:"stopped-k" ~health:Wire_keepers_roster.Keeper_offline ~keepalive_running:false () in
-  let k_fail = mk_k ~name:"broken-k" ~health:Wire_keepers_roster.Keeper_failing () in
-  Alcotest.(check bool) "Keeper_offline maps to Health.Idle (not Down)" true
-    (match Fleet_live_state.keeper_live_state k_off with
-    | Health.Idle -> true
-    | Health.Healthy
-    | Health.Working _
-    | Health.Needs_attention _
-    | Health.Degraded _
-    | Health.Down _ ->
-        false);
-  Alcotest.(check bool) "Keeper_failing maps to Health.Down" true
-    (match Fleet_live_state.keeper_live_state k_fail with
-    | Health.Down _ -> true
-    | Health.Healthy
-    | Health.Working _
-    | Health.Needs_attention _
-    | Health.Idle
-    | Health.Degraded _ ->
-        false)
+    (hc.active + hc.failing + hc.paused + hc.offline)
 
 let test_p1_5_infra_sandboxes_404_fallback_honesty () =
   let mk_k ~name ~health : Wire_keepers_roster.keeper_summary =

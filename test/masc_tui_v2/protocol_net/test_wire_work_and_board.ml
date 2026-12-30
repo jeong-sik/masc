@@ -251,78 +251,6 @@ let test_wire_work () =
     (fun (kind, resume) ->
        ignore (expect_err ("invalid resumePhase for " ^ kind) (read_goal kind resume) : string))
     [ "PAUSED", None; "BLOCKED", None; "EXECUTING", Some "VERIFYING" ];
-  (* Task missing priority MUST fail (zero silent default) *)
-  ignore
-    (expect_err "reject task missing priority"
-       (Wire_tasks.decode_task (parse_json {|{ "id": "t-1", "title": "No prio", "status": "todo" }|}))
-      : string);
-  let task_linked =
-    expect_ok "linked task"
-      (Wire_tasks.decode_task
-         (parse_json
-            {|{
-              "id": "task-10", "title": "Verify", "priority": 2, "goal_id": "goal-1",
-              "contract": { "completion_contract": ["설치, 재실행 성공"] },
-              "status": "awaiting_verification", "assignee": "m2", "started_at": "2026-11-21T18:00:00Z", "submitted_at": "2026-11-21T18:30:00Z", "verification_id": "ver-99"
-            }|}))
-  in
-  ignore (expect_err "already linked refused" (Wire_tasks.check_goal_link_assignable task_linked) : string);
-  (match task_linked.contract with
-   | Some { completion_contract; required_evidence = [] } ->
-       Alcotest.(check (list string)) "criteria in the task row"
-         [ "설치, 재실행 성공" ] completion_contract
-   | Some _ | None -> Alcotest.fail "An omitted evidence list needs no entries");
-  ignore
-    (expect_err "malformed task evidence"
-       (Wire_tasks.decode_task
-          (parse_json
-             {|{"id":"task-12","title":"Verify","priority":2,"status":"todo",
-                "contract":{"required_evidence":[false]}}|})) : string);
-  (* A row's unanswered rejection. Absent and null are none; the commit time
-     and the delivery are read; any other shape does not decode. *)
-  Alcotest.(check bool) "a row without the field carries no rejection" true
-    (Option.is_none task_linked.Wire_tasks.unanswered_rejection);
-  let row_with rejection =
-    Wire_tasks.decode_task
-      (parse_json
-         (Printf.sprintf
-            {|{ "id": "task-11", "title": "Sent back", "priority": 2,
-                "status": "in_progress", "assignee": "m2",
-                "started_at": "2026-11-21T18:00:00Z",
-                "unanswered_rejection": %s }|}
-            rejection))
-  in
-  let rejection_of label rejection =
-    (expect_ok label (row_with rejection)).Wire_tasks.unanswered_rejection
-  in
-  Alcotest.(check bool) "null is no rejection" true
-    (Option.is_none (rejection_of "null rejection" "null"));
-  Alcotest.(check bool) "a delivered rejection" true
-    (rejection_of "delivered rejection"
-       {|{ "verification_id": "vrf-1",
-           "authority": { "kind": "system_llm_agent", "actor": "run-1" },
-           "committed_at": "2026-11-22T00:00:00Z", "delivery": "delivered" }|}
-     = Some
-         { Wire_tasks.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_tasks.Delivered
-         });
-  Alcotest.(check bool) "a rejection still to be delivered" true
-    (rejection_of "waiting rejection"
-       {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "awaiting_delivery" }|}
-     = Some
-         { Wire_tasks.committed_at = "2026-11-22T00:00:00Z"
-         ; delivery = Wire_tasks.Awaiting_delivery
-         });
-  List.iter
-    (fun (label, rejection) ->
-      ignore (expect_err label (row_with rejection) : string))
-    [ ( "reject an unknown delivery"
-      , {|{ "committed_at": "2026-11-22T00:00:00Z", "delivery": "read" }|} )
-    ; "reject a rejection without a delivery", {|{ "committed_at": "2026-11-22T00:00:00Z" }|}
-    ; "reject a rejection without a commit time", {|{ "delivery": "delivered" }|}
-    ; "reject a blank commit time", {|{ "committed_at": " ", "delivery": "delivered" }|}
-    ; "reject a rejection that is not an object", {|"delivered"|}
-    ];
   (* Verification requests with review state + strict verdict allowlist *)
   let ver_reqs =
     expect_ok "verification requests"
@@ -1362,7 +1290,15 @@ let test_live_round1_wire_payloads () =
             {|{"completionContract":["PTY 재시도"],"requiredEvidence":["stderr","입력, 응답"]}|}))
   in
   (match tasks with
-   | [ { contract = Some criteria; _ }; { contract = None; _ } ] ->
+   | [ ({ contract = Some criteria; _ } as linked)
+     ; ({ contract = None; _ } as unlinked)
+     ] ->
+       ignore
+         (expect_err "a linked task takes no second goal"
+            (Wire_tasks.check_goal_link_assignable linked)
+           : string);
+       Alcotest.(check bool) "an unlinked task takes a goal" true
+         (Result.is_ok (Wire_tasks.check_goal_link_assignable unlinked));
        Alcotest.(check (list string)) "linked task criteria" [ "PTY 재시도" ]
          criteria.completion_contract;
        Alcotest.(check (list string)) "linked task evidence" [ "stderr"; "입력, 응답" ]

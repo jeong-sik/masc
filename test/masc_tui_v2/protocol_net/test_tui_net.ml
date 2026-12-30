@@ -284,10 +284,8 @@ let test_worker_and_voice_runner () =
   let worker_domains = Worker_pool.domain_count worker in
   Alcotest.(check bool) "worker domain_count in 2..4" true
     (worker_domains >= 2 && worker_domains <= 4);
-  let p =
-    Worker_pool.submit_result_async worker ~sw ~name:"test_sum" (fun () -> Ok (21 + 21))
-  in
-  Alcotest.(check (result int string)) "worker sum" (Ok 42) (Eio.Promise.await p);
+  Alcotest.(check int) "worker sum" 42
+    (Worker_pool.submit_cpu worker ~name:"test_sum" (fun () -> 21 + 21));
   (* Voice_runner Cancel_ptt -> immediate Start_ptt race: old session must NOT clobber new session *)
   let first_gate, release_first = Eio.Promise.create () in
   let cleaned_paths = ref [] in
@@ -942,51 +940,13 @@ let test_timeout_diagnostics_and_sanitization () =
     (Http_client.sanitize_timeout_path
        "https://user\r\n:pass@host/api/v1/\x1btools\x00/clean\r\n\x7f?token=abc");
 
-  (* 2. Health.is_timeout, equal_timeout_phase, equal_transport_error *)
-  Alcotest.(check bool) "Health.Timeout is_timeout" true
-    (Health.is_timeout Health.Timeout);
-  let all_phases =
-    [
-      Health.Timeout_connect;
-      Health.Timeout_connect_cooldown;
-      Health.Timeout_response;
-      Health.Timeout_stream_header;
-      Health.Timeout_stream_idle;
-    ]
-  in
-  List.iter
-    (fun phase ->
-      let err =
-        Health.Timeout_detail
-          { phase; after_sec = Some 5.0; path = Some "/api/v1/test" }
-      in
-      Alcotest.(check bool) "Timeout_detail is_timeout" true
-        (Health.is_timeout err);
-      Alcotest.(check bool) "equal_timeout_phase reflexive" true
-        (Health.equal_timeout_phase phase phase);
-      Alcotest.(check bool) "equal_transport_error reflexive" true
-        (Health.equal_transport_error err err);
-      Alcotest.(check bool) "Timeout_detail distinct from legacy Timeout" false
-        (Health.equal_transport_error err Health.Timeout))
-    all_phases;
-  Alcotest.(check bool) "Connect_refused not timeout" false
-    (Health.is_timeout Health.Connect_refused);
-  Alcotest.(check bool) "Http_status 504 not transport timeout" false
-    (Health.is_timeout (Health.Http_status 504));
-  Alcotest.(check bool) "Stream_eof not timeout" false
-    (Health.is_timeout Health.Stream_eof);
-  Alcotest.(check bool) "Other_io not timeout" false
-    (Health.is_timeout (Health.Other_io "timeout"));
-  Alcotest.(check bool) "distinct phases not equal" false
-    (Health.equal_timeout_phase Health.Timeout_connect Health.Timeout_response);
-
   (* 3. All 5 Pool failure variants map accurately & sanitize paths *)
   let origin : Masc_http_client.Pool.origin =
     { scheme = "http"; host = "127.0.0.1"; port = 8935 }
   in
   let check_te label expected actual =
     Alcotest.(check bool) label true
-      (Health.equal_transport_error expected actual)
+      (expected = actual)
   in
   let te_connect =
     Http_client.transport_error_of_failure

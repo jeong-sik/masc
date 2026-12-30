@@ -16,8 +16,6 @@ type numbered = {
   new_line : int option;
 }
 
-val equal_row : row -> row -> bool
-val equal_numbered : numbered -> numbered -> bool
 
 val rows : before:string -> after:string -> row list
 (** Compute common prefix, removed/added middle, and common suffix without

@@ -357,8 +357,8 @@ let test_wire_infra () =
       Alcotest.fail "expected Sandboxes_fleet_unavailable");
   (* Query.keeperSandbox *)
   let per_keeper =
-    expect_ok "keeper sandbox detail"
-      (Wire_infra.decode_keeper_sandbox ~observed_at:t0
+    expect_found_sandbox "keeper sandbox detail"
+      (Wire_infra.decode_keeper_sandbox_read ~observed_at:t0
          (parse_json
             {|{
               "data": {

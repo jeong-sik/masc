@@ -356,8 +356,7 @@ let holds_incomplete_sequence decoder =
   | Some
       ( Input_decoder.Prefix
       | Input_decoder.Character
-      | Input_decoder.Pasting
-      | Input_decoder.Draining )
+      | Input_decoder.Pasting )
   | None ->
       false
 
@@ -420,8 +419,7 @@ let rec next decoder ~next_raw =
           | Some
               ( Input_decoder.Sequence
               | Input_decoder.Character
-              | Input_decoder.Pasting
-              | Input_decoder.Draining )
+              | Input_decoder.Pasting )
           | None ->
               None)
       | Some byte ->

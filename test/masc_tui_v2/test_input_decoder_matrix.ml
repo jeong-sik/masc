@@ -604,7 +604,6 @@ let test_stall_timeout_recovery () =
   Alcotest.(check (float 0.0001)) "Sequence timeout 100ms" 0.100 (idle_timeout_s Sequence);
   Alcotest.(check (float 0.0001)) "Character timeout 100ms" 0.100 (idle_timeout_s Character);
   Alcotest.(check (float 0.0001)) "Pasting timeout 5s" 5.0 (idle_timeout_s Pasting);
-  Alcotest.(check (float 0.0001)) "Draining timeout 200ms" 0.200 (idle_timeout_s Draining);
 
   let check_recovery ~label ~seq ~expected_pending ~expected_idle =
     incr total_matrix_cases;
@@ -665,22 +664,6 @@ let test_stall_timeout_recovery () =
         [ Paste { text = "hello"; dropped_bytes = 0 } ] );
       ("Unterminated paste empty", "\x1b[200~", Pasting, []);
     ];
-
-  (* Draining_paste recovers to Ground on idle *)
-  incr total_matrix_cases;
-  let dec_drain = create () in
-  Alcotest.(check event_list_testable) "enter paste" []
-    (feed_string dec_drain "\x1b[200~partial");
-  (match recover_paste dec_drain with
-  | Some p ->
-      Alcotest.(check bool) "recovered paste text" true
-        (equal_paste_event { text = "partial"; dropped_bytes = 0 } p)
-  | None -> Alcotest.fail "expected Some paste from recover_paste");
-  Alcotest.(check bool) "pending is Draining" true
-    (pending dec_drain = Some Draining);
-  Alcotest.(check event_list_testable) "idle abandons draining" [] (idle dec_drain);
-  Alcotest.(check bool) "has_pending becomes false after draining idle" false
-    (has_pending dec_drain);
 
   (* Late stray paste end marker \x1b[201~ after paste recovery does NOT leak text *)
   incr total_matrix_cases;

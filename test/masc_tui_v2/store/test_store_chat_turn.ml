@@ -548,7 +548,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
          | _ -> false)
        cmds_maint);
   (* 5. Roster refresh (apply_keepers with active_turn = None) preserves overlaid
-     active_turn from fleet.turns and reflects it in keeper_live_state/counts. *)
+     active_turn from fleet.turns and reflects it in the counts. *)
   let roster_row : Wire_keepers_roster.keeper_summary =
     {
       name = keeper;
@@ -578,16 +578,6 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   Alcotest.(check bool) "apply_keepers overlays active_turn from fleet.turns"
     true
     (Option.is_some refreshed_k.active_turn);
-  Alcotest.(check bool) "healthy keeper with active_turn reports Health.Working"
-    true
-    (match Fleet_live_state.keeper_live_state refreshed_k with
-    | Health.Working _ -> true
-    | Health.Healthy
-    | Health.Needs_attention _
-    | Health.Degraded _
-    | Health.Down _
-    | Health.Idle ->
-        false);
   let hc = Fleet_roster.fleet_health_counts [ refreshed_k ] in
   Alcotest.(check int) "fleet_health_counts counts healthy+active_turn as working"
     1 hc.working;

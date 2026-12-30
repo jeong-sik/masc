@@ -41,11 +41,11 @@ type task_goal_link =
   | Unlinked
   | Linked of string
 
-type rejection_delivery = Shared_types.Completion_rejection_delivery.t =
-  | Awaiting_delivery
+type rejection_delivery =
+  | Awaiting_delivery  (** Committed, not yet written to the producer's queue. *)
   | Delivered
-(** The server's own words for the delivery: one definition writes them on
-    the row and reads them here. *)
+      (** Written to that queue. It says the queue holds the rejection, not
+          that the producer read it. *)
 
 type unanswered_rejection = {
   committed_at : string;
@@ -75,12 +75,8 @@ type task = {
   created_at : string option;
   updated_at : string option;
   unanswered_rejection : unanswered_rejection option;
-      (** [None] for a Task whose latest verdict is not such a rejection. A
-          row whose field is neither null nor an object with a commit time
-          and a known delivery does not decode. *)
+      (** [None] for a Task whose latest verdict is not such a rejection. *)
 }
-
-val decode_task : Yojson.Safe.t -> (task, string) result
 
 val check_goal_link_assignable : task -> (unit, string) result
 (** Per constitution [goal_link]: goalless tasks may be linked once; tasks

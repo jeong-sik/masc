@@ -39,12 +39,6 @@ type document = {
   images : image list;
 }
 
-type workspace_image_anchor = {
-  path : string;
-  start_line : int;
-  rows : int;
-}
-
 type rendered_line = {
   text : string;
   style : Style.t;
@@ -928,44 +922,6 @@ let render_lines ~(theme : Theme.t) ~width ~lang
               html_render_cache_bytes := !html_render_cache_bytes + src_bytes;
             Hashtbl.replace html_render_cache key rendered);
         rendered
-
-let workspace_image_anchors (lines : rendered_line list) =
-  let rec loop idx acc = function
-    | [] -> List.rev acc
-    | (ln : rendered_line) :: rest -> (
-        match ln.image_part with
-        | Some
-            {
-              rows =
-                {
-                  source = Cell_grid.Retained_image { path; mime_type = _ };
-                  count;
-                };
-              index = 0;
-              left_inset = _;
-            } ->
-            loop (idx + 1)
-              ({ path; start_line = idx; rows = count } :: acc)
-              rest
-        | Some
-            {
-              rows =
-                {
-                  source =
-                    ( Cell_grid.Mermaid _
-                    | Cell_grid.Pele_scene _
-                    | Cell_grid.Embedded_png _
-                    | Cell_grid.Retained_png _
-                    | Cell_grid.Retained_image _ );
-                  count = _;
-                };
-              index = _;
-              left_inset = _;
-            }
-        | None ->
-            loop (idx + 1) acc rest)
-  in
-  loop 0 [] lines
 
 let draw_line grid ~(rect : Rect.t) ?style_override (ln : rendered_line) =
   if not (Rect.is_empty rect) then begin

@@ -129,34 +129,6 @@ let test_task_row_key_wire_names () =
     ; "unanswered_rejection" ]
     (List.map K.to_string K.all)
 
-(* ──────────────────────────────────────────────────────────── *)
-(* Completion_rejection_delivery                                 *)
-(* ──────────────────────────────────────────────────────────── *)
-
-module D = Shared_types.Completion_rejection_delivery
-
-let test_rejection_delivery_words () =
-  check (list string) "the two words a Task row carries"
-    [ "awaiting_delivery"; "delivered" ]
-    (List.map D.to_string D.all);
-  List.iter
-    (fun delivery ->
-      check bool "a word reads back as its own value" true
-        (D.of_string (D.to_string delivery) = Some delivery))
-    D.all;
-  check bool "another word is refused" true (D.of_string "read" = None)
-
-(* ──────────────────────────────────────────────────────────── *)
-(* Unanswered_rejection_key                                      *)
-(* ──────────────────────────────────────────────────────────── *)
-
-module U = Shared_types.Unanswered_rejection_key
-
-let test_unanswered_rejection_key_wire_names () =
-  check (list string) "the keys of a row's unanswered rejection"
-    [ "verification_id"; "authority"; "committed_at"; "delivery" ]
-    (List.map U.to_string U.all)
-
 let () =
   Random.self_init ();
   run "Shared_types" [
@@ -177,11 +149,5 @@ let () =
       test_case "names read back" `Quick test_task_row_key_names_read_back;
       test_case "other names are refused" `Quick test_task_row_key_refuses_other_names;
       test_case "wire names" `Quick test_task_row_key_wire_names;
-    ];
-    "Completion_rejection_delivery", [
-      test_case "words" `Quick test_rejection_delivery_words;
-    ];
-    "Unanswered_rejection_key", [
-      test_case "wire names" `Quick test_unanswered_rejection_key_wire_names;
     ];
   ]

@@ -1958,29 +1958,9 @@ let test_rich_media_pele_alphatex_and_playback () =
       Media_player.shutdown player;
       check bool "external video temp file is removed on Media_player.shutdown"
         false (Sys.file_exists tmp_video));
-  (* 14f. Media_player.active_playback idle & plan_youtube_open strict validation *)
+  (* 14f. Media_player.active_playback idle *)
   check bool "idle player reports active_playback = None" true
-    (Option.is_none (Media_player.active_playback player));
-  (match
-     Media_player.plan_youtube_open ~os:Media_player.Os_macos ~resolve:resolve_macos
-       ~video_id:"dQw4w9WgXcQ" ~start_s:90 ()
-   with
-  | Ok
-      (Media_player.Video_open
-        {
-          executable = "/usr/bin/open";
-          args = [ "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s" ];
-        }) ->
-      ()
-  | _ -> fail "expected Video_open for valid YouTube id + start_s");
-  check bool "plan_youtube_open rejects invalid video id" true
-    (Result.is_error
-       (Media_player.plan_youtube_open ~os:Media_player.Os_macos
-          ~resolve:resolve_macos ~video_id:"bad" ()));
-  check bool "plan_youtube_open rejects negative start_s" true
-    (Result.is_error
-       (Media_player.plan_youtube_open ~os:Media_player.Os_macos
-          ~resolve:resolve_macos ~video_id:"dQw4w9WgXcQ" ~start_s:(-5) ()))
+    (Option.is_none (Media_player.active_playback player))
 
 (* --- 15. Wave 2 A-L3 L1: 9-format Media_format sniffing, rendition wire decoders, Embed_document --- *)
 

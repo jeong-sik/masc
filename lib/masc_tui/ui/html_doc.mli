@@ -44,15 +44,6 @@ type document = {
   images : image list;
 }
 
-type workspace_image_anchor = {
-  path : string;
-  start_line : int;
-  rows : int;
-}
-(** Layout position of a rendered {!Workspace_media} image inside
-    {!render_lines} output, carrying its canonical workspace path, 0-based
-    first slot row, and reserved terminal row count. *)
-
 type rendered_line = {
   text : string;
   style : Style.t;
@@ -114,11 +105,6 @@ val render_lines :
 (** Project HTML source into CJK-safe wrapped terminal lines of at most [width]
     cells, with {!Cell_grid.document_image_part} slots for {!Workspace_media}
     images when [width >= min_workspace_image_width] and [image_rows > 0]. *)
-
-val workspace_image_anchors : rendered_line list -> workspace_image_anchor list
-(** Extract the 0-based line range [(start_line, rows)] and canonical
-    workspace path of every inline {!Workspace_media} image embedded in
-    {!render_lines} output, in document order. *)
 
 val draw_line :
   Cell_grid.t ->

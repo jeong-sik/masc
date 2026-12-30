@@ -331,12 +331,7 @@ val decode_keeper_sandbox_read :
   observed_at:Clock.Mono.t ->
   Yojson.Safe.t ->
   (keeper_sandbox_read, string) result
-
-val decode_keeper_sandbox :
-  observed_at:Clock.Mono.t ->
-  Yojson.Safe.t ->
-  (keeper_sandbox_response, string) result
-(** Decode GraphQL [Query.keeperSandbox] ([KeeperSandboxFound] or fail closed). *)
+(** Decode GraphQL [Query.keeperSandbox]. *)
 
 val encode_sandbox_probe_request :
   [ `All | `Keeper of string | `Ssh_pool of string ] -> Yojson.Safe.t

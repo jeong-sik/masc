@@ -1443,12 +1443,6 @@ let test_hit_map_probe_clipboard () =
     (String.starts_with ~prefix:"\x1b[>4;0m"
        (Terminal_out.leave_screen_seq ~keyboard));
 
-  (* Health 3-channel predicates *)
-  let attn = Health.Pending_ask { ask_id = "a1"; keeper = "k1" } in
-  Alcotest.(check bool) "Needs_attention requires human action" true
-    (Health.requires_human_action (Health.Needs_attention attn));
-  Alcotest.(check bool) "Healthy does not require human action" false
-    (Health.requires_human_action Health.Healthy);
   Alcotest.(check bool) "Reconnecting is not live transport" false
     (Health.is_transport_live
        (Health.Reconnecting

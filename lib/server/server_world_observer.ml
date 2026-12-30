@@ -267,16 +267,16 @@ let await_stop ~base_path ~clock ~caller ~uses_memory ~recheck coverage () =
 let answer ~base_path ~caller ?(report = fun _ _ -> ()) body =
   let* request = Evidence.read body |> Result.map_error invalid in
   let references = Evidence.references request in
-  let focus = Evidence.focus request in
+  let target = Evidence.target request in
   let* state = admitted caller in
   let* ledger = read_memory ~state ~caller (fun ~reads_keeper ->
-    Ledger.read ~base_path ~reads_keeper ~focus ~period:(Evidence.period request) references) in
+    Ledger.read ~base_path ~reads_keeper ~target ~period:(Evidence.period request) references) in
   let* scene = Evidence.prepare request ledger |> Result.map_error invalid in
   (* A model can wait for a seat, retry on another provider or finish after
      access was withdrawn. Never replace an old question's evidence in place. *)
   let recheck ~state coverage =
     read_memory ~state ~caller (fun ~reads_keeper ->
-      Ledger.recheck ~base_path ~reads_keeper ~focus references ledger coverage)
+      Ledger.recheck ~base_path ~reads_keeper ~target references ledger coverage)
   in
   let check coverage =
     let* state = admitted caller in

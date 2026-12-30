@@ -20,6 +20,20 @@ export type Selection = {
   readonly key: null
   readonly compareTo?: never
   readonly collection: true
+  /** Explicit result membership, independent of later edits to the list filter. */
+  readonly matches?: readonly string[]
+}
+
+export function sameSelection(a: Selection | null, b: Selection | null) {
+  if (!a || !b) return a === b
+  if (a.place !== b.place || a.key !== b.key || a.compareTo !== b.compareTo) return false
+  if (a.collection || b.collection) {
+    if (!a.collection || !b.collection) return false
+    if (!a.matches || !b.matches) return a.matches === b.matches
+    const keys = new Set(a.matches)
+    return keys.size === b.matches.length && b.matches.every(key => keys.has(key))
+  }
+  return a.key !== null || a.follow === b.follow
 }
 
 export function findFocus(scene: Scene, pick: Selection | null) {
@@ -48,7 +62,17 @@ export function laterChange(scene: Scene, focus: RecordView, target?: string) {
 /** A historical question only sees the chosen change. A comparison needs
  * both pinned records in the current read, even during a manual refresh. */
 export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
-  if (pick?.collection) return [...scene.memory.records]
+  if (pick?.collection) {
+    if (!pick.matches) return [...scene.memory.records]
+    const byKey = index(scene.memory)
+    const chosen: RecordView[] = []
+    for (const key of pick.matches) {
+      const row = byKey.get(key)
+      if (!row) return []
+      chosen.push(row)
+    }
+    return [...chosen, ...relatedMemory(scene, chosen)]
+  }
   if (pick) {
     const focus = findFocus(scene, pick)
     if (!focus) return []
@@ -56,7 +80,7 @@ export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
       const after = laterChange(scene, focus, pick.compareTo)
       return after ? [focus, after] : []
     }
-    return [...trail(scene, focus), ...participants(scene, focus), ...relatedMemory(scene, focus)]
+    return [...trail(scene, focus), ...participants(scene, focus), ...relatedMemory(scene, [focus])]
   }
   return PLACES_IN_ORDER.flatMap(place => scene[place].records)
 }
@@ -171,7 +195,7 @@ function positions(raw: unknown, rows: readonly RecordView[]) {
   })
 }
 
-function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | null): Story {
+function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | null, matches?: number): Story {
   const value = asRecord(raw)
   const text = asNonEmptyString(value?.text)
   const model = asNonEmptyString(value?.runtime_id)
@@ -188,6 +212,12 @@ function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | 
     throw new Error('선택한 기록의 출처를 확인할 수 없습니다.')
   }
   if (pick?.compareTo && sources.every(row => row !== rows[1])) throw new Error('비교할 두 변경을 모두 인용한 해설을 받지 못했습니다.')
+  if (matches !== undefined) {
+    const cited = new Set(sources)
+    if (!rows.slice(0, matches).some(row => cited.has(row))) {
+      throw new Error('선택한 검색 결과를 인용한 해설을 받지 못했습니다.')
+    }
+  }
   if (pick && selected.length !== rows.length) throw new Error('선택한 기록 일부가 해설에서 빠졌습니다.')
   // An older server does not say which uncited memories reached the
   // reviewer. Only show a set explicitly confirmed by the server.
@@ -214,13 +244,14 @@ const taskStatus: Record<TaskStatus, string> = {
 
 export function materials(scene: Scene, pick: Selection | null) {
   const focus = pick?.collection ? null : pick
+  const matches = pick?.collection ? pick.matches?.length : undefined
   return {
-    rows: evidence(scene, pick), focus, gaps: omissions(scene, pick?.place),
-    memoryPeriod: focus ? undefined : scene.memory.memoryPeriod,
+    rows: evidence(scene, pick), focus, matches, gaps: omissions(scene, pick?.place),
+    memoryPeriod: focus || matches !== undefined ? undefined : scene.memory.memoryPeriod,
   }
 }
 
-export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof materials>,
+export function narrate({ rows, focus, matches, gaps, memoryPeriod }: ReturnType<typeof materials>,
   theme: string, mode: Mode, question: string | null, signal: AbortSignal,
   report: (progress: ObservationProgress) => void) {
   const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
@@ -228,6 +259,7 @@ export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof m
   return postObservation({
     mode, theme, question, focus: focus ? 1 : null, incomplete: gaps.map(gap => gap.kind),
     ...(outside.length > 0 && { outside_view: outside }),
+    ...(matches !== undefined && { memory_matches: matches }),
     memory_range: memoryPeriod && { ...memoryPeriod.bounds, missing_evidence: memoryPeriod.missing },
     ...(focus?.compareTo && { compare_to: 2 }),
     evidence: rows.map(row => row.place === 'memory' ? { kind: row.place, ...row.address } : ({
@@ -236,5 +268,5 @@ export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof m
       actor: row.actor, at: row.at === null ? null : Math.trunc(row.at),
       ref: row.publicRef, next: row.next ? numbers.get(row.next) : undefined,
     })),
-  }, signal, report, raw => readStory(raw, rows, focus))
+  }, signal, report, raw => readStory(raw, rows, focus, matches))
 }

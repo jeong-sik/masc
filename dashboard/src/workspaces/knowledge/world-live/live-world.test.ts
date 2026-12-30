@@ -47,6 +47,7 @@ interface RequestBody {
   question: string | null
   focus: number | null
   incomplete: string[]
+  memory_matches?: number
   outside_view?: { kind: string; read_gap: boolean }[]
   memory_range?: { from_unix: number; to_unix: number; missing_evidence: number }
   evidence: { kind: string; title?: string; ref?: string; text?: string; state?: string; next?: number
@@ -1706,6 +1707,85 @@ it('offers the selected memory range alone, keeps search local and confirms a ch
   expect(host.requests[2]?.incomplete).toEqual([])
   expect(host.requests[2]?.evidence).toEqual([{ kind: 'memory', fact_id: 'wf-1', revision: 1 }])
   expect(host.requests).toHaveLength(3)
+})
+
+it('pins only the chosen changes, without sending the filter or claiming a complete period', async () => {
+  const { host, log, click, view } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  log.changes = [...log.changes, change(3, '부두 공사 종료')]
+  log.observedRev = 3
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 3건/ })
+  const search = view.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: '공사' } })
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '두 기록의 차이는?' } })
+  click('검색 결과 2건 선택')
+  fireEvent.change(search, { target: { value: '개방' } })
+  expect(view.getByRole('textbox', { name: /검색 결과 2건/ })).toHaveProperty('value', '두 기록의 차이는?')
+  log.changes = [...log.changes, change(4, '새 공사 일정')]
+  log.observedRev = 4
+  log.now = '2026-12-02T10:03:00Z'
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 4건/ })
+  expect(host.requests).toEqual([])
+  host.answer = async () => reply('시작과 종료', [1, 2], [1, 2], ['selector'])
+  click('물어보기')
+  await view.findByText('시작과 종료')
+  expect(host.requests).toHaveLength(1)
+  const asked = host.requests[0]!
+  expect(asked).toMatchObject({ focus: null, memory_matches: 2 })
+  expect(asked.evidence).toEqual([{ kind: 'memory', seq: 3 }, { kind: 'memory', seq: 1 }])
+  expect(asked.memory_range).toBeUndefined()
+  expect(JSON.stringify(asked)).not.toContain('공사')
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '한 번 더 확인해 줘' } })
+  log.changes = log.changes.filter(row => row.seq !== 1)
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· 월드 메모리 · 3건/ })
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  fireEvent.submit(view.getByRole('textbox').closest('form')!)
+  expect(host.requests).toHaveLength(1)
+  click('검색 결과 1건 선택')
+  host.answer = async () => reply('개방을 알렸습니다.', [1], [1], ['selector'])
+  click('물어보기')
+  await view.findByText('개방을 알렸습니다.')
+  expect(host.requests[1]?.evidence).toEqual([{ kind: 'memory', seq: 2 }])
+  expect(host.requests[1]?.question).toBe('한 번 더 확인해 줘')
+})
+
+it('keeps a filtered reader question grounded in its matches, with direct objections and no review data', async () => {
+  resetRouterForTests(ROUTE.knowledgeMemory)
+  const { host, click, view } = openWorld({ revision: 4, initial: {
+    claims: [
+      { claimId: 'a', revision: 4, updatedSeq: 3, claim: '야간 출입 허용' },
+      { claimId: 'b', revision: 2, updatedSeq: 2, claim: '밤에는 출입 금지' },
+      { claimId: 'c', revision: 1, updatedSeq: 1, claim: '주차장 공사' },
+    ],
+    edges: [{ fromFactId: 'b', toFactId: 'a', kind: 'CONTRADICTS', createdSeq: 4 }],
+    myReviews: [mark(1), mark(2), mark(3, 'LATER', 1)],
+  } })
+  const filter = await view.findByRole('combobox', { name: '내 표시로 거르기' })
+  fireEvent.change(filter, { target: { value: 'LATER' } })
+  click('AI에 질문')
+  click('검색 결과 1건 선택')
+  expect(host.requests).toEqual([])
+  host.answer = async () => reply('연결 자료에만 기댄 답', [2], [1, 2], ['selector'])
+  click('지금 해설')
+  await view.findByRole('alert')
+  expect(view.queryByText('연결 자료에만 기댄 답')).toBeNull()
+  const asked = host.requests[0]!
+  expect(asked.memory_matches).toBe(1)
+  expect(asked.evidence).toEqual([
+    { kind: 'memory', fact_id: 'a', revision: 4 },
+    { kind: 'memory', fact_id: 'b', revision: 2 },
+  ])
+  expect(JSON.stringify(asked)).not.toContain('LATER')
+  expect(host.writes).toEqual([])
+  host.answer = async () => reply('두 기록이 엇갈립니다.', [1, 2], [1, 2], ['selector'])
+  click('지금 해설')
+  await view.findByText('두 기록이 엇갈립니다.')
+  click('기억 전체 선택')
+  expect(view.getByRole('button', { name: '기억 전체 선택', pressed: true })).toBeTruthy()
+  expect(host.requests).toHaveLength(2)
 })
 
 it('separates a reviewed memory from the citation and rejects review outside the selected set', async () => {

@@ -25,7 +25,7 @@ type input = Observed of record | Stored of Ledger.reference
 type request =
   { scope : (string * Yojson.Safe.t) list
   ; inputs : input array
-  ; mandatory : int list
+  ; target : Ledger.target
   ; incomplete : kind list
   ; period : Ledger.period option
   }
@@ -33,7 +33,7 @@ type request =
 type t =
   { context : (string * Yojson.Safe.t) list
   ; rows : record array
-  ; required : int list
+  ; target : Ledger.target
   }
 
 type page = { first : int; last : int }
@@ -269,7 +269,7 @@ let read body =
   let* _ =
     Fields.object_fields ~context:"world observation"
       ~required:[ "mode"; "theme"; "question"; "focus"; "evidence"; "incomplete" ]
-      ~optional:[ "compare_to"; "memory_range"; "outside_view" ] json
+      ~optional:[ "compare_to"; "memory_range"; "outside_view"; "memory_matches" ] json
   in
   let* period = read_period json in
   let* mode = Fields.required_string_field json "mode" in
@@ -289,13 +289,21 @@ let read body =
   let* rows = Fields.required_list_field json "evidence" in
   let* rows = Fields.decode_list "evidence" record rows in
   let rows = Array.of_list rows in
-  let* required =
-    match focus, compare_to with
-    | None, None -> Ok []
-    | Some n, None when valid rows n -> Ok [ n ]
-    | Some 1, Some 2 when Array.length rows = 2
-                         && Array.for_all (function Stored _ -> true | Observed _ -> false) rows ->
-      Ok [ 1; 2 ]
+  let stored_only () = Array.for_all (function Stored _ -> true | Observed _ -> false) rows in
+  let* matches =
+    if List.mem_assoc "memory_matches" fields
+    then Result.map Option.some (Fields.required_int_field json "memory_matches")
+    else Ok None
+  in
+  let* target =
+    match focus, compare_to, matches with
+    | None, None, None -> Ok Ledger.Scene
+    | Some n, None, None when valid rows n -> Ok (Ledger.Pinned n)
+    | Some 1, Some 2, None when Array.length rows = 2 && stored_only () ->
+      Ok (Ledger.Compare (1, 2))
+    | None, None, Some n when valid rows n && stored_only () && Option.is_none period
+                              && List.for_all (fun gap -> gap = Memory) incomplete ->
+      Ok (Ledger.Matches n)
     | _ -> Error "the focus or comparison does not match the records"
   in
   if Array.length rows = 0
@@ -318,12 +326,12 @@ let read body =
       ; "question", Json_encode.option (fun text -> string (mask text)) words
       ; "focus", Json_encode.option integer focus
       ; "compare_to", Json_encode.option integer compare_to
-      ] @ limits
+      ] @ optional "memory_matches" integer matches @ limits
     in
-    { scope = context; inputs = rows; mandatory = required; incomplete; period })
+    { scope = context; inputs = rows; target; incomplete; period })
 ;;
 
-let focus request = match request.mandatory with [] -> None | n :: _ -> Some n
+let target (request : request) = request.target
 let period request = request.period
 
 let references request =
@@ -346,8 +354,8 @@ let prepare request ledger =
   in
   let* rows = resolve [] 0 in
   let* () =
-    match request.mandatory with
-    | [ earlier; later ] when not (Ledger.can_compare ledger ~earlier ~later) ->
+    match request.target with
+    | Compare (earlier, later) when not (Ledger.can_compare ledger ~earlier ~later) ->
       Error "a comparison needs two ordered changes to one memory"
     | _ -> Ok ()
   in
@@ -371,11 +379,14 @@ let prepare request ledger =
   let incomplete = "incomplete", `List (List.map (fun k -> string (kind_name k)) gaps) in
   if not (Array.for_all (linked rows) rows) then Error "invalid paths"
   else Ok { context = ("counts", `List (counts rows)) :: incomplete :: scope
-          ; rows; required = request.mandatory }
+          ; rows; target = request.target }
 ;;
 
-let catalog scene =
-  if List.is_empty scene.required then Some { first = 1; last = Array.length scene.rows } else None
+let catalog (scene : t) =
+  match scene.target with
+  | Scene -> Some { first = 1; last = Array.length scene.rows }
+  | Matches last -> Some { first = 1; last }
+  | Pinned _ | Compare _ -> None
 ;;
 
 let split { first; last } =
@@ -469,10 +480,14 @@ let objections scene sources =
   Positions.diff seen (Positions.of_list sources) |> Positions.elements
 ;;
 
-let narrate scene selected =
-  let selected =
-    if List.is_empty scene.required then selected
-    else List.init (Array.length scene.rows) succ
+let narrate (scene : t) selected =
+  let selected, grounded =
+    match scene.target with
+    | Scene -> selected, (fun _ -> true)
+    | Matches count -> selected, List.exists (fun n -> n <= count)
+    | Pinned n -> List.init (Array.length scene.rows) succ, List.mem n
+    | Compare (first, last) ->
+      [first; last], (fun sources -> List.mem first sources && List.mem last sources)
   in
   let allowed = Positions.of_list selected in
   step scene ~coverage:(Ledger.Used selected) ~stage:Narrate
@@ -481,8 +496,8 @@ let narrate scene selected =
     (fun json ->
       let* text = nonblank json "text" in
       let* sources = citation_numbers ~allowed:(fun n -> Positions.mem n allowed) json in
-      if List.is_empty sources || not (List.for_all (fun n -> List.mem n sources) scene.required)
-      then Error "expected citations including the focus and both ends of a comparison"
+      if List.is_empty sources || not (grounded sources)
+      then Error "expected citations grounded in the requested records"
       else
         let objections = objections scene sources in
         let extra = List.filter (fun n -> not (Positions.mem n allowed)) objections in

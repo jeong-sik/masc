@@ -66,8 +66,11 @@ export function currentMemory(now: WorldMemoryNow): District {
     memoryScope: 'current' }
 }
 
-export function relatedMemory(scene: Scene, row: RecordView) {
-  if (row.place !== 'memory' || !row.peers?.length) return []
-  const keys = new Set(row.peers.map(p => p.key))
-  return scene.memory.records.filter(other => keys.has(other.key))
+export function relatedMemory(scene: Scene, chosen: readonly RecordView[]) {
+  const keys = new Set<string>()
+  for (const row of chosen) {
+    if (row.place === 'memory') for (const peer of row.peers ?? []) keys.add(peer.key)
+  }
+  for (const row of chosen) keys.delete(row.key)
+  return keys.size ? scene.memory.records.filter(other => keys.has(other.key)) : []
 }

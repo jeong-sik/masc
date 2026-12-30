@@ -12,17 +12,10 @@ import { Guide, type Citation } from './guide'
 import { draftAfterSelection, memoryRange, type Draft } from './question-target'
 import { Inspector } from './inspector'
 import { choose, legendFor, openPlace, VOICES, WorldMap } from './map'
-import type { Selection } from './narration'
+import { sameSelection, type Selection } from './narration'
 import { readingScene } from './scene'
 import { useScene, type LiveWorldProps } from './use-scene'
 import './live-world.css'
-
-function sameSelection(a: Selection | null, b: Selection | null) {
-  if (!a || !b) return a === b
-  if (a.place !== b.place || a.key !== b.key || a.compareTo !== b.compareTo) return false
-  if (a.collection || b.collection) return a.collection === b.collection
-  return a.key !== null || a.follow === b.follow
-}
 
 export function LiveWorld(props: LiveWorldProps) {
   const { scope: memoryScope, setScope: setMemoryScope } = props
@@ -117,7 +110,7 @@ export function LiveWorld(props: LiveWorldProps) {
             setMemoryScope(scope)
             // Keep an unfinished question bound until the reader explicitly
             // chooses a replacement. Changing scope must never start a call.
-            if (pick?.place === 'memory' && !pick.collection) setPick({ place: 'memory', key: null })
+            if (pick?.place === 'memory' && (!pick.collection || pick.matches)) setPick({ place: 'memory', key: null })
           }}>
           <option value="changes">기간 내 변경</option>
           <option value="current">현재 공유 기억</option>
@@ -133,7 +126,7 @@ export function LiveWorld(props: LiveWorldProps) {
     </header>
     <div ref=${map}><${WorldMap} ...${view} citation=${citation} /></div>
     <div className="wl-reading">
-      <${Inspector} key=${pick?.place ?? 'all'} ...${view} searchRef=${search}
+      <${Inspector} key=${pick?.place ?? 'all'} ...${view} searchRef=${search} canAsk=${canAsk}
         showConflicts=${() => jumpTo(conflicts.current)} />
       ${reading && html`<div tabIndex=${-1} ref=${conflicts} className="wl-conflicts"><${CuratorConflicts} /></div>`}
       ${canAsk ? html`<${Guide} key=${JSON.stringify([picture, selection, pick?.collection ? memoryRange(scene)

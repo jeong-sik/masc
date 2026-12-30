@@ -417,6 +417,7 @@ let publish ~config ~actor ~artifact_id ~body =
             ~optional:
               [ "target"
               ; "draft_revision"
+              ; "recover_publication"
               ; "title"
               ; "summary"
               ; "task_id"
@@ -445,6 +446,15 @@ let publish ~config ~actor ~artifact_id ~body =
           Json_decode_fields.Typed.required_int_range_field
             json "draft_revision" ~min:0 ~max:max_safe_int
         in
+        let* recover_publication =
+          if List.mem_assoc "recover_publication" fields then
+            let* revision =
+              Json_decode_fields.Typed.required_int_range_field
+                json "recover_publication" ~min:1 ~max:max_safe_int
+            in
+            Ok (Some revision)
+          else Ok None
+        in
         let* title =
           Json_decode_fields.Typed.optional_nonblank_utf8_field json "title"
         in
@@ -453,7 +463,7 @@ let publish ~config ~actor ~artifact_id ~body =
         in
         let* task_id = parse_link_update "task_id" fields json in
         let* goal_id = parse_link_update "goal_id" fields json in
-        Ok (target, draft_revision, title, summary, task_id, goal_id)
+        Ok (target, draft_revision, recover_publication, title, summary, task_id, goal_id)
       in
       (match parsed with
        | Error err ->
@@ -461,11 +471,11 @@ let publish ~config ~actor ~artifact_id ~body =
            (Server_refusal.of_decode_error
               ~code:Server_refusal.Code.(Draft Invalid_draft_publish)
               err)
-       | Ok (target, draft_revision, title, summary, task_id, goal_id) ->
+       | Ok (target, draft_revision, recover_publication, title, summary, task_id, goal_id) ->
          match
            Systhread_host.run ~label:__FUNCTION__ (fun () ->
              Store.publish ~base_path:config.Workspace.base_path ~actor ~target
-               ~draft_revision ?title ?summary ~task_id ~goal_id ())
+               ~draft_revision ?recover_publication ?title ?summary ~task_id ~goal_id ())
          with
          | Store.Published { publication; draft; already_current } ->
            let status = if already_current then `OK else `Created in
@@ -474,6 +484,7 @@ let publish ~config ~actor ~artifact_id ~body =
                `Assoc
                  [ "status", `String "published"
                  ; "already_current", `Bool already_current
+                 ; "draft_revision", `Int draft_revision
                  ; "artifact",
                    Published_artifact.summary_to_json
                      ~id:draft.target.artifact_id publication
@@ -495,12 +506,14 @@ let publish ~config ~actor ~artifact_id ~body =
            refusal
              ~fields:
                [ "status", `String "base_uncertain"
+               ; "target", Draft.target_to_json target
+               ; "draft_revision", `Int draft_revision
                ; "publication", `Int publication
                ]
              Server_refusal.Code.(Draft Base_uncertain)
              (Printf.sprintf
-                "publication revision %d succeeded, but draft base update did not complete; retry the identical publish request"
-                publication)
+                 "publication revision %d succeeded, but the draft base update was not confirmed. Repeat the same request with recover_publication set to %d"
+                 publication publication)
          | Store.Publish_invalid msg ->
            refusal Server_refusal.Code.(Draft Invalid_draft_publish) msg
          | Store.Publish_missing ->

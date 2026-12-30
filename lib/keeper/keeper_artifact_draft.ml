@@ -25,6 +25,7 @@ type command =
   | Publish of
       { target : Draft.target
       ; draft_revision : int
+      ; recover_publication : int option
       ; title : string option
       ; summary : string option
       ; task_id : Published_artifact.link_update
@@ -165,6 +166,7 @@ let parse ~is_keeper json =
         [ "action"
         ; "target"
         ; "draft_revision"
+        ; "recover_publication"
         ; "title"
         ; "summary"
         ; "task_id"
@@ -174,11 +176,17 @@ let parse ~is_keeper json =
     in
     let* target = req_target fields in
     let* draft_revision = safe_int ~min:0 "draft_revision" fields in
+    let* recover_publication =
+      if List.mem_assoc "recover_publication" fields then
+        let* revision = safe_int ~min:1 "recover_publication" fields in
+        Ok (Some revision)
+      else Ok None
+    in
     let* title = Published_artifact.optional_text "title" fields in
     let* summary = Published_artifact.optional_text "summary" fields in
     let* task_id = Published_artifact.link_update "task_id" fields in
     let* goal_id = Published_artifact.link_update "goal_id" fields in
-    Ok (Publish { target; draft_revision; title; summary; task_id; goal_id })
+    Ok (Publish { target; draft_revision; recover_publication; title; summary; task_id; goal_id })
 
 let published_document json =
   match parse ~is_keeper:(fun (_ : Keeper_id.Keeper_name.t) -> false) json with
@@ -551,10 +559,10 @@ let handle ?is_keeper ?renderer ~base_path ~public_base ~keeper ~args () =
               | other -> other
             in
             ok_result ~base_path start_time payload))
-     | Publish { target; draft_revision; title; summary; task_id; goal_id } ->
+     | Publish { target; draft_revision; recover_publication; title; summary; task_id; goal_id } ->
        (match
           Store.publish ~base_path ~actor:keeper ~target ~draft_revision
-            ?title ?summary ~task_id ~goal_id ()
+            ?recover_publication ?title ?summary ~task_id ~goal_id ()
         with
         | Store.Published { publication; draft; already_current } ->
           Eio.Cancel.protect (fun () ->
@@ -562,6 +570,7 @@ let handle ?is_keeper ?renderer ~base_path ~public_base ~keeper ~args () =
               (`Assoc
                  ([ "status", `String "published"
                   ; "already_current", `Bool already_current
+                  ; "draft_revision", `Int draft_revision
                   ; Discovery.latest_read_field ~id:draft.target.artifact_id
                   ; "artifact",
                     Published_artifact.summary_to_json
@@ -593,10 +602,12 @@ let handle ?is_keeper ?renderer ~base_path ~public_base ~keeper ~args () =
             ~effect_disposition:Tool_result.Effect_outcome_unknown
             ~message:
               (Printf.sprintf
-                 "Publication revision %d succeeded, but updating the draft base did not complete. Retry the exact publish call to record the base idempotently."
-                 publication)
+                 "Publication revision %d succeeded. To finish recording the draft base, repeat the same publish call with recover_publication set to %d."
+                 publication publication)
             (`Assoc
                [ "status", `String "base_uncertain"
+               ; "target", Draft.target_to_json target
+               ; "draft_revision", `Int draft_revision
                ; "publication", `Int publication
                ])
         | Store.Publish_invalid msg -> fail Tool_result.Policy_rejection msg

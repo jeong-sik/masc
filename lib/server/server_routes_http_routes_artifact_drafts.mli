@@ -58,6 +58,10 @@ val publish :
   artifact_id:string ->
   body:string ->
   response
+(** [draft_revision] identifies the rendered snapshot, and [rev] is the
+    possibly newer draft head. After [base_uncertain], repeat the request
+    with [recover_publication] set to the returned publication number to
+    finish only that publication's base update. *)
 
 val export_draft :
   ?runner:Document_renderer.runner ->

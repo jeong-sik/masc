@@ -46,8 +46,9 @@ records a mention receipt. Accept applies a pending proposal atomically only
 while the quote anchor resolves uniquely (anchored).
 publish renders the requested draft_revision to Markdown, publishes the next
 artifact revision, and records the new base_publication in the draft. If
-base_uncertain is returned, retrying the same publish call records the draft
-base idempotently without publishing a duplicate revision."""
+base_uncertain is returned, repeat the same call with recover_publication set
+to the reported publication number. This checks the published content and
+records the base without creating another revision."""
 
 [[params]]
 name = "action"
@@ -223,6 +224,12 @@ minimum = 0
 description = "publish: exact draft revision to render and publish."
 
 [[params]]
+name = "recover_publication"
+type = "integer"
+minimum = 1
+description = "After base_uncertain, record only the indicated existing publication as the draft base. Reuse the original target, draft_revision and metadata."
+
+[[params]]
 name = "title"
 type = "string"
 description = "publish: optional updated publication title (defaults to latest published title)."
@@ -245,34 +252,34 @@ description = "publish: optional Goal reference to bind (omit to preserve previo
 [[one_of]]
 description = "Find published artifacts across the current workspace."
 required = ["query"]
-forbidden = ["artifact_id", "revision", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+forbidden = ["artifact_id", "revision", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "recover_publication", "title", "summary", "task_id", "goal_id"]
 
 [[one_of]]
 description = "Read the latest published revision of an existing artifact."
 required = ["artifact_id"]
-forbidden = ["query", "cursor", "revision", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+forbidden = ["query", "cursor", "revision", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "recover_publication", "title", "summary", "task_id", "goal_id"]
 
 [[one_of]]
 description = "Open a published Markdown artifact revision as a shared block draft."
 required = ["artifact_id", "revision"]
-forbidden = ["query", "cursor", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+forbidden = ["query", "cursor", "target", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "recover_publication", "title", "summary", "task_id", "goal_id"]
 
 [[one_of]]
 description = "Read the shared block draft (full or compact delta since a revision)."
 required = ["target"]
-forbidden = ["query", "cursor", "artifact_id", "revision", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "expected", "request", "ops", "answering", "discussion_request", "draft_revision", "recover_publication", "title", "summary", "task_id", "goal_id"]
 
 [[one_of]]
 description = "Submit an atomic batch of block edits with 3-way merge."
 required = ["target", "expected", "request", "ops"]
-forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "discussion_request", "draft_revision", "title", "summary", "task_id", "goal_id"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "discussion_request", "draft_revision", "recover_publication", "title", "summary", "task_id", "goal_id"]
 
 [[one_of]]
 description = "Post, reply to, resolve, reopen, accept, or reject a block-anchored comment thread."
 required = ["target", "discussion_request"]
-forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "expected", "request", "ops", "answering", "draft_revision", "title", "summary", "task_id", "goal_id"]
+forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "expected", "request", "ops", "answering", "draft_revision", "recover_publication", "title", "summary", "task_id", "goal_id"]
 
 [[one_of]]
-description = "Publish a shared draft revision as the next artifact publication."
+description = "Publish a draft revision or finish recording a specific publication."
 required = ["target", "draft_revision"]
 forbidden = ["query", "cursor", "artifact_id", "revision", "blocks", "since", "expected", "request", "ops", "answering", "discussion_request"]

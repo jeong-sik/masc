@@ -210,6 +210,7 @@ val publish :
   actor:string ->
   target:Artifact_draft.target ->
   draft_revision:int ->
+  ?recover_publication:int ->
   ?title:string ->
   ?summary:string ->
   ?task_id:Published_artifact.link_update ->
@@ -220,8 +221,11 @@ val publish :
     revision of [target.artifact_id] and append a [Published] entry to the
     draft. Returns [Publication_moved] when an external publication advanced
     past [base_publication], and [Base_uncertain] if publication succeeded but
-    recording [Published] in the draft failed (idempotently recoverable by
-    retrying the same call). An external publication one past the base with
+    recording [Published] in the draft failed. With [recover_publication] the
+    caller can record the exact existing publication or confirm its base.
+    Recovery cannot create a new revision. It checks the latest publication,
+    rendered snapshot and supplied metadata before touching the draft.
+    An external publication one past the base with
     this same body is [Publication_moved] only when the call names a title,
     summary or link it does not have; a call that names none adopts it as the
     draft's base. *)

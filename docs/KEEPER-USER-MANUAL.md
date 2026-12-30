@@ -2002,8 +2002,12 @@ resolve it, then send a new `edit` with `expected` set to the returned
 
 `action: "publish"` with `target` and `draft_revision` publishes that draft as
 the artifact's next revision and moves the draft's `base_publication` to it. If
-the result is `base_uncertain`, send the same call again: it records the base and
-does not publish the revision twice. If someone else has published one revision
+the result is `base_uncertain`, keep the original target, draft revision and
+metadata. Repeat the call with `recover_publication` set to the returned
+`publication` number. Recovery checks that revision and never publishes a new
+one. If the latest revision moved, read it before deciding what to publish.
+
+If someone else has published one revision
 whose body is exactly this draft's text, a call that names a `title`, `summary`,
 `task_id` or `goal_id` it does not have answers `publication_moved`. Publish once
 without those four to take that revision as the draft's base, then publish with

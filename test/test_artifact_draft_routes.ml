@@ -183,6 +183,28 @@ let test_delta_sibling_insert_noop_move_and_sse () =
   in
   Alcotest.(check string) "mismatched generation returns full" "full"
     (member "mode" fallback.json |> text);
+  let publish draft_revision extra =
+    Routes.publish ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string
+               (`Assoc (("draft_revision", `Int draft_revision) :: ("target", target) :: extra)))
+  in
+  let recovery revision = [ "recover_publication", revision ] in
+  List.iter (fun invalid ->
+    Alcotest.(check bool) "invalid recovery cannot become a publish" true
+      ((publish 1 (recovery invalid)).status = `Bad_request))
+    [ `Null; `Int 0; `String "1" ];
+  let published = publish 1 [] in
+  Alcotest.(check bool) "new publication" true (published.status = `Created);
+  Alcotest.(check int) "rendered snapshot" 1 (member "draft_revision" published.json |> int_of);
+  Alcotest.(check int) "draft already advanced" 2 (member "rev" published.json |> int_of);
+  Alcotest.(check int) "first change published once" 2
+    (member "base_publication" published.json |> int_of);
+  Alcotest.(check bool) "different body cannot be republished in recovery" true
+    ((publish 0 (recovery (`Int 2))).status = `Bad_request);
+  let confirmed = publish 1 (recovery (`Int 2)) in
+  Alcotest.(check bool) "existing publication confirmed" true (confirmed.status = `OK);
+  Alcotest.(check int) "no revision created" 2
+    (member "base_publication" confirmed.json |> int_of);
   (* SSE invalidation emitted for Artifact_draft scoped to Artifact id *)
   let matching_sse =
     List.filter

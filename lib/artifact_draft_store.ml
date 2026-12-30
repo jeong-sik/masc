@@ -921,6 +921,7 @@ let publish_impl
     ~actor
     ~(target : Draft.target)
     ~draft_revision
+    ?recover_publication
     ?title
     ?summary
     ?(task_id = Published_artifact.Unspecified)
@@ -960,6 +961,9 @@ let publish_impl
                    let draft = Draft.current history in
                    if not (Draft.equal_target target draft.target) then
                      Base_uncertain { publication = pub_rev.revision }
+                   else if Option.is_some recover_publication
+                           && draft.base_publication > pub_rev.revision
+                   then Publication_moved { latest = draft.base_publication }
                    else if draft.base_publication >= pub_rev.revision then
                      Published
                        { publication = pub_rev
@@ -1011,9 +1015,15 @@ let publish_impl
                       && link_unchanged task_id latest.task_id
                       && link_unchanged goal_id latest.goal_id
                     in
-                    if latest.revision = initial_draft.base_publication + 1
-                       && Agent_core_sha256.equal latest.body.sha256 rendered_sha256
-                       && metadata_unchanged
+                    let recovery_moved =
+                      Option.fold ~none:false
+                        ~some:(fun expected -> expected <> latest.revision)
+                        recover_publication
+                    in
+                    if recovery_moved then Publication_moved { latest = latest.revision }
+                    else if latest.revision = initial_draft.base_publication + 1
+                            && Agent_core_sha256.equal latest.body.sha256 rendered_sha256
+                            && metadata_unchanged
                     then
                       (* Idempotent recovery after Base_uncertain: publication
                          already landed; only record the Published line in the
@@ -1038,6 +1048,8 @@ let publish_impl
                                  (Agent_core_sha256.equal latest.body.sha256
                                     initial_draft.base_sha256)
                     then Publication_moved { latest = latest.revision }
+                    else if Option.is_some recover_publication then
+                      Publish_invalid "the requested draft and metadata do not match the publication to recover"
                     else
                       let effective_title =
                         match title with Some t -> t | None -> latest.title
@@ -1085,6 +1097,7 @@ let publish
     ~actor
     ~target
     ~draft_revision
+    ?recover_publication
     ?title
     ?summary
     ?task_id
@@ -1096,6 +1109,7 @@ let publish
     ~actor
     ~target
     ~draft_revision
+    ?recover_publication
     ?title
     ?summary
     ?task_id

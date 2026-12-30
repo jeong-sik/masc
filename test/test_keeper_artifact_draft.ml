@@ -219,6 +219,22 @@ let test_full_keeper_draft_workflow () =
     (member "status" published |> text);
   Alcotest.(check int) "base_publication advanced to 2" 2
     (member "base_publication" published |> int_of);
+  Alcotest.(check int) "published snapshot" 2
+    (member "draft_revision" published |> int_of);
+  let recover revision publication =
+    call
+      (`Assoc
+         [ "action", `String "publish"
+         ; "target", target
+         ; "draft_revision", `Int revision
+         ; "recover_publication", publication
+         ])
+  in
+  expect_failure ~expected_class:Tool_result.Policy_rejection (recover 0 `Null);
+  expect_failure ~expected_class:Tool_result.Policy_rejection (recover 0 (`Int 2));
+  let recovered = recover 2 (`Int 2) |> success in
+  Alcotest.(check int) "recovery preserved publication" 2
+    (member "base_publication" recovered |> int_of);
   let latest = call (member "read_latest" published) |> success |> member "artifact" in
   Alcotest.(check string) "draft receipt reads the edited document" artifact.id
     (member "id" latest |> text);

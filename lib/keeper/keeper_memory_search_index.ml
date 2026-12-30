@@ -33,6 +33,20 @@ let with_database db f =
    on each query. *)
 let compile_query query = Fts5_query.words (String_util.query_tokens query)
 
+module Query_key = struct
+  type t = (string option * (string * int) list) option
+
+  let of_text text =
+    compile_query text |> Option.map (fun (words : Fts5_query.words) ->
+      (* Our trigram table is case insensitive. Preserve phrase order
+         and multiplicity. For short words use the scorer's exact counts.
+         The key is for comparison only, never an expression to execute. *)
+      Option.map String.lowercase_ascii words.matching, Fts5_query.short_terms words)
+  ;;
+
+  let compare : t -> t -> int = Stdlib.compare
+end
+
 let populate db ~positions texts =
   Sql.run_each db ~operation:"insert memory text"
     "INSERT INTO memory_search(ordinal, owner, claim, subject_position) VALUES (?1, ?2, ?3, ?4)"

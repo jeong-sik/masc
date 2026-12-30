@@ -128,6 +128,41 @@ let test_no_change_does_not_render_or_search () =
   (match result with Ok None -> () | Ok (Some _) | Error _ -> Alcotest.fail "no change built a request");
   Alcotest.(check int) "render was not called" 0 !render_calls
 
+let test_query_identity_at_the_result_limit () =
+  let module Index = Masc.Keeper_memory_search_index in
+  let module Limits = Masc.World_memory_search in
+  let subject = pending "port" "PIER A1 야간" in
+  let variant = "야간  pier\ta1" and repeated = "pier A1 야간 A1" in
+  let peer = pending "pilot" "Pier A1" and translation = pending "dock" "Overnight mooring" in
+  let texts = [peer.claim; translation.claim; "야간"; "pier"; "a1"] in
+  (match Index.rank_many ~queries:[subject.claim; variant; repeated] texts with
+   | Ok [first; same; extra] ->
+     Alcotest.(check bool) "the two spellings give identical ordinals and scores" true
+       (first <> [] && first = same);
+     Alcotest.(check bool) "repetition changes the actual scores" true (first <> extra)
+   | Ok _ -> Alcotest.fail "missing query scores"
+   | Error err -> Alcotest.fail (Index.error_to_string err));
+  let selected = ["new", subject] in
+  let depth = Limits.max_limit / 2 in
+  let search = searches selected
+      [lookup "new" depth [variant; "mooring"; "MOORING"]] in
+  let batch = get (Request.prepare ~search ~render ~ledger:Ledger.empty
+      ~current:[subject; peer; translation] ~pending:[subject] ~previous_claims:Ledger.Fact_map.empty
+      ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+  Alcotest.(check int) "one original and one translation" 2 batch.index_stats.queries_executed;
+  (match batch.rows with
+   | [row] ->
+     Alcotest.(check bool) "the translation still reaches the classifier" true
+       (row.neighbors = [peer; translation])
+   | _ -> Alcotest.fail "expected one selected subject");
+  let refused depth expressions = Result.is_error (decode selected [lookup "new" depth expressions]) in
+  Alcotest.(check bool) "different term counts still need separate results" true
+    (refused depth [repeated; "mooring"]);
+  Alcotest.(check bool) "a repeated long phrase is not folded either" true
+    (refused Limits.max_limit [subject.claim ^ " PIER"]);
+  Alcotest.(check bool) "duplicate input still consumes the word allowance" true
+    (refused 1 (List.init (Limits.max_words + 1) (fun _ -> "pier")))
+
 let test_searches_reach_sources_by_identity () =
   let dock = pending "port" "야간 계류 허용" and signal = pending "port" "등대 수리" in
   let local = pending "port" "overnight berthing" in
@@ -622,6 +657,8 @@ let () =
                          test_no_change_does_not_render_or_search
                        ; Alcotest.test_case "alternate wording finds sources across a frame cut" `Quick
                          test_searches_reach_sources_by_identity
+                       ; Alcotest.test_case "equivalent searches leave room for a translation" `Quick
+                         test_query_identity_at_the_result_limit
                        ; Alcotest.test_case "selected sources leave search depth to other evidence" `Quick
                          test_selected_do_not_consume_search_depth
                        ; Alcotest.test_case "one available neighbor carries the distinctive evidence" `Quick

@@ -40,5 +40,7 @@ val decode
   -> (t, string) result
 (** Exactly one plan per selected fact. Resolve by id, independent of answer
     order. Reject malformed terms, non-positive result counts and plans above
-    the host's shared-memory query or result limits before ranking. An explicit
+    the host's shared-memory query or result limits before ranking. Count all
+    supplied words and bytes, but charge each distinct index query once per
+    subject. The original and then the first spelling take precedence. An explicit
     empty alternatives list still requests the original search. *)

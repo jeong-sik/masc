@@ -19,6 +19,10 @@ type words =
 val words : string list -> words option
 (** [None] when there is no word. *)
 
+val short_terms : words -> (string * int) list
+(** The short terms and multiplicities used by both scoring paths, in
+    their accumulation order. ASCII case variants share one count. *)
+
 val scored_documents : table:string -> select:string -> words -> string * Sqlite3.Data.t list
 (** One statement and its bindings. Supply static SQL for [table] and
     [select] (SELECT through the last column, qualifying rowid). Each

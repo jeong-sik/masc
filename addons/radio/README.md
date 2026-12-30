@@ -1073,7 +1073,8 @@ active. The count is in half-second windows. The most recent range is
 in seconds from the start of encoding. When both sides are quiet the
 count stays unchanged. During pauses within the same approved recording,
 the station preserves the last warning for all consoles. A healthy window
-clears it even if the console did not poll during that window. A cut,
+clears it even if the console did not poll during that window. Shortening
+the scheduled end of the same recording preserves the warning. A cut,
 loss of approval or colour bars also clear the reminder. A warning
 measured across a cut counts for that window only.
 Panning can be intentional and shorter gaps can fall
@@ -1105,8 +1106,11 @@ voice paired with an answered invitation whose host has spoken can use
 its reply grant. Prepared answers, overlapping responses, stage media
 and ineligible recordings stay out of the output. An approved local file that
 changes mid-track goes silent. A mute block lasts one video frame.
-Withdrawing an answer stops an HLS transmission that has carried that
-answer, including access to older fragments from the same transmission.
+A panel answer can be withdrawn while its first audible block is waiting
+for the matching picture. From the time the sender selects that block,
+withdrawal stops the HLS transmission and closes access to its older
+fragments. After writing the picture, the sender checks for withdrawal
+again before it starts writing the audio.
 Start a new transmission without the withdrawn recording. The independent
 picture monitor can stay open. A receiver may still have buffered or
 downloaded media. The station cannot recall those bytes.

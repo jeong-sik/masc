@@ -829,12 +829,25 @@ class LocalStudio(receiver.StationCase):
             _, block = await stream._sample(loop.time(), None, False)
         self.assertEqual(block, stream.sound.silence)
         self.assertTrue(stream.check_replies(lambda _: False))
-        with patch.object(stream.sound, "block", new=AsyncMock(return_value=b"heard")):
-            _, block = await stream._sample(loop.time(), None, False)
-        self.assertEqual(block, b"heard")
-        room.invalidate()
-        self.assertTrue(stream.check_replies(lambda seg: seg != "other"))
-        self.assertFalse(stream.check_replies(lambda seg: seg != cue.segment))
+        # The guest changes their mind after the first JPEG has reached
+        # the pipe, while the pending audio is still in the sender.
+        async def withdraw() -> None:
+            room.invalidate()
+            self.assertTrue(stream.check_replies(lambda seg: seg != "other"))
+            self.assertFalse(stream.check_replies(lambda seg: seg != cue.segment))
+
+        process = Mock()
+        process.stdin.drain = AsyncMock(side_effect=withdraw)
+        sender, reader = socket.socketpair()
+        with sender, reader, patch.object(stream.sound, "block", new=AsyncMock(return_value=b"guest")):
+            sender.setblocking(False)
+            reader.setblocking(False)
+            async with asyncio.timeout(2):
+                await stream._encode(process, sender, b"bars", self.root)
+            process.stdin.write.assert_called_once_with(FIRST)
+            with self.assertRaises(BlockingIOError):
+                reader.recv(1)
+        self.assertEqual(stream.frames, 0)
         self.assertEqual(stream.state, State.REVOKED)
         self.assertFalse(stream.check_replies(lambda _: True))
         self.assertIsNone(await stream.read("tv.m3u8"))
@@ -1230,6 +1243,8 @@ class LocalStudio(receiver.StationCase):
             feed(1000, 0)
             warning = reading()
             feed(0, 0, 2 * window)
+            # The presenter shortens the same recording during a pause.
+            stream.sound.cue = Cue("one", Speech("first.mp3"), self.at, self.at + 45)
             feed(32, -32)
             pause = reading()
             self.assertEqual(pause["low_before_pause"], "right")
@@ -1255,6 +1270,10 @@ class LocalStudio(receiver.StationCase):
             feed(0, 1000)
             feed(0, 0, 3 * window)
             self.assertEqual(reading()["low_before_pause"], "left")
+            stream.sound.cue = Cue("two", Speech("replacement.mp3"), self.at, self.at + 60)
+            feed(0, 0)
+            self.assertNotIn("low_before_pause", reading())
+            feed(0, 1000)
             stream._delivered(None, 1, stream.sound.silence, 0)
             feed(0, 0, window - 1)
             self.assertNotIn("low_before_pause", reading())

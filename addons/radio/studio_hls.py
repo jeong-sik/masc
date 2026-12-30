@@ -13,7 +13,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 from studio_output import STUDIO, Output, Permit, Picture
-from studio_sound import RATE, PanelReply, Soundtrack, StereoMeter, pcm_samples, peak_dbfs, reap
+from studio_sound import (
+    RATE,
+    PanelReply,
+    Soundtrack,
+    StereoMeter,
+    pcm_samples,
+    peak_dbfs,
+    reap,
+)
 
 if TYPE_CHECKING:
     from studio_sound import Cue
@@ -366,6 +374,8 @@ class Simulcast:
                     if lead >= RATE // self.picture.fps or start > self.clock():
                         return None, self.sound.silence
                 if cue and isinstance(cue.source, PanelReply) and block != self.sound.silence:
+                    # Arm the stop before either pipe can yield to a
+                    # retraction, including the first audible block.
                     self._included.add(cue.segment)
                 return current, block
             if (not frame and not current) or loop.time() >= cut_deadline:
@@ -389,6 +399,8 @@ class Simulcast:
                 slate = current is None
                 process.stdin.write(current.jpeg if current else bars)
                 await process.stdin.drain()
+                if self.state == State.REVOKED:
+                    return
                 await loop.sock_sendall(sender, block)
                 number = current.number if current else None
                 self._delivered(number, previous, block, loop.time() - (due + 1 / self.picture.fps),

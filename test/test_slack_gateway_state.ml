@@ -24,6 +24,7 @@ let effect_summary : S.gateway_effect -> string = function
   | S.Open_wss _ -> "open_wss"
   | S.Close_wss -> "close_wss"
   | S.Send_ack _ -> "send_ack"
+  | S.Report_invalid_bot_identity _ -> "report_invalid_bot_identity"
   | S.Emit_event _ -> "emit_event"
   | S.Emit_ambient _ -> "emit_ambient"
   | S.Emit_thread_message _ -> "emit_thread_message"
@@ -1064,6 +1065,22 @@ let test_decode_blank_optional_message_fields () =
       | _ -> fail "an invalid bot marker must not reach a person or start a retry")
       ["message"; "app_mention"])
     [[`Bool false]; [`Null]; [`String "B1"; `String "B2"]];
+  let profile_only = `Assoc
+      [ "channel", `String "C1"; "user", `String "U2"; "ts", `String "1700000000.000400"
+      ; "bot_profile", `Assoc ["id", `String "B1"; "team_id", `String "T1"] ] in
+  let read event_type =
+    S.decode_event ~bot_user_id:None ~team_id:None ~event_type ~payload:profile_only in
+  (match read "message", read "app_mention" with
+   | Ok (S.Message_create { bot_id = Some "B1"; sender_team_id = Some "T1"; _ }),
+     Ok (S.Ignored_event (S.Invalid_bot_identity _)) -> ()
+   | _ -> fail "read a bot post without starting a handoff or treating it as a person");
+  let body = Yojson.Safe.to_string (`Assoc
+      ["ok", `Bool true; "has_more", `Bool false; "messages", `List [profile_only]]) in
+  (match Slack_rest_client.parse_channel_messages_response ~status:200 ~body with
+   | Ok { messages = [row]; _ } ->
+     check (option string) "history keeps the same bot" (Some "B1") row.message.bot_id;
+     check (option string) "history keeps its workspace" (Some "T1") row.message.team_id
+   | _ -> fail "history lost a bot post");
   let payload = `Assoc
       [ "channel", `String "C1"; "user", `String "U2"; "ts", `String "1700000000.000400"
       ; "thread_ts", `String "   "; "username", `String ""; "parent_user_id", `String "\t"
@@ -1162,7 +1179,7 @@ let test_decode_event_reaction_missing_item_rejected () =
 let test_decode_event_unknown_is_ignored_event () =
   let payload = `Assoc [ ("type", `String "channel_archive") ] in
   match S.decode_event ~bot_user_id:None ~team_id:None ~event_type:"channel_archive" ~payload with
-  | Ok (S.Ignored_event name) -> check string "name preserved" "channel_archive" name
+  | Ok (S.Ignored_event (S.Unhandled name)) -> check string "name preserved" "channel_archive" name
   | Ok _ -> fail "unknown event must be Ignored_event, not silent"
   | Error e -> failf "unknown event became Error (should be Ignored): %s" e
 
@@ -1252,7 +1269,7 @@ let test_an_edit_is_not_a_message () =
       ()
   in
   (match S.parse_envelope ~bot_user_id:None json with
-   | Ok { S.event = Some (S.Ignored_event name); _ } ->
+   | Ok { S.event = Some (S.Ignored_event (S.Unhandled name)); _ } ->
      check string "named by its subtype" "message.message_changed" name
    | Ok _ -> fail "an edit must not decode as a new message"
    | Error e -> failf "an edit must not be a parse error: %s" e);
@@ -2162,6 +2179,60 @@ let fake_slack_transport () =
   in
   transport, (fun () -> Eio.Stream.take connections)
 
+let test_invalid_bot_is_acknowledged_before_reporting () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let transport, connect = fake_slack_transport () in
+  let acks = ref [] and reports = ref [] and admitted = ref [] in
+  let finished, finish = Eio.Promise.create () in
+  let send_text _ body =
+    let id = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "envelope_id" |> to_string) in
+    acks := id :: !acks;
+    if String.equal id "valid" then Eio.Promise.resolve finish ()
+  in
+  let on_invalid_bot_identity (coords : S.message_coordinates option) =
+    let address = Option.map (fun (m : S.message_coordinates) -> m.channel_id, m.ts) coords in
+    reports := (List.hd !acks, address) :: !reports
+  in
+  let accept event =
+    admitted := event :: !admitted;
+    Ok S.Durable_accepted
+  in
+  let run () =
+    Slack_socket_client.For_testing.run_with_transport ~transport:{ transport with send_text }
+      ~fetch_url:(fun () -> Ok "wss://slack.example/bot")
+      ~claim_hello:(fun ~app_id:_ -> Ok ()) ~closed_by_other:(fun () -> None)
+      ~on_connection_state:ignore ~sw ~env ~bot_user_id:(Some "UBOT")
+      ~reconnect_waits:(waits ~first:0.02 ~max:0.05)
+      ~trigger_policy:(fun () -> S.All) ~on_invalid_bot_identity
+      ~on_event:accept ~on_ambient:accept ~on_thread_message:accept ()
+  in
+  let send () =
+    let socket = connect () in
+    let write body = Eio.Stream.add socket.incoming (Wss_connection.Message body) in
+    write {|{"type":"hello","connection_info":{"app_id":"A1"}}|};
+    let post id event =
+      write (Printf.sprintf
+        {|{"type":"events_api","envelope_id":"%s","payload":{"type":"event_callback","event":%s}}|}
+        id event)
+    in
+    post "conflict"
+      {|{"type":"app_mention","channel":"C1","ts":"1.1","thread_ts":"1.0","user":"U1","bot_id":"B1","bot_profile":{"id":"B2"}}|};
+    post "ambiguous"
+      {|{"type":"message","channel":"C2","ts":"2.1","ts":"2.2","user":"U1","bot_id":null}|};
+    post "unrelated" {|{"type":"invalid message bot identity"}|};
+    post "valid" {|{"type":"app_mention","channel":"C1","ts":"3.0","user":"U3"}|};
+    Eio.Promise.await finished
+  in
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () -> Eio.Fiber.first run send);
+  check (list string) "one ACK per envelope" ["conflict"; "ambiguous"; "unrelated"; "valid"]
+    (List.rev !acks);
+  check (list (pair string (option (pair string string)))) "report the unique message after its ACK"
+    ["conflict", Some ("C1", "1.1"); "ambiguous", None] (List.rev !reports);
+  match !admitted with
+  | [S.App_mention { user_id = "U3"; _ }] -> ()
+  | _ -> fail "refusals and unrelated events must never reach host admission"
+
 let test_slack_client_hello_timeout_closes_and_reconnects () =
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
@@ -2182,7 +2253,7 @@ let test_slack_client_hello_timeout_closes_and_reconnects () =
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
         Eio.Fiber.first
           (fun () ->
-            Slack_socket_client.For_testing.run_with_transport
+            Slack_socket_client.For_testing.run_with_transport ~on_invalid_bot_identity:ignore
               ~hello_timeout_s:0.05 ~transport ~fetch_url
               ~claim_hello:(fun ~app_id:_ -> Ok ())
               ~closed_by_other:(fun () -> None)
@@ -2220,7 +2291,7 @@ let test_slack_client_terminal_failed_exits_cleanly () =
         Slack_app.Slack_api (Slack_app.slack_api_error_of_string "token_revoked")
       in
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
-        Slack_socket_client.For_testing.run_with_transport
+        Slack_socket_client.For_testing.run_with_transport ~on_invalid_bot_identity:ignore
           ~hello_timeout_s:5.0 ~transport:transport1
           ~fetch_url:(fun () -> Error revoked)
           ~claim_hello:(fun ~app_id:_ -> Ok ())
@@ -2241,7 +2312,7 @@ let test_slack_client_terminal_failed_exits_cleanly () =
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
         Eio.Fiber.both
           (fun () ->
-            Slack_socket_client.For_testing.run_with_transport
+            Slack_socket_client.For_testing.run_with_transport ~on_invalid_bot_identity:ignore
               ~hello_timeout_s:5.0 ~transport:transport2
               ~fetch_url:(fun () -> Ok "wss://slack.example/bad")
               ~claim_hello:(fun ~app_id:_ -> Error Slack_app.App_id_mismatch)
@@ -2342,6 +2413,8 @@ let () =
             test_wss_closed_in_awaiting_hello_reconnects
         ; test_case "Hello_timeout in Awaiting_hello closes and reconnects" `Quick
             test_hello_timeout_in_awaiting_hello_closes_and_reconnects
+        ; test_case "invalid bot is acknowledged and reported without admission" `Quick
+            test_invalid_bot_is_acknowledged_before_reporting
         ; test_case "socket client closes and reconnects on Awaiting_hello timeout" `Quick
             test_slack_client_hello_timeout_closes_and_reconnects
         ; test_case "socket client terminates cleanly on terminal Failed" `Quick

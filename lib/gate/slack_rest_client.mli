@@ -351,6 +351,7 @@ type user_info_ok = {
   display_name : string option; (** [profile.display_name]. *)
   team_id : string option;      (** The user's own workspace. *)
   is_bot : bool option;         (** [None] when Slack left it out. *)
+  profile_bot_id : string option; (** [profile.bot_id] binds a bot user to its bot. *)
 }
 
 type conversation_info_ok = {

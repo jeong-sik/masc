@@ -144,7 +144,7 @@ let install_apps ~workspace =
   claim other_keeper host_team "UOTHERBOT" "AOTHER"
 ;;
 
-let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
+let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id) ?read_profile
     ?(read_mention_channel = fun ~channel_id:_ -> fail "unexpected conversations.info") f =
   let previous = Env_config_slack.connector_state () in
   Fun.protect ~finally:(fun () ->
@@ -209,12 +209,17 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
         slack_calls := "users.info" :: !slack_calls;
         looked_up := user_id :: !looked_up;
         on_lookup ();
-        let user_id = profile_id user_id in
-        Ok
-          { Slack_rest_client.user_id; name = None; real_name = None
-          ; display_name = Some (display_name user_id)
-          ; team_id = (if String.equal user_id of_no_workspace then None else Some team)
-          ; is_bot = Some (String.equal user_id robot) })
+        match read_profile with
+        | Some read -> read ~user_id
+        | None ->
+          let user_id = profile_id user_id in
+          let bot = String.equal user_id robot in
+          Ok
+            { Slack_rest_client.user_id; name = None; real_name = None
+            ; display_name = Some (display_name user_id)
+            ; team_id = (if String.equal user_id of_no_workspace then None else Some team)
+            ; is_bot = Some bot
+            ; profile_bot_id = if bot then Some "B0PARTNER" else None })
   in
   let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let marked = ref 0 in

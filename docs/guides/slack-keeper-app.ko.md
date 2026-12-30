@@ -437,8 +437,11 @@ when = "writer:guest;slack_mention:C1,G2:U1,U2"
 - **답장 발송 여부 미확인**이면 이 페이지에서 연결된 답장 기록을 찾지 못한 것입니다. 다른 페이지의 발신 기록과 대기 중인 작업을 확인한 뒤 필요하면 사람이 직접 멘션하거나 봇이 새 스레드에서 요청하세요.
 - **추가 봇 요청 생략**은 첫 봇 요청 이후 같은 스레드에서 새로 받은 멘션입니다. 해당 행을 펼치면 Slack 메시지 시각과 다시 요청하는 방법을 볼 수 있습니다. 새 작업을 만들지 않고 작성자, 본문, 첨부도 보관하지 않습니다. 첫 요청이 다른 페이지에 있어도 확인할 수 있습니다. 타임라인은 참고용 기록이며 장애로 누락될 수 있습니다.
 - 운영 지표 `masc_slack_gateway_events_total`에서 `event="bot_thread_reserved"`는 이미 봇이 부른 스레드의 추가 요청입니다. Slack이 첫 이벤트를 재전송하면 원래 요청으로 처리합니다.
+- 같은 지표의 `event="invalid_bot_identity"`는 수신 단계에서 봇 신원을 판정할 수 없어 거절한 이벤트입니다. 일반 글은 `bot_profile.id`만 있어도 봇이 쓴 글로 읽습니다. 직접 호출에는 이벤트의 `bot_id`가 필요합니다. 두 ID가 다르거나 필드가 잘못된 경우에도 호출하지 않습니다. 운영 로그의 `reason=invalid_bot_identity`에서 Keeper와 해당 글의 `event_id`를 확인하세요. 채널과 원문 시각이 유일하지 않으면 `event_id=unavailable`입니다. 이 거절은 Slack에 수신 확인을 보내며 Keeper 요청을 만들지 않습니다.
 
 목록으로 들어온 요청은 기존 게이트와 답장 검토를 거치며 개인 MCP, 코드 실행, 다른 도구를 사용하지 않습니다. Keeper의 대화와 기억은 공유될 수 있으므로 답장 내용 확인이 필요하면 **답장 검토**를 설정하세요. 주인과 초대 손님은 기존 권한으로 대화합니다.
+
+다른 앱의 [직접 멘션](https://docs.slack.dev/reference/events/app_mention/)에서 작성자 워크스페이스가 빠지면 Keeper는 먼저 채널과 봇 멤버 ID가 허용 목록에 함께 있는지 확인합니다. 두 항목이 맞을 때 전용 앱의 기존 `users:read` 권한으로 [users.info](https://docs.slack.dev/reference/methods/users.info/)를 조회합니다. Slack이 같은 멤버 ID와 봇 ID, 봇 계정 여부, 같은 워크스페이스를 확인해 줘야 합니다. 조회가 끝났을 때도 명단에 있어야 합니다. 확인에 실패하면 새 요청을 만들지 않습니다. 일시적인 조회 오류나 시간 초과가 나면 Slack이 같은 이벤트를 다시 보낼 수 있도록 수신 확인을 보류합니다.
 
 멘션 이벤트에 대화 종류가 없으면 앱을 열 때 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/)에서 확인한 채널 정보를 먼저 씁니다. 같은 앱과 워크스페이스에서 해당 ID의 `is_im`과 `is_mpim`이 모두 `false`여야 합니다. 이름만 알거나 종류가 불분명하면 [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/)로 확인합니다. 이때 필요한 봇 권한은 공개 채널의 `channels:read` 또는 비공개 채널의 `groups:read`입니다. 개인 Slack MCP 권한은 이 확인에 쓰이지 않습니다.
 

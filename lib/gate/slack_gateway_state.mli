@@ -99,12 +99,20 @@ type app_context_entity =
 
 val format_app_context_entity : app_context_entity -> string
 
+type message_coordinates = { channel_id : string; ts : string }
+(** Ephemeral inputs to the existing receipt key. Never log their values. *)
+
+type skipped_event =
+  | Unhandled of string
+  | Invalid_bot_identity of message_coordinates option
+      (** No message reference when either coordinate is absent or ambiguous. *)
+
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
 
     A [message] event becomes [Message_create] only when
     {!message_authorship} says a person wrote it. Every other subtype decodes
-    to [Ignored_event "message.<subtype>"]. *)
+    to [Ignored_event (Unhandled "message.<subtype>")]. *)
 type slack_event =
   | Message_create of
       { channel_id : string
@@ -269,7 +277,7 @@ type slack_event =
       }
       (** A user renamed an agent session thread ([agent_session_title_changed]).
           Observational: logged and counted, starts no turn. *)
-  | Ignored_event of string  (** Known event type we deliberately don't surface. *)
+  | Ignored_event of skipped_event
 
 (** An envelope after JSON parse. [envelope_id] is present on every envelope that
     needs an ack (everything except [Hello_env]). [event] is [Some] only for
@@ -393,6 +401,8 @@ type gateway_effect =
   | Close_wss
   | Send_ack of { envelope_id : string }
       (** Ack an envelope — Slack retransmits + eventually drops without it. *)
+  | Report_invalid_bot_identity of message_coordinates option
+      (** After ACK. No host delivery, retention or invitation. *)
   | Emit_event of delivery      (** Obtain host acceptance before ACK. *)
   | Emit_ambient of delivery
       (** Record-only delivery (parity with the Discord FSM): a
@@ -502,7 +512,7 @@ val decode_event :
   bot_user_id:string option -> team_id:string option -> event_type:string ->
   payload:Yojson.Safe.t -> (slack_event, string) result
 (** Decode an [events_api] event by [event.type]. Unknown types return
-    [Ok (Ignored_event name)] — known unknowns, not a silent swallow. *)
+    [Ok (Ignored_event (Unhandled name))]. *)
 
 val decode_interactive : Yojson.Safe.t -> slack_event
 (** Decode an [interactive] [block_actions] payload into {!Feedback_given},

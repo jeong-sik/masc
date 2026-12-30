@@ -20,6 +20,7 @@ type gateway_event =
   | Message_create
   | App_mention
   | Bot_thread_reserved
+  | Invalid_bot_identity
   | Reaction_added
   | Agent_session_stopped
   | Agent_session_title_changed

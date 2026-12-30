@@ -220,7 +220,7 @@ let stop_directory ?(identify = Fun.id) team_id =
   Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
     ~fetch:(fun ~user_id ->
       Ok { Slack_rest_client.user_id = identify user_id; team_id; name = None
-         ; display_name = None; real_name = None; is_bot = Some false })
+         ; display_name = None; real_name = None; is_bot = Some false; profile_bot_id = None })
     ~now:(fun () -> 0.) ()
 
 let submit_stop ~clock ~base_dir ~ingress ~user_directory ~event_ts ~user_id ~app ~channel_id

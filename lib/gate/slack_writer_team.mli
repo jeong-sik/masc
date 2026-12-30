@@ -25,3 +25,14 @@
     (https://docs.slack.dev/apis/slack-connect), and is never read for the
     writer. *)
 val of_message : Yojson.Safe.t -> string option
+
+(** Read the bot marker and the writer workspace together on a REST
+    page. Ordinary posts retain the bot even with only [bot_profile.id]. *)
+val history_author : Yojson.Safe.t -> string option * string option
+
+(** A decoded event's bot marker and writer workspace. Only a missing
+    workspace may be looked up. Contradictory or malformed bot identities
+    must be rejected before either the bot or the person gate. *)
+val checked_message :
+  [ `Message | `App_mention ] -> Yojson.Safe.t ->
+  (string option * string option, [ `Invalid_bot_identity ]) result

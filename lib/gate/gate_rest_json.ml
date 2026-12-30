@@ -24,13 +24,16 @@ let rec first_repeated_key (json : Yojson.Safe.t) : string option =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> None
 ;;
 
+let of_yojson ~context json =
+  match first_repeated_key json with
+  | Some _ -> Error (context ^ ": response repeats an object key")
+  | None -> Ok json
+;;
+
 let parse ~context body =
   match Safe_ops.parse_json_safe ~context body with
   | Error _ -> Error (context ^ ": malformed JSON response")
-  | Ok json ->
-    (match first_repeated_key json with
-     | Some _ -> Error (context ^ ": response repeats an object key")
-     | None -> Ok json)
+  | Ok json -> of_yojson ~context json
 ;;
 
 (* [List.assoc_opt] returns the first binding for a key. That is the whole

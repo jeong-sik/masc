@@ -484,7 +484,7 @@ let names_follow_only_the_current_invitation () =
           ~fetch:(fun ~user_id:_ ->
             f ();
             Ok { Slack_rest_client.user_id; name = None; real_name = None
-               ; display_name = Some "김손님"; team_id; is_bot = Some false }) ()
+               ; display_name = Some "김손님"; team_id; is_bot = Some false; profile_bot_id = None }) ()
       in
       Server_slack_guest_names.learn ~base_path:t.F.base_path ~team_id:"T0TEAM1"
         ~bot_token ~authorize ~directory:(Some directory) guest
@@ -645,7 +645,7 @@ let slack_names_the_accounts_of_the_open_app () =
         then Error (Slack_rest_client.refusal_of_code "missing_scope")
         else
           Ok { Slack_rest_client.user_id; name = Some "partner"; real_name = Some "Kim Partner"
-             ; display_name = Some "partner\n"; team_id = Some "TPARTNER"; is_bot = None })
+             ; display_name = Some "partner\n"; team_id = Some "TPARTNER"; is_bot = None; profile_bot_id = None })
     in
     let shown user_ids =
       List.map

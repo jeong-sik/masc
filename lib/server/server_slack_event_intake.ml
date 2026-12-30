@@ -39,6 +39,31 @@ let mention_in_channel ~clock ~base_path ~(app : Server_slack_gateway_app.gatewa
         failed (if Slack_app.retryable why then Lookup_unavailable else Lookup_refused)
 ;;
 
+(* A missing workspace is recoverable only for a listed bot's direct
+   channel mention. Do not turn the envelope's team into a writer, or
+   let an unlisted sender trigger a profile read. The list is re-read by
+   the ordinary admission path after the lookup. *)
+let with_listed_bot_team ~app ~clock ~user_directory ~conversation ~channel_id
+    ~event_team_id ~ts ~user_id ~bot_id ~ignore_bot submit =
+  let module App = Server_slack_gateway_app in
+  match conversation, Authz_types.Slack_bot_id.of_string bot_id, App.receiver_team app ~event_team_id with
+  | (None | Some (Gw.Public_channel | Gw.Private_channel)), Ok bot_id, Some _ ->
+    let keeper_name = app.keeper_name in
+    (match Slack_sender_access.listed_for_bot_lookup ~keeper:keeper_name ~channel_id ~sender_user_id:user_id with
+     | Error error -> Server_slack_sender_gate.mention_failure error
+     | Ok false -> ignore_bot ()
+     | Ok true ->
+       App.from_current_socket ~app @@ fun () ->
+       let* team = Server_slack_names.lookup_sender_team ~clock ~user_directory ~keeper_name ~user_id
+           ~source:(Listed_bot_mention { channel_id; ts; bot_id }) in
+       App.from_current_socket ~app @@ fun () ->
+       match team with
+       | Some workspace when String.equal workspace app.team_id -> submit workspace
+       | Some _ | None -> ignore_bot ())
+  | Some (Gw.Direct_message | Gw.Group_direct_message | Gw.App_home_messages), _, _
+  | _, Error _, _ | _, _, None -> ignore_bot ()
+;;
+
 let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deliver ?user_directory ?bot_user_id
     ~context_cache
     ?approval_registry ?approval_late_store
@@ -87,7 +112,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
       Slack_observability.Ignored;
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   in
-  let submit ~source ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
+  let submit ev ~source ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
       ~sender_team_id ~text =
     let admit writer registration =
       let ev =
@@ -206,15 +231,24 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
       ; sender_team_id; text; mentions_bot; _ } ->
-    submit ~source:(`Message mentions_bot) ~channel_id ~conversation ~event_team_id
+    submit ev ~source:(`Message mentions_bot) ~channel_id ~conversation ~event_team_id
       ~event_id:ts ~user_id ~thread_ts ~sender_team_id ~text
-  | Gw.App_mention
-      { channel_id; ts; bot_id; user_id; thread_ts; team_id = event_team_id; sender_team_id
-      ; text; conversation; _ } ->
+  | Gw.App_mention m ->
     (* Slack sends app_mention only from conversations the app was invited
        to; a direct message arrives as message.im instead. *)
-    submit ~source:(`App_mention bot_id) ~channel_id ~conversation ~event_team_id ~event_id:ts ~user_id ~thread_ts
-      ~sender_team_id ~text
+    let forward ev sender_team_id =
+      submit ev ~source:(`App_mention m.bot_id) ~channel_id:m.channel_id ~conversation:m.conversation
+        ~event_team_id:m.team_id ~event_id:m.ts ~user_id:m.user_id ~thread_ts:m.thread_ts
+        ~sender_team_id ~text:m.text
+    in
+    (match m.bot_id, m.sender_team_id, prior_join with
+     | Some bot_id, None, None ->
+       with_listed_bot_team ~app ~clock ~user_directory ~conversation:m.conversation
+         ~channel_id:m.channel_id ~event_team_id:m.team_id ~ts:m.ts ~user_id:m.user_id
+         ~bot_id ~ignore_bot @@ fun workspace ->
+       let sender_team_id = Some workspace in
+       forward (Gw.App_mention { m with sender_team_id }) sender_team_id
+     | None, _, _ | Some _, Some _, _ | Some _, None, Some _ -> forward ev m.sender_team_id)
   | Gw.Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Agent_session_stopped;

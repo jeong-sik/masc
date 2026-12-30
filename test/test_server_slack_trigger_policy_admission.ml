@@ -398,7 +398,7 @@ let test_ambient_mentions_read_by_names_seen_before () =
     Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
       ~fetch:(fun ~user_id ->
         if String.equal user_id "U999" then
-          Ok { Slack_rest_client.user_id; team_id = Some "T999"; is_bot = Some false
+          Ok { Slack_rest_client.user_id; team_id = Some "T999"; is_bot = Some false; profile_bot_id = None
              ; display_name = None; name = None; real_name = None }
         else Error (Slack_rest_client.refusal_of_code "ratelimited"))
       ~now:(fun () -> 0.) ()
@@ -432,7 +432,7 @@ let test_people_named_in_a_message_keep_their_ids () =
     Slack_user_directory.create ~success_ttl_sec:3600. ~failure_ttl_sec:300.
       ~fetch:(fun ~user_id ->
         let named name =
-          Ok { Slack_rest_client.user_id; team_id = Some "T123"; is_bot = Some false
+          Ok { Slack_rest_client.user_id; team_id = Some "T123"; is_bot = Some false; profile_bot_id = None
              ; display_name = Some name; name = None; real_name = None }
         in
         match user_id with

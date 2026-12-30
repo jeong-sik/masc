@@ -13,6 +13,7 @@ type gateway_event =
   | Message_create
   | App_mention
   | Bot_thread_reserved
+  | Invalid_bot_identity
   | Reaction_added
   | Agent_session_stopped
   | Agent_session_title_changed
@@ -27,6 +28,7 @@ let gateway_event_label = function
   | Message_create -> "message_create"
   | App_mention -> "app_mention"
   | Bot_thread_reserved -> "bot_thread_reserved"
+  | Invalid_bot_identity -> "invalid_bot_identity"
   | Reaction_added -> "reaction_added"
   | Agent_session_stopped -> "agent_session_stopped"
   | Agent_session_title_changed -> "agent_session_title_changed"

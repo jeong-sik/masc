@@ -279,9 +279,10 @@ let test_parse_users_info_ok_extracts_names () =
        "profile":{"display_name":"Vincent","real_name":"윤정식"}}}|}
   in
   match R.parse_users_info_response ~status:200 ~body with
-  | Ok { user_id; name; real_name; display_name; team_id; is_bot } ->
+  | Ok { user_id; name; real_name; display_name; team_id; is_bot; profile_bot_id } ->
       check (option string) "team_id" (Some "T1") team_id;
       check (option bool) "is_bot" (Some false) is_bot;
+      check (option string) "no bot identity for this user" None profile_bot_id;
       check string "id" "U1" user_id;
       check (option string) "name" (Some "vincent") name;
       check (option string) "real_name" (Some "윤정식") real_name;

@@ -239,6 +239,7 @@ type 'conn t =
   ; closed_by_other : unit -> Slack_app.identity_rejection option
   ; on_connection_state : Slack_gateway_state.connection_state -> unit
   ; trigger_policy : unit -> trigger_policy
+  ; on_invalid_bot_identity : Slack_gateway_state.message_coordinates option -> unit
   ; on_event : admit
   ; on_ambient : admit
   ; on_thread_message : admit
@@ -274,6 +275,9 @@ let run_effect t (effect_ : Slack_gateway_state.gateway_effect) =
   | Send_ack { envelope_id } ->
     if not (Gateway_socket.send t.socket (ack_payload envelope_id)) then
       Log.Slack.warn "Slack ACK dropped: no connection"
+  | Report_invalid_bot_identity coordinates ->
+    Slack_observability.record_gateway_event ~route:Control Slack_observability.Invalid_bot_identity;
+    t.on_invalid_bot_identity coordinates
   | Emit_event delivery -> deliver_to_host t t.on_event delivery
   | Emit_ambient delivery -> deliver_to_host t t.on_ambient delivery
   | Emit_thread_message delivery -> deliver_to_host t t.on_thread_message delivery
@@ -310,7 +314,7 @@ let run_with_transport
       ?initial
       ?(hello_timeout_s = Slack_gateway_state.awaiting_hello_timeout_seconds)
       ~transport ~fetch_url ~claim_hello ~closed_by_other ~on_connection_state
-      ~sw ~env ~bot_user_id ~reconnect_waits ~trigger_policy ~on_event
+      ~sw ~env ~bot_user_id ~reconnect_waits ~trigger_policy ~on_invalid_bot_identity ~on_event
       ~on_ambient ~on_thread_message () =
   Eio.Switch.check sw;
   Eio.Switch.run @@ fun sw ->
@@ -328,6 +332,7 @@ let run_with_transport
     ; closed_by_other
     ; on_connection_state
     ; trigger_policy
+    ; on_invalid_bot_identity
     ; on_event
     ; on_ambient
     ; on_thread_message
@@ -337,7 +342,8 @@ let run_with_transport
   step t Slack_gateway_state.Connect_requested;
   drive t
 
-let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_policy ~on_event
+let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_policy
+    ~on_invalid_bot_identity ~on_event
     ~on_ambient
     ~on_thread_message () =
   let { keeper_name; bot } = identity in
@@ -355,7 +361,7 @@ let run ?initial ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~t
       ~fetch_url:(fetch_wss_url ~clock ~app_token)
       ~claim_hello ~closed_by_other
       ~on_connection_state:(Slack_apps.set_connection ~keeper_name)
-      ~sw ~env ~bot_user_id ~reconnect_waits ~trigger_policy ~on_event ~on_ambient
+      ~sw ~env ~bot_user_id ~reconnect_waits ~trigger_policy ~on_invalid_bot_identity ~on_event ~on_ambient
       ~on_thread_message ()
 
 

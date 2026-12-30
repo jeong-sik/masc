@@ -10,6 +10,10 @@
 type t
 (** A parsed connector response. No object in it repeats a key. *)
 
+val of_yojson : context:string -> Yojson.Safe.t -> (t, string) result
+(** Apply the same key check to a decoded connector payload without a
+    second serialization and parse. *)
+
 val parse : context:string -> string -> (t, string) result
 (** Parse a response body. Diagnostics distinguish malformed input from
     repeated keys without including any response text or field names. *)

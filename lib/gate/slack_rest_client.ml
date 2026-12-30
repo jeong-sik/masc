@@ -446,6 +446,7 @@ type user_info_ok = {
   display_name : string option;
   team_id : string option;
   is_bot : bool option;
+  profile_bot_id : string option;
 }
 
 let is_form_unreserved = function
@@ -501,6 +502,7 @@ let parse_users_info_response ~status ~body =
           ; display_name = profile_field "display_name"
           ; team_id = non_blank (Gate_rest_json.string_field "team_id" user)
           ; is_bot = Gate_rest_json.bool_field "is_bot" user
+          ; profile_bot_id = profile_field "bot_id"
           }
       | None -> Error (Other "ok=true but missing user.id"))
    | None -> Error (Other "ok=true but missing 'user'"))
@@ -785,11 +787,12 @@ let parse_messages_page ~status ~body =
              Error (Other "message without ts")
            | Some ts ->
              let blocks, files = Slack_block_text.with_files item in
+             let bot_id, team_id = Slack_writer_team.history_author item in
              let message =
                { ts
                ; user_id = yojson_string_field "user" item
-               ; team_id = Slack_writer_team.of_message item
-               ; bot_id = yojson_string_field "bot_id" item
+               ; team_id
+               ; bot_id
                ; subtype = yojson_string_field "subtype" item
                ; thread_ts = yojson_string_field "thread_ts" item
                ; text = Option.value ~default:"" (yojson_string_field "text" item)

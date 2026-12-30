@@ -59,6 +59,14 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
         ~base_dir:config.base_path ev
   in
   Slack_socket_client.run ~sw ~env ~identity ~app_token ?initial
+    ~on_invalid_bot_identity:(fun coordinates ->
+      let event_id =
+        match coordinates with
+        | Some { channel_id; ts } -> Keeper_external_attention.slack_message_event_id ~channel_id ~ts
+        | None -> "unavailable"
+      in
+      Log.Slack.warn "Slack message refused keeper=%s event_id=%s reason=invalid_bot_identity"
+        app.keeper_name event_id)
     ~ping_every_s:(Env_config_slack.ping_interval_sec ())
     ~reconnect_waits:(reconnect_waits ())
     ~trigger_policy:Server_slack_trigger_policy.current_trigger_policy

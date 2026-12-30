@@ -124,6 +124,16 @@ let parse body =
     | _ -> invalid
   with Yojson.Json_error _ -> Error "invalid credential request JSON"
 
+let error_json ~detail error =
+  let code = match error with
+    | Lane_webhook_grant.Permission_denied -> "permission_denied"
+    | Connection_denied -> "connection_denied"
+    | Invalid_key _ -> "invalid_key"
+    | Declaration_changed -> "declaration_changed"
+    | Credential_exists -> "credential_exists"
+    | Storage_unavailable -> "credential_storage_unavailable" in
+  `Assoc ["error",`String detail; "code",`String code]
+
 let handle_post state ~caller ~keeper request reqd body =
   let respond status json = Server_no_store.json_with_cors ~status request reqd json in
   match parse body with
@@ -140,4 +150,4 @@ let handle_post state ~caller ~keeper request reqd body =
             | Invalid_key _ -> `Bad_request
             | Declaration_changed | Credential_exists -> `Conflict
             | Storage_unavailable -> `Service_unavailable in
-          respond status (`Assoc ["error",`String (Lane_webhook_grant.error_to_string error)])
+          respond status (error_json ~detail:(Lane_webhook_grant.error_to_string error) error)

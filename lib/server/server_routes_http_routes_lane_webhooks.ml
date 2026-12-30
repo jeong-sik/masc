@@ -454,7 +454,8 @@ let provision_installation_credential state _actor request reqd =
                 | Declaration_changed | Credential_exists -> `Conflict, Lane_webhook_grant.error_to_string error
                 | Storage_unavailable -> `Service_unavailable, Lane_webhook_grant.error_to_string error
               in
-              Server_no_store.json_with_cors ~status request reqd (`Assoc ["error", `String detail]))
+              Server_no_store.json_with_cors ~status request reqd
+                (Server_keeper_webhook_credentials.error_json ~detail error))
 
 let parse_poke_body body =
   let open Result.Syntax in

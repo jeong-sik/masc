@@ -116,11 +116,16 @@ let publish_credential ~mode ~ownership_root ~file body =
           output_string oc body) in
   let* () = match published with
     | Ok () -> Ok ()
-    | Error { stage=Fs_compat.Before_rename; exception_=Unix.Unix_error (Unix.EEXIST,_,_); _ }
-      when mode = Create_only -> Error Credential_exists
     | Error { exception_=(Eio.Cancel.Cancelled _ as exn); backtrace; _ } ->
         Printexc.raise_with_backtrace exn backtrace
-    | Error _ -> Error Storage_unavailable in
+    | Error { stage; exception_; _ } ->
+        match stage with
+        | Fs_compat.After_rename -> Error Storage_unavailable
+        | Fs_compat.Before_rename ->
+            match exception_ with
+            | Unix.Unix_error (cause,_,_) when mode = Create_only && cause = Unix.EEXIST ->
+                Error Credential_exists
+            | _ -> Error Storage_unavailable in
   let* row = load () in
   match row with
   | Some row when String.equal row.content body -> Ok ()

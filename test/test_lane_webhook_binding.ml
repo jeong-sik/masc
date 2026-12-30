@@ -527,6 +527,17 @@ let conditional_body ?(flags=[`Bool true]) body key =
 
 let check_first_credential ~post ~read ~body ~key =
   let other = "synthetic-competing-owner-key" in
+  let post ?(conflict="credential_exists") body =
+    let status,response = post body in
+    if status = 409 then (
+      let json = Yojson.Safe.from_string (response_body response) in
+      check string "reason for the conflict" conflict Yojson.Safe.Util.(json |> member "code" |> to_string));
+    status in
+  let stale = Yojson.Safe.from_string body |> Yojson.Safe.Util.to_assoc
+    |> List.remove_assoc "expected_source_revision" in
+  let stale = Yojson.Safe.to_string (`Assoc (("expected_source_revision", `String (String.make 64 'a')) :: stale)) in
+  check int "a stale document has a separate conflict" 409
+    (post ~conflict:"declaration_changed" (conditional_body stale key));
   List.iter (fun flags ->
     check int "an invalid precondition cannot enable replacement" 400
       (post (conditional_body ~flags body other)))
@@ -579,7 +590,7 @@ let test_personal_http_method_and_csrf () =
                   let subject = Keeper_connection_subject.(keeper_subject "maker" |> Result.map_error no_principal_to_string) |> ok in
                   let read () = Lane_webhook_grant.read ~base_path ~subject ~declaration
                     ~connection:(List.hd declaration.webhooks) in
-                  let request ?(body=body) meth headers =
+                  let request meth headers =
                     let status,response = credential_request router ~meth ~headers ~body in
                     let rec contains offset = offset + String.length key <= String.length response &&
                       (String.sub response offset (String.length key) = key || contains (offset+1)) in
@@ -600,7 +611,8 @@ let test_personal_http_method_and_csrf () =
                     (request "POST" (Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts));
                   no_grant "foreign principal did not provision";
                   check_first_credential ~body ~key ~read:(fun () -> read () |> ok)
-                    ~post:(fun body -> request ~body "POST" (Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
+                    ~post:(fun body -> credential_request router ~meth:"POST" ~body
+                      ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
                   check int "owner POST with CSRF provisions" 200
                     (request "POST" (Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
                   check string "only the authorized POST persisted the key" key (read () |> ok);
@@ -792,9 +804,9 @@ let test_installation_http_provision_and_inventory () =
                     check int "published credential is private" 0o600 ((Unix.stat file).st_perm land 0o777);
                     In_channel.with_open_bin file In_channel.input_all in
                   check_first_credential ~body ~key ~read
-                    ~post:(fun body -> fst (http_request router ~meth:"POST"
+                    ~post:(fun body -> http_request router ~meth:"POST"
                       ~path:"/api/v1/lane-addons/webhook-credentials"
-                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body));
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body);
                   let ok_status, ok_response =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
                       ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body in

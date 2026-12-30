@@ -113,8 +113,11 @@ the installation before sending an event.
 For recovery that should only fill an empty credential, add
 `"create_only": true` to the same request. This applies to both the Keeper
 route and `POST /api/v1/lane-addons/webhook-credentials`. Publication fails
-with HTTP 409 if a key already exists or the declaration revision changed.
-Read the connection again before continuing. A missing key in an earlier
+with HTTP 409 if a key already exists (`code="credential_exists"`) or the
+declaration revision changed (`code="declaration_changed"`). HTTP 503 can
+also occur after publication, when the host cannot sync the directory or
+verify the stored key. Read the connection again after either status before
+continuing. A missing key in an earlier
 inventory does not reserve the slot. Omit `create_only` for an explicit
 rotation. Other values, including `false` and `null`, are rejected.
 

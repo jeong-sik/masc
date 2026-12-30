@@ -485,6 +485,7 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_keeper_purge of {
+      submission_id : int;
       keeper : string;
       expected_workspace : string * string;
     }

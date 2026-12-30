@@ -464,6 +464,7 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_keeper_purge of {
+      submission_id : int;
       keeper : string;
       expected_workspace : string * string;
     }
@@ -1280,7 +1281,7 @@ let post_request_body = function
         modal_submission_id = _;
       } ->
       Wire_keeper_lifecycle.encode_keeper_lifecycle_body ?expected_workspace op
-  | Post_keeper_purge { keeper; expected_workspace } ->
+  | Post_keeper_purge { keeper; expected_workspace; _ } ->
       Wire_keeper_lifecycle.encode_keeper_purge ~agent_name:keeper ~expected_workspace
   | Post_lane_addon_attach { manifest_path; expected_execution_revision; run_id; binding; _ } ->
       Wire_lane_addons.encode_lane_addon_attach ~manifest_path ~expected_execution_revision ~run_id ~binding

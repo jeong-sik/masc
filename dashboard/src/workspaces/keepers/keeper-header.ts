@@ -39,8 +39,9 @@ import {
   isOperatorKeeper,
   isPersonKeeper,
 } from './keeper-access'
-import { forgetKeeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
-import { forgetKeeperEdits, keeperEdits } from './keeper-config-edits'
+import { keeperChatDraftScope } from './keeper-chat-draft'
+import { captureDeletionDrafts, deletionRequests, unconfirmedDeletion } from './keeper-deletion-drafts'
+import { failureOutcome } from '../runtime/write-outcome'
 import {
   bootKeeperAction,
   deleteKeeperAction,
@@ -102,7 +103,6 @@ export interface KeeperHeaderProps {
   readonly query?: ResolvedRoute['query']
   readonly onSelectTab: (tab: KeeperEntityTab) => void
   readonly onLifecycleMutated: () => void
-  readonly onDeleted: () => void
   /** One status row above a phone conversation: health, the running turn and
    *  the status menu. The name is in the bar above it; identity, links and
    *  lifecycle controls are on the Keeper's other screens. */
@@ -224,6 +224,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const [capturedDeletePhase, setCapturedDeletePhase] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const deleting = useRef(false)
+  const pending = deletionRequests.value.some(item => item.keeper === keeper.name && item.operation !== null)
   const deleteModalRef = useRef<HTMLDivElement>(null)
   const deleteInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
@@ -364,7 +366,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           description: say('설정, 기억, 대화까지 모두 지웁니다', 'Removes its settings, memory and conversation'),
           danger: true,
           separatorBefore: !canEmergencyShutdown && canInterruptTurn && booted && keeper.active_turn === null,
-          disabled: busyAction !== null,
+          disabled: busyAction !== null || pending,
           onSelect: () => {
             setCapturedDeletePhase(keeper.phase)
             setDeleteOpen(true)
@@ -405,29 +407,37 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
   const handleConfirmDelete = async () => {
     const cur = authSession.peek()
-    if (!canAdminOperatorKeeper(keeper.ownership, cur)) return
+    if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || deleting.current) return
     const targetKeeper = keeper.name
     if (deleteConfirmName.trim() !== targetKeeper) return
     const startEpoch = currentSessionEpoch()
+    const remember = captureDeletionDrafts(targetKeeper, keeperChatDraftScope(keeper, cur, startEpoch), startEpoch)
+    deleting.current = true
     setBusyAction('delete')
+    setStatusMessage(null)
     setDeleteError(null)
-    const res = await deleteKeeperAction(targetKeeper)
-    if (res.ok && isEpochCurrent(startEpoch)) {
-      forgetKeeperChatDraft(keeperChatDraftScope(keeper, cur, startEpoch))
-      forgetKeeperEdits(targetKeeper, keeperEdits(targetKeeper))
+    try {
+      const res = await deleteKeeperAction(targetKeeper)
+      if (!isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        if (failureOutcome(res.error.kind) !== 'refused') unconfirmedDeletion(targetKeeper)
+        if (!mountedRef.current) return
+        setBusyAction(null)
+        const msg = failureOutcome(res.error.kind) === 'refused'
+          ? `삭제 거절 · ${res.error.message}`
+          : '삭제 접수 여부를 확인할 수 없습니다. 다시 보내기 전에 삭제 기록을 확인하세요.'
+        setDeleteError(msg)
+        setStatusMessage({ tone: 'bad', text: msg })
+        return
+      }
+      remember(res.value)
+      if (mountedRef.current) {
+        closeDeleteModal()
+        setBusyAction(null)
+      }
+    } finally {
+      deleting.current = false
     }
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusyAction(null)
-    if (!res.ok) {
-      const msg = `삭제 실패: ${res.error.message}`
-      setDeleteError(msg)
-      setStatusMessage({ tone: 'bad', text: msg })
-      return
-    }
-    setDeleteOpen(false)
-    setDeleteConfirmName('')
-    setDeleteError(null)
-    props.onDeleted()
   }
 
   // A phone on its side has height for one bar above the conversation: the
@@ -436,11 +446,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   // A failed request says so in a row of its own, which the one-row bar has no room for:
   // there it stays in place, above the conversation.
   const statusRow = statusMessage && html`
-    <div
-      className="ap-error"
-      data-tone=${statusMessage.tone}
-      role="alert"
-    >
+    <div className="ap-error" data-tone=${statusMessage.tone} role="alert">
       ${statusMessage.text}
     </div>
   `

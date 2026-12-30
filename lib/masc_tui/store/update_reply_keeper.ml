@@ -169,65 +169,36 @@ let control ~now ~keeper ~label result (m : Model.t) =
       in
       (next, cmds)
 
-let purge ~now ~keeper result (m : Model.t) =
-  let matches_purge = Nav.equal_inline_action_kind (Nav.Keeper_purge_confirm { keeper }) in
+let purge ~now ~keeper ~submission_id
+    (result : (Wire_keeper_lifecycle.purge_receipt, Msg.http_error) result) (m : Model.t) =
   let matches (modal : Model.inline_modal_state) =
-    modal.submitting && matches_purge modal.kind
+    modal.submitting && Int.equal submission_id modal.submission_id
+    && Nav.equal_inline_action_kind (Nav.Keeper_purge_confirm { keeper }) modal.kind
   in
+  let refresh = Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster } in
   match result with
   | Error err ->
       let context = Say.make ~ko:("Keeper 삭제: @" ^ keeper) ~en:("Purge Keeper: @" ^ keeper) in
-      fail ~now ~keeper ~context matches err m
-  | Ok () ->
-      let close_modal = Option.exists matches m.inline_modal in
-      let viewing_purged_keeper =
-        Nav.equal_workspace m.nav.workspace Nav.Keepers
-        && Option.is_none (Model.active_inspector m)
-        &&
-        match Model.selected_keeper_name m with
-        | Some name -> String.equal name keeper
-        | None -> false
+      let next, cmds = fail ~now ~keeper ~context matches err m in
+      (match err with
+       | Msg.Workspace_mismatch _ | Msg.Http_error { status = 401 | 403; _ } -> next, cmds
+       | Msg.Http_error { status; _ } when status >= 400 && status < 500 && status <> 408 -> next, cmds
+       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+           let notice = Say.make
+               ~ko:"삭제 결과 미확인 · 다시 요청하기 전에 대시보드의 삭제 기록을 확인하세요"
+               ~en:"Deletion unconfirmed. Check the dashboard deletion records before retrying." in
+           Model.with_toast ~now ~level:Model.Toast_warning notice next, refresh :: cmds)
+  | Ok { operation_id; kind } ->
+      let notice =
+        match kind with
+        | Runtime_shutdown ->
+            Say.make ~ko:("Keeper 삭제 접수 · " ^ operation_id ^ " · @" ^ keeper)
+              ~en:("Keeper deletion accepted · " ^ operation_id ^ " · @" ^ keeper)
+        | Configuration_removal ->
+            Say.make ~ko:("Keeper 설정 삭제 접수 · " ^ operation_id ^ " · @" ^ keeper)
+              ~en:("Configuration removal accepted · " ^ operation_id ^ " · @" ^ keeper)
       in
-      let nav0 =
-        if viewing_purged_keeper then
-          {
-            m.nav with
-            zoomed = false;
-            pre_zoom_pane_index = None;
-            pane_index = 0;
-            keeper_detail_scroll_offset = 0;
-            filter_focused = false;
-          }
-        else m.nav
-      in
-      let drafts =
-        if viewing_purged_keeper then Drafts.set_focus false m.drafts
-        else m.drafts
-      in
-      let nav =
-        if not close_modal then nav0
-        else
-          match nav0.overlay with
-          | Some (Nav.Inline_action k) when matches_purge k ->
-              { nav0 with overlay = nav0.return_overlay; return_overlay = None }
-          | Some
-              ( Nav.Inline_action _
-              | Nav.Palette
-              | Nav.Account
-              | Nav.Settings _
-              | Nav.Incidents
-              | Nav.Queue_context _
-              | Nav.Ask_answer
-              | Nav.Help
-              | Nav.System_gate _ )
-          | None ->
-              nav0
-      in
-      let inline_modal = if close_modal then None else m.inline_modal in
-      let next =
-        { m with nav; drafts; inline_modal }
-        |> Model.with_toast ~now ~level:Model.Toast_success
-             (Say.make ~ko:("Keeper 영구 삭제 요청 완료: @" ^ keeper)
-                ~en:("Keeper purge accepted: @" ^ keeper))
-      in
-      (next, [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster } ])
+      (* Do not leave the conversation or change drafts on an acceptance.
+         Normal roster reads determine whether the Keeper still exists. *)
+      let next = close matches m in
+      Model.with_toast ~now ~level:Model.Toast_info notice next, [ refresh ]

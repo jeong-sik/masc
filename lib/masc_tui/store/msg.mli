@@ -564,7 +564,8 @@ type http_reply =
     }
   | Reply_keeper_purge of {
       keeper : string;
-      result : (unit, http_error) result;
+      submission_id : int;
+      result : (Wire_keeper_lifecycle.purge_receipt, http_error) result;
     }
   | Reply_mcp_clients of (Wire_mcp_clients.mcp_clients_snapshot, http_error) result
   (* Infra *)

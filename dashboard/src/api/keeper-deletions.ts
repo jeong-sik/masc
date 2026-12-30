@@ -13,17 +13,22 @@ export interface KeeperPurgeResponse {
   target_kind: 'keeper'
   keeper_name: string
   operation_id: string
+  operation_kind?: 'configuration_removal'
 }
 
-function decodeKeeperPurgeResponse(value: unknown, requestedName: string): KeeperPurgeResponse {
+export function decodeKeeperPurgeResponse(value: unknown, requestedName: string): KeeperPurgeResponse {
   if (!isRecord(value) || value.ok !== true || value.accepted !== true
       || value.target_kind !== 'keeper' || value.keeper_name !== requestedName.trim()
-      || typeof value.operation_id !== 'string' || value.operation_id.trim() === '') {
+      || 'error' in value || 'error_code' in value
+      || ('operation_kind' in value && value.operation_kind !== 'configuration_removal')
+      || typeof value.operation_id !== 'string' || !value.operation_id.trim()
+      || value.operation_id !== value.operation_id.trim()) {
     throw new Error('Keeper 삭제 접수 응답의 대상 또는 작업 ID가 올바르지 않습니다')
   }
   return {
     ok: true, accepted: true, target_kind: 'keeper',
     keeper_name: value.keeper_name, operation_id: value.operation_id,
+    ...(value.operation_kind === 'configuration_removal' ? { operation_kind: value.operation_kind } : {}),
   }
 }
 
@@ -65,7 +70,7 @@ function decodeKeeperPurgeStatus(value: unknown): KeeperPurgeStatus {
     || typeof value.phase !== 'string'
     || !Object.prototype.hasOwnProperty.call(purgePhaseLabels, value.phase)
     || !(value.failure === null || typeof value.failure === 'string')
-    || (value.completed && value.phase !== 'finalized')
+    || (value.completed && (value.phase !== 'finalized' || value.failure !== null))
     || (value.can_retry && (value.completed || value.phase !== 'finalized'))) {
     throw new Error('삭제 상태 응답의 작업 식별자 또는 상태가 올바르지 않습니다')
   }
@@ -121,6 +126,21 @@ export interface KeeperDeletionInventory {
   configurationErrors: string[]
   operations: KeeperPurgeStatus[]
   errors: { keeperName: string; operationId: string; error: string }[]
+}
+
+/** Resolve just one operation. A missing or ambiguous record cannot confirm
+ * cleanup, even if another operation has removed a Keeper of the same name. */
+export function keeperDeletionStatus(
+  inventory: KeeperDeletionInventory,
+  receipt: KeeperPurgeResponse,
+): KeeperPurgeStatus | null {
+  const kind = receipt.operation_kind ?? 'runtime_shutdown'
+  const matches = inventory.operations.filter(row =>
+    row.operationId === receipt.operation_id && row.keeperName === receipt.keeper_name)
+  if (matches.length !== 1 || matches[0]?.kind !== kind
+    || inventory.errors.some(row =>
+      row.operationId === receipt.operation_id && row.keeperName === receipt.keeper_name)) return null
+  return matches[0]
 }
 
 export function fetchKeeperDeletions(signal?: AbortSignal): Promise<Result<KeeperDeletionInventory, ApiError>> {

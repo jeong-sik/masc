@@ -367,8 +367,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; _ } ->
       let result = read Wire_keeper_lifecycle.decode_keeper_lifecycle_reply in
       say (Reply_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; result })
-  | Post_keeper_purge { keeper; _ } ->
-      say (Reply_keeper_purge { keeper; result = ack () })
+  | Post_keeper_purge { keeper; submission_id; _ } ->
+      let result = read (Wire_keeper_lifecycle.decode_keeper_purge ~keeper) in
+      say (Reply_keeper_purge { keeper; submission_id; result })
   | Post_lane_addon_attach
       { manifest_path; expected_execution_revision; run_id; binding; submission_id } ->
       addon_changed ?submission_id

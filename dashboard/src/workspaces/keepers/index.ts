@@ -62,6 +62,7 @@ import { keeperReadError, KeeperRosterNotice } from './keeper-roster-notice'
 import { filterAndSortRoster } from './keeper-roster-view'
 import { useKeeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
+import { deletionRequests } from './keeper-deletion-drafts'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from './keeper-chat-draft'
@@ -293,7 +294,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   // rows' own read time and freshness travel beside it.
   const turnsObservation = useKeeperTurnsObservation(turns)
   const [localSelectedName, setLocalSelectedName] = useState<string | null>(props.entityId ?? null)
-  const [deletionsRevision, setDeletionsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)
   const [rosterCollapsed, setRosterCollapsed] = useState<boolean>(() => readRosterCollapsed())
   const rosterCollapsedRef = useRef(rosterCollapsed)
@@ -576,12 +576,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     [props, refreshRoster],
   )
 
-  const handleDeletedKeeper = useCallback(() => {
-    setLocalSelectedName(null)
-    setDeletionsRevision((revision) => revision + 1)
+  const handleDeletedKeeper = useCallback((names: readonly string[]) => {
     void refreshRoster('manual')
-    props.onNavigate(ROUTE.keepers)
-  }, [props, refreshRoster])
+    const current = props.entityId ?? localSelectedName
+    if (current && names.includes(current)) {
+      setLocalSelectedName(null)
+      if (props.entityId) props.onNavigate(ROUTE.keepers)
+    }
+  }, [props, localSelectedName, refreshRoster])
 
   const handleSelectScope = useCallback((nextScope: KeepersScope) => {
     if (nextScope === scope) return
@@ -699,6 +701,13 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     || (!noticeInDetail && roster.kind === 'value' && roster.data.some(needsRetry))
   const readNotice = html`<${KeeperRosterNotice} roster=${roster} turns=${turns}
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
+  const awaitingDeletion = deletionRequests.value.some(item => item.keeper === props.entityId)
+  const deletionsInDetail = mobile ? !!props.entityId : rosterCollapsed
+  const deletions = canAccessAdmin(session) && html`
+    <${KeeperDeletionRecords} key=${`deletions:${epoch}`}
+      roster=${roster.kind === 'value' ? rosterItems : undefined}
+      onCompleted=${handleDeletedKeeper} />
+  `
   return html`
     <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       ${followsModels && html`<${ModelsFollower} />`}
@@ -712,9 +721,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         <${ObservedKeeperRoster}
           scopeSlot=${scopeSwitcher}
           readNotice=${!noticeInDetail && readNotice}
-          footerSlot=${canAccessAdmin(session) && !mobile && html`
-            <${KeeperDeletionRecords} key=${`deletions:${epoch}`} revision=${deletionsRevision} />
-          `}
+          footerSlot=${!deletionsInDetail && deletions}
           turnPreviews=${fleetTurnPreviews}
           roster=${roster}
           turnsObservation=${turnsObservation}
@@ -743,6 +750,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         />
 
         <section className="kp-stage" aria-label="Keeper 작업 공간" tabIndex="-1">
+        ${deletionsInDetail && deletions}
         ${noticeInDetail && readNotice}
         ${!activeKeeper
           ? html`
@@ -763,7 +771,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 ${roster.kind === 'value' && rosterReadError === undefined && html`
                   <div className="kp-empty" role="status">
                     ${props.entityId
-                      ? `Keeper 목록에서 ${props.entityId}를 찾을 수 없습니다.`
+                      ? awaitingDeletion
+                        ? `${props.entityId} · 삭제 기록에서 정리 상태를 확인하세요.`
+                        : `Keeper 목록에서 ${props.entityId}를 찾을 수 없습니다.`
                       : !canAccessAdmin(session)
                         ? '목록에서 Keeper를 고르세요.'
                         : roster.data.length === 0
@@ -787,7 +797,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 query=${route.query}
                 onSelectTab=${handleSelectTab}
                 onLifecycleMutated=${() => void refreshRoster('manual')}
-                onDeleted=${handleDeletedKeeper}
                 compact=${/* One that never started has no chat to make room for, and is started from here. */ mobile && activeTab === 'chat' && !activeKeeper.declaration}
                 rosterCollapsed=${!mobile && rosterCollapsed}
                 onToggleRoster=${toggleRosterCollapsed}

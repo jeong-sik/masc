@@ -181,6 +181,20 @@ it('draws one bar of a row again for a new pitch, a new accidental or a new plac
   expect(host.innerHTML).toBe(fresh.host.innerHTML)
 })
 
+it('draws one bar of a numbered row again, without a second mark of the key that the row began with', () => {
+  const { host, draw, initial } = editor(Array.from({ length: bars * 4 }, (_, i) => ({ ...note(i), tick: i * 480 })), 960)
+  draw({ profile: 'numbered' })
+  const blocks = () => [...host.querySelectorAll('.ms-sheet-bar')]
+  const before = blocks()
+  expect(before[0].closest('.ms-sheet-system').querySelectorAll('.ms-sheet-bar').length).toBeGreaterThan(2)
+  const notes = initial.track.notes.map(n => n.id === 'n5' ? { ...n, pitch: 65 } : n)
+  draw(part(notes))
+  expect(blocks().flatMap((block, i) => block === before[i] ? [] : [block.dataset.bar])).toEqual(['2'])
+  const fresh = editor(notes, 960)
+  fresh.draw({ profile: 'numbered' })
+  expect(host.innerHTML).toBe(fresh.host.innerHTML)
+})
+
 it('does not ask for the size of the page for an edit, nor as the music plays on', () => {
   const { host, surface, draw, hit, initial } = editor()
   let asked = 0

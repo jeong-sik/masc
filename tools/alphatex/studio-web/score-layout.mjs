@@ -249,9 +249,7 @@ function measure({ song, track, bars, sections = [] }, style, compact) {
       }
       after = column.after
     }
-    const lead = noteSpace + columns[0].before
-    return { ...bar, meter, fifths, lastFifths: turns.at(-1)?.fifths ?? fifths, turns, harmony, columns, anchors, lead,
-      width: Math.ceil((lead + width) / barWidthStep) * barWidthStep - lead }
+    return { ...bar, meter, fifths, lastFifths: turns.at(-1)?.fifths ?? fifths, turns, harmony, columns, anchors, lead: noteSpace + columns[0].before, width }
   })
 }
 
@@ -357,6 +355,9 @@ export function scorePage(state, width, style = scoreStyle(state)) {
     top = bottom + margin
   }
   for (const bar of measure(state, style, compact)) {
+    // A bar that only fits a narrow row without the step keeps its own width. Print has no row here.
+    const stepped = Math.ceil((bar.lead + bar.width) / barWidthStep) * barWidthStep
+    if (stepped + opening(bar).signature <= available) bar.width = stepped - bar.lead
     const next = bar.lead + bar.width
     if (bars.length && (bar.breakBefore || occupied + next + opening(bar, bars.at(-1)).signature > available)) finish()
     Object.assign(bar, opening(bar, bars.at(-1)))

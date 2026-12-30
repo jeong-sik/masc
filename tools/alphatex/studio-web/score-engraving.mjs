@@ -202,8 +202,10 @@ function compactBarRules(parent, row, compact, bar, carry) {
   if (compact.part === 'slash') return
   for (const column of bar.columns) {
     const key = compact.keyAt(column.tick)
-    if (key === carry.key) continue
-    carry.key = key
+    // Each layout makes its own key objects, so a bar kept from the one before is compared by what the key is.
+    const written = key && key.tonic + ' ' + key.scale
+    if (written === carry.key) continue
+    carry.key = written
     const name = key ? '1=' + key.tonic + (key.scale === 'minor' ? 'm' : '') : '1=?'
     const x = column.tick === bar.startTick ? bar.left + 6 : xAt(bar, column.tick) - 8
     label(parent, x, row.top + 35, name, 'ms-sheet-fine').setAttribute('text-anchor', 'start')

@@ -125,6 +125,7 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
 let failure
       ~class_
       ?(effect_disposition = Tool_result.Effect_outcome_unknown)
+      ?metadata
       raw_output
   =
   { retained_artifacts = []
@@ -133,7 +134,7 @@ let failure
   ; whole_text = None
   ; data = None
   ; content_blocks = None
-  ; metadata = None
+  ; metadata
   ; failure_effect_disposition = effect_disposition
   ; disposition = Tool_result.Failed class_
   ; deferred_kind = None

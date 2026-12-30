@@ -91,6 +91,7 @@ val deferred_external_effect_data :
 val failure
   :  class_:Tool_result.tool_failure_class
   -> ?effect_disposition:Tool_result.failure_effect_disposition
+  -> ?metadata:Yojson.Safe.t
   -> string
   -> t
 

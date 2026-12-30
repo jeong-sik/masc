@@ -432,10 +432,10 @@ let test_a_withdrawn_call_keeps_the_result_of_its_box () =
      | Tool_result.Completed () -> true
      | Deferred _ | Failed _ -> false)
 
-let check_unknown_command (result : Keeper_tool_execution.t) =
+let check_unknown_command ?(kind = "unknown") (result : Keeper_tool_execution.t) =
   match Keeper_tool_call_log.execution_evidence_of_metadata result.metadata with
   | Some evidence ->
-    check string "no process exit was observed" "unknown"
+    check string "no process exit was observed" kind
       (field "command_result" evidence |> text "kind")
   | None -> fail "dispatch evidence was lost"
 
@@ -474,6 +474,7 @@ let test_unknown_effect_survives_output_persistence_failure () =
      | Tool_result.Failed Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown -> true
      | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
   let payload = Yojson.Safe.from_string result.raw_output in
+  check_unknown_command ~kind:"effect_unknown" result;
   check string "output persistence failed" "execute_output_externalization_failed" (text "code" payload);
   check string "synthetic exit is not a process outcome" "unknown" (field "status" payload |> text "outcome");
   check bool "the error names the uncertainty" true
@@ -494,7 +495,7 @@ let test_transport_loss_is_unknown_without_replay () =
      | Tool_result.Failed Tool_result.Dependency_unavailable, Tool_result.Effect_outcome_unknown -> true
      | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
   let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
-  check_unknown_command result;
+  check_unknown_command ~kind:"effect_unknown" result;
   check string "no exit status is invented" "unknown" (field "status" payload |> text "outcome");
   check bool "message warns the remote effect may have happened" true
     (String_util.contains_substring result.raw_output "may have happened");

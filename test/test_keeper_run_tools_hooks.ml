@@ -2072,6 +2072,64 @@ let test_projection_failure_keeps_execution_and_wire_outcomes_separate () =
        | _ -> fail "expected one projected tool")
 ;;
 
+let test_lost_command_replies_retain_their_observations () =
+  with_temp_base_path @@ fun base_path ->
+  let module Log = Masc.Keeper_tool_call_log in
+  let module Command = Masc.Keeper_command_result in
+  let module Actions = Masc.Keeper_own_recent_actions in
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Keeper_execution_join.For_testing.clear ();
+      Log.reset_for_testing ())
+    (fun () ->
+       Eio_main.run @@ fun env ->
+       Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Log.init ~base_path ();
+       let keeper_name = "command-observer" in
+       let hooks =
+         Masc.Keeper_hooks_agent_core.make_hooks
+           ~config:(Masc.Workspace.default_config base_path)
+           ~meta_ref:(ref (make_meta keeper_name))
+           ~turn_ctx_cell:(Log.create_turn_ctx_cell ())
+           ~trace_id:"command-trace" ~keeper_turn_id:5 ()
+       in
+       let post = Option.get hooks.Agent_core.Hooks.post_tool_use in
+       let emit planned_index disposition result =
+         let invocation =
+           Agent_core.Tool_contract.Invocation.create
+             ~tool_use_id:"repeated-provider-id" ~turn:1
+             ~completion:Agent_core.Tool_contract.Continue_after_success
+             ~schedule:{ planned_index; batch_index=planned_index; batch_size=1;
+                         execution_mode=Agent_core.Tool_contract.Serial }
+         in
+         Masc.Keeper_tool_invocation.carry invocation (fun carried ->
+           { carried with disposition = Some disposition
+           ; execution_evidence = Some (`Assoc [Command.evidence_field result]) });
+         ignore (post (Agent_core.Hooks.PostToolUse
+           { invocation; tool_name="Execute"; input=`Assoc []
+           ; output=Error { Agent_core.Types.message="no reply"; recoverable=false
+                          ; error_class=Some Agent_core.Types.Unknown }
+           ; result_bytes=8; duration_ms=1. }))
+       in
+       emit 0 (Tool_result.Completed ()) (Process (Unix.WEXITED 0));
+       emit 1 (Tool_result.Failed Tool_result.Dependency_unavailable) Effect_unknown;
+       let rows = match Log.read_recent ~keeper_name () with
+         | Ok rows -> rows
+         | Error (Log.Index_unavailable detail) -> fail detail
+       in
+       let calls = Actions.turns_of_rows ~keeper_name ~max_turns:1 rows
+                   |> List.concat_map (fun (turn : Actions.turn) -> turn.calls) in
+       let results = List.filter_map (fun (call : Actions.call) ->
+         match call.outcome with
+         | Command_call { result; reply_failed=true; _ } -> Some result
+         | _ -> None) calls in
+       check int "two errors, each with its own command observation" 2 (List.length results);
+       check bool "the first process finished before projection failed" true
+         (List.mem (Command.Process (Unix.WEXITED 0)) results);
+       check bool "lost transport was never a refusal" true
+         (List.mem Command.Effect_unknown results))
+;;
+
 let rejected_rows_for ?on_tool_result_ready ?(tool_name = "keeper_broadcast") ~stage () =
   with_temp_base_path @@ fun base_path ->
   Fun.protect
@@ -3031,6 +3089,8 @@ let () =
             "projection failure keeps execution and wire outcomes separate"
             `Quick
             test_projection_failure_keeps_execution_and_wire_outcomes_separate
+        ; test_case "command facts survive error replies without metadata" `Quick
+            test_lost_command_replies_retain_their_observations
         ; test_case
             "a call refused before execution leaves a row"
             `Quick

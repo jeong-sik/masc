@@ -16,7 +16,8 @@ let of_completion ~completion ~timeout_budget =
       ( false
       , Exec_core.process_status_to_json (Masc_exec.Exec_dispatch.process_status completion)
       , [ "timeout", `Assoc (Command.timeout_fields budget) ] )
-    | Unknown | Started _ -> false, `Assoc [ "outcome", `String "unknown" ], []
+    | Unknown | Effect_unknown | Started _ ->
+      false, `Assoc [ "outcome", `String "unknown" ], []
   in
   { command_result; ok; status; timeout_fields }
 ;;

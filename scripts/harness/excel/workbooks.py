@@ -46,8 +46,9 @@ def formulas(book: Workbook, sheet: Worksheet) -> None:
 
 def new_functions(book: Workbook, sheet: Worksheet) -> None:
     sheet.write_formula("E15", '=XLOOKUP("3월",A2:A13,B2:B13)', None, 115000)
-    sheet.write_formula("E16", "=LET(x,B2,x*2)", None, 210000)
+    sheet.write_formula("E16", "=_xlfn.LET(_xlpm.x,B2,_xlpm.x*2)", None, 210000)
     sheet.write_dynamic_array_formula("G2:G4", "=SORT(UNIQUE(C2:C4))", None, 83000)
+    sheet.write_column("G3", [86000, 89000])  # the library writes 0 in all but the first cell
 
 
 def cell_formats(book: Workbook, sheet: Worksheet) -> None:

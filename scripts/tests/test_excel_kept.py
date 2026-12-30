@@ -26,7 +26,7 @@ def relations(*links: tuple[str, str, str]) -> str:
 PLAIN = "<fonts><font/></fonts><fills><fill/></fills><cellXfs><xf/></cellXfs>"
 
 
-def workbook(path: Path, cells: str, after: str = "", notes: tuple[str, str] | None = None, styles: str = PLAIN) -> Path:
+def workbook(path: Path, cells: str, after: str = "", notes: tuple[str, str] | None = None, styles: str = PLAIN, table: str = "") -> Path:
     """`notes` is where the comments are kept, and the cell that has one."""
     with ZipFile(path, "w") as archive:
         archive.writestr("_rels/.rels", relations(("a", "officeDocument", "xl/workbook.xml")))
@@ -34,10 +34,14 @@ def workbook(path: Path, cells: str, after: str = "", notes: tuple[str, str] | N
         archive.writestr("xl/_rels/workbook.xml.rels", relations(("s", "worksheet", "worksheets/sheet1.xml"), ("t", "styles", "styles.xml")))
         archive.writestr("xl/styles.xml", f'<styleSheet xmlns="{MAIN}">{styles}</styleSheet>')
         archive.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{MAIN}"><sheetData><row r="1">{cells}</row></sheetData>{after}</worksheet>')
+        links = [("t", "table", "../tables/table1.xml")] if table else []
+        if table:
+            archive.writestr("xl/tables/table1.xml", f'<table xmlns="{MAIN}" displayName="T" ref="A1:B3">{table}</table>')
         if notes is not None:
             place, cell = notes
-            archive.writestr("xl/worksheets/_rels/sheet1.xml.rels", relations(("n", "comments", f"../{place}")))
+            links.append(("n", "comments", f"../{place}"))
             archive.writestr(f"xl/{place}", f'<comments xmlns="{MAIN}"><commentList><comment ref="{cell}"><text><t>note</t></text></comment></commentList></comments>')
+        archive.writestr("xl/worksheets/_rels/sheet1.xml.rels", relations(*links))
     return path
 
 
@@ -96,6 +100,21 @@ class Kept(unittest.TestCase):
         after = workbook(self.folder / "names.xlsx", cell, styles=spelled + said.format('rgb="FFFFFF99"') + named.replace("49", "164"))
         kept_formats = [o for o in kept.compare(before, after) if o.feature == "cell formats"]
         self.assertEqual([(2, ())], [(o.had, o.lost) for o in kept_formats])
+
+    def test_what_a_table_fills_and_filters_with_is_lost(self) -> None:
+        rows = '<autoFilter ref="A1:B3"><filterColumn colId="1">{}</filterColumn></autoFilter>'
+        columns = '<tableColumns><tableColumn id="1" name="a"/><tableColumn id="2" name="b">{}</tableColumn></tableColumns>'
+        icon, fills = '<iconFilter iconSet="3Arrows" iconId="1"/>', "<calculatedColumnFormula>A2*2</calculatedColumnFormula>"
+        before = workbook(self.folder / "table.xlsx", CELLS, table=rows.format(icon) + columns.format(fills))
+        after = workbook(self.folder / "bare.xlsx", CELLS, table=rows.format("") + columns.format(""))
+        self.assertEqual({
+            "filters": (("S", "1", "iconFilter", "iconId=1", "iconSet=3Arrows"),),
+            "tables": (("S", "T", "column 2", "calculatedColumnFormula", "A2*2"),),
+        }, {o.feature: o.lost for o in kept.compare(before, after) if o.lost})
+
+    def test_a_kind_of_element_that_nothing_compares_is_named(self) -> None:
+        before = workbook(self.folder / "controls.xlsx", CELLS, '<controls><control shapeId="1"/></controls>')
+        self.assertEqual((("control", "controls"), ()), (kept.gone(before, self.before), kept.gone(before, before)))
 
     def test_what_is_gone_is_named_with_its_place(self) -> None:
         self.assertEqual({"comments": (("S", "A1", "note"),), "input rules": (("S", "C1", "list", '"a,b"'),)}, self.lost(CELLS))

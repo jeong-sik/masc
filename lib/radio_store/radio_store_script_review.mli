@@ -17,6 +17,11 @@ type desk = {
 
 val needs_note : prepared:bool -> Radio_store_copy.t -> bool
 
+val source_checked :
+  Radio_store_copy.t -> decision:Radio_scripts_laws.decision -> verified:bool -> feedback:string option -> bool
+(** A wire edition or cited panel opening needs a fresh source check
+    on approval. An earlier review cannot supply the editor's evidence. *)
+
 val independent : editor:string -> Radio_store_copy.offer option -> bool
 (** Recheck this at recording time with the then current curators. *)
 

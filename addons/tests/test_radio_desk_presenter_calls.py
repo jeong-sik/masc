@@ -294,7 +294,8 @@ class PresenterCalls(ScriptDeskCase):
         self.steer_presenter()
         ref = await self.call("host-a", "radio_newsroom", action="resolve", item_id=key,
                               consent=True, air_now=True, verified_source=True, spoken_text="공연장 소식입니다.")
-        await self.review(EDITOR, script_id=ref["script_id"], revision=1, decision="approve")
+        await self.review(EDITOR, script_id=ref["script_id"], revision=1, decision="approve",
+                          verified_source=True, feedback="행사 공지의 장소와 날짜를 대조했습니다.")
         await self.air.tick()
         self.assertTrue(self.air.public_on_air("main")["playing"]["is_newsroom"])
         self.assertEqual(self.solo_script_wakes(), [])

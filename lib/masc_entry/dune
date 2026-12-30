@@ -1,0 +1,10 @@
+; The names directly below [<base>/.masc]. No dependency, so that every library
+; that keeps something there can use it.
+
+(include_subdirs no)
+
+(library
+ (name masc_entry)
+ (public_name masc.masc_entry)
+ (preprocess
+  (pps ppx_enumerate)))

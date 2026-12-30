@@ -18,7 +18,7 @@ let canonical path =
   | "." | ".." -> resolve_dir path []
   | _ -> Filename.concat (resolve_dir (Filename.dirname path) []) (Filename.basename path)
 
-let directory_name = "locks"
+let directory_name = Masc_entry.(name Locks)
 let suffix = ".lock"
 let config_patch_name = "config-patch" ^ suffix
 let sidecar path = path ^ suffix

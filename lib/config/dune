@@ -43,6 +43,7 @@
  (preprocess
   (pps ppx_enumerate))
  (libraries
+  masc.masc_entry
   masc.runtime_toml_namespace
   masc.fs_compat
   masc_core

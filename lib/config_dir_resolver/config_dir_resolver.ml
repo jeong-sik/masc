@@ -139,7 +139,7 @@ let config_signature_exists config_dir =
   && (existing_file runtime_toml
      || existing_dir prompts || existing_dir keepers)
 
-let config_dirname = "config"
+let config_dirname = Masc_entry.(name Config)
 
 let resolve_workspace_base_path ~cwd base_path =
   base_path
@@ -412,14 +412,14 @@ let operator_context_json_path_for_base_path ~base_path =
   Filename.concat (operator_dir ~base_path) operator_context_json_filename
 ;;
 
-let credentials_dirname = "credentials"
+let credentials_dirname = Masc_entry.(name Credentials)
 
 let credentials_dir ~base_path =
   Filename.concat (masc_root ~base_path) credentials_dirname
 
-let runtime_dirname = "runtime"
+let runtime_dirname = Masc_entry.(name Runtime)
 
-let repos_dirname = "repos"
+let repos_dirname = Masc_entry.(name Repos)
 
 let repos_dir ~base_path = Filename.concat (masc_root ~base_path) repos_dirname
 
@@ -429,7 +429,7 @@ let repos_dir ~base_path = Filename.concat (masc_root ~base_path) repos_dirname
    be resolved a second time. *)
 let repos_relative_path ~id = Filename.concat (Filename.concat Common.masc_dirname repos_dirname) id
 
-let tmp_dirname = "tmp"
+let tmp_dirname = Masc_entry.(name Tmp)
 
 let tmp_dir ~base_path =
   Filename.concat (masc_root ~base_path) tmp_dirname
@@ -442,17 +442,17 @@ let locks_dir ~base_path =
 let config_patch_lock_path ~base_path =
   Filename.concat (locks_dir ~base_path) Storage_lock_path.config_patch_name
 
-let packages_dirname = "packages"
+let packages_dirname = Masc_entry.(name Packages)
 
 let packages_dir ~base_path =
   Filename.concat (masc_root ~base_path) packages_dirname
 
-let constitution_dirname = "constitution"
+let constitution_dirname = Masc_entry.(name Constitution)
 
 let constitution_dir ~base_path =
   Filename.concat (masc_root ~base_path) constitution_dirname
 
-let microvm_dirname = "microvm"
+let microvm_dirname = Masc_entry.(name Microvm)
 
 let microvm_shim_dir ~base_path =
   Filename.concat (Filename.concat (masc_root ~base_path) microvm_dirname) "shim"
@@ -469,7 +469,7 @@ let microvm_volume_record_dir ~base_path ~backend =
 let microvm_agent_socket_dir ~base_path =
   Filename.concat (Filename.concat (masc_root ~base_path) microvm_dirname) "agent"
 
-let wiki_dirname = "wiki"
+let wiki_dirname = Masc_entry.(name Wiki)
 let wiki_dir ~base_path = Filename.concat (masc_root ~base_path) wiki_dirname
 
 let repositories_toml_basename = "repositories.toml"

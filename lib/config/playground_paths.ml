@@ -11,7 +11,7 @@
     ([Keeper_alerting_path.playground_*]) delegate here so the literal
     [".masc/playground"] and sanitization rules exist in one place. *)
 
-let dirname = "playground"
+let dirname = Masc_entry.(name Playground)
 
 (* A Docker Keeper's bundle sits one directory deeper. *)
 let docker_dirname = "docker"

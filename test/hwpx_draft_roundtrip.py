@@ -120,6 +120,10 @@ class DraftRoundtrip(unittest.TestCase):
                 lines = ["".join(line.split()) for line in text.splitlines()]
                 self.assertTrue(any("읽는데5분·대상지점장" in line for line in lines), "a row of the page was cut into lines")
                 self.assertFalse(any("설명끝남" in line for line in lines), "a column of two lines took in the one beside it")
+                for left, right in (("column", "Done"), ("Corner", "Marker")):
+                    self.assertIn(left, joined)
+                    self.assertIn(right, joined)
+                    self.assertFalse(any(left in line and right in line for line in lines))
                 self.assertNotIn("스크립트", text)
         sheet = (root / "page.xlsx.md").read_text(encoding="utf-8")
         for word in ("지점", "12월", "서울"):

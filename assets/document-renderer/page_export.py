@@ -65,15 +65,32 @@ SEPARATE_PIECES = """(() => {
   const within = (low, high, place) => low <= place && place <= high
   const sameHeight = (box, other) => within(box.top, box.bottom, (other.top + other.bottom) / 2)
     || within(other.top, other.bottom, (box.top + box.bottom) / 2)
-  const overlaps = (box, other) => within(box.left, box.right, (other.left + other.right) / 2)
-    || within(other.left, other.right, (box.left + box.right) / 2)
+  const overlaps = (box, other) => box.left < other.right && other.left < box.right
   // The box of a piece that is written on one line. A piece of several lines
   // is a column of its own, whatever stands level with its last line.
   const oneLine = (node) => {
     const held = document.createRange()
-    held.selectNodeContents(node)
-    const boxes = [...held.getClientRects()].filter((box) => box.width > 0 && box.height > 0)
-    if (boxes.length === 0 || !boxes.every((box) => sameHeight(box, boxes[0]))) return null
+    const boxes = []
+    const appendTextBoxes = (text) => {
+      if (!text.data.trim()) return
+      held.selectNodeContents(text)
+      for (const box of held.getClientRects()) {
+        if (box.width > 0 && box.height > 0) boxes.push(box)
+      }
+    }
+    // A descendant element's box can cover every line of wrapped text.
+    if (node.nodeType === Node.TEXT_NODE) {
+      appendTextBoxes(node)
+    } else {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+      for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+        appendTextBoxes(text)
+      }
+    }
+    if (boxes.length === 0) return null
+    const highest = boxes.reduce((first, box) => box.top < first.top ? box : first)
+    const lowest = boxes.reduce((last, box) => box.bottom > last.bottom ? box : last)
+    if (!sameHeight(highest, lowest)) return null
     return {
       top: Math.min(...boxes.map((box) => box.top)), bottom: Math.max(...boxes.map((box) => box.bottom)),
       left: Math.min(...boxes.map((box) => box.left)), right: Math.max(...boxes.map((box) => box.right)),

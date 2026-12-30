@@ -11,7 +11,8 @@ import { makeSignedInSession } from '../../../test-support/auth-session'
 import { routed } from '../../../test-support/routed-screen'
 import { workspaceEntry } from '../../registry'
 import { recipes } from '../recipes/catalog'
-import { activity, grade } from './activity'
+import { activity, grade, ports } from './activity'
+import { buildLessonDiagram } from './diagram-model'
 import { PatchbayCourse } from './index'
 import { lessons } from './syllabus'
 
@@ -220,5 +221,123 @@ describe('Patchbay course', () => {
     }
     expect(areas).toEqual(new Set(recipes.map(recipe => recipe.area)))
     expect(areas.size).toBe(lessons.length)
+  })
+
+  it('keeps the visual diagram spoiler-free before submit, syncs wire toggles with checkboxes, and clears verdicts on retry', () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const task14 = activity(recipes.find(r => r.id === '14')!)
+    if (!task14.ok) throw new Error(task14.reason)
+    const [openRow, otherRow] = task14.rows
+    const page = mount('14')
+    const diagram = within(page.getByTestId('course-diagram'))
+
+    // Pre-submit: zero revealed verdicts anywhere in the diagram.
+    expect(page.getByTestId('course-diagram').querySelectorAll('[data-verdict]')).toHaveLength(0)
+
+    const wire0 = diagram.getByTestId(`course-wire-${openRow!.cable.id}`)
+    const wire1 = diagram.getByTestId(`course-wire-${otherRow!.cable.id}`)
+    const box0 = page.getByLabelText('다음 당직') as HTMLInputElement
+    const box1 = page.getByLabelText('당직 책임') as HTMLInputElement
+
+    // Bidirectional sync: diagram wire button -> checkbox, checkbox -> diagram wire button.
+    fireEvent.click(wire0)
+    expect(box0.checked).toBe(true)
+    expect(wire0.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(box1)
+    expect(wire1.getAttribute('aria-pressed')).toBe('true')
+
+    // "열리는 경로 없음" clears all diagram wire selections.
+    fireEvent.click(page.getByLabelText('열리는 경로 없음'))
+    expect(wire0.getAttribute('aria-pressed')).toBe('false')
+    expect(wire1.getAttribute('aria-pressed')).toBe('false')
+
+    // Wrong pick + submit reveals honest verdicts per wire.
+    fireEvent.click(wire1)
+    fireEvent.click(page.getAllByRole('radio')[1]!)
+    fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
+    expect(page.getByRole('status').dataset.passed).toBe('false')
+    expect(wire0.dataset.verdict).toBe('open')
+    expect(wire1.dataset.verdict).toBe('other')
+
+    // Retrying via the diagram clears revealed verdicts immediately.
+    fireEvent.click(wire1)
+    expect(page.queryByRole('status')).toBeNull()
+    expect(page.getByTestId('course-diagram').querySelectorAll('[data-verdict]')).toHaveLength(0)
+    expect(box1.checked).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('shows effective busy Group rosters on 01, 2-hop Switch branches on 55, and goal mismatch on 82 without spoiling', () => {
+    const task01 = activity(recipes.find(r => r.id === '01')!)
+    const task55 = activity(recipes.find(r => r.id === '55')!)
+    const task82 = activity(recipes.find(r => r.id === '82')!)
+    if (!task01.ok || !task55.ok || !task82.ok) throw new Error('Lesson failed to build')
+
+    // Lesson 01: Group targets show effective BUSY roster before submit, zero verdicts until checked.
+    const page = mount('01')
+    const legal = page.getByTestId('course-target-group:legal')
+    const legalStatuses = Array.from(legal.querySelectorAll<HTMLElement>('[data-member]'), el => el.dataset.status)
+    expect(legalStatuses).toEqual(['busy', 'busy'])
+    expect(page.getByTestId('course-diagram').querySelectorAll('[data-verdict]')).toHaveLength(0)
+    fireEvent.click(page.getByLabelText('법무 검토 · 대체'))
+    fireEvent.click(page.getByLabelText('재무 검토'))
+    fireEvent.click(page.getAllByRole('radio')[0]!)
+    fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
+    const verdictOf = (rows: typeof task01.rows, role: string) => {
+      const row = rows.find(r => r.role === role)!
+      return page.getByTestId(`course-wire-${row.cable.id}`).dataset.verdict
+    }
+    expect(verdictOf(task01.rows, '법무 검토')).toBe('closed')
+    expect(verdictOf(task01.rows, '법무 검토 · 대체')).toBe('open')
+    expect(verdictOf(task01.rows, '재무 검토')).toBe('open')
+    expect(verdictOf(task01.rows, '계약 책임')).toBe('other')
+
+    // Lesson 55: 2-hop Switch card stays neutral before submit, then opens input + stalled & reject arm.
+    act(() => { navigate(patchbayCoursePath('55')) })
+    const switchCard = page.getByTestId('course-diagram-switch')
+    expect(switchCard.dataset.verdict).toBeUndefined()
+    expect(page.getByTestId('course-diagram').querySelectorAll('[data-verdict]')).toHaveLength(0)
+    fireEvent.click(page.getByLabelText('기술 책임'))
+    fireEvent.click(page.getByLabelText('수정 조정'))
+    fireEvent.click(page.getAllByRole('radio')[0]!)
+    fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
+    expect(page.getByTestId('course-diagram-switch').dataset.verdict).toBe('open')
+    expect(verdictOf(task55.rows, '기술 책임')).toBe('open')
+    expect(verdictOf(task55.rows, '수정 조정')).toBe('open')
+    expect(verdictOf(task55.rows, '통합 담당')).toBe('other')
+    expect(verdictOf(task55.rows, '동료 검토')).toBe('other')
+
+    // Lesson 82: missing goal keeps diagram neutral before submit, then marks matching signal as outside.
+    act(() => { navigate(patchbayCoursePath('82')) })
+    expect(page.getByTestId('course-diagram').querySelectorAll('[data-verdict]')).toHaveLength(0)
+    fireEvent.click(page.getByLabelText('열리는 경로 없음'))
+    fireEvent.click(page.getAllByRole('radio')[1]!)
+    fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
+    expect(verdictOf(task82.rows, '지식 정리')).toBe('outside')
+    expect(verdictOf(task82.rows, '후임 지원')).toBe('other')
+  })
+
+  it('builds a connected visual diagram model for every recipe (01-99) with every wire anchored at both ends', () => {
+    for (const recipe of recipes) {
+      const task = activity(recipe)
+      if (!task.ok) throw new Error(recipe.id + ' ' + task.reason)
+      const diagram = buildLessonDiagram(task, ports)
+      expect(diagram.sources.length, recipe.id).toBeGreaterThan(0)
+      expect(diagram.targets.length, recipe.id).toBeGreaterThan(0)
+      expect(diagram.wires.length, recipe.id).toBe(task.rows.length)
+      const sourceJacks = new Set(diagram.sources.flatMap(card => card.sockets.map(s => s.jack)))
+      const targetKeys = new Set(diagram.targets.map(card => card.key))
+      for (const wire of diagram.wires) {
+        expect(sourceJacks.has(wire.sourceJack), `${recipe.id} source ${wire.sourceJack}`).toBe(true)
+        expect(targetKeys.has(wire.targetKey), `${recipe.id} target ${wire.targetKey}`).toBe(true)
+      }
+      if (task.built.verdictSplit) {
+        expect(diagram.switchNode, recipe.id).not.toBeNull()
+        expect(diagram.switchNode!.branches.length, recipe.id).toBeGreaterThan(0)
+      } else {
+        expect(diagram.switchNode, recipe.id).toBeNull()
+      }
+      expect(diagram.directWires.length + (diagram.switchNode?.branches.length ?? 0), recipe.id).toBe(diagram.wires.length)
+    }
   })
 })

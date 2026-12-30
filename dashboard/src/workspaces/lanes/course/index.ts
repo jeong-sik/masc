@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { authSession } from '../../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { html } from '../../../lib/html'
@@ -8,6 +8,7 @@ import { modules, recipes, type Part, type Recipe } from '../recipes/catalog'
 import { empty } from '../recipes/filters'
 import { Guide } from '../recipes/guide'
 import { activity } from './activity'
+import { PatchDiagram } from './diagram'
 import { Exercise } from './exercise'
 import { Laboratory } from './laboratory'
 import { byId, LessonList, ModulePlan, PracticeList } from './library'
@@ -17,6 +18,7 @@ import '../patchbay-theme.css'
 import '../patchbay-menus.css'
 import '../recipes/recipes.css'
 import './course.css'
+import './diagram.css'
 
 const contents = {
   lessons: `추천 ${lessons.length}강`,
@@ -32,15 +34,34 @@ function Lesson({ recipe, complete, solved }: {
   readonly solved: boolean
 }) {
   const page = useRef<HTMLDivElement>(null)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
+  const [none, setNone] = useState(false)
+  const [checked, setChecked] = useState(false)
+  const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
   const jump = (part: 'question' | 'lab') => {
     const target = page.current?.querySelector<HTMLElement>(`[data-part="${part}"]`)
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'start' })
   }
-  const task = activity(recipe)
+  const task = useMemo(() => activity(recipe), [recipe])
   const index = lessons.findIndex(item => item.id === recipe.id)
   const next = index < 0 ? undefined : lessons[index + 1]
   if (!task.ok) return html`<p role="alert">${task.reason}</p>`
+  const toggleCable = (cableId: string) => {
+    setSelected((prev) => {
+      const nextSet = new Set(prev)
+      if (nextSet.has(cableId)) nextSet.delete(cableId)
+      else nextSet.add(cableId)
+      return nextSet
+    })
+    setNone(false)
+    setChecked(false)
+  }
+  const toggleNone = () => {
+    setSelected(new Set())
+    setNone((prev) => !prev)
+    setChecked(false)
+  }
   return html`
     <div className="pc-stack" data-testid="course-lesson" ref=${page}>
       <header className="pc-overview pc-stack">
@@ -53,12 +74,31 @@ function Lesson({ recipe, complete, solved }: {
           <button className="pb-btn" type="button" onClick=${() => jump('lab')}>배선 실습 ↓</button>
         </div>
       </header>
+      <${PatchDiagram}
+        task=${task}
+        selected=${selected}
+        checked=${checked}
+        hoveredCableId=${hoveredCableId}
+        onToggleCable=${toggleCable}
+        onHoverCable=${setHoveredCableId}
+      />
       <div className="pc-columns">
         <section className="pc-box">
           <h3>${task.lesson ? recipe.title : '업무 순서'}</h3>
           <${Guide} recipe=${recipe} />
         </section>
-        <${Exercise} task=${task} complete=${complete} />
+        <${Exercise}
+          task=${task}
+          selected=${selected}
+          none=${none}
+          checked=${checked}
+          hoveredCableId=${hoveredCableId}
+          onToggleCable=${toggleCable}
+          onToggleNone=${toggleNone}
+          onHoverCable=${setHoveredCableId}
+          onCheckedChange=${setChecked}
+          complete=${complete}
+        />
       </div>
       <${Laboratory} task=${task} />
       <section className="pc-box pc-stack">

@@ -67,6 +67,9 @@ type direct_line_role =
   | User of Outside_text_writer.identity list
       (** Who wrote the line ({!Keeper_surface_read.user_line_writers}). *)
   | Assistant of assistant_line
+  | Previous_dashboard_user of Outside_text_writer.identity list
+  | Previous_dashboard_assistant
+     (** Earlier quotes kept separately from the latest lines. *)
   | Tool_call (** One name or an ordered sequence from a single delivery. *)
   | Delegation_receipt (** A tool call with a verified lookup key. *)
 (** closed-sum role for a direct-conversation line, replacing the
@@ -75,8 +78,8 @@ type direct_line_role =
     from a free string. *)
 
 val direct_line_role_to_label : direct_line_role -> string
-(** Display vocabulary SSOT: [User -> "user"], [Assistant -> "assistant"],
-    [Tool_call | Delegation_receipt -> "tool_call"]. *)
+(** The display role distinguishes older dashboard quotes from the recent
+    lines. Tool calls and delegation receipts share the tool role. *)
 
 type recent_direct_line = {
   role : direct_line_role;
@@ -117,8 +120,12 @@ val recent_direct_conversation_of_messages
     a clear ended. After selecting those lines, look up their dashboard
     delegate calls by execution id and exact turn in one index read.
     A later completed turn can attest to receipt of a completion notice.
-    Missing or ambiguous admissions leave the tool name alone. None when
-    the chat or the session record cannot be read. *)
+    Missing or ambiguous admissions leave the tool name alone. For a
+    [current_input] present in the preview, the previous dashboard question
+    and its single answer can precede those [limit] lines. Only missing
+    lines from the same recorded person and lane qualify. The scan stops
+    at the preceding dashboard input or the start of this conversation.
+    No lines when the chat or session record cannot be read. *)
 val collect_recent_direct_conversation
   :  ?current_input:Keeper_invocation_contract.direct_message
   -> ?limit:int

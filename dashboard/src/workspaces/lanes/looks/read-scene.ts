@@ -15,6 +15,7 @@ import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-addr
 import {
   cableRecordOf,
   humanModuleTitle,
+  reaches,
   type PatchbayCable,
   type PatchbayPatch,
   type PatchbaySnapshot,
@@ -135,6 +136,12 @@ interface ReadLine {
   readonly cables: PatchbayCable[]
 }
 
+/** The end, with those of a group's members that at least one of the cables reaches. */
+function reachedEnd(end: SceneEnd, cables: readonly PatchbayCable[]): SceneEnd {
+  return end.kind !== 'group' ? end
+    : { ...end, keepers: end.keepers.filter((name) => cables.some((cable) => reaches(cable, name))) }
+}
+
 function readFlow(
   patch: PatchbayPatch,
   tint: number,
@@ -174,12 +181,12 @@ function readFlow(
     holdsRules: (patch.outsideText?.length ?? 0) > 0,
     tint,
     lines: [...lines.values()].map(({ id, from, to, events, cables }) => ({
-      id, from, to,
+      id, from, to: reachedEnd(to, cables),
       events: [...events].map(key => ({ key, title: eventLabel(key), produced: producedByJack.get(key) ?? null })),
       ...passageOver(cables, day),
     })),
     receivers: [...receivers.values()].map(({ end, cables }) => ({
-      end, cableIds: cables.map(c => c.id).sort(), ...passageOver(cables, day),
+      end: reachedEnd(end, cables), cableIds: cables.map(c => c.id).sort(), ...passageOver(cables, day),
     })),
     ...passageOver(patch.cables, day),
   }

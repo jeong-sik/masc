@@ -3,6 +3,7 @@ module FC = Patchbay_first_class
 type place =
   | Outside_text_rule of int
   | Walk_host of FC.slug
+  | Cable_members of string
   | Cable_gate of string
   | Cable_filter of string
   | Gate_utility of FC.slug
@@ -14,6 +15,7 @@ type place =
 let place_to_string = function
   | Outside_text_rule index -> Printf.sprintf "outside_text rule %d" index
   | Walk_host id -> Printf.sprintf "the host of walk %s" (FC.slug_to_string id)
+  | Cable_members id -> Printf.sprintf "the members of cable %s" id
   | Cable_gate id -> Printf.sprintf "the gate of cable %s" id
   | Cable_filter id -> Printf.sprintf "the filter of cable %s" id
   | Gate_utility id -> Printf.sprintf "the gate utility %s" (FC.slug_to_string id)
@@ -169,16 +171,38 @@ let utility swap (id, (spec : Patchbay_signal.utility_spec)) :
       ((id, `Switch branches), List.concat places)
   | `Fusion_seat _ as kept -> ((id, kept), [])
 
+(* A Keeper that takes the seat of one already named is named once. The names
+   were chosen from the group at the cable's end: put another group there and
+   they are left behind. *)
+let members swap (cable : Patchbay_signal.cable) =
+  match cable.to_members with
+  | Patchbay_signal.Every_member -> (Patchbay_signal.Every_member, false)
+  | Patchbay_signal.These_members names ->
+      let names, left = List.split (List.map (keeper_name swap) names) in
+      let once =
+        List.fold_left
+          (fun kept name ->
+            if List.exists (String.equal name) kept then kept else name :: kept)
+          [] names
+        |> List.rev
+      in
+      ( Patchbay_signal.These_members once
+      , List.exists Fun.id left
+        || FC.equal_module_addr cable.to_jack.target swap.seat )
+
 let cable swap (cable : Patchbay_signal.cable) =
+  let to_members, members_left = members swap cable in
   let when_, filter_left = filter swap cable.filter in
   let gated, gate_left = optional (gate swap) cable.gate in
   ( { cable with
       from_jack = { cable.from_jack with owner = addr swap cable.from_jack.owner }
     ; to_jack = { cable.to_jack with target = addr swap cable.to_jack.target }
+    ; to_members
     ; filter = when_
     ; gate = gated
     }
-  , at (Cable_filter cable.id) filter_left @ at (Cable_gate cable.id) gate_left )
+  , at (Cable_members cable.id) members_left
+    @ at (Cable_filter cable.id) filter_left @ at (Cable_gate cable.id) gate_left )
 
 let once addrs =
   List.rev

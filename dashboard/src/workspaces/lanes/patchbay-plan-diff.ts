@@ -3,7 +3,7 @@ import { html } from '../../lib/html'
 import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
 import type { CableEdit } from './patchbay-revisions'
 import {
-  describeCableFlow, humanFilterLabel, humanGateLabel, wakeModeText, type PatchbayCable, type PatchbayPatch,
+  describeCableFlow, humanFilterLabel, humanGateLabel, memberKey, wakeModeText, type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 
 // Let a port move to the next line before breaking the name in two.
@@ -12,6 +12,8 @@ function address(raw: string, split: (value: string) => JackParts | null) {
   const parts = split(raw)
   return parts === null ? raw : [raw.slice(0, -parts.port.length), html`<wbr key="port" />`, parts.port]
 }
+
+const membersText = ({ members }: PatchbayCable) => members ? members.join(', ') : '모두'
 
 export function ConnectionChanges(props: {
   readonly before: PatchbayPatch
@@ -48,6 +50,7 @@ export function ConnectionChanges(props: {
           <strong>${flow}</strong>
           <div>${[wakeModeText(cable.wake), humanFilterLabel(cable.whenFilter),
             cable.excludeActor ? '행위자 제외' : null,
+            cable.members ? `받을 구성원 ${cable.members.join(', ')}` : null,
             cable.gate !== null ? humanGateLabel(cable.gate, props.groups) : null,
             cable.review ? `검토 ${cable.review}` : null,
             cable.judge ? `심판 ${cable.judge}` : null].filter(Boolean).join(' · ')}</div>
@@ -82,6 +85,9 @@ export function ConnectionChanges(props: {
             `}
             ${before.excludeActor !== after.excludeActor && html`
               <div>작성자 본인 제외 · ${after.excludeActor ? '꺼짐 → 켜짐' : '켜짐 → 꺼짐'}</div>
+            `}
+            ${memberKey(before) !== memberKey(after) && html`
+              <div>받을 구성원 · ${membersText(before)} → ${membersText(after)}</div>
             `}
             ${(before.review ?? null) !== (after.review ?? null) && html`
               <div>검토자 · ${before.review || '없음'} → ${after.review || '없음'}</div>

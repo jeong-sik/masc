@@ -13,7 +13,9 @@
     have, and taken when every port fits.
 
     A gate or filter can use a bare group, goal or tool name. An approval
-    rule and a walk's host name a Keeper. If the occupant cannot fill that
+    rule, a walk's host and the members of a cable name a Keeper. The members a
+    cable names belong to the group it goes to, so another group cannot take
+    that seat. If the occupant cannot fill that
     role, the old name would remain in the document and the parser would accept it.
     Reseating refuses that change and names the affected places.
 
@@ -23,6 +25,8 @@
 type place =
   | Outside_text_rule of int  (** Position of the rule, starting at one. *)
   | Walk_host of Patchbay_first_class.slug  (** The walk that names this Keeper. *)
+  | Cable_members of string
+      (** By cable id. The cable names members of a group. *)
   | Cable_gate of string  (** By cable id. *)
   | Cable_filter of string
   | Gate_utility of Patchbay_first_class.slug

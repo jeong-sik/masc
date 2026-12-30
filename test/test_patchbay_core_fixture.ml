@@ -26,6 +26,7 @@ let make_cable ~id ~from_owner ~from_port ~to_target ~to_port
     id;
     from_jack = { owner = from_owner; port = from_port };
     to_jack = { target = to_target; port = to_port };
+    to_members = Patchbay_signal.Every_member;
     wake;
     filter;
     exclude_actor;

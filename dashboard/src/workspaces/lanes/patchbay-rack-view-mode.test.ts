@@ -95,7 +95,7 @@ describe('보기 and 편집', () => {
     const jack = 'group:reviewers.in.dispatch_one'
     const first = { ...original.cables[0]!, toJack: jack }
     const current = { ...original, cables: [first] }
-    const input = { ...first, fromJack: 'domain:tasks.out.task_submitted', id: 'same-jack' }
+    const input = { ...first, fromJack: 'domain:tasks.out.task_submitted', id: 'same-jack', members: ['wkbl-front'] }
     const other = { ...original, id: 'other', cables: [input,
       { ...input, toJack: 'group:reviewers.in.broadcast', id: 'all-members' }] }
     const initial = { ...base, patches: [current, other, { ...other, enabled: false, id: 'off' }] }
@@ -111,6 +111,7 @@ describe('보기 and 편집', () => {
     expect(link.getAttribute('href')).toBe('#' + patchbayPath(other.id))
     expect(link.getAttribute('target')).toBe('_blank')
     expect(inputs.querySelector('code')?.textContent).toContain(input.id)
+    expect(within(inputs).getByRole('listitem').textContent).toContain('wkbl-front')
     await send(patchbayChanged())
     await waitFor(() => expect(link.isConnected).toBe(false))
     const currentRead = within(container).getByTestId('pb-other-inputs')

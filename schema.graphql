@@ -5501,6 +5501,7 @@ type PatchbayCable {
   wake: PatchbayWakeMode!
   whenFilter: String!
   excludeActor: Boolean!
+  members: [String!]
   gate: String
   review: String
   judge: String

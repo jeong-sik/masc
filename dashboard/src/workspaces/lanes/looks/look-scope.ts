@@ -2,7 +2,9 @@
 import { keeperGroupName } from '../../../lib/keeper-group'
 import { moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
-import { parseFilterExpr, parseSwitchBranches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot } from '../../../patchbay/patchbay-model'
+import {
+  parseFilterExpr, parseSwitchBranches, reaches, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+} from '../../../patchbay/patchbay-model'
 import type { SceneFlow, SceneKeeper } from '../../../flow-views/scene'
 import type { TaskItem } from '../../work/types'
 import { receiverOf, senderOf } from './jack-ends'
@@ -119,6 +121,12 @@ export function pictureScope(
   if (!working) for (const id of groups) groupIds.add(id)
   const touches = (end: ParsedModuleAddr | null) => end?.kind === 'keeper' ? names.has(end.name)
     : end?.kind === 'group' && groupIds.has(end.id)
+  // A group cable that names members concerns those members, not everybody who sits in the group.
+  const arrives = (cable: PatchbayCable) => {
+    const to = receiverOf(cable.toJack)
+    return to?.kind !== 'group' ? touches(to)
+      : (!working && groups.has(to.id)) || keepers.some(k => k.group === to.id && reaches(cable, k.name))
+  }
   const hasGoal = selectionOf(goals)
   const hasFlow = selectionOf(flows)
   const links = goals.ids.length > 0 && snapshot !== null ? cableGoals(snapshot, people) : null
@@ -127,7 +135,7 @@ export function pictureScope(
     if (!hasFlow([patch.id])) return null
     if (!narrow && links === null) return patch.cables
     const cables = patch.cables.filter(c => hasGoal(links?.get(c) ?? [])
-      && (!narrow || touches(senderOf(c.fromJack)) || touches(receiverOf(c.toJack))))
+      && (!narrow || touches(senderOf(c.fromJack)) || arrives(c)))
     if (cables.length === 0 && (patch.cables.length > 0 || narrow || !hasGoal([]))) return null
     return cables
   }

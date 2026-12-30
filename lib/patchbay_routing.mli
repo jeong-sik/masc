@@ -24,7 +24,7 @@
       for a Goal pointer and the Goal links of the event's Task were not
       read. An undecided filter or gate holds a kept pass for another
       reading. A closed gate lets the source move on.
-    - [Withheld_no_member] -> the group has no member to take this row.
+    - [Withheld_no_member] -> the group has no member the cable reaches.
     - [Withheld_loop] -> nothing is delivered. The event is a turn's end or a
       group falling idle, and the wake, the add-on action or the add-on's new
       reading would start work whose end leads back to that turn with nobody

@@ -630,13 +630,22 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
      file can name prior recipients but cannot supply a seat. *)
   let group_candidates (patch : Patchbay_toml.patch_doc)
       (cable : Patchbay_signal.cable) gid =
-    let members = find_roster rosters gid in
+    (* The group as this cable reads it. Every count and choice below starts
+       from here, so a member the cable does not name is no member for it. *)
+    let members =
+      List.filter
+        (fun (name, _) -> Patchbay_signal.takes_member cable name)
+        (find_roster rosters gid)
+    in
     let eligible, withheld_eligible =
       eligible_members ~exclude_actor:cable.exclude_actor ~actor members
       |> List.partition (fun (name, _) -> can_wake patch name)
     in
     let scan = group_scan gid in
-    let included name = not (cable.exclude_actor && actor = Some name) in
+    let included name =
+      Patchbay_signal.takes_member cable name
+      && not (cable.exclude_actor && actor = Some name)
+    in
     let allowed name = can_wake patch name || awaits patch name in
     let hidden = List.filter included (Roles.hidden scan unread_members) in
     let possible =
@@ -673,6 +682,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
   in
   let owner_target ~forced patch (cable : Patchbay_signal.cable) env gid assumed candidates seat =
     let must_be_member name =
+      Patchbay_signal.takes_member cable name &&
       not (cable.exclude_actor && actor = Some name) &&
       (forced = Some name ||
        match candidates.scan, assumed with

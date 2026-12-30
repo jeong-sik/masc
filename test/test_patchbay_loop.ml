@@ -282,6 +282,29 @@ let test_wake_filter_and_exclude_actor () =
         Refused );
     ]
 
+(* The check follows the members a cable names, not the whole group. *)
+let test_a_loop_runs_through_the_named_members () =
+  let read members =
+    let toml =
+      Printf.sprintf
+        "[patch]\nname = \"row\"\ndescription = \"\"\n\n[[cables]]\nid = \"c\"\n\
+         from = \"keeper:lead.out.turn_closed\"\nto = \"group:team.in.dispatch_one\"\n\
+         wake = \"now\"\n%s"
+        members
+    in
+    match Patchbay_toml.parse_toml ~id:"row" toml with
+    | Ok doc -> doc
+    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+  in
+  let members (_ : FC.slug) = [ "lead"; "build"; "design" ] in
+  let check what expected names =
+    Alcotest.(check string) what (verdict_to_string expected)
+      (verdict_to_string (verdict ~members (read names)))
+  in
+  check "the whole group holds the Keeper whose turn ended" Refused "";
+  check "naming it closes the loop" Refused "members = [\"build\", \"lead\"]\n";
+  check "naming the others does not" Saved "members = [\"build\", \"design\"]\n"
+
 let panel_declarations =
   {|
 [[utilities]]
@@ -783,7 +806,7 @@ let test_walk_scope_and_return () =
   let port = function Ok jack -> jack | Error why -> Alcotest.fail why in
   let wire ?(wake = FC.Wake_now) ?(filter = S.Filter_any) id from into : S.cable =
     { id; from_jack = port (FC.parse_out_jack from); to_jack = port (FC.parse_in_jack into);
-      wake; filter; exclude_actor = true; gate = None }
+      to_members = S.Every_member; wake; filter; exclude_actor = true; gate = None }
   in
   let patch patch_id cables : L.patch = { patch_id; utilities = []; cables } in
   let start = wire "act" "keeper:a.out.turn_closed" "addon:ops/x.in.act:go" in
@@ -884,6 +907,8 @@ let () =
           Alcotest.test_case "plain cables" `Quick test_plain_cables;
           Alcotest.test_case "wake, filter and exclude_actor" `Quick
             test_wake_filter_and_exclude_actor;
+          Alcotest.test_case "a loop runs through the named members" `Quick
+            test_a_loop_runs_through_the_named_members;
           Alcotest.test_case "through add-ons and Fusions" `Quick
             test_through_addons_and_fusions;
           Alcotest.test_case "the patch that closes a loop is refused" `Quick

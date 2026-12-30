@@ -795,7 +795,7 @@ type cable_reader = Review_line of string | Judge_line of string
 
 let parse_cable idx entries =
   let ctx = Printf.sprintf "[[cables]][%d]" idx in
-  let rec walk cid from_s to_s wake_s when_s excl gate_s reader = function
+  let rec walk cid from_s to_s members wake_s when_s excl gate_s reader = function
     | [] -> (
         match (cid, from_s, to_s) with
         | None, _, _ -> Error (Invalid_schema (ctx ^ ": missing required 'id'"))
@@ -910,6 +910,11 @@ let parse_cable idx entries =
                                   Patchbay_signal.id;
                                   from_jack;
                                   to_jack;
+                                  to_members =
+                                    Option.fold members
+                                      ~none:Patchbay_signal.Every_member
+                                      ~some:(fun names ->
+                                        Patchbay_signal.These_members names);
                                   wake;
                                   filter;
                                   exclude_actor =
@@ -928,7 +933,7 @@ let parse_cable idx entries =
                     ctx key))
           else
             Result.bind (expect_string ~ctx:(ctx ^ "." ^ key) value) (fun v ->
-                walk cid from_s to_s wake_s when_s excl gate_s (Some (named v)) rest)
+                walk cid from_s to_s members wake_s when_s excl gate_s (Some (named v)) rest)
         in
         match key with
         | "id" ->
@@ -936,44 +941,52 @@ let parse_cable idx entries =
               Error (Invalid_schema (ctx ^ ": duplicate key 'id'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".id") value) (fun v ->
-                  walk (Some v) from_s to_s wake_s when_s excl gate_s reader rest)
+                  walk (Some v) from_s to_s members wake_s when_s excl gate_s reader rest)
         | "from" ->
             if Option.is_some from_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'from'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".from") value) (fun v ->
-                  walk cid (Some v) to_s wake_s when_s excl gate_s reader rest)
+                  walk cid (Some v) to_s members wake_s when_s excl gate_s reader rest)
         | "to" ->
             if Option.is_some to_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'to'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".to") value) (fun v ->
-                  walk cid from_s (Some v) wake_s when_s excl gate_s reader rest)
+                  walk cid from_s (Some v) members wake_s when_s excl gate_s reader rest)
+        | "members" ->
+            if Option.is_some members then
+              Error (Invalid_schema (ctx ^ ": duplicate key 'members'"))
+            else
+              Result.bind (expect_string_array ~ctx:(ctx ^ ".members") value)
+                (fun names ->
+                  walk cid from_s to_s (Some names) wake_s when_s excl gate_s reader
+                    rest)
         | "wake" ->
             if Option.is_some wake_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'wake'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".wake") value) (fun v ->
-                  walk cid from_s to_s (Some v) when_s excl gate_s reader rest)
+                  walk cid from_s to_s members (Some v) when_s excl gate_s reader rest)
         | "when" ->
             if Option.is_some when_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'when'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".when") value) (fun v ->
-                  walk cid from_s to_s wake_s (Some v) excl gate_s reader rest)
+                  walk cid from_s to_s members wake_s (Some v) excl gate_s reader rest)
         | "exclude_actor" ->
             if Option.is_some excl then
               Error (Invalid_schema (ctx ^ ": duplicate key 'exclude_actor'"))
             else
               Result.bind (expect_bool ~ctx:(ctx ^ ".exclude_actor") value)
                 (fun v ->
-                  walk cid from_s to_s wake_s when_s (Some v) gate_s reader rest)
+                  walk cid from_s to_s members wake_s when_s (Some v) gate_s reader rest)
         | "gate" ->
             if Option.is_some gate_s then
               Error (Invalid_schema (ctx ^ ": duplicate key 'gate'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".gate") value) (fun v ->
-                  walk cid from_s to_s wake_s when_s excl (Some v) reader rest)
+                  walk cid from_s to_s members wake_s when_s excl (Some v) reader rest)
         | "review" -> reader_line (fun v -> Review_line v)
         | "judge" -> reader_line (fun v -> Judge_line v)
         | unknown ->
@@ -981,7 +994,7 @@ let parse_cable idx entries =
               (Invalid_schema
                  (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
   in
-  walk None None None None None None None None entries
+  walk None None None None None None None None None entries
 
 let parse_walk idx entries =
   Result.map_error
@@ -1451,6 +1464,11 @@ let to_toml_string (doc : patch_doc) =
            (Otoml_strings.quote (Patchbay_first_class.wake_mode_to_string cable.wake))
            (Otoml_strings.quote (filter_to_string cable.filter))
            cable.exclude_actor);
+      (match cable.to_members with
+      | Patchbay_signal.Every_member -> ()
+      | Patchbay_signal.These_members names ->
+          Buffer.add_string buf
+            (Printf.sprintf "members = %s\n" (render_string_array names)));
       let read_by key reader =
         Buffer.add_string buf
           (Printf.sprintf "%s = %s\n" key

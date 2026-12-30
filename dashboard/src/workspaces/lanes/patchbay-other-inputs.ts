@@ -43,6 +43,7 @@ export function OtherInputs({ read, jack, groups }: {
             </a>
             <strong title=${cable.fromJack}>${shortJackLabel(cable.fromJack, groups, localModules(patch))} → ${wakeModeText(cable.wake)}</strong>
             <span>${[humanFilterLabel(cable.whenFilter), cable.gate && humanGateLabel(cable.gate, groups),
+              cable.members && `받을 구성원 ${cable.members.join(', ')}`,
               cable.excludeActor && '작성자 제외'].filter(Boolean).join(' · ')}</span>
             <code>패치 ${patch.id} · 선 ${cable.id}</code>
           </li>

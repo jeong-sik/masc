@@ -277,6 +277,7 @@ let cable (id, from_jack) : S.cable =
        merging does not hide parallel heard_at cables from the same event. *)
     to_jack =
       { target = FC.Mod_keeper keeper_name; port = FC.In_keeper_inbox };
+    to_members = S.Every_member;
     wake = FC.Wake_now;
     filter = S.Filter_any;
     exclude_actor = false;
@@ -649,6 +650,7 @@ let test_unread_goal_links_withhold_the_goal_cables () =
       id;
       from_jack = from_done;
       to_jack = { target = FC.Mod_keeper keeper_name; port = FC.In_keeper_inbox };
+      to_members = S.Every_member;
       wake = FC.Wake_carry;
       filter;
       exclude_actor = false;
@@ -757,6 +759,7 @@ let test_an_approvals_moments_ring_their_own_ports () =
       id;
       from_jack = { owner; port };
       to_jack = { target = FC.Mod_keeper keeper_name; port = FC.In_keeper_inbox };
+      to_members = S.Every_member;
       wake = FC.Wake_carry;
       filter;
       exclude_actor = false;

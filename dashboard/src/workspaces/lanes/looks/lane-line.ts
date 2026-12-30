@@ -5,7 +5,7 @@ import { parseEffectFilter, sameEffectFilter } from '../../../patchbay/patchbay-
 import { hasGate, sameGate } from '../../../patchbay/patchbay-gate'
 import {
   canConnectJacks, humanFilterLabel, humanGateLabel, parseInJack, parseOutJack, patchRequiresOperatorAuthority,
-  rejectReasonCode, wakeModeText, type JackRejectReason, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  reachedMembers, rejectReasonCode, wakeModeText, type JackRejectReason, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { boundEvent, groupNames } from './lane-events'
 
@@ -82,7 +82,8 @@ function bringing(
     if (to?.target.kind === 'keeper') return to.port.kind === 'keeper_inbox' && to.target.name === keeper
     if (to?.target.kind !== 'group' || to.port.kind !== 'group_broadcast') return false
     const { id } = to.target
-    return patches.groups.some((group) => group.id === id && group.members.some((member) => member.name === keeper))
+    return patches.groups.some((group) => group.id === id
+      && reachedMembers(cable, group.members).some((member) => member.name === keeper))
   })
 }
 

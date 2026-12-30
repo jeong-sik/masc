@@ -283,15 +283,25 @@ let tool_effects = function
 
 let selects_effect filter = Outside_text_laws.mem_effect (tool_effects filter)
 
+type to_members =
+  | Every_member
+  | These_members of string list
+
 type cable = {
   id : string;
   from_jack : FC.out_jack;
   to_jack : FC.in_jack;
+  to_members : to_members;
   wake : FC.wake_mode;
   filter : cable_filter;
   exclude_actor : bool;
   gate : gate_condition option;
 }
+
+let takes_member (cable : cable) name =
+  match cable.to_members with
+  | Every_member -> true
+  | These_members names -> List.exists (String.equal name) names
 
 type utility_spec =
   [ `Fusion_seat of Patchbay_panel.t
@@ -695,6 +705,9 @@ type validation_error =
   | Incompatible_writer_filter of { cable_id : string }
   | Owner_mention_channels_missing of { cable_id : string }
   | Channels_on_another_jack of { cable_id : string }
+  | Members_on_another_jack of { cable_id : string }
+  | Invalid_members of { cable_id : string; reason : string }
+  | Quorum_above_members of { cable_id : string; required : int; named : int }
   | Incompatible_effect_filter of { cable_id : string }
   | Effects_on_another_jack of { cable_id : string }
   | Turnless_cycle of FC.cycle_error
@@ -737,6 +750,14 @@ let validation_error_to_string = function
   | Channels_on_another_jack { cable_id } ->
       Printf.sprintf
         "cable '%s': only a cable from out.owner_mention chooses channels" cable_id
+  | Members_on_another_jack { cable_id } ->
+      Printf.sprintf "cable '%s': only a cable into a group names members" cable_id
+  | Invalid_members { cable_id; reason } ->
+      Printf.sprintf "cable '%s' has invalid members: %s" cable_id reason
+  | Quorum_above_members { cable_id; required; named } ->
+      Printf.sprintf
+        "cable '%s': the quorum asks for %d members and the cable names %d"
+        cable_id required named
   | Incompatible_effect_filter { cable_id } ->
       Printf.sprintf
         "cable '%s': a cable from out.tool_input takes any or the kinds of call \
@@ -867,6 +888,29 @@ let validate_owner_mention_cable (cable : cable) =
         [ Owner_mention_channels_missing { cable_id = cable.id } ]
       else []
 
+let validate_members (cable : cable) =
+  match cable.to_members with
+  | Every_member -> []
+  | These_members names -> (
+      let named_well =
+        match check_unique_non_blank names with
+        | Ok () -> []
+        | Error reason -> [ Invalid_members { cable_id = cable.id; reason } ]
+      in
+      match cable.to_jack.port with
+      | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast ->
+          named_well
+      | FC.In_group_quorum required ->
+          let named = List.length names in
+          named_well
+          @ (if required > named then
+               [ Quorum_above_members { cable_id = cable.id; required; named } ]
+             else [])
+      | FC.In_keeper_inbox | FC.In_addon_refresh | FC.In_addon_act _
+      | FC.In_fusion_deliberate | FC.In_utility_trigger | FC.In_walk_run
+      | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
+          [ Members_on_another_jack { cable_id = cable.id } ])
+
 (* A call waits for its judgment where it was made, so there is no later moment
    a wake could name. The Keeper is the actor of each of its calls, so a cable
    that left its actor out would take none. [any] takes every kind of call the
@@ -919,6 +963,7 @@ let validate_cable ~utilities ~walks (cable : cable) =
   @ validate_connector_cable cable
   @ validate_owner_mention_cable cable
   @ validate_tool_input_cable cable
+  @ validate_members cable
   @ (if FC.equal_wake_mode cable.wake FC.Wake_steer
         && not (FC.allows_steer cable.from_jack cable.to_jack)
      then [Invalid_steer_route cable.id]

@@ -3,7 +3,7 @@ import { inJack, moduleAddrKey } from '../../lib/patchbay-address'
 import { unsavedPatch } from '../../patchbay/patchbay-drafts'
 import {
   canConnectJacks, createEmptyPatch, newCable, nextUniqueSlug, parseInJack, parseOutJack,
-  rejectReasonCode, renderPatchToml, wakeOptionsFor,
+  rejectReasonCode, renderPatchToml, repointed, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -100,7 +100,7 @@ export function deliveryRule(base: PatchbayPatch | null, from: string) {
 }
 
 export function retarget(patch: PatchbayPatch, base: PatchbayPatch | null, from: string, to: string, old?: PatchbayCable) {
-  if (old) return { ...patch, cables: patch.cables.map(c => c.id === old.id ? { ...c, toJack: to } : c) }
+  if (old) return { ...patch, cables: patch.cables.map(c => c.id === old.id ? repointed(c, to) : c) }
   const policy = deliveryRule(base, from)
   if (policy.kind === 'complex') return null
   // A replacement is a new connection even if an earlier row was removed

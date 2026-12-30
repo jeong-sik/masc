@@ -26,7 +26,7 @@ let catalog (case : Cases.case) =
   (* This script requests each module by address. The full index is
      exercised with the real personal catalog and two owners separately. *)
   let schedules = List.map (fun (key, name) -> key, Some name) case.schedule_targets in
-  {Plan.at; schedules; finished_goals = []; index = `Assoc []}
+  {Plan.at; schedules; members = Fun.const []; finished_goals = []; index = `Assoc []}
 
 let add (c : Patchbay_signal.cable) =
   `Assoc [
@@ -35,6 +35,9 @@ let add (c : Patchbay_signal.cable) =
     "when", `String (Toml.filter_to_string c.filter);
     "wake", `String (F.wake_mode_to_string c.wake);
     "exclude_actor", `Bool c.exclude_actor;
+    "members", (match c.to_members with
+      | Every_member -> `Null
+      | These_members names -> `List (List.map (fun name -> `String name) names));
     "gate", (match c.gate with None -> `Null | Some g -> `String (Toml.gate_to_string g))
   ]
 

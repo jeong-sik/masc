@@ -6,6 +6,8 @@ type catalog = {
   schedules : (string * string option) list;
   finished_goals : Patchbay_first_class.module_addr list;
   at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
+  members : Patchbay_first_class.slug -> string list;
+      (** The members of a group that the person can see. *)
 }
 
 type proposal = {

@@ -102,6 +102,7 @@ function edgeLabels(
   if (hasGate(cable.gate)) parts.push(humanGateLabel(cable.gate, groupNameById))
   if (cable.review) parts.push(`검토 ${cable.review}`)
   if (cable.excludeActor) parts.push('행위자 제외')
+  if (cable.members) parts.push(`받을 구성원 ${cable.members.join(', ')}`)
   const describe = (ports: string) => [count === 1 ? ports : `케이블 ${count}개`, ...parts].join(' · ')
   return {
     full: describe(`${from} → ${to}`),

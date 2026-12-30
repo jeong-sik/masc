@@ -145,16 +145,23 @@ let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : Patchbay_drop_intake
             (Printf.sprintf "dock result has cable '%s' with no wake mode"
                edge.id)
       | Some added ->
-          (* The half of a spliced cable that leaves the old cable's jack. *)
-          let replaced =
+          let replaced half =
             List.filter
               (fun (cable : Patchbay_signal.cable) ->
                 List.exists (String.equal cable.id) commit.removed_cable_ids
-                && same_out_jack cable.from_jack edge.from_jack)
+                && half cable)
               doc.cables
           in
+          (* The half of a spliced cable that arrives at the old cable's jack
+             reaches the members the old cable named. *)
+          let to_members =
+            match replaced (fun cable -> same_in_jack cable.to_jack edge.to_jack) with
+            | [ old ] -> old.to_members
+            | [] | _ :: _ :: _ -> Patchbay_signal.Every_member
+          in
+          (* The half that leaves the old cable's jack keeps its tests. *)
           let filter, gate =
-            match replaced with
+            match replaced (fun cable -> same_out_jack cable.from_jack edge.from_jack) with
             | [ old ] -> (old.filter, old.gate)
             | [] | _ :: _ :: _ ->
                 let filter =
@@ -168,6 +175,7 @@ let cable_after ~(doc : Patchbay_toml.patch_doc) ~(commit : Patchbay_drop_intake
             { Patchbay_signal.id = edge.id
             ; from_jack = edge.from_jack
             ; to_jack = edge.to_jack
+            ; to_members
             ; wake = added.wake
             ; filter
             ; exclude_actor = added.exclude_actor

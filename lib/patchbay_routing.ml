@@ -196,7 +196,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         ~receiver:(Patchbay_passage.Cable_end ends.to_end) (Patchbay_keeper_delivery.Delivery_refused refusal)
   | Patchbay_engine.Withheld_no_member { patch_id; cable_id; ends; envelope } ->
       Log.Keeper.info
-        "patchbay_runtime: event withheld, the group has no member patch=%s cable=%s event=%s"
+        "patchbay_runtime: event withheld, the group has no member the cable reaches patch=%s cable=%s event=%s"
         patch_id cable_id envelope.event_id;
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)

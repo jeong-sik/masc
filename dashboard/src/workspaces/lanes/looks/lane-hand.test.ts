@@ -342,6 +342,18 @@ describe('unplug', () => {
     expect(savePatch).not.toHaveBeenCalled()
   })
 
+  it('does not call a member its line leaves out one that the group receives for', () => {
+    const refusal = (members: string[] | null) => {
+      const { moves, said } = desk([flow('a', [line('one', DRAFT, TEAM_ALL, { members })])])
+      moves.unplug('a', DESK, 'keeper:kim')
+      expect(said()?.tone).toBe('refused')
+      return said()?.text
+    }
+    const throughGroup = refusal(null)
+    expect(refusal(['kim'])).toBe(throughGroup)
+    expect(refusal(['min'])).not.toBe(throughGroup)
+  })
+
   it('has no line to take from a member that is reached through its group', () => {
     const { moves, said, savePatch } = desk([flow('a', [line('one', DRAFT, TEAM_ALL)])])
     moves.unplug('a', DESK, 'keeper:kim')

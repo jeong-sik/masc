@@ -150,4 +150,15 @@ export async function checkRecipientRecovery({ page, origin, size, capture }) {
   assert.equal(reads.at(-1).historyForEvent ?? null, null)
   assert.deepEqual(calls, ['dawn', 'mist', 'dawn'])
   assert.deepEqual(approvals, calls)
+
+  // Following the records left this connection selected.
+  const settings = page.getByRole('complementary', { name: '선택한 연결' })
+  await settings.getByRole('button', { name: '이 연결 편집' }).click()
+  const members = settings.getByRole('group', { name: '받을 구성원' })
+  await members.getByRole('checkbox', { name: 'mist' }).check()
+  assert.equal(await members.getByRole('checkbox', { name: 'dawn' }).isChecked(), false)
+  await page.getByTestId('pb-draft-bar').getByText('받을 구성원').waitFor()
+  await members.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert.ok(await members.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'The member choices overflow their card')
+  await capture(page, size + '-run-recipient-members')
 }

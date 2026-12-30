@@ -46,6 +46,8 @@ type cable_view = {
   cable_wake : Patchbay_first_class.wake_mode;
   when_filter : string;
   cable_exclude_actor : bool;
+  cable_members : string list option;
+      (* [None]: every member of the group. *)
   cable_gate : string option;
   last_subject_key : string option;
   last_fired_at : float option;

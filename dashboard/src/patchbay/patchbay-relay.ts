@@ -374,6 +374,7 @@ const patchbayRelayPatchFragment = graphql`
       whenFilter
       excludeActor
       gate
+      members
       review
       judge
       lastSubjectKey
@@ -1116,6 +1117,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     whenFilter: c.whenFilter,
     excludeActor: c.excludeActor,
     gate: c.gate ?? null,
+    members: c.members ? [...c.members] : null,
     review: c.review ?? null,
     judge: c.judge ?? null,
     lastSubjectKey: c.lastSubjectKey ?? null,

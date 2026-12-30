@@ -179,7 +179,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       fromJack: 'tool:masc_transition.out.succeeded',
                       toJack: 'addon:run1/wkbl.in.refresh',
                       wake: 'NOW',
-                      fromJackProduced: true, review: null, judge: null,
+                      fromJackProduced: true, review: null, judge: null, members: null,
                       whenFilter: 'any',
                       excludeActor: false,
                       gate: null,
@@ -221,7 +221,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       fromJack: 'domain:tasks.out.task_submitted',
                       toJack: 'group:builders.in.dispatch_one',
                       wake: 'AT_TICK',
-                      fromJackProduced: true, review: null, judge: null,
+                      fromJackProduced: true, review: null, judge: null, members: ['b-1', 'former'],
                       whenFilter: 'has_ref:task',
                       excludeActor: true,
                       gate: null,
@@ -261,7 +261,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                         fromJack: 'group:workers.out.verdict_approved',
                         toJack: 'keeper:coordinator.in.inbox',
                         wake: 'NOW',
-                        fromJackProduced: true, review: null, judge: null,
+                        fromJackProduced: true, review: null, judge: null, members: null,
                         whenFilter: 'any',
                         excludeActor: false,
                         gate: null,
@@ -464,6 +464,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.walkVocabulary).toEqual({ tools: ['masc_web_search'], memories: ['none', 'digest'], hostKeepers: ['b-1'] })
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
+    expect(res.value.patches.map((patch) => patch.cables[0]?.members)).toEqual([null, ['b-1', 'former']])
   })
 
   it('sends Mutation.savePatch via POST /graphql and decodes closed-sum authority union', async () => {
@@ -703,7 +704,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       utilities: [], outsideText: [], judges: [], walks: [], selfRunningLoop: null,
       cables: offered.map((wake, i) => ({
         id: `delivery-${i}`, ...route, wake, fromJackProduced: true, whenFilter: 'any',
-        excludeActor: false, gate: null, review: null, judge: null, passage: null, lastFiredAt: null, lastSubjectKey: null,
+        excludeActor: false, gate: null, review: null, judge: null, members: null, passage: null, lastFiredAt: null, lastSubjectKey: null,
       })),
     } satisfies PatchResponse
     const reply = (invalid?: string) => new Response(JSON.stringify({ data: { patchbayDraft: {

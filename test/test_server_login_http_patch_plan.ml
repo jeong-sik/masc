@@ -116,7 +116,7 @@ let call tools key input = (tool tools key).call ~call_id:"test" input
 
 let connection source target =
   `Assoc ["from", `String source; "to", `String target;
-          "when", `String "any"; "wake", `String "now"; "exclude_actor", `Bool false; "gate", `Null]
+          "when", `String "any"; "wake", `String "now"; "exclude_actor", `Bool false; "members", `Null; "gate", `Null]
 
 let addition ?(source="domain:tasks.out.task_submitted") keeper =
   connection source ("keeper:" ^ keeper ^ ".in.inbox")
@@ -317,7 +317,7 @@ let delivery_modes () =
             in_jack_forms = []; out_jacks = []}
     else None
   in
-  let read () = Ok {Plan.index = `Assoc []; at; schedules = []; finished_goals = []} in
+  let read () = Ok {Plan.index = `Assoc []; at; schedules = []; members = Fun.const []; finished_goals = []} in
   let check patch = P.parse_toml ~id:patch_id (P.to_toml_string patch)
     |> Result.map_error P.parse_error_to_string in
   let turn ~prompt:_ ~tools =
@@ -359,7 +359,7 @@ from = "domain:tasks.out.task_submitted"
 to = "keeper:desk.in.inbox"
 |} in
   let base = get_ok (P.parse_toml ~id:patch_id source) in
-  let read () = Ok {Plan.index = `Assoc []; at = Fun.const None; schedules = []; finished_goals = []} in
+  let read () = Ok {Plan.index = `Assoc []; at = Fun.const None; schedules = []; members = Fun.const []; finished_goals = []} in
   let history = [{Plan.request = instruction; answer = "계속할까요?"}] in
   Alcotest.(check bool) "an earlier suggestion cannot remove a managed route" true
     (Result.is_error (Plan.resume ~read ~check:Result.ok ~history ~preview:(Some []) base));
@@ -526,6 +526,47 @@ let local_panels () =
       (fun ~prompt:_ ~tools:_ -> Alcotest.fail "a PAT must not start a panel turn") in
     Alcotest.(check bool) "operator's PAT has no operator session" true (result.status = R.Forbidden_403))
 
+(* A model may name members of the group it was shown, and no one else. *)
+let group_members () =
+  let module F = Patchbay_first_class in
+  let module Jacks = Masc.Patchbay_offered_in_jacks in
+  let module Offered = Masc.Patchbay_offered_jacks in
+  let module Plan = Server_patch_plan in
+  let team = F.Mod_group (get_ok (F.validate_slug "team")) in
+  let at address =
+    if F.equal_module_addr address team then
+      let in_jack = {F.target = team; port = F.In_group_dispatch_one} in
+      Some {Jacks.in_jacks = [{Jacks.in_jack; authority = F.port_authority in_jack.port}];
+            out_jacks = []; in_jack_forms = []}
+    else if F.equal_module_addr address F.Mod_tasks then
+      Some {Jacks.in_jacks = []; in_jack_forms = [];
+            out_jacks = Offered.offered_out_jacks_of_owner ~rings:(Fun.const true) address}
+    else None
+  in
+  let members group = if F.equal_module_addr (F.Mod_group group) team then ["build"; "design"; "lead"] else [] in
+  let read () = Ok {Plan.index = `Assoc []; at; schedules = []; members; finished_goals = []} in
+  let named names =
+    match connection "domain:tasks.out.task_submitted" "group:team.in.dispatch_one" with
+    | `Assoc fields -> `Assoc (("members", names) :: List.remove_assoc "members" fields)
+    | _ -> Alcotest.fail "a connection is an object"
+  in
+  let turn ~prompt:_ ~tools =
+    expect "a name the group does not have" false (propose tools [named (`List [`String "build"; `String "stranger"])]);
+    expect "a name that is not text" false (propose tools [named (`List [`Int 1])]);
+    expect "two of its members" true (propose tools [named (`List [`String "build"; `String "design"])]);
+    Ok "done"
+  in
+  let initial = get_ok (P.parse_toml ~id:patch_id draft) in
+  match get_ok (Plan.ask ~read ~check:Result.ok ~turn ~plan:instruction (Plan.start initial)) with
+  | Plan.Proposed {proposal; _} ->
+      Alcotest.(check bool) "the proposal carries the two names" true
+        (List.exists (fun (c : Patchbay_signal.cable) ->
+             match c.to_members with
+             | These_members names -> List.equal String.equal ["build"; "design"] names
+             | Every_member -> false)
+           proposal.draft.cables)
+  | _ -> Alcotest.fail "expected a proposal"
+
 let schedule_targets () =
   let module F = Patchbay_first_class in
   let module Jacks = Masc.Patchbay_offered_in_jacks in
@@ -544,7 +585,7 @@ let schedule_targets () =
             out_jacks = Offered.offered_out_jacks_of_owner ~rings:(Fun.const true) address}
     else None
   in
-  let read () = Ok {Plan.index = `Assoc []; at; schedules = ["digest", Some "alice"]; finished_goals = [goal]} in
+  let read () = Ok {Plan.index = `Assoc []; at; schedules = ["digest", Some "alice"]; members = Fun.const []; finished_goals = [goal]} in
   let turn ~prompt:_ ~tools =
     let tick = addition ~source:"schedule:digest.out.tick" in
     expect "a listed Keeper who cannot receive this schedule" false (propose tools [tick "bob"]);
@@ -1026,6 +1067,7 @@ let suites =
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
       Alcotest.test_case "plan with the current panel ports without disclosing seat instructions" `Quick local_panels;
       Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
+      Alcotest.test_case "named members of a group" `Quick group_members;
       Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;
       Alcotest.test_case "a personal isolated client proposes through the HTTP route" `Quick
         (codex_handoff ~isolated:true ~existing:false);

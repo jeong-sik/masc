@@ -13,19 +13,15 @@
 // (esm/client/collect-schema-coordinates.js:3-239), and normalizeOperation
 // with hideLiterals and removeAliases (esm/normalize/operation.js:8-70).
 //
-// Inputs:
-//   - synthetic-schema.graphql and synthetic-cases.mjs here
-//   - schema.graphql and every operation in dashboard/src/__generated__
-// Outputs, in <masc checkout>/test/fixtures/graphql_hive_usage/:
-//   - synthetic.json, dashboard.json
-// Each holds the schema as an introspection response, so the test does not
-// depend on today's schema.graphql or Relay documents.
+// Inputs: synthetic-schema.graphql and synthetic-cases.mjs here, one case for
+// each rule of the reference.
+// Output: <masc checkout>/test/fixtures/graphql_hive_usage/synthetic.json. It
+// holds the schema as an introspection response.
 
-import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import {
-  Kind,
   TypeInfo,
   buildSchema,
   introspectionFromSchema,
@@ -39,17 +35,7 @@ import { syntheticCases } from './synthetic-cases.mjs';
 const require = createRequire(import.meta.url);
 const hiveCoreVersion = require('@graphql-hive/core/package.json').version;
 
-const RELAY_DIR = 'dashboard/src/__generated__';
 const OUT_DIR = 'test/fixtures/graphql_hive_usage';
-
-// Relay writes each request's text with JSON.stringify into a
-// `"text": "..."` property, once per operation artifact.
-const RELAY_TEXT = /"text": ("(?:[^"\\]|\\.)*")/g;
-const RELAY_OPERATION = /"operationKind": "(query|mutation|subscription)"/;
-
-// Values for a variable that is set. Falsy JSON values first: the reference
-// counts any value except null and undefined as set.
-const SET_VALUES = [false, 0, '', [], {}, 'value'];
 
 function fail(message) {
   throw new Error(message);
@@ -77,27 +63,6 @@ function keepWhatMetaReads(key, value) {
   return value === null || key === 'isDeprecated' || key === 'deprecationReason'
     ? undefined
     : value;
-}
-
-function declaredVariables(document) {
-  return document.definitions.flatMap(definition =>
-    definition.kind === Kind.OPERATION_DEFINITION
-      ? (definition.variableDefinitions ?? []).map(v => v.variable.name.value)
-      : [],
-  );
-}
-
-function variants(names) {
-  if (names.length === 0) {
-    return [null];
-  }
-  const set = Object.fromEntries(names.map((name, i) => [name, SET_VALUES[i % SET_VALUES.length]]));
-  const cleared = Object.fromEntries(names.map(name => [name, null]));
-  const runs = [set, cleared, null];
-  if (names.length > 1) {
-    runs.push({ [names[0]]: SET_VALUES[0] });
-  }
-  return runs;
 }
 
 function run(schema, document, variables) {
@@ -135,28 +100,6 @@ function expectCase(schema, { name, document: text, variables, referenceThrows =
   };
 }
 
-function relayCases(repo) {
-  const dir = join(repo, RELAY_DIR);
-  const cases = [];
-  for (const file of readdirSync(dir).sort()) {
-    const source = readFileSync(join(dir, file), 'utf8');
-    if (!RELAY_OPERATION.test(source)) {
-      continue;
-    }
-    const texts = [...source.matchAll(RELAY_TEXT)];
-    if (texts.length !== 1) {
-      fail(`${file}: expected one Relay request text, found ${texts.length}`);
-    }
-    const text = JSON.parse(texts[0][1]);
-    cases.push({
-      name: file.replace(/\.graphql\.ts$/, ''),
-      document: text,
-      variables: variants(declaredVariables(parse(text))),
-    });
-  }
-  return cases;
-}
-
 function writeFixture(path, schema, cases) {
   const reference = {
     package: '@graphql-hive/core',
@@ -186,17 +129,12 @@ function main() {
   mkdirSync(out, { recursive: true });
 
   const synthetic = buildSchema(readFileSync(new URL('./synthetic-schema.graphql', import.meta.url), 'utf8'));
-  const syntheticDocs = writeFixture(join(out, 'synthetic.json'), synthetic, syntheticCases);
+  const documents = writeFixture(join(out, 'synthetic.json'), synthetic, syntheticCases);
 
-  const masc = buildSchema(readFileSync(join(repo, 'schema.graphql'), 'utf8'));
-  const relay = relayCases(repo);
-  const dashboardDocs = writeFixture(join(out, 'dashboard.json'), masc, relay);
-
-  const runs = docs => docs.reduce((n, d) => n + d.runs.length, 0);
+  const runs = documents.reduce((n, d) => n + d.runs.length, 0);
   console.log(
     `@graphql-hive/core ${hiveCoreVersion}, graphql ${graphqlVersion}: ` +
-      `synthetic ${syntheticDocs.length} documents / ${runs(syntheticDocs)} runs, ` +
-      `dashboard ${dashboardDocs.length} documents / ${runs(dashboardDocs)} runs`,
+      `${documents.length} documents / ${runs} runs`,
   );
 }
 

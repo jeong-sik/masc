@@ -372,7 +372,7 @@ let _ = {tag|Keeper_invocation_contract|tag}
             self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css"),
                                                   Path("assets/deep/page.mjs")]), {})
 
-    def test_an_ocaml_suite_runs_when_a_script_it_names_changes(self):
+    def test_an_ocaml_suite_runs_when_a_script_or_its_own_data_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "test" / "group").mkdir(parents=True)
@@ -381,7 +381,8 @@ let _ = {tag|Keeper_invocation_contract|tag}
 """, encoding="utf-8")
             self.assertEqual(select_suites(root, [Path("test/group/child.cjs")]),
                              {"test/group/parent": ["test/group/child.cjs"]})
-            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]), {})
+            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]),
+                             {"test/group/parent": ["test/group/case.json"]})
 
     def test_an_ocaml_suite_uses_the_changed_filename_inside_a_tree_or_glob(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -401,8 +402,9 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 with self.subTest(name=name):
                     source = Path("assets", name)
                     self.assertEqual(select_suites(root, [source]), {"page": [source.as_posix()]})
+            notes = Path("test/fixtures/skills/read/notes.md")
+            self.assertEqual(select_suites(root, [notes]), {"skills": [notes.as_posix()]})
             self.assertEqual(select_suites(root, [
-                Path("test/fixtures/skills/read/notes.md"),
                 Path("test/fixtures/skills-other/run.sh"),
                 Path("assets/cases.json"),
                 Path("assets/deep/client.mjs"),
@@ -506,18 +508,27 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 sources = {f"test_user_{n}": "let _ = Runtime_claude_code.value" for n in range(users)}
                 sources |= {"test_edited": "let () = ()", "test_unrelated": "let () = ()",
                             "test_verifier_official_client": "let () = ()"}
-                (tests / "dune").write_text(f"(tests (names {' '.join(sources)}))\n", encoding="utf-8")
-                for name, source in sources.items():
+                (tests / "dune").write_text(
+                    f"(tests (names {' '.join(sources)}))\n"
+                    "(test (name test_answers) (modules test_answers) (deps (glob_files fixtures/answers/*.json)))\n"
+                    "(rule (alias runtest-test_page) (deps test_page.cjs ../assets/page.js)"
+                    " (action (run node test_page.cjs)))\n"
+                    "(alias (name runtest) (deps (alias runtest-test_page)))\n",
+                    encoding="utf-8")
+                for name, source in (sources | {"test_answers": "let () = ()"}).items():
                     (tests / f"{name}.ml").write_text(source, encoding="utf-8")
+                (tests / "test_page.cjs").write_text("", encoding="utf-8")
                 result = subprocess.run(
                     [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "pr_targeted_suites.py"),
                      "--repo-root", directory, *flags],
-                    input="lib/runtime_claude_code.ml\0test/test_edited.ml\0",
+                    input="lib/runtime_claude_code.ml\0test/test_edited.ml\0"
+                          "assets/page.js\0test/fixtures/answers/one.json\0",
                     env={**os.environ, "GITHUB_STEP_SUMMARY": ""}, capture_output=True, text=True, check=True)
                 return set(result.stdout.strip().split(","))
 
-        # The second of its own is declared for the changed module.
-        own = {"test_edited", "test_verifier_official_client"}
+        # The second of its own is declared for the changed module. The last two
+        # name the page and the expected answers that the change edits.
+        own = {"test_edited", "test_verifier_official_client", "test_page", "test_answers"}
         users = {f"test_user_{n}" for n in range(WIDEST_SELECTION)}
         self.assertEqual(printed(WIDEST_SELECTION, "--into-main"), own)
         self.assertEqual(printed(WIDEST_SELECTION), own | users)

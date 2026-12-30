@@ -31,12 +31,13 @@ INTEGRATION_DEPENDENCIES = {
     "Graphql_keepers": ("test_graphql_keepers", "test_tui_graphql_keepers_roster"),
 }
 
-# A selection larger than this keeps to the suites the pull request edits and
-# the ones declared above for its modules. Every suite runs on main at set
-# times (main-scheduled-checks.yml). Of 110 passing selections from 2026-12-28
-# to 2026-12-30, 21 were larger. The pull requests had edited 288 of the 5210
-# suites that ran, and in the 41 failing runs of those days this rule would
-# have left one fault in product code for main to find.
+# A selection larger than this keeps to the suites the pull request edits, the
+# ones whose stanza names a file it changes, and the ones declared above for its
+# modules. Every suite runs on main at set times (main-scheduled-checks.yml).
+# Of 110 passing selections from 2026-12-28 to 2026-12-30, 21 were larger. The
+# pull requests had edited 288 of the 5210 suites that ran, and in the 41
+# failing runs of those days running those alone would have left one fault in
+# product code for main to find.
 WIDEST_SELECTION = 60
 
 
@@ -164,8 +165,10 @@ def edits(changed, sources):
 
 
 def own_suites(repo_root, changed_paths, selected):
-    """The part of a selection the change edits, or that is declared for its modules."""
+    """The part of a selection the change edits, that names a changed file, or that
+    is declared for its modules."""
     changed = set(changed_paths)
+    named = suites_naming(repo_root, [path.as_posix() for path in changed])
     declared = {
         suite
         for path in changed if path.suffix in OCAML_SUFFIXES
@@ -174,7 +177,7 @@ def own_suites(repo_root, changed_paths, selected):
     sources = enumerate_suite_sources(repo_root, system="linux")
     return {
         suite: reasons for suite, reasons in selected.items()
-        if suite in declared or edits(changed, sources[suite])
+        if suite in declared or suite in named or edits(changed, sources[suite])
     }
 
 

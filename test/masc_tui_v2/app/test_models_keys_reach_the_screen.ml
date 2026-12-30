@@ -27,7 +27,7 @@ let opened =
   in
   step
     (Msg.Http_reply
-       { epoch = m.epoch; reply = Msg.Reply_model_settings (0, Ok Fixture.settings) })
+       { epoch = m.epoch; reply = Msg.Reply_model_settings (m.runtime.models.settings_generation, Ok Fixture.settings) })
     m
 
 (* The letters among the keys that are named now, as in "< >" and "Enter". *)

@@ -733,6 +733,14 @@ let test_another_key () =
           | Value { reading = Idle; _ } -> true
           | _ -> false))
     late;
+  let notified = Models_store.invalidate checked.runtime.models in
+  let retired = Models_store.discard_settings_reply ~generation:0 notified in
+  Alcotest.(check bool) "retiring an old read keeps a newer notice and observation" true
+    (Observed.is_stale retired.settings
+     && match retired.settings with
+        | Value { reading = Idle; data; observed_at; _ } ->
+            String.equal data.revision "r2" && Clock.Mono.equal observed_at now
+        | _ -> false);
   let generation = checked.runtime.models.settings_generation in
   let reserved = Models_store.reserve ~generation read checked.runtime.models in
   let refreshed = { checked with runtime = { checked.runtime with models = reserved } } in

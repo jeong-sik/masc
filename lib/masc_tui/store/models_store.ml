@@ -260,8 +260,13 @@ let discard_settings_reply ~generation t =
   else
     let settings =
       match t.settings with
-      | Value ({ reading = Reading _; _ } as value) -> Observed.Value { value with reading = Idle }
-      | settings -> settings
+      | Value { data; observed_at; freshness; reading = Reading _ } ->
+          (* A notice may have invalidated the newer answer while the older
+             request was still in flight. Retire only that request. *)
+          let kept = Observed.known ~observed_at data in
+          (match freshness with Fresh -> kept | Stale -> Observed.invalidate kept)
+      | Value { reading = (Idle | Read_failed _); _ } | Absent | Unreported | Failed _
+      | Loading _ -> t.settings
     in
     { t with settings; pending_settings_generation = None }
 

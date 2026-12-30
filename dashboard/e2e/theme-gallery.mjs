@@ -53,7 +53,7 @@ import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboa
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 import { checkClosedWaitPush } from './wait-push-language.mjs'
-import { checkFirecracker } from './theme-firecracker.mjs'
+import { checkFirecracker, terminalFixture } from './theme-firecracker.mjs'
 
 const { values } = parseArgs({ options: {
   constitution: { type: 'boolean' },
@@ -258,6 +258,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'browser-run') return await checkBrowserRuns({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
     if (journey === 'skill-marketplaces') return await checkSkillMarketplaces({ page, origin, size, capture, choose })
+    const terminal = journey === 'firecracker' ? await terminalFixture(page) : null
     const addApprovalGate = journey === 'flows' ? await withFlowReadings(page, origin) : null
     const listening = journey === 'study' ? Promise.all(
       ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
@@ -300,7 +301,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       return
     }
     if (route) return await route(page, choose)
-    if (journey === 'firecracker') return await checkFirecracker({ page, size, capture, choose })
+    if (journey === 'firecracker') return await checkFirecracker({ page, size, capture, choose, terminal })
     if (journey === 'studio' || journey === 'editor') {
       await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
       return await checkMusicScore(page, choose, directory, size, journey)

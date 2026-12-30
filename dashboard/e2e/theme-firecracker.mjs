@@ -1,16 +1,179 @@
 import assert from 'node:assert/strict'
 import { entityPath, ROUTE } from '../src/routes/paths.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
 
-// A browser fixture, never a live SSH connection. The independent GraphQL
-// fleet is empty here, so this request must not depend on a declared binding.
-export async function checkFirecracker({ page, size, capture, choose }) {
+// Confine both transports to this isolated page. The normal terminal
+// renderer, keyboard events and WebSocket protocol still run in the browser.
+export async function terminalFixture(page) {
+  // Vite preview omits the installed dashboard's per-response style
+  // protection. Exercise dynamic terminal styles with the same restrictions.
+  await page.route(url => url.pathname === '/dashboard/', async route => {
+    const response = await route.fetch()
+    const nonce = 'd29ya3NwYWNlLXRlcm1pbmFs'
+    const body = (await response.text()).replace('</head>', '<meta property="csp-nonce" nonce="' + nonce + '"></head>')
+    const policy = "style-src 'self' 'nonce-" + nonce + "'; style-src-attr 'unsafe-inline'; connect-src 'self'"
+    await route.fulfill({ response, body, headers: { ...response.headers(), 'content-security-policy': policy } })
+  })
+  const seen = { opens: [], keys: '', sizes: [], acks: 0, connections: 0, changed: false }
+  await page.routeWebSocket(url => url.pathname === '/api/v1/infra/sandboxes/workspace-pool/terminal', socket => {
+    seen.connections++
+    socket.onMessage(frame => {
+      if (typeof frame !== 'string') {
+        seen.keys += frame.toString()
+        socket.send('written')
+        if (seen.keys === 'pwd\r') socket.send(Buffer.from('pwd\r\n/masc-work/builder\r\n$ '))
+        if (seen.keys.endsWith('\x03')) socket.send(Buffer.from('^C\r\n$ '))
+        return
+      }
+      const request = JSON.parse(frame)
+      if (request.type === 'open') {
+        seen.opens.push(request)
+        if (seen.changed) return socket.close({ code: 4409, reason: 'changed' })
+        seen.stop = code => socket.close({ code })
+        socket.send('ready')
+        socket.send(Buffer.from('\x1b[32mguest ready\x1b[0m\r\n$ '))
+      } else if (request.type === 'resize') {
+        seen.sizes.push(request)
+        socket.send('written')
+      } else if (request.type === 'ack') seen.acks++
+    })
+    socket.onClose(() => { seen.connections-- })
+  })
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href)
+      if (url.pathname !== '/api/v1/dashboard/execute-output/builder') return original(input, init)
+      const snapshot = { type: 'snapshot', lines: [
+        { seq: 1, stream: 'cmd', text: 'pwd' },
+        { seq: 2, stream: 'stdout', text: '/masc-work/builder' },
+        { seq: 3, stream: 'stdout', text: 'workspace verified' },
+      ] }
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event: snapshot\ndata: ' + JSON.stringify(snapshot) + '\n\n'))
+          init.signal.addEventListener('abort', () => controller.close(), { once: true })
+        },
+      })
+      return Promise.resolve(new Response(stream, { headers: { 'content-type': 'text/event-stream' } }))
+    }
+  })
+  return seen
+}
+
+async function exerciseTerminal({ page, size, capture, terminal, consoleView, data, builder }) {
+  assert.equal(await consoleView.getByRole('button', { name: 'researcher VM 터미널 열기' }).count(), 0)
+  const opener = consoleView.getByRole('button', { name: 'builder VM 터미널 열기' })
+  await opener.click()
+  const dialog = page.getByRole('dialog', { name: 'builder · VM 터미널' })
+  const action = name => dialog.getByRole('button', { name, exact: true }).click()
+  const picture = async label => {
+    await page.evaluate(() => document.fonts.ready)
+    const fits = await dialog.evaluate(el => el.clientWidth >= el.scrollWidth - 1 &&
+      el.getBoundingClientRect().left >= 0 && el.getBoundingClientRect().right <= innerWidth + 1)
+    assert(fits, size + ' terminal ' + label + ' overflow')
+    await capture(page, 'firecracker-' + size + '-terminal-' + label)
+  }
+  await dialog.getByText('workspace verified').waitFor()
+  assert.equal(await dialog.getByTestId('kst-host-logs-disclosure').count(), 0)
+  await picture('read')
+  await action('직접 입력')
+  await picture('review')
+  await action('취소')
+  await dialog.getByText('workspace verified').waitFor()
+  await action('직접 입력')
+  assert.equal(terminal.connections, 0)
+  assert.deepEqual(terminal.opens, [])
+  await action('이 VM에서 입력 허용')
+  await dialog.getByText('직접 입력 중').waitFor()
+  const rows = text => dialog.locator('.xterm-rows').filter({ hasText: text }).waitFor()
+  await rows('guest ready')
+  const styled = await dialog.locator('.xterm-rows').evaluate(el => {
+    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const green = text.nextNode()?.parentElement
+    return document.querySelector('meta[property="csp-nonce"]') && !!green &&
+      getComputedStyle(green).color !== getComputedStyle(el).color
+  })
+  assert(styled, 'ANSI foreground must render under the installed style policy')
+  // A failed measurement or a new setup confirmation must not tear down
+  // the independent socket. Keep typing on the same live shell.
+  const current = data.worker
+  data.worker = { state: 'unavailable' }
+  data.revision = 'after-check'
+  const remeasure = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await remeasure()
+  await consoleView.locator('.fc-inventory').waitFor({ state: 'detached' })
+  assert(await dialog.getByText('직접 입력 중').isVisible())
+  assert.equal(terminal.connections, 1)
+  await page.keyboard.type('pwd')
+  await action('Enter')
+  await rows('/masc-work/builder')
+  data.worker = current
+  await remeasure()
+  await opener.waitFor()
+  await action('Ctrl+C')
+  await rows('^C')
+  await picture('shell')
+  assert.deepEqual(terminal.opens, [{ type: 'open', keeper: builder.keeper, generation: builder.generation,
+    revision: data.terminal_revision, worker: data.worker.name, confirmed: true }])
+  assert.equal(terminal.keys, 'pwd\r\x03')
+  assert(terminal.sizes[0]?.cols > 10 && terminal.sizes[0].rows > 2)
+  assert(terminal.acks >= 2)
+  if (size === 'phone') {
+    const initial = page.viewportSize()
+    await page.setViewportSize({ ...initial, height: 480 })
+    await page.waitForFunction(() => {
+      const group = document.querySelector('.fc-shell-keys')
+      return group && group.getBoundingClientRect().bottom <= window.visualViewport.height + 1
+    })
+    await picture('small')
+    assert(terminal.sizes.some(s => s.rows < terminal.sizes[0].rows))
+    await page.setViewportSize(initial)
+  }
+  await page.keyboard.press('Shift+Escape')
+  const finish = dialog.getByRole('button', { name: '연결 종료', exact: true })
+  assert(await finish.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  await dialog.getByText('workspace verified').waitFor()
+  assert.equal(terminal.keys, 'pwd\r\x03')
+  assert.equal(terminal.connections, 0)
+  assert.equal(terminal.opens.length, 1)
+  // A delayed confirmation may race a VM change. Surface the refusal,
+  // return to observation and never replay the previous shell's input.
+  terminal.changed = true
+  await action('직접 입력')
+  await action('이 VM에서 입력 허용')
+  await dialog.getByText(/대상 VM 또는 배정이 변경/).waitFor()
+  await picture('changed')
+  await action('출력 보기로 돌아가기')
+  await dialog.getByText('workspace verified').waitFor()
+  terminal.changed = false
+  for (const [code, notice] of [[4503, /사용 중이던 VM 연결이 끊겼습니다/], [4410, /1시간 제한으로 연결이 끝났습니다/]]) {
+    await action('직접 입력')
+    await action('이 VM에서 입력 허용')
+    await rows('guest ready')
+    await terminal.stop(code)
+    await dialog.getByText(notice).waitFor()
+    await action('출력 보기로 돌아가기')
+    await dialog.getByText('workspace verified').waitFor()
+  }
+  await action('터미널 닫기')
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(terminal.opens.length, 4)
+  assert.equal(terminal.keys, 'pwd\r\x03')
+}
+
+// Only builder has a declared binding. Researcher's request lineage still
+// needs to be visible when the independent fleet has no matching Keeper.
+export async function checkFirecracker({ page, size, capture, choose, terminal }) {
   const now = Math.floor(Date.now() / 1000)
   const at = now - now % 3600
   const MiB = 2 ** 20
   const source = 'a'.repeat(40) + '/clean'
   const profile = { max_cpus: 2, max_memory_mib: 1536, guest_cpus: 1, guest_memory_mib: 768 }
   const capacity = { ...profile, available_cpus: 0, available_memory_mib: 0, reserved_cpus: 1,
-    reserved_memory_mib: 768, starting: 0, busy: 1, idle: 0, releasing: 0, unconfirmed: 0,
+    reserved_memory_mib: 768, starting: 0, busy: 1, idle: 1, releasing: 0, unconfirmed: 0,
     queued_jobs: 1, running_jobs: 0, releasing_jobs: 0, stopping: false }
   const history = { since: at - 100 * 3600, interrupted: null, as_of: now,
     hours: Array.from({ length: 36 }, (_, i) => ({
@@ -20,15 +183,29 @@ export async function checkFirecracker({ page, size, capture, choose }) {
   const guest = { keeper: 'researcher', generation: 'd'.repeat(32), id: 'vm-research', state: 'running',
     cpus: 1, memory: 768 * MiB, age_sec: 120, cpu_cores: 0.42, rss_bytes: 131 * MiB, users: 1,
     requests: [{ task_id: 'task-91', goal_ids: ['goal-11'], at: now - 3, tool: 'Read', turn_kind: 'autonomous' }] }
-  const usage = { ...profile, guests: [guest], worker_hash: 'b'.repeat(64), worker_current: true,
+  const builder = { ...guest, keeper: 'builder', id: 'vm-builder', generation: 'e'.repeat(32),
+    users: 0, idle_left_sec: 28, cpu_cores: 0, requests: [], operator_console: true }
+  const usage = { ...profile, guests: [guest, builder], worker_hash: 'b'.repeat(64), worker_current: true,
     idle_sec: 30, shim_source: source, scheduler: { capacity, history },
     cpu_percent: 31, memory_total: 3020 * MiB, memory_available: 1940 * MiB,
     disk_total: 15000 * MiB, disk_available: 12470 * MiB }
   const worker = { state: 'running', name: 'masc-fc-scenario', local_shim: true, cpus: 2,
     memory: 3072 * MiB, disk: 16384 * MiB, usage, linked: [] }
-  const data = { worker, selection: 'default', endpoint: 'masc-firecracker', revision: 'example', source,
+  const data = { worker, selection: 'default', endpoint: 'masc-firecracker', revision: 'example', terminal_revision: 'binding', source,
     server_started_at: now - 500, server_pid: 78, operation: null, refreshing: false, observed_at: now }
   let writes = 0
+  await page.route(url => url.pathname === '/graphql', route => {
+    const request = route.request()
+    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'SandboxesRelayFleetQuery') {
+      return route.fallback()
+    }
+    return route.fulfill({ json: sandboxesFleetFromLegacy({
+      probe_state: { kind: 'fresh', measured_at_unix: now },
+      ssh_pools: [{ pool_name: data.endpoint, channel: 'FIRECRACKER_DEFAULT', host: '127.0.0.1',
+        port: 2222, unix_user: 'masc-pool', remote_root: '/masc-work', max_sessions: 8,
+        keeper_sessions: [{ keeper: builder.keeper }] }],
+    }) })
+  })
   await page.route(url => url.pathname === '/api/v1/infra/sandboxes/workspace-pool', route => {
     if (route.request().method() !== 'GET') {
       writes++
@@ -64,6 +241,9 @@ export async function checkFirecracker({ page, size, capture, choose }) {
   assert.equal(await slider.inputValue(), '23')
   await choose('dusk')
   await measure(consoleView.locator('.fc-budgets'), 'capacity')
+  await search.fill('')
+  await measure(consoleView.getByRole('button', { name: 'builder VM 터미널 열기' }), 'terminal-entry')
+  await exerciseTerminal({ page, size, capture, terminal, consoleView, data, builder })
   // No live actions. Simulate a later GET from a different package.
   data.worker.usage = { ...usage, worker_current: false, guests: [], scheduler: null }
   await consoleView.getByRole('button', { name: '상태 확인', exact: true }).click()

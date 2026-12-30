@@ -1,11 +1,12 @@
 import { useId, useState } from 'react'
 import { html } from '../../lib/html'
-import { entityPath, ROUTE } from '../../routes/paths'
+import { entityPath, keeperPath, ROUTE } from '../../routes/paths'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
 import { WorkerMeters } from './workspace-resources'
 import { routeReceipts, type Route, type WorkerGroup } from './workspace-inventory'
-import type { WorkspaceGuest, WorkspaceReceipt } from './workspace-pool'
+import type { PoolView, WorkspaceGuest, WorkspaceReceipt } from './workspace-pool'
+import { TerminalButton } from './workspace-terminal'
 
 const icons = {
   server: 'M4 4h16v6H4z M4 14h16v6H4z M7 7h1 M7 17h1',
@@ -28,6 +29,7 @@ function duration(sec: number) {
 function activity(guest: WorkspaceGuest) {
   if (guest.state === 'stopped') return '실행 대수에서 제외'
   if (guest.users === undefined) return '요청 수 미확인'
+  if (guest.terminal) return guest.users > 1 ? `운영자 터미널 · 요청 ${guest.users - 1}건` : '운영자 터미널 사용 중'
   if (guest.users > 0) return `요청 ${guest.users}건 처리 중`
   return `유휴 · 종료까지 약 ${guest.idle_left_sec}초`
 }
@@ -72,9 +74,11 @@ function Details({ guest, route, group }: { guest: WorkspaceGuest; route: Route;
   `
 }
 
-function RouteLine({ route, group, onOpen }: {
-  route: Route; group: WorkerGroup; onOpen?: (keeper: string) => void
-}) {
+type RouteProps = {
+  group: WorkerGroup; onTerminal: (guest: WorkspaceGuest) => void; onOpen?: (keeper: string) => void
+}
+
+function RouteLine({ route, group, onTerminal, onOpen }: RouteProps & { route: Route }) {
   const { keeper, guest, binding, kind } = route
   const [expanded, setExpanded] = useState(false)
   const id = useId()
@@ -88,7 +92,8 @@ function RouteLine({ route, group, onOpen }: {
   const identified = receipts.length > 0
   const location = (kind === 'label' && !identified) || kind === 'check'
   const endpoint = location ? group.host.name : binding?.pool.name ?? group.endpoints.join(' · ')
-  const missing = group.managed && running && guest.users !== undefined ? guest.users - (guest.requests?.length ?? 0) : 0
+  const missing = group.managed && running && guest.users !== undefined
+    ? guest.users - (guest.terminal ? 1 : 0) - (guest.requests?.length ?? 0) : 0
   const source = kind === 'check' ? '설치·실행 점검' : kind === 'label'
     ? (identified ? '요청 Keeper · 배정 미확인' : binding ? '배정 이름 일치 · 요청자 미확인'
       : guest?.state === 'stopped' ? '종료 기록의 VM 라벨' : 'VM 라벨 · 배정 확인 필요')
@@ -111,13 +116,19 @@ function RouteLine({ route, group, onOpen }: {
         <div>
           <span className="fc-label"><${Icon} name="server" />${location ? 'Linux 워커' : group.managed ? '관리 풀' : '워커의 SSH 연결'}</span>
           <strong>${endpoint || group.host.name}</strong>
-          ${running && kind !== 'check' && !identified && html`<small>요청 경로 미확인</small>`}
+          ${running && kind !== 'check' && !identified && html`<small>${
+            kind === 'managed' && guest.users === (guest.terminal ? 1 : 0)
+              ? '처리 중인 Keeper 요청 없음' : '요청 경로 미확인'}</small>`}
         </div>
         <i aria-hidden="true"></i>
         <div>
           <span className="fc-label"><${Icon} name="vm" />게스트 VM</span>
           <strong className="fc-running">${status}${running && guest.age_sec !== undefined && ` · ${duration(guest.age_sec)}`}</strong>
           <small>${guest ? activity(guest) : unknown ? '목록을 읽지 못함' : group.managed ? '요청 시 자동 시작' : '배정 목록 기준'}</small>
+          ${kind === 'standby' && binding && html`<a className="fc-watch-link"
+            href=${'#' + keeperPath(keeper, 'work-sandbox')}>Keeper 출력 보기 ↗</a>`}
+          ${group.managed && kind === 'managed' && running && guest.operator_console && guest.generation && html`
+            <${TerminalButton} keeper=${keeper} onClick=${() => onTerminal(guest)} />`}
         </div>
         ${guest && html`<div>
           <span className="fc-label">${running ? 'CPU · 상주 메모리' : '종료 전 할당량'}</span>
@@ -133,13 +144,15 @@ function RouteLine({ route, group, onOpen }: {
       ${identified && missing > 0 && html`<small className="fc-unknown">처리 중인 요청 ${missing}건의 경로는 미확인입니다.</small>`}
       ${guest && html`<div className="fc-inspector" id=${id} hidden=${!expanded}>
         ${expanded && html`<${Details} guest=${guest} route=${route} group=${group} />`}
+        ${expanded && running && kind !== 'check' && (kind !== 'managed' || !guest.operator_console || !guest.generation)
+          && html`<p>터미널은 관리 풀에 배정된 운영 Keeper와 실행 중인 VM을 확인한 경우에 열 수 있습니다.</p>`}
       </div>`}
     </li>`
 }
 
-export function WorkerRoutes({ group, automatic, searching, onOpen }: {
-  group: WorkerGroup; automatic: boolean; searching: boolean; onOpen?: (keeper: string) => void
-}) {
+export function WorkerRoutes({ group, view, onTerminal, searching, onOpen }:
+  RouteProps & { view: PoolView; searching: boolean }) {
+  const automatic = view.selection === 'default'
   const { host, managed, routes, running, assigned } = group
   const vcpus = host.usage.guests?.reduce((n, vm) => n + (vm.state === 'running' ? vm.cpus : 0), 0)
   const stopped = routes.filter(r => r.guest?.state === 'stopped')
@@ -147,7 +160,7 @@ export function WorkerRoutes({ group, automatic, searching, onOpen }: {
   const fold = !searching && standby.length > 3
   const visible = routes.filter(r => r.guest?.state !== 'stopped' && (!fold || r.guest))
   const row = (r: Route) => html`<${RouteLine} key=${r.guest?.generation ?? `${r.kind}:${r.keeper}`}
-    route=${r} group=${group} onOpen=${onOpen} />`
+    route=${r} group=${group} onTerminal=${onTerminal} onOpen=${onOpen} />`
   return html`
     <section className="fc-host" aria-label=${`Linux 워커 ${host.name}`}>
       <div className="fc-host-head fc-line">

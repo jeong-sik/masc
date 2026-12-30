@@ -386,6 +386,8 @@ export interface KeeperSandboxTerminalProps {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
   readonly sandboxBackend?: string | null
+  /** A VM dialog already identifies the guest and sizes its output. */
+  readonly inVmDialog?: boolean
 }
 
 export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
@@ -632,7 +634,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
             <span>${statusMeta.label}</span>
           </span>
           <h3 className="kst-title">실시간 출력</h3>
-          ${effectiveBackend && html`
+          ${effectiveBackend && !props.inVmDialog && html`
             <span className="kst-badge mono" data-testid="kst-backend-badge">sandbox: ${effectiveBackend}</span>
           `}
           ${connDetail && connStatus === 'disconnected' && html`
@@ -726,7 +728,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           onInput=${(e: SyntheticEvent) => setTextFilter((e.currentTarget as HTMLInputElement).value)}
         />
 
-        <div className="kst-seg" role="group" aria-label="터미널 높이 프리셋">
+        ${!props.inVmDialog && html`<div className="kst-seg" role="group" aria-label="터미널 높이 프리셋">
           ${(['compact', 'standard', 'tall'] as const).map((preset) => html`
             <button
               key=${preset}
@@ -739,7 +741,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
               ${preset === 'compact' ? 'Compact' : preset === 'standard' ? 'Standard' : 'Tall'}
             </button>
           `)}
-        </div>
+        </div>`}
       </div>
 
       <!-- Honest gap / ring-buffer drop warning banner -->
@@ -833,7 +835,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       </div>
 
       <!-- Default-collapsed Host Container / VM Logs disclosure -->
-      ${canStreamSandbox && html`<details
+      ${canStreamSandbox && !props.inVmDialog && html`<details
         className="ap-disclosure kst-host-logs"
         data-testid="kst-host-logs-disclosure"
         open=${hostLogsOpen}

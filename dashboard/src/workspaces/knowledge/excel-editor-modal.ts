@@ -177,10 +177,23 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
           return
       }
     }
+    // The policy of this page lets in the editor that was set up when the page was loaded.
+    const refuse = ({ effectiveDirective, blockedURI }: SecurityPolicyViolationEvent) => {
+      if (effectiveDirective !== 'frame-src' || !URL.canParse(blockedURI)) return
+      if (new URL(blockedURI).origin !== edit.editor) return
+      window.clearTimeout(timer)
+      setState({
+        kind: 'failed',
+        title: '화면을 새로 고친 뒤 다시 열어 주세요',
+        detail: '이 화면을 연 뒤에 엑셀 편집기 주소가 바뀌어서 브라우저가 새 주소를 막았습니다.',
+      })
+    }
     window.addEventListener('message', hear)
+    document.addEventListener('securitypolicyviolation', refuse)
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener('message', hear)
+      document.removeEventListener('securitypolicyviolation', refuse)
     }
   }, [edit, framed])
 

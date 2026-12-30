@@ -287,7 +287,6 @@ let copy_selected ~now (m : Model.t) =
                             Some detail.body_markdown
                         | Some _ | None -> Some slug))
                 | Nav.Knowledge_artifacts -> None
-                | Nav.Knowledge_studio -> None
                 | Nav.Knowledge_memory -> (
                     match Observed.to_option m.knowledge.world_memory with
                     | Some wm -> (
@@ -672,7 +671,7 @@ let open_external ~now (m : Model.t) =
                         extract_first_http_url p.body)
                   in
                   open_url_or_notice url_opt
-              | Nav.Knowledge_memory | Nav.Knowledge_studio -> open_url_or_notice None)
+              | Nav.Knowledge_memory -> open_url_or_notice None)
           | Nav.Work -> (
               match m.work.active_tab with
               | Nav.Work_pipeline ->

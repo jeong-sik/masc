@@ -5896,6 +5896,4 @@
  (modules test_patchbay_cable_line_watch)
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
 
-(include stanzas/test_tui_studio.inc)
-
 (include stanzas/test_corporation_farm_exchange.inc)

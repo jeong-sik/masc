@@ -697,7 +697,6 @@ let compact_knowledge_tab_label ~(lang : Say.lang) ~compact tab =
     | Nav.Knowledge_board -> Say.resolve lang (Say.make ~ko:"Board" ~en:"Board")
     | Nav.Knowledge_wiki -> Say.resolve lang (Say.make ~ko:"Wiki" ~en:"Wiki")
     | Nav.Knowledge_artifacts -> Say.resolve lang (Say.make ~ko:"산출물" ~en:"Artif")
-    | Nav.Knowledge_studio -> Say.resolve lang (Nav.knowledge_tab_label tab)
     | Nav.Knowledge_memory -> Say.resolve lang (Say.make ~ko:"기억" ~en:"Memory")
 
 let compact_runtime_tab_label ~(lang : Say.lang) ~compact tab =

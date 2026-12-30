@@ -342,7 +342,6 @@ let enter_plan (m : Model.t) : enter_plan =
                 Option.is_some (Knowledge_documents_store.selected_artifact m.knowledge)
               then Enter_toggle_zoom
               else Enter_noop
-          | Nav.Knowledge_studio -> Enter_noop
           | Nav.Knowledge_memory -> (
               let diff_plan () =
                 let rev_bounds =

@@ -32,4 +32,3 @@ let shown (m : Model.t) =
         (inside (Knowledge_panes.artifacts ~bp body m).panes.list)
         artifact_columns
   | Nav.Knowledge_memory -> Surface_frame.estimated_viewport_rows m
-  | Nav.Knowledge_studio -> 0

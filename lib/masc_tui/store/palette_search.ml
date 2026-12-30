@@ -303,7 +303,7 @@ let palette_entries_with_overflow (m : Model.t) :
              | Nav.Menu_queue_context -> [ "큐" ]
              | Nav.Menu_infra Nav.Infra_activity_logs
              | Nav.Menu_work (Nav.Work_inbox | Nav.Work_harness)
-             | Nav.Menu_knowledge (Nav.Knowledge_memory | Nav.Knowledge_studio)
+             | Nav.Menu_knowledge Nav.Knowledge_memory
              | Nav.Menu_runtime
                  ( Nav.Runtime_efficiency_spend
                  | Nav.Runtime_job_runs

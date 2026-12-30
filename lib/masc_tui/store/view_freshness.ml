@@ -160,7 +160,6 @@ let knowledge_feed (m : Model.t) =
           read_at m.knowledge.artifacts;
           read_at (Knowledge_documents_store.selected_artifact_detail m.knowledge);
         ]
-  | Nav.Knowledge_studio -> on_notice []
   | Nav.Knowledge_memory ->
       on_notice
         [

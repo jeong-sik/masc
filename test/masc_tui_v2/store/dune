@@ -143,7 +143,6 @@
   masc_tui_store
   masc_tui_term
   masc_tui_ui
-  masc.tui_studio
   uri
   yojson
   alcotest))

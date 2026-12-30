@@ -1201,7 +1201,7 @@ let can_launch_pending_wiki_editor (m : Model.t) =
           | Nav.Knowledge_wiki -> true
           | Nav.Knowledge_board
           | Nav.Knowledge_artifacts
-          | Nav.Knowledge_memory | Nav.Knowledge_studio ->
+          | Nav.Knowledge_memory ->
               false)
 
 let can_launch_pending_runtime_editor (m : Model.t) =

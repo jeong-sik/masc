@@ -41,7 +41,7 @@ let in_knowledge ~now (m : Model.t) =
     when Pane_focus.is_artifact_doc_search_active m
          && not (String.equal (String.trim m.knowledge.artifact_search_query) "") ->
       step_artifact_search ~now ~delta:1 m
-  | Knowledge_wiki | Knowledge_artifacts | Knowledge_studio | Knowledge_memory -> (m, [])
+  | Knowledge_wiki | Knowledge_artifacts | Knowledge_memory -> (m, [])
 
 let in_work ~now (m : Model.t) =
   match m.work.active_tab with

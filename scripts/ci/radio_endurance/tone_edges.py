@@ -8,8 +8,10 @@ from pathlib import Path
 RATE=48000
 UNIT=48
 T=96
-SPAN=80*UNIT
-CENTRAL=40*UNIT
+# One forced cut left more than a whole 30 fps picture without PCM.
+# Keep both joins away from the search boundary and fit on disjoint ends.
+SPAN=150*UNIT
+CENTRAL=95*UNIT
 STEP=12
 HZ=(500,1000,1500)
 W={f:[cmath.exp(-2j*math.pi*f*n/RATE) for n in range(T)] for f in HZ}
@@ -25,7 +27,7 @@ def locate(y,before,after):
         coeff=2*sum(y[n]*W[f][n%T] for n in range(begin,begin+length))/length
         return [(coeff*w.conjugate()).real for w in W[f]]
     old=fit(5*UNIT,before)
-    new=fit(125*UNIT,after)
+    new=fit(2*SPAN-35*UNIT,after)
     p,c=SPAN-CENTRAL,SPAN+CENTRAL
     a=b=0.0
     best_prior=(0,p)
@@ -68,7 +70,7 @@ def calibrate(root,out):
     trials=[]
     for i,hz in enumerate(HZ):
         after=HZ[(i+1)%3]
-        for gap in [0,1,12,72,240,528,768,960]:
+        for gap in [0,1,12,72,240,528,768,960,1440,1920,2304,2688,3072]:
             for k in range(8):
                 first=len(raw)//2
                 change=SPAN-UNIT*(k%6)+k*3
@@ -93,6 +95,7 @@ def calibrate(root,out):
             delta["old_end"]=round(delta["old_end"]+test["gap"]/UNIT,6)
             results.append(dict(**test,ch=ch,detected=x,error_ms=delta))
     errors={k:spread([row["error_ms"][k] for row in results]) for k in results[0]["detected"]}
+    assert all(abs(value)<=2.5 for row in results for value in row["error_ms"].values())
     report=dict(count=len(results),input_pcm_sha256=hashlib.sha256(raw.tobytes()).hexdigest(),
         decoded_pcm_sha256=hashlib.sha256(received.tobytes()).hexdigest(),rate=RATE,errors=errors,samples=results)
     save(out/"calibration.json",report)
@@ -122,9 +125,9 @@ def compare(root,pcm,coarse,titles,out):
                 m["coarse_after_title_ms"]=round(m["coarse"]-title_ms,6)
                 m["frame"]=image["frame"]
                 # Preserve actual min and max of each 12-sample group,
-                # from -20 ms to +40 ms relative to the title change.
+                # from -20 ms to +80 ms relative to the title change.
                 start=SPAN+round((title_ms-m["coarse"]-20)*UNIT)
-                assert start>=0 and start+60*UNIT<=len(y)
+                assert start>=0 and start+100*UNIT<=len(y)
                 m["envelope"]=[[min(y[i:i+STEP]),max(y[i:i+STEP])] for i in range(start,start+60*UNIT,STEP)]
             results.append(m)
     valid=[r for r in results if r["clear"]]

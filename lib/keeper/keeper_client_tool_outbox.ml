@@ -235,6 +235,13 @@ let host_result_text_bytes ~content = function
          | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _ | ToolResult _
          | Image _ | Document _ | Audio _ -> sum) 0 blocks)
 
+(* What a marker shows of a text body: the first 200 bytes, as the request
+   assembly shows a result of an ended turn. With the blob store's preview of up
+   to 4 KiB a marker was no shorter than a body of a few KiB, so such a body
+   stayed whole at any floor: on 2026-12-30 one Keeper's receipts held 41 MB,
+   nearly all of it results of about 3.5 to 4.5 KB. *)
+let host_text_preview = Keeper_model_input_demotion.result_marker_preview
+
 (* Whether [text] goes as its marker: the marker's serialized length against the
    body's raw length, with the marker planned without hashing. JSON escaping only
    lengthens the body, so a replaced body never made the receipt longer. A body
@@ -242,7 +249,7 @@ let host_result_text_bytes ~content = function
    escaping is not counted; before escaping it is no longer than one marker. *)
 let host_marker_is_shorter text =
   match Tool_output.make_artifact_ref ~sha256:planned_sha256 ~bytes:(String.length text)
-          ~preview:(Tool_blob_store.make_preview text) ~mime:host_text_mime with
+          ~preview:(host_text_preview text) ~mime:host_text_mime with
   | Ok planned ->
     Ok (String.length (Yojson.Safe.to_string (`String (host_marker planned)))
         < String.length text)
@@ -253,7 +260,7 @@ let host_marker_is_shorter text =
    parse stays visible rather than getting a permanent address, as in
    Keeper_model_input_demotion.
 
-   One pool job. A marker holds up to 4 KiB of the body, and measuring it cuts
+   One pool job. A marker holds the start of the body, and measuring it cuts
    that preview, quotes it and writes it as JSON; the marker of a body that is
    put is then written once more. *)
 let text_or_marker store text =
@@ -265,7 +272,7 @@ let text_or_marker store text =
       if not shorter then Ok text
       else
         let* reference = host_put store ~bytes:text ~mime:host_text_mime in
-        Ok (host_marker reference))
+        Ok (host_marker (Tool_output.with_preview reference (host_text_preview text))))
 
 (* [answered] holds what this response wrote for each body, so a body that
    [content] and a [Text] block share is measured, hashed and written once. *)

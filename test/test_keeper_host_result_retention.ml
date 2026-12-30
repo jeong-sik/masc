@@ -142,8 +142,6 @@ let test_host_response_names_each_payload () = with_workspace (fun base_path ->
    | _ -> fail "two media blocks are expected");
   check string "a body shorter than its marker stays inline" "small"
     (member "content" media |> to_string);
-  (* Several times the blob store's preview: a marker carries that preview,
-     so it is shorter only than a body the preview does not hold whole. *)
   let long = String.make (4 * Tool_blob_store.preview_max) 'x' in
   check string "a result under the floor stays inline" long
     (respond ~min_result_bytes:(String.length long + 1) long None
@@ -157,7 +155,20 @@ let test_host_response_names_each_payload () = with_workspace (fun base_path ->
        (member "text" block |> to_string)
    | _ -> fail "one text block is expected");
   check string "a marker already in the result stays as it is" content
-    (respond ~min_result_bytes:0 content None |> member "content" |> to_string))
+    (respond ~min_result_bytes:0 content None |> member "content" |> to_string);
+  (* A game screen of 2026-12-30 was a body of this size. The blob store's
+     preview holds it whole, so a marker carrying that preview is longer than it
+     and the body stayed in the receipt. *)
+  let floor = Keeper_carried_range.aged_result_min_bytes in
+  let screen = String.init (Tool_blob_store.preview_max - 1) (fun index ->
+      Char.chr (Char.code 'a' + (index mod 26))) in
+  check bool "the body is one the floor asks to name" true (String.length screen >= floor);
+  let named = respond ~min_result_bytes:floor screen None
+    |> member "content" |> to_string |> marker in
+  check string "a body the store's preview would hold whole goes by address, with its start"
+    (Keeper_model_input_demotion.result_marker_preview screen) named.Tool_output.preview;
+  check (option string) "the address holds the whole body" (Some screen)
+    (held store named.Tool_output.sha256))
 
 let pool_jobs_named suffix =
   let open Yojson.Safe.Util in
@@ -167,15 +178,16 @@ let pool_jobs_named suffix =
   |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
   |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
 
-(* A result under the preview's size never goes as a marker, and a longer one
-   does. A worker decides either, once for a body [content] and a block share,
+(* A body the marker's preview holds whole never goes as a marker, and a longer
+   one does. A worker decides either, once for a body [content] and a block share,
    and the response is the one a caller without a pool writes. *)
 let test_text_bodies_are_weighed_on_the_pool () = with_workspace_in (fun ~env ~sw base_path ->
   let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt")
       ~base_path ~keeper_name ~runtime_label:"host-result-fixture" ~turn_count:7) in
   let respond body = get (Outbox.host_response producer ~min_result_bytes:0 ~success:true
       ~content:body ~content_blocks:(Some [Llm_provider.Types.Text body])) in
-  let kept = String.make (Tool_blob_store.preview_max / 2) 'k' in
+  let kept = Keeper_model_input_demotion.result_marker_preview
+      (String.make Tool_blob_store.preview_max 'k') in
   let named = String.make (4 * Tool_blob_store.preview_max) 'n' in
   let without_pool = List.map respond [kept; named] in
   let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in

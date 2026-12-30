@@ -1415,6 +1415,107 @@ let test_superseded_size_refusal_reads_the_recorded_failure () =
        = Supersedes_no_size_refusal))
 ;;
 
+(* The server stopped, or ended, while the run that followed a size refusal was
+   still going. Its receipts are unread, so the next run is still one that
+   follows the refusal; before this the binding forgot it and the next run sent
+   every receipt whole again (2026-12-30: 14, 34 and 41 MB on three restarts). *)
+let test_a_size_refusal_stands_until_a_turn_settles () =
+  List.iteri
+    (fun index (label, resolve) ->
+      with_workspace "masc-official-client-store-refusal-stands-" (fun base_path ->
+        let keeper_name = Printf.sprintf "refusal-stands-%d" index in
+        let runtime_id = "claude_code.claude-sonnet-5" in
+        let claim_on expected ~owner_epoch ~at =
+          claim ~base_path ~keeper_name ~expected:(Some expected) ~client_kind:Claude_code
+            ~owner_epoch ~runtime_id ~tool_surface_sha256:empty_surface ~updated_at:at
+          |> Result.get_ok
+        in
+        let follows_refusal expected =
+          superseded_size_refusal ~expected:(Some expected) ~client_kind:Claude_code ~runtime_id
+          = Supersedes_size_refusal
+        in
+        let says name expected binding =
+          check bool (label ^ ": " ^ name) expected (follows_refusal binding)
+        in
+        let stop expected ~at =
+          release_transient ~base_path ~keeper_name ~expected ~failure:Owner_stopped_turn
+            ~released_at:at
+          |> Result.get_ok
+        in
+        let refused = resolve ~base_path ~keeper_name ~runtime_id in
+        says "the run after the refusal follows it" true refused;
+        let first = claim_on refused ~owner_epoch ~at:4.0 in
+        let stopped = stop first ~at:5.0 in
+        says "the stop of that run leaves it standing" true stopped;
+        let second = claim_on stopped ~owner_epoch ~at:6.0 in
+        let restarted =
+          reconcile_process_restart ~base_path ~keeper_name ~expected:second
+            ~current_owner_epoch:next_owner_epoch ~required_at:7.0
+          |> Result.get_ok
+        in
+        says "so does a process that ended during the next one" true restarted;
+        let third = claim_on restarted ~owner_epoch:next_owner_epoch ~at:8.0 in
+        check bool (label ^ ": another runtime does not follow it") true
+          (superseded_size_refusal ~expected:(Some (stop third ~at:9.0))
+             ~client_kind:Claude_code ~runtime_id:"claude_code.claude-opus-5"
+           = Supersedes_no_size_refusal);
+        let reloaded =
+          match load ~base_path ~keeper_name with
+          | Ok (Some binding) -> binding
+          | Ok None | Error _ -> fail "the stopped binding did not load back"
+        in
+        says "the store holds it" true reloaded;
+        let fourth = claim_on reloaded ~owner_epoch:next_owner_epoch ~at:10.0 in
+        let active =
+          mark_active ~base_path ~keeper_name ~expected:fourth ~session_id:"session-1"
+            ~updated_at:11.0
+          |> Result.get_ok
+        in
+        let starting =
+          mark_turn_starting ~base_path ~keeper_name ~expected:active ~session_id:"session-1"
+            ~updated_at:12.0
+          |> Result.get_ok
+        in
+        let inflight =
+          mark_turn_started ~base_path ~keeper_name ~expected:starting ~session_id:"session-1"
+            ~turn_id:"turn-1" ~turn_count:starting.turn_count ~updated_at:13.0
+          |> Result.get_ok
+        in
+        let settled =
+          settle ~base_path ~keeper_name ~expected:inflight ~session_id:"session-1"
+            ~turn_id:"turn-1" ~updated_at:14.0
+          |> Result.get_ok
+        in
+        says "a settled turn ends it" false settled;
+        let after = claim_on settled ~owner_epoch:next_owner_epoch ~at:15.0 in
+        check bool (label ^ ": the claim after it carries no refusal") true
+          (Option.is_none after.last_recovery_resolution);
+        let recovery =
+          require_recovery ~base_path ~keeper_name ~expected:after ~failure:Process_restarted
+            ~detail:"fixture restart" ~required_at:16.0
+          |> Result.get_ok
+        in
+        says "a later restart does not bring it back" false recovery))
+    (let refuse failure ~base_path ~keeper_name ~runtime_id =
+       let claimed =
+         claim_new ~base_path ~keeper_name ~client_kind:Claude_code ~runtime_id ~owner_epoch
+           ~at:1.0
+       in
+       require_recovery ~base_path ~keeper_name ~expected:claimed ~failure
+         ~detail:"fixture refusal" ~required_at:2.0
+       |> Result.get_ok
+     in
+     [ "refused before any effect and restarted smaller"
+     , (fun ~base_path ~keeper_name ~runtime_id ->
+         restart_fresh ~base_path ~keeper_name
+           ~expected:
+             (refuse (Input_rejected Bootstrap_floor_exceeded) ~base_path ~keeper_name ~runtime_id)
+           ~resolved_by:"size-retry" ~resolved_at:3.0
+         |> Result.get_ok)
+     ; "refused after an effect", refuse (Input_rejected Effect_fenced)
+     ])
+;;
+
 let test_input_rejection_codec_keeps_exact_wire_domain () =
   with_workspace "masc-official-client-rejection-codec-" (fun base_path ->
     let keeper_name = "rejection-codec" in
@@ -2596,6 +2697,8 @@ let () =
             test_input_rejection_codec_keeps_exact_wire_domain
         ; test_case "a superseded size refusal is read from the recorded failure" `Quick
             test_superseded_size_refusal_reads_the_recorded_failure
+        ; test_case "a size refusal stands until a turn settles" `Quick
+            test_a_size_refusal_stands_until_a_turn_settles
         ; test_case "cooperative continuation preserves its thread after steering" `Quick
             test_cooperative_resume_preserves_thread_after_newer_steering
         ; test_case "operator interruption preserves an older cooperative turn" `Quick

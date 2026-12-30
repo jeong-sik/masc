@@ -27,7 +27,10 @@ val load :
     nothing left to shorten. In both the session record is what tells the
     next run of the refusal, and a run that started [Inline] there would send
     the receipts the refused turn carried and those it added (RFC
-    retained-results-carrier-shrinks-to-an-address 5.5).
+    retained-results-carrier-shrinks-to-an-address 5.5). The record stands
+    until a turn settles, so a run that follows one the server's stop or
+    restart cut short starts by address as well: those receipts are still
+    unread, with the ones the cut run added.
 
     A switch that fails leaves the carrier [Inline] and the run goes on, with
     a warning under [keeper_name] that carries the failure. The run then

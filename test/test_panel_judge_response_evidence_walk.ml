@@ -82,7 +82,7 @@ let scenario () = with_workspace (fun work ->
     Panel_judge.run ~base_dir:work ~sw ~net:(Eio.Stdenv.net env)
      ~judge_system_prompt:"Return the exact synthesis" ~judge_model:"evidence-judge"
      ~question:"preserve prior candidate failures" ~panel:[] ~web_tools:false
-     ~seat_route:(Panel_types.Single,(fun route->seen:=Some route)) ()))) in
+     ~seat_route:((Panel_types.Comparison "review"),(fun route->seen:=Some route)) ()))) in
  (match result with
  |Ok(answer,usage)->
   check string "third candidate answers" "retained final answer" answer.synthesis.resolved_answer;
@@ -121,5 +121,5 @@ let scenario () = with_workspace (fun work ->
     (String_util.contains_substring detail(field "evidence_id"row|>Yojson.Safe.Util.to_string));
    check bool "seat failure never exposes response bytes"false(String.contains detail '~')
   |Panel_attempt_failed _
-  |Judge_attempt_failed(Timeout|Provider_error _|Empty_response _|Empty_result|Build_error _|Panels_unavailable _|Unknown_route _)->fail "actual parser failure was reclassified")route.failed_attempts records)
+  |Judge_attempt_failed(Timeout|Provider_error _|Empty_response _|Empty_result|Build_error _|Unknown_route _)->fail "actual parser failure was reclassified")route.failed_attempts records)
 let ()=run "actual panel judge evidence"["controlled official candidate walk",[test_case "two failures survive third success" `Quick scenario]]

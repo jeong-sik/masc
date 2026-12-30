@@ -109,7 +109,7 @@ let core_error_detail (e : Agent_core.Error.t) : string =
    모두 [Timeout]으로 propagate한다: 외곽 실행 래퍼 [Api (Retry.Timeout _)]와
    provider-level [Provider (Llm_provider.Error.Timeout _)](비스트리밍 sync 경로의
    connect_timeout이 본문 전체를 바운드해 발생, detail "timeout phase=http_operation").
-   후자는 [Panel_fanout.attempt_of_result]와 대칭으로, 이전에는 [_] catch-all에서
+   후자는 [Panel_model_call.attempt_of_result]와 대칭으로, 이전에는 [_] catch-all에서
    [Provider_error]로 오귀속됐다. 그 외는 [Provider_error]에 사람-가독 detail을 보존한다.
    Non-timeout detail은 표시용이며 재분류에 쓰지 않는다; provider 오류는
    [Llm_provider.Error.to_string] 경로로 렌더해 provider/status/retry/phase metadata를

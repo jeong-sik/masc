@@ -98,7 +98,7 @@ let test_external_output_contract_covers_parser_wire_fields () =
    실패 모드 자체가 존재하지 않는다. *)
 let test_panel_outcome_accepts_free_text () =
   match
-    Panel_fanout.For_testing.attempt_of_result ~model:"provider.model"
+    Panel_model_call.For_testing.attempt_of_result ~model:"provider.model"
       (Ok (response_with_text "  Eio is production-ready for most new projects.  "))
   with
   | Ok (answer, usage) ->
@@ -112,7 +112,7 @@ let test_panel_outcome_accepts_free_text () =
 
 let test_panel_outcome_rejects_empty_answer () =
   match
-    Panel_fanout.For_testing.attempt_of_result ~model:"provider.model"
+    Panel_model_call.For_testing.attempt_of_result ~model:"provider.model"
       (Ok (response_with_text "   "))
   with
   | Error (Panel_types.Empty_response detail, _usage) ->
@@ -130,7 +130,7 @@ let test_panel_outcome_types_per_agent_timeout () =
       (Agent_core.Retry.Timeout { message = "120s"; phase = None })
   in
   match
-    Panel_fanout.For_testing.attempt_of_result ~model:"provider.model" (Error timeout_error)
+    Panel_model_call.For_testing.attempt_of_result ~model:"provider.model" (Error timeout_error)
   with
   | Error (Panel_types.Timeout, _usage) -> ()
   | Error (other, _usage) ->
@@ -151,7 +151,7 @@ let test_panel_outcome_types_provider_timeout () =
          })
   in
   match
-    Panel_fanout.For_testing.attempt_of_result ~model:"provider.model" (Error timeout_error)
+    Panel_model_call.For_testing.attempt_of_result ~model:"provider.model" (Error timeout_error)
   with
   | Error (Panel_types.Timeout, _usage) -> ()
   | Error (other, _usage) ->
@@ -161,7 +161,7 @@ let test_panel_outcome_types_provider_timeout () =
 (* 심판 분류기도 두 타임아웃 variant([Api (Retry.Timeout _)] 외곽 래퍼 +
    [Provider (Llm_provider.Error.Timeout _)] provider-level)를 [Timeout]으로 매핑하고,
    비-타임아웃 provider 오류는 [Provider_error]로 보존한다 —
-   [Panel_fanout.attempt_of_result]와 대칭. 과분류(모든 provider 오류를 Timeout으로)를
+   [Panel_model_call.attempt_of_result]와 대칭. 과분류(모든 provider 오류를 Timeout으로)를
    막기 위해 5xx가 provider_error로 남는지도 핀한다. *)
 let test_judge_failure_classifies_timeouts () =
   let classify e =

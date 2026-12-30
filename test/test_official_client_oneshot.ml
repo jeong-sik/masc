@@ -1,15 +1,7 @@
 open Alcotest
 
-(* The panel split in Panel_model_call keys entirely on [is_official_client]: a true
-   sends the panelist to the spawn path, a false sends it to build_agent. Before
-   this existed, official-client panelists reached build_agent, failed provider
-   resolution, and never answered — a panel made only of them ended in
-   Panels_unavailable, and a mixed panel completed on quorum with those seats
-   silently empty.
-
-   Pinning the predicate alone would not notice the split being dropped from
-   panel_model_call.ml, so the last test drives Panel_model_call.run for real and judges
-   by whether the client process was spawned, not by what the error said.
+(* This exercises the actual Panel_model_call.run path. An official client
+   must spawn even if no HTTP runtime is configured for its order.
 
    The repo seed has its claude_code provider commented out, so the fixture
    declares its own rather than asserting against a config that happens not to

@@ -108,8 +108,60 @@ let disconnect () =
   check ~reset:"unconfirmed" (Some [ Wire_keeper_oauth.Registration_reset_unconfirmed ]);
   check ~revoke:"revoked" (Some [ Wire_keeper_oauth.Revocation_unconfirmed ])
 
+let memory_recovery () =
+  let open Wire_world_memory in
+  let keeper = "chosen" in
+  let request = Cmd.Post_memory_act { keeper; act = Act_resume } in
+  let previous = Memory_act_done Writer_open in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let knowledge = Knowledge_memory_store.record_memory_act_answer ~keeper previous initial.knowledge in
+  let model = { initial with knowledge } in
+  let named ?(who = keeper) ?(action = "resume") ~ok fields =
+    `Assoc ([ "ok", `Bool ok; "keeper", `String who; "action", `String action ] @ fields)
+  in
+  let answer ?who ?action ?(ok = true) ?(extra = []) store =
+    named ?who ?action ~ok (("store", `String store) :: extra)
+  in
+  let cases status samples =
+    Test_app_writes.with_writes ~status @@ fun post ->
+    List.iter
+      (fun (body, expected, level) ->
+        let reply, after, commands = post model request body in
+        Alcotest.(check bool) "receipt, writer state, severity and no replay" true
+          ((match reply, after.toast with
+            | Msg.Reply_memory_act { keeper = who; result }, Some toast ->
+                String.equal who keeper && Result.to_option result = expected && toast.level = level
+            | _ -> false)
+           && after.knowledge.last_memory_act_answer = Option.map (fun ans -> keeper, ans) expected
+           && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands)))
+      samples
+  in
+  let failed body = (body, None, Model.Toast_error) in
+  let no_writer = named ~ok:false [ "code", `String "no_writer_in_process" ] in
+  cases 200
+    [ answer "open", Some previous, Model.Toast_success;
+      answer "booting", Some (Memory_act_done Writer_booting), Model.Toast_info;
+      answer ~extra:[ "stopped", `String "store_unwritable" ] "stopped",
+        Some (Memory_act_done (Writer_stopped "store_unwritable")), Model.Toast_warning;
+      answer "no_writer", Some (Memory_act_done Writer_no_writer), Model.Toast_warning;
+      failed (answer ~who:"another" "open"); failed (answer ~action:"skip_line" "open");
+      failed (answer ~ok:false "open"); failed (answer ~extra:[ "stopped", `String "paused" ] "open");
+      failed (`Assoc [ "store", `String "open" ]); failed no_writer ];
+  cases 202 [ failed (answer "open") ];
+  cases 409
+    [ named ~ok:false [ "code", `String "not_stopped" ],
+        Some (Memory_act_refused { code = "not_stopped"; detail = None }), Model.Toast_warning;
+      failed (named ~ok:false ~who:"different" [ "code", `String "not_stopped" ]) ];
+  cases 400
+    [ `Assoc [ "ok", `Bool false; "code", `String "invalid_request"; "error", `String "bad" ],
+        Some (Memory_act_invalid "bad"), Model.Toast_error ];
+  cases 503
+    [ no_writer, Some Memory_act_no_writer, Model.Toast_info;
+      failed (named ~ok:false [ "code", `String "unavailable" ]); failed (`Assoc []) ]
+
 let suites =
   [ "keeper_controls",
-    [ Alcotest.test_case "queue priority and interruption results" `Quick run_next;
+    [ Alcotest.test_case "memory recovery on the requested Keeper" `Quick memory_recovery;
+      Alcotest.test_case "queue priority and interruption results" `Quick run_next;
       Alcotest.test_case "OAuth attachment switch and account catalog" `Quick identity;
       Alcotest.test_case "Confirmed local disconnect and follow-up" `Quick disconnect ] ]

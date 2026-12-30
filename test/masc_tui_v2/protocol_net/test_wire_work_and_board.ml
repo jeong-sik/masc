@@ -971,8 +971,8 @@ let test_wire_knowledge () =
   (* POST /memory/act still decodes "store": "open" *)
   let act_ans =
     expect_ok "memory act open"
-      (Wire_world_memory.decode_memory_act_answer ~status_code:200
-         (parse_json {|{ "store": "open" }|}))
+      (Wire_world_memory.decode_memory_act_answer ~keeper:"alice" ~act:Act_resume ~status_code:200
+         (parse_json {|{"ok":true,"keeper":"alice","action":"resume","store":"open"}|}))
   in
   Alcotest.(check bool) "memory act done open" true
     (act_ans = Wire_world_memory.Memory_act_done Wire_world_memory.Writer_open);

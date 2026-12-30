@@ -158,8 +158,8 @@ let post_and_decode ?expected_status ~wait t ~path ~body ~decode =
 (* A refusal is an answer: its body says what was wrong. *)
 let post_with_refusals ~wait t ~path ~body ~decode ~refusal =
   let ep = Executor_state.current_endpoint t in
-  match post_raw_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
-  | Ok raw -> decode_raw_json t ~decode raw
+  match post_response_for ~wait t ~body:(Yojson.Safe.to_string body) ep ~path with
+  | Ok response -> decode_raw_json t ~decode:(decode response.status) response.body
   | Error (Http_client.Http_error { status; body = declined; _ } as err) -> (
       let answer =
         Option.map (fun decode -> decode_raw_json t ~decode declined) (refusal status)

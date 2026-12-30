@@ -108,7 +108,7 @@ let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ())
                           failed_attempts = [] }
               }
             in
-            let compare ~id:_ ~model:_ ~question:_ ~missing:_ ~input_order:_ ~answers:_ ~priors:_ =
+            let compare ~id:_ ~model:_ ~input:_ =
               Alcotest.fail "there is no comparison in this patch" in
             Masc.Panel_orchestrator.evaluate ~calls:{model; compare}
               ~plan ~question:request.prompt)

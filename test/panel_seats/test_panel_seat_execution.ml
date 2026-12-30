@@ -22,14 +22,7 @@ let route seat success : T.seat_route =
   { seat; route = "shared"; answered_by = (if success then Some "runtime" else None);
     failed_attempts = [] }
 
-type input = {
-  id : string;
-  question : string option;
-  missing : string list;
-  input_order : string list;
-  answers : T.panel_outcome list;
-  priors : (string * A.checked) list;
-}
+module C = Panel_collection
 
 let synthesis ?(sources=[]) text : T.judge_synthesis =
   { consensus = (match sources with
@@ -38,7 +31,7 @@ let synthesis ?(sources=[]) text : T.judge_synthesis =
     contradictions = []; partial_coverage = []; unique_insights = []; blind_spots = [];
     resolved_answer = text; decision = Answer text }
 
-let unexpected input = fail ("unexpected comparison " ^ input.id)
+let unexpected id _ = fail ("unexpected comparison " ^ id)
 let echo id prompt : (string, T.panel_failure) result = Ok (prompt ^ "/" ^ id)
 let providers ?(compare=unexpected) (answer : string -> string -> (string, T.panel_failure) result) : O.calls =
   let model ~id ~model ~prompt =
@@ -50,12 +43,12 @@ let providers ?(compare=unexpected) (answer : string -> string -> (string, T.pan
     let trace = {T.empty_tool_trace with observed_actors = [T.Panel_actor id]} in
     {M.outcome; traces = [trace]; route = route (T.Panel_seat id) (Result.is_ok result)}
   in
-  let compare ~id ~model ~question ~missing ~input_order ~answers ~priors =
+  let compare ~id ~model ~input =
     check bool "comparison retains its own settings" true (model = spec id);
-    let result = match compare {id; question; missing; input_order; answers; priors} with
+    let result = match compare id input with
       | Error failure -> Error (failure, usage)
       | Ok synthesis ->
-          match A.check (A.scope ~panel:answers ~priors) synthesis with
+          match A.check (C.scope input) synthesis with
           | Ok checked -> Ok (checked, usage)
           | Error detail -> Error (T.Parse_error detail, usage)
     in
@@ -150,34 +143,31 @@ let comparisons () =
   let nodes = [model "a" "q"; model "b" "q"; collect "only-a" 1 ["q";"a"];
                compare_step "check" "only-a"; collect "mixed" 2 ["check";"b"];
                compare_step "review" "mixed"] in
-  let compare input = match input.id with
-    | "check" ->
+  let compare id (input:C.t) = match id, input.replies with
+    | "check", [Text answer] ->
         check (option string) "requested question" (Some "ask") input.question;
-        check (list string) "no implicit siblings" ["a"] input.input_order;
+        check string "only the connected answer" "a" answer.model;
         Ok (synthesis ~sources:["a"] "finding")
-    | "review" ->
+    | "review", [Analysis ("check", _); Text answer] ->
         check (option string) "no question cable" None input.question;
-        check (list string) "interleaved input order" ["check";"b"] input.input_order;
-        check (list string) "only connected raw answers" ["b"]
-          (List.map (fun (row:T.panel_answer) -> row.model) (T.answered_of input.answers));
-        check (list string) "only connected comparisons" ["check"] (List.map fst input.priors);
+        check string "only the connected raw answer follows the comparison" "b" answer.model;
         Ok (synthesis ~sources:["b";"a"] "ready")
-    | _ -> unexpected input in
+    | _ -> unexpected id input in
   let evidence = evaluate (providers ~compare echo) (plan nodes "review") "ask" in
   check bool "selected comparison keeps its decision" true
     (public evidence = T.One (T.Compared {resolved_answer="ready"; decision=T.Answer "ready"}));
   check (option int) "two comparisons" (Some 2) evidence.judge_usage.total_attempts;
-  let compare input = if input.id = "check" then Ok (synthesis "no sources") else compare input in
+  let compare id input = if id = "check" then Ok (synthesis "no sources") else compare id input in
   let result = evaluate (providers ~compare echo) (plan nodes "review") "ask" in
   (match ok (T.resolve_output result) with
    | T.Unavailable (T.Comparison_failed (T.Parse_error _)) -> ()
    | _ -> fail "a prior cannot introduce an uncited source");
-  let compare _ = Ok (synthesis ~sources:["b"] "unwired") in
+  let compare _ _ = Ok (synthesis ~sources:["b"] "unwired") in
   let result = evaluate (providers ~compare echo) (plan nodes "check") "ask" in
   (match ok (T.resolve_output result) with
    | T.Unavailable (T.Comparison_failed (T.Parse_error _)) -> ()
    | _ -> fail "another model's answer cannot be credited through an absent cable");
-  let compare _ = Error (T.Timeout : T.judge_failure) in
+  let compare _ _ = Error (T.Timeout : T.judge_failure) in
   let result = evaluate (providers ~compare echo) (plan (model "after" "check" :: nodes) "after") "ask" in
   check_output "failed comparison prevents the follow-up" (T.Blocked (T.Failed_input (T.Judge_seat (T.Comparison "check")))) result;
   check bool "timeout is preserved" true
@@ -209,8 +199,9 @@ let comparison_prompts () =
       ; decision
       }
     in
-    let compare input =
-      check (list string) "the comparison receives both sources" ["b"; "a"] input.input_order;
+    let compare _ (input:C.t) =
+      check bool "the comparison receives both sources in cable order" true
+        (List.map C.reference input.replies = [T.Panel_seat "b"; T.Panel_seat "a"]);
       Ok expected
     in
     let read_comparison response =

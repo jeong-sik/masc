@@ -11,7 +11,7 @@
 - GraphQL의 패널 모듈은 `PANEL`, 흐름 이름은 `panelPreset`입니다. 서버와 대시보드를 같이 교체하고 열려 있던 화면을 새로 고칩니다. 웹훅 본문의 `fusion_result`는 `panel_result`, 지표 `masc_fusion_judge_executions_total`은 `masc_panel_judge_executions_total`입니다.
 - 옛 `fusion:` 잭이나 종류를 담은 통과 기록은 읽지 못한 줄로 세고 경고를 남깁니다. 옛 심의 케이블의 통과 이력은 화면에서 빠지고, 나머지 기록은 그대로 보입니다.
 - 로그와 감사 기록에서 패널 자리의 호출은 `fusion_panel` 대신 `panel_seat`, 심판은 `fusion_judge` 대신 `panel_judge`로 적힙니다. `scripts/keeper-council.py` 출력의 `fusion_usage`는 `panel_usage`, `fusion`은 `panel`, `fusion_and_delivery_seconds`는 `panel_and_delivery_seconds`입니다.
-- 심판 프롬프트 파일은 `config/prompts/panel.judge.md`입니다. 고쳐 쓰던 `fusion.judge.md`가 있으면 이름을 바꾸세요. 고치지 않았다면 서버가 새 파일을 채웁니다.
+- 비교 입력은 `config/prompts/panel.judge.md`의 `collection`과 `output_contract`에 들어갑니다. 기존 `fusion.judge.md`나 `panel.judge.md`를 직접 편집한 곳은 새 서식에 필요한 지시문만 옮깁니다. 예전 질문·답변·비교 슬롯을 쓰면 새 입력을 전달할 수 없습니다.
 
 ### Removed
 

@@ -1,5 +1,6 @@
 """Build a portable inspection desk from the actual, independently received streams."""
-import hashlib,json,re,math,shutil,statistics,subprocess,sys
+import hashlib,json,re,math,shutil,statistics,subprocess,sys,wave
+from array import array
 from pathlib import Path
 root,out=map(Path,sys.argv[1:])
 studio=root/"studio"
@@ -160,7 +161,7 @@ if "decoded_titles" in storage:
         assert context["reader"]==sources["storage"]["run"] and context["origin"]==sources["studio"]["run"]
         assert context["matched"]==storage["pcm"] and scan["summary"]==context["measured"]
         assert len(scan["positions"])==len(title_rows)*2
-        assert standard["count"]==len(standard["samples"])==384 and standard["errors"]==scan["summary"]["calibration"]
+        assert standard["count"]==len(standard["samples"])==624 and standard["errors"]==scan["summary"]["calibration"]
         for name in ("tone-fit","calibration","timing"):
             shutil.copyfile(root/"fine"/(name+".json"),raw/(name+".json"))
         storage["finer"]=scan["summary"]
@@ -168,10 +169,24 @@ if "decoded_titles" in storage:
             pair=scan["positions"][2*i:2*i+2]
             assert all(r["clear"]==t["clear"] and r["second"]==(t["minute"]-1)*60 for r in pair)
             if not t["clear"]:continue
-            assert all(r["frame"]==t["number"] and len(r["envelope"])==240 for r in pair)
+            assert all(r["frame"]==t["number"] and len(r["envelope"])==400 for r in pair)
             t["sound"]=[r["title_to_audio_ms"] for r in pair]
             t["waveform"]=pair[0]["envelope"]
             t["gap"]=pair[0]["gap_ms"]
+            receipt=pair[0]["audio"]
+            assert receipt["path"]=="audio/%03d.wav"%(i+1)
+            audio=root/"fine"/receipt["path"]
+            with wave.open(str(audio),"rb") as f:
+                assert f.getnframes()==receipt["frames"]==96000
+                assert (f.getnchannels(),f.getframerate(),f.getsampwidth())==(2,48000,2)
+                pcm=f.readframes(96000)
+            assert hashlib.sha256(pcm).hexdigest()==receipt["pcm_sha256"]
+            samples=array("h",pcm)
+            for ch,reading in enumerate(pair):
+                selected=samples[2*(48000-20*48)+ch:2*(48000+80*48):2]
+                assert reading["envelope"]==[[min(selected[j:j+12]),max(selected[j:j+12])] for j in range(0,len(selected),12)]
+            t["audio"]="media/change-%03d.wav"%(i+1)
+            shutil.copyfile(audio,out/t["audio"])
             t["stable"]=all(-5<=row[k]-standard["errors"][k]["max"] and row[k]-standard["errors"][k]["min"]<=15
                  for row in t["sound"] for k in ("fit","ms2","ms4"))
 periods=[]

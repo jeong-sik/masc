@@ -1,7 +1,7 @@
 """Independent high-resolution timing of known calibration tones.
 No encoded video, slot numbers or picture clock enter locate().
 """
-import cmath, hashlib, json, math, statistics, subprocess, sys
+import cmath, hashlib, json, math, statistics, subprocess, sys, wave
 from array import array
 from pathlib import Path
 
@@ -107,6 +107,7 @@ def compare(root,pcm,coarse,titles,out):
     assert len(coarse)==len(titles)*2
     errors=calibrate(root,out)
     results=[]
+    (out/"audio").mkdir()
     with pcm.open("rb") as src:
         for index,q in enumerate(coarse):
             ref=q["second"]*RATE+q["offset_ms"]*UNIT
@@ -128,7 +129,22 @@ def compare(root,pcm,coarse,titles,out):
                 # from -20 ms to +80 ms relative to the title change.
                 start=SPAN+round((title_ms-m["coarse"]-20)*UNIT)
                 assert start>=0 and start+100*UNIT<=len(y)
-                m["envelope"]=[[min(y[i:i+STEP]),max(y[i:i+STEP])] for i in range(start,start+60*UNIT,STEP)]
+                m["envelope"]=[[min(y[i:i+STEP]),max(y[i:i+STEP])] for i in range(start,start+100*UNIT,STEP)]
+                if not q["channel"]:
+                    # No resampling or gain. Two seconds from the verified
+                    # decoded stereo stream, centred on the actual first frame.
+                    frame=round((q["second"]*1000+title_ms)*UNIT)
+                    src.seek((frame-RATE)*4)
+                    received=src.read(2*RATE*4)
+                    assert len(received)==2*RATE*4
+                    location="audio/%03d.wav"%(index//2+1)
+                    with wave.open(str(out/location),"wb") as f:
+                        f.setparams((2,2,RATE,0,"NONE","not compressed"))
+                        f.writeframes(received)
+                    with wave.open(str(out/location),"rb") as f:
+                        assert f.readframes(2*RATE)==received
+                    m["audio"]=dict(path=location,start=frame-RATE,frames=2*RATE,
+                       pcm_sha256=hashlib.sha256(received).hexdigest())
             results.append(m)
     valid=[r for r in results if r["clear"]]
     def describe(mode):

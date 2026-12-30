@@ -190,6 +190,30 @@ async function exercise(browser,name,width,height) {
           })
           log.markers.push({tag,location,expected,observations:heights.length})
         }
+        const slowest=measured.positions.filter(r=>r.clear&&r.channel===0).reduce((a,b)=>a.title_to_audio_ms.fit>=b.title_to_audio_ms.fit?a:b)
+        await pg.click("#late-cut")
+        log.slowest={frame:slowest.frame,position:+(await seek.inputValue()),points:[]}
+        assert.equal(log.slowest.position,1+slowest.second/60)
+        for(const tag of ["ms4","ms2","fit"]){
+          await pg.click('[data-edge="'+tag+'"]')
+          const x=await pg.locator("#first-sound").evaluate(n=>n.getPointAtLength(0).x)
+          assert(x>0&&x<1200&&Math.abs(x-(240+12*slowest.title_to_audio_ms[tag]))<.001)
+          log.slowest.points.push({tag,x})
+        }
+        await pg.waitForFunction(()=>document.querySelector("#received-title").complete)
+        await pg.locator("#received-title").evaluate(el=>el.decode())
+        await shot("largest-gap","#title-proof")
+        const snippet=pg.locator("#sound-cut")
+        assert.equal(await snippet.getAttribute("src"),rows[slowest.second/60].location.audio)
+        await snippet.evaluate(m=>m.play())
+        await pg.waitForFunction(()=>document.getElementById("sound-cut").currentTime>.22)
+        log.slowest.excerpt=await snippet.evaluate(m=>({time:m.currentTime,duration:m.duration,
+          active:[...document.querySelectorAll("audio,video")].filter(x=>!x.paused).map(x=>x.id)}))
+        assert.equal(log.slowest.excerpt.duration,2)
+        assert.deepEqual(log.slowest.excerpt.active,["sound-cut"])
+        await pg.click("#first-cut")
+        if(slowest.second===60)await snippet.evaluate(m=>m.pause())
+        assert.equal(await snippet.evaluate(m=>m.paused),true)
       }
       await shot("titles","#title-proof")
       await bounds()

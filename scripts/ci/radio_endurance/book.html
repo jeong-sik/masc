@@ -192,6 +192,12 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 #tone-plot{display:block;width:100%;height:118px;background:#0d0d14;border-radius:7px;margin:8px 0}
 #tone-note{color:var(--paper)}
 @media(max-width:520px){.time-scale{font-size:.73rem}.time-key{font-size:.8rem}}
+.time-scale{display:grid;grid-template-columns:repeat(5,1fr);gap:0;position:relative;min-height:1.35em}
+.time-scale span:not(:first-child):not(:last-child){transform:translateX(-50%);text-align:center}
+.time-scale span:last-child{position:absolute;right:0}
+.edge-listen{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:16px 0 8px}
+.edge-listen p{margin:4px 0 0}
+#sound-cut{max-width:100%;min-width:0;flex:1 1 252px}
 </style>
 </head>
 <body>
@@ -288,7 +294,8 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     </div>
     <section class="block title-proof" id="title-proof" hidden aria-labelledby="stop-title">
       <div class="between"><h3 id="stop-title">화면이 바뀔 때 소리도 바뀌었을까?</h3>
-        <button id="first-cut" type="button">첫 전환 보기</button></div>
+        <div class="keys"><button id="first-cut" type="button">첫 전환</button>
+        <button id="late-cut" type="button" hidden>가장 늦은 소리</button></div></div>
       <p id="title-all" class="details"></p>
       <div id="title-example" hidden>
         <figure>
@@ -310,14 +317,18 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
           </div>
         </div>
         <div class="time-key"><span>제목 전환　0ms</span><span id="tone-at"></span></div>
-        <svg id="tone-plot" role="img" viewBox="0 0 720 146" preserveAspectRatio="none" aria-labelledby="tone-legend">
+        <svg id="tone-plot" role="img" viewBox="0 0 1200 146" preserveAspectRatio="none" aria-labelledby="tone-legend">
           <rect x="180" y="0" width="240" height="146" fill="#17413e" opacity=".65"/>
-          <path d="M0 73H720" stroke="#565969" stroke-width="1"/>
+          <path d="M0 73H1200" stroke="#565969" stroke-width="1"/>
           <path id="tone-curve" stroke="#dbdce9" stroke-width="1.8" vector-effect="non-scaling-stroke" fill="none"/>
           <path d="M240 0V146" stroke="#ffcf82" stroke-width="3" vector-effect="non-scaling-stroke"/>
           <path id="first-sound" stroke="#5deace" stroke-width="3" vector-effect="non-scaling-stroke"/>
         </svg>
-        <div class="time-scale" aria-hidden="true"><span>−20ms</span><span>0</span><span>+20</span><span>+40ms</span></div>
+        <div class="time-scale" aria-hidden="true"><span>−20ms</span><span>0</span><span>+20</span><span>+40</span><span>+60</span><span>+80ms</span></div>
+        <div class="edge-listen">
+          <div><strong>전환 전후 1초씩 듣기</strong><p class="details">수신한 스테레오 기준음입니다. 재생 전에 기기 음량을 낮추세요.</p></div>
+          <audio id="sound-cut" controls preload="none" aria-label="제목 전환 전후 스테레오 기준음"></audio>
+        </div>
         <p id="tone-note" class="details" aria-live="polite"></p>
         <p id="tone-legend" class="details">실제 왼쪽 신호를 0.25ms씩 묶어 가장 작고 큰 값을 그렸습니다. 가로축은 새 제목을 기준으로 한 시간입니다. 녹색 배경은 <a href="https://tech.ebu.ch/docs/r/r037.pdf">EBU R 37</a>의 개별 단계 참고 범위(−5~+15ms)입니다. 입 모양과 발음 또는 최종 기기에서의 동기 측정은 포함하지 않습니다.</p>
       </div>
@@ -510,10 +521,13 @@ for (const media of [tv,radio]){
   media.onseeked=()=>{if(media===current)caption(true)}
   media.onplay=()=>{
     if (media!==current) {media.pause();return}
-    test.pause()
+    test.pause();el("sound-cut").pause()
   }
 }
-test.onplay=()=>current.pause()
+const soundCut=el("sound-cut")
+soundCut.volume=.1
+soundCut.onplay=()=>{current.pause();test.pause()}
+test.onplay=()=>{current.pause();soundCut.pause()}
 for(const cue of cues) {
   const but=document.createElement("button"), at=document.createElement("b")
   but.type="button"
@@ -574,6 +588,12 @@ function draw(key){
 }
 let edgeMode="fit"
 function waveform(item){
+  const file=item?.audio
+  if((soundCut.getAttribute("src")||"")!==(file||"")){
+    soundCut.pause()
+    if(file)soundCut.src=file
+    else{soundCut.removeAttribute("src");soundCut.load()}
+  }
   el("detail-level").hidden=!item?.sound
   if(!item?.sound)return
   const graph=el("tone-curve")
@@ -587,7 +607,7 @@ function waveform(item){
   el("first-sound").setAttribute("d","M"+x.toFixed(4)+" 0V146")
   put("tone-at","왼쪽 신호　"+(v>=0?"+":"")+v.toFixed(2)+"ms")
   const message=edgeMode==="fit"?"전환 전후에 맞춘 두 파형으로 신호 시작점을 추정했습니다.":(edgeMode==="ms2"?"2":"4")+"ms 구간을 0.25ms씩 이동해 새 주파수가 나타난 첫 위치를 확인했습니다."
-  put("tone-note",message+" 오른쪽 신호 "+(w>=0?"+":"")+w.toFixed(2)+"ms. "+(item.stable?"세 방식 모두 이 시험에서 확인한 측정 오차를 반영해도 참고 범위에 있습니다.":"방식이나 오차에 따라 경계에 걸리거나 범위를 벗어납니다."))
+  put("tone-note",message+" 이전 신호가 끝나고 새 신호가 시작될 때까지의 간격은 파형 기준 "+item.gap.toFixed(2)+"ms입니다. 오른쪽 신호 "+(w>=0?"+":"")+w.toFixed(2)+"ms. "+(item.stable?"세 방식 모두 이 시험에서 확인한 측정 오차를 반영해도 참고 범위에 있습니다.":"방식이나 오차에 따라 경계에 걸리거나 범위를 벗어납니다."))
 }
 bindGroup("edge",key=>{edgeMode=key;waveform(minutes[marked].location)})
 function titleEdge(item) {
@@ -604,6 +624,14 @@ function titleEdge(item) {
       a.textContent=title;a.href="data/"+filename+".json";el("title-files").appendChild(a)
     }
     el("first-cut").onclick=()=>updateMinute(1)
+    if(d.storage.finer){
+      const samples=minutes.filter(r=>r.location?.sound)
+      const peak=samples.reduce((a,b)=>a.location.sound[0].fit>=b.location.sound[0].fit?a:b)
+      const late=el("late-cut")
+      late.hidden=false
+      late.textContent="가장 늦은 소리 · "+hms(peak.i*60)
+      late.onclick=()=>updateMinute(peak.i)
+    }
   }
   waveform(item)
   el("title-example").hidden=!item?.clear

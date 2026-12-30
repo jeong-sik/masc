@@ -227,6 +227,10 @@ came, without the payload.
 
 ### Find the sender for a PR review wake
 
+Use this for [step 3 of the review wake trace](keeper-review-wake.md).
+The local trace reports receipts. Check the sender in GitHub even if
+there is no receipt.
+
 Open the PR's **Keeper review wake request** check. Copy the request run
 ID from its URL and check which attempt you are investigating. In Actions,
 open **Keeper review wake**. The sender's
@@ -243,6 +247,8 @@ gh api repos/owner/project/actions/runs/456 \
   --jq '{id, path, event, display_title, status, conclusion}'
 gh api repos/owner/project/actions/runs/123/attempts/2 \
   --jq '{id, path, event, head_sha, run_attempt, conclusion}'
+gh api repos/owner/project/actions/runs/123/attempts/2/jobs \
+  --jq '.jobs[] | {id, run_id, created_at, started_at, completed_at, conclusion}'
 ```
 
 Check that the sender runs `keeper-review-wake.yml` on `workflow_run`
@@ -251,6 +257,9 @@ The delivery ID for PR 8 in this example is `github-actions-123-8`.
 Retries share that ID. Neither the attempt number nor the sender's own
 run ID enters the delivery ID. A cancelled sender alone cannot rule out
 an earlier delivery. Check the Webhook receipt before drawing that conclusion.
+If the run name lacks a request ID, leave the association unknown.
+Compare a job's creation, start and completion times to separate its
+wait from execution. A request run can exist before its job is created.
 
 ### Deliver only some events
 

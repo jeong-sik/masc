@@ -4,6 +4,11 @@
 한 번의 요청이 재전송될 수 있고 한 턴이 여러 요청을 함께 받을 수도 있습니다.
 GitHub에 검토가 올라왔는지는 별도로 확인합니다.
 
+아래 번호는 PR 검토 요청을 추적하는 순서입니다.
+대시보드의 [기록으로 따라가기](patchbay-walkthrough.md#하나의-사건에서-처리-결과까지-보기)에서
+6단계는 턴 안의 도구 사용 승인입니다. 도구가 승인을 받아도 GitHub에 검토가
+게시됐는지는 아래 8단계에서 검토 ID로 확인합니다.
+
 ## 1번부터 8번까지 따라가기
 
 ```mermaid
@@ -21,7 +26,7 @@ flowchart TD
 |---|---|---|
 | 1 | PR의 `head.sha`와 `current_head` | 지금 검토해야 할 커밋 |
 | 2 | `requests[].run_id`, `head`, `attempt`, `conclusion` | 어느 커밋에서 요청 워크플로가 실행됐는지 |
-| 3 | 발송 작업의 `workflow_run`과 `delivery_id` | 발송에 쓰는 키는 `github-actions-{요청 실행 ID}-{PR 번호}`입니다. 실행 시각이나 브랜치가 비슷하다는 이유로 취소된 발송 작업을 연결하지 않습니다. |
+| 3 | [발송 실행 이름과 요청 차수](lane-webhooks.md#find-the-sender-for-a-pr-review-wake) | 발송 키는 `github-actions-{요청 실행 ID}-{PR 번호}`입니다. 취소된 작업은 GitHub에서 원래 요청 번호로 대조합니다. |
 | 4 | `receipt.event_id`, `observed_at`, `redeliveries` | 해당 설치와 바인딩에서 보존한 최초 수신과 추가 수신 횟수 |
 | 5 | `receipt.passages[]`의 `patch`, `cable`, `keeper`, `row_id`, `outcome` | 어느 케이블이 어느 Keeper에게 전달했는지 |
 | 6 | `receiving_turns[]`의 `keeper`, `log_id`, `turn_ref`, `run_ids` | 해당 Keeper의 턴이 실제로 받은 이벤트들 중 이번 조회에 포함한 요청 |
@@ -59,9 +64,13 @@ python3 -I scripts/review/wake-trace.py owner/project 8 \
 
 - 같은 전달 ID의 추가 수신은 `redeliveries`에 들어갑니다. 같은 커밋에 대해 새로 요청하면 별도의 실행 ID가 생깁니다.
 - 같은 이벤트가 여러 케이블을 지나도 `already_held`는 기존 행을 가리킵니다. `refused`와 `not_delivered`는 수신 턴의 근거로 쓰지 않습니다.
+- `receiving_turns`는 **턴 시작 시** 받은 입력을 셉니다. `steer` 등으로
+  [대화 도중 먼저 본 알림](patchbay-walkthrough.md#대화-도중-사건이-생기면)은 대기열에 남습니다.
+  미리보기를 본 턴과 그 입력을 받아 시작한 턴은 다를 수 있습니다.
 - 예를 들어 한 턴의 `run_ids`가 `[21, 22]`면 그 턴이 두 요청을 받았습니다. 반대로 같은 실행 ID가 여러 턴에 있으면 각 턴의 결과를 확인합니다. 어느 경우에도 검토 횟수는 GitHub 검토 ID로 따로 셉니다.
 - 시각은 UTC 기준 Unix 초입니다. `request_to_receipt_s`에는 GitHub의 대기와 실행이 포함됩니다.
   `receipt_to_passage_ms`는 수신부터 통과 기록까지, `receipt_to_open_s`는 수신부터 턴 시작까지입니다.
+  뒤의 두 값은 같은 수신 시각에서 시작하므로 합산하지 않습니다.
   음수는 시계나 기록 순서를 확인하라는 단서입니다. 시간 차로 두 기록을 연결하지 않습니다.
 - `reviews_before_receipt`는 GitHub의 같은 커밋에서 수신보다 앞선 초에 제출된 검토 ID입니다.
   같은 초는 `reviews_in_receipt_second`에 별도로 둡니다. `DISMISSED`는 현재 승인으로 세지 않습니다.

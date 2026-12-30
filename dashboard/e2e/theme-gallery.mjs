@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright'
 import { createServer, preview } from 'vite'
@@ -63,6 +64,12 @@ process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
 let vite
 let browser
 const errors = []
+
+// A page that is stuck may keep its context and its browser from closing.
+async function closeOrLeave(opened) {
+  const left = wait(10_000, 'left', { ref: false })
+  if (await Promise.race([opened.close(), left]) === 'left') console.error('Left a browser that did not close')
+}
 
 async function capture(page, name, { keepMotion = false } = {}) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
@@ -400,7 +407,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     throw error
   } finally {
     closing = true
-    await context.close()
+    await closeOrLeave(context)
   }
 }
 
@@ -531,7 +538,7 @@ try {
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')
 } finally {
-  await browser?.close()
+  if (browser) await closeOrLeave(browser)
   fixtures.close()
   await vite?.close()
 }

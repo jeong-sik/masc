@@ -598,6 +598,14 @@ share a single World search result allowance. The host checks the aggregate
 before searching. It retains the earliest position for each source as each
 search returns, without holding all the rankings at once.
 
+All supplied alternatives count toward the byte and word limits. For
+the result limit and execution, the Curator compares queries as compiled
+by the memory index. It keeps the first spelling, with the original
+statement first. Keys fold ASCII case and keep the ordered trigram
+expression and the scorer's counts for short terms. Moving short terms
+around that expression does not add a query. Repeating a term can change
+the scores and stays distinct. This comparison is local to one subject.
+
 The host searches the original statement and each distinct alternative
 independently in one transient index of current ordinary and file-bound
 facts. Personal observations stay outside the index. Before applying its

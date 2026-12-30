@@ -29,6 +29,16 @@ type error = Index_unavailable of string
 
 val error_to_string : error -> string
 
+module Query_key : sig
+  type t
+
+  val of_text : string -> t
+  (** Equal keys give the same ranking on the same rows with the same
+      exclusions and depth. Conservatively fold only ASCII case. *)
+
+  val compare : t -> t -> int
+end
+
 val rank : query:string -> string list -> ((int * float) list, error) result
 (** [rank ~query texts] is the positions in [texts] of the texts holding any
     term of [query], best first, each with its BM25 score (lower is better;

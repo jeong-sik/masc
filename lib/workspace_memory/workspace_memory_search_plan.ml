@@ -2,7 +2,8 @@ module Ledger = Workspace_memory_ledger
 module Limits = World_memory_search
 module Fields = Json_decode_fields
 module Ids = Map.Make (String)
-module Terms = Set.Make (String)
+module Query_key = Keeper_memory_search_index.Query_key
+module Queries = Set.Make (Query_key)
 
 open Result.Syntax
 
@@ -65,9 +66,8 @@ let object_schema fields =
 
 let output_schema = object_schema [ "searches", array (object_schema properties) ]
 
-(* The index splits plain text on whitespace and quotes each token for FTS5.
-   Do the same normalization for deduplication, without generating FTS syntax. *)
-let words text = String.concat " " (String_util.query_tokens text)
+(* Charge the raw alternatives against the input limits before coalescing
+   equivalent searches for the result allowance. *)
 let alternatives items =
   let rec collect bytes left acc = function
     | [] -> Ok (List.rev acc)
@@ -87,10 +87,11 @@ let alternatives items =
 
 let distinct ~original alternatives =
   let keep (seen, kept) terms =
-    if Terms.mem terms seen then seen, kept
-    else Terms.add terms seen, terms :: kept
+    let key = Query_key.of_text terms in
+    if Queries.mem key seen then seen, kept
+    else Queries.add key seen, terms :: kept
   in
-  List.fold_left keep (Terms.singleton (words original), []) alternatives |> snd |> List.rev
+  List.fold_left keep (Queries.singleton (Query_key.of_text original), []) alternatives |> snd |> List.rev
 ;;
 
 let decode ~selected json =

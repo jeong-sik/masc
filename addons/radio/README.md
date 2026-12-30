@@ -1106,8 +1106,9 @@ voice paired with an answered invitation whose host has spoken can use
 its reply grant. Prepared answers, overlapping responses, stage media
 and ineligible recordings stay out of the output. An approved local file that
 changes mid-track goes silent. A mute block lasts one video frame.
-A panel answer can be withdrawn while its first audible block is waiting
-for the matching picture. From the time the sender selects that block,
+On withdrawal the station clears the studio picture before waiting for
+local playback to stop. A decoder returning with the first audible block
+for that picture discards it. From the time the sender selects a block,
 withdrawal stops the HLS transmission and closes access to its older
 fragments. After writing the picture, the sender checks for withdrawal
 again before it starts writing the audio.

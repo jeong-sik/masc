@@ -1204,10 +1204,13 @@ class AirLiveActionsMixin:
                 }
             else:
                 raise ValueError(f"Panel ask is already {ask['state']}")
+        # Invalidate the studio frame as soon as the withdrawal is durable.
+        # Local playback cleanup can suspend or be cancelled while the
+        # encoder already has decoded audio for that frame.
+        self.notify_change(ask["channel"], "panel_withdraw")
         await self.panel_mix.retire(ask["ask_segment_id"])
         if stopped_local:
             await self._apply_local_action(("stop", None))
-        self.notify_change(ask["channel"], "panel_withdraw")
         return result
 
     async def close_channel_runtime(self, channel_id: str) -> dict:

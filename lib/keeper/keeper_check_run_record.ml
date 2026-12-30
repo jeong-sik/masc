@@ -438,7 +438,7 @@ module Store = Run_registry_core.Make (Payload)
 
 type t = Store.t
 
-let storage_filename = "keeper-check-runs.jsonl"
+let storage_filename = Masc_entry.(name Keeper_check_runs)
 let replay path = Store.replay path
 let cut_replay_log = Store.cut_replay_log
 

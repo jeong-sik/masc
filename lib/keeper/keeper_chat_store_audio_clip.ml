@@ -11,7 +11,7 @@ let audio_clip_exists ~base_dir token =
      as reaped. *)
   Voice_bridge_core.find_clip
     ~dir:
-      (Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) "audio")
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path:base_dir) Masc_entry.(name Audio))
     ~token
   |> Option.is_some
 

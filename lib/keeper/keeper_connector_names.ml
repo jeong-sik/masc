@@ -22,7 +22,7 @@ let scope_segment = function
   | Role -> "roles"
 ;;
 
-let dirname = "connector_names"
+let dirname = Masc_entry.(name Connector_names)
 
 let names_dir base_dir =
   Filename.concat

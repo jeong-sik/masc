@@ -18,7 +18,7 @@ let record_of_name name =
   List.find_opt (fun record -> String.equal (record_name record) name) all_records
 ;;
 
-let dirname = "install-secrets"
+let dirname = Masc_entry.(name Install_secrets)
 let refs_table = "records"
 let masc_dir ~base_path = Common.masc_dir_from_base_path ~base_path
 let place ~base_path = Filename.concat (masc_dir ~base_path) dirname

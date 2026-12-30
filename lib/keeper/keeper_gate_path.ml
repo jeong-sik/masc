@@ -1,4 +1,4 @@
-let dirname = "gate"
+let dirname = Masc_entry.(name Gate)
 
 let dir ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) dirname

@@ -53,7 +53,8 @@ open Result.Syntax
    today is the behavioural suite around it, which builds real receipts. *)
 let store_version = "v9"
 let schema = "masc.keeper.paused-work-disposition." ^ store_version
-let store_dirname = "paused-work-dispositions-" ^ store_version
+(* The folder carries the same version as [schema]. *)
+let store_dirname = Masc_entry.(name Paused_work_dispositions)
 
 let source_of_operation = function
   | Resume_owner -> None

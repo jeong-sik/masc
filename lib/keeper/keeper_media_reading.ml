@@ -451,7 +451,7 @@ let outcome_to_json = function
    sha256, and the sweep (Keeper_media_reading_maintenance) checks it against
    the blob registry's typed scan. The store sits outside every
    durable-consumer tree, so a record never counts as a reference itself. *)
-let store_dirname = "media-readings"
+let store_dirname = Masc_entry.(name Media_readings)
 
 let record_path ~base_path ~keeper_name ~kind ~media_type ~source ~reader =
   (* The original digest remains in the maintenance-owned filename prefix.

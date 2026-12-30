@@ -106,6 +106,13 @@ if [[ "${active_ocaml_version}" != "${required_ocaml_version}" ]]; then
 fi
 
 # --- Pin SHAs (bump these when upstream changes are needed) ---
+# A tag or a branch can be moved to other code, so every pin names a commit.
+# 24ee1d3 = mcp-protocol-sdk v1.3.0.
+readonly MCP_PROTOCOL_SHA="24ee1d334bbf1eb54d1ea09057013753307920fd"
+# e8b3a77 = compact-protocol main on 2026-12-30.
+readonly COMPACT_PROTOCOL_SHA="e8b3a77f59b39501da12bf93ccc0d8fafa6093e1"
+# 7061d64 = the 5.2 branch of patricoferris/bisect_ppx on 2026-12-30.
+readonly BISECT_PPX_SHA="7061d643ff492b0045796357ee6917ded21fb1f0"
 # d812d6f = ws-direct v0.2.0 (Endpoint.Wsd.send_text_bigstring).
 readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # MSX emulator core (Z80 + V9938 + MSX2 machine). Path-pinned locally for
@@ -446,13 +453,13 @@ opam_pin_add() {
 load_live_pins
 
 if $include_compact_protocol; then
-  opam_pin_add compact-protocol https://github.com/jeong-sik/compact-protocol.git#main -n -y
+  opam_pin_add compact-protocol "https://github.com/jeong-sik/compact-protocol.git#${COMPACT_PROTOCOL_SHA}" -n -y
   pinned_pkgs+=("compact-protocol")
 fi
 
 # mcp_protocol_eio and mcp_protocol_http merged into mcp_protocol
 # as sub-libraries (mcp-protocol-sdk#60). Pin the released single-package line.
-opam_pin_add mcp_protocol https://github.com/jeong-sik/mcp-protocol-sdk.git#v1.3.0 -n -y
+opam_pin_add mcp_protocol "https://github.com/jeong-sik/mcp-protocol-sdk.git#${MCP_PROTOCOL_SHA}" -n -y
 pinned_pkgs+=("mcp_protocol")
 opam_pin_add ws-direct-core "https://github.com/jeong-sik/ws-direct.git#${WS_DIRECT_SHA}" -n -y
 pinned_pkgs+=("ws-direct-core")
@@ -484,7 +491,7 @@ pinned_pkgs+=("tls-eio")
 
 if $include_bisect; then
   # bisect_ppx opam constraints lag newer compilers; keep CI solvable under OCaml 5.5 by pinning.
-  opam_pin_add bisect_ppx git+https://github.com/patricoferris/bisect_ppx.git#5.2 -n -y
+  opam_pin_add bisect_ppx "git+https://github.com/patricoferris/bisect_ppx.git#${BISECT_PPX_SHA}" -n -y
   pinned_pkgs+=("bisect_ppx")
 fi
 

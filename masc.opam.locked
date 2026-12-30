@@ -204,7 +204,7 @@ dev-repo: "git+https://github.com/jeong-sik/masc.git"
 pin-depends: [
   [
     "bisect_ppx.2.8.3"
-    "git+https://github.com/patricoferris/bisect_ppx.git#5.2"
+    "git+https://github.com/patricoferris/bisect_ppx.git#7061d643ff492b0045796357ee6917ded21fb1f0"
   ]
   [
     "cohttp-eio.6.2.1"
@@ -224,7 +224,7 @@ pin-depends: [
   ]
   [
     "mcp_protocol.1.3.0"
-    "git+https://github.com/jeong-sik/mcp-protocol-sdk.git#v1.3.0"
+    "git+https://github.com/jeong-sik/mcp-protocol-sdk.git#24ee1d334bbf1eb54d1ea09057013753307920fd"
   ]
   [
     "ocaml-dos.~dev"

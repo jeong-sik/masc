@@ -245,6 +245,28 @@ let test_literal_words_find_and_rank () =
   check (list string) "words nothing holds find nothing" [] (ranked "slack channel")
 ;;
 
+let test_exact_literal_name_precedes_description_hits () =
+  let module Search = Masc.Keeper_capability_search in
+  let name = "jira-browser-read" in
+  let document name description =
+    Search.{ payload = name; name; description; invocation_name = None }
+  in
+  let mentions =
+    List.init 6 (fun index -> document (Printf.sprintf "related-%d" index) name)
+  in
+  let exact = document name (String.concat " " (List.init 200 (fun _ -> "documentation"))) in
+  let first_five query =
+    match Search.search ~query (mentions @ [ exact ]) with
+    | Ok hits -> List.take 5 hits |> List.map (fun hit -> hit.Search.document.payload)
+    | Error error -> fail (Yojson.Safe.to_string (Search.error_to_yojson error))
+  in
+  let expression = first_five (Search.Fts5 "\"jira-browser-read\"") in
+  check bool "plain BM25 would leave the exact name out" false (List.mem name expression);
+  check (list string) "literal name takes a default slot without changing other ranks"
+    (name :: List.take 4 expression)
+    (first_five (Search.Literal "  JIRA-browser-read  "))
+;;
+
 let test_valid_instruction_and_exact_reference () =
   let config = parse_config (config_text (source_row ~id:"only" ~path:"skills")) in
   let frozen =
@@ -1192,6 +1214,8 @@ let () =
             test_literal_and_expression_search
         ; test_case "literal words find and rank" `Quick
             test_literal_words_find_and_rank
+        ; test_case "exact names precede description matches" `Quick
+            test_exact_literal_name_precedes_description_hits
         ; test_case "outside Tool and Skill search" `Quick
             test_search_includes_outside_tool_and_skill
         ; test_case "invalid Skill search isolation" `Quick

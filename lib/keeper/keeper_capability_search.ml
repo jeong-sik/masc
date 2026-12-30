@@ -46,7 +46,7 @@ let populate db documents =
        ]))
 ;;
 
-let query db documents text =
+let query db documents ~exact_name text =
   let operation = "search capabilities" in
   let documents = Array.of_list documents in
   Sql.with_statement
@@ -54,9 +54,14 @@ let query db documents text =
     ~operation
     "SELECT ordinal, bm25(capability_search) \
      FROM capability_search WHERE capability_search MATCH ?1 \
-     ORDER BY bm25(capability_search), ordinal"
+     ORDER BY CASE WHEN name = ?2 COLLATE NOCASE THEN 0 ELSE 1 END, \
+     bm25(capability_search), ordinal"
     (fun statement ->
-       let* () = Sql.bind db ~operation statement [ Sqlite3.Data.TEXT text ] in
+       let exact = match exact_name with
+         | Some name -> Sqlite3.Data.TEXT name
+         | None -> Sqlite3.Data.NULL
+       in
+       let* () = Sql.bind db ~operation statement [ Sqlite3.Data.TEXT text; exact ] in
        let rec rows hits =
          match Sqlite_statement.step statement with
          | Done -> Ok (List.rev hits)
@@ -111,5 +116,9 @@ let search ~query:requested documents =
                fts5(ordinal UNINDEXED, name, description, invocation_name, tokenize='unicode61')"
           in
           let* () = populate db documents in
-          query db documents expression)
+          let exact_name = match requested with
+            | Literal text -> Some (String.trim text)
+            | Fts5 _ -> None
+          in
+          query db documents ~exact_name expression)
 ;;

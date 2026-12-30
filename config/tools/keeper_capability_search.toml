@@ -17,7 +17,8 @@ type = "string"
 required = true
 description = """
 Words from the task, capability name or description, such as jira issue. A match \
-holds at least one of the words; SQLite BM25 puts the closest first. A hyphenated or \
+holds at least one of the words. An exact name comes first; SQLite BM25 ranks \
+other matches. A hyphenated or \
 underscored name such as verify-before-claiming-done is one word and needs no quoting. \
 No match is not evidence that the capability is absent. \
 For boolean, prefix or column expressions, select syntax=fts5 explicitly."""

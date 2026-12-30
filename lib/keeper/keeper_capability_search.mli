@@ -23,7 +23,8 @@ type query = Literal of string | Fts5 of string
 (** [Literal] finds a document that holds any whitespace-separated word of the
     text, and scores the whole text as one more term. SQLite owns the
     tokenization of each word, so a hyphenated name stays one phrase.
-    Punctuation and operators are text. [Fts5] explicitly selects the advanced
+    Exact names take priority in literal results. Punctuation and operators
+    are text. [Fts5] explicitly selects the advanced
     expression grammar. Invalid expressions are rejected without a literal
     fallback. *)
 

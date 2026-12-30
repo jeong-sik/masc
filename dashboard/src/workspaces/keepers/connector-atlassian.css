@@ -206,6 +206,7 @@
 .ca-body :is(.udiff-toolbar,.rich-code-toolbar) { flex-wrap: wrap; }
 .ca-body pre:not(.rich-code-pre,.udiff-pre) { padding: var(--sp-3); white-space: pre-wrap; background: var(--bg-2); border-radius: var(--radius-md); }
 .ca-body .ca-table-scroll { overflow-x: auto; max-width: 100%; }
+.ca-body--preview .ca-table-scroll { overflow-x: hidden; }
 .ca-body .ca-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-sm); }
 .ca-body table { border-collapse: collapse; min-width: 60%; }
 .ca-body :is(td,th) { border: 1px solid var(--line-1); padding: var(--sp-1) var(--sp-2); text-align: start; }

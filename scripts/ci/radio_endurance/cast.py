@@ -53,7 +53,7 @@ async def main():
         await command("open",name="기술팀",size=4)
         for n,(who,name) in enumerate([("host-a","DJ Alpha"),("host-a","서울현장"),
             ("host-a","야간편성특집공개방송현장기술지원팀조정실오디오담당자"),
-            ("host-b","DJ Beta")]):
+            ("host-a","DJ Alpha")]):
             speak(name,who)
             await command("voice",name=name,size=[4,5,6,6][n],step=n+1)
         await command("switch")

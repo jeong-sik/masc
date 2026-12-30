@@ -207,7 +207,8 @@ async def radio(client,station,children):
             now=asyncio.get_running_loop().time()
             at=time.monotonic()-epoch
             events.append(dict(frame=simulcast.frames,slot_s=round(at-(now-due),6),observed_s=round(at,6),
-                 playout_s=round(cue.start-station.now,6),pcm_not_zero=any(block),picture=frame.number))
+                 playout_s=round(cue.start-station.now,6),pcm_not_zero=any(block),picture=frame.number,
+                 advance_ms=round(getattr(simulcast,'_advance',0)*1000,6)))
         return frame,block
     Simulcast._sample=observe_input
     def cut(m):
@@ -275,7 +276,7 @@ async def radio(client,station,children):
             rows.append(dict(at=round(at-start,3),status_ms=round((time.monotonic()-at)*1000,3),frames=o["frames"],
                 source=s["accepted"],painted=s["painted"],skipped=s["skipped"],hold=o["held_frames"],bars=o["slate_frames"],
                 silence=o["silent_blocks"],cap=o["input_fps_limit"],reductions=o["input_reductions"],
-                max_late_ms=o["max_encoder_late_ms"],max_cut_ms=o["max_cut_wait_ms"],ack_ms=s["paint_delay_ms"]))
+                max_late_ms=o["max_encoder_late_ms"],max_cut_ms=o["max_cut_wait_ms"],ack_ms=s["paint_delay_ms"],advance_ms=o.get("cue_advance_ms")))
             if len(rows)%6==1:save("observed.json",rows)
             await asyncio.sleep(5)
         save("observed.json",rows)

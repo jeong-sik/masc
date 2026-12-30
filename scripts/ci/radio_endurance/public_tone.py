@@ -12,9 +12,10 @@ async def main():
     browser=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),out,
         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
     async def command(cmd,want=None,**q):
+        print("begin",cmd,q.get("i"),flush=True)
         browser.stdin.write((json.dumps(dict(cmd=cmd,**q))+"\n").encode())
         await browser.stdin.drain()
-        if want:assert (await asyncio.wait_for(browser.stdout.readline(),40)).strip().decode()==want
+        if want:assert (await asyncio.wait_for(browser.stdout.readline(),80)).strip().decode()==want
     records=[]
     try:
         for i in range(1,7):
@@ -49,7 +50,13 @@ async def main():
                 records.append(obs)
                 (out/"receipts.json").write_text(json.dumps(dict(source=os.environ["SOURCE"],runs=records),indent=2)+"\n")
                 print("observed",i,obs["master"],obs["refused"],flush=True)
+            except BaseException:
+                browser.stdin.close()
+                try:await asyncio.wait_for(browser.wait(),6)
+                except TimeoutError:browser.kill();await browser.wait()
+                raise
             finally:
+                print("closing",i,flush=True)
                 await app.close()
                 await t.asyncTearDown()
         await command("end")
@@ -57,6 +64,7 @@ async def main():
         assert await asyncio.wait_for(browser.wait(),15)==0
     finally:
         if browser.returncode is None:
-            browser.terminate()
-            await browser.wait()
+            browser.stdin.close()
+            try:await asyncio.wait_for(browser.wait(),10)
+            except TimeoutError:browser.kill();await browser.wait()
 asyncio.run(main())

@@ -5,6 +5,7 @@ const fs=require("node:fs/promises"),path=require("node:path"),readline=require(
 const [origin,out]=process.argv.slice(2);
 async function run(){
   const browser=await chromium.launch(), errors=[],pages=[],contexts=[];
+  const separate=process.env.PROFILE==="radio-shift";
   const steps=readline.createInterface({input:process.stdin});
   try {
     for(const [url,width,height] of [["/studio?ch=main",1440,1050],["/?ch=main&video=1",414,860]]){
@@ -23,9 +24,11 @@ async function run(){
       if(pages.length===1){
         await p.click("#auto-toggle");
         await p.check("#hls-enable");
+        if(separate)await p.check("#separate-jpeg");
         await p.click("#toggle");
         await p.waitForSelector("body[data-sending]");
         await p.waitForSelector("#hls-tv[href]");
+        if(separate)await p.waitForSelector("#encoder-state[data-mode=separate]");
       }else await p.waitForSelector("#studio-screen:visible");
     }
     const [desk,viewer]=pages;
@@ -42,8 +45,10 @@ async function run(){
       const [label,hz]=command.split("/");
       await desk.waitForFunction(v=>document.querySelector("#now").textContent.includes(v),hz+" Hz");
       const row=await desk.evaluate(()=>({caption:document.querySelector("#now").textContent,
+          encoder:document.querySelector("#encoder-state")?.dataset.mode,
           output:document.querySelector("#hls-state").dataset.state,scene:document.querySelector("#sending-scene").textContent}));
       assert.equal(row.output,"live");
+      if(separate)assert.equal(row.encoder,"separate");
       assert(await viewer.isVisible("#studio-screen"));
       const screen=await viewer.locator("#studio-screen").screenshot({path:path.join(out,"screen-"+label+".png")});
       if(["01","15","30"].includes(label))await desk.screenshot({path:path.join(out,"desk-"+label+".png")});

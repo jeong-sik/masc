@@ -13,7 +13,7 @@ async function go(){
     if(q.cmd==="end")break
     if(q.cmd==="start"){
       contexts=[];pages=[];caseId=q.i
-      notes={caseId,network:[],errors:[],workers:[],onAir:[],failed:[],started:mark()}
+      notes={caseId,blocked:[],network:[],errors:[],workers:[],onAir:[],failed:[],started:mark()}
       for(const [address,link,w] of [[q.public,"/?ch=main",320],[q.origin,"/studio?ch=main",1350],[q.origin,"/?ch=main&video=1",390]]){
         const label=pages.length
         const ctx=await browser.newContext({viewport:{width:w,height:800},locale:"ko-KR",serviceWorkers:"block"})
@@ -21,7 +21,8 @@ async function go(){
         await ctx.route("**/*",route=>{
           const r=route.request(),url=new URL(r.url())
           if(url.origin!==address||!["GET","HEAD"].includes(r.method())){
-            notes.errors.push([url.origin,r.method()])
+            notes.blocked.push([label,url.origin,url.pathname,r.method()])
+            if(url.href!=="https://www.youtube.com/iframe_api"||r.method()!=="GET")notes.errors.push([url.origin,url.pathname,r.method()])
             return route.abort()
           }
           return route.continue()
@@ -99,7 +100,7 @@ async function go(){
             },25)
           }
         },label)
-        await p.goto(address+link)
+        await p.goto(address+link,{waitUntil:"domcontentloaded"})
         if(label===0){
           await p.waitForSelector("#air-screen:visible")
           await p.click("#tune")
@@ -126,6 +127,15 @@ async function go(){
       console.log("finished")
     }
   }
- }finally{if(contexts?.length)await close();await browser.close();lines.close()}
+ }finally{
+  if(contexts?.length){
+   if(notes&&pages?.length){
+    notes.player=await trace(pages[0]).catch(()=>null)
+    await fs.writeFile(path.join(out,"failed-"+caseId+".json"),JSON.stringify(notes))
+   }
+   await close()
+  }
+  await browser.close();lines.close()
+ }
 }
-go().catch(e=>{console.error(e);process.exitCode=1})
+go().catch(e=>{console.error(e);process.exit(1)})

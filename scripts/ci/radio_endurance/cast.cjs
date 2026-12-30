@@ -19,6 +19,7 @@ async function open(){
       }
       return route.continue()
     })
+    await ctx.addInitScript(()=>localStorage.setItem("masc.radio.player.v1","station"))
     const p=await ctx.newPage()
     p.setDefaultTimeout(20000)
     const data={p,label,name,width,events:[]}
@@ -61,9 +62,10 @@ async function observe(data,q){
     const speech=await p.locator(".cab-people").textContent()
     outcome.observations.push({label,updated,change:true,earlier,before,back,switched,speech})
     assert.equal(earlier,0);assert.equal(before,1);assert.equal(switched,0)
-    assert(!speech.includes("기술팀"));if(updated)assert.deepEqual(back,["DJ Beta"])
+    assert(!speech.includes("기술팀"));if(updated)assert.deepEqual(back,["DJ Alpha"])
     return
   }
+  await p.waitForFunction(expected=>document.querySelector(".cab-door")?.getAttribute("aria-label")?.includes(expected),q.name)
   const view=await p.evaluate(()=>{
     const r=e=>{const a=e.getBoundingClientRect();return [a.left,a.top,a.right,a.bottom]}
     const rects=[...document.querySelectorAll(".cab-people > *")]

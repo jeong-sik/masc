@@ -597,6 +597,14 @@ let parse_keeper_workspace_body ~config ~allow_empty decode body =
   | Error error -> Error (Server_refusal.expected_workspace error)
   | Ok args -> Result.map_error malformed (decode args)
 
-let respond_keeper_body_error ~request reqd (error : keeper_body_error) =
-  let body = Server_refusal.to_json { error with fields = ("ok", `Bool false) :: error.fields } in
+let respond_keeper_body_error ?clear_keeper ~request reqd (error : keeper_body_error) =
+  let fields = match clear_keeper with
+    | None -> error.fields
+    | Some keeper ->
+        [ "name", `String keeper; "action", `String "clear"
+        ; "detail", `Assoc [ "name", `String keeper ]
+        ; "effect_disposition", `String (Tool_result.failure_effect_disposition_to_string Proven_pre_effect)
+        ] @ error.fields
+  in
+  let body = Server_refusal.to_json { error with fields = ("ok", `Bool false) :: fields } in
   Http_server_eio.Response.json_value ~status:error.status ~request body reqd

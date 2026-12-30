@@ -95,16 +95,25 @@ let clear_failure status () =
     Alcotest.(check bool) "only a proven refusal returns to the editor" true
       (level Model.Toast_error after && Option.is_some after.inline_modal && refresh_only cmds))
   else
-    List.iter (fun (disposition, expected) ->
-      let reply, after, cmds = post m clear (failure disposition detail) in
+    List.iter (fun (disposition, extra, expected) ->
+      let reply, after, cmds = post m clear (failure disposition (extra @ detail)) in
+      if expected = Clear_session_record_unreadable then (
+        let message = match after.toast with
+          | Some toast -> Say.resolve after.lang toast.message
+          | None -> Alcotest.fail "no recovery guidance" in
+        Alcotest.(check bool) "restore backup before clearing again" true
+          (List.exists (fun needle -> Test_app_fixture.contains_substring ~needle message)
+             [ "백업"; "backup" ]));
       Alcotest.(check bool) "partial clear closes the owned confirmation and rereads context" true
         (level Model.Toast_warning after && Option.is_none after.inline_modal
          && refresh_only cmds && Cmd.reads Cmd.Get_keeper_turns cmds
          && match reply with
             | Msg.Reply_keeper_lifecycle { result = Ok got; _ } -> got = expected
             | _ -> false))
-      [ "effect_outcome_unknown", Clear_history_unconfirmed;
-        "proven_post_effect", Clear_followup_failed ]
+      [ "effect_outcome_unknown", [], Clear_history_unconfirmed;
+        "proven_post_effect", [], Clear_followup_failed;
+        "proven_post_effect", ["recovery", `String "check_paused_state"], Clear_pause_not_saved;
+        "proven_post_effect", ["recovery", `String "restore_session_record"], Clear_session_record_unreadable ]
 
 let accepted () =
   with_writes ~status:202 @@ fun post ->

@@ -679,6 +679,7 @@ let test_http_clear_dispositions () =
   with_keeper ~paused:false ~install_owner:false
     (fun ~config ~meta ~saved ~save:_ ~load ~clear:_ ~official_session ~restart:_ ->
       with_clear_route ~config ~meta @@ fun post ->
+      ignore (check_failure meta.name (post []) 400 Tool_result.Proven_pre_effect : Yojson.Safe.t);
       ignore (check_failure meta.name (post fields) 400 Tool_result.Proven_pre_effect : Yojson.Safe.t);
       check bool "refused before clearing anything" true
         (Option.is_some (official_session ())
@@ -702,6 +703,8 @@ let test_http_clear_dispositions () =
         (fun channel -> Out_channel.output_string channel "not a record line\n");
       with_clear_route ~config ~meta @@ fun post ->
       let detail = check_failure meta.name (post fields) 500 Tool_result.Proven_post_effect in
+      check string "a new clear alone cannot repair the session record" "restore_session_record"
+        Yojson.Safe.Util.(member "recovery" detail |> to_string);
       check bool "history ran before the follow-up failed" true
         Yojson.Safe.Util.(member "cleared_message_count" detail |> to_int > 0);
       check_official_session_cleared official_session;

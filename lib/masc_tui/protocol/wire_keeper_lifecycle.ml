@@ -75,6 +75,8 @@ type keeper_lifecycle_reply =
   | Projection_failed of string
   | Clear_history_unconfirmed
   | Clear_followup_failed
+  | Clear_session_record_unreadable
+  | Clear_pause_not_saved
   | Unreadable_checkpoint_removed
   | Rejected of string
 
@@ -160,8 +162,12 @@ let decode_clear_failure ~keeper ~status body =
   | 500, false, ("proven_post_effect" | "effect_outcome_unknown") ->
       let* () = require_string_value detail "name" keeper in
       let* () = positive detail "official_client_session_cleared" in
-      Ok (if String.equal disposition "proven_post_effect"
-          then Clear_followup_failed else Clear_history_unconfirmed)
+      let* recovery = optional_nonblank_string detail "recovery" in
+      Ok (if not (String.equal disposition "proven_post_effect") then Clear_history_unconfirmed
+          else match recovery with
+            | Some "restore_session_record" -> Clear_session_record_unreadable
+            | Some "check_paused_state" -> Clear_pause_not_saved
+            | Some _ | None -> Clear_followup_failed)
   | _ -> Error "No matching clear failure disposition"
 
 let cleared ~keeper ~reason ~preserve_system_prompt body =

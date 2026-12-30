@@ -274,7 +274,9 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
     in
     match parse_keeper_workspace_body ~config ~allow_empty
         (lifecycle_arguments ~action ~name ~tool_name) body_str with
-    | Error error -> respond_keeper_body_error ~request:req reqd error
+    | Error error ->
+        let clear_keeper = if action = Lifecycle_clear then Some name else None in
+        respond_keeper_body_error ?clear_keeper ~request:req reqd error
     | Ok args ->
         let started_at = Eio.Time.now clock in
         let duration_ms () =
@@ -478,6 +480,10 @@ let handle_keeper_lifecycle_post ~body_str ~sw ~clock ~(action : lifecycle_actio
                  (match post_action_result with
                   | Error message ->
                     (* Only clear has a paused-state follow-up here. *)
+                    let detail = match detail with
+                      | `Assoc fields -> `Assoc (("recovery", `String "check_paused_state") :: fields)
+                      | _ -> detail
+                    in
                     clear_failure ~message ~detail Tool_result.Proven_post_effect
                   | Ok () ->
                     log_lifecycle_result Succeeded;

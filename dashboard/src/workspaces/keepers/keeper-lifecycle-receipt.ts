@@ -101,7 +101,7 @@ function cleared(detail: unknown, keeper: string, reason: string): KeeperReceipt
   return { kind: 'applied' }
 }
 
-export type ClearFailure = 'refused' | 'session_cleared' | 'followup_failed' | 'unconfirmed'
+export type ClearFailure = 'refused' | 'session_cleared' | 'followup_failed' | 'session_record_unreadable' | 'pause_not_saved' | 'unconfirmed'
 
 export function clearFailure(body: unknown, status: number, keeper: string): ClearFailure {
   if (!isRecord(body) || body.name !== keeper || body.action !== 'clear' || body.ok !== false
@@ -114,7 +114,11 @@ export function clearFailure(body: unknown, status: number, keeper: string): Cle
     && !('official_client_session_cleared' in detail || 'cleared_message_count' in detail
       || 'undecodable_checkpoint_removed' in detail)) return 'refused'
   if (status !== 500 || detail.name !== keeper || detail.official_client_session_cleared !== true) return 'unconfirmed'
-  if (body.effect_disposition === 'proven_post_effect') return 'followup_failed'
+  if (body.effect_disposition === 'proven_post_effect') {
+    if (detail.recovery === 'restore_session_record') return 'session_record_unreadable'
+    if (detail.recovery === 'check_paused_state') return 'pause_not_saved'
+    return 'followup_failed'
+  }
   return body.effect_disposition === 'effect_outcome_unknown' ? 'session_cleared' : 'unconfirmed'
 }
 

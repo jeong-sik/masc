@@ -42,6 +42,8 @@ type keeper_lifecycle_reply =
   | Projection_failed of string
   | Clear_history_unconfirmed
   | Clear_followup_failed
+  | Clear_session_record_unreadable
+  | Clear_pause_not_saved
   | Unreadable_checkpoint_removed
   | Rejected of string
 

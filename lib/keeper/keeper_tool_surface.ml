@@ -708,9 +708,12 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                     | (_ : string list), Error (Line_not_written rows) ->
                       not_finished
                         (still_comes_back (stored_turns @ ["saved messages, chat and calls: " ^ rows])) fields
-                    | [], Error (Does_not_read {path}) -> not_finished (record_does_not_read path) fields
-                    | (_ : string) :: _, Error (Does_not_read {path}) ->
-                      not_finished (record_does_not_read path ^ " Also, " ^ still_comes_back stored_turns) fields) with
+                    | (_ : string list), Error (Does_not_read {path}) ->
+                      let detail = match stored_turns with
+                        | [] -> record_does_not_read path
+                        | (_ : string) :: _ -> record_does_not_read path ^ " Also, " ^ still_comes_back stored_turns
+                      in
+                      not_finished detail (("recovery", `String "restore_session_record") :: fields)) with
               | Ok result -> result
               | Error detail ->
                 failure ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown

@@ -142,6 +142,14 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
       in
       m |> settle (Ok ()) |> stale_context
         |> Model.with_toast ~now ~level:Model.Toast_warning notice |> refresh ~refresh_context:true
+  | Ok Clear_session_record_unreadable ->
+      committed ~refresh_context:true Model.Toast_warning
+        (label "메시지 삭제됨 · 세션 기록 손상. 재시도로 복구되지 않습니다. 백업을 복원한 뒤 다시 비우세요."
+           "Messages cleared. Retrying cannot repair the session record. Restore a backup, then clear again.")
+  | Ok Clear_pause_not_saved ->
+      committed ~refresh_context:true Model.Toast_warning
+        (label "메시지 삭제됨 · 일시 정지 상태를 저장하지 못했습니다. 실행 상태를 확인하세요."
+           "Messages cleared. Failed to save the pause. Check the Keeper's current state.")
   | Ok Clear_followup_failed ->
       committed ~refresh_context:true Model.Toast_warning
         (label "메시지 삭제됨 · 후속 처리 실패. 대화 기록을 확인하세요"

@@ -2775,32 +2775,47 @@ let act ?actor t args =
   | Ok (Browser_lane.Action.On_tab {tab_id; interaction = Browser_lane.Action.Delete_cookie name}) ->
     cookie_write t tab_id (`Delete name)
 
-(* A screenshot step's picture, and where on the page its pixels are when the
-   page held still around it. A picture of a moving page stays: it shows what
+(* Where on the page the pixels of a screenshot step are, when the page held
+   still around it. A picture of a moving page stays without that: it shows what
    was happening. *)
-let picture_of_shot ~files (shot : Browser_ego_workflow.shot) =
-  let place =
-    let* before = page_json shot.before in
-    let* after = page_json shot.after in
-    match field "url" before, field "url" after, field "viewport" before, field "viewport" after, field "title" after with
-    | Some (`String url), Some (`String after_url), Some viewport, Some after_viewport, Some (`String title) ->
-      if url <> after_url || viewport <> after_viewport then Error "the page moved while the picture was taken"
-      else
-        let* viewport = Browser_lane.Pointer.viewport_of_json viewport in
-        let region = Option.value shot.region
-          ~default:{Browser_lane.Native_workflow.x=0.;y=0.;width=viewport.width;height=viewport.height} in
-        let shown (click : Browser_ego_workflow.click) =
-          click.viewport = viewport
-          && click.x >= region.x && click.x <= region.x +. region.width
-          && click.y >= region.y && click.y <= region.y +. region.height in
-        let clicks = List.filter shown shot.clicks
-          |> List.map (fun (click : Browser_ego_workflow.click) -> click.index) in
-        Ok {Browser_workflow_pictures.url;title;viewport;region;clicks}
-    | _ -> Error "the page state lacks the page URL, title or viewport" in
-  let png = match List.assoc_opt shot.index files with
-    | Some (path, png) when String.equal path shot.path -> png
-    | Some _ | None -> Error "ego wrote the screenshot somewhere else" in
-  Browser_workflow_pictures.taken ~index:shot.index place png
+let place_of_shot (shot : Browser_ego_workflow.shot) =
+  let* before = page_json shot.before in
+  let* after = page_json shot.after in
+  match field "url" before, field "url" after, field "viewport" before, field "viewport" after, field "title" after with
+  | Some (`String url), Some (`String after_url), Some viewport, Some after_viewport, Some (`String title) ->
+    if url <> after_url || viewport <> after_viewport then Error "the page moved while the picture was taken"
+    else
+      let* viewport = Browser_lane.Pointer.viewport_of_json viewport in
+      let region = Option.value shot.region
+        ~default:{Browser_lane.Native_workflow.x=0.;y=0.;width=viewport.width;height=viewport.height} in
+      Ok {Browser_workflow_pictures.url;title;viewport;region;clicks=[]}
+  | _ -> Error "the page state lacks the page URL, title or viewport"
+
+(* A click goes on one picture: the last one before it that shows its place in the
+   viewport it was made in, because what was pressed is still there to see. When
+   there is none, the first such picture after it. *)
+let pictures_of_run ~files ~clicks shots =
+  let taken = List.map (fun (shot : Browser_ego_workflow.shot) ->
+    let png = match List.assoc_opt shot.index files with
+      | Some (path, png) when String.equal path shot.path -> png
+      | Some _ | None -> Error "ego wrote the screenshot somewhere else" in
+    shot.index, place_of_shot shot, png) shots in
+  let shows (click : Browser_ego_workflow.click) = function
+    | _, Ok ({viewport;region;_} : Browser_workflow_pictures.place), Ok (_ : string) ->
+      click.viewport = viewport
+      && click.x >= region.x && click.x <= region.x +. region.width
+      && click.y >= region.y && click.y <= region.y +. region.height
+    | _, Error _, _ | _, _, Error _ -> false in
+  let placed = List.filter_map (fun (click : Browser_ego_workflow.click) ->
+    let before, after = List.partition (fun (index, _, _) -> index < click.index)
+        (List.filter (shows click) taken) in
+    match List.rev before @ after with
+    | (picture, _, _) :: _ -> Some (picture, click.index)
+    | [] -> None) clicks in
+  List.map (fun (index, place, png) ->
+    let clicks = List.filter_map (fun (picture, click) -> if picture = index then Some click else None) placed in
+    let place = Result.map (fun place -> {place with Browser_workflow_pictures.clicks}) place in
+    Browser_workflow_pictures.taken ~index place png) taken
 
 let workflow ?actor t args =
   let pre result = Result.map_error (fun detail -> Live.Before_effect detail) result in
@@ -2884,7 +2899,8 @@ let workflow ?actor t args =
   | Ok value ->
     let unknown detail = Live.Outcome_unknown (detail ^ "; read the same tab and do not replay the workflow") in
     let* outcome=Browser_ego_workflow.decode ~windows request value |> Result.map_error unknown in
-    let pages,shots=match outcome with Browser_ego_workflow.Completed {pages;shots;_}|Stopped {pages;shots;_} -> pages,shots in
+    let pages,shots,clicks=match outcome with
+      | Browser_ego_workflow.Completed {pages;shots;clicks;_}|Stopped {pages;shots;clicks;_} -> pages,shots,clicks in
     let* ()=match pages with
       | None -> Ok ()
       | Some pages when source=Some pages.source -> Ok ()
@@ -2909,12 +2925,12 @@ let workflow ?actor t args =
                 "popup",page_json transition.popup;"selected",`Bool transition.selected]) pages.transitions)] in
             ("sourceTabId",`Int request.tab_id)::("pages",observed)::List.remove_assoc "pages" fields in
         Ok (obj (("tabId",`Int current_tab)::("action",str "workflow")
-          ::Browser_workflow_pictures.fields (List.map (picture_of_shot ~files) shots) @ fields))
+          ::Browser_workflow_pictures.fields (pictures_of_run ~files ~clicks shots) @ fields))
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error (unknown "workflow receipt is not an object") in
     match outcome with
-    | Browser_ego_workflow.Completed {reply=value;input=_;pages=_;shots=_} -> receipt_of value
+    | Browser_ego_workflow.Completed {reply=value;input=_;pages=_;shots=_;clicks=_} -> receipt_of value
     | Browser_ego_workflow.Stopped {receipt=value;message=detail;completed;effect_started;completed_effect;input=_;native_error;pages=_;
-        shots=_;refused_before_press} ->
+        shots=_;clicks=_;refused_before_press} ->
       let message=head detail ^ "; read the same tab before continuing; never replay the workflow" in
       let observed disposition = let* receipt=receipt_of value in
         Error (Live.Observed_failure {disposition;message;receipt}) in

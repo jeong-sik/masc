@@ -48,8 +48,8 @@ async function nativeWorkflow(page, args, task, watchPage) {
   // Past the viewport nothing is drawn, so a region is cut at its edges.
   const visiblePart = async (page, {region, zoom}) => {
     if (region === undefined && zoom === undefined) return null;
-    const frame = await page.evaluate(
-      '({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, ratio: devicePixelRatio})');
+    const frame = await page.evaluate('({x: window.scrollX, y: window.scrollY,'
+      + ' width: window.innerWidth, height: window.innerHeight, ratio: window.devicePixelRatio})');
     const x = region?.x ?? 0, y = region?.y ?? 0;
     const width = Math.min(region?.width ?? Infinity, frame.width - x);
     const height = Math.min(region?.height ?? Infinity, frame.height - y);

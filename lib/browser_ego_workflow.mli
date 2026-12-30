@@ -58,16 +58,16 @@ val validate_native_error : Yojson.Safe.t -> (Yojson.Safe.t, string) result
     completion or input-release proof. Popup event observations are separate. *)
 
 type click = { index : int; x : float; y : float; viewport : Browser_lane.Pointer.viewport }
-(** A click that the page took in step [index]: its place in the viewport, in
-    CSS pixels, and that viewport as it was when the event passed. *)
+(** Where step [index] clicked: the place in the viewport, in CSS pixels, and
+    that viewport as it was then. The page's own event says it, or for a click
+    at a point that the page did not see, the point does. *)
 
 type shot = { index : int; path : string; before : Yojson.Safe.t; after : Yojson.Safe.t;
-  region : Browser_lane.Native_workflow.region option; clicks : click list }
+  region : Browser_lane.Native_workflow.region option }
 (** What a completed [screenshot] step left: the file ego wrote and what the
     page said of its URL and viewport on each side of it, unread. [region] is
-    the part that was photographed, for a step that asked for one. [clicks] are
-    those since the picture before it, in step order. The published row of the
-    step has a null receipt, so the private path stays here. *)
+    the part that was photographed, for a step that asked for one. The published
+    row of the step has a null receipt, so the private path stays here. *)
 
 type page_identity = { space_id : int; label : string; target_id : string;
   opened_by : Browser_surface.ego_page_origin }
@@ -78,10 +78,12 @@ type pages = { source : page_identity; current : page_identity; transitions : tr
     inventory row. These observations do not grant input or close authority. *)
 
 type outcome =
-  | Completed of { reply : Yojson.Safe.t; input : Browser_ego_release.settled; pages : pages option; shots : shot list }
+  | Completed of { reply : Yojson.Safe.t; input : Browser_ego_release.settled; pages : pages option;
+      shots : shot list; clicks : click list }
   | Stopped of { receipt : Yojson.Safe.t; message : string; completed : int;
       effect_started : bool; completed_effect : bool; input : Browser_ego_release.t;
-      native_error : native_error option; pages : pages option; shots : shot list;
+      native_error : native_error option; pages : pages option;
+      shots : shot list; clicks : click list;
       refused_before_press : Browser_ego_release.resolution option }
       (** [completed] is how many steps came back before the one that failed.
           [refused_before_press]: the failed step was a click, double click,
@@ -91,9 +93,10 @@ type outcome =
 (** A [click], [dblclick] or [mouse.click] row also carries [landed]: which
     element the page saw take the click ([clicked]) or only the press
     ([pressed]) and where in the viewport, that it saw neither ([unseen]), that
-    its document went ([left]), or why nothing is known ([unknown]). For the two
-    in between, a [mouse.click] names what was at its point. It is missing when a
-    dialog holds the page.
+    its document went or was going ([left]), or why nothing is known
+    ([unknown]), as when what the page said does not read. For the two
+    in between, a [mouse.click] gives its point and what was there. It is missing
+    when a dialog holds the page.
 
     Validates step indices/methods, native observation receipt types,
     saving-Fetch provenance/download ID/filename and native Download cancel

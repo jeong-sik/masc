@@ -517,10 +517,12 @@ text, under a line that names its step and says how its pixels are given to
 the attachment. These pictures are the Keeper's own looks: a reply to Slack or
 Discord does not post them, as it posts a `BrowserRead` screenshot.
 
-An entry also lists in `clicks` the steps since the picture before it whose
-click the page took at a place that this one shows; `landed` in their rows says
-where. Once the page has scrolled or changed its size or its document, the place
-of an earlier click means something else, so its step is not listed.
+An entry also lists in `clicks` the steps whose click is marked on this picture;
+`landed` in their rows says where. A click goes on the last picture before it
+that shows its place, because what was pressed is still there to see. When there
+is none, it goes on the first such picture after it. Only a picture that was
+taken with the document, size and scroll position of the click counts: in any
+other the same coordinates are another place.
 
 Between worker and server a picture is an MCP image block of the same reply,
 within `max_reply_bytes` of [`lane.toml`](../../addons/browser/ego/lane.toml).
@@ -549,14 +551,14 @@ trusted events:
 | `clicked` | `element` took the click at `x`, `y` of the viewport |
 | `pressed` | `element` took the press there and no click followed, as a right button may end |
 | `unseen` | the page saw no press, as when it went into a frame of another origin |
-| `left` | the page left its document after the press |
-| `unknown` | the page could not be asked; `reason` says why |
+| `left` | after the press the page had left its document, or was on its way to another |
+| `unknown` | the page could not be asked, or its answer does not read; `reason` says why |
 
-After `unseen` and `left` a `mouse.click` names in `element` what was at its
-point right before the press. What a selector finds is known to the SDK alone,
-so the other two have no `element` then. An element is named by its role and its
-words, never by what was typed into it. `landed` is not evidence of what the
-application did with the click.
+After `unseen` and `left` a `mouse.click` still gives its point, and names in
+`element` what was there right before the press. What a selector finds is known
+to the SDK alone, so the other two say nothing more then. An element is named by
+its role and its words, never by what was typed into it. `landed` is not evidence
+of what the application did with the click.
 
 With `viewport`, a `mouse.click` compares the document, size and scroll position
 right before the press. If one differs, nothing is pressed and the run stops with

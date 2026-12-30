@@ -18,9 +18,10 @@ type place =
   ; region : Browser_lane.Native_workflow.region
       (** The part of the viewport the picture shows. *)
   ; clicks : int list
-      (** The steps since the picture before this one whose click the page took
-          at a place that this one shows, the page not having scrolled, resized
-          or changed its document since. [landed] in their rows says where. *)
+      (** The steps whose click is to be marked on this picture: it shows the
+          place of the click in the viewport the click was made in. A click is
+          on one picture only, the last such one before it or, without one, the
+          first after it. [landed] in the step's row says where. *)
   }
 
 val taken : index:int -> (place, string) result -> (string, string) result -> Yojson.Safe.t

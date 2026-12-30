@@ -3,11 +3,13 @@
 // documents of its same-origin frames. A frame from another origin is one box.
 const args = arguments[0], key = Symbol.for('masc.browser.watch');
 const kept = window[key] ??= {motion: null, click: null};
+// A script of the page may have given these names to something of its own.
+const {performance, MutationObserver, setTimeout, clearTimeout} = window;
 // How a receipt names an element: what it is, then the words on it. What a
 // person typed into it is not among them.
 const nameLength = 60;
 const named = node => {
-  const element = node.nodeType === Node.ELEMENT_NODE ? node
+  const element = node.nodeType === node.ELEMENT_NODE ? node
     : node.host ?? node.parentElement ?? node.defaultView?.frameElement;
   if (!element) return 'the page';
   const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
@@ -15,12 +17,14 @@ const named = node => {
   const labelledBy = attribute('aria-labelledby').split(' ').filter(Boolean)
     .map(id => clean(element.ownerDocument.getElementById(id)?.textContent)).join(' ');
   const pushed = element.localName === 'input' && ['submit', 'button', 'reset'].includes(element.type);
-  const filled = element.isContentEditable || ['input', 'textarea', 'select'].includes(element.localName);
+  const filled = element.isContentEditable || ['input', 'textarea', 'select'].includes(element.localName)
+    || element.querySelector('[contenteditable]') !== null;
   const words = Array.from(attribute('aria-label') || labelledBy || clean(element.labels?.[0]?.innerText)
     || attribute('alt') || attribute('title') || attribute('placeholder')
     || (pushed ? clean(element.value) : filled ? '' : clean(element.innerText)));
-  const kind = attribute('role') || element.localName;
-  if (words.length === 0) return element.id ? kind + '#' + element.id : kind;
+  // A form's own id property is the field that is called id, when it has one.
+  const kind = attribute('role') || element.localName, id = attribute('id');
+  if (words.length === 0) return id ? kind + '#' + id : kind;
   return kind + ' "' + words.slice(0, nameLength).join('') + (words.length > nameLength ? '…' : '') + '"';
 };
 const eachRoot = (root, see) => {
@@ -37,14 +41,17 @@ const cornerOf = frame => {
 };
 
 if (args.ask === 'motion') {
-  // One observer stays on the page from a wait's first look to its last.
+  // One observer stays on the page from a wait's first look to its last. A wait
+  // that ends while the page cannot be asked has no last look, so an observer
+  // that nobody asks for this long goes by itself.
+  const lapseMs = 10_000;
   if (args.first) kept.motion?.stop();
   if (kept.motion === null) {
     const roots = new Set();
     const moved = (node, how) => { motion.at = performance.now(); motion.node = node; motion.how = how; };
     const observer = new MutationObserver(records => moved(records[records.length - 1].target, 'changed'));
     const scrolled = event => moved(event.target, 'scrolled');
-    const motion = kept.motion = {at: 0, node: null, how: '',
+    const motion = kept.motion = {at: 0, node: null, how: '', lapse: undefined,
       follow(root) {
         if (roots.has(root)) return;
         roots.add(root);
@@ -53,15 +60,18 @@ if (args.ask === 'motion') {
         moved(root, 'appeared');
       },
       stop() {
+        clearTimeout(motion.lapse);
         observer.disconnect();
         for (const root of roots) root.removeEventListener('scroll', scrolled, true);
         kept.motion = null;
       }};
   }
   const motion = kept.motion, loading = [], animating = [];
+  clearTimeout(motion.lapse);
+  motion.lapse = setTimeout(motion.stop, lapseMs);
   eachRoot(document, root => {
     motion.follow(root);
-    if (root.nodeType === Node.DOCUMENT_NODE && root.readyState !== 'complete') loading.push(root);
+    if (root.nodeType === root.DOCUMENT_NODE && root.readyState !== 'complete') loading.push(root);
     // An animation without an end, such as a spinner, moves whether or not
     // anything is coming, so it does not hold the wait.
     for (const {playState, effect} of root.getAnimations())
@@ -78,12 +88,14 @@ if (args.ask === 'motion') {
 }
 
 if (args.ask === 'aim') {
+  // A click at a point has its place before the press. What a selector finds
+  // is known to the SDK alone.
+  const viewport = args.x === undefined ? null : browserScene({mode: 'viewport'});
   if (args.viewport !== undefined) {
-    const seen = browserScene({mode: 'viewport'});
-    const moved = Object.keys(seen).filter(part => seen[part] !== args.viewport[part]);
+    const moved = Object.keys(viewport).filter(part => viewport[part] !== args.viewport[part]);
     if (moved.length > 0) return {moved: 'nothing was pressed: ' + (moved.includes('documentId')
       ? 'the document was replaced after that viewport was read'
-      : moved.map(part => part + ' was ' + args.viewport[part] + ' and is now ' + seen[part]).join(', '))
+      : moved.map(part => part + ' was ' + args.viewport[part] + ' and is now ' + viewport[part]).join(', '))
       + '; take a new screenshot'};
   }
   kept.click?.stop();
@@ -95,10 +107,8 @@ if (args.ask === 'aim') {
       if (node.matches(controls) || actionRoles.has(node.getAttribute('role'))) return node;
     return target;
   };
-  // A click at a point has something under it before the press. What a
-  // selector finds is known to the SDK alone.
   let under = null;
-  if (args.x !== undefined) {
+  if (viewport !== null) {
     let {x, y} = args, root = document;
     while (root) {
       let hit = root.elementFromPoint(x, y);
@@ -118,7 +128,7 @@ if (args.ask === 'aim') {
   }
   // The events of a frame stay in its own window, so every window listens.
   const views = [], events = ['pointerdown', 'click', 'auxclick'];
-  eachRoot(document, root => { if (root.nodeType === Node.DOCUMENT_NODE) views.push(root.defaultView); });
+  eachRoot(document, root => { if (root.nodeType === root.DOCUMENT_NODE) views.push(root.defaultView); });
   const click = kept.click = {pressed: null, clicked: null, stop() {
     for (const view of views) for (const type of events) view.removeEventListener(type, took, true);
   }};
@@ -137,7 +147,8 @@ if (args.ask === 'aim') {
     if (part === 'clicked') click.stop();
   }
   for (const view of views) for (const type of events) view.addEventListener(type, took, true);
-  return {under: under === null ? null : named(control(under))};
+  return {point: viewport === null ? null
+    : {...(under === null ? {} : {element: named(control(under))}), x: args.x, y: args.y, viewport}};
 }
 
 if (args.ask === 'landed') {

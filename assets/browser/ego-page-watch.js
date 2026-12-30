@@ -49,8 +49,8 @@ async function mascQuiet(page, watch, limitMs) {
     await page.waitForTimeout(Math.max(0, Math.min(watch.everyMs, until - performance.now())));
   }
 }
-// Has the page write down the next click, and answers what is under the point
-// of a click that has one. A caller that names the viewport it saw wants no
+// Has the page write down the next click, and answers where a click at a point
+// will fall and on what. A caller that names the viewport it saw wants no
 // press in another one, so for it not knowing is a failure. For the rest it is
 // an answer, and the click goes on.
 async function mascAim(page, watch, {x, y, viewport}) {
@@ -68,14 +68,13 @@ async function mascAim(page, watch, {x, y, viewport}) {
 // knowing is an answer here and never a failure of the click.
 async function mascLanded(page, watch, aimed) {
   if (aimed.unwatched !== undefined) return {outcome: 'unknown', reason: aimed.unwatched};
-  const under = aimed.under === null ? {} : {element: aimed.under};
   try {
     const {open} = mascPageRequests(await mascDrainPage(page));
-    if (mascLeaving(page, open)) return {outcome: 'left', ...under};
+    if (mascLeaving(page, open)) return {outcome: 'left', ...aimed.point};
     const seen = await mascAsk(page, watch, {ask: 'landed'});
-    if (seen === null) return {outcome: 'left', ...under};
+    if (seen === null) return {outcome: 'left', ...aimed.point};
     if (seen.clicked !== null) return {outcome: 'clicked', ...seen.clicked};
     if (seen.pressed !== null) return {outcome: 'pressed', ...seen.pressed};
-    return {outcome: 'unseen', ...under};
+    return {outcome: 'unseen', ...aimed.point};
   } catch (error) { return {outcome: 'unknown', reason: String(error?.message ?? error)}; }
 }

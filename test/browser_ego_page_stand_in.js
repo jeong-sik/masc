@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import {writeFileSync} from 'node:fs';
 
 const clock = {now: 0, due: []};
-const later = (ms, run) => clock.due.push({at: clock.now + ms, run});
+const later = (ms, run) => { const item = {at: clock.now + ms, run}; clock.due.push(item); return item; };
 const pass = ms => {
   const end = clock.now + ms;
   for (;;) {
@@ -31,6 +31,7 @@ class Heard {
 }
 class Element {
   nodeType = 1;
+  ELEMENT_NODE = 1;
   parentElement = null;
   // box is [left, top, width, height] in the viewport. hold runs when the
   // button goes down on the element, press when it is clicked.
@@ -50,6 +51,7 @@ class Element {
     });
   }
   get inside() { return this.children.flatMap(child => [child, ...child.inside]); }
+  querySelector(selectors) { return this.inside.find(one => one.matches(selectors)) ?? null; }
   // A border of one pixel, for a frame's own viewport to begin inside of.
   clientLeft = 1;
   clientTop = 1;
@@ -78,7 +80,8 @@ const send = ({url, type = 'Fetch', answered, loader = tab.loader, then = () => 
 // Changes a node the way a script on the page would.
 const change = (node, edit) => { edit(node); for (const observer of observers) observer.run([{target: node}]); };
 const append = (parent, child) => change(parent, node => { child.parentElement = node; node.children.push(child); });
-const documentOf = body => Object.assign(new Heard(), {nodeType: 9, readyState: 'complete', title: 'Slack', body,
+const documentOf = body => Object.assign(new Heard(), {nodeType: 9, ELEMENT_NODE: 1, DOCUMENT_NODE: 9,
+  readyState: 'complete', title: 'Slack', body,
   documentElement: {}, animations: [],
   getAnimations() { return this.animations; },
   querySelectorAll: () => [body, ...body.inside],
@@ -96,7 +99,8 @@ const show = (url, body) => {
   const document = documentOf(body);
   const window = Object.assign(new Heard(), {document, location: {href: url}, performance: {now: () => clock.now},
     innerWidth: 800, innerHeight: 600, scrollX: 0, scrollY: 0, devicePixelRatio: 2,
-    Node: {ELEMENT_NODE: 1, DOCUMENT_NODE: 9},
+    setTimeout: (run, ms) => later(ms, run),
+    clearTimeout: item => { clock.due = clock.due.filter(one => one !== item); },
     // The document's ID is its number in every byte.
     crypto: {getRandomValues: array => array.fill(number)},
     MutationObserver: class {

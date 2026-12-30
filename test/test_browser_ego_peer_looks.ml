@@ -130,17 +130,19 @@ send({url: 'https://app.slack.com/slow'});
 |js}, "https://app.slack.com/slow" ]
 
 (* The old document leaves a request behind that nothing will ever end. *)
-let test_a_wait_follows_the_page_to_its_next_document () =
-  let run = run_on ~page:{js|
+let link_page = {js|
 show('https://app.slack.com/', new Element('body', {box: [0, 0, 800, 600]}, [
   new Element('a', {box: [0, 0, 100, 40], href: '/next', text: 'Next', press() {
     send({url: 'https://app.slack.com/unread'});
     leave('https://app.slack.com/next', 20000, new Element('body', {box: [0, 0, 800, 600], text: 'Arrived'}));
   }})]));
-|js} [click []; quiet 5000; quiet 60000; look []] in
+|js}
+
+let test_a_wait_follows_the_page_to_its_next_document () =
+  let run = run_on ~page:link_page [click []; quiet 5000; quiet 60000; look []] in
   check bool "every step ran" true run.finished;
   same_json "the link took the press and the page left"
-    (obj ["outcome",str "left";"element",str {|a "Next"|}]) (landed run 0);
+    (obj ["outcome",str "left";"element",str {|a "Next"|};"x",`Int 15;"y",`Int 15]) (landed run 0);
   check bool "the first wait ran out on the way" false (Util.to_bool (field "quiet" (receipt run 1)));
   check bool "the second saw the next document at rest" true (Util.to_bool (field "quiet" (receipt run 2)));
   check string "the picture is of the next document" "Arrived" (text (field "text" (pictured run 0)));
@@ -148,22 +150,22 @@ show('https://app.slack.com/', new Element('body', {box: [0, 0, 800, 600]}, [
     (to_int (field "askedOnTheWay" run.seen))
 
 (* The selector finds an icon that is in another button than the one meant. *)
-let test_a_picture_shows_the_clicks_that_led_to_it () =
+let test_a_click_is_on_the_picture_that_shows_what_it_pressed () =
   let run = run_on ~page:{js|
 show('https://app.slack.com/', new Element('body', {box: [0, 0, 800, 600]}, [
   new Element('button', {box: [20, 40, 100, 40], text: 'Cancel'}, [new Element('svg', {id: 'save', box: [30, 50, 20, 20]})])]));
-|js} [ click_on "#save"; click []; look []; look []; click_on "#save";
-      look ["region",obj ["x",`Int 400;"y",`Int 300;"width",`Int 100;"height",`Int 100]];
-      click_on "#save"; step "evaluate" ["source",str "window.scrollY = 300"]; look [] ] in
+|js} [ click_on "#save"; look []; click_on "#save";
+      look ["region",obj ["x",`Int 400;"y",`Int 300;"width",`Int 100;"height",`Int 100]]; click_on "#save";
+      step "evaluate" ["source",str "window.scrollY = 300"]; click_on "#save"; look [] ] in
   check bool "every step ran" true run.finished;
   same_json "a selector's click names the control that took it, and where"
     (obj ["outcome",str "clicked";"element",str {|button "Cancel"|};"x",`Int 40;"y",`Int 60]) (landed run 0);
-  List.iteri (fun index (name, steps) ->
-    same_json name steps (field "clicks" (picture run index)))
-    [ "both clicks are on the picture after them", `List [`Int 0;`Int 1];
-      "the next one has none of its own", `Null;
-      "a click is not on a picture of another part of the page", `Null;
-      "nor on a picture of the page after it scrolled", `Null ]
+  let marked name run pictures = List.iteri (fun index steps ->
+    same_json name steps (field "clicks" (picture run index))) pictures in
+  marked "the last picture before a click that shows its place has it, or the first one after it" run
+    [`List [`Int 0;`Int 2;`Int 4]; `Null; `List [`Int 6]];
+  marked "a click that left the page is on the picture of that page"
+    (run_on ~page:link_page [look []; click []; quiet 60000; look []]) [`List [`Int 1]; `Null]
 
 let test_a_click_says_what_took_it () =
   let with_element element = "show('https://app.slack.com/', new Element('body', {box: [0, 0, 800, 600]}, [" ^ element ^ "]));" in
@@ -174,8 +176,8 @@ let test_a_click_says_what_took_it () =
     let landed = landed run 0 in
     check string name outcome (text (field "outcome" landed));
     check (option string) (name ^ ": the element") element (Util.to_string_option (field "element" landed));
-    check (pair (option int) (option int)) (name ^ ": where the page saw it")
-      (if List.mem outcome ["clicked";"pressed"] then Some 15,Some 15 else None,None)
+    check (pair (option int) (option int)) (name ^ ": where it was pressed")
+      (if String.equal outcome "unknown" then (None,None) else (Some 15,Some 15))
       Util.(to_int_option (field "x" landed), to_int_option (field "y" landed)))
     [ "a control is named, not the words on it",
         with_element {js|new Element('a', {href: '/x', 'aria-label': 'Settings'}, [new Element('b', {box: [0, 0, 100, 40], text: 'S'})])|js},
@@ -183,6 +185,9 @@ let test_a_click_says_what_took_it () =
       "what a person typed is not part of a name",
         with_element {js|new Element('input', {box: [0, 0, 100, 40], text: 'my secret', placeholder: 'Password'})|js},
         "clicked", Some {|input "Password"|};
+      "nor of the name of what is around an editor",
+        with_element {js|new Element('section', {id: 'note', box: [0, 0, 100, 40]}, [new Element('div', {contenteditable: 'true', text: 'my draft'})])|js},
+        "clicked", Some "section#note";
       "a button that went away while it was held",
         with_element {js|new Element('button', {box: [0, 0, 100, 40], text: 'Save', hold() { tab.body.children = []; }})|js},
         "pressed", Some {|button "Save"|};
@@ -197,6 +202,17 @@ let test_a_click_says_what_took_it () =
       "a page that could not be asked",
         with_element "" ^ "leave('https://app.slack.com/next', 20000, new Element('body'));",
         "unknown", None ]
+
+(* A top-level [let] or [class] of the page hides the window's own name. *)
+let test_a_page_may_use_the_same_names () =
+  let run = run_on ~page:(panel_page ^ {js|
+vm.runInContext('let scrollX, scrollY, innerWidth, innerHeight, performance; class Node {}', tab.context);
+|js}) [look ["zoom",`Int 1]; click []; quiet 5000] in
+  check bool "every step ran" true run.finished;
+  check string "the picture has its place and the click on it" "[1]"
+    (Yojson.Safe.to_string (field "clicks" (picture run 0)));
+  check string "the click has its evidence" "clicked" (text (field "outcome" (landed run 1)));
+  check bool "the wait saw the page at rest" true (Util.to_bool (field "quiet" (receipt run 2)))
 
 let test_a_picture_that_fell_short_does_not_stop_the_run () =
   let scrolled = run_on ~page:(panel_page ^ {js|
@@ -221,7 +237,9 @@ let suites =
       ; test_case "a wait that runs out names what moves" `Quick test_a_wait_that_runs_out_names_what_moves
       ; test_case "a wait follows the page to its next document" `Quick test_a_wait_follows_the_page_to_its_next_document
       ; test_case "a click says what took it" `Quick test_a_click_says_what_took_it
-      ; test_case "a picture shows the clicks that led to it" `Quick test_a_picture_shows_the_clicks_that_led_to_it
+      ; test_case "a page may use the same names for its own" `Quick test_a_page_may_use_the_same_names
+      ; test_case "a click is on the picture that shows what it pressed" `Quick
+          test_a_click_is_on_the_picture_that_shows_what_it_pressed
       ; test_case "a picture that fell short does not stop the run" `Quick test_a_picture_that_fell_short_does_not_stop_the_run
       ] )
   ]

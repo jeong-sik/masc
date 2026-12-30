@@ -389,35 +389,50 @@ let landings () =
   let told landed=match ok landed with
     | R.Completed {reply;_} -> Yojson.Safe.Util.(reply |> member "completed" |> index 0 |> member "landed")
     | R.Stopped _ -> fail "a confirmed click was stopped" in
-  List.iter (fun (asked,method_) ->
-    List.iter (fun landed -> check bool "the caller reads what the page showed of its click" true
-      (told (decode ~asked ~method_ landed)=landed))
-      [outcome "unseen" element;outcome "unseen" [];outcome "left" element;outcome "left" [];outcome "unknown" reason];
-    List.iter (fun name -> check bool "the caller reads where it was, without the viewport kept for the pictures" true
-      (told (decode ~asked ~method_ (outcome name (element @ place @ seen_in)))=outcome name (element @ place)))
-      ["clicked";"pressed"])
-    [press_at [],"mouse.click";click,"click";step "dblclick" ["selector",str "@12"],"dblclick"];
-  List.iter (fun landed ->
-    check bool "invalid landing evidence does not invalidate the click" true
-      (told (decode landed) = outcome "unknown" ["reason",str "invalid click evidence"]))
+  let reads (asked,method_) ~sent ~read=
+    check bool "the caller reads what the page showed of its click, without the viewport kept for the pictures" true
+      (told (decode ~asked ~method_ sent)=read) in
+  let at_point=press_at [],"mouse.click" in
+  let chosen=[click,"click";step "dblclick" ["selector",str "@12"],"dblclick"] in
+  List.iter (fun asked ->
+    reads asked ~sent:(outcome "unknown" reason) ~read:(outcome "unknown" reason);
+    List.iter (fun name ->
+      reads asked ~sent:(outcome name (element @ place @ seen_in)) ~read:(outcome name (element @ place)))
+      ["clicked";"pressed"]) (at_point::chosen);
+  (* The page saw no click. A point is known without it, what a selector found is not. *)
+  List.iter (fun name ->
+    List.iter (fun asked -> reads asked ~sent:(outcome name []) ~read:(outcome name [])) chosen;
+    List.iter (fun under ->
+      reads at_point ~sent:(outcome name (under @ place @ seen_in)) ~read:(outcome name (under @ place)))
+      [element;[]]) ["unseen";"left"];
+  (* The click is confirmed whatever the page says of it. *)
+  let unread (asked,method_) landed=
+    let landed=told (decode ~asked ~method_ landed) in
+    check (list string) "a landing that does not say what it claims is unknown" ["unknown"]
+      Yojson.Safe.Util.(filter_string [member "outcome" landed]);
+    check (list string) "and says no more than why" ["outcome";"reason"] (Yojson.Safe.Util.keys landed) in
+  List.iter (unread at_point)
     [`Null;obj [];outcome "clicked" [];outcome "clicked" (element @ place);outcome "clicked" (place @ seen_in);
-     outcome "clicked" (element @ ["x",str "246";"y",`Int 148] @ seen_in);outcome "unseen" (element @ place @ seen_in);
+     outcome "clicked" (element @ ["x",str "246";"y",`Int 148] @ seen_in);
+     outcome "unseen" element;outcome "left" (element @ place);
      outcome "unknown" [];outcome "unseen" reason;outcome "sent" element];
+  List.iter (fun asked -> unread asked (outcome "left" (element @ place @ seen_in))) chosen;
   refused "a step that does not click has no landing"
     (decode ~asked:(step "hover" ["selector",str "@12"]) ~method_:"hover" (outcome "unseen" []))
-let clicks_before_pictures () =
-  let wanted=request [click;press_at [];step "screenshot" [];click;click;step "screenshot" [];step "screenshot" []] in
+let clicks_of_a_run () =
+  let wanted=request [click;press_at [];step "screenshot" [];press_at [];click;step "screenshot" []] in
   let row index method_ landed=obj ["index",`Int index;"method",str method_;"receipt",obj [];"landed",landed] in
   let seen outcome x y=obj ["outcome",str outcome;"element",str "button";"x",`Int x;"y",`Int y;"viewport",viewport] in
   let shot index=entry ~receipt:(obj ["before",obj [];"after",obj [];"path",str "/private/shot.png"]) index "screenshot" in
   match ok (R.decode ~windows:None wanted (obj (snapshot @ result ~started:true ~completed_effect:true
     ~completed:[row 0 "click" (seen "clicked" 10 20);row 1 "mouse.click" (seen "pressed" 30 40);shot 2;
-      row 3 "click" (obj ["outcome",str "clicked"]);row 4 "click" (seen "clicked" 50 60);shot 5;shot 6] ~failure:`Null))) with
-  | R.Completed {shots;_} ->
-    check (list (list (pair int (pair (float 0.) (float 0.))))) "a picture has the clicks since the one before it"
-      [[0,(10.,20.);1,(30.,40.)];[4,(50.,60.)];[]]
-      (List.map (fun (shot : R.shot) ->
-        List.map (fun (click : R.click) -> click.index,(click.x,click.y)) shot.clicks) shots)
+      row 3 "mouse.click" (seen "left" 50 60);row 4 "click" (obj ["outcome",str "clicked"]);shot 5] ~failure:`Null))) with
+  | R.Completed {shots;clicks;_} ->
+    check (list (pair int (pair (float 0.) (float 0.)))) "every click whose place is known, in step order"
+      [0,(10.,20.);1,(30.,40.);3,(50.,60.)]
+      (List.map (fun (click : R.click) -> click.index,(click.x,click.y)) clicks);
+    check (list int) "a click without evidence takes no picture with it" [2;5]
+      (List.map (fun (shot : R.shot) -> shot.index) shots)
   | R.Stopped _ -> fail "a run that took its pictures was stopped"
 let fetch_save_inputs () =
   List.iter (fun name ->
@@ -1021,7 +1036,7 @@ let () = if Array.length Sys.argv=2 && Sys.argv.(1)="--receipt-contract" then
   test_case "native observations retain values and event-drain effects" `Quick observations;
   test_case "pictures stay with the steps that took them" `Quick screenshots;
   test_case "a click says what took it" `Quick landings;
-  test_case "a picture has the clicks since the one before it" `Quick clicks_before_pictures;
+  test_case "a run keeps the clicks whose place is known" `Quick clicks_of_a_run;
   test_case "fetch save names are safe artifact metadata" `Quick fetch_save_inputs;
   test_case "saved fetch receipts bind exact artifact provenance" `Quick fetch_save_receipts;
   test_case "native evaluation timeout preserves diagnostics and uncertain effects" `Quick evaluation_timeouts;

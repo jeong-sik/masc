@@ -39,14 +39,16 @@ type page_identity = { space_id : int; label : string; target_id : string;
   opened_by : Browser_surface.ego_page_origin }
 type click = { index : int; x : float; y : float; viewport : Browser_lane.Pointer.viewport }
 type shot = { index : int; path : string; before : Yojson.Safe.t; after : Yojson.Safe.t;
-  region : W.region option; clicks : click list }
+  region : W.region option }
 type transition = { index : int; source : page_identity; popup : page_identity; selected : bool }
 type pages = { source : page_identity; current : page_identity; transitions : transition list }
 type outcome =
-  | Completed of { reply : Yojson.Safe.t; input : Release.settled; pages : pages option; shots : shot list }
+  | Completed of { reply : Yojson.Safe.t; input : Release.settled; pages : pages option;
+      shots : shot list; clicks : click list }
   | Stopped of { receipt : Yojson.Safe.t; message : string; completed : int;
       effect_started : bool; completed_effect : bool; input : Release.t;
-      native_error : native_error option; pages : pages option; shots : shot list;
+      native_error : native_error option; pages : pages option;
+      shots : shot list; clicks : click list;
       refused_before_press : Release.resolution option }
 open Result.Syntax
 let require holds refusal = if holds then Ok () else Error refusal
@@ -174,7 +176,7 @@ let observation_receipt (step:W.step) value =
   if valid then Ok () else Error ("invalid native " ^ W.method_name step.action ^ " observation receipt")
 (* The script answers the region it photographed, which the viewport's edges
    can have cut. *)
-let shot_of_receipt (step:W.step) ~index ~clicks receipt = match step.action with
+let shot_of_receipt (step:W.step) ~index receipt = match step.action with
   | Screenshot {region=asked;zoom=_} ->
     let* fields=Json_decode_fields.object_fields ~context:"screenshot receipt" ~required:["before";"after";"path"]
       ~optional:["region"] receipt in
@@ -184,7 +186,7 @@ let shot_of_receipt (step:W.step) ~index ~clicks receipt = match step.action wit
       | None,None -> Ok None
       | Some _,Some taken -> Result.map Option.some (W.region_of_json taken)
       | Some _,None|None,Some _ -> Error "screenshot region does not answer the one the step asked for" in
-    Ok (Some {index;path;before;after;region;clicks})
+    Ok (Some {index;path;before;after;region})
   | Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
   | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
   | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
@@ -195,36 +197,36 @@ let pixel key fields = let* value=get key fields in match value with
   | `Float value when Float.is_finite value -> Ok value
   | _ -> Error ("workflow receipt has invalid " ^ key)
 (* What the page showed of a click. The SDK confirms the press without a word of
-   what took it. The viewport that it was in is for the pictures that follow and
-   not for the caller. *)
+   what took it. A click at a point has its place even when the page did not see
+   it. The viewport that it was in is for marking a picture and not for the
+   caller. *)
+let landing ~at_point ~index value =
+  let* outcome=match value with `Assoc fields -> text "outcome" fields
+    | _ -> Error "click landing is not an object" in
+  let place=["x";"y";"viewport"] in
+  let* required,optional=match outcome with
+    | "clicked"|"pressed" -> Ok ("element"::place,[])
+    | "unseen"|"left" -> Ok (if at_point then (place,["element"]) else ([],[]))
+    | "unknown" -> Ok (["reason"],[])
+    | _ -> Error ("unsupported click landing " ^ outcome) in
+  let* fields=Json_decode_fields.object_fields ~context:"click landing" ~required:("outcome"::required) ~optional value in
+  let* _=optional_text "element" fields in let* _=optional_text "reason" fields in
+  let+ click=match List.assoc_opt "viewport" fields with
+    | None -> Ok None
+    | Some viewport ->
+      let* viewport=Browser_lane.Pointer.viewport_of_json viewport in
+      let* x=pixel "x" fields in let* y=pixel "y" fields in
+      Ok (Some {index;x;y;viewport}) in
+  ["landed",`Assoc (List.remove_assoc "viewport" fields)],click
+(* The SDK has already confirmed the click, so what the page says of it cannot
+   undo it or the steps after it: evidence that does not read is no evidence. *)
+let evidence = function
+  | Ok landed -> Ok landed
+  | Error reason -> Ok (["landed",`Assoc ["outcome",`String "unknown";"reason",`String reason]],None)
 let landed_row (step:W.step) ~index row = match step.action,List.assoc_opt "landed" row with
   | _,None -> Ok ([],None)
-  | (Click _|Double_click _|Mouse_click _),Some value ->
-    let decoded =
-      let context="click landing" in
-      let* outcome=match value with `Assoc fields -> text "outcome" fields
-        | _ -> Error "click landing is not an object" in
-      let* required,optional=match outcome with
-        | "clicked"|"pressed" -> Ok (["element";"x";"y";"viewport"],[])
-        | "unseen"|"left" -> Ok ([],["element"])
-        | "unknown" -> Ok (["reason"],[])
-        | _ -> Error ("unsupported click landing " ^ outcome) in
-      let* fields=Json_decode_fields.object_fields ~context ~required:("outcome"::required) ~optional value in
-      let* _=optional_text "element" fields in let* _=optional_text "reason" fields in
-      let+ click=match List.assoc_opt "viewport" fields with
-        | None -> Ok None
-        | Some viewport ->
-          let* viewport=Browser_lane.Pointer.viewport_of_json viewport in
-          let* x=pixel "x" fields in let* y=pixel "y" fields in
-          Ok (Some {index;x;y;viewport}) in
-      ["landed",`Assoc (List.remove_assoc "viewport" fields)],click
-    in
-    (* The SDK already confirmed the click. Page evidence cannot undo it. *)
-    (match decoded with
-     | Ok _ as parsed -> parsed
-     | Error _ ->
-       Ok (["landed", `Assoc ["outcome", `String "unknown";
-                              "reason", `String "invalid click evidence"]], None))
+  | (Click _|Double_click _),Some value -> evidence (landing ~at_point:false ~index value)
+  | Mouse_click _,Some value -> evidence (landing ~at_point:true ~index value)
   | (Click_and_wait_for_popup _|Hover _|Drag_and_drop _|Mouse_move _|Mouse_wheel _
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
@@ -328,7 +330,7 @@ type progress =
       (* the SDK's answer for each input-holding step that returned *)
   ; rows : Yojson.Safe.t list  (* to publish: no private capture or path is in them *)
   ; shots : shot list
-  ; clicks : click list  (* that the page took since the last picture, newest first *)
+  ; clicks : click list  (* whose place is known *)
   ; cleanup_pending : bool
       (* the last step typed, and its native observation may still be there *)
   }
@@ -386,7 +388,7 @@ let next_step ~window progress value =
         "workflow completed steps do not match the request"
     in
     let* () = observation_receipt step receipt in
-    let* shot = shot_of_receipt step ~index ~clicks:(List.rev progress.clicks) receipt in
+    let* shot = shot_of_receipt step ~index receipt in
     let* landed, click = landed_row step ~index row in
     let+ answer, completion, cleanup_pending =
       if raw_step step
@@ -410,7 +412,7 @@ let next_step ~window progress value =
            @ completion)
         :: progress.rows
     ; shots = Option.to_list shot @ progress.shots
-    ; clicks = (if Option.is_some shot then [] else Option.to_list click @ progress.clicks)
+    ; clicks = Option.to_list click @ progress.clicks
     ; cleanup_pending
     }
 ;;
@@ -437,6 +439,7 @@ let completed_steps ~window (request : W.t) values =
     answers = List.rev newest_first.answers
   ; rows = List.rev newest_first.rows
   ; shots = List.rev newest_first.shots
+  ; clicks = List.rev newest_first.clicks
   }
 ;;
 
@@ -497,7 +500,13 @@ let finished (request : W.t) report =
   let+ () =
     require (truncated = (chars > request.max_chars)) "workflow snapshot cut flags disagree"
   in
-  Completed { reply = published report `Null; input; pages; shots = progress.shots }
+  Completed
+    { reply = published report `Null
+    ; input
+    ; pages
+    ; shots = progress.shots
+    ; clicks = progress.clicks
+    }
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -723,6 +732,7 @@ let stopped ~windowed ~window (request : W.t) report failure =
     ; native_error
     ; pages
     ; shots = progress.shots
+    ; clicks = progress.clicks
     ; refused_before_press
     }
 ;;

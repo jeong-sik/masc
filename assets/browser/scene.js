@@ -159,7 +159,7 @@ function browserScene(args) {
   };
   const visible = element => rendered(element) && css(element).visibility === 'visible';
   const boxes = (rects, element) => {
-    let left=0,top=0,right=innerWidth,bottom=innerHeight;
+    let left=0,top=0,right=window.innerWidth,bottom=window.innerHeight;
     for (let ancestor=element; ancestor; ancestor=ancestor.parentElement) {
       const style=css(ancestor);
       const clipsX=['auto','scroll','hidden','clip'].includes(style.overflowX);

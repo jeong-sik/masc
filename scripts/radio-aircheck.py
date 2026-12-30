@@ -21,6 +21,10 @@ from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from lib.radio_input_silence import Journal
 
 
 def channel_id(name: str) -> bool:
@@ -549,11 +553,28 @@ def publish(directory: Path, files: dict[str, str]) -> None:
             os.link(Path(tmp) / name, directory / name)
 
 
-def final_status(port: int, channel: str, base: str, before: dict) -> dict:
+async def follow_inputs(port: int, channel: str, base: str, journal: Journal) -> None:
+    # Sample at the station's two-second HLS cadence. A missed status
+    # fetch can be recovered from the next rolling window.
+    while journal.valid:
+        await asyncio.sleep(2)
+        try:
+            session, output = await asyncio.to_thread(current, port, channel)
+        except (OSError, HTTPException, ValueError, AttributeError, TypeError, KeyError):
+            continue
+        if session != base:
+            journal.publisher_changed = True
+            return
+        journal.observe(output)
+
+
+def final_status(port: int, channel: str, base: str, before: dict, journal: Journal) -> dict:
     # The station may already be offline when both transfers return.
     # Keep the two files measurable, but never join counters across publishers.
     result: dict = {"publisher_check": "unavailable", "output_frames": [before["frames"], None],
                     "while_recording": None}
+    if journal.publisher_changed:
+        return {**result, "publisher_check": "changed"}
     try:
         session, after = current(port, channel)
         if session != base:
@@ -562,25 +583,36 @@ def final_status(port: int, channel: str, base: str, before: dict) -> dict:
             return result
     except (OSError, ValueError, HTTPException, KeyError, TypeError, AttributeError):
         return result
-    return {"publisher_check": "confirmed", "output_frames": [before["frames"], after["frames"]],
-            "while_recording": {key: after[key] - before[key] for key in _COUNTERS}}
+    result = {"publisher_check": "confirmed", "output_frames": [before["frames"], after["frames"]],
+              "while_recording": {key: after[key] - before[key] for key in _COUNTERS}}
+    if after.get("fps") == before["fps"] and (log := journal.finish(after)) is not None:
+        result["input_silence"] = log
+    return result
 
 
 async def capture(port: int, channel: str, seconds: int, directory: Path) -> dict:
+    from lib.radio_input_silence import Journal
+
     if seconds < 1:
         raise ValueError("Choose a positive recording duration")
     base, before = current(port, channel)
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     paths = {k: directory / filename for k, filename in _RECORDINGS.items()}
     start = datetime.now(UTC)
+    journal = Journal()
+    journal.observe(before)
     try:
         async with asyncio.TaskGroup() as group:
             jobs = {k: group.create_task(record(base, k, path, seconds)) for k, path in paths.items()}
+            if journal.valid:
+                observer = group.create_task(follow_inputs(port, channel, base, journal))
+                await asyncio.wait(jobs.values())
+                observer.cancel()
     except* (RuntimeError, OSError) as failures:
         # Report failed renditions together. A cancelled peer is not
         # another failed capture and partial files are never measured.
         raise RuntimeError(". ".join(dict.fromkeys(map(str, failures.exceptions)))) from None
-    final = final_status(port, channel, base, before)
+    final = final_status(port, channel, base, before, journal)
     # Preserve the source clock before any potentially lengthy analysis.
     # Never store the studio URLs, port, output grants or publisher token.
     recording = {
@@ -627,6 +659,12 @@ def read_capture(directory: Path) -> dict:
                 raise ValueError("Inconsistent station counters")
         elif meta["publisher_check"] not in ("changed", "unavailable") or end is not None or counts is not None:
             raise ValueError("Cannot attribute the final counters to this publisher")
+        if "input_silence" in meta:
+            from lib.radio_input_silence import validate
+
+            if end is None:
+                raise ValueError("Unknown input publisher")
+            validate(meta["input_silence"], end)
         for key in _RECORDINGS:
             elapsed = meta["capture_seconds"][key]
             if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed < 0:
@@ -674,6 +712,32 @@ def analyze(directory: Path, receipt: dict | None = None) -> None:
         os.close(folder)
 
 
+def align_inputs(paths: dict[str, Path], report: dict, recording: dict) -> None:
+    """Only annotate quiet when the sender and the entire audio timeline are verified."""
+    if not report["capture_verified"] or "input_silence" not in report:
+        return
+    from lib.radio_input_silence import intersections
+
+    result = {}
+    check = report["audio_comparison"]
+    try:
+        for key, path in paths.items():
+            info = report[key]
+            audio = next(s for s in info["streams"] if s["codec_type"] == "audio")
+            quiet = info["intervals_s"]["silence"]
+            # The AAC-overlap comparison already walked every packet.
+            # A matching PCM digest alone cannot locate a quiet interval.
+            if quiet and check["method"] == "pcm":
+                _, first, _ = first_audio(recording["files"][key]["first_aac"])
+                overlap_hash(path, audio, first, skip=0, length=int(audio["nb_read_frames"]))
+            result[key] = intersections(report["input_silence"], recording["profile"]["fps"],
+                                        check["start_samples"][key], float(audio["start_time"]), quiet)
+    except (OSError, ValueError):
+        # The two-file comparison is independent of input timing.
+        return
+    report["input_overlaps"] = result
+
+
 def evaluate(directory: Path, receipt: dict, *, offline: bool) -> None:
     measured_at = time.monotonic()
     recording = receipt["recording"]
@@ -694,11 +758,12 @@ def evaluate(directory: Path, receipt: dict, *, offline: bool) -> None:
         if report[key]["sha256"] != files[key]["sha256"]:
             raise ValueError(f"Recording changed during analysis: {path.name}")
     comparison = compare_audio(paths, report, {k: files[k]["first_aac"] for k in paths})
-    if initial != versions():
-        raise ValueError("The recording or its receipt changed during analysis")
     report["audio_comparison"] = comparison
     report["audio_match"] = comparison["match"]
     report["capture_verified"] = report["publisher_check"] == "confirmed" and comparison["match"]
+    align_inputs(paths, report, recording)
+    if initial != versions():
+        raise ValueError("The recording or its receipt changed during analysis")
     report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
     summary = json.dumps(report, indent=2, allow_nan=False)
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")

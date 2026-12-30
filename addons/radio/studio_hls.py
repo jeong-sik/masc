@@ -162,6 +162,11 @@ class Simulcast:
         }
         # The status endpoint always gets a complete snapshot. A publisher
         # need not receive the same history with every JPEG request.
+        # A recorder can finish while the input is still silent. Take
+        # that half-open range only for a full status read.
+        if seen_silences is None and self._quiet is not None:
+            start, reason = self._quiet
+            result["silent_input"] = Silence(start_frame=start, end_frame=self.frames, state=reason)
         if seen_silences != self.silence_count:
             result["silence_history"] = {"completed": self.silence_count, "recent": self._recent}
         return result

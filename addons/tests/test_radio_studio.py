@@ -50,6 +50,56 @@ FIRST = b"\xff\xd8\xffone\xff\xd9"
 SECOND = b"\xff\xd8\xffsecond\xff\xd9"
 
 
+class RecordedInput(unittest.TestCase):
+    def test_rolling_history_keeps_old_events_and_maps_only_verifiable_intersections(self) -> None:
+        module = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_input_silence.py"
+        api = runpy.run_path(str(module))
+        journal = api["Journal"]()
+        first = {"state": "unapproved", "start_frame": 90, "end_frame": 120, "path": "never store"}
+        second = {"state": "unreadable", "start_frame": 120, "end_frame": 150}
+        status = {"frames": 151, "silence_history": {"completed": 2, "recent": [second, first]}}
+        journal.observe(status)
+        journal.observe(status)
+        # Leave one completed interval unobserved. Do not backfill it
+        # using the state seen after the rolling history changed.
+        later = {"state": "air", "start_frame": 180, "end_frame": 192}
+        active = {"state": "ended", "start_frame": 192, "end_frame": 210}
+        saved = journal.finish({"frames": 210, "silence_history": {"completed": 4, "recent": [later]},
+                                "silent_input": active})
+        self.assertEqual([item["number"] for item in saved["intervals"]], [1, 2, 4])
+        self.assertNotIn("path", saved["intervals"][0])
+        self.assertEqual(saved["ongoing"], active)
+
+        # The TV starts two seconds into the PCM on the station. The
+        # radio contains one extra leading AAC packet. Skip the missing
+        # history, and clip both ends of an input spanning two windows.
+        align = api["intersections"]
+        windows = [[0, .5], [1.25, 2.5], [2.51, 3.5], [3.5, 4.5], [4.7, 5.5]]
+        tv = align(saved, 30, 97024, 0, windows)
+        self.assertEqual(tv[0], [])
+        self.assertEqual(tv[1], [
+            {"number": 1, "state": "unapproved", "from_sample": 60000, "to_sample": 96000},
+            {"number": 2, "state": "unreadable", "from_sample": 96000, "to_sample": 120000},
+        ])
+        self.assertEqual(tv[2], [{"number": 2, "state": "unreadable", "from_sample": 120480, "to_sample": 144000}])
+        self.assertEqual([row["number"] for row in tv[3]], [4, None])
+        self.assertEqual(tv[4], [{"number": None, "state": "ended", "from_sample": 225600, "to_sample": 240000}])
+        radio = align(saved, 30, 96000, .01, windows)
+        self.assertEqual(radio[1][1]["from_sample"] - tv[1][1]["from_sample"], 1024 + 480)
+        with self.assertRaises(ValueError):
+            align(saved, 30, 96001, 0, windows)
+
+        for invalid in ({"frames": 0}, status, {**status, "frames": 240,
+                                                "silence_history": {"completed": 5, "recent": [later]}}):
+            other = api["Journal"]()
+            other.observe({"frames": 210, "silence_history": {"completed": 4, "recent": [later]}})
+            self.assertIsNone(other.finish(invalid))
+        for change in ({"state": "secret"}, {"end_frame": True}, {"start_frame": 149}, {"number": 1}):
+            bad = {**saved, "intervals": [*saved["intervals"][:2], {**saved["intervals"][2], **change}]}
+            with self.assertRaises(ValueError):
+                api["validate"](bad, 210)
+
+
 class RelayEnd(unittest.IsolatedAsyncioTestCase):
     def test_the_srt_receiver_never_reuses_the_station_port(self) -> None:
         # Force the OS choice that stopped a live comparison before SRT
@@ -711,6 +761,8 @@ class LocalStudio(receiver.StationCase):
         record(zero, Sound.UNAPPROVED)
         record(zero, Sound.UNAPPROVED)
         self.assertEqual(stream.report()["silent_ms"], 67)
+        self.assertEqual(stream.report()["silent_input"], {"state": "unapproved", "start_frame": 1, "end_frame": 3})
+        self.assertNotIn("silent_input", stream.report(seen_silences=0))
         self.assertNotIn("silence_history", stream.report(seen_silences=0))
         record(zero, Sound.UNREADABLE)
         prior = stream.report(seen_silences=0)["silence_history"]
@@ -725,6 +777,7 @@ class LocalStudio(receiver.StationCase):
         assert isinstance(status, dict)
         self.assertEqual(status["silent_blocks"], 6)
         self.assertEqual(status["max_silent_ms"], 200)
+        self.assertNotIn("silent_input", status)
         self.assertEqual([r["state"] for r in status["silence_history"]["recent"]],
                          ["air", "slate", "cut", "unreadable", "unapproved"])
         self.assertEqual(status["silence_history"]["recent"][0]["end_frame"], 7)

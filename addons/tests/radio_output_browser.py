@@ -112,8 +112,17 @@ def inspect_capture(folder: Path, profile: str, channels: int) -> dict:
     changed = [replaced[0] / 100, (replaced[-1] + 1) / 100]
     for stream in ("tv", "radio"):
         silences = report[stream]["intervals_s"]["silence"]
-        for target in ((start, end), changed):
-            assert any(max(abs(a - b) for a, b in zip(target, window)) < .1 for window in silences), silences
+        intersections = report["input_overlaps"][stream]
+        assert len(silences) == len(intersections)
+        for target, state in (((start, end), "unapproved"), (changed, "unreadable")):
+            which, = [i for i, window in enumerate(silences)
+                      if max(abs(a - b) for a, b in zip(target, window)) < .1]
+            entry, = [row for row in intersections[which] if row["state"] == state]
+            assert abs(entry["from_sample"] / 48000 - target[0]) < .1
+            assert abs(entry["to_sample"] / 48000 - target[1]) < .1
+            number = entry["number"]
+            event, = [row for row in report["input_silence"]["intervals"] if row["number"] == number]
+            assert event["state"] == state and event["end_frame"] > event["start_frame"]
     assert 3.5 < end - start < 5 and start > 1
     assert 2.5 < changed[0] - end < 3.5 and changed[1] - changed[0] >= 1.5
     peaks = []
@@ -283,7 +292,7 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
     await asyncio.to_thread(subprocess.run, [
         *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror",
         "-f", "lavfi", "-i", "color=blue:s=960x540:r=12:d=6",
-        "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6",
+        "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6,volume=0:enable='between(t,2.5,3.5)'",
         "-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=6",
         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "1:a", "-c:v", "libx264", "-threads:v", "1",
         "-preset", "ultrafast", "-g", "24", "-c:a", "aac", "-f", "hls", "-hls_time", "2",
@@ -301,7 +310,11 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
         output = {
             "playlists": {k: owner + k + ".m3u8" for k in ("tv", "radio")},
             "state": "live", "width": 960, "height": 540, "fps": 12, "channels": 1,
-            "frames": 72, "held_frames": 0, "slate_frames": 0, "silent_blocks": 0,
+            "frames": 72, "held_frames": 0, "slate_frames": 0, "silent_blocks": 12,
+            "silence_history": {"completed": 2, "recent": [
+                {"state": "ended", "start_frame": 36, "end_frame": 42},
+                {"state": "air", "start_frame": 30, "end_frame": 36},
+            ]},
         }
         return web.json_response({"simulcast": "available", "transmission": {"output": output},
                                   "programme": {"channel": "main"}})
@@ -336,6 +349,8 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
         report = json.loads((target / "measurement.json").read_text())
         assert result == report and not report["capture_verified"]
         assert report["publisher_check"] == owner
+        assert "input_overlaps" not in report
+        assert ("input_silence" in report) == (owner == "confirmed")
         assert report["audio_comparison"]["method"] == method
         assert (target / "index.html").is_file()
         tv, radio = pcm(target / "tv.mp4"), pcm(target / "radio.m4a")
@@ -364,6 +379,41 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
             playlist.write_text(head.replace("MEDIA-SEQUENCE:0", "MEDIA-SEQUENCE:1")
                                 + "#EXTINF:" + items.split("#EXTINF:", 1)[1])
             await reject(server.port, folder / ("mixed-after-" + key), method)
+
+        # Same late join, now with the matching AAC. The synthetic tone
+        # is silent across a known change in input state at second three.
+        head, _, items = (media / "same.m3u8").read_text().partition("#EXTINF:")
+        (media / "radio.m3u8").write_text(head.replace("MEDIA-SEQUENCE:0", "MEDIA-SEQUENCE:1")
+                                          + "#EXTINF:" + items.split("#EXTINF:", 1)[1])
+        folder = folder / "matched-late"
+        recorder = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--port", str(server.port), "--channel", "main",
+            "--seconds", "2", "--capture-only", folder, stdout=asyncio.subprocess.PIPE,
+        )
+        data, _ = await recorder.communicate()
+        assert recorder.returncode == 0 and json.loads(data)["publisher_check"] == "confirmed"
+    # The server no longer exists when the measurement is produced.
+    result = await asyncio.create_subprocess_exec(
+        sys.executable, "-B", script, "--analyze", folder, stdout=asyncio.subprocess.PIPE,
+    )
+    data, _ = await result.communicate()
+    assert result.returncode == 0
+    saved = json.loads(data)
+    check = saved["audio_comparison"]
+    assert check["match"] and check["method"] == "aac_overlap"
+    for key in ("tv", "radio"):
+        (leading, trailing), = saved["input_overlaps"][key]
+        assert leading["state"] == "air" and trailing["state"] == "ended"
+        audio_track = next(row for row in saved[key]["streams"] if row["codec_type"] == "audio")
+        at = 3 * 48000 + 1024 - check["start_samples"][key] + round(48000 * float(audio_track["start_time"]))
+        assert leading["to_sample"] == trailing["from_sample"] == at
+        # Read the actual PCM independently and check both sides of the
+        # mapped point in the file. Decoder output starts at audio PTS 0.
+        samples = pcm(folder / ("tv.mp4" if key == "tv" else "radio.m4a"))
+        index = at - round(48000 * float(audio_track["start_time"]))
+        assert not any(samples[index - 18000:index + 18000])
+        assert max(samples[index - 31000:index - 27000]) > 1000
+        assert max(samples[index + 27000:index + 31000]) > 1000
 
 
 class OutputExercise:

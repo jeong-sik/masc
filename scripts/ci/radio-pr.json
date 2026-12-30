@@ -33,6 +33,7 @@
     "config/patch-templates/preset-broadcast-station/patch.toml",
     "scripts/install-radio.py",
     "scripts/lib/stable_executable.py",
+    "scripts/lib/radio_input_silence.py",
     "scripts/lib/radio-source-id.sh",
     "scripts/radio-ctl.py",
     "scripts/ci/dune_deps.py",

@@ -476,6 +476,32 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await capture(publicPage, "visual-speech-receiver");
     await desk.setViewportSize({ width: 390, height: 844 });
     await capture(desk, "simulcast-mobile");
+    // The transient warning has cleared. Cross-check the downloaded
+    // frame ranges before a long relay test can evict the first events.
+    await desk.click("#silence-count");
+    await desk.waitForSelector("#silence-list [data-state=unreadable]");
+    const save = desk.waitForEvent("download");
+    await desk.click("#silence-save");
+    const file = path.join(screens, "silences.json");
+    await (await save).saveAs(file);
+    const log = JSON.parse(await fs.readFile(file, "utf8"));
+    const atSave = (await readStatus()).transmission.output;
+    assert.equal(log.fps, atSave.fps);
+    const observed = atSave.silence_history;
+    // New events may have closed during the browser's file download.
+    const since = observed.completed - log.completed;
+    assert(since >= 0);
+    assert.deepEqual(log.recent, observed.recent.slice(since));
+    report.historyAtDownload = observed;
+    const history = log.recent;
+    const denied = history.find(row => row.state === "unapproved");
+    const lost = history.find(row => row.state === "unreadable");
+    assert(denied && lost && denied.end_frame < lost.start_frame);
+    assert(Math.abs((denied.end_frame - denied.start_frame) / log.fps - 4) < .35);
+    assert(Math.abs((lost.end_frame - lost.start_frame) / log.fps - 2) < .35);
+    assert(await desk.locator("#silence-list li").count() >= history.length);
+    await capture(desk, "input-silences");
+    await desk.click("#silence-count");
     const outcome = await recording;
     if (outcome instanceof Error) throw outcome;
     assert.equal(outcome, "recorded");
@@ -501,27 +527,6 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert(sequence, "The live playlist has no media sequence");
     report.mediaSequence = Number(sequence[1]);
     assert(report.mediaSequence > 0);
-    // The transient warning has cleared. Cross-check the downloaded
-    // frame ranges against the station independently of the live meter.
-    await desk.click("#silence-count");
-    await desk.waitForSelector("#silence-list [data-state=unreadable]");
-    const save = desk.waitForEvent("download");
-    await desk.click("#silence-save");
-    const file = path.join(screens, "silences.json");
-    await (await save).saveAs(file);
-    const log = JSON.parse(await fs.readFile(file, "utf8"));
-    assert.equal(log.fps, steady.output.fps);
-    assert.deepEqual(log.recent, steady.output.silence_history.recent);
-    assert.equal(log.completed, steady.output.silence_history.completed);
-    const history = log.recent;
-    const denied = history.find(row => row.state === "unapproved");
-    const lost = history.find(row => row.state === "unreadable");
-    assert(denied && lost && denied.end_frame < lost.start_frame);
-    assert(Math.abs((denied.end_frame - denied.start_frame) / log.fps - 4) < .35);
-    assert(Math.abs((lost.end_frame - lost.start_frame) / log.fps - 2) < .35);
-    assert.equal(await desk.locator("#silence-list li").count(), history.length);
-    await capture(desk, "input-silences");
-    await desk.click("#silence-count");
     const watching = await checkReturn(desk, steady.output);
     assert.equal(await command("revoke"), "revoked");
     assert.equal((await desk.request.get(origin + links.tv)).status(), 404);
@@ -685,6 +690,17 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await marks.first().click();
     const saved = JSON.parse(await fs.readFile(path.join(screens, "recording/measurement.json"), "utf8"));
     const start = saved.tv.intervals_s.silence[0][0];
+    const detail = review.locator("#overlap");
+    assert(await detail.isVisible());
+    assert.equal(await marks.first().getAttribute("aria-current"), "true");
+    for (const entry of [denied, lost]) {
+      const row = saved.input_silence.intervals.find(item => item.start_frame === entry.start_frame);
+      assert(row && row.end_frame === entry.end_frame && row.state === entry.state);
+      for (const key of ["tv", "radio"]) {
+        const hits = saved.input_overlaps[key].flat().filter(m => m.number === row.number);
+        assert(hits.length && hits.every(hit => hit.state === entry.state && hit.to_sample > hit.from_sample));
+      }
+    }
     const position = await review.locator("#tv").evaluate(el => el.currentTime);
     assert(Math.abs(position - Math.max(0, start - .5)) < .1);
     if (report.offline.canPlay) {
@@ -715,10 +731,19 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
           assert(report.offline[to] > time);
         }
       }
-      await marks.nth(1).click();
     }
+    await marks.nth(1).click();
+    assert.equal(await marks.nth(1).getAttribute("aria-current"), "true");
+    assert.equal(await marks.first().getAttribute("aria-current"), "false");
+    const playhead = await review.locator("#tv").evaluate(video => video.currentTime);
+    assert(Math.abs(playhead + .5 - saved.tv.intervals_s.silence[1][0]) < .1);
     await capture(review, "offline");
     await review.setViewportSize({ width: 320, height: 640 });
+    const audioMarks = review.locator(".events").last().getByRole("button", { name: /무음/ });
+    await audioMarks.first().click();
+    assert.equal(await audioMarks.first().getAttribute("aria-current"), "true");
+    assert.equal(await marks.nth(1).getAttribute("aria-current"), "false");
+    assert(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(review, "offline-mobile");
     await review.goto(pathToFileURL(path.resolve(screens, "rolling/index.html")).href);
     const later = JSON.parse(await fs.readFile(path.join(screens, "rolling/measurement.json"), "utf8"));

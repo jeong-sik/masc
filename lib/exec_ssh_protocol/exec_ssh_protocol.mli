@@ -482,8 +482,11 @@ module Relay : sig
       [CAP_NET_BIND_SERVICE], which the agent drops before serving. *)
 
   val policy_port : int
-  (** The guest's loopback TCP port and corresponding host vsock port
-      for a Firecracker guest provisioned with an egress proxy. *)
+  (** The guest's loopback TCP port for its egress proxy, and the host vsock
+      port a Firecracker guest reaches that proxy through. *)
+
+  val policy_socket_path : string
+  (** Where an Apple guest finds the host socket of its egress proxy. *)
 
   type request_kind =
     | Run  (** a finite request frame follows; queued input precedes EOF *)
@@ -501,9 +504,12 @@ module Relay : sig
   val request_kind_byte : request_kind -> char
   val request_kind_of_byte : char -> request_kind option
 
-  val vsock_input_header_bytes : int
-  val vsock_input_max_bytes : int
-  (** Wire limits for a single {!Vsock_interactive_run} input block. *)
+  val input_block_header_bytes : int
+  val input_block_max_bytes : int
+  (** Wire limits of one input block: a big-endian unsigned 16-bit byte count,
+      then that many bytes. A zero count ends the input. It carries the input
+      of {!Vsock_interactive_run} and what an Apple guest sends to its egress
+      proxy: neither connection keeps the reply after a send-half-close. *)
 
   type exit_status =
     | Exited of int

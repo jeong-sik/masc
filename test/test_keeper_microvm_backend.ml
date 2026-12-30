@@ -160,7 +160,7 @@ let boot ?(network = Profile.Network_none) ?(constraints = Backend.all_guest_con
       backend
   : (string list, boot_refusal) result
   =
-  match Microvm.network_args_for backend ~dns:(Some "1.1.1.1") ~keeper_name:"probe" ~policy_proxy:None network with
+  match Microvm.network_args_for backend ~dns:(Some "1.1.1.1") network with
   | Error detail -> Error (Network_refused detail)
   | Ok network_args ->
     (match
@@ -476,7 +476,7 @@ let test_the_shim_prefix_refuses_where_the_identity_cannot_be_named () =
    would run open while the profile reported "none". *)
 let test_the_network_policy_is_spelled_per_runtime () =
   let ok label backend network =
-    match Microvm.network_args_for backend ~dns:(Some "1.1.1.1") ~keeper_name:"probe" ~policy_proxy:None network with
+    match Microvm.network_args_for backend ~dns:(Some "1.1.1.1") network with
     | Ok args -> args
     | Error detail -> fail (label ^ ": " ^ detail)
   in
@@ -505,8 +505,6 @@ let test_the_network_policy_is_spelled_per_runtime () =
     Microvm.network_args_for
       Backend.Microsandbox
       ~dns:(Some "1.1.1.1")
-      ~keeper_name:"probe"
-      ~policy_proxy:None
       Profile.Network_inherit
   with
   | Ok args ->
@@ -526,7 +524,7 @@ let test_the_network_policy_is_spelled_per_runtime () =
    is checked to be spelled differently rather than merely non-empty. *)
 let test_no_runtime_borrows_anothers_network_spelling () =
   let closed backend =
-    match Microvm.network_args_for backend ~dns:None ~keeper_name:"probe" ~policy_proxy:None Profile.Network_none with
+    match Microvm.network_args_for backend ~dns:None Profile.Network_none with
     | Ok args -> args
     | Error detail ->
       fail (Backend.to_string backend ^ " cannot close its network: " ^ detail)
@@ -800,7 +798,7 @@ let test_policy_transport () =
   List.iter (fun (backend, expected) ->
     check Alcotest.bool (Backend.to_string backend) true
       (Backend.policy_transport backend = expected))
-    Backend.[ Apple_container, Some Host_gateway; Firecracker, Some Guest_vsock
+    Backend.[ Apple_container, Some Mounted_socket; Firecracker, Some Guest_vsock
             ; Microsandbox, None; Nerdctl_kata, None ]
 ;;
 

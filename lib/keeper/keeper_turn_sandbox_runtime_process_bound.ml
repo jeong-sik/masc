@@ -95,16 +95,13 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                 ~image
                 ~shim_config_host_dir
                 ~guest_size
-                ~network_mode:t.network_mode
-                ~bound_port:(Option.map fst (bound_tcp_proxy t))
             with
             | Adopt_running_guest -> `Adopt snapshot
             | Replace_running_guest reasons ->
               (* The guest is intact and its snapshot is ours, but it was not
-                 booted with what the keeper asks for now: its one route
-                 points at a port this process no longer holds, or it runs
-                 another image, shim config, or size. Adopting it keeps the
-                 keeper on the old configuration. Replace it. *)
+                 booted with what the keeper asks for now: it runs another
+                 image, shim config, or size. Adopting it keeps the keeper on
+                 the old configuration. Replace it. *)
               boot_after (fun () ->
                 Log.Keeper.info
                   "microvm guest replaced instead of adopted keeper=%s name=%s: %s"
@@ -218,21 +215,10 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
             rather than handing msb Docker's flags, which it rejects at
             argument parsing with no statement of what the guest's network
             would have been. *)
-         (match ensure_policy_network backend ~keeper_name:t.meta.name t.network_mode with
-          | Error detail ->
-            release_unmounted_identity ();
-            Error (Policy_network_unavailable detail)
-          | exception (Eio.Cancel.Cancelled _ as cancelled) ->
-            release_unmounted_identity ();
-            raise cancelled
-          | Ok policy_gateway ->
-         let policy_proxy = gateway_proxy t policy_gateway in
          (match
             Keeper_sandbox_microvm.network_args_for
               cli
               ~dns:(Option.map Ipaddr.to_string nameserver)
-              ~keeper_name:t.meta.name
-              ~policy_proxy
               t.network_mode
           with
           | Error detail ->
@@ -303,11 +289,7 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
             Error failure
           | Ok argv ->
          let booted =
-           { policy_port =
-               Option.map
-                 (fun (proxy : Keeper_sandbox_microvm.policy_proxy) -> proxy.port)
-                 policy_proxy
-           ; image
+           { image
            ; shim_config_host_dir = provisions.shim_config_host_dir
            ; guest_size
            }
@@ -439,5 +421,5 @@ let start_process_bound_microvm_container ?timeout_sec (t : t) =
                (* The guest state is unknown. Keep the registered snapshot:
                   deleting it could invalidate a mount on a guest that did
                   start even though the probe failed. Teardown owns recovery. *)
-               Error (Boot_command_failed { status = st; output = out })))))))))
+               Error (Boot_command_failed { status = st; output = out }))))))))
 ;;

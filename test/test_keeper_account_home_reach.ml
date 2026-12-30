@@ -165,6 +165,7 @@ let test_apple_guest_mounts () =
   match
     Start.requested_apple_plan
       runtime
+      ~network:Plan.Network_none
       ~image:"fixture:image"
       ~guest_size
       ~identity_host_dir

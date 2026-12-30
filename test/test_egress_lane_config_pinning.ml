@@ -153,20 +153,26 @@ let test_a_listener_holds_only_the_last_valid_rules () =
 
 let test_a_turn_can_defer_only_with_the_right_listener () =
   let module Backend = Masc.Keeper_microvm_backend in
-  let tcp = Some { Lane.address = Tcp 50123; auth = "fixture" } in
+  Eio_main.run @@ fun env ->
+  let listening transport =
+    Some (Lane.with_listener ~net:(Eio.Stdenv.net env) ~transport ~slot:(Atomic.make None)
+            (fun endpoint _listener -> endpoint)) in
+  let mounted = listening Backend.Mounted_socket and vsock = listening Backend.Guest_vsock in
   let change backend mode endpoint =
     Lane.listener_change ~backend ~mode endpoint in
   let policy backend endpoint =
     change backend Keeper_types_profile_sandbox.Network_policy endpoint in
-  check bool "an Apple gateway can stay on its lane" true
-    (policy (Some Backend.Apple_container) tcp = Lane.Keep_listener);
-  check bool "Firecracker must replace an Apple gateway" true
-    (policy (Some Backend.Firecracker) tcp = Lane.Restart_lane);
+  List.iter (fun (backend, own, other) ->
+    check bool "a listener for this runtime can stay" true
+      (policy (Some backend) own = Lane.Keep_listener);
+    check bool "a listener for the other runtime is replaced" true
+      (policy (Some backend) other = Lane.Restart_lane))
+    [ Backend.Apple_container, mounted, vsock; Backend.Firecracker, vsock, mounted ];
   List.iter (fun backend ->
     check bool "restarting cannot add a missing policy transport" true
       (policy backend None = Lane.Unsupported_policy);
-    check bool "an old gateway cannot supply the missing transport" true
-      (policy backend tcp = Lane.Unsupported_policy))
+    check bool "an old listener cannot supply the missing transport" true
+      (policy backend mounted = Lane.Unsupported_policy))
     [ None; Some Backend.Microsandbox; Some Backend.Nerdctl_kata ];
   List.iter (fun backend ->
     check bool "the policy listener must start before the change can apply" true
@@ -175,7 +181,7 @@ let test_a_turn_can_defer_only_with_the_right_listener () =
   List.iter (fun backend ->
     List.iter (fun mode ->
       check bool "removing policy requires stopping the open listener" true
-        (change backend mode tcp = Lane.Restart_lane);
+        (change backend mode mounted = Lane.Restart_lane);
       check bool "no listener needed" true
         (change backend mode None = Lane.Keep_listener))
       Keeper_types_profile_sandbox.[Network_none; Network_inherit])

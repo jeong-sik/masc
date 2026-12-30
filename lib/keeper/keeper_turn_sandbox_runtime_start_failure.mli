@@ -106,6 +106,7 @@ val requested_apple_plan :
   ?work_volume_name:string ->
   ?build_volume_name:string ->
   t ->
+  network:Keeper_microvm_boot_plan.network ->
   image:string ->
   guest_size:Keeper_microvm_guest_size.t ->
   identity_host_dir:string ->

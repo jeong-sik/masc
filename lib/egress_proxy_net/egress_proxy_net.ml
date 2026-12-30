@@ -39,6 +39,55 @@ type event =
   ; rules_in_force : rules_in_force option
   }
 
+type client_stream =
+  | Raw
+  | Blocks
+
+(* The client's bytes without the block headers around them. A zero-length
+   block and a connection that ends inside a block both read as the end of
+   the stream. The reply goes out as it is. *)
+module Client_blocks = struct
+  module Relay = Exec_ssh_protocol.Relay
+
+  type t =
+    { flow : Eio.Flow.two_way_ty Eio.Resource.t
+    ; mutable left : int
+    ; mutable ended : bool
+    }
+
+  let read_methods = []
+
+  let rec single_read t buffer =
+    if t.ended
+    then raise End_of_file
+    else if t.left > 0
+    then (
+      let room = min t.left (Cstruct.length buffer) in
+      let count = Eio.Flow.single_read t.flow (Cstruct.sub buffer 0 room) in
+      t.left <- t.left - count;
+      count)
+    else (
+      let header = Cstruct.create Relay.input_block_header_bytes in
+      Eio.Flow.read_exact t.flow header;
+      match Cstruct.BE.get_uint16 header 0 with
+      | 0 ->
+        t.ended <- true;
+        raise End_of_file
+      | length ->
+        t.left <- length;
+        single_read t buffer)
+  ;;
+
+  let single_write t buffers = Eio.Flow.single_write t.flow buffers
+  let copy t ~src = Eio.Flow.copy src t.flow
+  let shutdown t command = Eio.Flow.shutdown t.flow command
+end
+
+let without_blocks =
+  let handler = Eio.Flow.Pi.two_way (module Client_blocks) in
+  fun flow -> Eio.Resource.T ({ Client_blocks.flow; left = 0; ended = false }, handler)
+;;
+
 (* The request line and the header block that follows it. A CONNECT authority
    that needs more than this is not a hostname, and the cap is what keeps a
    client from holding a fiber open by never sending the blank line. *)
@@ -334,6 +383,7 @@ let handle_connection
 
 let serve_loop
       ~allow_private_ips
+      ~client_stream
       ~proxy_auth
       ~sw
       ~net
@@ -358,6 +408,12 @@ let serve_loop
           ; rules_in_force = None
           })
       (fun flow _client_addr ->
+        let flow = (flow :> Eio.Flow.two_way_ty Eio.Resource.t) in
+        let flow =
+          match client_stream with
+          | Raw -> flow
+          | Blocks -> without_blocks flow
+        in
         handle_connection
           ~allow_private_ips
           ~proxy_auth
@@ -373,9 +429,21 @@ let serve_loop
   accept_loop ()
 ;;
 
-let serve ~proxy_auth ~sw ~net ~clock ~keeper_name ~rules ~on_event ~socket ~read_timeout_s =
+let serve
+      ~client_stream
+      ~proxy_auth
+      ~sw
+      ~net
+      ~clock
+      ~keeper_name
+      ~rules
+      ~on_event
+      ~socket
+      ~read_timeout_s
+  =
   serve_loop
     ~allow_private_ips:false
+    ~client_stream
     ~proxy_auth
     ~sw
     ~net
@@ -397,6 +465,7 @@ module For_testing = struct
   ;;
 
   let serve_allowing_private_ips
+        ~client_stream
         ~proxy_auth
         ~sw
         ~net
@@ -409,6 +478,7 @@ module For_testing = struct
     =
     serve_loop
       ~allow_private_ips:true
+      ~client_stream
       ~proxy_auth
       ~sw
       ~net

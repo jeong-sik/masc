@@ -726,7 +726,7 @@ let test_stdio_missing_exit_is_incomplete connection () =
   let served = fake_agent ~sw ~net socket (fun peer ->
     incr connections;
     let block_length () =
-      String.get_uint16_be (stdio_read peer Relay.vsock_input_header_bytes) 0 in
+      String.get_uint16_be (stdio_read peer Relay.input_block_header_bytes) 0 in
     (match connection with
      | Guest.Published_socket ->
        Eio.Flow.copy_string (good_hello ()) peer;

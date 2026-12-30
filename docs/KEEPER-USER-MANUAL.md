@@ -847,7 +847,7 @@ memory budget.
 
 | Profile / backend | Execution unit and current limits | Network and sharing boundary |
 |---|---|---|
-| `microvm` + `apple_container` | One persistent guest per Keeper. Defaults: 4 vCPUs and 2 GiB; `microvm_cpus` and `microvm_memory` override them per Keeper. Work/build volume defaults are sparse 256g/128g ceilings, not current host usage. | `none`, `inherit`, and `policy` are implemented. Each Keeper has its own VM; [policy egress](operations/egress-policy-runbook.md) uses a per-Keeper network and allowlist. |
+| `microvm` + `apple_container` | One persistent guest per Keeper. Defaults: 4 vCPUs and 2 GiB; `microvm_cpus` and `microvm_memory` override them per Keeper. Work/build volume defaults are sparse 256g/128g ceilings, not current host usage. | `none`, `inherit`, and `policy` are implemented. Each Keeper has its own VM; a [`policy`](operations/egress-policy-runbook.md) guest has no network and reaches only its Keeper's CONNECT proxy, through a mounted socket. |
 | `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` and `policy` have no virtual NIC. `policy` reaches the Keeper’s CONNECT proxy over vsock. `inherit` requires a dedicated TAP and IPv4 settings. |
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
 | `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |

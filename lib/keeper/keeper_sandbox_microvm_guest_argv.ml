@@ -160,19 +160,18 @@ type apple_boot_failure =
   | Apple_constraints_unexpressible of constraint_refusal list
 
 let apple_turn_start_argv ~container_name ~(plan : Keeper_microvm_boot_plan.t)
-      ~lifecycle_labels ~dns ~policy_proxy =
+      ~lifecycle_labels ~dns ~policy_environment =
   let module Plan = Keeper_microvm_boot_plan in
   let open Result.Syntax in
   let execution_environment = match plan.network with
     | Plan.Network_none | Plan.Network_inherit -> []
-    | Plan.Network_policy _ ->
-      (match policy_proxy with None -> [] | Some proxy -> apple_policy_environment proxy) in
+    | Plan.Network_policy _ -> policy_environment in
   let* () = Plan.validate_boot ~plan ~lifecycle_labels ~execution_environment
     |> Result.map_error (fun errors -> Apple_invalid_boot_plan errors) in
   let* command = match plan.command with
     | [] -> Error (Apple_invalid_boot_plan [Plan.Missing_executable])
     | executable :: arguments -> Ok (executable, arguments) in
-  let network_args = apple_network_args ~dns ~policy_proxy plan.network
+  let network_args = apple_network_args ~dns ~policy_environment plan.network
     |> Result.map_error (fun detail -> Apple_network_unavailable detail) in
   Result.bind network_args (fun network_args ->
     let mount_args = List.concat_map (function

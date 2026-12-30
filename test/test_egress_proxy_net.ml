@@ -56,6 +56,7 @@ let one_request ?(proxy_auth = None) ?(headers = []) ~allow ~line () =
          Eio.Fiber.fork ~sw (fun () ->
            try
              Egress_proxy_net.serve
+               ~client_stream:Egress_proxy_net.Raw
                ~proxy_auth
                ~sw
                ~net
@@ -120,6 +121,7 @@ let admitted_tunnel_exchange ?(proxy_auth = None) ?(headers = []) ~request () =
          Eio.Fiber.fork ~sw (fun () ->
            try
              Egress_proxy_net.For_testing.serve_allowing_private_ips
+               ~client_stream:Egress_proxy_net.Raw
                ~proxy_auth
                ~sw
                ~net
@@ -187,6 +189,7 @@ let test_a_changed_allowlist_applies_to_the_next_request () =
          Eio.Fiber.fork ~sw (fun () ->
            try
              Egress_proxy_net.serve
+               ~client_stream:Egress_proxy_net.Raw
                ~proxy_auth:None
                ~sw
                ~net
@@ -252,7 +255,7 @@ let test_cancelled_connection_keeps_listener () =
         Eio.Fiber.first
           (fun () ->
             Eio.Switch.run (fun listener_sw ->
-              Egress_proxy_net.serve ~proxy_auth:None ~sw:listener_sw ~net ~clock
+              Egress_proxy_net.serve ~client_stream:Egress_proxy_net.Raw ~proxy_auth:None ~sw:listener_sw ~net ~clock
                 ~keeper_name:"cancelled-connection" ~socket ~read_timeout_s:5.0
                 ~rules:(fun () ->
                   if !cancel_next then (
@@ -270,6 +273,85 @@ let test_cancelled_connection_keeps_listener () =
     ; { Egress_proxy_net.outcome = Refused _; rules_in_force = Some _; _ }
     ] -> ()
   | observed -> failf "expected one outcome per connection, got %d" (List.length observed)
+;;
+
+(* An Apple guest's bytes come in blocks: the length, then that many bytes, and
+   a zero length for the end of the request. *)
+let block text =
+  let header = Bytes.create Exec_ssh_protocol.Relay.input_block_header_bytes in
+  Bytes.set_uint16_be header 0 (String.length text);
+  Bytes.to_string header ^ text
+;;
+
+(* An admitted tunnel whose client speaks in blocks: the client past the
+   proxy's answer, its reader, and the upstream's end. *)
+let with_block_tunnel use =
+  Eio_main.run (fun env ->
+    let net = Eio.Stdenv.net env in
+    let clock = Eio.Stdenv.clock env in
+    Eio.Time.with_timeout_exn clock 20.0 (fun () ->
+      Eio.Switch.run (fun sw ->
+        let listen () =
+          Eio.Net.listen net ~sw ~backlog:4 (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+        in
+        let upstream = listen () and proxy = listen () in
+        Eio.Fiber.first
+          (fun () ->
+            Eio.Switch.run (fun serve_sw ->
+              Egress_proxy_net.For_testing.serve_allowing_private_ips
+                ~client_stream:Egress_proxy_net.Blocks ~proxy_auth:None ~sw:serve_sw ~net ~clock
+                ~keeper_name:"blocks" ~socket:proxy ~read_timeout_s:5.0
+                ~rules:(fun () ->
+                  fresh (rules [ Printf.sprintf "127.0.0.1:%d" (port_of upstream) ]))
+                ~on_event:ignore))
+          (fun () ->
+            let client =
+              Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port_of proxy))
+            in
+            let head = Printf.sprintf "CONNECT 127.0.0.1:%d HTTP/1.1\r\n\r\n" (port_of upstream) in
+            (* The request line spans two blocks, and the first length arrives
+               in two reads. *)
+            let framed = block (String.sub head 0 11) ^ block (String.sub head 11 (String.length head - 11)) in
+            Eio.Flow.copy_string (String.sub framed 0 1) client;
+            Eio.Time.sleep clock 0.05;
+            Eio.Flow.copy_string (String.sub framed 1 (String.length framed - 1)) client;
+            let reader = Eio.Buf_read.of_flow client ~max_size:(1024 * 1024) in
+            check bool "the tunnel is opened with a 200" true
+              (String_util.contains_substring (Eio.Buf_read.line reader) "200");
+            check string "the answer's head ends" "" (Eio.Buf_read.line reader);
+            let server, _ = Eio.Net.accept ~sw upstream in
+            use ~client ~reader ~server))))
+;;
+
+let test_a_blocks_end_reaches_upstream_and_the_reply_still_arrives () =
+  with_block_tunnel (fun ~client ~reader ~server ->
+    let body = String.init 200_000 (fun i -> Char.chr (i * 7 mod 256)) in
+    let reply = String.init 300_000 (fun i -> Char.chr (i * 11 mod 256)) in
+    let size = Exec_ssh_protocol.Relay.input_block_max_bytes in
+    let rec upload offset =
+      let length = min size (String.length body - offset) in
+      Eio.Flow.copy_string (block (String.sub body offset length)) client;
+      if length > 0 then upload (offset + length)
+    in
+    Eio.Fiber.both
+      (fun () ->
+        upload 0;
+        check bool "the whole reply came after the client's end" true
+          (String.equal reply (Eio.Buf_read.take_all reader)))
+      (fun () ->
+        let received = Eio.Buf_read.(of_flow server ~max_size:(1024 * 1024) |> take_all) in
+        check bool "upstream read the bytes without the lengths, then the end" true
+          (String.equal body received);
+        Eio.Flow.copy_string reply server;
+        Eio.Resource.close server))
+;;
+
+let test_a_client_gone_inside_a_block_ends_the_upload () =
+  with_block_tunnel (fun ~client ~reader:_ ~server ->
+    Eio.Flow.copy_string (String.sub (block (String.make 100 'x')) 0 12) client;
+    Eio.Resource.close client;
+    check string "upstream gets what arrived, then the end" (String.make 10 'x')
+      Eio.Buf_read.(of_flow server ~max_size:4096 |> take_all))
 ;;
 
 let single_refusal = function
@@ -434,6 +516,7 @@ let stop_latency_with_a_tunnel_open ~give_serve_its_own_switch =
                     (fun () ->
                        let run_serve serve_sw =
                          Egress_proxy_net.For_testing.serve_allowing_private_ips
+                           ~client_stream:Egress_proxy_net.Raw
                            ~proxy_auth:None
                            ~sw:serve_sw
                            ~net
@@ -609,6 +692,7 @@ let test_production_serve_refuses_loopback_upstream () =
          Eio.Fiber.fork ~sw (fun () ->
            try
              Egress_proxy_net.serve
+               ~client_stream:Egress_proxy_net.Raw
                ~proxy_auth:None
                ~sw
                ~net
@@ -766,6 +850,10 @@ let () =
     ; ( "tunnel"
       , [ test_case "an admitted request tunnels both ways" `Quick
             test_an_admitted_request_tunnels_both_ways
+        ; test_case "a block client's end reaches upstream and the reply still arrives" `Quick
+            test_a_blocks_end_reaches_upstream_and_the_reply_still_arrives
+        ; test_case "a client gone inside a block ends the upload" `Quick
+            test_a_client_gone_inside_a_block_ends_the_upload
         ] )
     ; ( "evidence"
       , [ test_case "every request produces one event naming its keeper" `Quick

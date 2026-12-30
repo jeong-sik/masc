@@ -37,16 +37,23 @@ val request_line_read_timeout_s : float
     that connects and says nothing; it does not bound an admitted tunnel,
     which may be long-lived. *)
 
-type vsock = private { path : string; device : int; inode : int }
-type address = Tcp of int | Vsock of vsock
+type socket = private { path : string; device : int; inode : int }
 
 type endpoint =
-  { address : address
+  { transport : Keeper_microvm_backend.policy_transport
+  ; socket : socket
   ; auth : string
   }
-(** [Tcp] is the port on the container's host-only gateway. [Vsock] is the
-    private Unix socket to which Firecracker forwards guest connections.
-    The credential belongs to this listener only. *)
+(** The private Unix socket the Keeper's proxy listens on, and how the guest
+    reaches it: mounted in an Apple guest, or the target of Firecracker's
+    vsock. The credential belongs to this listener only. *)
+
+val guest_environment : auth:string -> (string * string) list
+(** The proxy variables of a guest: its agent's loopback port, with the
+    listener's credential. *)
+
+val client_stream : Keeper_microvm_backend.policy_transport -> Egress_proxy_net.client_stream
+(** How the bytes of a guest arrive at its listener. *)
 
 type listener_change = Keep_listener | Restart_lane | Unsupported_policy
 

@@ -261,29 +261,7 @@ let startup_sweep_microvm_guests (state : Mcp_server.server_state) =
                  container_id
                  detail)
             outcome.failed)
-       outcomes);
-  match
-    Keeper_turn_sandbox_runtime.sweep_abandoned_apple_policy_networks
-      ~base_path:config.base_path
-      ~command_available:Executable_path.command_available
-      ~timeout_sec
-  with
-  | None -> ()
-  | Some outcome ->
-    (match outcome.removed with
-     | [] -> ()
-     | removed ->
-       Log.Misc.info
-         "startup sweep: removed %d abandoned Apple policy network(s): %s"
-         (List.length removed)
-         (String.concat ", " removed));
-    List.iter
-      (fun (target, detail) ->
-         Log.Misc.warn
-           "startup sweep: Apple policy network %s could not settle: %s"
-           target
-           detail)
-      outcome.failed
+       outcomes)
 ;;
 
 (* The pass counts instances every minute; the

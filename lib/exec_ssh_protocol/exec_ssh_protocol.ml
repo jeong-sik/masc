@@ -720,6 +720,7 @@ module Relay = struct
   let serve_vsock_flag = "--serve-vsock"
   let vsock_port = 1023
   let policy_port = 1022
+  let policy_socket_path = "/run/masc-egress.sock"
 
   type request_kind =
     | Run
@@ -740,8 +741,8 @@ module Relay = struct
     | 'V' -> Some Vsock_interactive_run
     | _ -> None
 
-  let vsock_input_header_bytes = 2
-  let vsock_input_max_bytes = 0xffff
+  let input_block_header_bytes = 2
+  let input_block_max_bytes = 0xffff
 
   type exit_status =
     | Exited of int

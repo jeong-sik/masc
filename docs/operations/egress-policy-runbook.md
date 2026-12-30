@@ -139,48 +139,36 @@ the next turn boots a new guest on the same work disk.
 
 ### Apple Container
 
-MASC starts the guest with two network flags.
+MASC starts the guest with `--network none`, so it has only loopback: no
+virtual network card and no DNS server. It mounts one more thing, the private
+Unix socket of the Keeper's own proxy, read-only at `/run/masc-egress.sock`.
+The shim relays connections from `127.0.0.1:1022` to that socket. The proxy
+resolves names after authentication and the allowlist check. When the listener
+changes, the next turn boots a new guest on the same work volume.
 
-- `--network <keeper-specific-name>` — a host-only network owned by one
-  Keeper, not a network shared by the fleet. For example, Keeper `probe` uses
-  `masc-egress-policy-probe`. `Keeper_sandbox_microvm.policy_network_name`
-  supplies the same stable name to network creation, listing and inspection.
-  Already-valid lowercase names keep that spelling; names that need bounding
-  or owner disambiguation use a trimmed Keeper segment plus a 128-bit digest
-  of the original name, always within Apple's 63-byte and alphanumeric-edge
-  rules. Separate networks prevent one guest from reaching another Keeper's
-  proxy and using its allowlist. Measured on container 1.3.1: a guest on an
-  internal network cannot reach `1.1.1.1:443` or a public address by raw TCP,
-  and can reach a listener on its own network's host gateway.
-- `--no-dns` — no resolver in the guest, on purpose. The proxy speaks
-  CONNECT, so the guest hands it a name and the proxy resolves that same
-  name, after the allowlist has judged it. One resolver, downstream of the
-  matcher.
+A `policy` guest has no route to the host, so services the host offers on all
+interfaces are out of its reach too.
 
-MASC reads the gateway from the Keeper's network at boot and uses it as the
-proxy address.
+#### What an `inherit` guest reaches on the host
 
-#### What an Apple guest reaches on the host
-
-The allowlist does not cover the host itself. Measured on container 1.6.1
-from a guest on a host-only network, by raw TCP to the gateway address:
+`inherit` gives the guest a network, and the host is on it. Measured on
+container 1.6.1 by raw TCP to the gateway address:
 
 | Host service listens on | From the guest |
 |---|---|
 | `127.0.0.1` only, as the MASC server does by default | Not reached |
-| All interfaces (`0.0.0.0` or `*`), such as the macOS AirPlay receiver on port 5000 | Reached, without the proxy or its log |
+| All interfaces (`0.0.0.0` or `*`), such as the macOS AirPlay receiver on port 5000 | Reached |
 
-`inherit` gave the same two answers. Before using `policy` or `inherit`, list
-what the host offers with `lsof -nP -iTCP -sTCP:LISTEN`, and bind what a
-Keeper must not reach to `127.0.0.1`. `none` has no route to the host, and
-neither has a Firecracker `policy` guest, which has no network card.
+Before using `inherit`, list what the host offers with
+`lsof -nP -iTCP -sTCP:LISTEN`, and bind what a Keeper must not reach to
+`127.0.0.1`.
 
 ### Proxy clients on both backends
 
 Commands receive `http_proxy`, `https_proxy`, `HTTP_PROXY` and `HTTPS_PROXY`.
 The URLs contain proxy credentials. Keep them out of logs and support reports.
 MASC leaves `NO_PROXY` unset. A client that ignores the proxy has no direct
-route to an external address.
+external route.
 
 For a failed CONNECT, check the proxy's HTTP response. A `407` indicates
 missing or invalid authentication. A `403` indicates a rejected request or

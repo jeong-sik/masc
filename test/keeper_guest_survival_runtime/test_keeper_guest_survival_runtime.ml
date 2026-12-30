@@ -1073,8 +1073,7 @@ let process_step root operation =
           {memory=value (Keeper_microvm_guest_size.memory_of_string "512m");
            cpus=value (Keeper_microvm_guest_size.cpus_of_int 1)} in
         let kata_boot : Turn.microvm_boot =
-          { policy_port = None
-          ; image = "kata-fixture"
+          { image = "kata-fixture"
           ; shim_config_host_dir = Microvm.shim_config_host_dir ~base_path:root ~image:"base"
           ; guest_size = size
           } in
@@ -1177,8 +1176,7 @@ let process_step root operation =
           { memory=value (Keeper_microvm_guest_size.memory_of_string "512m");
             cpus=value (Keeper_microvm_guest_size.cpus_of_int 1) } in
         let kata_boot : Turn.microvm_boot =
-          { policy_port = None
-          ; image = "kata-fixture"
+          { image = "kata-fixture"
           ; shim_config_host_dir = Microvm.shim_config_host_dir ~base_path:root ~image:"base"
           ; guest_size = size
           } in

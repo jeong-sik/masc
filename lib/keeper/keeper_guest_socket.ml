@@ -445,7 +445,7 @@ let validate_interactive_frame frame =
    interactive input, so its end can precede the final output and Exit.
    The caller still writes ordinary bytes. *)
 let vsock_input_header length =
-  let header = Cstruct.create Relay.vsock_input_header_bytes in
+  let header = Cstruct.create Relay.input_block_header_bytes in
   Cstruct.BE.set_uint16 header 0 length;
   header
 ;;
@@ -457,7 +457,7 @@ let write_input connection flow buffers =
     match List.find_opt (fun bytes -> not (Cstruct.is_empty bytes)) buffers with
     | None -> 0
     | Some bytes ->
-      let length = min (Cstruct.length bytes) Relay.vsock_input_max_bytes in
+      let length = min (Cstruct.length bytes) Relay.input_block_max_bytes in
       Eio.Flow.write flow [ vsock_input_header length; Cstruct.sub bytes 0 length ];
       length
 ;;

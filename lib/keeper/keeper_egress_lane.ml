@@ -50,17 +50,42 @@ let open_rules ~base_path ~keeper_name ~on_unreadable =
   Ok (List.length initial, rules)
 ;;
 
-type vsock = { path : string; device : int; inode : int }
-type address = Tcp of int | Vsock of vsock
+type socket = { path : string; device : int; inode : int }
 
 type endpoint =
-  { address : address
+  { transport : Keeper_microvm_backend.policy_transport
+  ; socket : socket
   ; auth : string
   }
 
+(* Both guests are given the same address: their agent listens there and
+   relays to the listener. *)
+let guest_environment ~auth =
+  Egress_proxy_decision.client_env
+    ~proxy_url:
+      (Egress_proxy_decision.proxy_url
+         ~proxy_auth:(Some auth)
+         ~host:"127.0.0.1"
+         ~port:Exec_ssh_protocol.Relay.policy_port)
+;;
+
+let client_stream : Keeper_microvm_backend.policy_transport -> Egress_proxy_net.client_stream =
+  function
+  | Mounted_socket -> Blocks
+  | Guest_vsock -> Raw
+;;
+
 let listen_backlog = 16
 let request_line_read_timeout_s = 10.0
-let socket_name_bytes = 16
+
+(* macOS takes 103 bytes for the whole path, and the private folder uses most
+   of them. *)
+let socket_name_bytes = 8
+
+(* The runtime shows the socket to the guest with this mode, and the guest's
+   agent connects after it has dropped root. The folder keeps other users of
+   the host out. *)
+let mounted_socket_permissions = 0o666
 let auth_bytes = 24
 
 type listener_change = Keep_listener | Restart_lane | Unsupported_policy
@@ -73,37 +98,33 @@ let listener_change ~(backend : Keeper_microvm_backend.t option)
   | Network_policy, current ->
     match Option.bind backend Keeper_microvm_backend.policy_transport, current with
     | None, _ -> Unsupported_policy
-    | Some Guest_vsock, Some { address = Vsock _; _ }
-    | Some Host_gateway, Some { address = Tcp _; _ } -> Keep_listener
-    | Some _, None
-    | Some Guest_vsock, Some { address = Tcp _; _ }
-    | Some Host_gateway, Some { address = Vsock _; _ } -> Restart_lane
+    | Some wanted, Some { transport; _ } when transport = wanted -> Keep_listener
+    | Some _, (Some _ | None) -> Restart_lane
 ;;
 
 let with_listener ~net ~(transport : Keeper_microvm_backend.policy_transport) ~slot serve =
   Eio.Switch.run @@ fun sw ->
-  let socket, address =
-    match transport with
-    | Guest_vsock ->
-      (* Firecracker connects to this private path through its own v_PORT
-         link. Never reuse a path still named by a previous guest. Eio
-         unlinks the Unix socket when this switch closes. *)
-      let path = Filename.concat (Runtime_process_folder.temp_dir ())
-          (Random_id.prefixed ~prefix:"fc-" ~bytes:socket_name_bytes) in
-      let socket = Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path) in
-      let info = Unix.lstat path in
-      if info.st_kind <> Unix.S_SOCK || info.st_uid <> Unix.geteuid () then
-        failwith "egress listener is not a socket owned by the server";
-      socket, Vsock { path; device = info.st_dev; inode = info.st_ino }
-    | Host_gateway ->
-      (* Host-only guests reach the gateway, not the host loopback. *)
-      let socket = Eio.Net.listen ~sw ~backlog:listen_backlog ~reuse_addr:true
-          net (`Tcp (Eio.Net.Ipaddr.V4.any, 0)) in
-      (match Eio.Net.listening_addr socket with
-       | `Tcp (_, port) when port > 0 -> socket, Tcp port
-       | `Tcp _ | `Unix _ -> failwith "egress proxy did not bind a TCP port")
+  (* A private path no earlier guest was given: Firecracker connects to it
+     through its own v_PORT link, an Apple guest has it mounted. Eio unlinks
+     it when this switch closes. *)
+  let path =
+    Filename.concat
+      (Runtime_process_folder.temp_dir ())
+      (Random_id.prefixed ~prefix:"eg-" ~bytes:socket_name_bytes)
   in
-  let endpoint = { address; auth = Random_id.hex ~bytes:auth_bytes } in
+  let socket = Eio.Net.listen ~sw ~backlog:listen_backlog net (`Unix path) in
+  (match transport with
+   | Guest_vsock -> ()
+   | Mounted_socket -> Unix.chmod path mounted_socket_permissions);
+  let info = Unix.lstat path in
+  if info.st_kind <> Unix.S_SOCK || info.st_uid <> Unix.geteuid ()
+  then failwith "egress listener is not a socket owned by the server";
+  let endpoint =
+    { transport
+    ; socket = { path; device = info.st_dev; inode = info.st_ino }
+    ; auth = Random_id.hex ~bytes:auth_bytes
+    }
+  in
   let published = Some endpoint in
   Atomic.set slot published;
   Fun.protect

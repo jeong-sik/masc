@@ -1,8 +1,7 @@
 (** How the runtime names, asks about and stops the container or guest of a
     turn: whether a runtime is a microvm and which backend it declares, the
     Docker exec prefix and the refusal of a microvm guest, whether a container
-    runs, the state probe of a microvm guest, the guest name and its egress
-    proxy port, the binding of a registered identity snapshot, and the stop
+    runs, the state probe of a microvm guest, the guest name, the binding of a registered identity snapshot, and the stop
     and delete of a guest.
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
@@ -40,10 +39,6 @@ val microvm_container_name :
   config:Workspace_utils_backend_setup.config ->
   keeper_name:string ->
   network_mode:Keeper_types_profile_sandbox.network_mode -> string
-
-val bound_tcp_proxy : t -> (int * string) option
-
-val gateway_proxy : t -> string option -> Keeper_sandbox_microvm.policy_proxy option
 
 val keeper_vm_name : t -> string
 

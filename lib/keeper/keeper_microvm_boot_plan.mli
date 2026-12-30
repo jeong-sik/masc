@@ -10,7 +10,9 @@ type guest_mount =
 type network =
   | Network_none
   | Network_inherit
-  | Network_policy of { name : string }
+  | Network_policy of { socket : string }
+      (** no network: the host socket of the lane's proxy, mounted at
+          {!Exec_ssh_protocol.Relay.policy_socket_path} *)
 
 type published_socket =
   { host_path : string  (** where the host connects *)
@@ -18,13 +20,14 @@ type published_socket =
   }
 (** One [container run --publish-socket host_path:guest_path]. *)
 
-(** A capability given back after [Drop_all_capabilities]: the three a guest
-    agent needs to bind its socket as root, remount [/] read-only and drop to
-    the Keeper's ids. *)
+(** A capability given back after [Drop_all_capabilities]: what a guest agent
+    needs to bind its sockets as root, remount [/] read-only and drop to the
+    Keeper's ids. *)
 type capability =
   | Cap_setuid
   | Cap_setgid
   | Cap_sys_admin
+  | Cap_net_bind_service  (** the loopback port of a policy guest's proxy *)
 
 val capability_to_string : capability -> string
 (** The name [container run --cap-add] takes and [container inspect] reports
@@ -45,7 +48,7 @@ type t =
   ; labels : (string * string) list
   }
 (** [environment] and [labels] contain only stable requested values. DNS,
-    policy gateway/port, owner PID and start time belong to boot execution,
+    the proxy variables, owner PID and start time belong to boot execution,
     not to the plan. Credential mount paths are those of the guest snapshot.
     [command] is the exact init process: a nonempty executable followed by its
     arguments. Boot overrides the image entrypoint with that executable.

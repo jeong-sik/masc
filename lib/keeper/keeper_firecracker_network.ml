@@ -6,7 +6,7 @@ open Keeper_turn_sandbox_runtime_start_failure
 type t =
   | Closed
   | Tap of Ipaddr.t
-  | Policy of { socket : Keeper_egress_lane.vsock; auth : string }
+  | Policy of { socket : Keeper_egress_lane.socket; auth : string }
 
 let resolve ~base_path ~keeper_name (mode : Keeper_types_profile_sandbox.network_mode) =
   match mode with
@@ -19,8 +19,8 @@ let resolve ~base_path ~keeper_name (mode : Keeper_types_profile_sandbox.network
      | Error detail -> Error (Network_unexpressible detail))
   | Network_policy ->
     (match Keeper_registry.bound_egress_proxy ~base_path ~keeper_name with
-     | Some { address = Vsock socket; auth } -> Ok (Policy { socket; auth })
-     | None | Some { address = Tcp _; _ } ->
+     | Some { transport = Guest_vsock; socket; auth } -> Ok (Policy { socket; auth })
+     | None | Some { transport = Mounted_socket; _ } ->
        Error (Policy_network_unavailable
          "Firecracker policy needs this Keeper's live vsock proxy. Start its policy lane."))
 ;;
@@ -30,9 +30,7 @@ let fields = function
   | Tap ip -> [ "dns", `String (Ipaddr.to_string ip) ]
   | Policy { socket; auth } ->
     let port = Exec_ssh_protocol.Relay.policy_port in
-    let proxy_url = Egress_proxy_decision.proxy_url
-        ~proxy_auth:(Some auth) ~host:"127.0.0.1" ~port in
-    let env = Egress_proxy_decision.client_env ~proxy_url
+    let env = Keeper_egress_lane.guest_environment ~auth
       |> List.map (fun (key, value) -> key, `String value) in
     [ "dns", `Null
     ; "policy", `Assoc [ "socket", `String socket.path; "port", `Int port; "env", `Assoc env ]
@@ -51,7 +49,7 @@ let check ?host_socket ~base_path ~keeper_name = function
   | None -> Ok ()
   | Some expected ->
     match Keeper_registry.bound_egress_proxy ~base_path ~keeper_name with
-    | Some { address = Vsock socket; _ } when socket == expected ->
+    | Some { transport = Guest_vsock; socket; _ } when socket == expected ->
       (try
          let info = Unix.lstat socket.path in
          if info.st_kind <> Unix.S_SOCK || info.st_dev <> socket.device
@@ -66,6 +64,6 @@ let check ?host_socket ~base_path ~keeper_name = function
        with Unix.Unix_error (error, call, _) ->
          Error (Printf.sprintf "Firecracker policy route unavailable: %s: %s"
            call (Unix.error_message error)))
-    | Some { address = (Tcp _ | Vsock _); _ } | None ->
+    | Some { transport = (Mounted_socket | Guest_vsock); _ } | None ->
       Error "Firecracker policy listener is gone or changed"
 ;;

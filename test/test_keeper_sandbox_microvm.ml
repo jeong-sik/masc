@@ -37,7 +37,7 @@ let probe_mount_args =
 (* Apple's runtime can spell both modes, so a refusal here is a defect in the
    fixture rather than a case the boot argv tests are about. *)
 let apple_network_args ~dns network =
-  match M.network_args_for Backend.Apple_container ~dns ~keeper_name:"probe" ~policy_proxy:None network with
+  match M.network_args_for Backend.Apple_container ~dns network with
   | Ok args -> args
   | Error detail ->
     Alcotest.failf "Apple's runtime refused a network mode it can spell: %s" detail
@@ -156,72 +156,6 @@ let test_closed_network_is_spelled_on_the_command () =
     "an inherit guest is given a resolver"
     true
     (adjacent ~flag:"--dns" ~value:"1.1.1.1" (argv ~network:Profile.Network_inherit ()))
-
-(* The policy network's two reads disagree about [--format json]: [network
-   list] answers a human table without it, while [network inspect] rejects the
-   flag outright ("Unknown option '--format'", container 1.3.1, 2026-09-05)
-   and already answers JSON. #33135 removed the flag from the inspect argv
-   after every policy boot failed at reading the gateway; an argument-
-   consistency cleanup that re-adds it would reintroduce that failure with
-   build and tests both silent, so each argv is pinned as it was measured. *)
-let test_policy_network_inspect_omits_the_flag_list_keeps_it () =
-  let keeper_name = "test-keeper" in
-  match M.policy_network_inspect_argv_for Backend.Apple_container ~keeper_name with
-  | Error detail ->
-    Alcotest.failf "Apple's policy lane refused the inspect argv: %s" detail
-  | Ok inspect ->
-    (match M.policy_network_list_argv_for Backend.Apple_container with
-     | Error detail ->
-       Alcotest.failf "Apple's policy lane refused the list argv: %s" detail
-     | Ok listing ->
-       Alcotest.(check (list string))
-         "inspect carries no --format (container rejects it)"
-         [ "container"; "network"; "inspect"; M.policy_network_name ~keeper_name ]
-         inspect;
-       Alcotest.(check (list string))
-         "list is asked for the machine form"
-         [ "container"; "network"; "list"; "--format"; "json" ]
-         listing);
-  (* The refusal is half the contract: a backend with no policy lane must
-     not grow a network argv silently. *)
-  List.iter
-    (fun backend ->
-       match M.policy_network_inspect_argv_for backend ~keeper_name with
-       | Error message ->
-         Alcotest.(check bool)
-           "non-policy backends refuse by name"
-           true
-           (Astring.String.is_infix ~affix:"microvm_policy_network_unsupported" message)
-       | Ok argv ->
-         Alcotest.failf
-           "%s has no policy lane but built a network inspect argv: %s"
-           (Backend.to_string backend)
-           (String.concat " " argv))
-    [ Backend.Microsandbox; Backend.Nerdctl_kata ]
-;;
-
-let test_policy_gateway_requires_one_strict_ipv4_observation () =
-  List.iter (fun inspect ->
-    match M.policy_network_gateway ~inspect with
-    | Ok gateway -> Alcotest.(check string) "actual IPv4 gateway" "192.0.2.1" gateway
-    | Error detail -> Alcotest.fail detail)
-    [ {|{"status":{"ipv4Gateway":"192.0.2.1"}}|}
-    ; {|[{"status":{"ipv4Gateway":"192.0.2.1"}}]|} ];
-  List.iter (fun inspect ->
-    match M.policy_network_gateway ~inspect with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail "ambiguous or non-IPv4 gateway was admitted")
-    [ "not json"; "[]"
-    ; {|[{"status":{"ipv4Gateway":"192.0.2.1"}},{"status":{"ipv4Gateway":"192.0.2.2"}}]|}
-    ; {|{"status":{"ipv4Gateway":"192.0.2.1"},"status":{"ipv4Gateway":"192.0.2.2"}}|}
-    ; {|{"status":{"ipv4Gateway":"192.0.2.1","ipv4Gateway":"192.0.2.2"}}|}
-    ; {|{"status":{"ipv4Gateway":""}}|}
-    ; {|{"status":{"ipv4Gateway":"proxy.example"}}|}
-    ; {|{"status":{"ipv4Gateway":"999.0.2.1"}}|}
-    ; {|{"status":{"ipv4Gateway":"::1"}}|}
-    ; {|{"status":{"ipv4Gateway":"192.0.2.1:8080"}}|}
-    ; {|{"status":{"ipv4Gateway":null}}|} ]
-;;
 
 let inspect_result status stdout stderr = status, stdout, stderr
 
@@ -388,14 +322,16 @@ let docker_meta ~name =
   ; microvm_backend = None
   }
 
-let with_eio_fs f =
+let with_eio_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Process_eio.init
     ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
     ~proc_mgr:(Eio.Stdenv.process_mgr env)
     ~clock:(Eio.Stdenv.clock env);
-  Fun.protect ~finally:Process_eio.reset_for_testing f
+  Fun.protect ~finally:Process_eio.reset_for_testing (fun () -> f env)
+
+let with_eio_fs f = with_eio_env (fun _env -> f ())
 
 (* Each fixture owns its complete base, including sealed immutable snapshots. *)
 let remove_snapshot_fixture base =
@@ -4334,41 +4270,43 @@ esac
   | Error detail -> Alcotest.fail detail
 ;;
 
-(* A refused fresh boot retains a sealed durable identity until a later
-   authoritative absence cleanup. A new boot invalidates guest shim readiness. *)
-let test_preboot_refusals_retain_durable_identity_and_recheck_shim () =
-  with_eio_fs @@ fun () ->
+(* A policy start without its lane's listener ends before it touches a guest.
+   With one, the guest boots with no network and that listener's socket. The
+   boot fails here, and a failed boot retains a sealed durable identity until a
+   later authoritative absence cleanup. A new boot invalidates guest shim
+   readiness. *)
+let test_policy_boot_needs_its_listener_and_a_failed_boot_keeps_the_identity () =
+  with_eio_env @@ fun env ->
   let module Turn = Masc.Keeper_turn_sandbox_runtime in
-  List.iter (fun policy_listing_fails ->
-    let context = Eio_context.snapshot_state () in
-    let dir = temp_dir "preboot-identity-" in
-    let bin = Filename.concat dir "bin" in
-    let base = Filename.concat dir "base" in
-    List.iter (fun path -> Unix.mkdir path 0o755) [ bin; base ];
-    let cli = Filename.concat bin "container" in
-    let log = Filename.concat dir "calls" in
-    let keeper_name = "preboot-identity" in
-    let masc = Filename.concat base ".masc" in
-    let microvm = Filename.concat masc "microvm" in
-    let shim_dir = Filename.concat microvm "shim" in
-    List.iter (fun path -> Unix.mkdir path 0o755) [ masc; microvm; shim_dir ];
-    let shim = Filename.concat shim_dir M.shim_binary_name in
-    let shim_contents = current_shim_fixture in
-    Out_channel.with_open_bin shim (fun channel -> output_string channel shim_contents);
-    Unix.chmod shim 0o755;
-    (* The first request verifies the current guest generation before policy
-       refuses the boot. A subsequent Boot must invalidate that verification. *)
-    Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name)
-      (fun channel -> output_string channel
-        (Agent_core_sha256.hex shim_contents ^ "  masc-exec-shim\n"));
-    (* Whole seconds round-trip through utimes on both Linux and macOS. *)
-    let timestamp = floor (Unix.stat shim).Unix.st_mtime in
-    Unix.utimes shim timestamp timestamp;
-    let original_shim = Unix.stat shim in
-    Out_channel.with_open_bin cli (fun channel ->
-      Printf.fprintf channel {|#!/bin/sh
+  let module Lane = Masc.Keeper_egress_lane in
+  let context = Eio_context.snapshot_state () in
+  let dir = temp_dir "preboot-identity-" in
+  let bin = Filename.concat dir "bin" in
+  let base = Filename.concat dir "base" in
+  List.iter (fun path -> Unix.mkdir path 0o755) [ bin; base ];
+  let cli = Filename.concat bin "container" in
+  let log = Filename.concat dir "calls" in
+  let keeper_name = "preboot-identity" in
+  let masc = Filename.concat base ".masc" in
+  let microvm = Filename.concat masc "microvm" in
+  let shim_dir = Filename.concat microvm "shim" in
+  List.iter (fun path -> Unix.mkdir path 0o755) [ masc; microvm; shim_dir ];
+  let shim = Filename.concat shim_dir M.shim_binary_name in
+  let shim_contents = current_shim_fixture in
+  Out_channel.with_open_bin shim (fun channel -> output_string channel shim_contents);
+  Unix.chmod shim 0o755;
+  (* The first boot verifies the current guest generation before it fails. A
+     subsequent Boot must invalidate that verification. *)
+  Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name)
+    (fun channel -> output_string channel
+      (Agent_core_sha256.hex shim_contents ^ "  masc-exec-shim\n"));
+  (* Whole seconds round-trip through utimes on both Linux and macOS. *)
+  let timestamp = floor (Unix.stat shim).Unix.st_mtime in
+  Unix.utimes shim timestamp timestamp;
+  let original_shim = Unix.stat shim in
+  Out_channel.with_open_bin cli (fun channel ->
+    Printf.fprintf channel {|#!/bin/sh
 log=%s
-listing_fails=%s
 claims=%s
 keeper=%s
 printf '%%s\n' "$*" >> "$log"
@@ -4399,91 +4337,106 @@ case "$1" in
       exit 0
     fi
     exit 99 ;;
-  network)
-    case "$2" in
-      list) printf '[]\n'; exit "$listing_fails" ;;
-      create) exit 0 ;;
-      inspect) printf '[{"status":{"ipv4Gateway":"192.0.2.1"}}]\n'; exit 0 ;;
-      *) exit 99 ;;
-    esac ;;
   *) exit 99 ;;
 esac
-|} (Filename.quote log) (if policy_listing_fails then "1" else "0")
-        (Filename.quote (M.volume_claim_helper_name ~keeper_name))
-        (Filename.quote keeper_name));
-    Unix.chmod cli 0o755;
-    let previous_path = Sys.getenv "PATH" in
-    Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
-    Fun.protect ~finally:(fun () ->
-      Eio_context.restore_state context;
-      Unix.putenv "PATH" previous_path;
-      remove_snapshot_fixture dir)
-    @@ fun () ->
-    Eio.Switch.run @@ fun sw ->
-    Eio_context.set_switch sw;
-    let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-    (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
-     | Ok () -> ()
-     | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error));
-    let config = Masc.Workspace.default_config base in
-    let meta = { (microvm_meta ~name:keeper_name) with network_mode = Profile.Network_policy } in
-    let runtime = Turn.create ~config ~meta ~image:(Ok "trim-fixture")
-      ~network_mode:Profile.Network_policy () in
-    let expected = if policy_listing_fails then "microvm_policy_network_unreadable"
-      else "microvm_policy_proxy_unknown" in
-    (match Turn.microvm_remote_endpoint ~timeout_sec:5. runtime with
-     | Error detail ->
-       Alcotest.(check bool) "reached the intended pre-boot refusal" true
-         (Astring.String.is_infix ~affix:expected detail)
-     | Ok _ -> Alcotest.fail "a refused policy boot returned an endpoint");
-    let snapshot_path = Masc.Keeper_microvm_github_identity.host_path ~base_path:base ~keeper_name
-        ~backend:Backend.Apple_container ~network_mode:Profile.Network_policy in
-    Alcotest.(check int) "pre-boot failure leaves the immutable snapshot sealed"
-      0o500 (Unix.lstat snapshot_path).Unix.st_perm;
-    let calls = In_channel.with_open_bin log In_channel.input_all
-      |> String.split_on_char '\n' in
-    Alcotest.(check bool) "policy lookup ran after durable snapshot publication" true
-      (List.mem "network list --format json" calls);
-    let runs = List.filter (String.starts_with ~prefix:"run ") calls in
-    let claim_prefix = "run --rm --name " ^ M.volume_claim_helper_name ~keeper_name ^ " " in
-    Alcotest.(check int) "the claims helper reads and adds before the policy refusal" 2
-      (List.length runs);
-    Alcotest.(check bool) "the started helper is the claims helper" true
-      (List.for_all (String.starts_with ~prefix:claim_prefix) runs);
-    Alcotest.(check bool) "current volume source was actually requested" true
-      (List.mem ("volume inspect masc-keeper-work-" ^ keeper_name) calls);
-    (* Rewrite the same inode with equal-length bytes and restore its mtime.
-       A fresh runtime drives the real boot entry again, not just the hash
-       helper; neither branch may admit this changed shim to a guest. *)
-    Out_channel.with_open_bin shim (fun channel -> output_string channel
-      ("#!/bin/sh\nexit 1\n# " ^ this_source_declaration ^ "\n"));
-    Unix.utimes shim original_shim.Unix.st_atime original_shim.Unix.st_mtime;
-    let changed_shim = Unix.stat shim in
-    Alcotest.(check bool) "device/inode/size/mtime are unchanged" true
-      (original_shim.Unix.st_dev = changed_shim.Unix.st_dev
-       && original_shim.Unix.st_ino = changed_shim.Unix.st_ino
-       && original_shim.Unix.st_size = changed_shim.Unix.st_size
-       && original_shim.Unix.st_mtime = changed_shim.Unix.st_mtime);
-    let retry = Turn.create ~config ~meta ~image:(Ok "trim-fixture")
-      ~network_mode:Profile.Network_policy () in
-    (match Turn.microvm_remote_endpoint ~timeout_sec:5. retry with
-     | Error detail ->
-       Alcotest.(check bool) "next boot refuses the rewritten shim before networking" true
-         (Astring.String.is_infix ~affix:(Masc.Keeper_microvm_shim_readiness.error_message
-           (Masc.Keeper_microvm_shim_readiness.Verification_failed
-              (Masc.Keeper_microvm_shim_readiness.Sidecar_rejected "fixture"))) detail)
-     | Ok _ -> Alcotest.fail "equal-metadata rewritten shim was admitted to a guest");
-    let retry_calls = In_channel.with_open_bin log In_channel.input_all
-      |> String.split_on_char '\n' in
-    let retry_runs = List.filter (String.starts_with ~prefix:"run ") retry_calls in
-    (* The retry observes the guest absent, which forgets the earlier
-       verification, so the Boot arm reads the rewritten shim before it
-       claims a volume (#52968): the log has only the first attempt's helpers. *)
-    Alcotest.(check int) "the rejected shim is refused before the claims helper"
-      (List.length runs) (List.length retry_runs);
-    Alcotest.(check bool) "the rejected shim starts no guest or other helper" true
-      (List.for_all (String.starts_with ~prefix:claim_prefix) retry_runs))
-    [ true; false ]
+|} (Filename.quote log)
+      (Filename.quote (M.volume_claim_helper_name ~keeper_name))
+      (Filename.quote keeper_name));
+  Unix.chmod cli 0o755;
+  let previous_path = Sys.getenv "PATH" in
+  Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
+  Fun.protect ~finally:(fun () ->
+    Eio_context.restore_state context;
+    Unix.putenv "PATH" previous_path;
+    remove_snapshot_fixture dir)
+  @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.set_switch sw;
+  let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
+  (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
+   | Ok () -> ()
+   | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error));
+  let config = Masc.Workspace.default_config base in
+  let meta = { (microvm_meta ~name:keeper_name) with network_mode = Profile.Network_policy } in
+  let entry = Masc.Keeper_registry.register_offline ~base_path:base keeper_name meta in
+  let start () =
+    Turn.create ~config ~meta ~image:(Ok "trim-fixture")
+      ~network_mode:Profile.Network_policy ()
+    |> Turn.microvm_remote_endpoint ~timeout_sec:5.
+  in
+  let calls_so_far () =
+    if Sys.file_exists log
+    then In_channel.with_open_bin log In_channel.input_all |> String.split_on_char '\n'
+    else []
+  in
+  (match start () with
+   | Error detail ->
+     Alcotest.(check bool) "the start names the missing listener" true
+       (Astring.String.is_infix ~affix:M.policy_proxy_unknown detail)
+   | Ok _ -> Alcotest.fail "a policy start without a listener returned an endpoint");
+  Alcotest.(check (list string)) "and leaves guests and volumes alone" []
+    (List.filter
+       (fun call ->
+          List.exists (fun prefix -> String.starts_with ~prefix call)
+            [ "run "; "stop "; "delete "; "volume " ])
+       (calls_so_far ()));
+  Lane.with_listener ~net:(Eio.Stdenv.net env) ~transport:Backend.Mounted_socket
+    ~slot:entry.Masc.Keeper_registry_types.egress_proxy
+  @@ fun endpoint _listener ->
+  (match start () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a guest the runtime did not start returned an endpoint");
+  let snapshot_path = Masc.Keeper_microvm_github_identity.host_path ~base_path:base ~keeper_name
+      ~backend:Backend.Apple_container ~network_mode:Profile.Network_policy in
+  Alcotest.(check int) "a failed boot leaves the immutable snapshot sealed"
+    0o500 (Unix.lstat snapshot_path).Unix.st_perm;
+  let calls = calls_so_far () in
+  let runs = List.filter (String.starts_with ~prefix:"run ") calls in
+  let claim_prefix = "run --rm --name " ^ M.volume_claim_helper_name ~keeper_name ^ " " in
+  let helpers, boots = List.partition (String.starts_with ~prefix:claim_prefix) runs in
+  Alcotest.(check int) "the claims helper reads and adds before the boot" 2
+    (List.length helpers);
+  (match boots with
+   | [ boot ] ->
+     List.iter
+       (fun (what, expected) ->
+          Alcotest.(check bool) what true (Astring.String.is_infix ~affix:expected boot))
+       ([ "the guest has no network", " --network none "
+        ; ( "it mounts its own listener's socket"
+          , Printf.sprintf " -v %s:%s:ro " endpoint.Lane.socket.Lane.path
+              Exec_ssh_protocol.Relay.policy_socket_path )
+        ; "its agent may bind the proxy port", " --cap-add CAP_NET_BIND_SERVICE "
+        ]
+        @ List.map
+            (fun (name, value) -> name ^ " names the proxy", Printf.sprintf " %s=%s " name value)
+            (Lane.guest_environment ~auth:endpoint.Lane.auth))
+   | _ -> Alcotest.failf "expected one guest boot, got %d" (List.length boots));
+  Alcotest.(check bool) "current volume source was actually requested" true
+    (List.mem ("volume inspect masc-keeper-work-" ^ keeper_name) calls);
+  (* Rewrite the same inode with equal-length bytes and restore its mtime.
+     A fresh runtime drives the real boot entry again, not just the hash
+     helper; neither branch may admit this changed shim to a guest. *)
+  Out_channel.with_open_bin shim (fun channel -> output_string channel
+    ("#!/bin/sh\nexit 1\n# " ^ this_source_declaration ^ "\n"));
+  Unix.utimes shim original_shim.Unix.st_atime original_shim.Unix.st_mtime;
+  let changed_shim = Unix.stat shim in
+  Alcotest.(check bool) "device/inode/size/mtime are unchanged" true
+    (original_shim.Unix.st_dev = changed_shim.Unix.st_dev
+     && original_shim.Unix.st_ino = changed_shim.Unix.st_ino
+     && original_shim.Unix.st_size = changed_shim.Unix.st_size
+     && original_shim.Unix.st_mtime = changed_shim.Unix.st_mtime);
+  (match start () with
+   | Error detail ->
+     Alcotest.(check bool) "next boot refuses the rewritten shim" true
+       (Astring.String.is_infix ~affix:(Masc.Keeper_microvm_shim_readiness.error_message
+         (Masc.Keeper_microvm_shim_readiness.Verification_failed
+            (Masc.Keeper_microvm_shim_readiness.Sidecar_rejected "fixture"))) detail)
+   | Ok _ -> Alcotest.fail "equal-metadata rewritten shim was admitted to a guest");
+  (* The retry observes the guest absent, which forgets the earlier
+     verification, so the Boot arm reads the rewritten shim before it claims a
+     volume (#52968): the log has only the first attempt's runs. *)
+  Alcotest.(check (list string)) "the rejected shim starts no guest and no helper" runs
+    (List.filter (String.starts_with ~prefix:"run ") (calls_so_far ()))
 ;;
 
 (* #52968. A running guest whose agent was built from another source is
@@ -4904,7 +4857,8 @@ let test_a_guest_mounts_its_own_images_shim_config () =
   let plan sandbox_image =
     let meta = { (microvm_meta ~name:"shim-config-plan") with sandbox_image } in
     let runtime = Masc.Keeper_turn_sandbox_runtime_record.create ~config ~meta ~image:(Ok "fixture:image") () in
-    Masc.Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime ~image:"fixture:image"
+    Masc.Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime
+      ~network:Masc.Keeper_microvm_boot_plan.Network_none ~image:"fixture:image"
       ~guest_size:(guest_size ~memory:"2g" ~cpus:4) ~identity_host_dir:(Filename.concat base_path "identity")
       ~environment:[] ~config_mount:None ~stable_labels:[]
   in
@@ -5588,58 +5542,6 @@ let test_volume_probe_refuses_to_guess () =
        (M.classify_volume_probe ~volume_name:"v" ~inspect:(wexited 3 "" "") ~listing:None))
 ;;
 
-(* Nerdctl retains process-memory boot records under RFC Q7. Its recorded
-   policy route must still match the bound listener; Apple facts/adoption are
-   covered by the durable runtime integration fixtures. *)
-let route = Masc.Keeper_turn_sandbox_runtime.For_testing.policy_route_holds
-
-(* The lane's proxy fiber raised and the port was cleared, but the keeper's
-   lane ran on and the guest booted under it is still up. Adopting it points
-   the keeper at a port nothing holds, and nothing reports that: the guest's
-   connections fail at the socket, so the keeper reads as idle. *)
-let test_a_policy_guest_is_not_adopted_once_its_listener_is_gone () =
-  Alcotest.(check bool)
-    "no listener, no adoption"
-    false
-    (route ~network_mode:Profile.Network_policy ~booted_port:(Some 51_022)
-       ~bound_port:None)
-;;
-
-(* The lane restarted inside this process and rebound. The registry entry is
-   the same one, so the guest is still "ours" by every other test -- but the
-   port moved and its environment did not. *)
-let test_a_rebound_lane_replaces_the_guest_it_no_longer_matches () =
-  Alcotest.(check bool)
-    "a moved port is a different route"
-    false
-    (route ~network_mode:Profile.Network_policy ~booted_port:(Some 51_022)
-       ~bound_port:(Some 51_099));
-  Alcotest.(check bool)
-    "the same port is the same route"
-    true
-    (route ~network_mode:Profile.Network_policy ~booted_port:(Some 51_022)
-       ~bound_port:(Some 51_022));
-  (* A guest this process did not boot has no recorded port. It may be intact,
-     but what it was told is unknown, and unknown is not adoptable. *)
-  Alcotest.(check bool)
-    "an unrecorded guest is not adoptable"
-    false
-    (route ~network_mode:Profile.Network_policy ~booted_port:None
-       ~bound_port:(Some 51_022))
-;;
-
-(* The other two modes carry no proxy address, so there is no route to go
-   stale and this question must not cost them their adoption. *)
-let test_the_other_modes_are_untouched_by_the_route_check () =
-  List.iter
-    (fun mode ->
-       Alcotest.(check bool)
-         (Profile.network_mode_to_string mode ^ " adopts regardless")
-         true
-         (route ~network_mode:mode ~booted_port:None ~bound_port:None))
-    [ Profile.Network_none; Profile.Network_inherit ]
-;;
-
 (* ── The live lane ───────────────────────────────────────────────
 
    These boot a real guest on the real runtime, so they run only when asked
@@ -5778,20 +5680,20 @@ let guest_proxy_env ~name =
      | _ -> None)
 ;;
 
-(* A policy guest carries the lane's proxy port in its environment. The port
-   is ephemeral and the guest is not, so when the lane rebinds the two part
-   and the still-running guest keeps CONNECTing to a port nothing holds --
-   silently, because it fails at the socket. This boots one, moves the port,
-   and asks what the guest is pointed at afterwards. *)
-let test_live_a_moved_proxy_port_replaces_the_guest () =
+(* A policy guest is tied to the listener it was booted under. When the lane
+   makes a new one the still-running guest reaches nothing, silently, because
+   its connections fail at the socket. This boots one, opens another listener,
+   and asks which credential the guest holds afterwards. *)
+let test_live_a_new_listener_replaces_the_guest () =
   if not (live_lane_requested ())
   then ()
   else
-    with_eio_fs @@ fun () ->
+    with_eio_env @@ fun env ->
+    let module Lane = Masc.Keeper_egress_lane in
     let base = temp_dir "microvm_policy_adopt_" in
     let config = Masc.Workspace.default_config base in
     install_shim ~base;
-    let meta = microvm_meta ~name:"adoptport" in
+    let meta = microvm_meta ~name:"adoptlistener" in
     let entry = Masc.Keeper_registry.register_offline ~base_path:base meta.name meta in
     let name =
       Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.microvm_container_name
@@ -5802,57 +5704,34 @@ let test_live_a_moved_proxy_port_replaces_the_guest () =
         (Sys.command
            (Printf.sprintf "container delete --force %s >/dev/null 2>&1"
               (Filename.quote name))
-         : int);
-      ignore
-        (Sys.command
-           (Printf.sprintf "container network delete %s >/dev/null 2>&1"
-              (Filename.quote (M.policy_network_name ~keeper_name:meta.name)))
          : int)
     in
     Fun.protect ~finally:teardown @@ fun () ->
-    let boot () = boot_once ~config ~meta ~network_mode:Profile.Network_policy in
-    let port_the_guest_names () =
-      match guest_proxy_env ~name with
-      | None -> Alcotest.fail "the guest names no HTTPS_PROXY"
-      | Some value -> value
+    let under_a_listener use =
+      Lane.with_listener ~net:(Eio.Stdenv.net env) ~transport:Backend.Mounted_socket
+        ~slot:entry.Masc.Keeper_registry_types.egress_proxy
+        (fun endpoint _listener -> use (List.assoc_opt "HTTPS_PROXY" (Lane.guest_environment ~auth:endpoint.Lane.auth)))
     in
-    let bind port =
-      Atomic.set entry.Masc.Keeper_registry_types.egress_proxy
-        (Some { Masc.Keeper_egress_lane.address = Tcp port; auth = "test-credential" })
+    let boot what =
+      match boot_once ~config ~meta ~network_mode:Profile.Network_policy with
+      | Error detail -> Alcotest.failf "%s did not boot: %s" what detail
+      | Ok _ -> guest_proxy_env ~name
     in
-    bind 51_022;
-    (match boot () with
-     | Error detail -> Alcotest.failf "the policy guest did not boot: %s" detail
-     | Ok _ -> ());
-    let first = port_the_guest_names () in
-    Alcotest.(check bool)
-      "the guest is pointed at the bound port"
-      true
-      (String_util.contains_substring first ":51022");
-    (* The port did not move, so this guest is the right one and adoption is
-       what should happen. If it were replaced here, every turn would pay a
-       VM boot. *)
-    (match boot () with
-     | Error detail -> Alcotest.failf "the second boot failed: %s" detail
-     | Ok _ -> ());
-    Alcotest.(check string)
-      "an unchanged port adopts the guest it already has"
-      first
-      (port_the_guest_names ());
-    (* Now the lane rebound. *)
-    bind 51_099;
-    (match boot () with
-     | Error detail -> Alcotest.failf "the boot after the port moved failed: %s" detail
-     | Ok _ -> ());
-    let after = port_the_guest_names () in
-    Alcotest.(check bool)
-      "a moved port leaves the guest pointed at the new one"
-      true
-      (String_util.contains_substring after ":51099");
-    Alcotest.(check bool)
-      "which means it was replaced, not adopted"
-      true
-      (not (String.equal first after))
+    let first =
+      under_a_listener (fun expected ->
+        let first = boot "the policy guest" in
+        Alcotest.(check (option string)) "the guest names this listener" expected first;
+        (* If it were replaced here, every turn would pay a VM boot. *)
+        Alcotest.(check (option string)) "the same listener adopts the guest it already has"
+          first (boot "the second start");
+        first)
+    in
+    under_a_listener (fun expected ->
+      let after = boot "the start under a new listener" in
+      Alcotest.(check (option string)) "the guest names the new listener" expected after;
+      Alcotest.(check bool) "which means it was replaced, not adopted" false (first = after))
+;;
+
 let test_colliding_guest_names_keep_readiness_scoped () =
   let module Turn = Masc.Keeper_turn_sandbox_runtime in
   let base_a = "/synthetic-workspaces/workspace-36434" in
@@ -6699,238 +6578,6 @@ let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
     (Result.is_error (resolve (fun () -> Error "daemon down")))
 ;;
 
-let test_policy_network_rollback_on_inspect_failure () =
-  with_eio_fs @@ fun () ->
-  let module Turn = Masc.Keeper_turn_sandbox_runtime in
-  let context = Eio_context.snapshot_state () in
-  let dir = temp_dir "policy-rb-" in
-  let bin = Filename.concat dir "bin" in
-  let base = Filename.concat dir "base" in
-  List.iter (fun path -> Unix.mkdir path 0o755) [ bin; base ];
-  let cli = Filename.concat bin "container" in
-  let log = Filename.concat dir "calls" in
-  let keeper_name = "policy-rb" in
-  let masc = Filename.concat base ".masc" in
-  let microvm = Filename.concat masc "microvm" in
-  let shim_dir = Filename.concat microvm "shim" in
-  List.iter (fun path -> Unix.mkdir path 0o755) [ masc; microvm; shim_dir ];
-  let shim = Filename.concat shim_dir M.shim_binary_name in
-  Out_channel.with_open_bin shim (fun channel -> output_string channel current_shim_fixture);
-  Unix.chmod shim 0o755;
-  Out_channel.with_open_bin (Filename.concat shim_dir M.shim_sidecar_name)
-    (fun channel -> output_string channel
-      (Agent_core_sha256.hex current_shim_fixture ^ "  masc-exec-shim\n"));
-  Out_channel.with_open_bin cli (fun channel ->
-    Printf.fprintf channel {|#!/bin/sh
-log=%s
-printf '%%s\n' "$*" >> "$log"
-case "$1" in
-  stop|delete) exit 0 ;;
-  inspect) exit 1 ;;
-  image) printf '[{}]\n'; exit 0 ;;
-  volume)
-    case "$2" in
-      inspect|create|delete) exit 0 ;;
-      list) printf '[]\n'; exit 0 ;;
-      *) exit 99 ;;
-    esac ;;
-  list) printf '[]\n'; exit 0 ;;
-  network)
-    case "$2" in
-      list) printf '[]\n'; exit 0 ;;
-      create) exit 0 ;;
-      inspect) printf 'gateway unavailable\n' >&2; exit 1 ;;
-      delete) exit 0 ;;
-      *) exit 99 ;;
-    esac ;;
-  *) exit 99 ;;
-esac
-|} (Filename.quote log));
-  Unix.chmod cli 0o755;
-  let previous_path = Sys.getenv "PATH" in
-  Unix.putenv "PATH" (bin ^ ":" ^ previous_path);
-  Fun.protect ~finally:(fun () ->
-    Eio_context.restore_state context;
-    Unix.putenv "PATH" previous_path;
-    remove_snapshot_fixture dir)
-  @@ fun () ->
-  Eio.Switch.run @@ fun sw ->
-  Eio_context.set_switch sw;
-  let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-  (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
-   | Ok () -> ()
-   | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error));
-  let config = Masc.Workspace.default_config base in
-  let meta = { (microvm_meta ~name:keeper_name) with network_mode = Profile.Network_policy } in
-  let runtime = Turn.create ~config ~meta ~image:(Ok "trim-fixture")
-    ~network_mode:Profile.Network_policy () in
-  (match Turn.microvm_remote_endpoint ~timeout_sec:5. runtime with
-   | Error detail ->
-     Alcotest.(check bool) "failed on policy network inspect" true
-       (Astring.String.is_infix ~affix:"microvm_policy_network_unreadable" detail)
-   | Ok _ -> Alcotest.fail "inspect failure must fail boot");
-  let calls = In_channel.with_open_bin log In_channel.input_all |> String.split_on_char '\n' in
-  let net_name = M.policy_network_name ~keeper_name in
-  Alcotest.(check bool) "policy network was created" true
-    (List.exists
-       (fun line ->
-          String.starts_with ~prefix:"network create " line
-          && Astring.String.is_infix ~affix:net_name line)
-       calls);
-  Alcotest.(check bool) "newly created policy network was rolled back after inspect failure" true
-    (List.mem ("network delete " ^ net_name) calls);
-  (* Also verify cancellation during gateway_of_network still rolls back via Eio.Cancel.protect. *)
-  let inspect_started = Filename.concat dir "inspect-started" in
-  let cancel_log = Filename.concat dir "calls-cancel" in
-  let cancel_keeper = "policy-rb-c" in
-  Out_channel.with_open_bin cli (fun channel ->
-    Printf.fprintf channel {|#!/bin/sh
-log=%s
-started=%s
-printf '%%s\n' "$*" >> "$log"
-case "$1" in
-  stop|delete) exit 0 ;;
-  inspect) exit 1 ;;
-  image) printf '[{}]\n'; exit 0 ;;
-  volume)
-    case "$2" in
-      inspect|create|delete) exit 0 ;;
-      list) printf '[]\n'; exit 0 ;;
-      *) exit 99 ;;
-    esac ;;
-  list) printf '[]\n'; exit 0 ;;
-  network)
-    case "$2" in
-      list) printf '[]\n'; exit 0 ;;
-      create) exit 0 ;;
-      inspect) : > "$started"; sleep 5; exit 1 ;;
-      delete) exit 0 ;;
-      *) exit 99 ;;
-    esac ;;
-  *) exit 99 ;;
-esac
-|} (Filename.quote cancel_log) (Filename.quote inspect_started));
-  Unix.chmod cli 0o755;
-  let cancel_meta = { (microvm_meta ~name:cancel_keeper) with network_mode = Profile.Network_policy } in
-  let cancel_runtime = Turn.create ~config ~meta:cancel_meta ~image:(Ok "trim-fixture")
-    ~network_mode:Profile.Network_policy () in
-  let rec wait_started n =
-    if Sys.file_exists inspect_started || n <= 0
-    then ()
-    else (
-      Eio_unix.sleep 0.02;
-      wait_started (n - 1))
-  in
-  Eio.Fiber.first
-    (fun () -> ignore (Turn.microvm_remote_endpoint ~timeout_sec:5. cancel_runtime))
-    (fun () -> wait_started 150);
-  Alcotest.(check bool) "reached blocking network inspect before cancelling" true
-    (Sys.file_exists inspect_started);
-  let cancel_calls =
-    In_channel.with_open_bin cancel_log In_channel.input_all |> String.split_on_char '\n'
-  in
-  let cancel_net = M.policy_network_name ~keeper_name:cancel_keeper in
-  Alcotest.(check bool) "cancelled boot created policy network" true
-    (List.exists
-       (fun line ->
-          String.starts_with ~prefix:"network create " line
-          && Astring.String.is_infix ~affix:cancel_net line)
-       cancel_calls);
-  Alcotest.(check bool) "cancelled boot rolled back newly created policy network under Cancel.protect" true
-    (List.mem ("network delete " ^ cancel_net) cancel_calls)
-;;
-
-let test_policy_network_delete_and_sweep_safety () =
-  Alcotest.(check bool)
-    "non-policy network refused"
-    true
-    (Result.is_error
-       (M.policy_network_delete_argv_for Backend.Apple_container ~network_name:"default"));
-  (match
-     M.policy_network_delete_argv_for
-       Backend.Apple_container
-       ~network_name:"masc-egress-policy-orphan"
-   with
-   | Ok [ "container"; "network"; "delete"; "masc-egress-policy-orphan" ] -> ()
-   | Ok argv -> Alcotest.failf "unexpected delete argv: %s" (String.concat " " argv)
-   | Error detail -> Alcotest.fail detail);
-  let networks =
-    ref
-      [ "default"
-      ; M.policy_network_name ~keeper_name:"declared"
-      ; M.policy_network_name ~keeper_name:"busy"
-      ; M.policy_network_name ~keeper_name:"orphan"
-      ]
-  in
-  let deleted = ref [] in
-  let containers_json =
-    Yojson.Safe.to_string
-      (`List
-         [ `Assoc
-             [ "id", `String "masc-keeper-vm-busy-net-policy-abcd1234"
-             ; ( "configuration"
-               , `Assoc
-                   [ ( "labels"
-                     , `Assoc
-                         [ "masc.mcp.component", `String "keeper-sandbox"
-                         ; "masc.mcp.base_path_hash", `String "abcd1234"
-                         ; "masc.mcp.kind", `String "persistent"
-                         ; "masc.mcp.keeper", `String "busy"
-                         ] )
-                   ; "networks", `List [ `Assoc [ "network", `String (M.policy_network_name ~keeper_name:"busy") ] ]
-                   ] )
-             ]
-         ])
-  in
-  let run ~timeout_sec:_ = function
-    | [ "container"; "network"; "list"; "--format"; "json" ] ->
-      let payload =
-        `List (List.map (fun id -> `Assoc [ "id", `String id ]) !networks)
-        |> Yojson.Safe.to_string
-      in
-      Unix.WEXITED 0, payload, ""
-    | [ "container"; "list"; "--all"; "--format"; "json" ] ->
-      Unix.WEXITED 0, containers_json, ""
-    | [ "container"; "network"; "delete"; name ] ->
-      deleted := name :: !deleted;
-      networks := List.filter (fun n -> not (String.equal n name)) !networks;
-      Unix.WEXITED 0, "", ""
-    | argv -> Alcotest.failf "unexpected argv: %s" (String.concat " " argv)
-  in
-  let outcome =
-    Masc.Keeper_turn_sandbox_runtime.sweep_abandoned_apple_policy_networks_with
-      ~run
-      ~timeout_sec:5.0
-      ~protected_keeper_names:[ "declared" ]
-      ~revalidate:(fun () -> Ok ())
-  in
-  Alcotest.(check (list string))
-    "only dead unattached orphan network is deleted"
-    [ M.policy_network_name ~keeper_name:"orphan" ]
-    outcome.removed;
-  Alcotest.(check int) "no sweep failures" 0 (List.length outcome.failed);
-  Alcotest.(check (list string))
-    "declared, busy, and default networks remain"
-    [ "default"
-    ; M.policy_network_name ~keeper_name:"declared"
-    ; M.policy_network_name ~keeper_name:"busy"
-    ]
-    !networks;
-  networks := M.policy_network_name ~keeper_name:"orphan2" :: !networks;
-  let reval_outcome =
-    Masc.Keeper_turn_sandbox_runtime.sweep_abandoned_apple_policy_networks_with
-      ~run
-      ~timeout_sec:5.0
-      ~protected_keeper_names:[ "declared" ]
-      ~revalidate:(fun () -> Error "roster changed")
-  in
-  Alcotest.(check (list string)) "revalidation failure deletes nothing" [] reval_outcome.removed;
-  Alcotest.(check bool)
-    "orphan2 preserved on revalidation failure"
-    true
-    (List.mem (M.policy_network_name ~keeper_name:"orphan2") !networks)
-;;
-
 let () =
   Alcotest.run
     "keeper_sandbox_microvm"
@@ -6968,10 +6615,6 @@ let () =
             test_never_mounts_the_host_playground
         ; Alcotest.test_case "closed network is spelled on the command" `Quick
             test_closed_network_is_spelled_on_the_command
-        ; Alcotest.test_case "policy network inspect omits --format, list keeps it" `Quick
-            test_policy_network_inspect_omits_the_flag_list_keeps_it
-        ; Alcotest.test_case "policy gateway requires one strict IPv4 observation" `Quick
-            test_policy_gateway_requires_one_strict_ipv4_observation
         ; Alcotest.test_case "image probe uses structured evidence" `Quick
             test_image_probe_uses_structured_evidence
         ; Alcotest.test_case "the inspect shape follows the runtime" `Quick
@@ -7011,16 +6654,8 @@ let () =
     ; ( "live"
       , [ Alcotest.test_case "a mode change removes the old guest" `Slow
             test_live_a_mode_change_removes_the_old_guest
-        ; Alcotest.test_case "a moved proxy port replaces the guest" `Slow
-            test_live_a_moved_proxy_port_replaces_the_guest
-        ] )
-    ; ( "adoption"
-      , [ Alcotest.test_case "a policy guest is not adopted once its listener is gone"
-            `Quick test_a_policy_guest_is_not_adopted_once_its_listener_is_gone
-        ; Alcotest.test_case "a rebound lane replaces the guest it no longer matches"
-            `Quick test_a_rebound_lane_replaces_the_guest_it_no_longer_matches
-        ; Alcotest.test_case "the other modes are untouched by the route check"
-            `Quick test_the_other_modes_are_untouched_by_the_route_check
+        ; Alcotest.test_case "a new listener replaces the guest" `Slow
+            test_live_a_new_listener_replaces_the_guest
         ] )
     ; ( "turn"
       , [ Alcotest.test_case "factory resolves to a profile-carrying runtime" `Quick
@@ -7073,8 +6708,8 @@ let () =
             test_boot_confirms_previous_guests_absent_before_provisioning
         ; Alcotest.test_case "warm adoption does not remove other network modes" `Quick
             test_warm_adoption_does_not_remove_other_network_modes
-        ; Alcotest.test_case "pre-boot refusals retain durable identity and recheck shim bytes" `Quick
-            test_preboot_refusals_retain_durable_identity_and_recheck_shim
+        ; Alcotest.test_case "a policy boot needs its listener and a failed boot keeps the identity" `Quick
+            test_policy_boot_needs_its_listener_and_a_failed_boot_keeps_the_identity
         ; Alcotest.test_case "shim travels read-only with its config" `Quick
             test_shim_travels_read_only_with_its_config
         ; Alcotest.test_case "a guest mounts its own image's shim config" `Quick
@@ -7253,10 +6888,6 @@ let () =
             test_a_running_guests_volumes_are_read_from_its_mounts
         ; Alcotest.test_case "resolve_apple_volume_names prefers existing scoped over legacy" `Quick
             test_resolve_apple_volume_names_prefers_scoped_over_legacy
-        ; Alcotest.test_case "policy network newly created before inspect failure rolls back" `Quick
-            test_policy_network_rollback_on_inspect_failure
-        ; Alcotest.test_case "policy network delete and sweep protect declared and attached networks" `Quick
-            test_policy_network_delete_and_sweep_safety
         ] )
     ; ( "guest env"
       , [ Alcotest.test_case

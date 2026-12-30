@@ -275,8 +275,8 @@ let fork_board_attention_worker
    is forked from one place rather than from whichever launch path happened
    to start the keeper.
 
-   Each listener identifies one Keeper. Firecracker connects through a
-   private Unix socket, while a host-only network uses its gateway.
+   Each listener identifies one Keeper and holds a private Unix socket: the
+   Apple guest has it mounted, Firecracker connects to it from vsock.
 
    A keeper not in the policy lane gets no listener. A keeper in it whose
    allowlist cannot be resolved gets none either, and the reason is logged:
@@ -323,9 +323,9 @@ let fork_egress_proxy
          try
            Keeper_egress_lane.with_listener ~net ~transport ~slot:reg.egress_proxy
            @@ fun endpoint socket ->
-           let route = match endpoint.address with
-             | Tcp port -> Printf.sprintf "port=%d" port
-             | Vsock _ -> "transport=vsock" in
+           let route = match endpoint.transport with
+             | Mounted_socket -> "transport=mounted_socket"
+             | Guest_vsock -> "transport=vsock" in
            Log.Keeper.info "egress proxy listening keeper=%s %s rules=%d"
              keeper_name route rule_count;
            Eio.Fiber.first
@@ -334,6 +334,7 @@ let fork_egress_proxy
                    Otherwise shutdown waits on every open tunnel. *)
                 Eio.Switch.run @@ fun serve_sw ->
                 Egress_proxy_net.serve
+                  ~client_stream:(Keeper_egress_lane.client_stream endpoint.transport)
                   ~proxy_auth:(Some endpoint.auth)
                   ~sw:serve_sw
                   ~net

@@ -1,12 +1,10 @@
-open Keeper_types_profile
 open Keeper_turn_sandbox_runtime_work_root
 
 (* Backends without authoritative complete boot facts use a process-owned
    boot record alongside their process-owned credential capability. Apple
    instead compares actual inspect facts and its durable guest snapshot. *)
 type microvm_boot =
-  { policy_port : int option
-  ; image : string
+  { image : string
   ; shim_config_host_dir : string
   ; guest_size : Keeper_microvm_guest_size.t
   }
@@ -40,21 +38,6 @@ let forget_microvm_guest_state ~backend ~container_name =
   Keeper_microvm_shim_readiness.forget ~backend ~guest_name:container_name
 ;;
 
-(* Whether an adoptable policy guest still points at a live listener.
-
-   Only [Network_policy] guests carry a proxy address, so every other mode
-   answers true: there is no route to go stale. *)
-let policy_route_holds ~network_mode ~booted_port ~bound_port =
-  match (network_mode : Keeper_types_profile_sandbox.network_mode) with
-  | Network_none | Network_inherit -> true
-  | Network_policy ->
-    (match booted_port, bound_port with
-     | Some booted, Some bound -> booted = bound
-     (* No record means this process did not boot it, and no bound port means
-        there is nothing to point at. Neither is adoptable. *)
-     | None, _ | _, None -> false)
-;;
-
 type microvm_replacement_reason =
   | Boot_not_recorded
   | Image_changed of
@@ -69,10 +52,6 @@ type microvm_replacement_reason =
   | Cpus_changed of
       { booted : Keeper_microvm_guest_size.cpus
       ; target : Keeper_microvm_guest_size.cpus
-      }
-  | Policy_route_stale of
-      { booted_port : int option
-      ; bound_port : int option
       }
 
 type microvm_adoption =
@@ -89,8 +68,6 @@ let microvm_adoption
       ~image
       ~shim_config_host_dir
       ~(guest_size : Keeper_microvm_guest_size.t)
-      ~network_mode
-      ~bound_port
   =
   match booted with
   | None -> Replace_running_guest [ Boot_not_recorded ]
@@ -118,13 +95,6 @@ let microvm_adoption
                   (Keeper_microvm_guest_size.cpus_count booted_size.cpus)
                   (Keeper_microvm_guest_size.cpus_count guest_size.cpus)))
             (Cpus_changed { booted = booted_size.cpus; target = guest_size.cpus })
-        ; differs
-            (not
-               (policy_route_holds
-                  ~network_mode
-                  ~booted_port:booted.policy_port
-                  ~bound_port))
-            (Policy_route_stale { booted_port = booted.policy_port; bound_port })
         ]
     in
     (match reasons with
@@ -133,7 +103,6 @@ let microvm_adoption
 ;;
 
 let microvm_replacement_reason_to_string reason =
-  let port = Option.fold ~none:"none" ~some:string_of_int in
   match reason with
   | Boot_not_recorded -> "this process has no record of booting it"
   | Image_changed { booted; target } -> Printf.sprintf "image %s -> %s" booted target
@@ -148,8 +117,6 @@ let microvm_replacement_reason_to_string reason =
       "cpus %d -> %d"
       (Keeper_microvm_guest_size.cpus_count booted)
       (Keeper_microvm_guest_size.cpus_count target)
-  | Policy_route_stale { booted_port; bound_port } ->
-    Printf.sprintf "policy proxy port %s -> %s" (port booted_port) (port bound_port)
 ;;
 
 (* Inherited networking needs a guest resolver. The container CLIs take it

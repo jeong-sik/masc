@@ -38,7 +38,7 @@ type apple_boot_failure =
 val apple_turn_start_argv :
   container_name:string -> plan:Keeper_microvm_boot_plan.t ->
   lifecycle_labels:(string * string) list -> dns:string option ->
-  policy_proxy:policy_proxy option -> (string list, apple_boot_failure) result
+  policy_environment:(string * string) list -> (string list, apple_boot_failure) result
 
 val exec_argv_for :
   Keeper_microvm_backend.container ->

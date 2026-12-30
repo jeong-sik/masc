@@ -17,102 +17,12 @@ val unsupported_docker_flags : string list
     unknown option rather than ignoring it, so this list is what a reader
     must weigh when choosing the profile, not a runtime fallback. *)
 
-val policy_network_prefix : string
-
-val policy_network_name : keeper_name:string -> string
-(** The host-only network this keeper's [Network_policy] guest is attached
-    to. One per keeper, not one for the fleet: separate subnets stop a guest
-    from reaching a neighbour's proxy and using its allowlist.
-
-    Every result fits Apple's 63-byte limit and starts and ends with a
-    lowercase alphanumeric character. An original name that is already
-    lowercase, bounded, alphanumeric-ended, and outside the reserved
-    [-<32 lowercase hex>] shape keeps its existing spelling. Other names use
-    a trimmed segment and a 128-bit SHA-256 digest of the original, untrimmed
-    name, preserving identity through case folding, escaping, truncation, and
-    digest-shaped inputs. *)
-
-val boot_plan_network :
-  keeper_name:string
-  -> Keeper_types_profile_sandbox.network_mode
-  -> Keeper_microvm_boot_plan.network
-(** The boot plan's network for a keeper's mode. [Network_policy] names
-    {!policy_network_name}. *)
-
-val policy_network_create_argv_for :
-  Keeper_microvm_backend.t -> keeper_name:string -> (string list, string) result
-(** Create the host-only network the policy lane attaches to. Only the
-    backend that carries the lane answers; the others refuse, so a backend
-    that gained a policy arm without gaining this fails here rather than
-    booting a guest onto a network nobody created. *)
-
-val policy_network_delete_argv_for :
-  Keeper_microvm_backend.t -> network_name:string -> (string list, string) result
-(** Delete a policy network owned by MASC. Refuses non-policy network names
-    and backends without a policy lane. *)
-
-val policy_network_list_argv_for : Keeper_microvm_backend.t -> (string list, string) result
-(** List networks, to see whether {!policy_network_name} already exists. *)
-
-val policy_network_names_of_listing : listing:string -> (string list, string) result
-(** Strictly decode [container network list --format json] and return all
-    network IDs carrying {!policy_network_prefix}. *)
-
-val policy_network_present : keeper_name:string -> listing:string -> (bool, string) result
-(** Whether [container network list --format json] carries
-    {!policy_network_name}. Compared as a decoded [id], so nothing depends on
-    how the CLI spaces a column, and a network whose name contains this one's
-    cannot answer for it.
-
-    Every row must be an object with exactly one nonblank string [id]. A
-    malformed row refuses the listing, including one beside a matching row.
-    Unreadable output cannot establish absence: treating it as absent would
-    drive a create against a network that may already exist, and the guest
-    would then be refused with a message about creation rather than about
-    the listing that could not be read. *)
-
-val attached_policy_networks_of_apple_containers :
-  listing:string -> (string list, string) result
-(** Decode [container list --all --format json] and return every policy network
-    attached to or referenced by any observed container across workspaces. *)
-
-val policy_network_inspect_argv_for :
-  Keeper_microvm_backend.t -> keeper_name:string -> (string list, string) result
-(** Inspect the policy network, to learn the gateway a guest on it reaches
-    the host at.
-
-    Carries no [--format json], unlike {!policy_network_list_argv_for}:
-    [network inspect] rejects the flag and already answers JSON. The two
-    subcommands do not agree, and they were measured rather than assumed. *)
-
-val policy_network_gateway : inspect:string -> (string, string) result
-(** The canonical IPv4 [status.ipv4Gateway] of exactly one inspected network.
-    Accepts a single object or one-element array. Duplicate row/status keys,
-    unknown shapes and non-IPv4 gateways refuse without echoing raw input.
-
-    Read rather than assumed: container assigns the subnet when the network
-    is created, so a compiled-in address would be right only until a host had
-    a network already on it. Absent or unparseable output is an error, not a
-    fallback -- a guest handed the wrong gateway reaches nothing and says
-    nothing about why. *)
-
-type policy_proxy =
-  { gateway : string
-  ; port : int
-  ; proxy_auth : string option
-  }
-(** Where a policy guest's one route is: the gateway it sees the host at,
-    the port its keeper's proxy bound, and the optional per-listener token.
-    Both gateway and port are discovered at boot -- the gateway from the
-    network, the port from the listener -- so neither is a constant. *)
-
-val apple_policy_environment : policy_proxy -> (string * string) list
+val policy_proxy_unknown : string
+(** Why a policy guest whose lane has no listener does not boot. *)
 
 val network_args_for :
   Keeper_microvm_backend.container ->
   dns:string option ->
-  keeper_name:string ->
-  policy_proxy:policy_proxy option ->
   Keeper_types_profile_sandbox.network_mode ->
   (string list, string) result
 (** How one runtime is told to close or open the guest's network.
@@ -127,7 +37,10 @@ val network_args_for :
     [msb] rejects both Docker spellings and has its own: [Network_none] is
     [--no-net]. [Network_inherit] is [Error] rather than an empty argv --
     msb's network with no flag has not been measured, and an omission would
-    be a guess at how open the guest is. *)
+    be a guess at how open the guest is.
+
+    [Network_policy] is [Error] on all three. An Apple policy guest boots
+    through {!apple_turn_start_argv}, whose plan names the listener. *)
 
 val image_present_for :
   Keeper_microvm_backend.t ->
@@ -418,7 +331,7 @@ val microvm_backend_label_key : string
 val apple_turn_start_argv :
   container_name:string -> plan:Keeper_microvm_boot_plan.t ->
   lifecycle_labels:(string * string) list -> dns:string option ->
-  policy_proxy:policy_proxy option -> (string list, apple_boot_failure) result
+  policy_environment:(string * string) list -> (string list, apple_boot_failure) result
 (** The actual Apple Boot projection. Stable labels and every requested
     boot field come from [plan]; its canonical digest labels the same argv.
     DNS and policy route values are execution inputs excluded from the digest.

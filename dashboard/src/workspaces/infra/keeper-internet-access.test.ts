@@ -29,7 +29,8 @@ describe('internet access changed from the list of sandboxes', () => {
   let measured: { readonly at: number; readonly modes: Record<string, string> }
   /** Whether a measurement is running already when one is asked for. */
   let busy: boolean
-  /** How many measurements the server began. */
+  /** How many measurements the server was asked for, and how many it began. */
+  let asked: number
   let begun: number
 
   beforeEach(() => {
@@ -41,6 +42,7 @@ describe('internet access changed from the list of sandboxes', () => {
     files = { apple: 'none', listed: 'policy', micro: 'none', fire: 'inherit', dock: 'inherit' }
     measured = { at: 1_760_000_000, modes: { ...files } }
     busy = false
+    asked = 0
     begun = 0
     fetchSchema.mockReset().mockImplementation(async (target: string) => {
       const keeper = target.replace('keeper:', '')
@@ -67,6 +69,7 @@ describe('internet access changed from the list of sandboxes', () => {
         new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
       const url = String(input)
       if (url === '/api/v1/infra/sandboxes/probe') {
+        asked += 1
         if (!busy) begun += 1
         return answer({ schema_version: 2, data: { accepted: true, refresh_started: !busy, scope: 'all' } })
       }
@@ -109,7 +112,9 @@ describe('internet access changed from the list of sandboxes', () => {
     const { isOpen, press, readAgain } = open()
     busy = true
     await press('apple')
-    await vi.waitFor(() => expect(files.apple).toBe('inherit'))
+    // Asked for after the save, while the other one still runs.
+    await vi.waitFor(() => expect(asked).toBe(1))
+    expect(files.apple).toBe('inherit')
     expect(postPatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       target: 'keeper:apple', expectedSha256: 'sha-apple', dryRun: false,
     }))

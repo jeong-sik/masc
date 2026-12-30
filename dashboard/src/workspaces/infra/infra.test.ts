@@ -428,7 +428,7 @@ describe('workspaces/infra', () => {
     expect(text).not.toContain('소켓 정상')
     expect(text).toContain('불일치')
     expect(text).toContain('Apple 컨테이너 · 2코어 · 2048MiB')
-    expect(container.querySelector<HTMLSelectElement>('[data-testid="sandbox-microvm"] select')?.value).toBe('none')
+    expect(container.querySelector('[data-testid="sandbox-microvm"] [role="switch"]')?.getAttribute('aria-checked')).toBe('false')
     // SSH pool OCaml wire fields rendered cleanly
     expect(text).toContain('mac-worker-1')
     expect(text).toContain('dancer@127.0.0.1:2222')

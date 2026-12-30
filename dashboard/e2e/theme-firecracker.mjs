@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { entityPath, keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import {
@@ -166,6 +167,32 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   assert.equal(terminal.keys, 'pwd\r\x03')
 }
 
+/** The rest of what a Keeper's work tab reads, for one that has done nothing yet. */
+async function restOfWorkTab(page, keeper, now) {
+  const headers = { 'x-masc-sse-instance-id': observerHeaders['x-masc-sse-instance-id'] }
+  const reads = {
+    [`/api/v1/keepers/${keeper}/forks`]: {
+      schema: 'masc.keeper-forks.dashboard.v2', keeper, view: 'recent', journal: 'absent',
+      outstanding: { total: 0, awaiting_snapshot: 0, waiting: 0, occupied: 0, awaiting_handoff: 0, held_destinations: 0 },
+      sampled_at: now, first_waiting_at: null, turn_log: 'not_needed', rows: [], next_before: null,
+    },
+    [`/api/v1/keepers/${keeper}/operator-note`]: { keeper, pending: true, note: {
+      text: '빌드 결과를 먼저 알려 주세요.', created_by: 'example', created_at: now, consumed_at: null, consumed_turn: null,
+    } },
+    [`/api/v1/keepers/${keeper}/tool-calls`]: { keeper, count: 0, entries: [] },
+    [`/api/v1/keepers/${keeper}/tool-stats`]: { keeper, window_hours: 24, tools: [] },
+  }
+  await page.route(url => url.pathname in reads, route =>
+    route.fulfill({ headers, json: reads[new URL(route.request().url()).pathname] }))
+  await page.route(url => url.pathname === '/api/v1/dashboard/execute-output/' + keeper, route =>
+    route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'no_task', keeper })}\n\n` }))
+  await page.route(url => graphqlOperation(url.href) === 'KeeperLinkedTasksApiQuery', route =>
+    route.fulfill({ headers, json: { data: { tasks: {
+      __typename: 'TasksSnapshot', currentTasks: [],
+      backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+    } } } }))
+}
+
 // Only builder has a declared binding. Researcher's request lineage still
 // needs to be visible when the independent fleet has no matching Keeper.
 export async function checkFirecracker({ page, size, capture, choose, terminal }) {
@@ -286,6 +313,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   for (const [keeper, sandbox] of Object.entries(own)) {
     await page.route(url => isKeeperSandboxGqlUrl(url.href, keeper), route =>
       route.fulfill({ json: keeperSandboxFoundGqlBody({ keeper, measuredAtUnix: now, ...sandbox }) }))
+    await restOfWorkTab(page, keeper, now)
     await page.evaluate(path => { location.hash = path }, keeperPath(keeper, 'work-sandbox'))
     const box = page.getByTestId('keeper-internet')
     const toggle = box.getByRole('switch', { name: keeper + ' 인터넷 접근' })

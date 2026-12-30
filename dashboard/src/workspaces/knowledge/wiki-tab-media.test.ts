@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { storedUpload } from '../../test-support/attachment-upload'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { html } from '../../lib/html'
@@ -32,24 +33,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function makeAttachmentResponse(sha: string, width = 320, height = 200): Response {
-  const id = `att_${sha}`
-  return jsonResponse({
-    ok: true,
-    data: {
-      id,
-      attachment_id: id,
-      sha256: sha,
-      url: `/api/v1/attachments/${id}`,
-      mime_type: 'image/png',
-      kind: 'image',
-      bytes: PNG_BYTES.byteLength,
-      width,
-      height,
-      origin: 'user_upload',
-      retention: 'durable',
-    },
-  }, 201)
+function makeAttachmentResponse(init: RequestInit | undefined, sha: string, width = 320, height = 200): Response {
+  return storedUpload(init, {
+    attachment_id: `att_${sha}`, mime_type: 'image/png', kind: 'image', width, height,
+  })
 }
 
 async function flushUi(ticks = 6): Promise<void> {
@@ -101,7 +88,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
     const url = String(input)
     if (url === '/api/v1/attachments' && init?.method === 'POST') {
       if (uploadHandler) return uploadHandler(init)
-      return makeAttachmentResponse(VALID_SHA)
+      return makeAttachmentResponse(init, VALID_SHA)
     }
     if (isPublishedArtifactsListGqlUrl(url)) {
       return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
@@ -334,6 +321,27 @@ describe('WikiTab authoring productivity UX', () => {
     expect((uploadCall![1]?.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 
+  it('inserts a download link when a pasted PNG reuses an opaque document', async () => {
+    const fetchMock = makeWikiMocks(init => storedUpload(init, {
+      attachment_id: `att_${VALID_SHA}`, mime_type: 'application/octet-stream',
+      origin: 'tool_capture', filename: 'earlier.bin', kind: 'document',
+    }))
+    globalThis.fetch = fetchMock
+    const textarea = await enterWikiEditor()
+    textarea.value = 'File '
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    textarea.focus()
+    textarea.setSelectionRange(5, 5)
+    textarea.dispatchEvent(new Event('select', { bubbles: true }))
+    await flushUi(2)
+    const png = new File([PNG_BYTES], 'original.png', { type: 'image/png' })
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [png], items: [], types: ['Files'] } })
+    textarea.dispatchEvent(paste)
+    await vi.waitFor(() => expect(textarea.value).toBe(`File [original.png](${VALID_ATT_URL})`))
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/v1/attachments' && init?.method === 'POST')).toHaveLength(1)
+  })
+
   it('shows drag-and-drop overlay, uploads dropped image, and rejects SVG with an explicit error', async () => {
     const fetchMock = makeWikiMocks()
     globalThis.fetch = fetchMock
@@ -414,10 +422,10 @@ describe('WikiTab authoring productivity UX', () => {
     const sha1 = '1'.repeat(64)
     const sha2 = '2'.repeat(64)
     let uploadCallCount = 0
-    const fetchMock = makeWikiMocks(() => {
+    const fetchMock = makeWikiMocks(init => {
       uploadCallCount += 1
       const sha = uploadCallCount === 1 ? sha1 : sha2
-      return makeAttachmentResponse(sha, 100, 100)
+      return makeAttachmentResponse(init, sha, 100, 100)
     })
     globalThis.fetch = fetchMock
     const textarea = await enterWikiEditor()

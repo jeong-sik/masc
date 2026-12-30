@@ -29,12 +29,15 @@ import {
   isWorkspaceAttachmentId,
   isWorkspaceAttachmentPath,
   isWorkspaceMediaPath,
+  isWorkspaceMediaSha256,
   isWorkspaceRasterMime,
 } from '../lib/keeper-media'
 import { parseUrl } from '../lib/parse-url'
 import { err, ok, type Result } from '../lib/result'
 import { formatBytes } from '../workspaces/settings/settings-number-format'
-import { isRecord } from '../lib/type-guards'
+import { isNonBlank, isRecord } from '../lib/type-guards'
+import { uuidV7 } from '../lib/uuid'
+import { ALLOWED_AUDIO_TYPES, ALLOWED_IMAGE_TYPES, ALLOWED_TEXT_TYPES, ALLOWED_VIDEO_TYPES } from '../lib/attachment-mimes'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
 
 export type AttachmentKind = 'image' | 'audio' | 'video' | 'document'
@@ -386,10 +389,51 @@ function tooLargeMessage(limit: number): string {
 export interface UploadAttachmentOptions {
   readonly filename?: string
   readonly mimeType?: string
-  readonly retention?: 'durable' | 'ephemeral'
   readonly signal?: AbortSignal
-  readonly onProgress?: (percent: number) => void
+  /** Fetch exposes no upload progress. Only a confirmed save reports completion. */
+  readonly onProgress?: (percent: 100) => void
   readonly fetchImpl?: typeof fetch
+}
+
+function storedKind(mime: string): AttachmentKind | null {
+  // A new public upload cannot create an opaque file, but a previous
+  // internal capture of the same bytes keeps its stored format.
+  if (mime === 'application/octet-stream') return 'document'
+  if (ALLOWED_IMAGE_TYPES.includes(mime)) return 'image'
+  if (ALLOWED_AUDIO_TYPES.includes(mime)) return 'audio'
+  if (ALLOWED_VIDEO_TYPES.includes(mime)) return 'video'
+  if (ALLOWED_TEXT_TYPES.includes(mime)
+    || DOCUMENT_FORMATS.some(fmt => DOCUMENT_FORMAT_WIRE_MIME[fmt] === mime)) return 'document'
+  return null
+}
+
+function dimension(value: unknown): value is number | null {
+  return value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+}
+
+/** Unlike a history reference, a new receipt needs a complete stored record.
+ * Deduplication can preserve a previous name and origin for these bytes. */
+function uploadReceipt(body: unknown, uploadId: string, size: number): AttachmentRef | null {
+  if (!isRecord(body) || body.ok !== true || body.upload_id !== uploadId || 'error' in body
+    || 'error_code' in body || 'success' in body || !isRecord(body.data)) return null
+  const data = body.data
+  if (!isWorkspaceAttachmentId(data.id) || !isWorkspaceMediaSha256(data.sha256) || data.id !== `att_${data.sha256}`
+    || data.attachment_id !== data.id || data.url !== attachmentUrlForId(data.id)
+    || !Number.isSafeInteger(size) || size < 1 || data.bytes !== size
+    || data.retention !== 'durable' || !isNonBlank(data.mime_type)
+    || !dimension(data.width) || !dimension(data.height)
+    || !(data.filename === null || isNonBlank(data.filename))
+    || !(data.origin === 'user_upload' || data.origin === 'connector_inbound'
+      || data.origin === 'tool_capture' || data.origin === 'model_generated')
+    || typeof data.created_at_unix !== 'number' || !Number.isFinite(data.created_at_unix)
+    || data.created_at_unix < 0) return null
+  const kind = storedKind(data.mime_type)
+  if (kind === null || data.kind !== kind) return null
+  return {
+    id: data.id, attachment_id: data.attachment_id, sha256: data.sha256, url: data.url,
+    mime_type: data.mime_type, kind, bytes: size, retention: 'durable', origin: data.origin,
+    created_at_unix: data.created_at_unix, filename: data.filename, width: data.width, height: data.height,
+  }
 }
 
 function interrupted(epoch: number, signal: AbortSignal | undefined, action: 'upload' | 'read'): ApiError | null {
@@ -454,18 +498,21 @@ export async function uploadAttachment(
 
   const transfer = attachmentTransfer(opts.signal, 'upload')
   const executeOnce = async (): Promise<Result<AttachmentRef, ApiError>> => {
+    let uploadId: string
+    try {
+      uploadId = uuidV7()
+    } catch {
+      return err({ kind: 'validation', status: null, code: 'upload_id_unavailable',
+        message: '업로드 요청을 식별할 수 없어 파일을 보내지 않았습니다.', retryable: false })
+    }
     const extra: Record<string, string> = {
+      'X-Masc-Upload-Id': uploadId,
       Accept: 'application/json',
       'Content-Type': resolvedMime,
     }
     if (filename && filename.trim()) {
       extra['X-Filename'] = encodeFilenameHeader(filename)
     }
-    if (opts.retention) {
-      extra['X-Retention'] = opts.retention
-    }
-
-    opts.onProgress?.(15)
     const beforeSend = transfer.interruption()
     if (beforeSend) return err(beforeSend)
     let response: Response
@@ -484,8 +531,8 @@ export async function uploadAttachment(
         kind: 'network',
         status: null,
         code: 'network_error',
-        message: '네트워크 오류로 업로드에 실패했습니다.',
-        retryable: true,
+        message: '연결이 끊겨 파일 저장 여부를 확인하지 못했습니다.',
+        retryable: false,
         cause,
       })
     }
@@ -512,19 +559,14 @@ export async function uploadAttachment(
       return err(classifyUploadFailure(response.status, parsedBody))
     }
 
-    const payload = isRecord(parsedBody) && parsedBody.ok === true && isRecord(parsedBody.data)
-      ? parsedBody.data
-      : isRecord(parsedBody) && isRecord(parsedBody.data)
-        ? parsedBody.data
-        : parsedBody
-
-    const decoded = decodeAttachmentRef(payload)
+    const decoded = response.status === 201 && !response.redirected
+      ? uploadReceipt(parsedBody, uploadId, file.size) : null
     if (!decoded) {
       return err({
         kind: 'decode',
         status: response.status,
         code: 'invalid_attachment_ref',
-        message: '서버가 올바른 첨부 참조(AttachmentRef)를 반환하지 않았습니다.',
+        message: '이 파일의 저장 결과를 확인하지 못했습니다. 첨부하지 않았습니다.',
         retryable: false,
       })
     }

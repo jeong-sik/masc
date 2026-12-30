@@ -1,3 +1,4 @@
+import { storedUpload } from '../../test-support/attachment-upload'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as images from '../../components/attachments/validation'
@@ -30,7 +31,7 @@ let studio: ReturnType<typeof designStudio>
 let messages: Record<string, unknown>[]
 let uploads: unknown[]
 let respond: (body: Record<string, unknown>) => Response
-let upload: () => Response | Promise<Response>
+let upload: (init?: RequestInit) => Response | Promise<Response>
 let allowed: boolean
 let install: string
 
@@ -49,7 +50,7 @@ beforeEach(() => {
       { ...pin, id: 6, say: '색이 많습니다', who: 'scout' },
     ],
   }] })
-  upload = () => Response.json(attachment)
+  upload = init => storedUpload(init, { ...attachment, kind: 'image' })
   respond = body => chatResponse([chatFrame(runStarted({ operationId: String(body.request_id), state: 'Queued', queuedCount: 1 }))])
   vi.spyOn(images, 'readImageDimensions').mockResolvedValue({ width: 780, height: 1688 })
   vi.spyOn(images, 'createLocalPreviewUrl').mockReturnValue('blob:board-review')
@@ -61,7 +62,7 @@ beforeEach(() => {
     }))
     const path = new URL(url, 'https://dashboard.invalid').pathname
     if (path === '/api/v1/attachments/limits') return Response.json({ data: { max_bytes: 2048, max_video_bytes: 2048 } })
-    if (path === '/api/v1/attachments') { uploads.push(init?.body); return upload() }
+    if (path === '/api/v1/attachments') { uploads.push(init?.body); return upload(init) }
     if (path === '/api/v1/keepers/chat/stream') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       messages.push(body)
@@ -394,8 +395,10 @@ it('lets a different request go out after a lost response without replaying the 
 })
 
 it('does not pass a pending attachment, reference or message to another session', async () => {
-  let finish!: (response: Response) => void
-  upload = () => new Promise<Response>(resolve => { finish = resolve })
+  let finish!: () => void
+  upload = init => new Promise<Response>(resolve => {
+    finish = () => resolve(storedUpload(init, { ...attachment, kind: 'image' }))
+  })
   openDraft()
   await bringReference()
   await ask()
@@ -405,7 +408,7 @@ it('does not pass a pending attachment, reference or message to another session'
   await act(async () => {
     authSession.value = makeSignedInSession({ accountId: 'other-account' })
     bumpSessionEpoch()
-    finish(Response.json(attachment))
+    finish()
   })
   await screen.findByRole('button', { name: '화면 가져오기' })
   expect(screen.queryByRole('link', { name: /원본 열기/ })).toBeNull()

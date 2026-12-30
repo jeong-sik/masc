@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { html } from '../../lib/html'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -459,28 +460,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         uploadCount += 1
         const hex = String(uploadCount).repeat(64).slice(0, 64)
         const attId = `att_${hex}`
-        return Promise.resolve(
-          jsonResponse(
-            {
-              ok: true,
-              data: {
-                id: attId,
-                attachment_id: attId,
-                sha256: hex,
-                url: `/api/v1/attachments/${attId}`,
-                mime_type: 'image/png',
-                kind: 'image',
-                bytes: 16,
-                width: 1,
-                height: 1,
-                filename: `shot-${uploadCount}.png`,
-                origin: 'user_upload',
-                retention: 'durable',
-              },
-            },
-            201,
-          ),
-        )
+        return Promise.resolve(storedUpload(init, {
+          attachment_id: attId, mime_type: 'image/png', kind: 'image', width: 1, height: 1,
+          filename: `shot-${uploadCount}.png`,
+        }))
       }
       if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
         const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>

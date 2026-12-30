@@ -4,7 +4,7 @@
  * - File picker (`ATTACHMENT_INPUT_ACCEPT`: images, 9-format PDF/HWP/Office documents,
  *   text files, audio/MIDI, and video), clipboard paste (`onPaste`), and drag-and-drop (`onDrop`
  *   with visual drag-over highlight).
- * - Immediate upload to `POST /api/v1/attachments` with upload progress, retry on error,
+ * - Immediate upload to `POST /api/v1/attachments` with completion state, retry on error,
  *   and thumbnail preview chip tray (`<img>` or format badge + dimensions + filename + size + remove `×`).
  */
 
@@ -55,7 +55,6 @@ export interface ComposerAttachmentItem {
   readonly height: number | null
   readonly previewUrl: string | null
   readonly status: 'uploading' | 'ready' | 'error'
-  readonly progress: number
   readonly error: string | null
   readonly ref: AttachmentRef | null
 }
@@ -77,7 +76,6 @@ export function uploadedItem(ref: AttachmentRef): ComposerAttachmentItem {
     height: ref.height ?? null,
     previewUrl: ref.kind === 'image' ? resolveWorkspaceUrl(ref.url) : null,
     status: 'ready',
-    progress: 100,
     error: null,
     ref,
   }
@@ -176,7 +174,7 @@ export function AttachmentComposer({
         onChangeRef.current((prev) =>
           prev.map((cur) =>
             abortedIds.has(cur.localId) && cur.status === 'uploading'
-              ? { ...cur, status: 'error', progress: 0, error: '업로드가 중단되었습니다. 다시 시도하거나 제거하세요.' }
+              ? { ...cur, status: 'error', error: '업로드가 중단되었습니다. 다시 시도하거나 제거하세요.' }
               : cur,
           ),
         )
@@ -251,12 +249,6 @@ export function AttachmentComposer({
       filename: item.filename,
       mimeType: item.mimeType,
       signal: ctrl.signal,
-      onProgress: (pct) => {
-        if (!mountedRef.current || ctrl.signal.aborted) return
-        onChange((prev) =>
-          prev.map((cur) => (cur.localId === item.localId ? { ...cur, progress: pct } : cur)),
-        )
-      },
     }).then((res) => {
       if (controllersRef.current.get(item.localId) === ctrl) {
         controllersRef.current.delete(item.localId)
@@ -271,7 +263,7 @@ export function AttachmentComposer({
           onChange((prev) =>
             prev.map((cur) =>
               cur.localId === item.localId
-                ? { ...cur, status: 'error', progress: 0, error: res.error.message, ref: null }
+                ? { ...cur, status: 'error', error: res.error.message, ref: null }
                 : cur,
             ),
           )
@@ -285,7 +277,8 @@ export function AttachmentComposer({
             ? {
                 ...cur,
                 status: 'ready',
-                progress: 100,
+                kind: ref.kind,
+                mimeType: ref.mime_type,
                 error: null,
                 ref,
                 width: ref.width ?? cur.width,
@@ -333,7 +326,6 @@ export function AttachmentComposer({
         height: null,
         previewUrl,
         status: 'uploading',
-        progress: 5,
         error: null,
         ref: null,
       }
@@ -370,7 +362,7 @@ export function AttachmentComposer({
     onChange((prev) =>
       prev.map((cur) =>
         cur.localId === item.localId
-          ? { ...cur, status: 'uploading', progress: 5, error: null }
+          ? { ...cur, status: 'uploading', error: null }
           : cur,
       ),
     )
@@ -489,9 +481,9 @@ export function AttachmentComposer({
                   <div className="att-chip-name" title=${item.filename}>${item.filename}</div>
                   <div className="att-chip-meta mono">
                     ${item.status === 'uploading'
-                      ? `업로드 중… ${item.progress}%`
+                      ? '업로드 중…'
                       : uploadFailed(item)
-                        ? '업로드 실패'
+                        ? '첨부 안 됨'
                         : metaLine || item.mimeType}
                   </div>
                 </div>
@@ -526,7 +518,7 @@ export function AttachmentComposer({
           ${failures.map(item => html`
             <div key=${item.localId}>${item.filename} · ${item.error ?? '업로드 실패'}</div>
           `)}
-          업로드에 실패한 첨부 파일을 재시도하거나 제거한 뒤 전송하세요.
+          첨부하지 못한 파일을 다시 올리거나 제거한 뒤 전송하세요.
         </div>
       `}
 

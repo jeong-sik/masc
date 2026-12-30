@@ -14,12 +14,9 @@ import {
   type AttachmentKind,
 } from '../../api/attachments'
 
-export const ALLOWED_IMAGE_TYPES: readonly string[] = [
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]
+import { ALLOWED_AUDIO_TYPES, ALLOWED_IMAGE_TYPES, ALLOWED_TEXT_TYPES, ALLOWED_VIDEO_TYPES } from '../../lib/attachment-mimes'
+
+export { ALLOWED_AUDIO_TYPES, ALLOWED_IMAGE_TYPES, ALLOWED_TEXT_TYPES, ALLOWED_VIDEO_TYPES }
 
 export const ALLOWED_DOCUMENT_TYPES: readonly string[] = DOCUMENT_FORMATS.map(
   (fmt) => DOCUMENT_FORMAT_WIRE_MIME[fmt],
@@ -28,36 +25,6 @@ export const ALLOWED_DOCUMENT_TYPES: readonly string[] = DOCUMENT_FORMATS.map(
 export const ALLOWED_DOCUMENT_EXTENSIONS: readonly string[] = DOCUMENT_FORMATS.map(
   (fmt) => DOCUMENT_FORMAT_EXTENSIONS[fmt],
 )
-
-export const ALLOWED_AUDIO_TYPES: readonly string[] = [
-  'audio/mpeg',
-  'audio/wav',
-  'audio/ogg',
-  'audio/midi',
-  'audio/mp4',
-  'audio/webm',
-]
-
-export const ALLOWED_VIDEO_TYPES: readonly string[] = [
-  'video/mp4',
-  'video/webm',
-  'video/quicktime',
-]
-
-/**
- * The MIME types the attachment store keeps text under (`Text_format.wire_mime`
- * in `lib/media_format/text_format.ml`). There is no `text/*` wildcard; the
- * server checks the bytes as UTF-8 text again.
- */
-export const ALLOWED_TEXT_TYPES: readonly string[] = [
-  'text/plain',
-  'text/csv',
-  'text/tab-separated-values',
-  'text/markdown',
-  'application/json',
-  'text/yaml',
-  'application/toml',
-]
 
 /** Source code types, which the store keeps as `text/plain` (`Text_format.of_mime`). */
 const SOURCE_TEXT_TYPES: readonly string[] = [

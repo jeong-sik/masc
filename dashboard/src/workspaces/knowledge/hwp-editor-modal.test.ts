@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { useState } from 'react'
@@ -182,23 +183,10 @@ describe('<HwpEditorModal>', () => {
           contentType: headers.get('Content-Type'),
           xFilename: headers.get('X-Filename'),
         })
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            data: {
-              id: NEW_ID,
-              attachment_id: NEW_ID,
-              sha256: NEW_SHA,
-              url: `/api/v1/attachments/${NEW_ID}`,
-              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
-              kind: 'document',
-              bytes: 6,
-              filename: '공문-edited.hwpx',
-              origin: 'user_upload',
-            },
-          }),
-          { status: 201, headers: { 'Content-Type': 'application/json' } },
-        )
+        return storedUpload(init, {
+          attachment_id: NEW_ID, mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx, kind: 'document',
+          filename: '공문-edited.hwpx',
+        })
       }
       if (method === 'GET' && url.includes(`/api/v1/attachments/${NEW_ID}`)) {
         downloadFetchCount += 1
@@ -314,22 +302,10 @@ describe('<HwpEditorModal>', () => {
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            data: {
-              id: NEW_ID,
-              attachment_id: NEW_ID,
-              sha256: NEW_SHA,
-              url: `/api/v1/attachments/${NEW_ID}`,
-              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwp,
-              kind: 'document',
-              bytes: 6,
-              filename: '기안서-edited.hwp',
-            },
-          }),
-          { status: 201, headers: { 'Content-Type': 'application/json' } },
-        )
+        return storedUpload(init, {
+          attachment_id: NEW_ID, mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwp, kind: 'document',
+          filename: '기안서-edited.hwp',
+        })
       }
       return new Response(null, { status: 404 })
     })
@@ -455,23 +431,10 @@ describe('<HwpEditorModal>', () => {
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            data: {
-              id: NEW_ID,
-              attachment_id: NEW_ID,
-              sha256: NEW_SHA,
-              url: `/api/v1/attachments/${NEW_ID}`,
-              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
-              kind: 'document',
-              bytes: 6,
-              filename: '공문-edited.hwpx',
-              origin: 'user_upload',
-            },
-          }),
-          { status: 201, headers: { 'Content-Type': 'application/json' } },
-        )
+        return storedUpload(init, {
+          attachment_id: NEW_ID, mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx, kind: 'document',
+          filename: '공문-edited.hwpx',
+        })
       }
       return new Response(null, { status: 404 })
     })

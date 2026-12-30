@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { storedUpload } from '../../test-support/attachment-upload'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { webcrypto } from 'node:crypto'
 import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -96,11 +97,6 @@ async function submitText(text: string, label = 'Discord로 보내기') {
 
 const attachmentId = (n: number) => `att_${n.toString(16).padStart(64, '0')}`
 
-function uploaded(id: string, mimeType: string, kind: string): Response {
-  return json({ ok: true, data: {
-    id, attachment_id: id, url: `/api/v1/attachments/${id}`, mime_type: mimeType, kind, bytes: 4,
-  } }, 201)
-}
 
 async function pick(...names: string[]) {
   const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!
@@ -119,7 +115,12 @@ const sendButton = () => button('Discord로 보내기')
 function server(reply: (path: string, body: Record<string, unknown>) => Response) {
   let uploads = 0
   const fetch = vi.fn(async (path: string, init: RequestInit) => {
-    if (path.endsWith('/api/v1/attachments')) return uploaded(attachmentId(++uploads), 'application/pdf', 'document')
+    if (path.endsWith('/api/v1/attachments/limits')) return new Response(null, { status: 404 })
+    if (path.endsWith('/api/v1/attachments')) {
+      const midi = init.body instanceof Blob && init.body.type === 'audio/midi'
+      return storedUpload(init, { attachment_id: attachmentId(++uploads),
+        mime_type: midi ? 'audio/midi' : 'application/pdf', kind: midi ? 'audio' : 'document' })
+    }
     return reply(path, JSON.parse(init.body as string))
   })
   vi.stubGlobal('fetch', fetch)
@@ -436,9 +437,7 @@ describe('Dashboard Discord reply', () => {
     const id = `att_${'a'.repeat(64)}`
     const send = vi.fn(async (path: string, init: RequestInit) => {
       if (path.endsWith('/api/v1/attachments')) {
-        return json({ ok: true, data: {
-          id, attachment_id: id, url: `/api/v1/attachments/${id}`, mime_type: 'audio/ogg', kind: 'audio', bytes: 4,
-        } }, 201)
+        return storedUpload(init, { attachment_id: id, mime_type: 'audio/ogg', kind: 'audio' })
       }
       const { operation_id } = JSON.parse(init.body as string)
       return json(receipt(operation_id, { state: 'delivered', message_id: '402' }), 200)

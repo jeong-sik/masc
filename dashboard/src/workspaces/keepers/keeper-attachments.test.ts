@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -379,10 +380,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname === '/api/v1/attachments' && init?.method === 'POST') {
-        return new Response(JSON.stringify({ ok: true, data: ATT_USER }), {
-          status: 201,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return storedUpload(init, ATT_USER)
       }
       if (url.pathname.startsWith('/api/v1/attachments/')) {
         return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
@@ -484,10 +482,10 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
 
   it('keeps what is written to each Keeper while its chat is away, until the session ends', async () => {
     const file = new File(['%PDF-1.4'], 'note.pdf', { type: 'application/pdf' })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input), window.location.origin)
       return pathname === '/api/v1/attachments'
-        ? Response.json({ ...ATT_USER, filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size })
+        ? storedUpload(init, { attachment_id: ATT_USER.attachment_id, filename: file.name, mime_type: file.type, kind: 'document' })
         : emptyChatRead(pathname)
     }))
     const open = (name: string) =>
@@ -528,12 +526,15 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       },
       revokeObjectURL: (url: string) => shown.delete(url),
     }))
-    let finishUpload!: (response: Response) => void
-    const upload = new Promise<Response>((finish) => { finishUpload = finish })
+    let finishUpload!: () => void
+    const upload = new Promise<void>((finish) => { finishUpload = finish })
     let chatPostCount = 0
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input), window.location.origin)
-      if (pathname === '/api/v1/attachments') return upload
+      if (pathname === '/api/v1/attachments') {
+        await upload
+        return storedUpload(init, ATT_USER)
+      }
       if (pathname === '/api/v1/keepers/chat/stream') {
         chatPostCount += 1
         return Response.json({ error: 'refused' }, { status: 403 })
@@ -554,7 +555,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(view.queryByRole('alert')).toBeNull()
     expect(chatPostCount).toBe(0)
 
-    finishUpload(Response.json(ATT_USER))
+    finishUpload()
     await waitFor(() => expect(status()).toBe('ready'))
     expect(progress?.textContent?.trim()).toBe('')
     expect(view.queryByRole('alert')).toBeNull()
@@ -566,20 +567,23 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(shown).toContain(view.getByTestId('attachment-chip').querySelector('img')!.src)
   })
 
-  it('blocks KeeperChatTab submit when a draft attachment failed to upload and preserves the failed chip', async () => {
+  it.each(['retry', 'remove'])('blocks all sends until the user resolves an upload failure (%s)', async (action) => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    let chatPostCount = 0
+    const uploads: (string | null)[] = []
+    const chats: { attachments?: unknown[] }[] = []
     const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname === '/api/v1/attachments' && init?.method === 'POST') {
+        uploads.push(new Headers(init.headers).get('X-Masc-Upload-Id'))
+        if (uploads.length === 2) return storedUpload(init, ATT_USER)
         return new Response(JSON.stringify({ ok: false, error: 'upload failed' }), {
           status: 500,
           headers: { 'Content-Type': 'application/json' },
         })
       }
       if (url.pathname === '/api/v1/keepers/chat/stream' && init?.method === 'POST') {
-        chatPostCount += 1
-        return new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        chats.push(JSON.parse(String(init.body)))
+        return Response.json({ error: 'refused' }, { status: 403 })
       }
       return emptyChatRead(url.pathname)
     })
@@ -602,19 +606,32 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     const textarea = view.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
     fireEvent.input(textarea, { target: { value: '실패한 첨부와 함께 전송 시도' } })
 
-    expect(view.getByTestId('attachment-error-blocker').textContent).toContain('재시도하거나 제거')
+    expect(view.getByRole('alert')).toBe(view.getByTestId('attachment-error-blocker'))
+    const retry = view.getByRole('button', { name: 'broken.png 재시도' })
+    const remove = view.getByRole('button', { name: 'broken.png 첨부 제거' })
 
     // No way of sending may go through or clear the failed chip
     fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
     fireEvent.click(view.getByRole('button', { name: '끼어들기 ⌘↵' }))
     fireEvent.keyDown(textarea, { key: 'Enter' })
-    expect(chatPostCount).toBe(0)
+    expect(chats).toHaveLength(0)
     expect(view.getByTestId('attachment-chip').getAttribute('data-status')).toBe('error')
     expect(textarea.value).toBe('실패한 첨부와 함께 전송 시도')
     expect(view.getByRole('alert')).toBe(view.getByTestId('attachment-error-blocker'))
-    fireEvent.click(view.getByRole('button', { name: 'broken.png 첨부 제거' }))
+    fireEvent.click(action === 'retry' ? retry : remove)
+    if (action === 'retry') {
+      await waitFor(() => expect(view.getByTestId('attachment-chip').dataset.status).toBe('ready'))
+      expect(uploads).toHaveLength(2)
+      expect(uploads[1]).not.toBe(uploads[0])
+    } else {
+      expect(view.queryByTestId('attachment-chip')).toBeNull()
+      expect(uploads).toHaveLength(1)
+    }
     expect(view.queryByRole('alert')).toBeNull()
     expect(textarea.value).toBe('실패한 첨부와 함께 전송 시도')
-    expect(chatPostCount).toBe(0)
+    expect(chats).toHaveLength(0)
+    fireEvent.click(view.getByRole('button', { name: '보내기 ↵' }))
+    await waitFor(() => expect(chats).toHaveLength(1))
+    expect(chats[0]!.attachments ?? []).toHaveLength(action === 'retry' ? 1 : 0)
   })
 })

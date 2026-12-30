@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { storedUpload } from '../test-support/attachment-upload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, workspaceTargets } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
@@ -240,6 +241,76 @@ describe('Attachment session ownership', () => {
     expect(result).toMatchObject({ ok: false, error: { kind: retry ? 'csrf_rejected' : 'forbidden' } })
     expect(writes).toEqual(retry ? ['old', 'fresh'] : ['old'])
     expect(refreshes).toBe(retry ? 1 : 0)
+  })
+
+  it('keeps a reused opaque file as a document without guessing from the local MIME', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => init?.method !== 'POST'
+      ? new Response(null, { status: 404 })
+      : storedUpload(init, { ...file, origin: 'model_generated', filename: 'stored.bin',
+          mime_type: 'application/octet-stream', kind: 'document' }))
+    const result = await uploadAttachment(new File(['plain bytes'], 'note.txt', { type: 'text/plain' }), { fetchImpl })
+    expect(result).toMatchObject({ ok: true, value: {
+      attachment_id: id, mime_type: 'application/octet-stream', kind: 'document', filename: 'stored.bin',
+    } })
+  })
+
+  it('binds equal-size uploads to their attempts, even when a stored name belongs to the first upload', async () => {
+    const ids: string[] = []
+    const firstBody: { value?: string } = {}
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      if (init?.method !== 'POST') return new Response(null, { status: 404 })
+      const response = storedUpload(init, { ...file, filename: 'old.pdf', origin: 'tool_capture', kind: 'document' })
+      ids.push(new Headers(init.headers).get('X-Masc-Upload-Id')!)
+      if (!firstBody.value) firstBody.value = await response.text()
+      return new Response(firstBody.value, { status: 201, headers: { 'Content-Type': 'application/json' } })
+    })
+    const onProgress = vi.fn()
+    const upload = (name: string) => uploadAttachment(new File([bytes], name, { type: file.mime_type }), { fetchImpl, onProgress })
+    expect(await upload('first.pdf')).toMatchObject({ ok: true, value: {
+      attachment_id: id, filename: 'old.pdf', origin: 'tool_capture', bytes: bytes.length,
+    } })
+    expect(await upload('second.pdf')).toMatchObject({ ok: false, error: { retryable: false } })
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+    expect(onProgress.mock.calls).toEqual([[100]])
+  })
+
+  it.each([
+    'false success', 'conflicting error', 'bare', 'not created', 'missing receipt', 'duplicate',
+    'identity', 'digest', 'external path', 'length', 'missing size', 'type', 'kind', 'temporary',
+  ])('never attaches a file or reports completion for %s', async reason => {
+    const onProgress = vi.fn()
+    let writes = 0
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      if (init?.method !== 'POST') return new Response(null, { status: 404 })
+      writes++
+      const response = storedUpload(init, { ...file, kind: 'document' })
+      const original = await response.text()
+      const envelope: { data: Record<string, unknown>; ok: boolean; upload_id?: string; error?: string } = JSON.parse(original)
+      const data = envelope.data
+      switch (reason) {
+        case 'false success': envelope.ok = false; break
+        case 'conflicting error': envelope.error = 'refused'; break
+        case 'bare': return Response.json(data, { status: 201 })
+        case 'not created': return Response.json(envelope, { status: 202 })
+        case 'missing receipt': delete envelope.upload_id; break
+        case 'duplicate': return new Response('{"ok":false,' + original.slice(1), { status: 201, headers: { 'Content-Type': 'application/json' } })
+        case 'identity': data.id = 'att_' + 'b'.repeat(64); break
+        case 'digest': data.sha256 = 'b'.repeat(64); break
+        case 'external path': data.url = 'https://example.org/' + id; break
+        case 'length': data.bytes = bytes.length + 1; break
+        case 'missing size': delete data.bytes; break
+        case 'type': data.mime_type = 'application/unknown'; break
+        case 'kind': data.kind = 'image'; break
+        case 'temporary': data.retention = 'ephemeral'; break
+        default: throw new Error('Unspecified upload case')
+      }
+      return Response.json(envelope, { status: 201 })
+    })
+    const result = await uploadAttachment(new File([bytes], file.filename, { type: file.mime_type }), { fetchImpl, onProgress })
+    expect(result).toMatchObject({ ok: false, error: { kind: 'decode', retryable: false } })
+    expect(onProgress).not.toHaveBeenCalled()
+    expect(writes).toBe(1)
   })
 
   it('does not adopt a previous session’s upload receipt or report that it finished', async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { storedUpload } from '../../test-support/attachment-upload'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -46,9 +47,8 @@ describe('the draft in the composer', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const rawUrl = String(input)
       const { pathname } = new URL(rawUrl, 'http://localhost')
-      if (pathname === '/api/v1/attachments') return Response.json({
-        attachment_id: id, url: '/api/v1/attachments/' + id,
-        filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
+      if (pathname === '/api/v1/attachments') return storedUpload(init, {
+        attachment_id: id, filename: file.name, mime_type: file.type, kind: 'document',
       })
       // Every server process is an observer of its own.
       const common = { observer_instance_id: grown && change === 'restarted server' ? 'other' : 'draft' }
@@ -178,9 +178,8 @@ describe('the draft in the composer', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input), 'http://localhost')
       if ((init?.method ?? 'GET') !== 'GET') writes.push(pathname)
-      if (pathname === '/api/v1/attachments') return Response.json({
-        attachment_id: attachmentId, url: `/api/v1/attachments/${attachmentId}`,
-        filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size,
+      if (pathname === '/api/v1/attachments') return storedUpload(init, {
+        attachment_id: attachmentId, filename: file.name, mime_type: file.type, kind: 'document',
       })
       if (isKeepersRosterGqlUrl(String(input), init)) return Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper, other, privateKeeper] }))
       if (isKeepersTurnsGqlUrl(String(input), init)) return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [] }))

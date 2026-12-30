@@ -1,3 +1,4 @@
+import { storedUpload } from '../test-support/attachment-upload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from './html'
 import { render } from '@testing-library/react'
@@ -17,25 +18,10 @@ const PNG_BYTES = new Uint8Array([
   0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
 ])
 
-function makeAttachmentUploadResponse(sha: string, filename = 'shot.png'): Response {
-  const id = `att_${sha}`
-  return new Response(JSON.stringify({
-    ok: true,
-    data: {
-      id,
-      attachment_id: id,
-      sha256: sha,
-      url: `/api/v1/attachments/${id}`,
-      mime_type: 'image/png',
-      kind: 'image',
-      bytes: PNG_BYTES.byteLength,
-      width: 64,
-      height: 64,
-      filename,
-      origin: 'user_upload',
-      retention: 'durable',
-    },
-  }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+function makeAttachmentUploadResponse(init: RequestInit, sha: string, filename: string) {
+  return storedUpload(init, {
+    attachment_id: `att_${sha}`, mime_type: 'image/png', kind: 'image', width: 64, height: 64, filename,
+  })
 }
 
 function TestComposer({
@@ -96,11 +82,12 @@ describe('useWorkspaceMediaComposer', () => {
 
   it('aborts in-flight uploads and prevents stale insertion when draftKey changes', async () => {
     let capturedSignal: AbortSignal | undefined
-    let resolveUpload: ((res: Response) => void) | null = null
+    let resolveUpload!: () => void
     globalThis.fetch = vi.fn<typeof fetch>((_input, init) => {
-      capturedSignal = init?.signal ?? undefined
-      return new Promise<Response>((resolve) => {
-        resolveUpload = resolve
+      if (init?.method !== 'POST') return Promise.resolve(new Response(null, { status: 404 }))
+      capturedSignal = init.signal ?? undefined
+      return new Promise<Response>(resolve => {
+        resolveUpload = () => resolve(makeAttachmentUploadResponse(init, VALID_SHA, 'late.png'))
       })
     })
 
@@ -127,7 +114,7 @@ describe('useWorkspaceMediaComposer', () => {
     })
 
     // Even if the mock resolves late, the new draft must stay untouched
-    resolveUpload!(makeAttachmentUploadResponse(VALID_SHA, 'late.png'))
+    resolveUpload()
     await new Promise((r) => setTimeout(r, 20))
 
     expect(ta.value).toBe('Draft 1 ')
@@ -137,7 +124,7 @@ describe('useWorkspaceMediaComposer', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
       if (url === '/api/v1/attachments' && init?.method === 'POST') {
-        return makeAttachmentUploadResponse(VALID_SHA, 'task-shot.png')
+        return makeAttachmentUploadResponse(init, VALID_SHA, 'task-shot.png')
       }
       return new Response(JSON.stringify({ goals: [], count: 0 }), {
         status: 200,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Profiler } from 'react'
 import type { PreloadedQuery } from 'react-relay'
@@ -1754,14 +1755,10 @@ describe('files', () => {
   const chip = (status: string) => waitFor(() =>
     expect(post().getByTestId('attachment-chip').getAttribute('data-status')).toBe(status))
 
-  function uploadedFile(filename: string, hash: string) {
-    const id = `att_${hash}`
-    return Response.json({ ok: true, data: {
-      id, attachment_id: id, sha256: hash, url: `/api/v1/attachments/${id}`,
-      mime_type: 'image/png', kind: 'image', bytes: 8, filename, origin: 'user_upload',
-    } }, { status: 201 })
+  function uploadedFile(init: RequestInit, filename: string, hash: string) {
+    return storedUpload(init, { attachment_id: `att_${hash}`, mime_type: 'image/png', kind: 'image', filename })
   }
-  const uploaded = () => uploadedFile('shot.png', sha256)
+  const uploaded = (init: RequestInit) => uploadedFile(init, 'shot.png', sha256)
 
   it('checks a previous Direct send without replacing the current workspace post or its upload', async () => {
     openBoard([fakePost('p-1')])
@@ -1923,8 +1920,11 @@ describe('files', () => {
     press(list().getByRole('button', { name: /새 글/ }))
 
     let finish = () => {}
-    const pending = new Promise<Response>((resolve) => { finish = () => resolve(uploaded()) })
-    uploads(() => pending)
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    uploads(async init => {
+      await pending
+      return uploaded(init)
+    })
     fireEvent.change(list().getByTestId('attachment-file-input'), { target: { files: [image] } })
     await waitFor(() => expect(list().getByTestId('attachment-chip').getAttribute('data-status')).toBe('uploading'))
     write(list().getByPlaceholderText('제목'), '')
@@ -1995,13 +1995,12 @@ describe('files', () => {
     const slow = keepReady ? new File([new Uint8Array(8)], 'slow.png', { type: 'image/png' }) : image
     const requests: AbortSignal[] = []
     let release = () => {}
-    const held = new Promise<Response>((resolve) => {
-      release = () => resolve(uploadedFile(slow.name, 'b'.repeat(64)))
-    })
-    const holdUpload: UploadAnswer = ({ signal }) => {
-      if (!signal) throw new Error('missing upload signal')
-      requests.push(signal)
-      return held
+    const held = new Promise<void>(resolve => { release = resolve })
+    const holdUpload: UploadAnswer = async init => {
+      if (!init.signal) throw new Error('missing upload signal')
+      requests.push(init.signal)
+      await held
+      return uploadedFile(init, slow.name, 'b'.repeat(64))
     }
     if (keepReady) {
       await composeWithImage(uploaded)

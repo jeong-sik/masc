@@ -7,6 +7,7 @@ import { keyOnward, withKey } from './section-keys.mjs'
 import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
+import { keepMenusInside } from './menu-place.mjs'
 import { playbackPreparation } from './playback.mjs'
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks, keyName, rollRows } from './piano-roll.mjs'
@@ -3151,6 +3152,7 @@ export function mountStudio(host, bridge) {
       .catch(error => { if (active() && !request.signal.aborted) fail(error) })
       .finally(() => { if (initialOpen === request) initialOpen = null })
   }
+  keepMenusInside(host.querySelector('.music-studio'))
   return () => {
     remember()
     disposed = true

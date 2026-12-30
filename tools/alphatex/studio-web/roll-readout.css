@@ -17,6 +17,9 @@
   position:absolute;top:0;left:0;width:60px;min-height:24px;height:24px;
   padding:0 3px;font-size:11px;line-height:1
 }
+@container (max-width: 480px) {
+  .music-studio .ms-roll .ms-key-zoom {height:var(--ms-control)}
+}
 .ms-editor .ms-roll.is-enlarged {flex-basis:clamp(12rem, 100cqh - 3rem, 21rem)}
 /* Let the default track list give the inspector room before the whole
    workspace scrolls. An explicit height from the divider takes priority. */

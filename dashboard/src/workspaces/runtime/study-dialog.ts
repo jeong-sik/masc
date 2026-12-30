@@ -16,12 +16,13 @@ import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
 import { StudyGuide, StudyLandscape } from './study-guide'
+import { StudyNotes } from './study-notes'
 import { StudyFeedback } from './study-feedback'
 import { loadStudy, studyCacheKey, waitingForStudyWorker, type StudySnapshot, type StudyTarget } from './study-results'
 import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studySteps, studyWindow } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
-function Round({ ask }: { ask: LaneAddonAskRow }) {
+function Round({ ask, initial }: { ask: LaneAddonAskRow; initial?: 'notes' }) {
   const { draft, index, sending, error } = progressOf(ask)
   const heading = useRef<HTMLHeadingElement>(null)
   const navigation = useRef<HTMLDivElement>(null)
@@ -67,10 +68,12 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
         <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
           <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
         </h3>
-        <div ref=${navigation}>
-          <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
-            onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
-        </div>
+        <${StudyNotes} ask=${ask} questionId=${question.questionId} initial=${initial}>
+          <div ref=${navigation}>
+            <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
+              onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
+          </div>
+        <//>
         ${current?.study && 'state' in current.study && (current.study.state === 'disabled' ? html`
           <p role="status">퀴즈가 꺼져 있어도 답을 제출할 수 있습니다. <a
             href=${`#${addonSettingsPath(ask.declaration_id)}`} onClick=${closeStudy}>연결과 설정</a>에서 다시 켜면 풀이가 도착합니다.</p>`
@@ -224,7 +227,7 @@ export function StudyDialog() {
         </button>
       </header>
       ${panel.kind === 'question'
-        ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} />`
+        ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} initial=${panel.initial} />`
         : html`<div className="study-scroll" role="region" aria-label="풀이와 복습" tabIndex=${0}
             key=${JSON.stringify([panel.target.declarationId, panel.target.askId])}>
             <${Results} target=${panel.target} pinned=${layout === 'sidebar'} />

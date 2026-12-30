@@ -137,6 +137,10 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               Say.resolve lang
                 (Say.make ~ko:"[Enter] 확정 · [Esc] 선택으로"
                    ~en:"[Enter] Confirm · [Esc] Back")
+          | Model.Ask_live_open when modal.study_notes <> [] ->
+              Say.resolve lang
+                (if modal.notes_open then Say.make ~ko:"[/] 노트 닫기 · PgUp/Dn" ~en:"[/] Close notes · PgUp/Dn"
+                 else Say.make ~ko:"[/] 노트 열기 · [Esc] 닫기" ~en:"[/] Open notes · [Esc] Close")
           | Model.Ask_live_open when from_addon ->
               Say.resolve lang
                 (Say.make ~ko:"[Enter] 확인/제출 · [Esc] 닫기" ~en:"[Enter] Confirm/Submit · [Esc] Close")
@@ -314,35 +318,15 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let body_h = Int.max 0 (body_bot - !y) in
               let sep_h = if body_h >= 6 then 1 else 0 in
               let avail_h = Int.max 0 (body_h - sep_h) in
-              let min_rows_h =
-                Int.min (Int.max 2 total_rows) (Int.max 2 ((avail_h + 1) / 2))
+              let view = Ask_prompt.layout ~theme ~lang ~width:content_w ~available:avail_h ~rows:total_rows modal q in
+              let prompt_overflow =
+                if view.max_scroll = 0 then None else Some (view.offset + 1, view.max_scroll + 1)
               in
-              let md_h =
-                if avail_h <= min_rows_h then 0
-                else Int.min (avail_h - min_rows_h) (Int.max 2 (avail_h / 3))
-              in
-              let prompt_overflow = ref None in
-              if md_h > 0 then begin
-                let prompt_md =
-                  Ask_modal_draft.ask_modal_prompt_markdown ~compact:(md_h <= 4)
-                    modal.ask q
-                in
-                let total_md_lines =
-                  List.length
-                    (Markdown.render_lines ~theme ~width:content_w
-                       ~osc8:caps.osc8_hyperlinks prompt_md)
-                in
-                let md_max_scroll = Int.max 0 (total_md_lines - md_h) in
-                let eff_scroll =
-                  Int.max 0 (Int.min md_max_scroll modal.prompt_scroll)
-                in
-                if total_md_lines > md_h then
-                  prompt_overflow := Some (eff_scroll + 1, md_max_scroll + 1);
-                let md_r = Rect.make ~x:x0 ~y:!y ~w:content_w ~h:md_h in
-                ignore
-                  (Markdown.draw grid ~rect:md_r ~theme
-                     ~osc8:caps.osc8_hyperlinks ~scroll:eff_scroll prompt_md);
-                y := !y + md_h
+              if view.height > 0 then begin
+                let area = Rect.make ~x:x0 ~y:!y ~w:content_w ~h:view.height in
+                ignore (Markdown.draw_lines grid ~rect:area ~theme
+                          ~osc8:caps.osc8_hyperlinks ~scroll:view.offset view.lines);
+                y := !y + view.height
               end;
               if sep_h > 0 && !y < body_bot then begin
                 let base_lbl =
@@ -357,11 +341,12 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                            ~en:"Choices (multi-select · Space toggle)")
                 in
                 let mode_lbl =
-                  match !prompt_overflow with
+                  match prompt_overflow with
                   | Some (cur_p, tot_p) ->
-                      Printf.sprintf "%s · %s %d/%d [J/K]" base_lbl
-                        (Say.resolve lang (Say.make ~ko:"본문" ~en:"Prompt"))
-                        cur_p tot_p
+                      let label = if modal.notes_open then Say.make ~ko:"노트" ~en:"Notes"
+                                  else Say.make ~ko:"본문" ~en:"Prompt" in
+                      Printf.sprintf "%s · %s %d/%d [%s]" base_lbl (Say.resolve lang label)
+                        cur_p tot_p (if modal.notes_open then "PgUp/Dn" else "J/K")
                   | None -> base_lbl
                 in
                 Card.draw_hairline ~pad_x ~bg ~label:mode_lbl ~focused:false
@@ -575,7 +560,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                             Say.resolve lang
                               (Say.make ~ko:"[Enter] 확인" ~en:"[Enter] Confirm");
                           ]
-                          @ (if Option.is_some !prompt_overflow then
+                          @ (if Option.is_some prompt_overflow then
                                [
                                  Say.resolve lang
                                    (Say.make ~ko:"[J/K] 본문" ~en:"[J/K] Prompt");

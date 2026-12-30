@@ -372,6 +372,7 @@ type lane_addon_ask_row = {
   ask_id : string;
   asked_at : float;
   context : string option;
+  study_notes : Shared_types.Study_notes.t list;
   study : study_offer option;
   asked_for : lane_addon_ask_keeper option;
   questions : Wire_approvals.ask_question list;
@@ -431,6 +432,8 @@ let decode_lane_addon_ask_row json =
   let* questions =
     decode_list "questions" Wire_approvals.decode_ask_question q_items
   in
+  let question_ids = List.map (fun (q : Wire_approvals.ask_question) -> q.question_id) questions in
+  let* study_notes = Shared_types.Study_notes.read ~question_ids json in
   let* res_json = required_object_field json "resolution" in
   let* resolution = Wire_approvals.decode_ask_resolution res_json in
   Ok
@@ -440,6 +443,7 @@ let decode_lane_addon_ask_row json =
       ask_id;
       asked_at;
       context;
+      study_notes;
       study;
       asked_for;
       questions;

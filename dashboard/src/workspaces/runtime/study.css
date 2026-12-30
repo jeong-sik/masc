@@ -17,6 +17,99 @@
 .study-resume.btn-ghost { align-self: flex-end; flex: none; margin-inline-end: var(--sp-2); }
 .study-intro { flex: 1; color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .study-intro b { margin-inline-end: var(--sp-2); color: var(--fg-1); font-family: var(--look-heading, inherit); }
+/* Truncate each label separately. Even a long installation title must
+   leave the scope reachable, with the focus ring inside the button. */
+.study-intro:has(> .study-scope-preview) {
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+.study-intro:has(> .study-scope-preview) > b {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.study-bar .study-scope-preview {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--sp-1);
+  color: var(--info-fg);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
+.study-scope-preview > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.study-book {
+  min-width: 0;
+  font-size: var(--fs-13);
+  line-height: 1.55;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+.study-book-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  justify-content: space-between;
+}
+.study-book-heading strong { margin-inline-end: var(--sp-1); }
+/* Keep the same row height as the question picker on a compact phone.
+   The complete scope remains in the invitation and the open chapters. */
+.study-book-heading > div { min-width: 0; max-width: 50%; }
+.study-book-heading .study-steps { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+.study-book-heading .study-steps button { flex: none; }
+.study-book-heading > div + span {
+  min-width: 5em;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.study-book-heading > div + span strong { display: block; }
+.study-book-heading > button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--info-fg);
+  padding: var(--sp-1) var(--sp-2);
+}
+.study-book details {
+  margin-block-start: var(--sp-2);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+}
+.study-book summary {
+  cursor: pointer;
+  padding: var(--sp-2) var(--sp-3);
+  font-weight: 600;
+}
+.study-book small { color: var(--fg-2); font-size: var(--fs-12); font-weight: normal; }
+.study-book-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+  padding: var(--sp-3);
+  white-space: pre-wrap;
+}
+.study-book .study-book-section p { margin: 0; color: var(--fg-1); }
+.study-book .study-book-section blockquote {
+  margin: 0;
+  padding-inline-start: var(--sp-2);
+  border-inline-start: 2px solid var(--line-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+.study-book :is(button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: var(--sp-0); }
 .study-bar a.btn-primary { text-decoration: none; }
 .study-bar a:not(.btn-primary), .study-panel a { color: var(--info-fg); text-decoration: underline; text-underline-offset: .2em; }
 .study-overlay {
@@ -229,6 +322,7 @@
 .study-setup :is(select, input, a, button):focus-visible,
 .study-panel :is(button, input, textarea, select, summary, .study-scroll):focus-visible,
 .study-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: var(--sp-0); }
+.study-bar .study-scope-preview:focus-visible { outline-offset: -2px; }
 .study-panel p.study-error, .study-error { color: var(--err-fg); }
 .study-round-issued { grid-column: 1 / -1; padding-block-start: var(--sp-1); line-height: 1.5; }
 .study-line, .study-switch, .study-steps {
@@ -377,6 +471,10 @@
   .study-panel.ap-card { padding: var(--sp-3); }
   .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
   .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
+  .study-intro:has(> .study-scope-preview) { flex-direction: column; align-items: flex-start; }
+  .study-intro:has(> .study-scope-preview) > b { max-width: 100%; margin-inline-end: 0; }
+  .study-bar .study-scope-preview { font-size: var(--fs-12); }
+  .study-book :is(summary, button) { min-height: var(--mobile-touch-target-min); }
   .study-bar a { display: inline-flex; align-items: center; min-height: 2.75rem; }
   .study-intro > :is(b, span) {
     display: block;

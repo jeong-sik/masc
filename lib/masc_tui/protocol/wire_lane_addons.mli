@@ -120,6 +120,7 @@ type lane_addon_ask_row = {
   ask_id : string;
   asked_at : float;
   context : string option;
+  study_notes : Shared_types.Study_notes.t list;
   study : study_offer option;
   asked_for : lane_addon_ask_keeper option;
       (** [None] for nobody in particular, also from a server that does not

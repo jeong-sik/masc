@@ -6,7 +6,7 @@ open Masc_tui_keymap
 
 let pending title : Wire_lane_addons.lane_addon_ask_row =
   { declaration_id = "course"; ask_id = "chapter"; title; asked_at = 1.;
-    context = None; asked_for = None;
+    context = None; study_notes = []; asked_for = None;
     study = Some Wire_lane_addons.Waiting_for_worker;
     questions =
       [{ question_id = "q"; header = "Changes"; prompt = "What changed?";

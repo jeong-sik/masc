@@ -99,6 +99,9 @@ function sessionNote(session: NonNullable<StudyResults['latestSession']>) {
   switch (session.failure) {
     case null: return session.title
     case 'no_material': return '이번에 읽을 새 자료가 없습니다. 처음 읽는 자료라면 기간을 늘려 보세요.'
+    case 'no_note_passed': return '근거를 확인할 수 있는 정리 노트가 없어 출제하지 않았습니다. 자료와 읽을 기간을 확인하세요.'
+    case 'no_question_passed': return '정리 노트에서 출제 조건에 맞는 문제를 만들지 못했습니다.'
+    case 'author_invalid_output': return '노트 정리나 출제 단계에서 모델 응답을 사용할 수 없었습니다. 실행 기록을 확인하세요.'
     case 'not_allowed': return '기록 권한과 출제 모델 설정을 확인하세요.'
     default: return `${session.title} · ${session.failure}`
   }

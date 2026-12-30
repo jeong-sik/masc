@@ -11,7 +11,7 @@ import type { LaneAddonAskRow, StudyAddress } from './types'
 import type { StudyTarget } from './study-results'
 
 type StudyWindow =
-  | { readonly kind: 'question'; readonly ask: LaneAddonAskRow }
+  | { readonly kind: 'question'; readonly ask: LaneAddonAskRow; readonly initial?: 'notes' }
   | { readonly kind: 'feedback'; readonly target: StudyTarget }
 
 interface Progress {
@@ -51,14 +51,14 @@ holdUnsaved({
   },
 })
 
-export function openQuestion(ask: LaneAddonAskRow) {
+export function openQuestion(ask: LaneAddonAskRow, initial?: 'notes') {
   const key = addonAskKey(ask)
   if (deferredAsks.peek().has(key)) {
     const next = new Set(deferredAsks.peek())
     next.delete(key)
     deferredAsks.value = next
   }
-  studyWindow.value = { kind: 'question', ask }
+  studyWindow.value = { kind: 'question', ask, initial }
 }
 
 export function openFeedback(target: StudyTarget) {

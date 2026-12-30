@@ -184,7 +184,12 @@ export function studyInvitation(at) {
 
 async function answerAndReview({ page, mobile, size, choose, capture, notify }) {
   const at = Math.floor(Date.now() / 1000)
-  const ask = studyInvitation(at)
+  const ask = { ...studyInvitation(at), study_notes: [
+    { question_id: reading.question_id, topic: '인용', summary: '지난 판단을 검토하려면 그때 읽은 문장이 필요합니다.',
+      quotes: [wikiQuote, memoryQuote] },
+    { question_id: writing.question_id, topic: '복습', summary: '복습은 이전에 놓친 문항과 근거를 다시 사용합니다.',
+      quotes: ['오답을 다시 낼 때는 새 자료를 읽거나 읽은 위치를 바꾸지 않는다.'] },
+  ] }
   let study = ask.study
   const announce = () => notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
   const posts = []
@@ -247,8 +252,38 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     }), 'Show the entire topic inside the quiz invitation')
     if (mobile) await fits(preview)
     await reachable(start)
+    const scope = bar.getByRole('button', { name: /시험 범위와 노트 보기/ })
+    await reachable(scope)
+    // Use the tab order an operator uses. Calling focus() directly can
+    // preserve pointer modality and skips the focus-visible interaction.
+    await scope.and(page.locator(':enabled')).waitFor()
+    await bar.getByRole('button', { name: '나중에', exact: true }).press('Shift+Tab')
+    await waitForColours(scope)
+    const outline = await scope.evaluate(el => {
+      const style = getComputedStyle(el)
+      const ring = Math.max(0, parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth))
+      const button = el.getBoundingClientRect()
+      const clip = el.parentElement.getBoundingClientRect()
+      return {
+        active: document.activeElement === el, visible: el.matches(':focus-visible') && style.outlineStyle !== 'none',
+        ring, scale: devicePixelRatio,
+        x: { before: button.left - clip.left - ring, after: clip.right - button.right - ring },
+        y: { before: button.top - clip.top - ring, after: clip.bottom - button.bottom - ring },
+      }
+    })
+    console.info(size, 'study scope focus', JSON.stringify(outline))
     await capture(page, size + '-study-invite')
+    assert(outline.active && outline.visible && [outline.x, outline.y].every(axis =>
+      insideViewport({ ...axis, scale: outline.scale })),
+    'The study invitation must show the keyboard focus ring inside the row ' + JSON.stringify(outline))
     if (mobile) await resizeDashboard(page, viewport)
+    await page.keyboard.press('Enter')
+    const book = panel.getByRole('region', { name: '주제별 정리 노트' })
+    await book.getByText(wikiQuote, { exact: true }).waitFor()
+    await fits(book)
+    await capture(page, size + '-study-open-book')
+    await press('나중에 계속')
+    await panel.waitFor({ state: 'detached' })
     // Fill the first answer on the default theme and resume it from every other preset.
     const presets = ['dark', ...THEME_PRESETS.filter(id => id !== 'dark')]
     for (const theme of [...presets, 'palette']) {
@@ -345,6 +380,14 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     assert.equal(await page.locator('html').getAttribute('data-dashboard-look'), picture)
     await checkGuidePrompt({ panel, picture, prompt: writing.prompt, pose: 'answer' })
     assert(await writingField.evaluate(el => document.activeElement === el))
+    await press('노트 열기')
+    await book.getByText(ask.study_notes[1].summary).waitFor()
+    assert(!(await book.getByText(wikiQuote).isVisible()), 'The current question opens its own chapter')
+    await fits(book)
+    await capture(page, size + '-study-writing-book')
+    await press('노트 닫기')
+    assert.equal(await writingField.inputValue(), words)
+    await writingField.focus()
     assert.equal(reads, 0, 'Opening a question or editing an answer fetched its solution')
     assert.deepEqual(posts, [])
     assert.deepEqual(paged.calls, [])

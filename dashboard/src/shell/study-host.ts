@@ -4,6 +4,7 @@ import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/au
 import { html } from '../lib/html'
 import { createPreloadableLazy } from '../lib/lazy-component'
 import { StudyGuide } from '../workspaces/runtime/study-guide'
+import { studyScope } from '../workspaces/runtime/study-notes'
 import { ShellPart } from './shell-part'
 import { inboxItemPath, ROUTE } from '../routes/paths'
 import { boardOfAsk } from '../workspaces/design-board/design-ask'
@@ -20,6 +21,7 @@ function StudyNotice() {
   const waiting = open.filter((row) => !deferredAsks.value.has(addonAskKey(row)))
   const ask = waiting.find((row) => row.study) ?? waiting[0]
   const board = ask && boardOfAsk(ask)
+  const scope = ask?.study && studyScope(ask)
   const last = lastStudy.value
   const fresh = read.kind === 'value' && !read.stale
   const panel = studyWindow.value
@@ -43,7 +45,12 @@ function StudyNotice() {
       <div className="study-bar" hidden=${here}>
         <span className="study-intro" role="status">
           <b>${ask.study && html`<${StudyGuide} key=${addonAskKey(ask)} pose="invite" />`}${ask.title}</b>
-          <span>${ask.questions.length}${ask.study ? '문제' : '개 질문'} · ${ask.questions[0]?.header}</span>
+          ${scope ? html`
+            <button type="button" className="study-scope-preview" title=${`시험 범위 · ${scope}`}
+              aria-label=${`시험 범위와 노트 보기 · ${scope}`} disabled=${!fresh || progressOf(ask).sending}
+              onClick=${fromNotice(() => openQuestion(ask, 'notes'))}>
+              <span>${ask.questions.length}문제 · ${scope}</span>
+            </button>` : html`<span>${ask.questions.length}${ask.study ? '문제' : '개 질문'} · ${ask.questions[0]?.header}</span>`}
         </span>
         ${open.length > 1 && html`<a href=${`#${inboxItemPath('addon_ask', addonAskKey(ask))}`}>전체 ${open.length}</a>`}
         <button type="button" className="btn-ghost" onClick=${() => deferQuestion(ask)}>나중에</button>

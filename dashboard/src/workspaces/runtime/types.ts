@@ -420,6 +420,13 @@ export type LaneAddonAskTarget =
   | { readonly study?: never; readonly addon_id: string; readonly answer_instance_id?: string }
   | { readonly study?: never; readonly addon_id?: never; readonly answer_instance_id?: never }
 
+export interface StudyNote {
+  readonly questionId: string
+  readonly topic: string
+  readonly summary: string
+  readonly quotes: readonly string[]
+}
+
 export type LaneAddonAskRow = LaneAddonAskTarget & {
   readonly declaration_id: string
   /** The title of the Add-on's package, which names who asks. */
@@ -431,6 +438,8 @@ export type LaneAddonAskRow = LaneAddonAskTarget & {
   /** The Keeper the Add-on asks for. The answer reaches it only when the server had seen it call the Add-on. */
   readonly keeper: { readonly name: string; readonly called: boolean } | null
   readonly questions: readonly AskQuestionItem[]
+  /** Immutable, in question order. Present only for an open-book round. */
+  readonly studyNotes?: readonly StudyNote[]
 }
 
 export interface LaneAddonAsksResponse {

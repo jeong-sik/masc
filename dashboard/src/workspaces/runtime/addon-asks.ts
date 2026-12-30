@@ -10,6 +10,7 @@ import { decisionPending } from './addon-workshop-receipts'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { WorkshopReply } from './addon-workshop'
 import type { AskPlace, LaneAddonAskRow } from './types'
+import { StudyNotes } from './study-notes'
 
 function replyLabel(policy: WorkshopReply | undefined, answer: ReturnType<typeof answersOf>): string {
   const response = answer.kind === 'complete' ? answer.answers[0]?.response : undefined
@@ -50,6 +51,7 @@ export function AddonAskCard({ ask, canAnswer, ownScreen, onRecorded, preview, a
         <code>${ask.declaration_id} · ${ask.ask_id}</code>
       </details>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+      <${StudyNotes} ask=${ask} />
       ${ownScreen && html`<a className="btn-primary" style=${{ alignSelf: 'flex-start' }} href=${`#${ownScreen.path}`}>${ownScreen.label}</a>`}
       ${ask.keeper && html`
         <div data-testid="lane-addon-ask-keeper" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>

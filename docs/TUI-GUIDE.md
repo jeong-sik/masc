@@ -101,6 +101,14 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 | `o` | Unfocused / Settings | Open linked `http(s)` URL externally (Repos, Wiki, Browser Lane tabs), export & open HTML/Markdown artifact in the default browser on Artifacts / Artifact Dive / Media Viewer, or open local TOML in `$EDITOR` from Settings |
 | `.` / `Ctrl+O` / `v` | Memory Explorer (Unfocused) | `.` opens the Pele 3-stage SVG card (with adaptive Mermaid fallback) from any keeper-scoped Memory subview (`Diff/Flow`, `Facts Tree`, `Journal`, `Health`, `Context`) and compact widths for a matching journal event. With no journal event or fact selected, `.` opens nothing and reports it. `Ctrl+O` opens its Formation Tree (Pele Graph / `Memory_tree`). An ordinary fact outside the loaded activity window opens as a single current fact in both views. While a diagram is open, `v` cycles `Auto (Pele)` → `Mermaid` → `Tree`, `y` copies diagram source, `r` retries, and `Esc` closes back to the prior subview |
 
+### Open-book quizzes
+
+Press `F7` to open a pending Add-on question. In a [quiz with notes](guides/operator-quiz.md),
+`B` opens the topic summary and excerpts saved when the question was written.
+The current question comes first. Use `J` and `K` to scroll, `[` and `]` to
+switch questions, and `B` to return to your draft. While typing, press `Esc`
+to leave the editor before using these keys.
+
 ### `Esc` vs `Ctrl+Q`
 
 - **`Esc` never quits MASC TUI.** Pressing `Esc` walks back one layer at a time:

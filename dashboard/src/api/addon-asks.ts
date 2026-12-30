@@ -2,7 +2,7 @@ import { apiGet, apiMutate, type ApiRequestOptions } from '../core/transport'
 import { asNonEmptyString } from '../lib/json-coerce'
 import type { AskAnswers } from '../workspaces/work/ask-answer'
 import type { AskChoiceItem, AskQuestionItem } from '../workspaces/work/types'
-import type { LaneAddonAskRow, LaneAddonAsksResponse, LaneAddonAskTarget, StudyAddress, StudyLanes } from '../workspaces/runtime/types'
+import type { LaneAddonAskRow, LaneAddonAsksResponse, LaneAddonAskTarget, StudyAddress, StudyLanes, StudyNote } from '../workspaces/runtime/types'
 import {
   expectNullableStringField,
   expectRequiredNumberField,
@@ -120,6 +120,27 @@ function decodeTarget(ask: Record<string, unknown>, context: string): LaneAddonA
   } }
 }
 
+function decodeNotes(ask: Record<string, unknown>, questions: readonly AskQuestionItem[], context: string): StudyNote[] {
+  const notes = expectRequiredArrayField(ask, 'study_notes', context)
+  if (notes.length !== questions.length) throw new Error(`${context}에서 시험 범위와 문항 수가 다릅니다.`)
+  return notes.map((raw, index) => {
+    const path = `${context}.study_notes[${index}]`
+    const note = expectWireRecord(raw, path)
+    const questionId = expectRequiredStringField(note, 'question_id', path)
+    const topic = expectRequiredStringField(note, 'topic', path)
+    const summary = expectRequiredStringField(note, 'summary', path)
+    const quotes = expectRequiredArrayField(note, 'quotes', path).map(value => {
+      if (typeof value !== 'string' || !value.trim()) throw new Error(`${path}에 근거가 비었습니다.`)
+      return value
+    })
+    if (questionId !== questions[index]?.questionId || !topic.trim() || !summary.trim() || !quotes.length
+        || Object.keys(note).some(key => !['question_id', 'topic', 'summary', 'quotes'].includes(key))) {
+      throw new Error(`${path}의 정리 노트를 확인할 수 없습니다.`)
+    }
+    return { questionId, topic, summary, quotes }
+  })
+}
+
 export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const route = `GET ${ASK_PATH}`
   const asks = expectRequiredArrayField(expectWireRecord(raw, route), 'asks', route)
@@ -142,6 +163,7 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
         context: expectNullableStringField(ask, 'context', context),
         keeper: decodeKeeper(ask.keeper, `${context}.keeper`),
         questions,
+        ...(ask.study_notes === undefined ? {} : { studyNotes: decodeNotes(ask, questions, context) }),
       }
     }),
   }

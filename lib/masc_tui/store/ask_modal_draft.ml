@@ -145,6 +145,8 @@ let ask_modal_for (ask : Wire_approvals.ask_row) : Model.ask_modal =
     ask;
     Model.lane_addon_declaration_id = None;
     opens_study = false;
+    study_notes = [];
+    notes_open = false;
     Model.question_idx = 0;
     Model.cursor = 0;
     Model.prompt_scroll = 0;
@@ -197,6 +199,7 @@ let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) :
   in
   { (ask_modal_for ask) with
     Model.lane_addon_declaration_id = Some row.declaration_id;
+    study_notes = row.study_notes;
     opens_study = Option.is_some row.study }
 
 (* Shows [modal] and changes the answer to its question. *)
@@ -252,36 +255,6 @@ let ask_modal_scroll_prompt ?max_scroll ~delta (modal : Model.ask_modal) : Model
     | None -> raw
   in
   { modal with Model.prompt_scroll }
-
-let ask_modal_prompt_markdown ~compact (ask : Wire_approvals.ask_row)
-    (q : Wire_approvals.ask_question) : string =
-  let ctx_opt =
-    match ask.context with
-    | Some c ->
-        let t = String.trim c in
-        if String.equal t "" then None else Some t
-    | None -> None
-  in
-  let hdr = String.trim q.header in
-  let pr = String.trim q.prompt in
-  if compact then
-    let head_line =
-      if String.equal hdr "" then pr
-      else if String.equal pr "" then Printf.sprintf "**%s**" hdr
-      else Printf.sprintf "**%s** — %s" hdr pr
-    in
-    match ctx_opt with
-    | Some c -> head_line ^ "\n" ^ c
-    | None -> head_line
-  else
-    let main =
-      if String.equal hdr "" then pr
-      else if String.equal pr "" then Printf.sprintf "**%s**" hdr
-      else Printf.sprintf "**%s**\n%s" hdr pr
-    in
-    match ctx_opt with
-    | Some c -> main ^ "\n\n> " ^ c
-    | None -> main
 
 let ask_modal_select_question (m : Model.t) idx (modal : Model.ask_modal) :
     Model.ask_modal =

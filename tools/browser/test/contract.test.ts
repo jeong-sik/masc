@@ -43,7 +43,7 @@ before(async () => {
     '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 30px; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
       ${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:200px;width:300px;height:30px">menu<div id="list"></div></div>
       ${button('end', "document.title = 'pressed'", 'style="left:350px;top:330px"')}<script>
-      window.trail = []; addEventListener('mousemove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,
+      window.trail = []; addEventListener('pointermove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,
     '/popup': `${button('open', "window.open('/next')")}<a id="blank" target="_blank" href="/file">file</a>`,
     '/dialog': `<title>before</title>${button('ask', "document.title = String(prompt('Your name?', 'nobody'))")}`,
     '/files': `<input id="one" type="file" onchange="document.title = this.files[0].name"><button id="pick" onclick="document.querySelector('#one').click()">pick</button><a id="get" href="/file">get</a>`,

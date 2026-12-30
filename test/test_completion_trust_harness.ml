@@ -1126,7 +1126,7 @@ let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
         in
         (match correction [ "shared_note", `String claim_text ] with
          | Error Labels.Note_changed -> ()
-         | Error _ | Ok () -> fail "sharing only part of the preview must be refused");
+         | Error _ | Ok _ -> fail "sharing only part of the preview must be refused");
         check int "no label on mismatch" 0 (List.length (window ()).labels);
         check bool "explicit share" true
           (Result.is_ok (correction [ "shared_note", `String preview ]));

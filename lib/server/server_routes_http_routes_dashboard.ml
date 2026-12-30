@@ -497,8 +497,12 @@ let add_routes ~sw ~clock router =
                match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                  Dashboard_harness_health.record_operator_label ~config ~labeler:agent_name label)
                with
-               | Ok () ->
-                   Http.Response.json_value ~request:req (`Assoc [ "ok", `Bool true ]) reqd
+               | Ok receipt ->
+                   Http.Response.json_value ~request:req
+                     (Dashboard_harness_health.label_receipt_to_yojson receipt) reqd
+               | Error Dashboard_harness_health.Write_unconfirmed ->
+                   Keeper_api_types.respond_error ~status:`Service_unavailable ~request:req reqd
+                     "Correction not confirmed. Read the latest judgments before resubmitting."
                | Error Dashboard_harness_health.Note_changed ->
                    Keeper_api_types.respond_error ~status:`Conflict ~request:req reqd
                      "The selected note no longer matches the submission. Read it again."

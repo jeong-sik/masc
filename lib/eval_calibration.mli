@@ -113,7 +113,7 @@ val notes_hash : task_title:string -> notes:string -> notes_hash
 val install_written_observer : (base_path:string -> unit) -> unit
 (** Install the process-wide observer {!record_verdict} and
     {!record_human_label} call after they append a record (RFC-0480 §3.4).
-    An append that raises calls nothing. The observer must not raise. *)
+    A skipped append calls nothing. The observer must not raise. *)
 
 val record_review_verdict :
   base_path:string ->
@@ -135,6 +135,19 @@ val record_verdict :
     [producer_execution] is [null]: a retained review original freezes the
     generator runtime, not the identity of the submitting response, so the
     review cannot name one even when both have the same runtime. *)
+
+val record_human_label_with_commit :
+  on_committed:(label_record -> unit) ->
+  base_path:string ->
+  shared_note:Harness_note.t option ->
+  notes_hash:notes_hash ->
+  human_verdict:label_verdict ->
+  labeler:string ->
+  reason:string ->
+  unit
+(** Like {!record_human_label}, but expose the recorded row at the append
+    boundary, before retention and observer callbacks. The callback runs
+    under the store lock and must neither block nor raise. *)
 
 val record_human_label :
   base_path:string ->

@@ -13,7 +13,13 @@ type label_request =
   ; selected_note : Harness_note.t option
   }
 
-type write_error = Note_changed | Source_unavailable
+type write_error = Note_changed | Source_unavailable | Write_unconfirmed
+
+type label_receipt
+
+val label_receipt_to_yojson : label_receipt -> Yojson.Safe.t
+(** Identity, decision, sharing choice and follow-up status from the
+    committed row. No reason, quotation, path or labeler is included. *)
 
 val parse_label_body : string -> (label_request, string) result
 (** Parse the harness-label POST body:
@@ -24,6 +30,6 @@ val parse_label_body : string -> (label_request, string) result
     same notes hash. *)
 
 val record_operator_label :
-  config:Workspace.config -> labeler:string -> label_request -> (unit, write_error) result
+  config:Workspace.config -> labeler:string -> label_request -> (label_receipt, write_error) result
 (** Verify an optional quotation against the retained submission before
     appending the judgment. A mismatch writes nothing. *)

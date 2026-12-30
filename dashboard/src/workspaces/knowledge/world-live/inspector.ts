@@ -231,7 +231,7 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
     const key = resume.current
     if (!key || busy) return
     resume.current = null
-    if (document.activeElement === box.current) results.focusRow(key)
+    if (document.activeElement === box.current) results.focusRow({ key, reveal: false })
   })
   if (!memory && (rows.length === 0 || (rows.length === 1 && focus))) return null
   return html`<div className="wl-index">

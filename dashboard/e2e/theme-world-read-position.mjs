@@ -216,6 +216,43 @@ async function tone(button) {
   })
 }
 
+// A row can keep keyboard focus while the reader scrolls to other
+// records. A permission check may restore focus, never rewind the list.
+async function checkScrolledList({ page, size, capture, queue, log, refresh }) {
+  const first = queue.getByRole('button', { name: /r4750 ·/, pressed: false })
+  const last = queue.getByRole('button', { name: /r4735 ·/ })
+  await first.focus()
+  await queue.evaluate(async rows => {
+    const box = rows.closest('.wl-results')
+    box.scrollTop = box.scrollHeight
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const position = () => last.evaluate(button => {
+    const box = button.closest('.wl-results').getBoundingClientRect()
+    const row = button.getBoundingClientRect()
+    return {
+      top: row.top, visible: row.top >= box.top && row.bottom <= box.bottom + 1,
+      hit: button.contains(document.elementFromPoint(row.left + row.width / 2, row.top + row.height / 2)),
+    }
+  })
+  const before = await position()
+  assert(before.visible && before.hit && await first.evaluate(el => document.activeElement === el
+    && el.getBoundingClientRect().bottom < el.closest('.wl-results').getBoundingClientRect().top))
+  await capture(page, size + '-memory-scrolled')
+  // This new entry puts the old last row just beyond the loaded page.
+  log.changes = [...log.changes, event(log.now, 4751)]
+  log.observedRev = 4751
+  await refresh({ additions: false, marks: true }, async () => {
+    await queue.waitFor({ state: 'detached' })
+  })
+  await first.waitFor()
+  await capture(page, size + '-memory-scrolled-return')
+  const after = await position()
+  console.info(size, 'Permission recheck kept a scrolled list', JSON.stringify({ before, after }))
+  assert(after.visible && after.hit && Math.abs(before.top - after.top) <= 1)
+  assert(await first.evaluate(el => document.activeElement === el))
+}
+
 export async function checkLongRead({ page, origin, size, capture, desk, log, refresh, writes, seedMark }) {
   const priorWrites = writes.length
   log.changes = Array.from({ length: 298 }, (_, i) => event(log.now, 4352 + i))
@@ -321,6 +358,8 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await capture(page, size + '-memory-298-list')
   await show.click()
   await desk.getByText('전체 399건', { exact: true }).waitFor()
+  await checkScrolledList({ page, size, capture, queue, log, refresh })
+  await desk.getByText('전체 400건', { exact: true }).waitFor()
   const search = desk.getByRole('searchbox', { name: '변경 목록 검색' })
   // While an authorized list remains on screen, an earlier request for
   // more rows must never take focus back from someone starting a search.
@@ -334,6 +373,7 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   console.info(size, 'Search kept focus after requesting another page during the delayed read')
   await row.waitFor()
   assert.equal(await queue.getByRole('button').count(), 1)
+  assert.equal(await row.getAttribute('aria-pressed'), 'true')
   await sameWindow('one match')
   await row.click()
   await title.waitFor()
@@ -390,6 +430,16 @@ export async function checkScaledRead({
   console.info(size, 'First scaled result', JSON.stringify(first))
   assert(first.hit && first.top >= first.start - 1 && first.bottom <= first.end + 1,
     'Show the entire first search result above the bottom navigation')
+  if (phone) {
+    for (const button of await desk.locator('.wr-head button').all()) {
+      assert(await button.evaluate(el => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        const min = parseFloat(getComputedStyle(el).getPropertyValue('--mobile-touch-target-min'))
+        return width >= min && height >= min && el.scrollWidth <= el.clientWidth
+          && el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      }), 'Keep the enlarged heading controls readable and reachable')
+    }
+  }
   const conflict = tide.getByText('충돌', { exact: true })
   assert(await conflict.isVisible())
   const baseline = await desk.locator('.wr-head .wl-live').boundingBox()

@@ -143,6 +143,7 @@
   /* Give the clock the full line. A second button row can otherwise
      consume the only visible search result above the phone's controls. */
   .wr-root > .wr-head { gap: 0 var(--sp-1); }
+  .wr-head :is(.wr-reload, .wr-tools-toggle) { padding-inline: var(--sp-1); min-height: var(--mobile-touch-target-min); }
   .wr-head > div { display: contents; }
   .wr-head .wl-live { grid-area: 2 / 1 / auto / -1; }
   .wr-root .wr-bar { padding-block-end: var(--sp-1); margin-block-end: var(--sp-1); }

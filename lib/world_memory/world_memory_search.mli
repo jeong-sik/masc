@@ -39,7 +39,8 @@ type hit =
     against this document, including its facets. *)
 
 type page =
-  { hits : hit list
+  { terms : Workspace_memory_terms.t
+  ; hits : hit list
   ; total_matches : int
   ; all_terms_count : int option
   }

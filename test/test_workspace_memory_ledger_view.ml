@@ -174,13 +174,17 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
     |> require in
   let texts result = result |> member "matches" |> to_list
     |> List.map (fun row -> row |> member "text" |> to_string) in
-  let result = search "CI deploy" 10 in
+  let result = search "CI\u{3000}deploy" 10 in
+  Alcotest.(check string) "the supplied query stays available" "CI\u{3000}deploy"
+    (result |> member "query" |> to_string);
+  Alcotest.(check string) "the fallback treats a wide separator as one space" "CI deploy"
+    (result |> member "searched_as" |> to_string);
   let indexed = View.search ~reads_keeper:reads_all ~base_path ~query:"CI deploy" ~limit:4 |> require in
   Alcotest.(check (list string)) "partial results cannot crowd out the complete answers"
     (List.sort String.compare expected) (List.sort String.compare (texts indexed));
   Alcotest.(check int) "term coverage follows the read scope" (List.length expected)
     (indexed |> member "all_terms_count" |> to_int);
-  let longer = View.search ~reads_keeper:reads_all ~base_path ~query:"ci CI deploy"
+  let longer = View.search ~reads_keeper:reads_all ~base_path ~query:"ci\u{00a0}CI\u{202f}deploy"
       ~limit:5 |> require in
   let partial = longer |> member "matches" |> to_list
       |> List.find (fun row -> row |> member "text" |> to_string = "CI unrelated checks.") in

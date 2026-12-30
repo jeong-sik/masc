@@ -285,7 +285,9 @@ let inventory ?(now = Unix.gettimeofday ()) ~reads_keeper ~base_path () =
 ;;
 
 let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
-  if String.trim query = "" then Error "workspace memory query must be nonblank"
+  let coverage = Workspace_memory_terms.curator query in
+  let expression = coverage.expression in
+  if String.trim expression = "" then Error "workspace memory query must be nonblank"
   else if limit <= 0 then Error "workspace memory result limit must be positive"
   else
     let* snapshot = summary ~reads_keeper ~base_path in
@@ -296,8 +298,8 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
     let candidates = rows "claims" "claim" @ rows "conflicts" "conflict" in
     let claim_of (_, row) = row |> member "text" |> to_string in
     let ranked =
-      Keeper_memory_search_match.select ~query ~claim_of
-        ~rank:(fun () -> rank ~query (List.map claim_of candidates)) candidates
+      Keeper_memory_search_match.select ~query:expression ~claim_of
+        ~rank:(fun () -> rank ~query:expression (List.map claim_of candidates)) candidates
     in
     let complete = ranked.whole @ ranked.all_terms in
     (* A Curator fallback only publishes complete lexical matches. The
@@ -307,7 +309,6 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       | Complete -> complete @ ranked.fragments, false
       | Index_unavailable -> complete, true
     in
-    let coverage = Workspace_memory_terms.curator query in
     let complete_count = List.length complete in
     let matches = List.take limit selected |> List.mapi (fun position ((kind, row) as item) ->
       let terms =
@@ -316,7 +317,7 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       in
       `Assoc (["kind", `String kind; "id", member "id" row; "text", member "text" row]
               @ Workspace_memory_terms.fields terms)) in
-    Ok (`Assoc ["status", member "status" snapshot;
+    Ok (`Assoc (["status", member "status" snapshot;
       "semantic_verification", `String "not_performed";
       "ledger_sha256", member "ledger_sha256" snapshot;
       "query", `String query; "total_matches", `Int (List.length selected);
@@ -324,7 +325,7 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       "ranking_unavailable", `Bool ranking_unavailable;
       "query_truncated", `Bool false;
       "truncated", `Bool (List.length selected > List.length matches);
-      "matches", `List matches])
+      "matches", `List matches] @ Workspace_memory_terms.search_fields ~query coverage))
 
 let search = search_with_rank ~rank:Keeper_memory_search_index.rank
 

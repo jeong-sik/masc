@@ -1125,6 +1125,15 @@ the whole phrase first and can fall back to literal and all-term hits when
 its index fails, with `ranking_unavailable=true`. A search match alone
 cannot establish applicability.
 
+Both shared readers and the Curator's search planner use Unicode White_Space
+as word separators. Byte limits apply to the supplied UTF-8 before a wide
+separator becomes one ASCII space. The original query stays in `query`.
+On a bounded lookup where the text used to split words differs, the page
+also gives that expression in `searched_as`. Opening a captured World page
+checks that expression against the input. Without it, the recorded page
+uses the words of the supplied text, including wide spaces within a word.
+Neither path searches the current index to explain a captured hit.
+
 For bounded queries on either backend, each partial hit carries
 `matched_terms`, the literal query words found in this row. The words are
 in query order, keeping the first spelling of ASCII case variants.

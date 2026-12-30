@@ -109,6 +109,46 @@ let test_open_both_sides () =
     Json.(read base_path (detail hidden) |> member "found" |> to_bool)
 ;;
 
+let test_recorded_search_words () =
+  with_workspace @@ fun base_path ->
+  let phrase = "야간\u{3000}부두" in
+  let id = publish base_path keeper_name 1. (phrase ^ " 예약") in
+  let query = phrase ^ " 휴무" in
+  let input = `Assoc [ "query", `String query ] in
+  let execution = Reader.handle ~keeper_name ~base_path ~args:input in
+  let payload = match execution.data with Some page -> page | None -> fail execution.raw_output in
+  let page = Json.member "workspace_memory" payload in
+  check string "the original spelling identifies the request" query (field "query" page);
+  check string "the reader records the expression it searched" "야간 부두 휴무" (field "searched_as" page);
+  let hit = match items "matches" page with [row] -> row | _ -> fail "expected one partial fact" in
+  check string "the fact retains its original identity" id (field "target_id" hit);
+  let replace name value obj = `Assoc ((name, value) :: List.remove_assoc name (Json.to_assoc obj)) in
+  let captured result = Reader.captured ~input ~payload:(replace "workspace_memory" result payload) in
+  let words result = match captured result with
+    | Some (Reader.Search_page { facts = [{matched_terms = Matched terms; _}]; _ }) -> terms
+    | _ -> fail "the verified search page lost its partial evidence"
+  in
+  check (list string) "the two words of the supplied phrase matched" ["야간"; "부두"] (words page);
+  check bool "a different lookup cannot vouch for this hit" true
+    (Option.is_none (captured (replace "searched_as" (`String "야간 부두 예약") page)));
+  let literal = `Assoc (List.remove_assoc "searched_as" (Json.to_assoc page)) in
+  check bool "an unsplit expression cannot attest two separate words" true
+    (Option.is_none (captured literal));
+  let unsplit = replace "matched_terms" (`List [`String phrase]) hit in
+  check (list string) "a recorded literal match keeps the wide separator" [phrase]
+    (words (replace "matches" (`List [unsplit]) literal));
+  let many = String.concat "\u{202f}" ("부두" :: List.init Masc.World_memory_search.max_words string_of_int) in
+  let shortened = read base_path (`Assoc ["query", `String many]) in
+  check bool "narrow spaces cannot hide a word beyond the World query limit" true
+    (Json.(shortened |> member "query_truncated" |> to_bool)
+     && Json.member "all_terms_count" shortened = `Null
+     && Json.member "searched_as" shortened = `Null);
+  let blank = Reader.handle ~keeper_name ~base_path ~args:(`Assoc ["query", `String "\u{00a0}\u{3000}"]) in
+  match blank.disposition with
+  | Tool_result.Failed _ -> ()
+  | Completed () | Deferred () -> fail "blank input entered search"
+;;
+
 let test_complete_terms_precede_partial_evidence () =
   with_workspace @@ fun base_path ->
   let search query = read base_path (`Assoc [ "query", `String query ]) in
@@ -695,6 +735,7 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "a reply keeps the words searched at the time" `Quick test_recorded_search_words
       ; test_case "trigram frequency excludes private resources before pagination" `Quick
           test_rank_resources_before_pagination
       ; test_case "a new resource kind replaces its index row and stale text cannot borrow a revision"

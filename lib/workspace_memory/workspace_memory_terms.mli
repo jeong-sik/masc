@@ -4,15 +4,27 @@
 val max_query_bytes : int
 val max_words : int
 
-type t = private { words : string list; shortened : bool }
+val for_index : string -> string
+(** Use one ASCII space per Unicode White_Space character for lookup.
+    Check byte limits on the original input. *)
+
+type t = private { expression : string; words : string list; shortened : bool }
 
 val world : string -> t
 (** The bounded World query, in first-occurrence order. *)
 
 val curator : string -> t
-(** Read the Curator's existing whitespace-separated words for disclosure
-    only. Outside the same bounds, give no explanation. This does not change
-    what the Curator ranks. *)
+(** The Curator ranks the whole expression. Only its explanation is
+    subject to the byte and distinct word limits. *)
+
+val search_fields : query:string -> t -> (string * Yojson.Safe.t) list
+(** The expression used to split words, when different from the supplied
+    text and within the shared disclosure bounds. Shortened queries have
+    no word-level evidence. *)
+
+val recorded_world : query:string -> (string * Yojson.Safe.t) list -> t option
+(** Read the query as searched. A separate expression must be derived
+    from the recorded input. No document is re-read. *)
 
 type evidence = Omitted | Matched of string list
 

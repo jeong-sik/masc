@@ -222,6 +222,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
 
       ${problem !== null && html`<div role="alert" className="ap-error">${problem}</div>`}
       ${mayRead && html`<${FirecrackerWorkspaces} pools=${filteredPools} filtering=${filterActive}
+        guests=${filteredGuests} measuredAt=${measuredAt} onOpen=${openKeeperSandboxConfig}
         refreshKey=${poolRefresh} onSettled=${reading.again}
         complete=${fleet !== null && !probeFailed && missing.length === 0} />`}
       <${FleetReadState} reading=${reading} />

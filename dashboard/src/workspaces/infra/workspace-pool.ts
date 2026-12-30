@@ -6,20 +6,38 @@ const path = '/api/v1/infra/sandboxes/workspace-pool'
 const positive = Schema.Int.pipe(Schema.between(1, Number.MAX_SAFE_INTEGER))
 const count = Schema.NonNegativeInt.pipe(Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 const name = Schema.NonEmptyString
-const usage = Schema.Struct({
+const guest = Schema.Struct({
+  keeper: name, state: Schema.Literal('running', 'stopped'), cpus: positive, memory: positive,
+  id: Schema.optional(name), generation: Schema.optional(name),
+  cpu_cores: Schema.optional(Schema.NullOr(Schema.Finite.pipe(Schema.between(0, Number.MAX_SAFE_INTEGER)))),
+  rss_bytes: Schema.optional(count), age_sec: Schema.optional(count),
+  users: Schema.optional(count), idle_left_sec: Schema.optional(count),
+}).pipe(Schema.filter(row => (row.users === 0) === (row.idle_left_sec !== undefined)))
+const metrics = {
   cpu_percent: Schema.NullOr(Schema.Finite.pipe(Schema.between(0, 100))),
   memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,
+  guests: Schema.NullOr(Schema.Array(guest)),
+}
+const resources = Schema.Struct(metrics)
+const fits = (u: Schema.Schema.Type<typeof resources>) =>
+  u.memory_available <= u.memory_total && u.disk_available <= u.disk_total
+const usage = Schema.Struct({
+  ...metrics,
   max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
   idle_sec: positive, shim_source: name,
-  guests: Schema.NullOr(Schema.Array(Schema.Struct({
-    keeper: name, state: Schema.Literal('running', 'stopped'), cpus: positive, memory: positive,
-  }))),
-}).pipe(Schema.filter(row => row.memory_available <= row.memory_total && row.disk_available <= row.disk_total
+}).pipe(Schema.filter(row => fits(row)
   && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
-const linux = { name, local_shim: Schema.Boolean, cpus: positive, memory: positive, disk: positive }
+const host = { name, cpus: positive, memory: positive, disk: positive }
+const endpoints = Schema.Array(name).pipe(Schema.filter(names => names.length > 0))
+const linkedWorker = Schema.Union(
+  Schema.Struct({ state: Schema.Literal('unverified', 'unavailable'), endpoints }),
+  Schema.Struct({ state: Schema.Literal('running'), ...host, endpoints, usage: resources.pipe(Schema.filter(fits)) }),
+)
+const linked = Schema.optional(Schema.NullOr(Schema.Array(linkedWorker)))
+const linux = { ...host, local_shim: Schema.Boolean, linked }
 const worker = Schema.Union(
-  Schema.Struct({ state: Schema.Literal('linux', 'unsupported', 'lima_missing', 'lima_version', 'unavailable') }),
-  Schema.Struct({ state: Schema.Literal('empty', 'missing', 'incomplete'), local_shim: Schema.Boolean }),
+  Schema.Struct({ state: Schema.Literal('linux', 'unsupported', 'lima_missing', 'lima_version', 'unavailable', 'operator'), linked }),
+  Schema.Struct({ state: Schema.Literal('empty', 'missing', 'incomplete'), local_shim: Schema.Boolean, linked }),
   Schema.Struct({ state: Schema.Literal('stopped', 'transition'), ...linux }),
   Schema.Struct({ state: Schema.Literal('running'), ...linux, usage }),
 )
@@ -45,6 +63,13 @@ export type PoolView = Schema.Schema.Type<typeof snapshot>
 export type PoolOperation = Schema.Schema.Type<typeof operation>
 export type PoolAction = PoolOperation['action']
 export type RunningWorker = Extract<Schema.Schema.Type<typeof worker>, { state: 'running' }>
+export type LinkedWorker = Extract<Schema.Schema.Type<typeof linkedWorker>, { state: 'running' }>
+export type WorkspaceGuest = Schema.Schema.Type<typeof guest>
+
+export function canMonitor(worker: PoolView['worker']): boolean {
+  return !!worker && (['running', 'transition', 'stopped', 'unavailable'].includes(worker.state)
+    || worker.linked === null || !!worker.linked?.length)
+}
 
 const OPERATION_POLL_MS = 1_000
 const RESOURCE_POLL_MS = 6_000
@@ -112,7 +137,7 @@ export function useWorkspacePool(refreshKey: number, onSettled: () => void) {
         awaiting.current = null
       }
       if (next.refreshing || op?.phase === 'running') timer = setTimeout(read, OPERATION_POLL_MS)
-      else if (!paused && next.worker && ['running', 'transition', 'stopped', 'unavailable'].includes(next.worker.state)) {
+      else if (!paused && canMonitor(next.worker)) {
         timer = setTimeout(read, RESOURCE_POLL_MS)
       }
       else if (paused) document.removeEventListener('visibilitychange', read)

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
-import { useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
+import { canMonitor, useWorkspacePool, type PoolAction, type PoolOperation, type PoolView } from './workspace-pool'
+import { WorkspaceInventory, type Bindings } from './workspace-inventory-view'
 import { hostNotice, ResourceStamp, WorkerResources } from './workspace-resources'
 import './workspace-console.css'
 
@@ -97,6 +98,7 @@ function Review({ action, view, onCancel, onConfirm }: {
     <div className="fc-note fc-review" role="group" aria-label="적용 내용 확인"
       onKeyDown=${(ev: KeyboardEvent) => { if (ev.key === 'Escape') onCancel() }}>
       <h4 ref=${title} tabIndex="-1">${actions[action]} · 적용 내용 확인</h4>
+      ${view.worker && 'name' in view.worker && html`<p>대상 워커 <strong>${view.worker.name}</strong></p>`}
       ${action === 'update_shim' ? html`
         <ol>
           <li>사용 중인 VM이 있는지 다시 확인합니다. 남아 있으면 업데이트를 시작하지 않습니다.</li>
@@ -127,14 +129,15 @@ function Review({ action, view, onCancel, onConfirm }: {
   `
 }
 
-interface Props { refreshKey: number; onSettled: () => void }
+interface Props extends Bindings { refreshKey: number; onSettled: () => void }
 type Plan = {
   revision: string; action: PoolAction
   state: NonNullable<PoolView['worker']>['state'] | undefined
+  workerName: string | null
   previous: string | null
 }
 
-export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
+export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpen }: Props) {
   const control = useWorkspacePool(refreshKey, onSettled)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [changed, setChanged] = useState(false)
@@ -145,8 +148,9 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
   const applying = writing || view?.operation?.phase === 'running'
   const notice = view && !applying ? hostNotice(view) : null
   const previous = worker?.state === 'running' ? worker.usage.shim_source : null
+  const workerName = worker && 'name' in worker ? worker.name : null
   const canConfirm = plan !== null && view?.revision === plan.revision
-    && plan.state === worker?.state && available.includes(plan.action)
+    && plan.state === worker?.state && plan.workerName === workerName && available.includes(plan.action)
     && (plan.action !== 'update_shim' || plan.previous === previous)
   useEffect(() => {
     if (plan && !canConfirm) {
@@ -166,21 +170,20 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
         if (!view) return
         origin.current = ev.currentTarget
         setChanged(false)
-        setPlan({ revision: view.revision, state: worker?.state, action, previous })
+        setPlan({ revision: view.revision, state: worker?.state, action, previous, workerName })
       }}>${action === 'enable' && worker?.state === 'incomplete' ? '이어서 설정' : actions[action]}</button>
   `
   return html`
-    <section className="fc-console" aria-label="관리 워커">
+    <section className="fc-console" aria-label="Firecracker 워커">
       <div className="fc-line">
         <div className="sbx-inline">
-          <strong>Linux 워커</strong>
-          ${worker && 'name' in worker && html`<span>${worker.name}</span>`}
-          ${worker?.state === 'running' && html`<span className="sbx-pill" data-tone="ok">실행 중</span>`}
+          <strong>${canMonitor(worker ?? null) ? '워커와 VM' : 'Linux 워커 준비'}</strong>
+          ${worker && 'name' in worker && worker.state !== 'running' && html`<span>${worker.name}</span>`}
           ${worker?.state === 'stopped' && html`<span className="sbx-pill" data-tone="idle">꺼짐</span>`}
           ${view && html`<${ResourceStamp} view=${view} paused=${paused} />`}
         </div>
         <div className="fc-actions">
-          ${!applying && worker && ['running', 'stopped', 'transition', 'unavailable'].includes(worker.state) && html`
+          ${!applying && canMonitor(worker ?? null) && html`
             <button type="button" className="btn-ghost" aria-pressed=${!paused}
               onClick=${() => setPaused(!paused)}>${paused ? '자동 측정 재개' : '자동 측정 일시정지'}</button>`}
           ${!applying && html`<button type="button" className="btn-ghost" disabled=${view?.refreshing && !paused && !failure} onClick=${refresh}>상태 확인</button>`}
@@ -193,6 +196,8 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
         : view?.operation ? html`<${Operation} op=${view.operation} />` : null}
       ${!view && !failure && html`<p role="status">워커 확인 중…</p>`}
       ${notice && html`<p className="fc-notice">${notice}</p>`}
+      ${view && html`<${WorkspaceInventory} key=${view.revision} view=${view}
+        pools=${pools} complete=${complete} onOpen=${onOpen} />`}
       ${!applying && !failure && view?.selection !== 'operator'
         && (worker?.state === 'empty' || worker?.state === 'incomplete') && html`
         <div className="sbx-inline" role="group" aria-label="설치 전 확인">
@@ -213,6 +218,7 @@ export function WorkspaceConsole({ refreshKey, onSettled }: Props) {
           <div>
             <strong>새 Keeper 기본 배정</strong>
             <span>${view.selection === 'default' ? '켜짐' : view.selection === 'operator' ? '별도 관리' : '꺼짐'}</span>
+            ${view.endpoint && html`<span>${view.endpoint}</span>`}
           </div>
           <div className="fc-actions">
             ${available.filter(action => action !== 'update_shim')

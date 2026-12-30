@@ -112,6 +112,9 @@ val broadcast_resolved_turn_complete :
 (** {1 Hook factory} *)
 
 type tool_stream_observation =
+  | Attempt_effect of Keeper_provider_attempt_effect.t
+      (** The candidate's own effect reading before the host settles this
+          turn. It carries no tool arguments or provider text. *)
   | Runtime_attempt_started of
       { runtime_id : string
       ; lane_attempt_index : int

@@ -149,6 +149,7 @@ let on_tool_stream_observation turn observation =
   (match observation with
    | Keeper_hooks_agent_core.Runtime_attempt_started _ ->
      Keeper_stream_media_accum.start_runtime_attempt turn.media
+   | Keeper_hooks_agent_core.Attempt_effect _
    | Keeper_hooks_agent_core.Turn_collected _
    | Keeper_hooks_agent_core.Turn_restored _
    | Keeper_hooks_agent_core.Client_reported _
@@ -313,7 +314,10 @@ let refuse turn ~kind ~turn_ref (failure : Keeper_request_failure.t) =
        { content = Reply.persisted_error_reply message
        ; failure_kind = Some (Keeper_request_failure.failure_kind failure)
        })
-  |> stopped ~message ~kind ~issue:(Keeper_chat_notice.of_request failure) ~turn_ref
+  |> stopped ~message ~kind
+       ~issue:(Keeper_chat_notice.of_request
+                 ~effect_attempted:(Keeper_turn_stream.effect_attempted turn.stream) failure)
+       ~turn_ref
 ;;
 
 let kind_of_failed_turn : Tool_result.tool_failure_class -> queued_turn_failure_kind = function

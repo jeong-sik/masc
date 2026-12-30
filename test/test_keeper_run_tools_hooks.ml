@@ -1463,6 +1463,7 @@ let test_a_restored_turn_seals_a_fresh_collector () =
        with
        | Ok () -> ()
        | Error detail -> failwith ("tool stream occurrence mapping rejected: " ^ detail))
+    | Masc.Keeper_hooks_agent_core.Attempt_effect _
     | Masc.Keeper_hooks_agent_core.Turn_collected _
     | Masc.Keeper_hooks_agent_core.Turn_closed_without_sources _
     | Masc.Keeper_hooks_agent_core.Runtime_attempt_started _

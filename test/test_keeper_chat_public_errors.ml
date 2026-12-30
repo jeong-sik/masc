@@ -134,6 +134,45 @@ let with_base f =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
+let test_unanswered_turn_after_an_attempt () =
+  let module Stream = Masc.Keeper_turn_stream in
+  let module Hooks = Masc.Keeper_hooks_agent_core in
+  with_base @@ fun base_path ->
+  Eio_main.run @@ fun _env ->
+  let create () =
+    Stream.create ~base_path ~redaction:R.empty ~generation:1
+      ~stored_attachments:(fun _ -> []) ~publish:(fun _ -> ())
+  in
+  let observe stream reading =
+    match Stream.on_observation stream (Hooks.Attempt_effect reading) with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  let notice stream =
+    Notice.of_request ~effect_attempted:(Stream.effect_attempted stream)
+      { cause = Keeper_request_failure.No_visible_reply }
+  in
+  let stream = create () in
+  observe stream No_effect_observed;
+  observe stream Observation_unavailable;
+  check string "neither a read nor missing evidence claims execution"
+    "no_answer" (Notice.to_wire (notice stream));
+  observe stream Effect_attempted;
+  observe stream No_effect_observed;
+  ignore (Stream.close stream);
+  let issue = notice stream in
+  check string "another candidate cannot retract the risk" "check_effect" (Notice.to_wire issue);
+  let public = E.public_content ~redact_text:Fun.id (E.event_error ~issue private_detail) in
+  let encoded = L.keeper_chat_event_to_json public in
+  assert_private_absent (Yojson.Safe.to_string encoded);
+  check bool "public journal keeps the warning" true (L.keeper_chat_event_of_json encoded = Ok public);
+  let fresh = create () in
+  ignore (Stream.close fresh);
+  observe fresh Effect_attempted;
+  check string "another turn and late reports do not inherit the warning"
+    "no_answer" (Notice.to_wire (notice fresh))
+;;
+
 let read_journal path =
   match L.read_journal_path_result path with
   | Ok entries -> entries
@@ -389,6 +428,8 @@ let () =
   run "Keeper public error boundaries"
     ["public copies",[
       test_case "closed terminal classes and effects" `Quick test_typed_failure_boundaries;
+      test_case "a missing reply after a possible effect warns before a repeat" `Quick
+        test_unanswered_turn_after_an_attempt;
       test_case "journal errors keep unknown text opaque" `Quick test_legacy_terminal_has_no_inferred_cause;
       test_case "terminal live/replay bytes are safe and identical" `Quick test_public_terminal_is_safe_and_matches_replay;
       test_case "real journal captures exact-secret public copies" `Quick test_public_journal_copy_redacts_captured_exact_secret;

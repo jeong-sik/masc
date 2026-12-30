@@ -139,6 +139,7 @@ val run_named :
   ?continue_from_checkpoint:bool ->
   ?event_bus:Agent_core.Event_bus.t ->
   ?on_runtime_observation:(Runtime_observation.runtime_observation -> unit) ->
+  ?on_attempt_effect:(Keeper_provider_attempt_effect.t -> unit) ->
   ?on_request_wire_observation:
     (runtime_id:string ->
      body_bytes:int ->
@@ -236,6 +237,10 @@ val run_named :
     [Original_must_resolve] prevents a new candidate or deferred suffix even
     when the error is transient and no effect-capable tool was observed.
     Existing callers default to [Next_may_dispatch].
+
+    [on_attempt_effect] reports the adapter's own reading when a candidate
+    returns, including one that ends normally without an answer. This report
+    is evidence for the caller, independent of admission to another attempt.
 
     [on_runtime_attempt_error] observes every typed candidate failure after
     its runtime manifest row and provider-rest evidence are recorded, before

@@ -40,7 +40,7 @@ let rec internal = function
   | Accept_rejected _ -> No_answer, No_evidence
   | Internal_unhandled_exception _ | Internal_bridge_exception _ -> Unspecified, No_evidence
 
-let of_request ({ cause } : Keeper_request_failure.t) =
+let of_request ?(effect_attempted = false) ({ cause } : Keeper_request_failure.t) =
   let reason, prior =
     match cause with
     | Masc cause -> internal cause
@@ -63,7 +63,7 @@ let of_request ({ cause } : Keeper_request_failure.t) =
     | Input_capacity -> Input_limit, No_evidence
     | Operator_cancelled | Server_restarted -> Interrupted, No_evidence
     | Turn_continuation_unpersisted _ -> Interrupted, Uncertain
-    | No_visible_reply -> No_answer, No_evidence
+    | No_visible_reply -> No_answer, (if effect_attempted then Uncertain else No_evidence)
     | Account_refused _ | Provider_auth_required _ | Provider_key_refused _
     | Provider_quota_exhausted _ | Provider_payment_required _ | Provider_spawn_refused _
     | Configuration_refused _

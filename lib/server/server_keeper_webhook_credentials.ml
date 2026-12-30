@@ -94,25 +94,53 @@ let handle_get state ~keeper request reqd =
 let text fields name = match List.assoc_opt name fields with
   | Some (`String value) when value<>"" -> Ok value
   | Some _ | None -> Error (name ^ " requires a nonempty string")
+type provision_request = {
+  installation_id : string;
+  binding_id : string;
+  expected_source_revision : Agent_core_sha256.t;
+  key : string;
+  mode : Lane_webhook_grant.write_mode;
+}
+
 let parse body =
   let open Result.Syntax in
+  let names = ["binding_id"; "expected_source_revision"; "installation_id"; "key"] in
+  let invalid = Error "expected installation_id, binding_id, expected_source_revision, key and optional create_only=true" in
   try match Yojson.Safe.from_string body with
-    | `Assoc fields when List.sort String.compare (List.map fst fields)
-        = ["binding_id";"expected_source_revision";"installation_id";"key"] ->
+    | `Assoc fields ->
+        let actual = List.sort String.compare (List.map fst fields) in
+        let* mode =
+          if actual = names then Ok Lane_webhook_grant.Set_key
+          else if actual = List.sort String.compare ("create_only" :: names)
+               && List.assoc_opt "create_only" fields = Some (`Bool true)
+          then Ok Lane_webhook_grant.Create_only
+          else invalid in
         let* installation_id = text fields "installation_id" in
         let* binding_id = text fields "binding_id" in
-        let* expected_source_revision = text fields "expected_source_revision" in
-        let* expected_source_revision = Lane_addon_declaration.source_revision_of_text expected_source_revision in
-        let+ key = text fields "key" in installation_id,binding_id,expected_source_revision,key
-    | _ -> Error "expected installation_id, binding_id, expected_source_revision and key"
+        let* revision = text fields "expected_source_revision" in
+        let* expected_source_revision = Lane_addon_declaration.source_revision_of_text revision in
+        let+ key = text fields "key" in
+        {installation_id; binding_id; expected_source_revision; key; mode}
+    | _ -> invalid
   with Yojson.Json_error _ -> Error "invalid credential request JSON"
+
+let error_json ~detail error =
+  let code = match error with
+    | Lane_webhook_grant.Permission_denied -> "permission_denied"
+    | Connection_denied -> "connection_denied"
+    | Invalid_key _ -> "invalid_key"
+    | Declaration_changed -> "declaration_changed"
+    | Credential_exists -> "credential_exists"
+    | Storage_unavailable -> "credential_storage_unavailable" in
+  `Assoc ["error",`String detail; "code",`String code]
+
 let handle_post state ~caller ~keeper request reqd body =
   let respond status json = Server_no_store.json_with_cors ~status request reqd json in
   match parse body with
   | Error reason -> respond `Bad_request (`Assoc ["error",`String reason])
-  | Ok (installation_id,binding_id,expected_source_revision,key) ->
+  | Ok {installation_id; binding_id; expected_source_revision; key; mode} ->
       let config = Mcp_server.workspace_config state in
-      match Lane_webhook_binding.provision ~config ~caller ~keeper ~installation_id ~binding_id ~expected_source_revision ~key with
+      match Lane_webhook_binding.provision ~mode ~config ~caller ~keeper ~installation_id ~binding_id ~expected_source_revision ~key with
       | Ok () ->
           Lane_addon_configuration_pass.nudge_configuration ~config;
           respond `OK (`Assoc ["state",`String "provisioned";"installation_id",`String installation_id;"binding_id",`String binding_id])
@@ -120,5 +148,6 @@ let handle_post state ~caller ~keeper request reqd body =
           let status = match error with
             | Lane_webhook_grant.Permission_denied | Connection_denied -> `Forbidden
             | Invalid_key _ -> `Bad_request
-            | Declaration_changed -> `Conflict | Storage_unavailable -> `Service_unavailable in
-          respond status (`Assoc ["error",`String (Lane_webhook_grant.error_to_string error)])
+            | Declaration_changed | Credential_exists -> `Conflict
+            | Storage_unavailable -> `Service_unavailable in
+          respond status (error_json ~detail:(Lane_webhook_grant.error_to_string error) error)

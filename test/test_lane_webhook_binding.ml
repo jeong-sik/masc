@@ -408,7 +408,7 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
   let config = Workspace_utils.default_config base_path in
   let connection = List.hd d.webhooks in
   let caller () = Keeper_access.Person_keeper_turn (Authz_types.Engine_name.of_string "maker" |> Result.get_ok) in
-  let provision caller binding key = G.provision ~config ~caller ~keeper:"maker" ~declaration:d
+  let provision caller binding key = G.provision ~mode:Lane_webhook_grant.Set_key ~config ~caller ~keeper:"maker" ~declaration:d
       ~binding_id:binding ~expected_source_revision:d.source_revision ~key in
   let previous_subject = ref None in
   Masc_test_rbac_fixture.with_fixture_eio ~base_path (fun accounts ->
@@ -437,7 +437,7 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
     check bool "changing destination needs owner approval again" true
       (Result.is_error (G.authorize_declaration ~base_path changed));
     check bool "old editor revision cannot provision new declaration" true
-      (Result.is_error (G.provision ~config ~caller:(caller ()) ~keeper:"maker" ~declaration:changed
+      (Result.is_error (G.provision ~mode:Lane_webhook_grant.Set_key ~config ~caller:(caller ()) ~keeper:"maker" ~declaration:changed
         ~binding_id:"send" ~expected_source_revision:d.source_revision ~key:"synthetic-key")));
   let original_grants = private_grant_snapshot base_path in
   let log_path = Authz_log.path_of_base_path ~base_path in
@@ -459,7 +459,7 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
         (Result.is_error (G.read ~base_path:replacement_base ~subject:previous
           ~declaration:replacement_d ~connection:replacement_connection));
       check bool "replacement can explicitly provision its own local connection" true
-        (Result.is_ok (G.provision ~config:replacement_config ~caller:(caller ()) ~keeper:"maker"
+        (Result.is_ok (G.provision ~mode:Lane_webhook_grant.Set_key ~config:replacement_config ~caller:(caller ()) ~keeper:"maker"
           ~declaration:replacement_d ~binding_id:"receive" ~expected_source_revision:replacement_d.source_revision
           ~key:"synthetic-replacement-key"));
       check string "new principal reads only its newly approved bytes" "synthetic-replacement-key"
@@ -520,6 +520,41 @@ let response_body response =
 let credential_request router ~meth ~headers ~body =
   http_request router ~meth ~path:"/api/v1/keepers/maker/webhook-credentials" ~headers ~body
 
+let conditional_body ?(flags=[`Bool true]) body key =
+  let fields = Yojson.Safe.from_string body |> Yojson.Safe.Util.to_assoc |> List.remove_assoc "key" in
+  let conditions = List.map (fun flag -> "create_only",flag) flags in
+  Yojson.Safe.to_string (`Assoc (("key",`String key) :: conditions @ fields))
+
+let check_first_credential ~post ~read ~body ~key =
+  let other = "synthetic-competing-owner-key" in
+  let post ?(conflict="credential_exists") body =
+    let status,response = post body in
+    check bool "response headers and body omit both credential values" false
+      (List.exists (String_util.contains_substring response) [key;other]);
+    if status = 409 then (
+      let json = Yojson.Safe.from_string (response_body response) in
+      check string "reason for the conflict" conflict Yojson.Safe.Util.(json |> member "code" |> to_string));
+    status in
+  let stale = Yojson.Safe.from_string body |> Yojson.Safe.Util.to_assoc
+    |> List.remove_assoc "expected_source_revision" in
+  let stale = Yojson.Safe.to_string (`Assoc (("expected_source_revision", `String (String.make 64 'a')) :: stale)) in
+  check int "a stale document has a separate conflict" 409
+    (post ~conflict:"declaration_changed" (conditional_body stale key));
+  List.iter (fun flags ->
+    check int "an invalid precondition cannot enable replacement" 400
+      (post (conditional_body ~flags body other)))
+    [[`Bool false]; [`Null]; [`String "true"]; [`Bool true; `Bool true]];
+  let create key () = post (conditional_body body key) in
+  let a,b = Eio.Fiber.pair (create key) (create other) in
+  check (list int) "one concurrent publication wins" [200;409] (List.sort Int.compare [a;b]);
+  let winner, loser = if a = 200 then key, other else other, key in
+  check bool "the winning key is the one on disk" true (String.equal (read ()) winner);
+  check int "repeating creation cannot rotate the key" 409 (create loser ());
+  check bool "the first credential is unchanged" true (String.equal (read ()) winner);
+  check int "the authorized explicit rotation route still works" 200
+    (post (conditional_body ~flags:[] body loser));
+  check bool "authorized rotation changed the credential" true (String.equal (read ()) loser)
+
 let test_personal_http_method_and_csrf () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
     Eio_main.run (fun env ->
@@ -559,9 +594,8 @@ let test_personal_http_method_and_csrf () =
                     ~connection:(List.hd declaration.webhooks) in
                   let request meth headers =
                     let status,response = credential_request router ~meth ~headers ~body in
-                    let rec contains offset = offset + String.length key <= String.length response &&
-                      (String.sub response offset (String.length key) = key || contains (offset+1)) in
-                    check bool "HTTP response never echoes the submitted key" false (contains 0);
+                    check bool "HTTP response never echoes the submitted key" false
+                      (String_util.contains_substring response key);
                     status in
                   let no_grant label =
                     check bool label true (Result.is_error (read ()));
@@ -577,6 +611,9 @@ let test_personal_http_method_and_csrf () =
                   check int "admin cannot provision a person's private connection" 403
                     (request "POST" (Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts));
                   no_grant "foreign principal did not provision";
+                  check_first_credential ~body ~key ~read:(fun () -> read () |> ok)
+                    ~post:(fun body -> credential_request router ~meth:"POST" ~body
+                      ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
                   check int "owner POST with CSRF provisions" 200
                     (request "POST" (Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
                   check string "only the authorized POST persisted the key" key (read () |> ok);
@@ -588,9 +625,8 @@ let test_personal_http_method_and_csrf () =
                     http_request router ~meth:"GET" ~path:"/api/v1/keepers/maker/webhooks"
                       ~headers:(Masc_test_rbac_fixture.worker_headers accounts) ~body:"" in
                   check int "owner can inspect their Keeper's webhook status" 200 owner_get_status;
-                  let rec response_contains offset = offset + String.length key <= String.length owner_get_response &&
-                    (String.sub owner_get_response offset (String.length key) = key || response_contains (offset+1)) in
-                  check bool "GET /webhooks never exposes key bytes" false (response_contains 0)))))))))
+                  check bool "GET /webhooks never exposes key bytes" false
+                    (String_util.contains_substring owner_get_response key)))))))))
 
 (* A poke names the binding's owner from the installation's attached run, so
    the HTTP test below attaches its declarations. Declaration parsing,
@@ -726,11 +762,7 @@ let test_installation_http_provision_and_inventory () =
                     "expected_source_revision", `String (Agent_core_sha256.to_hex declaration.source_revision);
                     "key", `String key;
                   ]) in
-                  let contains_key response =
-                    let rec loop offset = offset + String.length key <= String.length response &&
-                      (String.sub response offset (String.length key) = key || loop (offset + 1)) in
-                    loop 0
-                  in
+                  let contains_key response = String_util.contains_substring response key in
                   let worker_list_status, _ =
                     http_request router ~meth:"GET" ~path:"/api/v1/lane-addons/webhooks?installation_id=installation"
                       ~headers:(Masc_test_rbac_fixture.worker_headers accounts) ~body:"" in
@@ -762,6 +794,15 @@ let test_installation_http_provision_and_inventory () =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
                       ~headers:without_csrf ~body in
                   check int "admin POST without CSRF is refused" 403 no_csrf_status;
+                  let file = Filename.concat (Common.masc_dir_from_base_path ~base_path)
+                    "secrets/lane-webhooks/installation/receive/signing" in
+                  let read () =
+                    check int "published credential is private" 0o600 ((Unix.stat file).st_perm land 0o777);
+                    In_channel.with_open_bin file In_channel.input_all in
+                  check_first_credential ~body ~key ~read
+                    ~post:(fun body -> http_request router ~meth:"POST"
+                      ~path:"/api/v1/lane-addons/webhook-credentials"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body);
                   let ok_status, ok_response =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
                       ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body in
@@ -860,7 +901,7 @@ let test_installation_http_provision_and_inventory () =
                     ~manifest_scope:(Declared_authority base_path) ~source_path:gh_path ~source_text:gh_source |> ok in
                   attach ~config ~directory gh_id;
                   let () =
-                    B.provision_installation ~config:(Workspace.default_config base_path)
+                    B.provision_installation ~mode:Lane_webhook_grant.Set_key ~config:(Workspace.default_config base_path)
                       ~installation_id:gh_id ~binding_id:"receive"
                       ~expected_source_revision:gh_decl.source_revision ~key:"gh-secret"
                     |> Result.map_error Lane_webhook_grant.error_to_string |> ok
@@ -927,7 +968,7 @@ let test_a_person_is_shown_the_installations_of_their_own_keeper () =
               let declaration = Lane_addon_config.load_source ~packages
                 ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
               List.iter (fun binding_id ->
-                Lane_webhook_grant.provision ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper)
+                Lane_webhook_grant.provision ~mode:Lane_webhook_grant.Set_key ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper)
                   ~keeper ~declaration ~binding_id ~expected_source_revision:declaration.source_revision
                   ~key:"synthetic-list-key"
                 |> Result.map_error Lane_webhook_grant.error_to_string |> ok) ["receive";"send"] in

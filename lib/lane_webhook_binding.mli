@@ -62,12 +62,12 @@ val find_outbound : config:Workspace.config -> run_id:string -> installation_id:
   (outbound Lane_addon_action_dispatch.patchbay_executor, error) result
 (** Only a valid enabled installation can supply the package revision.
     Unreadable, ambiguous, disabled or foreign installations are errors. *)
-val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
+val provision : mode:Lane_webhook_grant.write_mode -> config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
   installation_id:string -> binding_id:string -> expected_source_revision:Agent_core_sha256.t -> key:string ->
   (unit, Lane_webhook_grant.error) result
 (** The private owner explicitly provisions one operator-marked connection.
     Refuses a different retained installation owner; does not attach a worker. *)
-val provision_installation : config:Workspace.config -> installation_id:string -> binding_id:string ->
+val provision_installation : mode:Lane_webhook_grant.write_mode -> config:Workspace.config -> installation_id:string -> binding_id:string ->
   expected_source_revision:Agent_core_sha256.t -> key:string -> (unit, Lane_webhook_grant.error) result
 (** Operator-only write of one [Installation]-identity signing key into the
     owner-private [secrets/lane-webhooks/<id>/<binding>/<secret_name>] file

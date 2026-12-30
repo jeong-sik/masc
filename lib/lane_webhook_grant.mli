@@ -1,8 +1,14 @@
 (** A Keeper owner's explicit approval of one operator-declared connection.
     Key and approval are one private atomic record, addressed by the immutable
     authorization principal rather than a reusable engine name. *)
-type error = Permission_denied | Declaration_changed | Connection_denied | Invalid_key of string | Storage_unavailable
+type error = Permission_denied | Declaration_changed | Credential_exists | Connection_denied | Invalid_key of string | Storage_unavailable
 val error_to_string : error -> string
+
+type write_mode = Set_key | Create_only
+val publish_credential : mode:write_mode -> ownership_root:string -> file:string ->
+  string -> (unit, error) result
+(** Publish a validated key or a private approval and check the stored bytes.
+    [Create_only] never replaces a concurrent writer's file. *)
 type grant_status =
   | Grant_ready
   | Grant_missing
@@ -21,7 +27,7 @@ val ensure_directory : string -> (unit, error) result
 (** Ensure an owner-only, non-group/world-writable directory exists (0o700 on create). *)
 val decode_key : Lane_webhook_config.protocol -> string -> (string, string) result
 val approval_revision : Lane_addon_config.declaration -> Lane_webhook_config.t -> string
-val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
+val provision : mode:write_mode -> config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
   declaration:Lane_addon_config.declaration -> binding_id:string -> expected_source_revision:Agent_core_sha256.t ->
   key:string -> (unit, error) result
 (** Caller must hold Private_mutate on this canonical Keeper. The host must

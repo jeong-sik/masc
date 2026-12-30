@@ -54,7 +54,7 @@ max-context = 1000000
 let boundaries () = Eio_main.run (fun env ->
   let base = Filename.temp_dir "masc-login-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
-    Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
+    Masc_test_rbac_fixture.with_fixture ~base_path:base ~operator_keepers:["selected"; "missing"] (fun fx ->
       Eio.Switch.run (fun sw ->
         let state = Mcp_server.For_testing.create_state ~base_path:base in
         let admin_get = Masc_test_rbac_fixture.admin_headers fx in
@@ -72,9 +72,11 @@ let boundaries () = Eio_main.run (fun env ->
           |> Server_dashboard_http_infra_sandboxes.add_routes ~sw ~transport_sw:sw ~clock:(Eio.Stdenv.clock env) in
         let pool_path = "/api/v1/infra/sandboxes/workspace-pool" in
         let terminal = pool_path ^ "/terminal" in
+        let all = "/api/v1/infra/sandboxes/probe" in
+        let named = "/api/v1/infra/sandboxes/keeper-probe" in
         let paths = ["POST","/api/v1/setup/host-accounts/login";
           "GET",terminal;
-          "GET",pool_path; "POST",pool_path;
+          "GET",pool_path; "POST",pool_path; "POST",all; "POST",named;
           "POST","/api/v1/setup/host-accounts/login/invalid/input";
           "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
           "GET","/api/v1/setup/host-accounts/login/invalid";
@@ -86,6 +88,28 @@ let boundaries () = Eio_main.run (fun env ->
             (request router ~headers:admin_pat ~method_ ~path ~body:"{}");
           check string "player denied" "403"
             (request router ~headers:player ~method_ ~path ~body:"{}")) paths;
+        let probe path body = request router ~headers:admin_post ~method_:"POST" ~path ~body in
+        List.iter (fun body -> check string "ambiguous scope cannot start the fleet" "400" (probe all body))
+          ["{"; "{}"; {|{"scope":{"keeper":"selected"}}|}; {|{"scope":"all","scope":"all"}|};
+           {|{"scope":"all","keeper":"selected"}|}; {|{"scope":null}|}];
+        List.iter (fun body -> check string "require one exact Keeper" "400" (probe named body))
+          ["{}"; {|{"keeper":" selected"}|}; {|{"keeper":null}|}; {|{"scope":"all"}|};
+           {|{"keeper":"selected","keeper":"missing"}|}; {|{"keeper":"selected","extra":true}|}];
+        check string "wrong workspace before measuring" "409" (probe named
+          {|{"keeper":"selected","expected_workspace":{"base_path":"/other","masc_root":"/other/.masc"}}|});
+        let chosen = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:base "selected" in
+        Fs_compat.mkdir_p (Filename.dirname chosen);
+        Out_channel.with_open_bin chosen (fun out ->
+          output_string out {|[keeper]
+activation_mode = "manual"
+instructions = "Local fixture."
+sandbox_profile = "docker"
+sandbox_image = "base"
+|});
+        check string "unconfigured operator Keeper has no result" "404"
+          (probe named {|{"keeper":"missing"}|});
+        check string "the next request can measure its own Keeper" "200"
+          (probe named {|{"keeper":"selected"}|});
         let terminal_request ?(path = terminal) headers =
           request router ~headers ~method_:"GET" ~path ~body:""
         in

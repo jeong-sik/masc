@@ -10,8 +10,13 @@ import { html } from '../../lib/html'
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
 import { matchesEveryWord } from '../../lib/match-words'
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
-import { apiMutate, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import { apiMutate, authSession, canAccessAdmin, sessionEpoch } from '../../core'
+import { useOneWrite } from '../../lib/use-request'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
+import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
+import { pushShellToast } from '../../shell/shell-state'
 import { RefreshButton } from '../../components/primitives'
 import { FleetReadState, MEASURE_AGAIN, useSandboxFleet } from './sandbox-fleet-read'
 import type { ShimNotPlaced, ShimParity, Unobserved } from './sandboxes-model'
@@ -39,6 +44,13 @@ import type { WorkspaceViewProps } from './types'
 import './sandboxes.css'
 import { RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
+
+function probeAdmission(raw: unknown, status: number): 'started' | 'running' | null {
+  if (status !== 202 || !isRecord(raw) || raw.schema_version !== 1 || !isNonBlank(raw.instance_id)
+    || !Number.isFinite(raw.generated_at_unix) || 'error' in raw || 'ok' in raw || !isRecord(raw.data)
+    || raw.data.scope !== 'all' || raw.data.accepted !== true || typeof raw.data.refresh_started !== 'boolean') return null
+  return raw.data.refresh_started ? 'started' : 'running'
+}
 
 /** A shim that differs from the server or could not be checked, with the build
  *  marks both declared and why the check failed. One that matches has nothing
@@ -104,15 +116,37 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
   const openRuntime = useCallback(() => onNavigate(RUNTIME_TOML_PATH), [onNavigate])
 
   /** Has the server measure now. What it finds is announced, and read then. */
-  const measureAgain = async () => {
-    if (!canAccessAdmin(authSession.peek())) return
-    const epoch = currentSessionEpoch()
-    const asked = await apiMutate<unknown>('POST', '/api/v1/infra/sandboxes/probe', {})
-    if (!isEpochCurrent(epoch)) return
-    if (asked.ok) setPoolRefresh(value => value + 1)
-    setProblem(asked.ok ? null : `서버가 다시 재지 못했습니다: ${asked.error.message}`)
-    await reading.again()
-  }
+  const { run, drop } = useOneWrite<'fleet'>()
+  const epoch = sessionEpoch.value
+  useEffect(() => {
+    drop()
+    setProblem(null)
+  }, [epoch, drop])
+  const measureAgain = () => run('fleet', async wanted => {
+    const active = () => wanted() && canAccessAdmin(authSession.peek())
+    if (!active()) return
+    const paths = await fetchDashboardShellPaths()
+    if (!active()) return
+    if (!paths.ok) {
+      setProblem('작업 공간을 확인하지 못해 측정을 요청하지 않았습니다.')
+      return
+    }
+    const { effective_base_path: base_path, effective_masc_root: masc_root } = paths.value
+    const asked = await apiMutate('POST', '/api/v1/infra/sandboxes/probe', {
+      scope: 'all', expected_workspace: { base_path, masc_root },
+    }, { decode: probeAdmission, timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+    if (!active()) return
+    if (asked.ok && asked.value !== null) {
+      setProblem(null)
+      pushShellToast(asked.value === 'started'
+        ? '전체 샌드박스 측정을 시작했습니다.' : '전체 샌드박스 측정이 이미 진행 중입니다.', 'info')
+      setPoolRefresh(value => value + 1)
+    } else {
+      setProblem(asked.ok ? '전체 측정의 접수 여부를 확인하지 못했습니다.'
+        : '전체 측정 요청을 확인하지 못했습니다. ' + asked.error.message)
+    }
+    await reading.afterChange()
+  })
 
   const filterActive = normalizeFilterQuery(filterQuery) !== ''
   const filteredGuests = useMemo(() => {
@@ -220,7 +254,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           `}
           ${mayRead && html`
             <${SettingsLink} page="sandbox" className="btn-ghost" />
-            <${RefreshButton} label=${MEASURE_AGAIN} onRefresh=${measureAgain} />
+            <${RefreshButton} label=${'전체 ' + MEASURE_AGAIN} onRefresh=${measureAgain} />
           `}
         </div>
       </header>

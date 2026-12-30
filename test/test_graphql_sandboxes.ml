@@ -485,7 +485,21 @@ network_mode = %S
     |> List.map (fun (keeper, mode) ->
       keeper, Keeper_types_profile_sandbox.network_mode_to_string mode)
     |> List.sort compare
-    |> Alcotest.(check (list (pair string string))) label expected
+    |> Alcotest.(check (list (pair string string))) label expected;
+    let detail = function
+      | Ks_microvm guest -> guest.mg_keeper, guest.mg_network_mode
+      | Ks_docker row -> row.dk_keeper, row.dk_network_mode
+      | Ks_ssh_bound _ | Ks_ssh_unbound _ -> Alcotest.fail "unexpected remote"
+    in
+    List.filter_map (fun (keeper, _) ->
+      Option.map (fun row -> held.fs_probe_state, row)
+        (Sandbox_fleet.find_keeper_sandbox ~keeper held)) expected
+    |> Sandbox_fleet.current_details ~base_path
+    |> List.map (fun (reading, row) ->
+        Alcotest.(check (float 0.)) "individual measurement age is unchanged" 1234. reading.measured_at;
+        let name, mode = detail row in
+        name, Keeper_types_profile_sandbox.network_mode_to_string mode)
+    |> Alcotest.(check (list (pair string string))) "same access for individual results" expected
   in
   shows "the file's own access, and what was measured where it does not tell this sandbox's"
     [ "apple", "inherit"; "broken", "none"; "dock", "inherit"; "fire", "none"; "moved", "none" ];
@@ -496,6 +510,70 @@ network_mode = %S
   Fun.protect ~finally:(fun () -> Unix.unlink folder) @@ fun () ->
   shows "what was measured where the folder cannot be read"
     [ "apple", "none"; "broken", "none"; "dock", "none"; "fire", "none"; "moved", "none" ]
+
+let test_individual_observation_stays_selected () =
+  with_workspace @@ fun ~base_path ~config:_ ->
+  let open Sandbox_fleet_types in
+  let runtime = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  write_file runtime {|[exec.ssh.endpoints.shared]
+host = "shared.local"
+user = "guest"
+remote_root = "/srv/guest"
+
+[exec.ssh.endpoints.unrelated]
+host = "unrelated.local"
+user = "guest"
+remote_root = "/srv/other"
+|};
+  List.iter (fun (name, remote_endpoint) ->
+    seed_keeper_toml ~base_path ~name ~profile:"remote_ssh" ~remote_endpoint ())
+    ["first", "shared"; "second", "shared"; "third", "unrelated"];
+  seed_keeper_toml ~base_path ~name:"local" ~profile:"docker" ();
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "vm")
+    {|[keeper]
+activation_mode = "manual"
+instructions = "Guest."
+sandbox_profile = "microvm"
+sandbox_image = "base"
+microvm_backend = "firecracker"
+|};
+  let measured = ref [] in
+  let observe (endpoint : Exec_ssh_endpoint.t) =
+    measured := endpoint.name :: !measured;
+    Ssh_unreachable { detail = "fixture"; measured_at = 100. }
+  in
+  let guests = ref 0 in
+  let probe keeper = Sandbox_fleet.observe_keeper ~base_path ~keeper ~observe ~now:100.
+      ~apple_inventory:(fun () -> Alcotest.fail "unrelated Apple inventory requested")
+      ~firecracker_inventory:(fun () -> incr guests; Ok [])
+  in
+  (match probe "absent" with
+   | Error Sandbox_fleet.Missing_keeper -> ()
+   | Error (Sandbox_fleet.Unreadable_profile _) | Ok _ ->
+       Alcotest.fail "no fallback to a different Keeper");
+  let observed keeper =
+    match probe keeper with
+    | Error Sandbox_fleet.Missing_keeper -> Alcotest.fail ("missing " ^ keeper)
+    | Error (Sandbox_fleet.Unreadable_profile reason) -> Alcotest.fail reason
+    | Ok detail ->
+        Alcotest.(check string) "the selected Keeper" keeper (Sandbox_fleet.keeper_of_detail detail);
+        detail
+  in
+  ignore (observed "local");
+  Alcotest.(check (list string)) "local and missing use no remote checks" [] !measured;
+  (match observed "second" with
+   | Ks_ssh_bound { sbk_pool; _ } ->
+       Alcotest.(check (list string)) "the assigned pool retains both members"
+         ["first"; "second"] (List.map (fun row -> row.sks_keeper) sbk_pool.sp_keeper_sessions);
+       Alcotest.(check bool) "the selected pool records the failed observation" true
+         (match sbk_pool.sp_reachability with
+          | Ssh_unreachable _ -> true
+          | Ssh_reachable _ | Ssh_probe_pending -> false)
+   | Ks_ssh_unbound _ | Ks_microvm _ | Ks_docker _ -> Alcotest.fail "missing declared endpoint");
+  Alcotest.(check int) "other backends do not ask for guests" 0 !guests;
+  ignore (observed "vm");
+  Alcotest.(check int) "one backend for the selected VM" 1 !guests;
+  Alcotest.(check (list string)) "only the assigned endpoint is contacted" ["shared"] !measured
 
 let test_observations_join_their_own_backend () =
   with_workspace @@ fun ~base_path ~config:_ ->
@@ -745,6 +823,37 @@ let test_server_reader_hook_states_and_selection () =
   let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   let admin_session = auth_session_caller ~trusted ~fx fx.admin_session in
   let open Yojson.Safe.Util in
+  (* A single-Keeper measurement answers only this selection. The fleet
+     and other Keepers are still waiting on the full inventory. *)
+  seed_keeper_toml ~base_path ~name:"ssh-live" ~profile:"remote_ssh" ();
+  let probe : Sandbox_fleet_types.probe_state = { phase = Probe_fresh; measured_at = 120. } in
+  let detail =
+    let view = Sandbox_fleet.build ~base_path ~probe ~endpoints:(Ok []) () in
+    match Sandbox_fleet.find_keeper_sandbox ~keeper:"ssh-live" view with
+    | Some detail -> detail
+    | None -> Alcotest.fail "missing named test observation"
+  in
+  let fleet_calls = ref 0 in
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    ~keepers:(fun ~base_path:_ -> [probe, detail])
+    (Some (fun ~base_path:_ -> incr fleet_calls; Graphql_sandboxes.Server_probe_pending))
+    (fun () ->
+      let read query =
+        exec_ok ~config ~caller:admin_session ~authz_state query |> member "data" in
+      let picked = read {|{ keeperSandbox(keeper:"ssh-live") {
+        ... on KeeperSandboxFound { keeper probeState { measuredAtUnix } } } }|}
+        |> member "keeperSandbox" in
+      Alcotest.(check string) "cached detail names the right Keeper" "ssh-live"
+        (picked |> member "keeper" |> to_string);
+      Alcotest.(check (float 0.)) "selected measurement time" 120.
+        (picked |> member "probeState" |> member "measuredAtUnix" |> to_number);
+      Alcotest.(check int) "reading the result does not start the full inventory" 0 !fleet_calls;
+      let rest = read {|{ sandboxes { __typename } keeperSandbox(keeper:"mv-live") { __typename } }|} in
+      Alcotest.(check string) "the fleet stays pending" "SandboxFleetPending"
+        (rest |> member "sandboxes" |> member "__typename" |> to_string);
+      Alcotest.(check string) "another detail stays pending" "KeeperSandboxPending"
+        (rest |> member "keeperSandbox" |> member "__typename" |> to_string);
+      Alcotest.(check int) "the two other reads share one inventory" 1 !fleet_calls);
   (* 1. Pending observation *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
     (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_probe_pending))
@@ -1034,7 +1143,9 @@ let () =
             `Quick test_standalone_fallback_fleet_and_keeper_lookup
         ] )
     ; ( "inventory"
-      , [ Alcotest.test_case "observations stay with their backend and detail"
+      , [ Alcotest.test_case "one measurement selects its declared backend and endpoint"
+            `Quick test_individual_observation_stays_selected
+        ; Alcotest.test_case "observations stay with their backend and detail"
             `Quick test_observations_join_their_own_backend
         ; Alcotest.test_case "internet access is read from the Keeper's file"
             `Quick test_internet_access_is_read_from_the_file

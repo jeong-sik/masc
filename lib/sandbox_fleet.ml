@@ -199,11 +199,8 @@ let declared_network_mode profile (defaults : Keeper_types_profile.keeper_profil
   Option.value defaults.network_mode
     ~default:(Sandbox_profile.default_network_mode_for_profile profile)
 
-let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?tool_series ?(volume_gc_report = `Null) () =
-  let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
-  let keeper_names =
-    (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
-  in
+let project ~snapshot ~keeper_names ~base_path ~probe ~endpoints
+    ?apple_inventory ?firecracker_inventory ?tool_series ?(volume_gc_report = `Null) () =
   let shim_parity = check_shim_parity ~base_path in
   let shim_mismatch_flag =
     match shim_parity with
@@ -468,6 +465,15 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?
   ; fs_unobserved_reasons = List.rev !unobserved
   }
 
+let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory
+    ?tool_series ?volume_gc_report () =
+  let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let keeper_names =
+    (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list)
+  in
+  project ~snapshot ~keeper_names ~base_path ~probe ~endpoints
+    ?apple_inventory ?firecracker_inventory ?tool_series ?volume_gc_report ()
+
 let build_fallback_snapshot ~now ~base_path =
   let probe = { phase = Probe_warming; measured_at = now } in
   let tool_series = read_24h_tool_series ~now ~base_path in
@@ -478,7 +484,7 @@ let host_storage ~base_path =
   let masc_root = Config_dir_resolver.masc_root ~base_path in
   Keeper_disk_pressure.(measure ~masc_root () |> observation_to_json)
 
-let current ~base_path snap =
+let current_network ~base_path =
   let profiles = Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path in
   (* A row whose file cannot be read, or names another sandbox by now, keeps
      what was measured until the next measurement draws that sandbox. *)
@@ -507,11 +513,29 @@ let current ~base_path snap =
           ~measured:keeper.dk_network_mode
     }
   in
+  microvm, docker
+
+let current ~base_path snap =
+  let microvm, docker = current_network ~base_path in
   { snap with
     fs_microvm_guests = List.map microvm snap.fs_microvm_guests
   ; fs_docker_keepers = List.map docker snap.fs_docker_keepers
   ; fs_host_storage_json = host_storage ~base_path
   }
+
+let current_details ~base_path = function
+  | [] -> []
+  | selected ->
+      let microvm, docker = current_network ~base_path in
+      List.map
+        (fun (probe, row) ->
+          let row = match row with
+            | Ks_microvm guest -> Ks_microvm (microvm guest)
+            | Ks_docker keeper -> Ks_docker (docker keeper)
+            | Ks_ssh_bound _ | Ks_ssh_unbound _ -> row
+          in
+          probe, row)
+        selected
 
 let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
     keeper_sandbox_detail option =
@@ -554,3 +578,62 @@ let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
                 (List.find_opt
                    (fun (d : docker_keeper) -> String.equal d.dk_keeper keeper)
                    snap.fs_docker_keepers)))
+
+let keeper_of_detail = function
+  | Ks_microvm guest -> guest.mg_keeper
+  | Ks_ssh_bound bound -> bound.sbk_keeper
+  | Ks_ssh_unbound unbound -> unbound.su_keeper
+  | Ks_docker docker -> docker.dk_keeper
+
+type keeper_observation_error = Missing_keeper | Unreadable_profile of string
+
+let observe_keeper ~base_path ~keeper ~observe ~apple_inventory ~firecracker_inventory ~now =
+  let open Result.Syntax in
+  let* snapshot =
+    Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path
+    |> Result.map_error (fun reason -> Unreadable_profile reason)
+  in
+  let names = (Keeper_types_profile.snapshot_configured_keeper_names snapshot :> string list) in
+  if not (List.mem keeper names) then
+    if Keeper_types_profile.snapshot_has_file snapshot keeper then
+      Error (Unreadable_profile "Keeper profile is not configured")
+    else Error Missing_keeper
+  else
+    let profile name = read_profile snapshot name in
+    let* selected = profile keeper |> Result.map_error (fun msg -> Unreadable_profile msg) in
+    let endpoint = function
+      | Sandbox_profile.Remote_ssh, (defaults : Keeper_types_profile.keeper_profile_defaults) ->
+          Keeper_types_profile.normalize_remote_endpoint defaults.remote_endpoint
+      | (Sandbox_profile.Docker | Sandbox_profile.Micro_vm), _ -> None
+    in
+    (* The pool projection includes the other declared members of the
+       same pool, but the only network measurement is of that endpoint. *)
+    let keeper_names, endpoints =
+      match endpoint selected with
+      | None -> [keeper], Ok []
+      | Some name ->
+          let shares_pool other =
+            String.equal keeper other
+            || (match profile other with
+                | Error _ -> false
+                | Ok entry -> Option.equal String.equal (endpoint entry) (Some name))
+          in
+          let endpoints =
+            Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path
+            |> Result.map (List.filter_map
+                 (fun (declaration : Keeper_sandbox_ssh.configured_endpoint) ->
+                   if String.equal declaration.endpoint.name name then
+                     Some (declaration, observe declaration.endpoint)
+                   else None))
+          in
+          List.filter shares_pool names, endpoints
+    in
+    let probe = { phase = Probe_fresh; measured_at = now } in
+    let tool_series = read_24h_tool_series ~now ~base_path in
+    let projected =
+      project ~snapshot ~keeper_names ~base_path ~probe ~endpoints
+        ~apple_inventory ~firecracker_inventory ~tool_series ()
+    in
+    match find_keeper_sandbox ~keeper projected with
+    | Some detail -> Ok detail
+    | None -> Error (Unreadable_profile "No sandbox observation for this Keeper")

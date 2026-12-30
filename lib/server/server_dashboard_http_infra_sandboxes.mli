@@ -10,7 +10,9 @@ val add_routes :
   sw:Eio.Switch.t -> transport_sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   Http_server_eio.Router.t -> Http_server_eio.Router.t
-(** Give {!Graphql_sandboxes} this server's observations, and register
-    [POST /api/v1/infra/sandboxes/probe] and the administrator's managed
-    worker observation and setup at [/api/v1/infra/sandboxes/workspace-pool].
+(** Give {!Graphql_sandboxes} this server's observations.
+    [POST /api/v1/infra/sandboxes/probe] accepts only an explicit all-scope
+    request. [POST /api/v1/infra/sandboxes/keeper-probe] observes one
+    authorized Keeper and answers after publishing its separate detail.
+    Register the managed worker observation and setup at [/api/v1/infra/sandboxes/workspace-pool].
     Its [/terminal] WebSocket runs on the connection's [transport_sw]. *)

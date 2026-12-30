@@ -36,12 +36,13 @@ function fixture({extraNodes = () => [], extraGlobals = {}} = {}) {
   link.href='http://example.test/observed';
   document.body.childNodes.push(link);
   for (const node of extraNodes(document)) document.body.childNodes.push(node);
-  const context = vm.createContext({document, NodeFilter, window:{}, ...extraGlobals,
+  const context = vm.createContext({document, NodeFilter, ...extraGlobals,
     location:{href:'http://example.test/path?identity=exact#fragment'},
     innerWidth:800, innerHeight:600, scrollX:0, scrollY:0,
     getComputedStyle:() => style, HTMLInputElement:class {}, HTMLTextAreaElement:class {},
     // Model insecure-context WebCrypto: getRandomValues exists, randomUUID does not.
     crypto:{getRandomValues:array => webcrypto.getRandomValues(array)}, TextEncoder, URL});
+  vm.runInContext('globalThis.window = globalThis', context);
   vm.runInContext(source, context);
   return {document, style, link, context,
     read:() => vm.runInContext("browserScene({mode:'read',maxChars:1})", context)};

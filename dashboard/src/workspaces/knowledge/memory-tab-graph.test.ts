@@ -255,7 +255,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(prepareGraph).not.toHaveBeenCalled()
     const withdrawn = reading.getByRole('heading', { name: 'Withdrawn claim' }).closest('li')!
     expect(within(withdrawn).queryByRole('button', { name: '이 기억의 관계' })).toBeNull()
-    fireEvent.click(within(withdrawn).getByRole('button', { name: '변경 원문' }))
+    await act(async () => { fireEvent.click(within(withdrawn).getByRole('button', { name: '변경 원문' })) })
     const history = await view.findByRole('region', { name: '공유 기억 연대기' })
     await vi.waitFor(() => expect(history.querySelector('[aria-current="true"]')?.textContent).toContain('Withdrawn claim'))
     fireEvent.click(view.getByRole('button', { name: '← 기억 목록으로' }))
@@ -264,7 +264,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const revised = within(reading.getByRole('heading', { name: 'Latest revision' }).closest('li')!)
     expect(revised.getByText('Earlier wording', { exact: false })).toBeTruthy()
     const toMap = revised.getByRole('button', { name: '이 기억의 관계' })
-    fireEvent.click(toMap)
+    await act(async () => { fireEvent.click(toMap) })
     await vi.waitFor(() => expect(view.getByTestId('mg-inspector').textContent).toContain('Active shared text'))
     expect(prepareGraph).toHaveBeenCalled()
     fireEvent.click(view.getByRole('button', { name: '← 기억 목록으로' }))
@@ -382,7 +382,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     changeAnswers = new Promise((resolve) => { release = resolve })
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     await link().findByRole('button', { name: '변경 기록을 불러오는 중…' })
-    fireEvent.click(link().getByRole('button', { name: '현재 지도 열기' }))
+    await act(async () => { fireEvent.click(link().getByRole('button', { name: '현재 지도 열기' })) })
     await view.findByRole('tab', { name: '관계도', selected: true })
     await act(async () => { release() })
     expect(view.getByRole('tab', { name: '관계도', selected: true })).toBeDefined()
@@ -390,8 +390,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     changeAnswers = new Promise((resolve) => { release = resolve })
     fireEvent.click(link().getByRole('button', { name: '연결된 변경 열기' }))
     const categoryTab = view.getByRole('tab', { name: '카테고리' })
-    categoryTab.focus()
-    fireEvent.click(categoryTab)
+    act(() => { categoryTab.focus() })
+    await act(async () => { fireEvent.click(categoryTab) })
     await view.findByRole('tab', { name: '카테고리', selected: true })
     await act(async () => { release(); await changeAnswers })
     await view.findByText(original, { selector: 'strong' })
@@ -413,7 +413,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     const worldReads = () => request.mock.calls.filter(([url]) => isWorldMemoryGraphql(url)).length
     const previousWorldReads = worldReads()
-    resourceCache.invalidateKey('kn:memory:world')
+    act(() => { resourceCache.invalidateKey('kn:memory:world') })
     await navigateMemory('/knowledge/memory?claim=wf-retired&claim_revision=1&claim_seq=12')
     await view.findByTestId('world-memory-link-unavailable')
     expect(worldReads()).toBe(previousWorldReads + 1)
@@ -481,7 +481,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await inspector().findByRole('heading', { name: neighbor.claim })
 
     const dismiss = link.getByRole('button', { name: '연결된 공유 기억 닫기' })
-    dismiss.focus()
+    act(() => { dismiss.focus() })
     fireEvent.click(dismiss)
     expect(view.queryByRole('region', { name: '연결된 공유 기억' })).toBeNull()
     expect(inspector().getByRole('heading', { name: neighbor.claim })).toBeDefined()
@@ -802,7 +802,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/, pressed: false }))
     toggle = view.getByRole('button', { name: /선택한 항목만/ })
-    toggle.focus()
+    act(() => { toggle.focus() })
     fireEvent.click(toggle)
     snapshotClaims = claims.slice(0, 2)
     await reconnectMemoryTab()
@@ -815,7 +815,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     snapshotClaims = claims
     await reconnectMemoryTab()
     const reopenedSearch = await view.findByRole('searchbox', { name: '기억 묶음 검색' })
-    reopenedSearch.focus()
+    act(() => { reopenedSearch.focus() })
     snapshotClaims = claims.slice(0, 2)
     await reconnectMemoryTab()
     await vi.waitFor(() => expect(choices().getAllByRole('button')).toHaveLength(2))
@@ -827,7 +827,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(choices().getAllByRole('button')).toHaveLength(2)
     expect(document.activeElement).toBe(reopenedSearch)
     const nextChoice = choices().getByRole('button', { name: /^Bundle 00/ })
-    nextChoice.focus()
+    act(() => { nextChoice.focus() })
     await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
     expect(document.activeElement).toBe(nextChoice)
   })
@@ -1182,8 +1182,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const history = await privateView.findByRole('list', { name: '직접 요청 기록' })
     const record = history.querySelector('details')!
     const summary = record.querySelector('summary')!
-    summary.focus()
-    fireEvent.click(summary)
+    act(() => { summary.focus() })
+    await act(async () => { fireEvent.click(summary) })
     expect(record.open).toBe(true)
     expect(record.querySelector('code')?.textContent).toBe('from-own-birch-to-own-cedar')
     expect(requests).toHaveBeenCalledExactlyOnceWith('own-cedar', 'own-birch')
@@ -1197,7 +1197,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(record.querySelectorAll('time')[2]?.dateTime).toBe(new Date(1_796_200_020_000).toISOString())
     expect(document.activeElement).toBe(summary)
 
-    fireEvent.click(privateView.getByRole('button', { name: 'own-cedar에서 own-birch(으)로 보낸 요청' }))
+    await act(async () => { fireEvent.click(privateView.getByRole('button', { name: 'own-cedar에서 own-birch(으)로 보낸 요청' })) })
     await vi.waitFor(() => expect(requests.mock.calls).toEqual([
       ['own-cedar', 'own-birch'], ['own-cedar', 'own-birch'], ['own-birch', 'own-cedar'],
     ]))
@@ -1248,9 +1248,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const comparison = await openKeeperComparison(container)
     fireEvent.click(await comparison.findByRole('button', { name: '직접 요청' }))
     await vi.waitFor(() => expect(roster).toHaveBeenCalledTimes(1))
-    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-replacement' })
     active = Promise.resolve(['replacement-birch', 'replacement-elm'])
-    await act(async () => { bumpSessionEpoch() })
+    await act(async () => {
+      authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-replacement' })
+      bumpSessionEpoch()
+    })
     await within(container).findByRole('button', { name: '← 기억 목록으로' })
     const view = within(container)
     await vi.waitFor(() => expect(view.queryByRole('region', { name: PRIVATE_COMPARE })).toBeNull())
@@ -1258,8 +1260,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     fireEvent.click(await reopened.findByRole('button', { name: '직접 요청' }))
     const next = within(await reopened.findByRole('region', { name: PRIVATE_COMPARE }))
     await vi.waitFor(() => expect(keeperOptionValues(next).sort()).toEqual(['replacement-birch', 'replacement-elm']))
-    release(['former-owner'])
-    await previous
+    await act(async () => {
+      release(['former-owner'])
+      await previous
+    })
     expect(next.queryByRole('option', { name: 'former-owner' })).toBeNull()
     expect(next.getByRole('combobox', { name: '첫 번째 Keeper' })).toHaveProperty('value', '')
     expect(requests).not.toHaveBeenCalled()
@@ -1286,7 +1290,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(route))
     expect(route.querySelector('time')?.dateTime).toBe('2026-12-02T03:04:05.000Z')
     expect(successor.getAttribute('aria-pressed')).toBe('true')
-    prior.focus()
+    act(() => { prior.focus() })
     fireEvent.click(prior)
     await vi.waitFor(() => expect(prior.getAttribute('aria-pressed')).toBe('true'))
     expect(document.activeElement).toBe(prior)
@@ -1667,7 +1671,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     const revisionLink = [...comparison()!.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.includes('관계 기록 r12 보기'))!
-    fireEvent.click(revisionLink)
+    await act(async () => { fireEvent.click(revisionLink) })
     await vi.waitFor(() => {
       const record = container.querySelector('[aria-label="선택한 관계 기록"]')
       expect(record?.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-01T14:12:36.000Z')

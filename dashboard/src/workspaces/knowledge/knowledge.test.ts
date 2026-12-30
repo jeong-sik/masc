@@ -22,7 +22,8 @@ vi.mock('uplot', () => {
   }
   return { default: MockUPlot }
 })
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -1126,11 +1127,6 @@ describe('workspaces/knowledge', () => {
 
   it('reads World Memory again when the observer says earlier reads may be behind', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const reconnectListeners = new Set<() => void>()
-    vi.spyOn(observer, 'subscribeObserverReconnect').mockImplementation((listener) => {
-      reconnectListeners.add(listener)
-      return () => { reconnectListeners.delete(listener) }
-    })
     const frameListeners = new Set<observer.ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       frameListeners.add(listener)
@@ -1149,28 +1145,39 @@ describe('workspaces/knowledge', () => {
       return jsonResponse(worldMemoryGraphqlBody(world))
     }) as typeof fetch
 
-    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi()
+    await act(async () => {
+      renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    })
     expect([worldReads, log.asked.length]).toEqual([1, 1])
     expect(container.textContent).not.toContain('조회 실패')
-    expect(reconnectListeners.size).toBeGreaterThan(0)
-
-    // What the observer does on a stream that may have left readers behind.
-    resourceCache.invalidateAll()
-    for (const listener of reconnectListeners) listener()
-    await flushUi()
+    await reconnectMemoryTab()
     expect([worldReads, log.asked.length]).toEqual([2, 2])
 
-    // The server names the shared memory twice at once. One more read answers both.
-    resourceCache.invalidateTopic('world_memory')
-    for (let i = 0; i < 2; i++) {
+    const changed = () => {
+      resourceCache.invalidateTopic('world_memory')
       for (const listener of frameListeners) {
         listener({ event: 'message', id: null, data: { type: 'workspace_dataset_changed', dataset: 'world_memory' }, raw: '' })
       }
     }
-    await vi.waitFor(() => expect([worldReads, log.asked.length]).toEqual([3, 3]))
-    await flushUi()
-    expect([worldReads, log.asked.length]).toEqual([3, 3])
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      // Two notices give the map and its history one more read each.
+      act(() => { changed(); changed() })
+      await advance(WORK_READ_COALESCE_MS - 1)
+      expect([worldReads, log.asked.length]).toEqual([2, 2])
+      await advance(1)
+      expect([worldReads, log.asked.length]).toEqual([3, 3])
+
+      // A reconnect replaces a queued recheck and does not leave one behind.
+      act(changed)
+      await reconnectMemoryTab()
+      expect([worldReads, log.asked.length]).toEqual([4, 4])
+      await advance(WORK_READ_COALESCE_MS)
+      expect([worldReads, log.asked.length]).toEqual([4, 4])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   describe('a link to one item, and the list read again', () => {
@@ -1590,47 +1597,38 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Admin: Artifacts reads GraphQL PublishedArtifactsListQuery; Memory reads GraphQL WorldMemory without legacy fallback
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(8)
-    expect(seenUrls.some((u) => isPublishedArtifactsListGqlUrl(u))).toBe(true)
+    const signIn = (session: ReturnType<typeof makeSignedInSession> | ReturnType<typeof makePlayerSession>) => {
+      render(null, { container })
+      seenUrls.length = 0
+      resourceCache.clearAll()
+      authSession.value = session
+      bumpSessionEpoch()
+    }
+    const open = (subroute: 'artifacts' | 'memory' | 'wiki') => act(async () => {
+      renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} entityId=${subroute === 'wiki' ? 'index' : undefined}
+        onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    })
+    for (const role of ['admin', 'worker'] as const) {
+      signIn(makeSignedInSession({ role }))
+      await open('artifacts')
+      expect(seenUrls.some(isPublishedArtifactsListGqlUrl)).toBe(true)
+      render(null, { container })
+      seenUrls.length = 0
+      await open('memory')
+      expect(seenUrls.some(isWorldMemoryGraphql)).toBe(true)
+      // Both roles actually tried the read, including the failing World response.
+      expect(resourceCache.peek('kn:memory:world')?.kind).toBe('failed')
+    }
 
-    render(null, { container })
-    resourceCache.clearAll()
-    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(8)
-    expect(seenUrls.some((u) => isWorldMemoryGraphql(u))).toBe(true)
-
-    // 2. Worker: reads Artifacts
-    authSession.value = makeSignedInSession({ role: 'worker' })
-    seenUrls.length = 0
-    render(null, { container })
-    resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(10)
-    expect(seenUrls.some((u) => isPublishedArtifactsListGqlUrl(u))).toBe(true)
-
-    // 3. Player: denied Artifacts, Memory, and Wiki (0 fetches)
-    seenUrls.length = 0
-    render(null, { container })
-    resourceCache.clearAll()
-    authSession.value = makePlayerSession()
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(10)
+    signIn(makePlayerSession())
+    await open('artifacts')
     expect(container.querySelector('[data-testid="artifacts-admin-locked"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
-
     render(null, { container })
-    resourceCache.clearAll()
-    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(10)
+    await open('memory')
     expect(seenUrls).toEqual([])
-
     render(null, { container })
-    resourceCache.clearAll()
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" entityId="index" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(10)
+    await open('wiki')
     expect(seenUrls).toEqual([])
   })
 

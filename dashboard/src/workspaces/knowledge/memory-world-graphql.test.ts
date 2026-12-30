@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { cleanup, fireEvent, within } from '@testing-library/react'
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -79,10 +79,10 @@ describe('what the Memory tab says of the shared memory', () => {
     const links = (view: HTMLElement) => view.querySelectorAll(`a[href="#${MEMORY_JOB_PATH}"]`).length
     answer = () => said(2)
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => expect(links(view.container)).toBe(1))
+    await waitFor(() => expect(links(view.container)).toBe(1))
     answer = () => said(0)
     await reconnectMemoryTab()
-    await vi.waitFor(() => expect(links(view.container)).toBe(0))
+    await waitFor(() => expect(links(view.container)).toBe(0))
   })
 
   it('gives the numbers and the state that the server gave', async () => {
@@ -133,11 +133,11 @@ describe('what the Memory tab says of the shared memory', () => {
 
     answer = () => worldMemoryGraphqlBody({})
     await reconnectMemoryTab()
-    await vi.waitFor(() => expect(conflicts.textContent).toContain('현재 충돌로 연결된 공개 기억이 없습니다.'))
+    await waitFor(() => expect(conflicts.textContent).toContain('현재 충돌로 연결된 공개 기억이 없습니다.'))
 
     answer = () => ({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
     await reconnectMemoryTab()
-    await vi.waitFor(() => expect(view.container.textContent).toContain('world memory db unavailable: locked'))
+    await waitFor(() => expect(view.container.textContent).toContain('world memory db unavailable: locked'))
     expect(conflicts.textContent).toContain('현재 충돌 목록을 확인할 수 없습니다.')
     expect(conflicts.textContent).not.toContain('현재 충돌로 연결된 공개 기억이 없습니다.')
   })
@@ -160,7 +160,7 @@ describe('what the Memory tab says of the shared memory', () => {
     }))
 
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(resourceCache.observe('kn:memory:world').value.kind).toBe('failed')
       expect(resourceCache.observe('kn:memory:diff:24h').value.kind).toBe(historyAvailable ? 'value' : 'failed')
     })

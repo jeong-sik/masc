@@ -100,7 +100,7 @@ function alternate(value: string, ports: Ports): string | null {
 // A Keeper's or group's verdict is narrower than the workspace stream.
 // Only combine the two workspace ports. A stopped rejection also fires
 // the separate stopped notification, never a third mutually exclusive arm.
-function branchOf(route: Route) {
+export function branchOf(route: Route) {
   const jack = parseOutJack(route.source)
   if (jack?.owner.kind !== 'domain' || jack.owner.source !== 'verifier') return null
   if (route.signal === 'pass' && jack.port.kind === 'verdict_approved') return verdictBranch.approved

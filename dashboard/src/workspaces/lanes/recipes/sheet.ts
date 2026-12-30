@@ -6,9 +6,9 @@ import { useFocusScope } from '../../../lib/use-focus-scope'
 import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import { useDialogWhileMounted } from '../patchbay-dialog'
 import { currentPatchEdit } from '../patchbay-edit-rights'
-import { RecipeBrowser } from './browser'
+import { RecipeBrowser, type BrowserProps } from './browser'
 
-export interface RecipeSheetProps {
+export interface RecipeSheetProps extends Pick<BrowserProps, 'refresh' | 'keeperNow'> {
   readonly initialId?: string
   readonly epoch: number
   readonly snapshot: PatchbaySnapshot
@@ -52,9 +52,21 @@ export function RecipeSheet(props: RecipeSheetProps) {
   const current = editable(props)
   const [origin] = useState(current?.key)
   const base = current && origin === current.key ? props.draft : null
+  const [reading, setReading] = useState(false)
+  const refresh = props.refresh && {
+    ...props.refresh,
+    busy: props.refresh.busy || reading,
+    read: async () => {
+      if (reading || props.refresh?.busy) return
+      setReading(true)
+      try { await props.refresh?.read() } finally { setReading(false) }
+    },
+  }
+  const blocked = !props.canWrite ? '쓰기 권한이 필요합니다.'
+    : props.blocked ?? (reading ? '출력과 활동 상태를 확인하고 있습니다.' : null)
   const taken = props.isNew && props.draft ? [...props.taken, props.draft.id] : props.taken
   const onDraft = (patch: PatchbayPatch, append: boolean) => {
-    if (!props.canWrite || !isEpochCurrent(props.epoch) || props.blocked) return
+    if (blocked || !isEpochCurrent(props.epoch)) return
     if (append ? !base || base.id !== patch.id : taken.includes(patch.id)) return
     props.apply(patch, append)
   }
@@ -66,8 +78,8 @@ export function RecipeSheet(props: RecipeSheetProps) {
           trial=${props.account && props.rehearse ? {
             kind: 'server', account: props.account, rehearse: props.rehearse, revision: current?.revision ?? null,
           } : null}
-          isAdmin=${props.isAdmin} canWrite=${props.canWrite}
-          blocked=${props.canWrite ? props.blocked : '쓰기 권한이 필요합니다.'}
+          isAdmin=${props.isAdmin} canWrite=${props.canWrite} keeperNow=${props.keeperNow} refresh=${refresh}
+          blocked=${blocked}
           onDraft=${onDraft} onClose=${props.close} />
       </div>
     </dialog>

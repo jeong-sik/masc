@@ -1,4 +1,4 @@
-import { moduleAddrKey } from '../../../lib/patchbay-address'
+import { moduleAddrKey, outJack } from '../../../lib/patchbay-address'
 import type { PatchbayCable } from '../../../patchbay/patchbay-model'
 import { recipes, type Recipe, type Signal } from '../recipes/catalog'
 import type { Selections } from '../recipes/composer'
@@ -28,8 +28,11 @@ export function activity(recipe: Recipe) {
   const routes = recipe.wires.map(([signal, role], index) => {
     const target = recipe.id === '01' ? contract[index] : moduleAddrKey({ kind: 'keeper', name: desks[index]! })
     const gated = target === 'group:legal'
+    const row = newRoute(index, role, signal, ports)
+    // The exercise starts with the given workspace event. Live recipes have no preselected source when several exist.
+    const source = signal === 'submit' ? outJack('domain:tasks', 'task_submitted') : row.source
     return {
-      ...newRoute(index, role, signal, ports), target: target ?? '',
+      ...row, source, target: target ?? '',
       idleOnly: gated, otherwise: gated ? 'keeper:auditor' : null,
     }
   })

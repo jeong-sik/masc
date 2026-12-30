@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { readRehearsal, type DraftTrial, type Rehearse, type Rehearsal } from '../../api/patchbay-plan-wire'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { parseInJack, parseOutJack, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { ROUTE } from '../../routes/paths'
@@ -53,6 +53,125 @@ async function configure(id: string) {
 describe('choosing work recipes in the rack', () => {
   setUpRack()
   afterEach(() => { act(() => resetAuthStateForTests()) })
+
+  it('builds a wizard draft using current outputs, goal groups and live capacity without silently assigning anyone', async () => {
+    const fixture = available(false)
+    const initial = {
+      ...fixture, groups: fixture.groups.map(group => group.id === 'builders' ? {
+        ...group, goals: ['pilot'], members: [{ name: 'coordinator', status: 'IDLE' as const }],
+      } : { ...group, goals: [], members: [] }),
+    }
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    const rack = await mountListening(initial, next)
+    click('pb-recipes-open')
+    const sheet = within(await within(container).findByRole('dialog'))
+    await sheet.findByTestId('recipe-01')
+    const offers = (key: string, value: string) => q(key)?.querySelector(`option[value="${value}"]`)
+    expect(offers('recipe-source-filter', 'reviews')).toBeNull()
+    select('recipe-source-filter', 'submit')
+    expect(q('recipe-64')).toBeNull()
+    click('recipe-01')
+    click('recipe-wizard')
+    // The missing review output must be omitted by the user.
+    click('setup-step-3')
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    click('setup-step-1')
+    expect(q('recipe-include-2')).toHaveProperty('checked', true)
+    click('recipe-include-2')
+    select('recipe-goal', 'pilot')
+    click('setup-next')
+    expect(q('recipe-to-0')).toHaveProperty('value', '')
+    click('setup-filter-goal')
+    expect(offers('recipe-to-0', 'group:builders')).toBeTruthy()
+    expect(offers('recipe-to-0', 'group:reviewers')).toBeNull()
+    click('setup-filter-available')
+    expect(offers('recipe-to-0', 'group:builders')).toBeTruthy()
+    next.current = { ...initial, groups: initial.groups.map(group => ({
+      ...group, members: group.members.map(member => ({ ...member, status: 'BUSY' as const })),
+    })) }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(offers('recipe-to-0', 'group:builders')).toBeNull())
+    click('setup-filter-any')
+    select('recipe-to-0', 'group:builders')
+    fireEvent.click(sheet.getByLabelText('쉬는 멤버가 있을 때만'))
+    select('recipe-otherwise-0', 'keeper:auditor')
+    click('setup-next')
+    click('setup-filter-keeper')
+    expect(offers('recipe-to-1', 'group:builders')).toBeNull()
+    select('recipe-to-1', 'keeper:coordinator')
+    click('setup-next')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    click('recipe-switch')
+    expect(q('recipe-to-0')).toHaveProperty('value', 'group:builders')
+    expect(q('recipe-otherwise-0')).toHaveProperty('value', 'keeper:auditor')
+    expect(q('recipe-include-2')).toHaveProperty('checked', false)
+    click('recipe-switch')
+    click('setup-step-3')
+    click('recipe-apply')
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
+    expect(patchSelect().value).toBe('recipe-01')
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(rack.transport.savePatch).mock.calls[0]![1])
+    expect(packet.patch).toMatchObject({ enabled: false })
+    expect(packet.cables).toMatchObject([
+      { from: submit, to: inJack('group:builders', 'dispatch_one'), gate: 'group_has_idle:builders', when: 'goal:pilot' },
+      { from: submit, to: inJack('keeper:auditor', 'inbox'), gate: 'not(group_has_idle:builders)', when: 'goal:pilot' },
+      { from: submit, to: inJack('keeper:coordinator', 'inbox'), when: 'goal:pilot' },
+    ])
+  })
+
+  it('reopens the affected wizard row when a manual reread removes an endpoint or output', async () => {
+    const initial = available()
+    const next: { current: PatchbaySnapshot } = { current: initial }
+    const { transport } = await mountListening(initial, next)
+    click('pb-recipes-open')
+    const sheet = within(await within(container).findByRole('dialog'))
+    fireEvent.click(await sheet.findByLabelText('추천 출력 모두 있음'))
+    click('recipe-01')
+    click('recipe-configure')
+    select('recipe-to-0', 'group:builders')
+    select('recipe-to-1', 'group:reviewers')
+    select('recipe-to-2', 'keeper:auditor')
+    click('recipe-switch')
+    click('setup-step-3')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    const reload = async () => {
+      await act(async () => { fireEvent.click(sheet.getByTestId('recipe-refresh')) })
+      await waitFor(() => expect(q('recipe-refresh')).toHaveProperty('disabled', false))
+    }
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(err({
+      kind: 'network', status: null, code: null, message: 'offline', retryable: true,
+    }))
+    await reload()
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    expect(q('recipe-trial')).toBeNull()
+    expect(sheet.getByRole('alert')).toBeTruthy()
+    next.current = { ...initial, configuredKeeperNames: ['coordinator'] }
+    await reload()
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    click('recipe-fix')
+    expect(document.activeElement).toBe(q('recipe-to-2'))
+    expect(q('recipe-to-2')?.getAttribute('aria-invalid')).toBe('true')
+    select('recipe-to-2', 'keeper:coordinator')
+    click('setup-next')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    next.current = { ...next.current, outJacks: next.current.outJacks.filter(entry => entry.jack !== change) }
+    await reload()
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    click('recipe-fix')
+    expect(q('recipe-from-2')).toHaveProperty('disabled', true)
+    expect(document.activeElement).toBe(q('recipe-event-2'))
+    click('setup-omit')
+    expect(q('recipe-include-2')).toHaveProperty('checked', false)
+    click('recipe-back')
+    expect(q('recipe-01')).toBeNull()
+    click('recipe-wizard')
+    expect(q('recipe-include-2')).toHaveProperty('checked', false)
+    click('setup-step-3')
+    click('recipe-apply')
+    expect(patchSelect().value).toBe('recipe-01')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
 
   it('finds a contract, binds parallel reviews, explicitly omits an unavailable result and saves only on command', async () => {
     const transport = makeMockTransport([])
@@ -185,11 +304,21 @@ describe('choosing work recipes in the rack', () => {
     const verifying = outJack('goal:pilot', 'verifying')
     const transport = makeMockTransport([])
     await mountRack({ ...inventory, outJacks: [...inventory.outJacks,
-      { jack: team, produced: true }, { jack: verifying, produced: true }] }, { transport })
+      { jack: team, produced: true }, { jack: verifying, produced: true },
+      { jack: outJack('keeper:auditor', 'task_submitted'), produced: false }] }, { transport })
     const sheet = await configure('46')
-    select('recipe-from-0', team)
     select('recipe-from-1', submit)
+    click('recipe-switch')
+    click('setup-next')
+    expect(q('setup-source-keeper')).toBeNull()
+    click('setup-source-group')
+    const source = () => sheet.getByTestId<HTMLSelectElement>('recipe-from-0')
+    expect(Array.from(source().options, item => item.value)).toEqual(['', team])
+    select('recipe-from-0', team)
+    click('setup-source-workspace')
+    expect(source().value).toBe(team)
     fireEvent.click(within(q('recipe-from-0')!.closest('section')!).getByRole('button', { name: '같은 사건의 비어 있는 출력 채우기' }))
+    click('recipe-switch')
     expect(q('recipe-from-1')).toHaveProperty('value', submit)
     expect(q('recipe-from-2')).toHaveProperty('value', team)
     expect(q('recipe-from-3')).toHaveProperty('value', change)
@@ -441,6 +570,7 @@ describe('choosing work recipes in the rack', () => {
     await mountRack(available(), { canWrite: false, transport })
     click('pb-recipes-open')
     const sheet = await within(container).findByRole('dialog')
+    click('recipe-more-filters')
     const filter = within(sheet).getByLabelText('모듈 분야와 기능')
     fireEvent.change(filter, { target: { value: '합의 대조' } })
     expect(q('recipe-01')).toBeTruthy()
@@ -488,6 +618,7 @@ describe('choosing work recipes in the rack', () => {
     click('recipe-99')
     expect(q('recipe-99')?.getAttribute('aria-current')).toBe('true')
     expect(q('recipe-configure')).toBeNull()
+    expect(q('recipe-wizard')).toBeNull()
     fireEvent(sheet, new Event('cancel', { cancelable: true }))
     expect(container.querySelector('dialog')).toBeNull()
     expect(transport.savePatch).not.toHaveBeenCalled()

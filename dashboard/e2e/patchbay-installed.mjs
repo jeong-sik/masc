@@ -132,6 +132,10 @@ async function checkRecipeRoutes(baseline, readback) {
   await lead.locator('summary').click()
   await lead.getByLabel('수신 방식').selectOption('quorum')
   await lead.getByLabel('받을 인원').fill('3')
+  // The same authored cables must be used in guided mode and in the real server trial.
+  const reviewStep = page.getByTestId('setup-step-3')
+  await id('switch').click()
+  await reviewStep.click()
   await id('trial').click()
   async function exercise(key, source, expected) {
     check = key
@@ -183,6 +187,7 @@ async function checkRecipeRoutes(baseline, readback) {
   await id('trial-results').getByRole('button', { name: '동료 검토 · 대체 받는 곳 변경', exact: true }).click()
   const fallback = await id('otherwise-0').evaluate(node => document.activeElement === node && node.closest('details')?.open)
   verify(check, () => assert.ok(fallback))
+  await reviewStep.click()
   await id('trial').click()
   await exercise('recipe-approved', sources[2], [['forward', 'switch'], ['no_member', release]])
   await exercise('recipe-rejected', sources[3], [['forward', 'switch'], ['no_member', fix]])
@@ -192,6 +197,7 @@ async function checkRecipeRoutes(baseline, readback) {
   check = 'recipe-repair-target'
   await id('trial-results').getByRole('button', { name: '기술 책임 받는 곳 변경', exact: true }).click()
   const focused = await id('to-1').evaluate(node => document.activeElement === node)
+  await reviewStep.click()
   await id('trial').click()
   const retry = await id('trial-from').inputValue()
   const stale = await id('trial-results').count()

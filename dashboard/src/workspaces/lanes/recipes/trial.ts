@@ -6,7 +6,7 @@ import { parseOutJack, shortJackLabel } from '../../../patchbay/patchbay-model'
 import { trialInput } from '../patchbay-trial-input'
 import { ExampleEvent } from './example-event'
 import type { Ports } from './ports'
-import { Endpoint } from './route-editor'
+import { Endpoint } from './endpoint'
 import { TrialReport } from './trial-results'
 import { type Composition, type RecipientField, type Route } from './wiring'
 

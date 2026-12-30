@@ -1,8 +1,9 @@
-import { useState, type ChangeEvent } from 'react'
+import type { ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, type Signal } from './catalog'
-import type { Choice, Ports, Target } from './ports'
+import { audiences, Endpoint, origins, type Guidance } from './endpoint'
+import type { Ports, Target } from './ports'
 import { destination, type Route } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
@@ -15,37 +16,10 @@ const deliveries: readonly { key: Route['delivery']; name: string }[] = [
   { key: 'quorum', name: '지정한 인원에게' },
 ]
 
-export function Endpoint({ label, id, choices, value, onPick, empty }: {
-  readonly label: string
-  readonly empty?: string
-  readonly id: string
-  readonly choices: readonly Choice[]
-  readonly value: string
-  readonly onPick: (value: string) => void
-}) {
-  const [query, setQuery] = useState('')
-  const term = query.trim().normalize().toLowerCase()
-  const visible = !term ? choices : choices.filter(item => item.value === value
-    || [item.label, item.value].some(text => text.normalize().toLowerCase().includes(term)))
-  const lost = !!value && !choices.some(option => option.value === value)
-  return html`
-    <div className="pb-recipe-field">
-      <label>
-        <span>${label}</span>
-        <select value=${value} name=${id} data-testid=${id} disabled=${!choices.length && !empty}
-          aria-invalid=${lost} onChange=${(e: Change) => { onPick(e.currentTarget.value); setQuery('') }}>
-          <option value="">${empty ?? (choices.length ? '선택하세요' : '사용 가능한 항목 없음')}</option>
-          ${lost && html`<option value=${value} disabled>목록에서 사라짐 · 다시 선택</option>`}
-          ${visible.map(item => html`<option key=${item.value} value=${item.value}>${item.label}</option>`)}
-        </select>
-      </label>
-      ${(choices.length > 8 || query !== '') && html`
-        <input type="search" aria-label=${`${label} 목록 좁히기`} placeholder="이름이나 ID로 목록 좁히기"
-          value=${query} onChange=${(e: Input) => setQuery(e.currentTarget.value)} />
-        ${term && !visible.some(item => item.value !== value) && html`<small role="status">다른 일치 항목 없음</small>`}
-      `}
-    </div>
-  `
+export function deliveryLabel(row: Route) {
+  const delivery = deliveries.find(d => d.key === row.delivery)?.name
+  return row.delivery === 'quorum' && Number.isSafeInteger(Number(row.count)) && Number(row.count) > 0
+    ? `${Number(row.count)}명에게 배정` : delivery
 }
 
 function groupSettings(row: Route, target: Target, change: (fields: Partial<Route>) => void) {
@@ -102,7 +76,7 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   `
 }
 
-export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin }: {
+export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin, guidance }: {
   readonly row: Route
   readonly ports: Ports
   readonly recipients: readonly Target[]
@@ -111,6 +85,8 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   readonly panel: boolean
   readonly setup: string | null
   readonly isAdmin: boolean
+  /** Present only for a guided step. The filter never changes the draft. */
+  readonly guidance?: Guidance
 }) {
   const target = ports.targets.get(row.target)
   const guard = row.guard
@@ -118,46 +94,61 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   const to = destination(row, ports)
   const excludeActor = row.excludeActor ?? (to !== null && skipsActorAtFirst(to))
   const sources = ports.from.get(row.signal) ?? []
+  const recipient = html`
+    <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
+      filters=${guidance ? audiences(recipients, guidance) : undefined}
+      value=${row.target} onPick=${(value: string) => change({
+        target: value, idleOnly: false, delivery: 'dispatch_one',
+        otherwise: guard && row.otherwise !== value ? row.otherwise : null,
+      })} />
+  `
+  const event = html`
+    <label>보낼 사건
+      <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
+        name=${guidance ? `recipe-include-${row.key}` : undefined}
+        onChange=${(e: Change) => {
+          const signal = signals.find(key => key === e.currentTarget.value)
+          if (signal) {
+            const choices = ports.from.get(signal)
+            change({ signal, source: choices?.length === 1 ? choices[0]!.value : '' })
+          }
+        }}>
+        ${signals.map(key => html`<option key=${key} value=${key}>
+          ${events[key]}${ports.from.has(key) ? '' : ' · 출력 없음'}
+        </option>`)}
+      </select>
+    </label>
+  `
+  const source = html`
+    <${Endpoint} key=${row.signal} label="출력" id=${`recipe-from-${row.key}`} choices=${sources}
+      filters=${guidance ? origins(sources) : undefined}
+      value=${row.source} onPick=${(source: string) => change({ source })} />
+  `
+  const fill = fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
+    같은 사건의 비어 있는 출력 채우기
+  </button>`
   return html`
     <section className="pb-recipe-route" aria-label=${row.role} data-included=${row.included}>
-      <label className="pb-recipe-check">
+      ${!guidance && html`<label className="pb-recipe-check">
         <input type="checkbox" checked=${row.included} name=${`recipe-include-${row.key}`} data-testid=${`recipe-include-${row.key}`}
           onChange=${(e: Input) => change({ included: e.currentTarget.checked })} />
         <strong>${row.role}</strong>
         <span>${events[row.signal]}${panel ? ' → Fusion' : ''}</span>
-      </label>
+      </label>`}
       ${row.included && html`
-        <div className="pb-recipe-controls">
-          <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
-            value=${row.target} onPick=${(value: string) => change({
-              target: value, idleOnly: false, delivery: 'dispatch_one',
-              otherwise: guard && row.otherwise !== value ? row.otherwise : null,
-            })} />
-          <label>보낼 사건
-              <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
-              onChange=${(e: Change) => {
-                const signal = signals.find(key => key === e.currentTarget.value)
-                  if (signal) {
-                    const choices = ports.from.get(signal)
-                    change({ signal, source: choices?.length === 1 ? choices[0]!.value : '' })
-                  }
-              }}>
-              ${signals.map(key => html`<option key=${key} value=${key}>
-                ${events[key]}${ports.from.has(key) ? '' : ' · 출력 없음'}
-              </option>`)}
-            </select>
-          </label>
-          <${Endpoint} key=${row.signal} label="출력" id=${`recipe-from-${row.key}`} choices=${sources}
-            value=${row.source} onPick=${(source: string) => change({ source })} />
-          ${fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
-            같은 사건의 비어 있는 출력 채우기
-          </button>`}
-        </div>
+        ${guidance ? html`
+          <div className="pb-setup-endpoints">
+            <div>${event}${source}${fill}</div>
+            <div>${recipient}</div>
+          </div>
+        ` : html`<div className="pb-recipe-controls">
+          ${recipient}${event}${source}${fill}
+        </div>`}
         ${sources.some(option => option.value === row.source) && html`<${SourceNote} row=${row} ports=${ports} />`}
         ${!sources.length && html`
           <p className="pb-recipe-warn" role="status">
             ${row.signal === 'reviews'
-              ? '합의 대조 출력이 없습니다. 운영자가 review-join에 원장을 연결하고 켜야 합니다. 지금은 이 알림만 제외할 수 있습니다.'
+              ? '합의 대조 출력이 없습니다. 운영자가 review-join에 원장을 연결하고 켜야 합니다. 다른 사건을 선택하거나 이 알림을 제외하세요.'
               : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
           </p>
           ${row.signal === 'reviews' && setup && html`
@@ -166,7 +157,7 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
         `}
         <details>
           <summary>전달 설정 · ${WAKE_OPTIONS.find(opt => opt.mode === row.wake)?.label}
-            ${target?.group && ` · ${deliveries.find(d => d.key === row.delivery)?.name}`}
+            ${target?.group && ` · ${deliveryLabel(row)}`}
             ${excludeActor && ' · 작성자 제외'}${row.idleOnly && ' · 유휴 조건'}
             ${guard?.kind === 'goal_phase' && ' · 목표 단계'}${guard?.kind === 'approval_clear' && ' · 승인 대기 없음'}
             ${row.otherwise && ' · 대체 경로'}</summary>

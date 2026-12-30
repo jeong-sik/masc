@@ -241,6 +241,13 @@ class VerificationReportTest(unittest.TestCase):
             ocaml=subprocess.check_output(["ocamlopt", "-version"], text=True).splitlines()[0],
         )
         good = target.read_bytes()
+        # The same code, folded elsewhere and with another comment.
+        target.write_bytes(good.replace(b"let ", b"let\n    ").replace(b"(** val", b"(** the  val"))
+        self.assertNotEqual(target.read_bytes(), good)
+        verify()
+        self.assertEqual(json.loads(verify("--json"))["suites"], receipt["suites"])
+        target.write_bytes(b"let let\n")
+        verify(success=False)
         target.write_bytes(good + b"x")
         verify(success=False)
         self.assertEqual(verify("--json", success=False), "")

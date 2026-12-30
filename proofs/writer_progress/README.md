@@ -9,7 +9,7 @@ reachable states. Each counterexample identifies the rule it would break.
 Run `bash proofs/verify.sh` at the repository root. Each decision suite
 is compiled, checked for zero forbidden tokens and closed assumptions,
 extracted to zero-dependency OCaml, compiled under MASC's strict warning
-flags, and compared byte for byte against the committed files under `lib/`.
+flags, and compared as code with the committed files under `lib/`.
 [Composition.v](Composition.v) imports the eight checked Librarian suites
 in registry order to prove cross-suite invariants, weak-fairness liveness,
 operator-act ticket coupling, and the remaining negative/reachability

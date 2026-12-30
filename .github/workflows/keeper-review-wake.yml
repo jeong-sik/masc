@@ -1,7 +1,8 @@
 name: Keeper review wake
 
 # Second half of the review wake. "Keeper review wake request" starts it for
-# each event of a pull request. It waits for the burst to settle and sends one
+# each event of a pull request. It waits a minute for the burst to settle, before
+# it takes a runner, and sends one
 # signed Patchbay webhook (masc_v1) to the MASC installation that reviews this
 # repository. Its review Keeper then reviews that pull request at the reported
 # head instead of scanning every open pull request on a timer.
@@ -50,12 +51,12 @@ jobs:
     # macOS concurrency limit during Swift probes.
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    # The environment's wait timer holds this job for a minute without a runner.
+    # A newer request cancels it in that time.
     environment:
       name: keeper-review-wake
       deployment: false
     steps:
-      - name: Let the burst settle
-        run: sleep 60
       - name: Send the signed wake
         env:
           WAKE_URL: ${{ secrets.MASC_REVIEW_WEBHOOK_URL }}

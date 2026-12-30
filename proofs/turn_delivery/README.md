@@ -6,7 +6,7 @@ counterexamples and reachable states to Rocq theorems and product code.
 ## How to verify
 
 Run `bash proofs/verify.sh` at the repository root. The four decision
-modules are extracted and compared byte for byte. [Composition.v](Composition.v)
+modules are extracted and compared with the committed code. [Composition.v](Composition.v)
 imports their checked definitions to prove facts across the modules.
 The integration theorems are checked in the same assumptions pass.
 There is no runtime dependency on Rocq.

@@ -287,6 +287,22 @@ let test_requests_that_start_no_container () =
     Alcotest.(check int) "the renderer was never asked" 0 (List.length !asked))
 ;;
 
+let test_a_page_with_scripts_is_not_saved_as_html () =
+  with_base (fun base_path ->
+    let id =
+      publish ~base_path "html_with_scripts"
+        "<!doctype html><p>움직이는 글</p><script>run()</script>"
+    in
+    let runner, asked = renderer (reply_file ~token:"pdf" ~name:"export.pdf" pdf) in
+    check_refused "html" (400, "invalid_artifact_request")
+      (export ~runner ~base_path (id ^ "?format=html"));
+    Alcotest.(check int) "the renderer was not asked" 0 (List.length !asked);
+    match export ~runner ~base_path (id ^ "?format=pdf") with
+    | Routes.Exported { filename; _ } ->
+      Alcotest.(check string) "other files are made" "12월 보고-r1.pdf" filename
+    | Routes.Export_private | Routes.Export_refused _ -> Alcotest.fail "the PDF was not made")
+;;
+
 let test_renderer_failures_keep_the_host_to_themselves () =
   with_base (fun base_path ->
     let id = publish ~base_path "html" "<!doctype html><p>글</p>" in
@@ -331,6 +347,8 @@ let () =
               test_an_older_markdown_revision_is_exported
           ; Alcotest.test_case "requests that start no container" `Quick
               test_requests_that_start_no_container
+          ; Alcotest.test_case "a page with scripts is not saved as html" `Quick
+              test_a_page_with_scripts_is_not_saved_as_html
           ; Alcotest.test_case "renderer failures keep the host to themselves" `Quick
               test_renderer_failures_keep_the_host_to_themselves
           ] )

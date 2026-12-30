@@ -14,6 +14,10 @@ val published_artifact_shares_path : string
 
 type artifact_format = [ `Html | `Markdown ]
 
+(** What a revision was published as. A body's MIME type does not tell a page
+    that carries scripts from one that does not. *)
+type revision_format = [ artifact_format | `Html_with_scripts ]
+
 (** The content-addressed body of an artifact's latest revision. *)
 type artifact_body = {
   sha256 : string;
@@ -41,7 +45,7 @@ type artifact_revision_summary = {
   revision : int;
   title : string;
   summary : string;
-  format : artifact_format;
+  format : revision_format;
   author : string;
   created_at_unix : float option;
   sha256 : string;
@@ -67,6 +71,10 @@ type published_artifact_detail = {
   revisions : artifact_revision_summary list;
   sharing : artifact_sharing option;
 }
+
+(** The text to write to a file. A page that carries scripts is refused: in a
+    saved file they would run outside the dashboard's frame. *)
+val content_to_save : published_artifact_detail -> (string, string) result
 
 val artifact_extension : artifact_format -> string
 type 'a artifact_read = Artifact_loaded of 'a | Artifact_store_unavailable of string

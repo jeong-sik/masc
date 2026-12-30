@@ -311,7 +311,7 @@ let shared_markdown_renderer =
 
 let render_document (selected : Published_artifact.revision) content =
   match selected.format with
-  | Html -> Server_artifact_foundation.inject content
+  | Html | Html_with_scripts -> Server_artifact_foundation.inject content
   | Markdown ->
     let title = Buffer.create (String.length selected.title) in
     Cmarkit_html.buffer_add_html_escaped_string title selected.title;
@@ -374,6 +374,15 @@ let export_format_param request =
         ("format must be one of "
          ^ String.concat ", " (List.map Page_export_format.to_string Page_export_format.all)))
 
+(* The renderer keeps a page's scripts in the HTML it answers with, and a saved
+   file has no frame to hold them. *)
+let saves_live_scripts (written : Published_artifact.format) (asked : Page_export_format.t) =
+  match written, asked with
+  | Published_artifact.Html_with_scripts, Page_export_format.Html -> true
+  | Published_artifact.Html_with_scripts, Page_export_format.(Markdown | Document _)
+  | ( Published_artifact.(Markdown | Html)
+    , Page_export_format.(Html | Markdown | Document _) ) -> false
+
 let exporting_mu = Stdlib.Mutex.create ()
 let exporting : (string, unit) Hashtbl.t = Hashtbl.create 16
 
@@ -409,6 +418,11 @@ let export ?runner ~host_detail ~base_path ~actor ~request () =
     match read_document ~prefix:export_prefix ~host_detail ~base_path ~allow_private:true request with
     | Error response -> Export_refused response
     | Ok `Private -> Export_private
+    | Ok (`Allowed (_, _, selected, _))
+      when saves_live_scripts selected.Published_artifact.format format ->
+      Export_refused
+        (artifact_error
+           (Store.Invalid "a page that carries scripts is not exported as html"))
     | Ok (`Allowed (_, artifact, selected, _)) ->
       (* The request may wait for others, so the body is read again in its turn. *)
       let page () =

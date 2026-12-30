@@ -6,6 +6,7 @@ import type { PublishedArtifactDetailQuery } from '../__generated__/PublishedArt
 import type { PublishedArtifactsListQuery } from '../__generated__/PublishedArtifactsListQuery.graphql'
 import { err, ok, type Result } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
+import { ARTIFACT_FORMATS, type ArtifactFormat } from './artifact-format'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, post, valueOrThrow } from './core'
 
 export const publishedArtifactsListQuery = graphql`
@@ -117,7 +118,7 @@ const revisionFields = {
   revision: Schema.Int.pipe(Schema.positive(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
   body: Schema.Struct({ _blob: Schema.Struct({ sha256: Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/)) }) }),
   title: Schema.String, summary: Schema.String,
-  format: Schema.Literal('markdown', 'html'),
+  format: Schema.Literal(...ARTIFACT_FORMATS),
   author: Schema.String, created_at: Schema.String,
   task_id: Schema.NullOr(Schema.String), goal_id: Schema.NullOr(Schema.String),
 }
@@ -164,7 +165,7 @@ export type ArtifactShareResult = typeof ArtifactShareSchema.Type
 export type ArtifactDocument = typeof DocumentSchema.Type
 export type ArtifactPublication = typeof ArtifactPublicationSchema.Type
 export type ArtifactDraft = {
-  title: string; summary: string; format: 'markdown' | 'html'; content: string;
+  title: string; summary: string; format: ArtifactFormat; content: string;
   task_id?: string | null; goal_id?: string | null;
 }
 export type ArtifactPublicationRequest = ArtifactDraft & (
@@ -248,12 +249,14 @@ export type RelayPublishedArtifactDocument = Extract<
   { readonly __typename: 'PublishedArtifactDocument' }
 >
 
-export function mapPublishedArtifactFormat(format: RelayPublishedArtifactFormat): 'markdown' | 'html' {
+export function mapPublishedArtifactFormat(format: RelayPublishedArtifactFormat): ArtifactFormat {
   switch (format) {
     case 'MARKDOWN':
       return 'markdown'
     case 'HTML':
       return 'html'
+    case 'HTML_WITH_SCRIPTS':
+      return 'html_with_scripts'
     default: {
       const unnamed: '%future added value' = format
       throw new Error(`알 수 없는 산출물 형식입니다: ${String(unnamed)}`)

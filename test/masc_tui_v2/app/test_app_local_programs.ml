@@ -353,7 +353,7 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
                    revision = Some 1;
                    filename_stem = "wave1-report";
                    ext = ".html";
-                   content_opt = Some "<!doctype html><h1>Exported Wave 1</h1>";
+                   content_opt = Some (Ok "<!doctype html><h1>Exported Wave 1</h1>");
                    open_after = false;
                  });
             let rec wait_drain tries acc =

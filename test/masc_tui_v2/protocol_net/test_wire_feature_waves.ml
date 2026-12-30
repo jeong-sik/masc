@@ -918,6 +918,17 @@ let test_feature_wave1_wire_decoders () =
                       "body": { "sha256": "prevsha", "bytes": 30, "mime": "text/html", "preview": "<h1>Rev 2</h1>" },
                       "taskId": null,
                       "goalId": null
+                    },
+                    {
+                      "revision": 3,
+                      "title": "Weekly HTML Brief",
+                      "summary": "Rev 3",
+                      "format": "HTML_WITH_SCRIPTS",
+                      "author": "alpha-leader",
+                      "createdAt": "2026-11-21T09:40:00Z",
+                      "body": { "sha256": "abc123def456", "bytes": 42, "mime": "text/html", "preview": "<h1>Rev 3</h1>" },
+                      "taskId": null,
+                      "goalId": null
                     }
                   ],
                   "shared": true,
@@ -929,7 +940,15 @@ let test_feature_wave1_wire_decoders () =
   in
   Alcotest.(check string) "detail content"
     "<!doctype html><h1>Weekly Full HTML</h1>" detail.content;
-  Alcotest.(check int) "detail revisions" 1 (List.length detail.revisions);
+  Alcotest.(check bool) "each revision keeps the format it was published as" true
+    (List.map (fun (r : Wire_artifacts.artifact_revision_summary) -> r.revision, r.format) detail.revisions
+     = [ 2, `Html; 3, `Html_with_scripts ]);
+  Alcotest.(check bool) "a page that carries scripts is not written to a file" true
+    (Result.is_error (Wire_artifacts.content_to_save detail));
+  Alcotest.(check (result string string)) "an earlier page without scripts is"
+    (Ok detail.content)
+    (Wire_artifacts.content_to_save
+       { detail with artifact = { detail.artifact with revision = 2 } });
   Alcotest.(check string) "detail revision body sha" "prevsha"
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"

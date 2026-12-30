@@ -1873,8 +1873,14 @@ and download. An HTML download saves the previewed document, with the
 foundation styles and synthesized charts; copying the body copies the stored
 source as is. **내보내기** converts the shown version to PDF, HWPX, HWP, DOCX,
 PPTX, XLSX, Markdown or HTML; see
-[the export guide](guides/artifact-export.ko.md). Self-contained HTML can use inline JavaScript and CSS;
-external scripts and fetch are blocked in the preview.
+[the export guide](guides/artifact-export.ko.md).
+
+The reader never runs the scripts of an `html` artifact. One stored as
+`html_with_scripts` also opens still, and runs only after you press **움직이기**;
+**멈추기** takes it away again. It then runs in a frame that has no sign-in
+session and cannot reach the dashboard. The notice beside the button says what may
+still leave your browser. Its downloaded file has the scripts turned off, and it is not
+exported as HTML.
 
 To revise a report, supply its `id` and latest `expected_revision` together with
 the replacement fields. A stale revision is rejected. Previous versions remain

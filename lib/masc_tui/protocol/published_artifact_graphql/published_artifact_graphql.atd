@@ -16,6 +16,7 @@
 type published_artifact_format = [
   | Format_markdown <json name="MARKDOWN">
   | Format_html <json name="HTML">
+  | Format_html_with_scripts <json name="HTML_WITH_SCRIPTS">
 ] <ocaml repr="classic">
 
 type published_artifact_selected_blob = {

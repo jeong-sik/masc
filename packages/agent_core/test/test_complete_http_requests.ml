@@ -178,6 +178,70 @@ let test_complete_request_wire_observer_sees_exact_sync_body () =
   | Exit -> ()
 ;;
 
+(* An OpenAI-compatible codec has no Anthropic message positions. A direct
+   HTTP call carrying an earlier admission must still observe the input that
+   the peer received, even if the two lists are structurally equal. *)
+let test_request_input_binding () =
+  Eio_main.run @@ fun env ->
+  try Eio.Switch.run @@ fun sw ->
+    List.iter (fun stream ->
+      List.iter (fun replace ->
+        let captured = ref None in
+        let url =
+          if stream
+          then start_sse_server ~sw ~net:env#net ~capture_body:captured
+                 Test_complete_http_usage.openai_sse_with_llama_timings
+          else start_mock_server ~sw ~net:env#net ~capture_body:captured (openai_response "ok")
+        in
+        let config = make_openai_config url in
+        let serialized_request =
+          Complete_common.serialize_http_request ~stream ~config ~messages ~tools:[]
+          |> Result.get_ok
+        in
+        let admitted_body =
+          Llm_transport.admit_http_body ~serialized_request ~stream ~config ~messages ~tools:[]
+        in
+        let sent =
+          if replace then [ Types.user_msg "replacement" ] else List.map Fun.id messages
+        in
+        let bound = ref None in
+        let request_wire_observer observation =
+          bound := Some (observation,
+                         Request_wire_observer.matches_input observation sent,
+                         Request_wire_observer.matches_input observation messages);
+          Ok ()
+        in
+        let result =
+          if stream then
+            (Complete_stream.complete_stream_http ~net:env#net ~config ~messages:sent ~tools:[]
+               ~admitted_body ~request_wire_observer ~on_event:(fun _ -> ()) ()).result
+          else
+            fst (Complete_sync.complete_http ~net:env#net ~config ~messages:sent ~tools:[]
+                   ~admitted_body ~request_wire_observer ()).result
+        in
+        check bool "HTTP call completed" true (Result.is_ok result);
+        match !bound, !captured with
+        | Some (observation, live, stale), Some body ->
+          check bool "no provider message map" true (Option.is_none observation.message_rows);
+          check bool "exact list bound" true live;
+          check bool "another list is unbound" false stale;
+          check bool "binding expires when observer returns" false
+            (Request_wire_observer.matches_input observation sent);
+          check string "observed the bytes at the peer" (Agent_core_sha256.hex body)
+            observation.body_sha256;
+          let received =
+            Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "messages"
+                              |> index 0 |> member "content" |> to_string)
+          in
+          check string "peer saw this request's input"
+            (if replace then "replacement" else "hello") received
+        | None, _ | Some _, None -> fail "missing HTTP input evidence")
+        [ false; true ])
+      [ false; true ];
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+;;
+
 let test_complete_invalid_uri_rejects_before_wire_observation () =
   Eio_main.run
   @@ fun env ->
@@ -1126,6 +1190,8 @@ let suites =
             "wire observer sees exact sync body"
             `Quick
             test_complete_request_wire_observer_sees_exact_sync_body
+      ; test_case "HTTP binds the exact input without a message row map" `Quick
+            test_request_input_binding
       ; test_case
             "invalid URI rejects before wire observation"
             `Quick

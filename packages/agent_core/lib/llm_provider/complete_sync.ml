@@ -516,6 +516,7 @@ let complete_http
       ~tools
       ()
   =
+  let admitted_body = Llm_transport.admitted_http_body_for ~config ~messages ~tools admitted_body in
   let ready =
     let open Result.Syntax in
     let* deadline =

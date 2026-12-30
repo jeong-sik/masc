@@ -466,8 +466,51 @@ let test_the_carrier_candidate_keeps_the_history_range () =
     fail (Printf.sprintf "expected three counts and two completions, saw %d and %d"
       (List.length counts) (List.length completions))
 
+let test_history_needs_the_live_serialization () =
+  Eio_main.run @@ fun _ ->
+  let module Witness = Keeper_attempt_witness in
+  let module Common = Llm_provider.Complete_common in
+  let witness = Witness.create (Keeper_checkpoint_progress.create ()) in
+  let history = [ Agent_core.Types.text_message User "history" ] in
+  let wire = [ Llm_provider.Types.user_msg "resolved" ] in
+  Witness.composed witness { history; wire };
+  let config =
+    Llm_provider.Provider_config.make ~kind:OpenAI_compat ~model_id:"gpt-4"
+      ~base_url:"http://127.0.0.1" ~request_path:"/v1/chat/completions" ~max_tokens:100 ()
+  in
+  let serialize messages =
+    Common.serialize_http_request ~config ~messages ~tools:[] ~stream:false
+    |> Result.get_ok
+    |> Common.serialization_observation ~capture_id:None ~config ~stream:false
+  in
+  let observed messages =
+    let body = serialize messages in
+    let seen = ref None in
+    let request_wire_observer observation =
+      seen := Some (Witness.history_behind witness observation);
+      Ok ()
+    in
+    Common.observe_pre_dispatch_serialization
+      ~request_wire_observer ~messages body;
+    match !seen with
+    | Some answer -> answer
+    | None -> fail "the provider did not offer its observation"
+  in
+  check bool "the bound wire list identifies its unresolved history" true
+    (Option.exists (fun source -> source == history) (observed wire));
+  check bool "a retry with equal messages does not own this history" true
+    (Option.is_none (observed (List.map Fun.id wire)));
+  check bool "unbound observations cannot reuse the last composition" true
+    (Option.is_none (Witness.history_behind witness (serialize wire)));
+  Witness.composing witness;
+  check bool "the next composition is not the previous one" true
+    (Option.is_none (observed wire))
+;;
+
 let () = run "Keeper in-run narrowing"
   ["in-run narrowing",[
+    test_case "a codec without positions must still bind the composed input" `Quick
+      test_history_needs_the_live_serialization;
     test_case "a request after the checkpoint narrows in the same run" `Quick
       test_a_request_after_the_checkpoint_narrows_in_the_same_run;
     test_case "local refusal after serialization leaves both transports untouched" `Quick

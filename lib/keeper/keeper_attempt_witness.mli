@@ -36,8 +36,8 @@ val watch_saves :
 
 val history_behind :
   t -> Llm_provider.Request_wire_observer.observation -> Agent_core.Types.message list option
-(** The history the serialized body was made from. [None] when the body is not
-    of the request composed last. *)
+(** Only a live observation bound to the exact composed list identifies
+    its history. Whether a codec supplied message positions is independent. *)
 
 val answered_turn : t -> int option
 (** The provider turn this run last got an answer for. A replay that got no new

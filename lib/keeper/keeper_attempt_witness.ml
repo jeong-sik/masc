@@ -65,9 +65,7 @@ let watch_saves t sink (snapshot : Agent_core.Agent.checkpoint_snapshot) =
 
 let history_behind t (body : Wire.observation) =
   Option.bind t.composed (fun (request : Keeper_request_composition.composed) ->
-    match body.message_rows with
-    | None -> Some request.history
-    | Some _ -> if Wire.matches_input body request.wire then Some request.history else None)
+    if Wire.matches_input body request.wire then Some request.history else None)
 ;;
 
 let answered_turn t = t.answered_turn

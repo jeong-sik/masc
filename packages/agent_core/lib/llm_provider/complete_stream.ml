@@ -396,6 +396,7 @@ let complete_stream_http
       ~on_event
       ()
   =
+  let admitted_body = Llm_transport.admitted_http_body_for ~config ~messages ~tools admitted_body in
   match
     Completion_attempt.final_request ~stream:true ~admitted_body ~config ~messages ~tools
   with

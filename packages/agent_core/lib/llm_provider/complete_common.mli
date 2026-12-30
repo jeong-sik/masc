@@ -210,6 +210,8 @@ val config_with_trace_context
 
 val with_request_metadata : body:String.t -> (unit -> 'a) -> 'a
 
+(** During the callback [matches_input] can verify the serialization's
+    source list on every HTTP codec. A row map is separate optional evidence. *)
 val observe_pre_dispatch_serialization
   :  ?request_wire_observer:Request_wire_observer.try_observe
   -> messages:Types.message list

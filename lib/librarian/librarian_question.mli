@@ -4,8 +4,8 @@
 
     A question is a function of the lane's question side, Memory, the commit
     line reading starts from, the optional World index, and the units read.
-    It carries no clock and no counter, so the same inputs give the same bytes. All it reads is already
-    on disk, so nothing is stored before it is sent.
+    Rendering samples neither a clock nor a counter. The same persisted
+    inputs give the same bytes. Nothing is stored before the question is sent.
 
     {b The text.} The lane's prompt, then these lines, each ending in a line
     break:
@@ -64,8 +64,13 @@
       something the Keeper saw. Thinking is left out. A request failure
       shows only that it is there: it is the server's result, not speech.
 
-    Times are ISO 8601 UTC to the second. A historical observation or
-    unit outside the RFC 3339 range has a null time.
+    [recorded_at] on speech comes from the chat row, an external row's
+    admission time, or a conversation message in official-client history.
+    It can precede [closed_at] by many turns. It does not date the event
+    described in the text. Agent-Core messages have no row clock. Neither
+    they nor tool receipts, replayed context or unreadable rows borrow one
+    from the unit. Times are ISO 8601 UTC to the second. A stored time
+    outside the RFC 3339 range is shown as null.
 
     {b The id.} [front] is half the SHA-256 of the question side (prompt,
     the answer schema of the question's kind, output reserve) and

@@ -157,13 +157,74 @@ let made ?world_index ~shows units =
 
 let ask held units = made ~shows:(With_memory (memory held)) units
 
-let first_reset_item unit =
-  let open Yojson.Safe.Util in
-  let _, text = ask [] [ unit ] in
+let first_unit text =
   let prefix = "units: " in
   let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
   String.sub line (String.length prefix) (String.length line - String.length prefix)
-  |> Yojson.Safe.from_string |> index 0 |> member "items" |> index 0
+  |> Yojson.Safe.from_string |> Yojson.Safe.Util.index 0
+;;
+
+let first_reset_item unit =
+  let open Yojson.Safe.Util in
+  let _, text = ask [] [ unit ] in
+  first_unit text |> member "items" |> index 0
+;;
+
+let earlier_speech_keeps_its_record_time () =
+  let module Answer = Masc.Librarian_answer in
+  let module Fragments = Masc.Keeper_turn_fragments in
+  let open Yojson.Safe.Util in
+  let closed_at = 1_763_600_000. in
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"trace-1" ~absolute_turn:7 in
+  let report = "Today it is a draft. Apply the new rule only after approval." in
+  let prepare ts =
+    let chat =
+      Masc.Keeper_chat_store_row_codec.encode_line ~role:User ~content:report ~ts
+        ~message_id:"earlier" ()
+      |> Masc.Keeper_chat_store_line_decode.parse_line_decoded ~file_path:"test"
+    in
+    let history : Fragments.line =
+      Fragment (Message { turn_ref; recorded_at = 201.75; source = None; message = Agent.user_msg report })
+    in
+    let tool : Fragments.line =
+      Fragment (Tool_observation
+        { turn_ref; recorded_at = 202.; observation = { tool_name = "read"; outcome = Succeeded } })
+    in
+    let unit : Read_unit.t =
+      { line = 120; at = closed_at; missing = []
+      ; kind = Turn
+          { turn = 40; outcome = Turn_log.Completed; opened
+          ; unattributed = [ { index = 0; name = { store = Chat; at = 0 }; body = Chat_row chat } ]
+          ; own =
+              [ { index = 1; name = { store = History; at = 0 }; body = Fragment { file = Main; line = history } }
+              ; { index = 2; name = { store = Internal; at = 0 }; body = Fragment { file = Internal; line = tool } }
+              ]
+          }
+      }
+    in
+    ask [] [ unit ]
+  in
+  let earlier, text = prepare 2. in
+  let unit = first_unit text in
+  let clock line = List.assoc "recorded_at" (to_assoc line) in
+  let stamp seconds = `String (Masc_domain.iso8601_of_unix_seconds seconds) in
+  let chat unit = unit |> member "unattributed" |> index 0 in
+  let items = unit |> member "own" in
+  check bool "close, chat and history have their own timestamps" true
+    (member "closed_at" unit = stamp closed_at && clock (chat unit) = stamp 2.
+     && clock (index 0 items) = stamp 201.75);
+  check bool "tool receipt does not date the report" false
+    (List.mem_assoc "recorded_at" (to_assoc (index 1 items)));
+  let changed, _ = prepare 99. in
+  let answer = Answer.to_json { question = earlier.id; ops = []; working_state = Keep } in
+  check bool "changing only the report time invalidates a stale answer" true
+    (Answer.of_json ~asked:changed.id answer = Error Answer.Echo_mismatch);
+  let _, historical = prepare 1e18 in
+  check bool "no fallback to a later unit time" true
+    (clock (chat (first_unit historical)) = `Null);
+  let _, unclocked = ask [] (units ()) in
+  check bool "an Agent-Core message has no independent clock" false
+    (first_unit unclocked |> member "own" |> index 0 |> to_assoc |> List.mem_assoc "recorded_at")
 ;;
 
 let post_receipt_is_bound_to_the_outbound_row () =
@@ -247,7 +308,7 @@ let external_person_observation_keeps_its_scope () =
   in
   let unit (item : Attention.item) : Read_unit.t =
     { line = 120
-    ; at = item.received_at
+    ; at = item.received_at +. 86_400.
     ; kind = Reset { cause = Turn_log.Cleared; items =
         [ { index = 0; name = { store = External; at = 0 }; body = External_row item } ]
       }
@@ -257,6 +318,9 @@ let external_person_observation_keeps_its_scope () =
   let open Yojson.Safe.Util in
   let observation item = first_reset_item (unit item) in
   let current = observation item in
+  check string "external row keeps its own admission time"
+    (Masc_domain.iso8601_of_unix_seconds item.received_at)
+    (current |> member "recorded_at" |> to_string);
   check string "actor id" account_id
     (current |> member "actor" |> member "id" |> to_string);
   let account = current |> member "actor" |> member "account" in
@@ -796,7 +860,8 @@ let () =
   run
     "librarian_question"
     [ ( "question"
-      , [ test_case "legacy dates" `Quick unavailable_times_do_not_drop_the_question
+      , [ test_case "earlier speech and the unit boundary" `Quick earlier_speech_keeps_its_record_time
+        ; test_case "legacy dates" `Quick unavailable_times_do_not_drop_the_question
         ; test_case "the same inputs give the same bytes" `Quick same_inputs_same_bytes
         ; test_case "a post receipt belongs to one outbound message" `Quick
             post_receipt_is_bound_to_the_outbound_row

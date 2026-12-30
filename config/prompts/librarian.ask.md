@@ -20,7 +20,7 @@ template_variables: []
 
 ## 질문 입력 순서와 모드 (`Librarian_question.make`, RFC #53148 §6.1, §5.5)
 
-이 프롬프트는 별도 system prompt 없이(`system_prompt = ""`) **단일 User 메시지의 첫 부분**으로 놓이며, 바로 뒤에 줄마다 compact JSON 하나씩 아래 줄들이 고정 순서로 옵니다(`world_index:`는 World Memory 인덱스가 있을 때만 포함됩니다). 질문에는 별도 현재 시각(`now`)이 실리지 않습니다. **마지막 단위의 `closed_at`이 있어야 그 시각을 「지금」으로 씁니다.**
+이 프롬프트는 별도 system prompt 없이(`system_prompt = ""`) **단일 User 메시지의 첫 부분**으로 놓이며, 바로 뒤에 줄마다 compact JSON 하나씩 아래 줄들이 고정 순서로 옵니다(`world_index:`는 World Memory 인덱스가 있을 때만 포함됩니다). 마지막 단위의 `closed_at`은 읽은 범위의 끝입니다. 질문을 처리하는 현재 시각은 알 수 없습니다.
 
 1. `question: <앞 절반>` — 질문 ID의 32자 소문자 hex 앞 절반(선언·`memory:`·`working_state:`·`world_index:` 해시)
 2. `memory: [...]` — 현재 Memory fact 배열(`name`: `"m1"`…`"mN"`, `claim`, `category`, `basis`: `"observed"` 또는 `"derived"`+`derivations`, `first_seen`, `last_seen`)
@@ -30,7 +30,7 @@ template_variables: []
    - **`Read_range` / `Read_item_alone`**: `units: [...]` — 단위 배열(`name`: `"u1"`…`"uK"`). 각 단위는 `kind`(`"turn"` | `"reset"`), `closed_at`, `missing`(`bundle`/`history_bytes`/`internal_bytes`/`chat_bytes`/`external_rows`/undecodable 종류와 크기만 표기 — 빠진 내용을 추측해 채우지 마세요)를 실으며 다음 구조를 따릅니다.
      - `kind = "turn"`: `turn`(정수 ID), `runtime`, `outcome`(`"completed"`·`"errored"`·`"cancelled"`·`"save_failed"`·`"stale_save"`·`"close_missing"`·`"process_exited"`), `task`(`kind`: `"no_task"` | `"task_source_unavailable"` | `"task"`의 `task`와 `goals`: `[{"goal":...,"shown":...}]`), `stimuli`, `unattributed` 배열, 그리고 `own` 배열(단, `outcome`이 `"close_missing"` 또는 `"process_exited"`이면 입실 뒤 정리분인 `closed_after_admission` 배열로 나뉩니다). 턴을 연 줄을 읽지 못한 턴은 `runtime`·`task`·`stimuli` 대신 `opened`: `"unreadable"` 을 싣고, 항목이 모두 `unattributed` 에 실립니다. 그 턴의 `runtime`·`task`·`stimuli` 를 추측해 채우지 마세요.
      - `kind = "reset"`: `cause`(`"cleared"` | `"recovered"`), `items` 배열.
-     - 항목(`items`/`unattributed`/`own`/`closed_after_admission`)은 `index`와 `kind`를 갖습니다:
+     - 항목(`items`/`unattributed`/`own`/`closed_after_admission`)은 `index`와 `kind`를 갖습니다. 발화의 `recorded_at`은 채팅·공식 클라이언트 이력에 기록한 시각 또는 외부 메시지를 받은 시각입니다. 원문이 말하는 사건 시각은 따로 확인하세요. 필드가 없거나 `null`이면 기록 시각을 모릅니다.
        - `"message"`: `role`, `speaker`(User일 때) + `content`(`"text"`, `"tool_use"`, `"tool_result"`, `"image"`, `"document"`, `"audio"`; thinking 제외). 단, 런타임이 다시 넣어 준 기억·안내·복구 단서는 내용을 빼고 **`"runtime_context"`** 만 실으므로 **Keeper가 새로 본 관측으로 치지 마세요.**
        - `"chat"`: `role`, `speaker` / `content` / `tool_call`(`id`, `name`). 외부 화자의 원본 좌표가 있으면 `surface`, `workspace_id`, `conversation_id`, `external_message_id`를 싣습니다. 깨진 줄은 `"chat_unreadable"`.
          `assistant` 행의 `posted_message`는 Slack이 돌려준 게시 기록입니다. `surface`는 게시한 곳, `external_message_id`는 실제 글의 ID입니다. `content`는 알림용 요약일 수도 있습니다.
@@ -147,8 +147,9 @@ template_variables: []
    - 그 일에서 같은 상황에 다시 쓸 교훈·제약이 드러났으면 그 교훈만 `add`합니다. 근거는 짧은 출처 하나(예: PR 번호 하나)로 충분하며, 지난 진행 경과를 근거로 늘어놓지 않습니다.
    - 이미 Memory에 있는 끝난 일의 기록은 교훈·제약을 먼저 추출한 뒤, 단위에 완료 증거가 보이면 `drop`하고 정리 라운드에서는 `molt`합니다. 아직 끝나지 않은 일의 상태와 아래 3번의 쓸 날이 남은 기록은 여기에 들지 않습니다.
 3. **쓸 날이 정해진 기록(Dated usable-until / 예정 작업·배포 창·목표 기한)**: 그날 한 번 쓰고 끝나는 예정이라도 한 시점 스냅샷으로 치부하지 마세요.
-   - **쓸 날이 남은 기억을 지우지 마세요. 날짜가 지났다는 이유만으로도 지우지 마세요.** 오직 단위의 **닫힌 시각(마지막 단위가 닫힌 시각 = 「지금」, `closed_at`)**과 단위 안의 **완료·취소·대체 증거**를 함께 확인해, 그 일이 끝났음이 단위에 보일 때만 인과적 `reason`과 함께 `revise`·`drop`합니다(단위 시각이 없는 `Make_room`에서는 절대 `drop` 금지).
-4. **상대 날짜 절대화**: "어제", "오늘", "내일", "다음 주" 등은 **해당 단위의 `closed_at`**을 기준으로 절대 날짜(예: `2026-11-18`)로 풀어 `claim`에 적습니다. `closed_at`이 `null`이면 날짜를 추측하지 마세요.
+   - **쓸 날이 남은 기억을 지우지 마세요. 날짜가 지났다는 이유만으로도 지우지 마세요.** 오직 단위의 **닫힌 시각(`closed_at`)**과 단위 안의 **완료·취소·대체 증거**를 함께 확인해, 그 일이 끝났음이 단위에 보일 때만 인과적 `reason`과 함께 `revise`·`drop`합니다(단위 시각이 없는 `Make_room`에서는 절대 `drop` 금지).
+4. **발화의 시점**: "오늘", "내일"은 원문에 적힌 기준 시각과 시간대를 따르세요. `recorded_at`은 발화와 기준일을 연결할 수 있을 때만 보조 근거로 씁니다. `closed_at`이나 기억 저장일로 빈 시각을 채우지 마세요. 근거가 부족하면 상대 표현과 불확실성을 유지하세요.
+5. **조건과 진행 상태**: "지금은 초안이며 승인 뒤 적용"이라는 공지에서 오래 쓸 내용은 적용 조건과 규칙입니다. 초안이라는 당시 상태를 장기 기억에 합치지 마세요. 이어서 확인할 일은 `working_state`에 출처와 관측 시점, 확인할 원본을 남기세요. 이후 승인이나 거절은 새 근거가 필요합니다.
 
 ## 교차 카테고리 `merge` 보존 규칙
 

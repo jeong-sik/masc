@@ -424,14 +424,14 @@ let suites =
                       base.fleet;
                 }
               in
-              let _, cmds_probe = step_k m_wsb (char_key "p") in
+              let _, cmds_probe = step_k (identified_workspace m_wsb) (char_key "p") in
               Alcotest.(check bool)
                 "[p] on Keepers > Work & Sandbox emits Post_sandbox_probe for alpha"
                 true
                 (List.exists
                    (function
                      | Cmd.Http_post
-                         { req = Cmd.Post_sandbox_probe (`Keeper "alpha"); _ } ->
+                         { req = Cmd.Post_sandbox_probe { target = Wire_sandbox_probe.Keeper "alpha"; _ }; _ } ->
                          true
                      | _ -> false)
                    cmds_probe);

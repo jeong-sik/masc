@@ -69,6 +69,14 @@ let roster_reply ?(started_at = t0) ?extras result =
 let turns_reply ?(started_at = t0) result =
   Msg.Reply_keeper_turns { started_at; result = Result.map (fun rows -> rows, None) result }
 
+let identified_workspace (m : Model.t) =
+  let workspace : Wire_common.workspace_identity =
+    { base_path = "/repo"; masc_root = "/repo/.masc"; instance_id = Some "inst-9";
+      workspace_sha256 = Some "ws-sha" }
+  in
+  { m with server_identity =
+      { m.server_identity with workspace = Some workspace; observer_instance_id = workspace.instance_id } }
+
 let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
   {
     ok = true;

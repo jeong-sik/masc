@@ -338,7 +338,7 @@ type post_request =
       message : string;
       expected_conversation_id : string option option;
     }
-  | Post_sandbox_probe of [ `All | `Keeper of string | `Ssh_pool of string ]
+  | Post_sandbox_probe of Wire_sandbox_probe.request
   | Post_config_patch of config_submission
   | Post_tui_preference of Wire_config.tui_preference_change
   | Post_keeper_turn_interrupt of {

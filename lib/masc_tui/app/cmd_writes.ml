@@ -217,8 +217,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
         read (Wire_personal_keepers.decode_turn_answer ~expected_keeper_id:keeper_id)
       in
       say (Reply_auth_keeper_turn { keeper_id; message; result })
-  | Post_sandbox_probe _ ->
-      from_screen (Say.make ~ko:"샌드박스 프로브 요청됨" ~en:"Sandbox probe requested")
+  | Post_sandbox_probe request ->
+      say (Reply_sandbox_probe (read (Wire_sandbox_probe.decode request.target)))
   | Post_config_patch submission ->
       let result = read Wire_config.decode_patch_response in
       say (Reply_config_patch { submission; result })

@@ -35,6 +35,45 @@ let pending_observation = function
   | Observed.Unreported | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
       Observed.unreported
 
+let sandbox_probe ~now result (m : Model.t) =
+  let open Wire_sandbox_probe in
+  let notify = Model.with_toast ~now ~level:Model.Toast_info in
+  let fleet message =
+    (* The completion event can precede the POST reply. Reconcile once
+       now and keep the ordinary dataset subscription for later results. *)
+    let next = notify message { m with infra = Infra_store.invalidate_sandbox_list m.infra } in
+    next, Rbac_policy.filter_cmds next.auth_session
+      [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_sandboxes } ]
+  in
+  match result with
+  | Ok (Keeper_observed { keeper; measured_at }) ->
+      let infra = Infra_store.invalidate_keeper_sandbox ~keeper ~measured_at m.infra in
+      let label = Text_util.sanitize_single_line keeper in
+      let next =
+        notify (Say.make ~ko:(label ^ " 샌드박스 관측 기록됨")
+                  ~en:("Sandbox observation recorded for " ^ label)) { m with infra }
+      in
+      next, View_fetches.sandbox_detail_fetch ~keeper next
+  | Ok Fleet_started ->
+      fleet (Say.make ~ko:"전체 샌드박스 측정 시작" ~en:"Started measuring all sandboxes")
+  | Ok Fleet_in_progress ->
+      fleet (Say.make ~ko:"전체 샌드박스 측정 진행 중" ~en:"Sandbox inventory already in progress")
+  | Error err ->
+      let next, cmds = Update_incident.record_http_incident ~now
+        ~source:(Health.Source_sandbox "probe")
+        ~context:(Say.make ~ko:"샌드박스 측정" ~en:"Sandbox measurement") err m
+      in
+      match err with
+      | Msg.Workspace_mismatch _ -> next, cmds
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+          let level, message = match Msg.write_outcome err with
+            | Msg.Write_unknown ->
+                Model.Toast_warning, Say.make ~ko:"샌드박스 측정 결과를 확인하지 못했습니다."
+                  ~en:"Sandbox measurement unconfirmed"
+            | Msg.Write_refused -> Model.Toast_error, Msg.http_error_summary err
+          in
+          Model.with_toast ~now ~level message next, cmds
+
 let sandboxes ~now
     (result : (Wire_infra.sandboxes_fleet_read, Msg.http_error) result)
     (m : Model.t) =

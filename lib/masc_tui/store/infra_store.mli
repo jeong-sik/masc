@@ -261,6 +261,10 @@ val invalidate_sandboxes : ?keeper:string -> t -> t
     A keeper scope limits named invalidation to that Keeper. A permanent read
     failure keeps its explicit retry requirement. *)
 
+val invalidate_keeper_sandbox : keeper:string -> measured_at:float -> t -> t
+(** Invalidate an older named observation without marking the whole
+    inventory stale or interrupting a read of another Keeper. *)
+
 val invalidate_sandbox_list : t -> t
 (** Like {!invalidate_sandboxes} for the sandbox list only, which carries the
     host disk; each Keeper's sandbox detail is kept. *)

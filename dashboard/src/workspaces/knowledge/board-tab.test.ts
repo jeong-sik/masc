@@ -851,6 +851,103 @@ describe('an open post', () => {
     expect(comment.reactions).toEqual([])
   })
 
+  it.each([
+    { __typename: 'BoardPostDeleted', deletedId: btoa('BoardPost:p-2') },
+    { __typename: 'BoardPostDeletionPending', goneId: btoa('BoardPost:p-2'), detail: 'storage pending' },
+    { __typename: 'BoardPostDeletionPending', detail: 'missing removal observation' },
+  ])('keeps both rows before Relay can apply an unrelated deletion receipt ($__typename)', async answer => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const releaseList = hold('BoardListQuery')
+    const releasePost = hold('BoardPostQuery')
+    const operation = 'BoardPostModerationDeleteMutation'
+    board.instead.set(operation, () => Response.json({ data: { deleteBoardPost: answer } }))
+    deleteIt()
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('error'))
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(list().getByText('Title of p-2')).toBeTruthy()
+    expect(post().getByText('Body of p-1')).toBeTruthy()
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    await releaseList()
+    await releasePost()
+  })
+
+  it('keeps an undecided deletion visible and reports a pending deletion separately', async () => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const operation = 'BoardPostModerationDeleteMutation'
+    board.instead.set(operation, () => Response.json({
+      data: { deleteBoardPost: { __typename: 'BoardPostDeletionPending', detail: 'decision pending', goneId: null } },
+    }))
+    deleteIt()
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('warning'))
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(post().getByText('Body of p-1')).toBeTruthy()
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
+  it.each([
+    { entry: null },
+    { entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-1'), currentVote: 'DOWN', votes: -1 } },
+    { entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-2'), currentVote: 'UP', votes: 7 } },
+  ])('rereads an unconfirmed vote once and never applies the mismatched vote', async ({ entry }) => {
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const operation = 'BoardVotesCastMutation'
+    board.instead.set(operation, () => Response.json({
+      data: { castBoardVote: { __typename: 'BoardEntryWritten', entry } },
+    }))
+    const release = hold('BoardPostQuery')
+    press(post().getByRole('button', { name: '추천 0' }))
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+    const vote = () => post().getByRole('button', { name: '추천 0' }) as HTMLButtonElement
+    expect(vote().getAttribute('aria-pressed')).toBe('false')
+    expect(vote().disabled).toBe(true)
+    await release()
+    await waitFor(() => expect(vote().disabled).toBe(false))
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
+  it('keeps the old pin until a matching observation arrives and sends only one change', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    const operation = 'BoardPostModerationPinMutation'
+    const release = hold('BoardPostQuery')
+    board.instead.set(operation, () => Response.json({
+      data: { setBoardPostPinned: { __typename: 'BoardEntryWritten', entry: {
+        __typename: 'BoardPost', id: btoa('BoardPost:p-1'), pinned: false,
+      } } },
+    }))
+    const pin = () => post().getByRole('button', { name: '고정' }) as HTMLButtonElement
+    press(pin())
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(pin().disabled).toBe(true)
+    press(pin())
+    expect(board.variablesOf(operation)).toHaveLength(1)
+    await release()
+    await waitFor(() => expect(pin().disabled).toBe(false))
+  })
+
+  it('rereads once after the result of a toggle cannot be verified, without toggling again', async () => {
+    const row = fakePost('p-1')
+    openBoard([row])
+    await screen.findByText(row.body)
+    const operation = 'BoardReactionsToggleMutation'
+    board.instead.set(operation, () => Response.json({
+      data: { toggleBoardReaction: { __typename: 'BoardEntryWritten', entry: {
+        __typename: 'BoardPost', id: btoa('BoardPost:p-1'), supportedReactionEmojis: ['🔥'],
+        reactions: [{ emoji: '🔥', count: 3, reacted: false }],
+      } } },
+    }))
+    press(post().getByRole('button', { name: '반응 추가' }))
+    press(post().getByRole('button', { name: '🔥' }))
+    await waitFor(() => expect(shellToasts.value.at(-1)?.tone).toBe('error'))
+    expect(post().queryByRole('button', { name: /🔥 3/ })).toBeNull()
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+    expect(board.variablesOf(operation)).toHaveLength(1)
+  })
+
   it('goes from the list when it is deleted, which it asks about first', async () => {
     openBoard([fakePost('p-1'), fakePost('p-2')])
     await screen.findByText('Body of p-1')

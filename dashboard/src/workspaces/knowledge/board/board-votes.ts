@@ -6,6 +6,7 @@ import type { BoardVotes_entry$key } from '../../../__generated__/BoardVotes_ent
 import { authSession } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { useBoardWriteFeedback } from './board-entry-write'
+import { boardWriteConfig } from './board-write-config'
 
 const votesFragment = graphql`
   fragment BoardVotes_entry on BoardEntry {
@@ -37,7 +38,7 @@ export function BoardVotes(props: {
 }) {
   const { id, votes, currentVote } = useFragment(votesFragment, props.entry)
   const [commit, voting] = useMutation<BoardVotesCastMutation>(castMutation)
-  const { tellError, tellVote } = useBoardWriteFeedback()
+  const { tellError, tellVote, confirmedThread } = useBoardWriteFeedback()
   // The Board compares the signed-in principal with each entry's author.
   // A comment can have a different author from its post.
   const session = authSession.value
@@ -50,7 +51,8 @@ export function BoardVotes(props: {
 
   const vote = (direction: BoardVoteDirection) => commit({
     variables: { input: { targetId: id, direction } },
-    onError: (error) => tellError('투표 실패', error),
+    cacheConfig: boardWriteConfig({ field: 'castBoardVote', id, direction }),
+    onError: (error) => tellError('투표 확인 필요', error),
     onCompleted: ({ castBoardVote }) => tellVote(castBoardVote),
   })
   const className = props.compact ? 'btn-ghost kn-btn-compact' : 'btn-ghost'
@@ -60,7 +62,7 @@ export function BoardVotes(props: {
       className=${className}
       aria-label=${`추천 ${votes}`}
       aria-pressed=${currentVote === 'UP'}
-      disabled=${voting}
+      disabled=${!confirmedThread || voting}
       onClick=${() => vote('UP')}
     >▲ ${votes}</button>
     <button
@@ -68,7 +70,7 @@ export function BoardVotes(props: {
       className=${className}
       aria-label="비추천"
       aria-pressed=${currentVote === 'DOWN'}
-      disabled=${voting}
+      disabled=${!confirmedThread || voting}
       onClick=${() => vote('DOWN')}
     >▼</button>
   `

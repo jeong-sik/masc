@@ -10,6 +10,7 @@ import { html } from '../../../lib/html'
 import { isDismissEscape, preventRepeatedEnter } from '../../../lib/keyboard'
 import { pushShellToast } from '../../../shell/shell-state'
 import { useBoardWriteFeedback } from './board-entry-write'
+import { boardWriteConfig } from './board-write-config'
 
 const moderationFragment = graphql`
   fragment BoardPostModeration_post on BoardPost {
@@ -58,14 +59,15 @@ export function BoardPostModeration(props: {
 }) {
   const { id, pinned } = useFragment(moderationFragment, props.post)
   const [commit, pinning] = useMutation<BoardPostModerationPinMutation>(pinMutation)
-  const { tellError, tellRefusal } = useBoardWriteFeedback()
+  const { tellError, tellRefusal, confirmedThread } = useBoardWriteFeedback()
   const pin = () => commit({
     variables: { input: { postId: id, pinned: !pinned } },
-    onError: (error) => tellError('고정 변경 실패', error),
+    cacheConfig: boardWriteConfig({ field: 'setBoardPostPinned', id, pinned: !pinned }),
+    onError: (error) => tellError('고정 변경 확인 필요', error),
     onCompleted: ({ setBoardPostPinned }) => tellRefusal('고정 변경 실패', setBoardPostPinned),
   })
   return html`
-    <button type="button" className="btn-ghost" disabled=${pinning} onClick=${pin}>${pinned ? '고정 해제' : '고정'}</button>
+    <button type="button" className="btn-ghost" disabled=${!confirmedThread || pinning} onClick=${pin}>${pinned ? '고정 해제' : '고정'}</button>
     <button ref=${props.askButton} type="button" className="kn-btn-danger" aria-expanded=${props.asking} onClick=${props.onAsk}>삭제</button>
   `
 }
@@ -80,7 +82,7 @@ export function BoardPostDeletion(props: {
 }) {
   const { id } = useFragment(moderationFragment, props.post)
   const [commit, deleting] = useMutation<BoardPostModerationDeleteMutation>(deleteMutation)
-  const { tellError, tellFailure } = useBoardWriteFeedback()
+  const { tellError, tellFailure, confirmedThread } = useBoardWriteFeedback()
   const dialogRef = useRef<HTMLDivElement>(null)
   const cancelBtnRef = useRef<HTMLButtonElement>(null)
   const wasDeletingRef = useRef(false)
@@ -98,7 +100,8 @@ export function BoardPostDeletion(props: {
   }, [deleting])
   const remove = () => commit({
     variables: { input: { postId: id }, connections: [...props.connections] },
-    onError: (error) => tellError('게시글 삭제 실패', error),
+    cacheConfig: boardWriteConfig({ field: 'deleteBoardPost', id }),
+    onError: (error) => tellError('게시글 삭제 확인 필요', error),
     onCompleted: ({ deleteBoardPost: answer }) => {
       switch (answer.__typename) {
         case 'BoardPostDeleted':
@@ -142,7 +145,7 @@ export function BoardPostDeletion(props: {
         <button
           type="button"
           className="kn-btn-danger"
-          disabled=${deleting}
+          disabled=${!confirmedThread || deleting}
           aria-busy=${deleting}
           onKeyDown=${preventRepeatedEnter}
           onClick=${remove}

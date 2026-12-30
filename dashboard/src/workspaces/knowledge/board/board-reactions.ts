@@ -8,6 +8,7 @@ import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { hasOpenModalDialog } from '../../../lib/list-keyboard-shortcuts'
 import { useBoardWriteFeedback } from './board-entry-write'
+import { boardWriteConfig } from './board-write-config'
 
 const reactionsFragment = graphql`
   fragment BoardReactions_entry on BoardEntry {
@@ -37,7 +38,7 @@ const toggleMutation = graphql`
 export function BoardReactions(props: { readonly entry: BoardReactions_entry$key; readonly canReact: boolean }) {
   const { id, reactions, supportedReactionEmojis } = useFragment(reactionsFragment, props.entry)
   const [commit, toggling] = useMutation<BoardReactionsToggleMutation>(toggleMutation)
-  const { tellError, tellRefusal } = useBoardWriteFeedback()
+  const { tellError, tellRefusal, confirmedThread } = useBoardWriteFeedback()
   const [picking, setPicking] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
@@ -69,7 +70,11 @@ export function BoardReactions(props: { readonly entry: BoardReactions_entry$key
     const failure = `${emoji} 반응 변경 실패`
     commit({
       variables: { input: { targetId: id, emoji } },
-      onError: (error) => tellError(failure, error),
+      cacheConfig: boardWriteConfig({
+        field: 'toggleBoardReaction', id, emoji,
+        reacted: !reactions.some(reaction => reaction.emoji === emoji && reaction.reacted),
+      }),
+      onError: (error) => tellError(`${emoji} 반응 변경 확인 필요`, error),
       onCompleted: ({ toggleBoardReaction }) => tellRefusal(failure, toggleBoardReaction),
     })
   }
@@ -84,7 +89,7 @@ export function BoardReactions(props: { readonly entry: BoardReactions_entry$key
           type="button"
           className="btn-ghost btn-sm"
           aria-pressed=${reacted}
-          disabled=${toggling || !props.canReact}
+          disabled=${!confirmedThread || toggling || !props.canReact}
           onClick=${() => toggle(emoji)}
         ><span>${emoji}</span> <span className="tnum">${count}</span></button>
       `)}
@@ -95,14 +100,14 @@ export function BoardReactions(props: { readonly entry: BoardReactions_entry$key
           className="btn-ghost btn-sm"
           aria-label="반응 추가"
           aria-expanded=${picking}
-          disabled=${toggling}
+          disabled=${!confirmedThread || toggling}
           onClick=${() => setPicking(!picking)}
         >+☺</button>
       `}
       ${canAdd && picking && html`
         <div className="kn-react-picker" role="group" aria-label="이모지 선택">
           ${unused.map((emoji) => html`
-            <button key=${emoji} type="button" className="btn-ghost btn-sm" disabled=${toggling} onClick=${() => toggle(emoji)}>${emoji}</button>
+            <button key=${emoji} type="button" className="btn-ghost btn-sm" disabled=${!confirmedThread || toggling} onClick=${() => toggle(emoji)}>${emoji}</button>
           `)}
         </div>
       `}

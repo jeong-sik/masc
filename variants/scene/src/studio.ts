@@ -1,7 +1,7 @@
 // Draws a sheet and tells its author what came of it.
 import { type A11yCheck, evaluateSemanticA11y } from './a11y.ts'
 import type { Browser } from './eyes/browser.ts'
-import { FREE, type Laid, PLAIN, readLayout } from './eyes/layout.ts'
+import { FREE, type LayoutBox, PLAIN, readLayout } from './eyes/layout.ts'
 import { allOf, asWritten, draw, type Drawing, type Drawn, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { below, type Below, between } from './between.ts'
 import { type BriefFinding, checkBriefFidelity } from './brief.ts'
@@ -181,7 +181,7 @@ export interface Scaled extends Sized {
 export interface Hand {
   make(job: Job): Promise<Made>
   /** The boxes of a sheet at a frame with how each was asked to lie, for whoever lays them out without a browser. */
-  layout(job: Job, frame: Frame): Promise<Laid>
+  layout(job: Job, frame: Frame): Promise<LayoutBox>
   /** What a selector finds on a sheet as it is drawn at a frame. Null for a text that is no selector. */
   find(job: Job, frame: Frame, selector: string): Promise<Found | null>
   /** A sheet at one frame alone: what it is remembered by, but for its prints, and its picture. */

@@ -1,25 +1,27 @@
 // How words are set, and what of an element stands in its lines.
 import type { Hex } from '../colour.ts'
-import type { Area, Laid, Style, Words as Said } from '../eyes/layout.ts'
+import type { Area, LayoutBox, Style, Words as Said } from '../eyes/layout.ts'
 import { colourOf, edgeWidths, listed, type Miss, px } from './looks.ts'
 import type { End, Run, Type } from './screen.ts'
 
-export const isWords = (kid: Laid | Said): kid is Said => 'text' in kid
-export const displayOf = (box: Laid): string => box.style['display'] ?? 'block'
-export const isFree = ({ style }: Laid): boolean => /^(absolute|fixed)$/.test(style['position'] ?? '')
+export const isWords = (kid: LayoutBox | Said): kid is Said => 'text' in kid
+export const displayOf = (box: LayoutBox): string => box.style['display'] ?? 'block'
+export const isFree = ({ style }: LayoutBox): boolean => /^(absolute|fixed)$/.test(style['position'] ?? '')
 
 /** They have a size of their own, also in a line of words. */
 const SIZED = /^(img|svg|video|audio|canvas|iframe|object|embed|input|button|select|textarea|progress|meter)$/
-export const isSized = ({ tag }: Pick<Laid, 'tag'>): boolean => SIZED.test(tag)
+export const isSized = ({ tag }: Pick<LayoutBox, 'tag'>): boolean => SIZED.test(tag)
 const spaceIn = (style: Style): number => ['padding-left', 'padding-right', 'margin-left', 'margin-right'].reduce((sum, p) => sum + Math.abs(px(style[p])), 0)
-/** It stands in a line as one thing, and not as words of that line: a picture, a button, or a word with a frame around it. */
-export function isWhole(box: Laid): boolean {
+/** It stands in a line as one thing, and not as words of that line: a picture, a button, or a word with a frame around it. Words that go on in the next line do not stop for such a frame. */
+export function isWhole(box: LayoutBox, goesOn: boolean): boolean {
   const { style, at } = box, edges = edgeWidths(style)
-  if (isSized(box) || /^inline-/.test(displayOf(box))) return true
+  if (isSized(box)) return true
+  if (goesOn && box.kids.every(isInline)) return false
+  if (/^inline-/.test(displayOf(box))) return true
   return at !== undefined && displayOf(box) === 'inline' && (spaceIn(style) > 0 || edges.top + edges.left > 0 || Number(style['opacity'] ?? 1) < 1)
 }
 /** It has its place in a line of words, and none of its own above or below others. */
-export const isInline = (kid: Laid | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')
+export const isInline = (kid: LayoutBox | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')
 
 export const familiesOf = (style: Style): string[] => listed(style['font-family'] ?? '').map(name => name.replace(/^["']|["']$/g, ''))
 /** `tall` is how far its lines are apart where no style says it. */
@@ -27,7 +29,7 @@ export function typeOf(style: Style, tall: number | undefined): Type {
   const size = px(style['font-size']), lead = style['line-height'], line = style['text-decoration-line'] ?? ''
   return {
     families: familiesOf(style), size, weight: Number(style['font-weight'] ?? 400), italic: /italic|oblique/.test(style['font-style'] ?? ''),
-    lead: lead === undefined || lead === 'normal' ? tall ?? size * 1.2 : px(lead), tracking: px(style['letter-spacing']), ink: colourOf(style['-webkit-text-fill-color']) ?? colourOf(style['color']) ?? '#00000000',
+    stretch: px(style['font-stretch'] ?? '100%') / 100, lead: lead === undefined || lead === 'normal' ? tall ?? size * 1.2 : px(lead), tracking: px(style['letter-spacing']), ink: colourOf(style['-webkit-text-fill-color']) ?? colourOf(style['color']) ?? '#00000000',
     lined: line.includes('underline') ? 'under' : line.includes('line-through') ? 'through' : undefined, even: /tabular-nums/.test(style['font-variant-numeric'] ?? '') || /"tnum"/.test(style['font-feature-settings'] ?? ''),
   }
 }
@@ -40,26 +42,38 @@ const cased = (text: string, how: string | undefined): string =>
   (how === 'uppercase' ? text.toUpperCase() : how === 'lowercase' ? text.toLowerCase() : how === 'capitalize' ? text.replace(/(^|[\s"'(])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase()) : text)
 
 /** A piece of a line: words, or something that stands in it as a whole. */
-export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: Laid }
-interface Around { readonly style: Style; readonly to: string | undefined; readonly ground: Hex | undefined; readonly lined: Type['lined'] }
+export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: LayoutBox }
+export interface Around { readonly style: Style; readonly to?: string | undefined; readonly ground?: Hex | undefined; readonly lined?: Type['lined']; readonly raised?: number }
+
+/** As far above the line, or below it, as a browser sets it among words of this size. */
+function raisedIn(style: Style, around: Style, miss: Miss): number {
+  const said = style['vertical-align'], size = px(around['font-size'])
+  if (said === undefined) return 0
+  if (said === 'super') return size / 3
+  if (said === 'sub') return -size / 5
+  if (/^-?[\d.]+px$/.test(said)) return px(said)
+  if (said.endsWith('%')) return (px(said) / 100) * px(style['line-height'])
+  miss('words that stand off the line', `They are set to "${said}", and stand on the line as the others do.`)
+  return 0
+}
 
 /** What stands in the lines of an element, one after the other, with the words of the elements inside it. */
-export function piecesOf(kids: readonly (Laid | Said)[], around: Around, miss: Miss): Piece[] {
+export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, goesOn: boolean, miss: Miss): Piece[] {
   return kids.flatMap((kid): readonly Piece[] => {
     if (isWords(kid)) {
       const type = typeOf(around.style, kid.tall), text = cased(kid.text, around.style['text-transform'])
-      return [{ run: { text, type: { ...type, lined: type.lined ?? around.lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}) }, at: kid.at, rows: kid.rows }]
+      return [{ run: { text, type: { ...type, lined: type.lined ?? around.lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows }]
     }
     if (isFree(kid)) return []
-    if (isWhole(kid)) return [{ whole: kid }]
+    if (isWhole(kid, goesOn)) return [{ whole: kid }]
     if (kid.style['background-image'] !== undefined) miss('a ground behind words', 'A picture or a gradient lies behind a few words of a line, and nothing here draws it.')
-    if (kid.style['vertical-align'] !== undefined) miss('raised words', 'They stand on the line as the others do.')
-    const lined = typeOf(kid.style, undefined).lined ?? around.lined
-    return piecesOf(kid.kids, { style: kid.style, to: kid.tag === 'a' ? kid.attributes['href'] ?? around.to : around.to, ground: colourOf(kid.style['background-color']) ?? around.ground, lined }, miss)
+    if (spaceIn(kid.style)) miss('room beside a few words', 'Nothing keeps it free inside a text.', 'approximated')
+    const lined = typeOf(kid.style, undefined).lined ?? around.lined, raised = (around.raised ?? 0) + raisedIn(kid.style, around.style, miss)
+    return piecesOf(kid.kids, { style: kid.style, to: kid.tag === 'a' ? kid.attributes['href'] ?? around.to : around.to, ground: colourOf(kid.style['background-color']) ?? around.ground, lined, raised }, goesOn, miss)
   })
 }
 
-const alike = (a: Run, b: Run) => a.to === b.to && a.ground === b.ground && JSON.stringify(a.type) === JSON.stringify(b.type)
+const alike = (a: Run, b: Run) => a.to === b.to && a.ground === b.ground && a.raised === b.raised && JSON.stringify(a.type) === JSON.stringify(b.type)
 /** Words as somebody reads them: without the spaces at the ends of a line, one space where two meet, and those that are set alike in one piece. */
 export function tidied(runs: readonly Run[]): Run[] {
   const all: Run[] = []

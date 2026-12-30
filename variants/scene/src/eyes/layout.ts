@@ -19,7 +19,7 @@ export interface Words {
   readonly tall?: number
 }
 
-export interface Laid {
+export interface LayoutBox {
   /** None for what the browser added, such as `tbody`, and for what the styles draw before and after an element. */
   readonly mark?: string
   /** `::before` and `::after` for these. */
@@ -33,7 +33,7 @@ export interface Laid {
   readonly attributes: Style
   /** A drawing as a file that stands alone. */
   readonly drawing?: string
-  readonly kids: readonly (Laid | Words)[]
+  readonly kids: readonly (LayoutBox | Words)[]
 }
 
 /** What is read of every element, and what each is where nothing sets it. Those without such a value are always read. */
@@ -50,7 +50,7 @@ export const PLAIN: Style = {
   'background-color': '#00000000', 'background-image': 'none', 'background-size': 'auto', 'background-position': '0% 0%', 'background-repeat': 'repeat', 'background-clip': 'border-box',
   'box-shadow': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible', 'transform': 'none', 'rotate': 'none', 'scale': 'none', 'translate': 'none', 'transform-origin': '',
   'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', 'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%',
-  'color': '', '-webkit-text-fill-color': '', 'font-family': '', 'font-size': '', 'font-weight': '', 'line-height': '', 'font-style': 'normal', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-align': 'start', 'text-transform': 'none',
+  'color': '', '-webkit-text-fill-color': '', 'font-family': '', 'font-size': '', 'font-weight': '', 'line-height': '', 'font-style': 'normal', 'font-stretch': '100%', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-align': 'start', 'text-transform': 'none',
   'text-decoration-line': 'none', 'text-shadow': 'none', 'text-indent': '0px', 'text-overflow': 'clip', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
   'font-variant-numeric': 'normal', 'font-variant-caps': 'normal', 'font-feature-settings': 'normal', '-webkit-line-clamp': 'none', '-webkit-text-stroke-width': '0px', 'list-style-type': 'disc',
 }
@@ -61,7 +61,7 @@ export const FREE: Style = {
 }
 
 /** `MARK` is the attribute that holds the mark of an element, and the names of all that the engine writes begin with `OURS`. */
-export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style): Laid {
+export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style): LayoutBox {
   const UNSEEN = /^(style|script|template|head|noscript|datalist)$/, WHOLE = /^(input|textarea|select|progress|meter|img|video|canvas|iframe|audio)$/
   const MOVES = ['transform', 'rotate', 'scale', 'translate', 'transform-origin'], NOWHERE = /^(style|slot|data-eyes|srcset|sizes|on\w+)$/
   const hundredth = (n: number) => Math.round(n * 100) / 100
@@ -159,18 +159,18 @@ export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style
     }
     return Object.fromEntries([...said].flatMap(([p, is]) => (is === 'auto' ? [] : [[p, s.getPropertyValue(p)]])))
   }
-  const beside = (e: Element, side: '::before' | '::after'): readonly Laid[] => {
+  const beside = (e: Element, side: '::before' | '::after'): readonly LayoutBox[] => {
     const s = getComputedStyle(e, side)
     if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return []
     const said = [...s.content.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]!.replace(/\\(.)/g, '$1')).join('')
     return [{ tag: side, style: wears(s), asked: asksBeside(e, side, s), attributes: {}, kids: said ? [{ text: said, rows: 1 }] : [] }]
   }
-  const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (Laid | Words)[] => [
+  const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (LayoutBox | Words)[] => [
     ...beside(e, '::before'),
-    ...[...e.childNodes].flatMap((n): readonly (Laid | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
+    ...[...e.childNodes].flatMap((n): readonly (LayoutBox | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
     ...beside(e, '::after'),
   ]
-  const boxOf = (e: Element): readonly Laid[] => {
+  const boxOf = (e: Element): readonly LayoutBox[] => {
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? '']))

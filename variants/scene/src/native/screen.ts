@@ -10,9 +10,10 @@ export type Size =
   | { readonly is: 'hug' }
   | { readonly is: 'fixed'; readonly px: number }
   /** All that there is. In a row or a column it is what the others leave, shared by these numbers. `from` is what it has before that, where it does not begin with nothing. */
-  | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number }
-  /** So much of what holds it, from 0 to 1. */
-  | { readonly is: 'part'; readonly of: number }
+  | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number | Part }
+  | Part
+/** So much of what holds it, from 0 to 1, and so many px more or less than that. */
+export interface Part { readonly is: 'part'; readonly of: number; readonly and?: number }
 
 export interface Sides { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
 export type End = 'start' | 'center' | 'end'
@@ -54,6 +55,8 @@ export interface Type {
   readonly families: readonly string[]
   readonly size: number
   readonly weight: number
+  /** How wide its letters are drawn, for one of the usual width. */
+  readonly stretch: number
   readonly italic: boolean
   readonly lead: number
   readonly tracking: number
@@ -62,7 +65,15 @@ export interface Type {
   /** Every digit is as wide as the others. */
   readonly even: boolean
 }
-export interface Run { readonly text: string; readonly type: Type; /** Where it leads. */ readonly to?: string; readonly ground?: Hex }
+export interface Run {
+  readonly text: string
+  readonly type: Type
+  /** Where it leads. */
+  readonly to?: string
+  readonly ground?: Hex
+  /** So many px above the line of the others, or below it. */
+  readonly raised?: number
+}
 
 /** What something is, for whoever does not see it. */
 export interface Means {

@@ -1,0 +1,62 @@
+// What something wears, as changes to a SwiftUI view.
+import type { Hex } from '../../colour.ts'
+import type { Area } from '../../eyes/layout.ts'
+import type { Corners, Edge, Look, Paint, Shade } from '../screen.ts'
+import { block, call, type Code, number } from './code.ts'
+
+/** The name or the value of a colour in Swift. */
+export type Ink = (colour: Hex) => string
+
+export function shapeOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined): string {
+  const [a, b, c, d] = corners
+  if (!a && !b && !c && !d) return 'Rectangle()'
+  if (a !== b || b !== c || c !== d) return call('UnevenRoundedRectangle', [a > 0 && `topLeadingRadius: ${number(a)}`, d > 0 && `bottomLeadingRadius: ${number(d)}`, c > 0 && `bottomTrailingRadius: ${number(c)}`, b > 0 && `topTrailingRadius: ${number(b)}`, 'style: .circular'])
+  // Two round ends stay round where it comes out larger.
+  if (at && a >= Math.min(at.w, at.h) / 2 - 0.5) return Math.abs(at.w - at.h) < 0.5 ? 'Circle()' : 'Capsule(style: .circular)'
+  return `RoundedRectangle(cornerRadius: ${number(a)}, style: .circular)`
+}
+
+const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): Code => {
+  const stops = 'stops' in paint ? `[${paint.stops.map(s => `.init(color: ${ink(s.colour)}, location: ${Math.round(s.at * 1000) / 1000})`).join(', ')}]` : ''
+  switch (paint.is) {
+    case 'colour': return [ink(paint.colour)]
+    case 'linear': return [call('Slope', [`angle: ${number(paint.angle)}`, paint.every !== undefined && `every: ${number(paint.every)}`, `stops: ${stops}`])]
+    case 'radial': return [call('EllipticalGradient', [`stops: ${stops}`, `center: UnitPoint(x: ${number(paint.x)}, y: ${number(paint.y)})`, `endRadiusFraction: ${number(Math.max(paint.x, 1 - paint.x) * Math.SQRT2)}`])]
+    case 'picture': return [`Image(${JSON.stringify(pictureOf(paint.picture))}, bundle: .design)${paint.fit === 'none' ? '' : `.resizable().aspectRatio(contentMode: .${paint.fit === 'cover' ? 'fill' : 'fit'})`}`]
+  }
+}
+
+/** CSS says twice what a shadow is spread by, and so does SwiftUI not. */
+const shadeOf = ({ x, y, blur, colour }: Shade, ink: Ink): string => call('', [`color: ${ink(colour)}`, `radius: ${number(blur / 2)}`, x !== 0 && `x: ${number(x)}`, y !== 0 && `y: ${number(y)}`])
+
+const strokeOf = ({ width, colour, dashed }: Edge, ink: Ink): string => (dashed ? `strokeBorder(${ink(colour)}, style: StrokeStyle(lineWidth: ${number(width)}, dash: [${number(width * 3)}]))` : `strokeBorder(${ink(colour)}, lineWidth: ${number(width)})`)
+const SIDES = { top: ['.top', 'height'], right: ['.trailing', 'width'], bottom: ['.bottom', 'height'], left: ['.leading', 'width'] } as const
+
+export interface Worn {
+  /** Behind what it holds. */
+  readonly behind: Code
+  /** On top of it, and what is done to it as a whole after that. */
+  readonly above: Code
+  readonly whole: Code
+}
+export function wornBy(look: Look, at: Area | undefined, ink: Ink, pictureOf: (name: string) => string): Worn {
+  const { ground, edges, corners, shades, opacity, cuts, turn } = look, shape = shapeOf(corners, at), isPlain = shape === 'Rectangle()', [first] = ground, inner = shades.filter(s => s.inside), outer = shades.filter(s => !s.inside)
+  const behind: string[] = [], above: string[] = [], whole: string[] = []
+  if (inner.length && first?.is === 'colour') behind.push(`.background(${ink(first.colour)}${inner.map(s => `.shadow(.inner${shadeOf(s, ink)})`).join('')}, in: ${shape})`)
+  else if (ground.length === 1 && first?.is === 'colour') behind.push(isPlain ? `.background(${ink(first.colour)})` : `.background(${ink(first.colour)}, in: ${shape})`)
+  else if (ground.length) behind.push(...block('.background', [...(ground.length > 1 ? block('ZStack', ground.toReversed().flatMap(one => paintOf(one, ink, pictureOf))) : paintOf(first!, ink, pictureOf)), ...(isPlain ? [] : [`${'  '.repeat(ground.length > 1 ? 0 : 1)}.clipShape(${shape})`])]))
+  const sides = Object.entries(edges) as readonly (readonly [keyof typeof SIDES, Edge])[], same = sides.length === 4 && sides.every(([, e]) => e.width === sides[0]![1].width && e.colour === sides[0]![1].colour && e.dashed === sides[0]![1].dashed)
+  if (same) above.push(`.overlay { ${shape}.${strokeOf(sides[0]![1], ink)} }`)
+  else for (const [side, edge] of sides) above.push(`.overlay(alignment: ${SIDES[side][0]}) { ${edge.dashed ? `Dashes(${SIDES[side][1] === 'height' ? '.horizontal' : '.vertical'}, ${ink(edge.colour)}, width: ${number(edge.width)})` : `${ink(edge.colour)}.frame(${SIDES[side][1]}: ${number(edge.width)})`} }`)
+  if (cuts) whole.push(isPlain ? '.clipped()' : `.clipShape(${shape})`)
+  // It falls from the shape and not from the letters.
+  for (const shade of outer) whole.push(`.background { ${shape}.fill(${first?.is === 'colour' ? ink(first.colour) : ink(shade.colour)}).shadow${shadeOf(shade, ink)}${shade.spread ? `.padding(${number(-shade.spread)})` : ''} }`)
+  if (opacity < 1) whole.push(`.opacity(${number(opacity)})`)
+  if (turn) {
+    const about = turn.about.x === 0.5 && turn.about.y === 0.5 ? '' : `, anchor: UnitPoint(x: ${number(turn.about.x)}, y: ${number(turn.about.y)})`
+    if (turn.scale !== 1) whole.push(`.scaleEffect(${number(turn.scale)}${about})`)
+    if (turn.degrees) whole.push(`.rotationEffect(.degrees(${number(turn.degrees)})${about})`)
+    if (turn.x || turn.y) whole.push(`.offset(${[turn.x ? `x: ${number(turn.x)}` : '', turn.y ? `y: ${number(turn.y)}` : ''].filter(Boolean).join(', ')})`)
+  }
+  return { behind, above, whole }
+}

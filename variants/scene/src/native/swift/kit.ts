@@ -3,7 +3,17 @@
 
 export const KIT = String.raw`// What the screens of this design need and SwiftUI does not have.
 // Nothing in here belongs to one design, so one copy of it is enough for an app.
+import CoreText
 import SwiftUI
+
+/// A part of a side, from 0 to 1, and so many points more or less than that.
+struct Share: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+  var of: CGFloat, and: CGFloat
+  init(_ of: CGFloat, and: CGFloat = 0) { (self.of, self.and) = (of, and) }
+  init(floatLiteral value: Double) { self.init(value) }
+  init(integerLiteral value: Int) { self.init(CGFloat(value)) }
+  func callAsFunction(_ side: CGFloat) -> CGFloat? { side.isFinite ? max(0, side * of + and) : nil }
+}
 
 // MARK: - Rows that share their room
 
@@ -14,8 +24,8 @@ enum Across { case start, center, end, stretch, baseline }
 /// and has no way to go on in the next line.
 struct Flex: Layout {
   enum Along { case start, center, end, between, around, evenly }
-  /// What a view has before the room is shared, and its share of what is left.
-  struct Item { var grow: CGFloat = 0; var basis: CGFloat?; var across: Across? }
+  /// What a view has before the room is shared, or its part of all the room, and its share of what is left.
+  struct Item { var grow: CGFloat = 0; var basis: CGFloat?; var part: Share?; var across: Across? }
   struct Key: LayoutValueKey { static let defaultValue = Item() }
   struct Line { var views: [(index: Int, x: CGFloat, width: CGFloat, size: CGSize, baseline: CGFloat)] = []; var y: CGFloat = 0; var width: CGFloat = 0; var height: CGFloat = 0; var baseline: CGFloat = 0 }
 
@@ -60,7 +70,7 @@ struct Flex: Layout {
 
   private func lines(_ subviews: Subviews, room: CGFloat?) -> [Line] {
     let room = room ?? .infinity, items = subviews.map { $0[Key.self] }
-    let bases = subviews.indices.map { items[$0].basis ?? subviews[$0].sizeThatFits(.unspecified).width }
+    let bases = subviews.indices.map { index in items[index].part.flatMap { $0(room) } ?? items[index].basis ?? subviews[index].sizeThatFits(.unspecified).width }
     var rows: [[Int]] = [], used: CGFloat = 0
     for index in subviews.indices {
       if rows.isEmpty || (wraps != nil && used + gap + bases[index] > room + 0.01) { rows.append([index]); used = bases[index] }
@@ -108,6 +118,9 @@ struct Flex: Layout {
 extension View {
   /// Its share of what a \`Flex\` has left. \`from\` is what it has before that, and nil for as much as it holds.
   func grows(_ share: CGFloat = 1, from basis: CGFloat? = 0, across: Across? = nil) -> some View { layoutValue(key: Flex.Key.self, value: .init(grow: share, basis: basis, across: across)) }
+  func grows(_ share: CGFloat = 1, part: CGFloat, and more: CGFloat = 0, across: Across? = nil) -> some View { layoutValue(key: Flex.Key.self, value: .init(grow: share, part: Share(part, and: more), across: across)) }
+  /// Its part of all the room of a \`Flex\`.
+  func takes(_ part: CGFloat, and more: CGFloat = 0, across: Across? = nil) -> some View { layoutValue(key: Flex.Key.self, value: .init(part: Share(part, and: more), across: across)) }
   /// By what it sits in a \`Flex\` where that is not what the others do.
   func sits(_ across: Across) -> some View { layoutValue(key: Flex.Key.self, value: .init(across: across)) }
 }
@@ -180,36 +193,124 @@ extension View {
   }
 }
 
-// MARK: - Things that take a share of what holds them, or stand at one
+// MARK: - Things that take a part of what holds them, or stand at its edges
 
-/// Takes so much of the width that it is offered.
-struct Part: Layout {
-  var width: CGFloat
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let room = proposal.width.flatMap { $0.isFinite ? $0 * width : nil }, size = subviews.first?.sizeThatFits(ProposedViewSize(width: room, height: proposal.height)) ?? .zero
-    return CGSize(width: room ?? size.width, height: size.height)
+/// As wide as what it holds, as far as there is room, and no wider than \`most\`. What it holds can fill that.
+struct Fit: Layout {
+  var most: CGFloat?
+  private func offered(_ proposal: ProposedViewSize, _ view: LayoutSubview) -> ProposedViewSize {
+    ProposedViewSize(width: min(view.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width, proposal.width ?? .infinity, most ?? .infinity), height: proposal.height)
   }
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { subviews.first.map { $0.sizeThatFits(offered(proposal, $0)) } ?? .zero }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
 }
 
-/// Stands at the edges of what it is laid over, as \`position: absolute\` does. Between two edges it takes all of the room.
+/// Takes a part of the room that it is offered.
+struct Part: Layout {
+  var width: Share?, height: Share?
+  private func taken(_ proposal: ProposedViewSize) -> ProposedViewSize {
+    func of(_ part: Share?, _ side: CGFloat?) -> CGFloat? { part.flatMap { part in side.flatMap { part($0) } } ?? side }
+    return ProposedViewSize(width: of(width, proposal.width), height: of(height, proposal.height))
+  }
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let room = taken(proposal), size = subviews.first?.sizeThatFits(room) ?? .zero
+    return CGSize(width: width == nil ? size.width : room.width ?? size.width, height: height == nil ? size.height : room.height ?? size.height)
+  }
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+}
+extension View {
+  func part(width: Share? = nil, height: Share? = nil) -> some View { Part(width: width, height: height) { frame(maxWidth: width == nil ? nil : .infinity, maxHeight: height == nil ? nil : .infinity) } }
+}
+
+/// Stands so far from the edges of what it is laid over, in points or in parts of a side. Between two edges it takes all of the room.
 struct Pinned: Layout {
   enum Edge { case points(CGFloat), part(CGFloat) }
   var top: Edge?, right: Edge?, bottom: Edge?, left: Edge?
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions(by: .zero) }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    func far(_ edge: Edge?, _ side: CGFloat) -> CGFloat? { switch edge { case .points(let points): points; case .part(let share): side * share; case nil: nil } }
-    let (up, down) = (far(top, bounds.height), far(bottom, bounds.height)), (before, after) = (far(left, bounds.width), far(right, bounds.width))
+    func far(_ edge: Edge?, _ side: CGFloat) -> CGFloat? { switch edge { case .points(let points): points; case .part(let part): side * part; case nil: nil } }
+    let up = far(top, bounds.height), down = far(bottom, bounds.height), before = far(left, bounds.width), after = far(right, bounds.width)
     for view in subviews {
-      let width = max(0, bounds.width - (before ?? 0) - (after ?? 0)), height = up != nil && down != nil ? max(0, bounds.height - up! - down!) : nil
-      let size = view.sizeThatFits(ProposedViewSize(width: width, height: height))
+      let room = CGSize(width: max(0, bounds.width - (before ?? 0) - (after ?? 0)), height: max(0, bounds.height - (up ?? 0) - (down ?? 0)))
+      let offered = ProposedViewSize(width: room.width, height: up != nil && down != nil ? room.height : nil), size = view.sizeThatFits(offered)
       let x = before.map { bounds.minX + $0 } ?? after.map { bounds.maxX - $0 - size.width } ?? bounds.minX, y = up.map { bounds.minY + $0 } ?? down.map { bounds.maxY - $0 - size.height } ?? bounds.minY
-      view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: width, height: height ?? size.height))
+      view.place(at: CGPoint(x: x, y: y), proposal: offered)
     }
   }
 }
 
-// MARK: - Grounds
+// MARK: - Words
+
+/// A font of the design. One font draws its letters larger than another at the same size, and higher in the line:
+/// \`scale\` brings them to the size that the design means, and \`down\` to their place, as a share of that size.
+struct Face {
+  var name: String
+  var weight: Font.Weight?
+  var scale: CGFloat = 1
+  var down: CGFloat = 0
+  init(_ name: String, weight: Font.Weight? = nil, scale: CGFloat = 1, down: CGFloat = 0) { (self.name, self.weight, self.scale, self.down) = (name, weight, scale, down) }
+  /// It grows with the size that somebody has set for all text.
+  func font(_ size: CGFloat) -> Font { let font = Font.custom(name, size: size * scale, relativeTo: .body); return weight.map { font.weight($0) } ?? font }
+  /// How far its lines are apart where nothing sets that.
+  func natural(_ size: CGFloat) -> CGFloat {
+    let font = CTFontCreateWithName(name as CFString, size * scale, nil)
+    return CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
+  }
+}
+
+enum Lined { case under, through }
+
+/// Sets lines so far apart that each is \`line\` high, with its letters where the design has them.
+struct Lines: ViewModifier {
+  @ScaledMetric(relativeTo: .body) private var grown = 1.0
+  var face: Face, size: CGFloat, line: CGFloat
+  func body(content: Content) -> some View {
+    let room = line * grown, more = room - face.natural(size * grown)
+    Group {
+      if #available(iOS 26, macOS 26, *) { content.lineHeight(.exact(points: room)) } else { content.lineSpacing(more).padding(.vertical, more / 2) }
+    }
+    .offset(y: face.down * size * grown)
+  }
+}
+
+extension Text {
+  func set(_ face: Face, _ size: CGFloat, tracking: CGFloat = 0, ink: Color, lined: Lined? = nil, even: Bool = false, italic: Bool = false, line: CGFloat) -> some View {
+    run(face, size, tracking: tracking, ink: ink, lined: lined, even: even, italic: italic).set(face, size, line: line)
+  }
+  func set(_ face: Face, _ size: CGFloat, line: CGFloat) -> some View { modifier(Lines(face: face, size: size, line: line)) }
+  /// Some words among others that are set in another way.
+  func run(_ face: Face, _ size: CGFloat, tracking: CGFloat = 0, ink: Color, lined: Lined? = nil, even: Bool = false, italic: Bool = false, raised: CGFloat = 0) -> Text {
+    let text = font(even ? face.font(size).monospacedDigit() : face.font(size)).tracking(tracking).foregroundStyle(ink).italic(italic).baselineOffset(raised)
+    return switch lined { case .under: text.underline(); case .through: text.strikethrough(); case nil: text }
+  }
+  /// Words that are set in more than one way, one after the other.
+  init(of runs: Text...) { self = runs.dropFirst().reduce(runs[0]) { Text("\($0)\($1)") } }
+}
+extension View {
+  func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line)) }
+}
+
+// MARK: - Grounds, edges and colours
+
+extension Color {
+  /// \`0xRRGGBB\`, as the design writes its colours.
+  init(_ hex: UInt32, opacity: Double = 1) { self.init(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, opacity: opacity) }
+}
+
+/// A line of dashes along one side.
+struct Dashes: View {
+  var along: Axis, colour: Color, width: CGFloat
+  init(_ along: Axis, _ colour: Color, width: CGFloat) { (self.along, self.colour, self.width) = (along, colour, width) }
+  var body: some View {
+    Canvas { context, size in
+      var line = Path()
+      line.move(to: along == .horizontal ? CGPoint(x: 0, y: width / 2) : CGPoint(x: width / 2, y: 0))
+      line.addLine(to: along == .horizontal ? CGPoint(x: size.width, y: width / 2) : CGPoint(x: width / 2, y: size.height))
+      context.stroke(line, with: .color(colour), style: StrokeStyle(lineWidth: width, dash: [width * 3, width * 3]))
+    }
+    .frame(width: along == .horizontal ? nil : width, height: along == .horizontal ? width : nil)
+  }
+}
 
 /// A gradient by its angle, as CSS has it: 0 goes up and 90 to the right. With \`every\` it comes again after so many points.
 struct Slope: View {

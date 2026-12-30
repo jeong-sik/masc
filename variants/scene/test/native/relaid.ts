@@ -1,6 +1,6 @@
 // Lays a screen out again from its tree alone, for tests: where everything
 // comes to lie as it did, the tree says enough for a toolkit to do the same.
-import type { Across, Edge, Free, Inset, Look, Node, Paint, Run, Screen, Sides, Size, Track, Type } from '../../src/native/screen.ts'
+import type { Across, Edge, Free, Inset, Look, Node, Paint, Part, Run, Screen, Sides, Size, Track, Type } from '../../src/native/screen.ts'
 
 export const AT = 'data-at'
 type Way = 'row' | 'column' | 'grid' | 'free'
@@ -8,6 +8,7 @@ const px = (n: number) => `${Math.round(n * 1000) / 1000}px`
 const ENDS: Readonly<Record<string, string>> = { start: 'flex-start', end: 'flex-end', between: 'space-between', around: 'space-around', evenly: 'space-evenly' }
 const said = (word: string) => ENDS[word] ?? word
 const text = (words: string) => words.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+const share = ({ of, and = 0 }: Part) => (and ? `calc(${of * 100}% + ${px(and)})` : `${of * 100}%`)
 const sides = ({ top, right, bottom, left }: Sides) => [top, right, bottom, left].map(px).join(' ')
 
 const paint = (one: Paint): string => {
@@ -28,20 +29,20 @@ function looks({ ground, edges, corners, shades, opacity, cuts, turn }: Look, tu
   ]
 }
 const type = (t: Type) => [
-  `font:${t.italic ? 'italic ' : ''}${t.weight} ${px(t.size)}/${px(t.lead)} ${t.families.map(f => (/^[a-z-]+$/i.test(f) ? f : `'${f}'`)).join(', ')}`, `color:${t.ink}`, `letter-spacing:${px(t.tracking)}`,
+  `font:${t.italic ? 'italic ' : ''}${t.weight} ${px(t.size)}/${px(t.lead)} ${t.families.map(f => (/^[a-z-]+$/i.test(f) ? f : `'${f}'`)).join(', ')}`, `color:${t.ink}`, `letter-spacing:${px(t.tracking)}`, ...(t.stretch === 1 ? [] : [`font-stretch:${t.stretch * 100}%`]),
   ...(t.lined ? [`text-decoration:${t.lined === 'under' ? 'underline' : 'line-through'}`] : []), ...(t.even ? ['font-variant-numeric:tabular-nums'] : []),
 ]
-const run = (r: Run) => `<span style="${text([...type(r.type), ...(r.ground ? [`background:${r.ground}`] : [])].join(';'))}">${text(r.text)}</span>`
+const run = (r: Run) => `<span style="${text([...type(r.type), ...(r.ground ? [`background:${r.ground}`] : []), ...(r.raised ? [`vertical-align:${px(r.raised)}`, 'line-height:0'] : [])].join(';'))}">${text(r.text)}</span>`
 
-const track = (t: Track) => (t.is === 'fill' ? (t.share ? `${t.share}fr` : 'auto') : t.is === 'fixed' ? px(t.px) : t.is === 'part' ? `${t.of * 100}%` : 'max-content')
+const track = (t: Track) => (t.is === 'fill' ? (t.share ? `minmax(0, ${t.share}fr)` : 'auto') : t.is === 'fixed' ? px(t.px) : t.is === 'part' ? share(t) : 'max-content')
 function sized(node: Node, way: Way, across: Across): string[] {
   const { width, height, least, most, ratio, self, apart, pushes } = node, one = (side: 'width' | 'height', size: Size): string[] => {
     const along = way === (side === 'width' ? 'row' : 'column')
     switch (size.is) {
       case 'fixed': return [`${side}:${px(size.px)}`]
-      case 'part': return [`${side}:${size.of * 100}%`]
+      case 'part': return [`${side}:${share(size)}`]
       case 'hug': return along || way === 'free' ? [] : [`${way === 'grid' && side === 'width' ? 'justify' : 'align'}-self:${said((self ?? across) === 'stretch' ? 'start' : self ?? across)}`]
-      case 'fill': return along ? [`flex:${size.share} 1 ${size.from === undefined ? '0px' : size.from === 'content' ? 'auto' : px(size.from)}`]
+      case 'fill': return along ? [`flex:${size.share} 1 ${size.from === undefined ? '0px' : size.from === 'content' ? 'auto' : typeof size.from === 'number' ? px(size.from) : share(size.from)}`]
         : way === 'grid' || way === 'free' ? [] : side === 'width' ? [`width:calc(100% - ${px(apart.left + apart.right)})`] : ['align-self:stretch']
     }
   }

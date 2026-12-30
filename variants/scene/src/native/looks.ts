@@ -80,7 +80,7 @@ export const fitOf = (value: string | undefined): Fit => (value === 'cover' || v
 /** `pictureAt` knows the name of a picture by its address. */
 export function groundOf(style: Style, box: Pick<Area, 'w' | 'h'>, pictureAt: (address: string) => string | undefined, miss: Miss): Paint[] {
   const colour = colourOf(style['background-color']), sizes = listed(style['background-size'] ?? 'auto')
-  const images = style['background-image'] === undefined ? [] : listed(style['background-image'])
+  const images = listed(style['background-image'] ?? 'none').filter(image => image !== 'none')
   const painted = images.flatMap((image, i): readonly Paint[] => {
     const address = /^url\("([^]*)"\)$/.exec(image)?.[1], size = sizes[i % sizes.length] ?? 'auto'
     if (address !== undefined) {

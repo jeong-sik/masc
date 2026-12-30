@@ -62,19 +62,12 @@ for line in sys.stdin:
     with open(capture, 'a') as out:
         out.write(json.dumps(request)+'\n')
     method, ident = request.get('method'), request.get('id')
-    if method is None and ident == 'first-call':
-        # The response that made this call ends: Codex records its result and
-        # reports usage. The next response writes, and calls again.
+    if method is None and ident == 'result-call':
         close_call(request)
         counts = {'inputTokens':100,'cachedInputTokens':0,'cacheWriteInputTokens':0,'outputTokens':10,'reasoningOutputTokens':0,'totalTokens':110}
         emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
              'tokenUsage':{'last':counts,'total':counts,'modelContextWindow':400000}}})
-        write_text('The next response begins. ')
-        call_tool('second-call')
-    elif method is None and ident == 'second-call':
-        # This call closes while its response goes on, so nothing is recorded.
-        close_call(request)
-        write_text('STOP_HERE')
+        write_text('The script goes on')
     elif method == 'initialize':
         emit({'id':ident,'result':{'userAgent':'fixture/0.147.0','codexHome':'/tmp/codex','platformFamily':'unix','platformOs':'linux'}})
     elif method == 'account/read':
@@ -109,9 +102,9 @@ for line in sys.stdin:
             os.remove(capture+'.answer-then-hold')
             write_text('The answer begins')
             continue
-        if os.path.exists(capture+'.call-twice-then-hold'):
-            os.remove(capture+'.call-twice-then-hold')
-            call_tool('first-call')
+        if os.path.exists(capture+'.call-then-hold'):
+            os.remove(capture+'.call-then-hold')
+            call_tool('result-call')
             continue
         if checkpoint_tool and not os.path.exists(capture+'.checkpointed'):
             with open(capture+'.checkpointed', 'w') as out:
@@ -685,20 +678,20 @@ let test_operator_interrupt_preserves_previous_native_settlement () =
   check bool "continuation ends with the remaining-work instruction" true
     (String.ends_with ~suffix:("\n\n" ^ continuation_goal) resumed_input)
 
-(* Runs [first] and stops it, as an operator does, once the model has written
+(* Runs [turn] and stops it, as an operator does, once the model has written
    [marker]. *)
-let stop_once_written marker first =
+let stop_once_written marker turn =
   let written, resolve_written = Eio.Promise.create () in
   let stop_the_turn () = Eio.Switch.run @@ fun turn_sw ->
     Eio.Fiber.fork ~sw:turn_sw (fun () ->
       Eio_context.with_turn_switch turn_sw (fun () ->
         successful
-          (first ~on_event:(function
+          (turn ~on_event:(function
              | Agent_core.Types.ContentBlockDelta { delta = TextDelta text; _ }
                when String_util.contains_substring text marker ->
                Eio.Promise.resolve resolve_written ()
              | _ -> ()));
-        fail "the first turn completed despite its withheld terminal"));
+        fail "the turn completed despite its withheld terminal"));
     Eio.Promise.await written;
     Eio.Switch.fail turn_sw Keeper_registry_types.Operator_interrupt
   in
@@ -706,7 +699,7 @@ let stop_once_written marker first =
   match Eio.Time.with_timeout_exn env#clock 30. stop_the_turn with
   | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ()
   | exception exn -> fail (Printexc.to_string exn)
-  | () -> fail "the operator stop did not cancel the first turn"
+  | () -> fail "the operator stop did not cancel the turn"
 
 let test_a_stopped_first_turn_keeps_its_thread () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
@@ -731,31 +724,36 @@ let test_a_stopped_first_turn_keeps_its_thread () =
   check bool "the next turn resumes the thread" true (asked "thread/resume");
   check bool "it starts no other" false (asked "thread/start")
 
-let test_a_stopped_turn_resends_the_result_its_thread_lacks () =
+(* What a stopped turn's own tools returned may be with a script the thread
+   never heard from, so it goes out once more. The turn that carries it can be
+   stopped too: its request is in the thread, so the turn after it does not
+   send the result again. *)
+let test_a_stopped_turns_result_is_sent_until_a_request_carried_it () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
-  write (capture ^ ".call-twice-then-hold") "";
   let calls = ref 0 in
-  let tool = Agent_core.Tool.create ~name:"ResultFixture" ~description:"Return a numbered result"
+  let tool = Agent_core.Tool.create ~name:"ResultFixture" ~description:"Return one result"
     ~parameters:[]
     (fun _ ->
       incr calls;
-      Ok { Agent_core.Types.content = Printf.sprintf "FIXTURE_RESULT_%d" !calls
-         ; content_blocks = None; _meta = None }) in
-  stop_once_written "STOP_HERE" (fun ~on_event ->
-    run ~tools:[tool] ~goal:"FIRST" ~instructions:"Keeper instructions" ~world:"First context"
-      ~on_event ());
-  check int "both calls ran" 2 !calls;
-  let before = List.length (read_requests capture) in
-  successful
-    (run ~tools:[tool] ~goal:"SECOND" ~instructions:"Keeper instructions" ~world:"Second context" ());
-  let sent = read_requests capture |> List.filteri (fun index _ -> index >= before) in
-  check bool "the next turn resumes the thread" true
-    (List.exists (fun row -> member "method" row = `String "thread/resume") sent);
-  let encoded = Yojson.Safe.to_string (`List sent) in
-  check bool "the result whose response had not ended goes out again" true
-    (String_util.contains_substring encoded "FIXTURE_RESULT_2");
-  check bool "the result the model had read does not" false
-    (String_util.contains_substring encoded "FIXTURE_RESULT_1")
+      Ok { Agent_core.Types.content = "FIXTURE_RESULT"; content_blocks = None; _meta = None }) in
+  let turn ?on_event goal =
+    run ~tools:[tool] ~goal ~instructions:"Keeper instructions" ~world:"Context" ?on_event () in
+  let sends_the_result act =
+    let before = List.length (read_requests capture) in
+    act ();
+    let sent = read_requests capture |> List.filteri (fun index _ -> index >= before) in
+    check bool "the turn resumes the thread" true
+      (List.exists (fun row -> member "method" row = `String "thread/resume") sent);
+    String_util.contains_substring (Yojson.Safe.to_string (`List sent)) "FIXTURE_RESULT" in
+  write (capture ^ ".call-then-hold") "";
+  stop_once_written "The script goes on" (fun ~on_event -> turn ~on_event "FIRST");
+  check int "the tool ran" 1 !calls;
+  check bool "the turn after the stop carries its result" true
+    (sends_the_result (fun () ->
+       write (capture ^ ".answer-then-hold") "";
+       stop_once_written "The answer begins" (fun ~on_event -> turn ~on_event "SECOND")));
+  check bool "the turn after that does not" false
+    (sends_the_result (fun () -> successful (turn "THIRD")))
 
 let turn_text rows =
   List.find (fun row -> member "method" row = `String "turn/start") rows
@@ -2266,7 +2264,7 @@ let () =
   test_case "memory changes, clears, fails and recovers across native ticks" `Quick test_recall_lifecycle_across_native_ticks;
   test_case "operator interruption preserves previous Codex settlement" `Quick test_operator_interrupt_preserves_previous_native_settlement;
   test_case "a stopped first turn keeps its thread" `Quick test_a_stopped_first_turn_keeps_its_thread;
-  test_case "a stopped turn resends the result its thread lacks" `Quick test_a_stopped_turn_resends_the_result_its_thread_lacks;
+  test_case "a stopped turn's result is sent until a request carried it" `Quick test_a_stopped_turns_result_is_sent_until_a_request_carried_it;
   test_case "a Start carries the range, not the whole history" `Quick test_start_carries_the_range_not_the_whole_history;
   test_case "a Resume overflow retries with the whole range" `Quick test_a_resume_overflow_retries_with_the_whole_range;
   test_case "an overflow after shown text is not sent again" `Quick test_an_overflow_after_shown_text_is_not_sent_again;

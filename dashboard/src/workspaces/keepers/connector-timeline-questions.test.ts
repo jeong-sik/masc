@@ -43,7 +43,8 @@ type Incoming = ReturnType<typeof message>
 const history = (...entries: Incoming[]) => ({ schema: 'masc.external_activity.v1', entries, next: null })
 const incomingRows = (...entries: Incoming[]) => decodeActivity(history(...entries)).entries.map(receiptRow)
 
-function questionNetwork(read: (url: URL, signal?: AbortSignal | null) => Response | Promise<Response>) {
+function questionNetwork(read: (url: URL, signal?: AbortSignal | null) => Response | Promise<Response>,
+  outcome: 'success' | 'cancelled' = 'success') {
   const posts: string[] = []
   const reads: URL[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -54,7 +55,7 @@ function questionNetwork(read: (url: URL, signal?: AbortSignal | null) => Respon
       return chatResponse([
         chatFrame(runStarted({ operationId, state: 'Running', queuedCount: 0 })),
         chatFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: '[기록 1](#ct-record-2) [기록 2](#ct-record-2)' }),
-        chatFrame(runFinished()),
+        chatFrame(runFinished(outcome)),
       ])
     }
     if (url.searchParams.has('message_for') || url.pathname.endsWith('/tool-result')) {
@@ -306,6 +307,29 @@ describe('Connector timeline questions', () => {
     click('Keeper에게 묻기')
     expect(preview().message).toBe('확인해 줘')
     expect(view.queryByRole('checkbox', { name: /본문 포함/ })).toBeNull()
+  })
+
+  it('restores only the draft on retry even when a new quote has been checked in the meantime', async () => {
+    const source = message('a', 400, '한 번만 보내는 내용')
+    const { posts, reads } = questionNetwork(() => Response.json(history(source)), 'cancelled')
+    const { view, click, preview } = compose(incomingRows(source))
+    const choose = async () => {
+      click('내용 선택')
+      click('기록 1 메시지 본문 확인')
+      fireEvent.click(await view.findByRole('checkbox', { name: /본문 포함/ }))
+    }
+    await choose()
+    click('보내기')
+    await view.findByRole('button', { name: '질문 다시 쓰기' })
+    expect(JSON.parse(posts[0]!).message).toContain(source.message.text)
+    await choose()
+    click('질문 다시 쓰기')
+    expect(preview().message).toBe('확인해 줘')
+    expect(posts).toHaveLength(1)
+    click('보내기')
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(JSON.parse(posts[1]!).message).toBe('확인해 줘')
+    expect(reads).toHaveLength(3)
   })
 
   it('quotes the complete execution card without its input, body, raw preview or private metadata', async () => {

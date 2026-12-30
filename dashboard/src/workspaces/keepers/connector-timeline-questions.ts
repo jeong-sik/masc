@@ -206,8 +206,13 @@ export function TimelineQuestions({ selection, view, reveal, loaded, personal = 
           ${q.problem && html`<p role="alert">${q.problem}</p>`}
           ${q.status === 'unknown' && html`<button type="button" disabled=${!!pending || !!quotes.busy} aria-busy=${!!pending}
             onClick=${() => thread.recover(q)}>답변 다시 확인</button>`}
-          ${q.status === 'failed' && html`<button type="button" disabled=${!!draft}
-            onClick=${() => { edit(q.prompt); input.current?.focus() }}>질문 다시 쓰기</button>`}
+          ${q.status === 'failed' && html`<div className="ct-ask-retry">
+            <button type="button" disabled=${!!draft}
+              onClick=${() => { quotes.reset(false); edit(q.prompt); input.current?.focus() }}>질문 다시 쓰기</button>
+            ${(q.included.length > 0 || quotes.choices) && html`<small>
+              질문만 복원합니다. 함께 보낼 내용은 다시 선택하세요.
+            </small>`}
+          </div>`}
         </article>`)}
       </div>
       <div className="ct-ask-compose">

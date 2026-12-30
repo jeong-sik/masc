@@ -1,5 +1,5 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -94,6 +94,8 @@ describe('Goals tab: the latest measurement and its evidence', () => {
   })
 
   afterEach(() => {
+    // Unsubscribe the open Goal and its materials before clearing the shared cache.
+    cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     for (const toast of shellToasts.peek()) dismissShellToast(toast.id)

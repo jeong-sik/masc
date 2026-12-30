@@ -59,6 +59,63 @@ describe('Timeline output provenance', () => {
     expect(view.container.querySelector('.ct-structured')).toBeNull()
   })
 
+  it('follows the inspected execution across insertions without opening the new occupant of its slot', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }))
+    const source: TimelineSource = { name: 'demo', ownership: { kind: 'operator' },
+      connections: [{ providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }] }
+    const records = (ids: number[]) => connectorCalls(source, ids.map(n => ({
+      ts: n, record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', execution_id: 'example-' + n,
+      duration_ms: 100, outcome: 'succeeded', input: null, output: null,
+    })))
+    const show = (row: TimelineCall) => html`<output data-execution=${row.entry.execution_id} />`
+    const focus = vi.fn()
+    const feed = (ids: number[]) => html`<${ConnectorTimeline} sources=${[source]} rows=${records(ids)}
+      renderResult=${show} onFilter=${focus} />`
+    const view = render(feed([2, 1]))
+    fireEvent.click(view.getByRole('button', { name: '목록' }))
+    fireEvent.click(view.getByRole('button', { name: '결과 패널' }))
+    const execution = () => view.getByRole('dialog').querySelector('output')?.dataset.execution
+    expect(execution()).toBe('example-2')
+    expect(focus).toHaveBeenLastCalledWith([expect.objectContaining({ entry: expect.objectContaining({ execution_id: 'example-2' }) })])
+    view.rerender(feed([3, 2, 1]))
+    expect(execution()).toBe('example-2')
+    fireEvent.click(view.getByRole('button', { name: '다음 기록' }))
+    expect(execution()).toBe('example-1')
+    view.rerender(feed([3, 2]))
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(focus).toHaveBeenLastCalledWith([])
+    view.rerender(feed([3, 2, 1]))
+    expect(view.queryByRole('dialog')).toBeNull()
+  })
+
+  it('filters stored logs by the recorded level and preserves the original rows and query warnings', async () => {
+    // "rows" belongs to RailQL. Only the enclosing MCP call is "complete".
+    const result = {
+      resultType: 'rows', warnings: ['partial window'], environment: { name: 'staging' },
+      rows: { columns: [{ name: 'message' }, { name: 'level' }, { name: 'timestamp' }],
+        rows: [['no error found', 'info', '12:10:04.3'], ['upstream timeout', 'ERROR', '12:10:04.4'],
+          ['fatal', null, '12:10:04.5'], ['service offline', 'emergency', '12:10:04.6']], hasMore: { newer: false, older: true } },
+    }
+    const content = JSON.stringify({ resultType: 'complete', content: [], structuredContent: result })
+    vi.stubGlobal('fetch', async () => page(content))
+    const view = openRow(null, 'first', 'railway_railql-query')
+    const filter = await view.findByRole('button', { name: /오류만/ })
+    fireEvent.click(filter)
+    expect(view.getByText('upstream timeout')).toBeTruthy()
+    expect(view.getByText('service offline')).toBeTruthy()
+    expect(view.getByText('12:10:04.4')).toBeTruthy()
+    expect(view.queryByText('no error found')).toBeNull()
+    expect(view.queryByText('fatal')).toBeNull()
+    expect(view.getByText('partial window')).toBeTruthy()
+    fireEvent.click(filter)
+    expect(view.getByText('no error found')).toBeTruthy()
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getByRole('table').textContent).toContain('12:10:04.5')
+    fireEvent.click(view.getByRole('radio', { name: '로그' }))
+    expect(view.getByRole('region', { name: '조회한 로그' }).textContent).toContain('no error found')
+  })
+
   it('releases folded reads to the requested result and keeps other expanded results alive', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     // The result reader below owns the tool reads. A missing Keeper portrait

@@ -78,7 +78,8 @@ async function withRecords(page, origin) {
         if (github.state === null) return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
         return data({ keeperIdentityConnections: query.vars.keepers.map(keeper => ({
           keeper, connections: keeper === 'dawn'
-            ? [{ providerId: 'github', providerLabel: 'GitHub', state: github.state, detail: null }] : [],
+            ? [{ providerId: 'github', providerLabel: 'GitHub', state: github.state, detail: null },
+              ...(github.cards ?? [])] : [],
         })) })
       case 'ConnectorQuestionsQuery': {
         const all = query.vars.resolvedWithinMinutes === null
@@ -145,6 +146,41 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await hook.waitFor({ state: 'detached' })
   await group.waitFor()
   assert.equal(await list.locator('.ct-turn-head, .ct-approvals').count(), 0)
+  const panels = page.getByRole('group', { name: '타임라인 표시 방식' })
+  const openReader = panels.getByRole('button', { name: '결과 패널' })
+  const needsFilters = !await openReader.isVisible()
+  if (needsFilters) await press(page.getByRole('button', { name: '필터 펼치기' }))
+  await press(openReader)
+  const panel = page.getByRole('dialog', { name: '기록 상세' })
+  const linkedReply = panel.locator('article[data-flow="out"]')
+  await press(linkedReply.getByRole('checkbox'))
+  assert(await panel.locator('.ct-conv-head input').evaluate(box => box.indeterminate))
+  await capture(page, size + '-connector-output-panel')
+  if (size === 'desktop') {
+    const viewport = page.viewportSize()
+    const message = await linkedReply.elementHandle()
+    await resizeDashboard(page, { width: 920, height: viewport.height })
+    await page.locator('.ct-output-dialog[aria-modal="true"]').waitFor()
+    await resizeDashboard(page, viewport)
+    await page.locator('.ct-output-side').waitFor()
+    assert(await message.evaluate(el => el.isConnected), 'A resize discarded the open result')
+    await message.dispose()
+  }
+  await press(panel.getByRole('button', { name: '다음 기록' }))
+  await panel.locator('article[data-flow="in"]').getByRole('checkbox').waitFor()
+  assert(!await panel.locator('article[data-flow="in"]').getByRole('checkbox').isChecked())
+  await press(panel.getByRole('button', { name: '기록 상세 닫기' }))
+  const current = list.locator('.ct-output-line > button').filter({ hasText: 'design' })
+  await current.and(page.locator(':focus')).waitFor()
+  await press(current)
+  await press(panel.getByRole('button', { name: '이전 기록' }))
+  assert(await linkedReply.getByRole('checkbox').isChecked())
+  await press(panel.getByRole('button', { name: '기록 상세 닫기' }))
+  await panel.waitFor({ state: 'detached' })
+  await press(panels.getByRole('button', { name: '상세', exact: true }))
+  if (needsFilters) await press(page.getByRole('button', { name: '필터 접기' }))
+  assert(await group.evaluate(box => box.indeterminate))
+  await press(page.getByRole('button', { name: '선택 해제', exact: true }))
   await press(group)
   await page.locator('.ct-ask-bar').getByText('2건 선택', { exact: true }).waitFor()
   await checkTargetColumns(page)
@@ -399,4 +435,59 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await list.locator('.ct-turn-head').waitFor()
   await press(selected)
   await group.waitFor()
+
+  // Complete answers of three successful tool calls. A severity belongs
+  // to its log line, and an empty Gmail result cannot confirm later labels.
+  github.cards = ['Railway', 'Datadog', 'Gmail'].map(providerLabel => ({
+    providerLabel, providerId: providerLabel.toLowerCase(), state: 'ON', detail: null,
+  }))
+  const results = new Map([
+    ['logs', { resultType: 'complete', content: [], structuredContent: {
+      resultType: 'rows', environment: { name: 'staging' }, warnings: [],
+      rows: { columns: ['timestamp', 'level', 'message'].map(name => ({ name })),
+        rows: [['16:46:01', 'info', '배포 요청을 받았습니다.'], ['16:46:02', 'error', '목록 조회 시간 초과'],
+          ['16:46:03', 'warn', '잠시 후 다시 시도합니다.']], hasMore: { older: false, newer: false } },
+    } }],
+    ['alerts', { data: [{ attributes: { status: 'emergency', service: 'worker', message: '작업 중단' } },
+      { attributes: { status: 'info', service: 'worker', message: '시작' } }] }],
+    ['label', {}],
+  ])
+  const record = { record_kind: 'tool_call', keeper: 'dawn', duration_ms: 50, outcome: 'succeeded', output: null }
+  await page.route(url => url.origin === origin && url.pathname === calls, route => route.fulfill({ json: {
+    keeper: 'dawn', health: 'ok', entries: [
+      { ...record, tool: 'railway_railql-query', ts: at + 20, execution_id: 'logs' },
+      { ...record, tool: 'datadog_search_logs', ts: at + 15, execution_id: 'alerts' },
+      { ...record, tool: 'gmail_label_thread', ts: at + 10, execution_id: 'label',
+        input: { threadId: 'demo-35', labelIds: ['INBOX', 'Label_5'], token: 'private-value' } },
+    ],
+  } }))
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/dawn/tool-result', route => {
+    const id = new URL(route.request().url()).searchParams.get('execution_id')
+    if (!results.has(id)) return route.fallback()
+    const content = JSON.stringify(results.get(id))
+    const bytes = new TextEncoder().encode(content).length
+    return route.fulfill({ json: { state: 'page', keeper: 'dawn', execution_id: id, recorded_bytes: bytes,
+      page: { ok: true, encoding: 'utf-8', content, offset: 0, next_offset: bytes, total_bytes: bytes, eof: true } } })
+  })
+  await page.reload()
+  await list.locator('article[data-flow="tool"]').first().waitFor()
+  // On narrow screens the layout switch stays visible when flow filters fold.
+  if (!await tools.isVisible()) await press(expand)
+  if (await tools.getAttribute('aria-pressed') !== 'true') await press(tools)
+  await thread.waitFor({ state: 'detached' })
+  await press(openReader)
+  const logs = panel.getByRole('region', { name: '조회한 로그' })
+  await logs.getByText('배포 요청을 받았습니다.').waitFor()
+  await capture(page, size + '-connector-railway')
+  await press(logs.getByRole('button', { name: /오류만/ }))
+  assert.deepEqual(await logs.locator('pre').allTextContents(), ['목록 조회 시간 초과'])
+  await press(panel.getByRole('button', { name: '다음 기록' }))
+  await logs.getByText('작업 중단').waitFor()
+  await press(logs.getByRole('button', { name: /오류만/ }))
+  assert.deepEqual(await logs.locator('pre').allTextContents(), ['작업 중단'])
+  await capture(page, size + '-connector-datadog')
+  await press(panel.getByRole('button', { name: '다음 기록' }))
+  await panel.getByText('Label_5', { exact: true }).waitFor()
+  assert(!(await panel.innerText()).includes('private-value'))
+  await capture(page, size + '-connector-gmail')
 }

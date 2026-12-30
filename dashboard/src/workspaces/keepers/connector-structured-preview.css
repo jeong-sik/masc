@@ -32,6 +32,16 @@
 .ct-original > .ct-log-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); color: var(--ct-muted); }
 .ct-original > .ct-log-status button { font-size: var(--fs-12); color: var(--info-fg); }
 .ct-original > .ct-empty-answer { display: grid; gap: var(--sp-2); color: var(--ct-muted); }
+.ct-label-request {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: var(--fs-13);
+  margin: 0 0 var(--sp-2);
+}
+.ct-label-request strong { color: var(--fg-1); }
+.ct-label-id { background: var(--ct-active); color: var(--info-fg); border-radius: var(--radius-sm); padding: var(--sp-0) var(--sp-1); }
 .ct-call-input { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-0) var(--sp-3); margin: 0; }
 .ct-call-input > div { display: contents; }
 .ct-call-input dt { color: var(--ct-muted); font-size: var(--fs-12); font-family: var(--font-mono); }

@@ -24,7 +24,7 @@ import { ConnectorItemViews, useConnectorItemView } from './connector-item-views
 import { isScannableList } from './connector-scan-list'
 import { ConnectorSlackBody } from './connector-slack-body'
 import { slackEmoji } from './connector-slack-text'
-import { ActionSteps, OccurrenceChart, statusTone } from './connector-operation-views'
+import { ActionSteps, LogOutput, OccurrenceChart, statusTone } from './connector-operation-views'
 import { Artwork, FrameDiagram, RecordingRow } from './connector-studio-cards'
 import { ConnectorProperties } from './connector-properties'
 import { ConnectorLetter } from './connector-letter'
@@ -363,6 +363,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
   // Empty pages unmount the list and its wide view. Keep the selection
   // with this operation so it survives the next nonempty page.
   const scannable = result.kind === 'list' && isScannableList(result.items)
+  const logs = inTimeline && result.kind === 'list' && result.items.every(item => item.kind === 'log')
   const selection = useConnectorItemView((inTimeline || inChat) && scannable ? 'scan' : 'cards')
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
@@ -398,8 +399,10 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
           ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
-          <${ConnectorItemViews} items=${result.items} service=${service} selection=${selection} inTimeline=${inTimeline}>
-            <${Cards} items=${result.items} service=${service} />
+          <${ConnectorItemViews} items=${result.items} service=${service} selection=${selection} inTimeline=${inTimeline} logs=${logs}>
+            ${logs
+              ? html`<${LogOutput} items=${result.items} pageSize=${PREVIEW_ROWS} />`
+              : html`<${Cards} items=${result.items} service=${service} />`}
           <//>
         `}
       `}

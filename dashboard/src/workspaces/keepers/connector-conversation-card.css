@@ -192,9 +192,40 @@
   box-shadow: inset 3px 0 0 var(--err-fg);
 }
 
+/* A known Slack thread has a reply rail. Its first loaded message may
+   be a reply itself, so no row is promoted to the original. */
+.ct-conversation[data-service="slack"] .ct-chat-surface .ct-chat-avatar { border-radius: var(--radius-md); }
+.ct-conversation[data-service="slack"][data-context="thread"][data-open="true"] .ct-burst {
+  position: relative;
+}
+.ct-conversation[data-service="slack"][data-context="thread"][data-open="true"] .ct-burst:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(var(--sp-4) + 14px);
+  inset-block: calc(var(--sp-3) + 32px) calc(-1 * var(--sp-3) + 3px);
+  border-inline-start: 1px solid var(--line-2);
+  pointer-events: none;
+}
+.ct-conversation[data-service="discord"] .ct-burst + .ct-burst { border-block-start-color: transparent; }
+.ct-conversation[data-service="discord"] .ct-burst-speaker { color: var(--ct-svc-tint, var(--info-fg)); }
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst {
+  background: transparent;
+  border-top: 0;
+}
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst-lines {
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-xs);
+}
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst[data-flow="out"] .ct-burst-lines {
+  background: var(--ct-active);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+}
+.ct-conversation[data-service="imessage"] .ct-burst[data-flow="out"] .ct-chat-msg-tags { justify-content: flex-end; }
+
 .ct-chat-avatar {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1;
   width: 28px;
   height: 28px;
   margin-top: 1px;
@@ -215,17 +246,8 @@
 .ct-chat-avatar[data-tint="3"] { color: light-dark(oklch(0.42 0.14 350), oklch(0.82 0.12 350)); }
 .ct-chat-avatar[data-tint="4"] { color: light-dark(oklch(0.42 0.14 60), oklch(0.84 0.13 75)); }
 
-.ct-burst-head {
-  grid-column: 2;
-  grid-row: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
 .ct-burst-speaker {
+  overflow-wrap: anywhere;
   font-size: var(--fs-13);
   font-weight: 700;
   color: var(--ct-ink);
@@ -244,7 +266,7 @@
 
 .ct-burst-lines {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   display: grid;
   gap: var(--sp-0);
   min-width: 0;
@@ -273,6 +295,9 @@
 .ct-chat-msg-tags {
   grid-column: message;
   grid-row: 1;
+  min-width: 0;
+  min-height: var(--ct-hit);
+  align-self: start;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -284,7 +309,9 @@
   grid-row: 1;
   justify-self: end;
   align-self: start;
-  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ct-hit);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
@@ -392,7 +419,15 @@
 :where(:root[data-mobile="true"]) {
   .ct-conv-head { gap: var(--sp-1) var(--sp-2); }
   .ct-burst { grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-0) var(--sp-2); padding: var(--sp-2) var(--sp-3); }
-  .ct-chat-avatar { width: 24px; height: 24px; }
+  .ct-chat-avatar {
+    width: 24px;
+    height: 24px;
+    margin-block-start: calc((var(--ct-hit) - 24px) / 2);
+  }
+  .ct-conversation[data-service="slack"][data-context="thread"][data-open="true"] .ct-burst:not(:last-child)::after {
+    inset-inline-start: calc(var(--sp-3) + 12px);
+    inset-block: calc(var(--sp-2) + var(--ct-hit) / 2 + 16px) calc(-1 * var(--sp-2) + 3px);
+  }
   .ct-conv-head .ct-conv-svc,
   .ct-conv-head .ct-keeper,
   .ct-conv-head .ct-ref,

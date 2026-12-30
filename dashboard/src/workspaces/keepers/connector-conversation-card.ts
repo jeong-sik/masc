@@ -169,7 +169,8 @@ export function ConversationCard({
   const settingsHref = personal ? null : settingsConnectorsPath({ connector: receipt.service, keeper })
 
   return html`
-    <section className="ct-conversation" data-open=${open} aria-label=${scopeWord + ' ' + group.rows.length + '건'}>
+    <section className="ct-conversation" data-service=${receipt.service} data-context=${group.scope}
+      data-open=${open} aria-label=${scopeWord + ' ' + group.rows.length + '건'}>
       <header className="ct-conv-head">
         <${TimelineStamp} rows=${group.rows} />
         <button type="button" className="ct-conv-svc" data-provider=${service}
@@ -222,12 +223,8 @@ export function ConversationCard({
               <span className="ct-chat-avatar" data-tint=${speakerTint(burst.speaker)} aria-hidden="true">
                 ${speakerInitial(burst.speaker)}
               </span>
-              <div className="ct-burst-head">
-                <strong className="ct-burst-speaker" title=${burst.authorId ?? undefined}><bdi>${burst.speaker}</bdi></strong>
-                ${burst.roleLabel && html`<span className="ct-burst-role">${burst.roleLabel}</span>`}
-              </div>
               <div className="ct-burst-lines">
-                ${burst.rows.map(row => {
+                ${burst.rows.map((row, index) => {
                   const r = row.receipt
                   const delivery = receiptDelivery(r)
                   const rowRole = burst.roleLabel === null ? deliveryRole(row, burst.isOperator) : null
@@ -238,12 +235,14 @@ export function ConversationCard({
                     <article key=${row.id} className="ct-chat-msg" data-cited=${row.id === citedId || undefined}
                       tabIndex=${row.id === citedId ? -1 : undefined}
                       data-flow=${row.flow} data-outcome=${row.outcome}
-                      data-tagged=${showStatus || undefined}>
+                      data-tagged=${index === 0 || showStatus || undefined}>
                       ${open && html`<${TimelinePick} rows=${[row]} />`}
-                      ${showStatus && html`
+                      ${(index === 0 || showStatus) && html`
                         <div className="ct-chat-msg-tags">
+                          ${index === 0 && html`<strong className="ct-burst-speaker" title=${burst.authorId ?? undefined}><bdi>${burst.speaker}</bdi></strong>`}
+                          ${index === 0 && burst.roleLabel && html`<span className="ct-burst-role">${burst.roleLabel}</span>`}
                           ${rowRole && html`<span className="ct-burst-role">${rowRole}</span>`}
-                          <span className="ct-outcome" data-state=${row.outcome}>${delivery.headline}</span>
+                          ${showStatus && html`<span className="ct-outcome" data-state=${row.outcome}>${delivery.headline}</span>`}
                         </div>
                       `}
                       ${row.instant

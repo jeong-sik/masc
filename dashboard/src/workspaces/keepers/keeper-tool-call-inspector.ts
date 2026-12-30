@@ -342,7 +342,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         && resultState.rawContent && html`<${StructuredPreview} content=${resultState.rawContent} />`}
       ${emptyAnswer ? html`<div className="ct-empty-answer">
         <span>빈 응답 <code>${effectiveOutput.trim()}</code>${sentFields.length > 0 && ' · 보낸 값'}</span>
-        ${sentFields.length > 0 && html`<${CallInput} fields=${sentFields} />`}
+        ${sentFields.length > 0 && html`<${CallInput} fields=${sentFields} tool=${entry.tool} />`}
       </div>`
       : effectiveOutput ? html`
         <${ConnectorOutput} key=${logPreview ? 'log' : 'result'} inTimeline=${true} result=${null}

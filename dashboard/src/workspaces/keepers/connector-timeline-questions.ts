@@ -47,7 +47,7 @@ export function QuestionBar({ selection, shown, returnToChat }: {
   </div>`
 }
 
-function useDock(view: RefObject<HTMLElement | null>, open: boolean) {
+export function useTimelineDock(view: RefObject<HTMLElement | null>, open: boolean) {
   const [height, setHeight] = useState<number | null>(null)
   const mobile = isMobileViewport.value
   useLayoutEffect(() => {
@@ -94,7 +94,7 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
   const removeBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const pendingRemoveFocusRef = useRef<string | 'input' | null>(null)
   const stick = useRef(true)
-  const height = useDock(view, open)
+  const height = useTimelineDock(view, open)
   const tail = questions.at(-1)
   useLayoutEffect(() => {
     if (open && body.current && stick.current) body.current.scrollTop = body.current.scrollHeight

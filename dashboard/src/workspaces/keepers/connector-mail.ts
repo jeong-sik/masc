@@ -20,6 +20,14 @@ import {
 } from './connector-model'
 import { isCount } from '../../lib/type-guards'
 
+export function gmailThreadLabel(tool: string) {
+  switch (tool) {
+    case 'gmail_label_thread': return { operation: '대화에 라벨 추가', request: '라벨 추가 요청' }
+    case 'gmail_unlabel_thread': return { operation: '대화에서 라벨 제거', request: '라벨 제거 요청' }
+    default: return undefined
+  }
+}
+
 const gmailLabels = new Map([
   ['INBOX', '받은편지함'], ['SENT', '보낸편지함'], ['DRAFT', '임시보관'], ['IMPORTANT', '중요'],
   ['SPAM', '스팸'], ['TRASH', '휴지통'], ['CATEGORY_PERSONAL', '기본'], ['CATEGORY_PROMOTIONS', '프로모션'],

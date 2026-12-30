@@ -13,6 +13,7 @@ export const scanChoice = { value: 'scan', label: '목록', icon: html`<${Rows3}
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
 export const chartChoice = { value: 'chart', label: '차트', icon: html`<${ChartBar} size=${14} aria-hidden="true" />` }
 const cardsChoice = { value: 'cards', label: '카드', icon: html`<${LayoutList} size=${14} aria-hidden="true" />` }
+const logsChoice = { value: 'cards', label: '로그', icon: html`<${Rows3} size=${14} aria-hidden="true" />` }
 const dimensions = Object.keys(columnNames) as Dimension[]
 
 export type ItemViewKind = 'scan' | 'cards' | 'table' | 'chart'
@@ -101,9 +102,10 @@ function StatusBreakdown({ items, service, inspect }: {
   </div>`
 }
 
-export function ConnectorItemViews({ items, service, children, selection, inTimeline }: {
+export function ConnectorItemViews({ items, service, children, selection, inTimeline, logs }: {
   readonly service: Service
   readonly inTimeline?: boolean
+  readonly logs?: boolean
   readonly selection: ReturnType<typeof useConnectorItemView>
   readonly items: readonly ConnectorItem[]
   readonly children: ReactNode
@@ -164,13 +166,13 @@ export function ConnectorItemViews({ items, service, children, selection, inTime
   const hasStatus = fields.includes('status') || fields.includes('level')
   const options = [
     ...(scannable ? [scanChoice] : []),
-    cardsChoice,
+    logs ? logsChoice : cardsChoice,
     tableChoice,
     ...(field ? [chartChoice] : []),
   ]
   return html`<${CurrentPhotos.Provider} value=${photos.value}>
     ${controls && html`<div className="connector-controls" ref=${toolbar}>
-      ${multiple && html`<span className="tnum">받은 결과 ${items.length}건</span>`}
+      ${multiple && !(logs && mode === 'cards') && html`<span className="tnum">받은 결과 ${items.length}건</span>`}
       ${photos.button}
       ${multiple && html`<${SegmentedControl} ariaLabel="결과 보기" value=${mode}
         options=${options}

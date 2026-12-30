@@ -10,6 +10,7 @@ import type { IdentityConnection } from './keeper-identity-connections'
 import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type ActivityScope } from './connector-timeline-scope'
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
+import { gmailThreadLabel } from './connector-mail'
 import { connectorOperation, connectorTemplate } from './connector-results'
 import { ACTIVITY_DETAIL_LABELS, isChannel, providerAliases, providers, receiptActions, receiptDelivery, receiptLabel, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
@@ -221,6 +222,7 @@ export function matchedService(source: Pick<TimelineSource, 'connections'>, tool
 }
 
 function operationTitle(provider: string, remote: string) {
+  if (provider === 'gmail') return gmailThreadLabel(provider + '_' + remote)?.operation
   return isSlackPost(provider, remote) ? '메시지 보내기' : undefined
 }
 

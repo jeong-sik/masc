@@ -2,10 +2,8 @@
     result. The Keeper must be able to read it and choose the next action. *)
 
 type t = {
-  completion : Masc_exec.Exec_dispatch.completion;
+  command_result : Keeper_command_result.t;
       (** The dispatcher's observation, before projecting a Unix status. *)
-  timeout_budget : Keeper_tool_execute_input.timeout_budget;
-      (** The bound that applied. Only an observed deadline means it fired. *)
   ok : bool;
       (** True only when the command reported exit zero. *)
   status : Yojson.Safe.t;

@@ -148,9 +148,16 @@ let result_with ran (publication : Files.publication) completeness_evidence =
     | Files.Stored_as_artifacts -> true
     | Files.Returned_inline -> false
   in
+  let command_result =
+    match ran.observed with
+    | Command_result_observed -> ran.exit.command_result
+    | Command_request_not_sent | Command_refused _ | Command_effect_unknown ->
+      Keeper_command_result.Unknown
+  in
   let metadata =
     Keeper_tool_call_log.execution_evidence_metadata
-      ([ Receipts.evidence_field ran.receipts
+      ([ Keeper_command_result.evidence_field command_result
+       ; Receipts.evidence_field ran.receipts
        ; "compared_output_bytes", `Int publication.compared_output_bytes
        ; "handler_stored", `Bool handler_stored
        ]

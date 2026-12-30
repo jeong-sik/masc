@@ -98,6 +98,15 @@ def captions(out):
         for group,(cue,labels) in enumerate(zip(cues,discussion.parts,strict=True)):
             assert cue["text"]==" ".join(labels)
             lo,hi=cue["begin"],cue["end"]
+            # Give a very short reaction all of its audible slot, including
+            # intentional breathing room. No part crosses into the next line.
+            if len(labels)==1 and hi-lo<.90:
+                start=lines[group]["at"]
+                stop=start+script[group]["seconds"]
+                assert start<=lo<hi<=stop and group+1<len(cues)
+                lo=max(start,cues[group-1]["end"] if group else 0)
+                hi=min(stop,cues[group+1]["begin"])
+                assert lo<=cue["begin"] and hi>=cue["end"]
             weights=np.array([sum(c.isalnum() for c in label) for label in labels])
             targets=lo+np.cumsum(weights)[:-1]/sum(weights)*(hi-lo)
             bins=len(pcm)//960

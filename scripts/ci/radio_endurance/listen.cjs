@@ -27,7 +27,7 @@ module.exports=async function open(browser,site,out){
    const old=AudioNode.prototype.connect,start=AudioBufferSourceNode.prototype.start
    const diag=window.diag={started:[],events:[],titles:[],people:[]}
    AudioBufferSourceNode.prototype.start=function(...args){
-      if(this.buffer?.duration>1)diag.started.push([Date.now(),this.context.currentTime,this.buffer.duration,this.playbackRate.value,...args])
+      if(this.buffer?.duration>=1)diag.started.push([Date.now(),this.context.currentTime,this.buffer.duration,this.playbackRate.value,...args])
       return start.apply(this,args)
    }
    AudioNode.prototype.connect=function(...args){

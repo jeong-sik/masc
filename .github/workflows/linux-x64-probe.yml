@@ -1270,10 +1270,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52815116012" --jq .conclusion)" = success
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18267447260" --jq .digest)" = "sha256:7718bec5f69e5bec49a5884b21aebea60ab7f98cc0fb7d90114ea4b227a60996"
-          gh run download 52815116012 --repo "$GITHUB_REPOSITORY" --name "opening-11c50736cac70f0ea7f77c43d91381efe4a6aaf4" --dir "$RUNNER_TEMP/desk"
-          test "$(head -1 "$RUNNER_TEMP/desk/source.txt")" = "11c50736cac70f0ea7f77c43d91381efe4a6aaf4"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52822763676" --jq .conclusion)" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18270292791" --jq .digest)" = "sha256:b4ea0bdcd072e89725a07cf7539f364be309bc048558f0cd04ea5799f73bd86f"
+          gh run download 52822763676 --repo "$GITHUB_REPOSITORY" --name "opening-e619b81a42af53e47c3bbb8cd9d466280f95fc46" --dir "$RUNNER_TEMP/desk"
+          test "$(head -1 "$RUNNER_TEMP/desk/source.txt")" = "e619b81a42af53e47c3bbb8cd9d466280f95fc46"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: numpy==2.3.5
           "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
       - name: Prepare the station's speech model in the disposable runner

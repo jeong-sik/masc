@@ -149,11 +149,14 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
         || b.state === 'UNKNOWN' || (b.state === 'SUCCEEDED' && !b.execution)))
     const request = () => { void refresh() }
     const frames = subscribeObserverFrames(({ data: raw }) => {
+      // A missing intake is not a subscription to every future turn. A
+      // decision picked up without a Hitl stimulus may never have one.
+      // Reopen or refresh this selection to retry the historical scan.
+      if (followApproval && !outstanding?.length) return
       const event = keeperEvent(raw)
       if (!event) return
       const { keeper: changed } = event
       const waiting = !data || outstanding?.length || (data.partial && !data.branches.length)
-        || (followApproval && (!handoff || handoff.pending))
       if ((changed !== keeper || !waiting) && !outstanding?.some(b => b.peer === changed)) return
       const signal = parseKeeperLiveObserverEvent(raw, changed)
       if (signal?.kind === 'turn_succeeded' || signal?.kind === 'chat_appended'
@@ -162,7 +165,7 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
     const reconnect = subscribeObserverReconnect(request)
     const resync = subscribeObserverResync(request)
     return () => { frames(); reconnect(); resync() }
-  }, [keeper, data, refresh, followApproval, handoff])
+  }, [keeper, data, refresh, followApproval])
 
   if (!data && !read.received && read.error === null) return html`<span role="status">위임 기록 확인 중…</span>`
   const sent = data?.branches.filter(b => b.relation === 'DISPATCHED') ?? []
@@ -187,7 +190,7 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
     `}
     ${data && follow && html`
       ${!handoff ? html`<span role="alert">승인 후속 기록을 확인할 수 없습니다.</span>` : html`
-        ${handoff.pending && html`<span role="status">아직 후속 턴이 확인되지 않은 결정이 있습니다.</span>`}
+        ${handoff.pending && html`<span role="status">후속 턴을 확인하지 못한 승인 요청이 있습니다.</span>`}
         ${handoff.turns.length > 0 && html`<div>승인 요청에 대한 결정을 받은 턴</div>`}
         ${handoff.turns.map(hit => html`<${ApprovalTurn} key=${hit.turnRef} turn=${hit.turnRef} source=${source} />`)}
       `}

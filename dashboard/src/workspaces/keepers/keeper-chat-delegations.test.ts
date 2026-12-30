@@ -146,12 +146,30 @@ describe('following a delegation at the original reply', () => {
   it('refreshes an outstanding decision and refuses ambiguous, cyclic and malformed turn references', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     let handoff = { pending: true, turns: [] as ReturnType<typeof span>[] }
-    vi.stubGlobal('fetch', vi.fn(async () => json({ data: { keeperTurnCollaboration: {
-      branches: [], partial: false, approvalHandoff: handoff,
-    } } })))
+    let observer: ReadableStreamDefaultController<Uint8Array> | undefined
+    let scans = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/auth/events') return new Response(new ReadableStream<Uint8Array>({
+        start: c => { observer = c },
+      }), { headers: observerHeaders })
+      scans++
+      return json({ data: { keeperTurnCollaboration: { branches: [], partial: false, approvalHandoff: handoff } } })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
     const source = { keeper: 'alpha', turn, epoch: currentSessionEpoch(), openTurn: vi.fn(), followApproval: true }
     const screen = render(html`<${KeeperChatDelegations} source=${source} />`)
-    await screen.findByText('아직 후속 턴이 확인되지 않은 결정이 있습니다.')
+    await screen.findByText('후속 턴을 확인하지 못한 승인 요청이 있습니다.')
+    await act(async () => {
+      const ready = new Promise<void>(resolve => {
+        const off = subscribeObserverFrames(() => { off(); resolve() })
+      })
+      observer?.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({
+        type: 'keeper_turn_succeeded', name: 'alpha', elapsed_ms: 22, ts_unix: 18,
+      }) + '\n\n'))
+      await ready
+    })
+    expect(scans).toBe(1)
     const next = span('direct#52')
     const refresh = () => fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
     for (const turns of [[next, next], [span(turn)], [span('bad-ref')]]) {
@@ -167,6 +185,8 @@ describe('following a delegation at the original reply', () => {
     handoff = { pending: false, turns: [] }
     refresh()
     await waitFor(() => expect(screen.queryByRole('button')).toBeNull())
+    screen.unmount()
+    await finishObserver(observer, stream)
   })
 
   it('follows both sides on sight, stops waiting on cancellation and requests only the selected reply', async () => {

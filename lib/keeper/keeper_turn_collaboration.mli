@@ -46,8 +46,10 @@ type handoff = private { turns : execution list; pending : bool }
 
 (** On selection of a reply written before an approval, follow the
     request's retained decisions into completed turns of the same Keeper.
+    This includes a failed delivery but excludes an operator cancellation.
     [pending] means the request can still hand over or some decisions
-    lack a completed turn. No specific action is attributed to a decision.
+    lack a completed turn with an explicit [Hitl] input. It does not
+    predict redelivery. No specific action is attributed to a decision.
     An ambiguous selection or unreadable evidence returns [None]. *)
 val approval_handoff :
   config:Workspace.config ->

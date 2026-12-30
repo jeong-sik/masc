@@ -1205,7 +1205,7 @@ let test_approval_continuations () =
      |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
 ;;
 
-let test_approval_handoff ~failure () =
+let test_approval_handoff ending () =
   with_workspace @@ fun ws ->
   let module O = Keeper_chat_operation in
   let module Db = Keeper_chat_operation_store in
@@ -1275,18 +1275,23 @@ let test_approval_handoff ~failure () =
     Gate.defer_direct_gate store ~operation_id ~now:3.
       ~execution_digest:operation.execution_digest ~waiting |> stored |> ignore;
     check "queued decisions have no successor" true [];
-    let resolution = { Sem.obligation = first; decision = Sem.Gate_approved } in
-    Gate.resolve_direct_gate store ~operation_id ~now:4. ~resolution |> stored |> ignore;
-    ignore (run 5.);
-    (match failure with
-     | None ->
-       Keeper_chat_operation_settlement.hand_over_running store ~operation_id ~now:6.
-         ~outcome_ref:"unlogged"
-     | Some kind ->
-       Keeper_chat_operation_settlement.fail_running store ~operation_id ~now:6.
-         ~kind ~detail:"test settlement" ~outcome_ref:None)
+    let module Settle = Keeper_chat_operation_settlement in
+    let resume () =
+      let resolution = { Sem.obligation = first; decision = Sem.Gate_approved } in
+      Gate.resolve_direct_gate store ~operation_id ~now:4. ~resolution |> stored |> ignore;
+      ignore (run 5.)
+    in
+    (match ending with
+     | `Queued_cancel -> Settle.cancel_queued store ~operation_id ~now:4.
+     | `Handover ->
+         resume ();
+         Settle.hand_over_running store ~operation_id ~now:6. ~outcome_ref:"unlogged"
+     | `Failure kind ->
+         resume ();
+         Settle.fail_running store ~operation_id ~now:6.
+           ~kind ~detail:"test settlement" ~outcome_ref:None)
     |> stored |> ignore);
-  let cancelled = failure = Some O.Turn_cancelled in
+  let cancelled = ending = `Queued_cancel || ending = `Failure O.Turn_cancelled in
   let check label pending refs =
     check label (pending && not cancelled) (if cancelled then [] else refs)
   in
@@ -2438,11 +2443,13 @@ let () =
         ; case "recognise delivery gaps and reversed clocks across pages" test_wait_coverage
         ; case "legacy receipts share the tool ledger's kind decoder" test_legacy_delegate_receipts
         ; case "a decision can wake a later turn" test_approval_continuations
-        ; case "a waiting reply follows handed-over decisions" (test_approval_handoff ~failure:None)
+        ; case "a waiting reply follows handed-over decisions" (test_approval_handoff `Handover)
         ; case "a failed request follows retained decisions"
-            (test_approval_handoff ~failure:(Some Keeper_chat_operation.Delivery_failed))
+            (test_approval_handoff (`Failure Keeper_chat_operation.Delivery_failed))
         ; case "a cancelled request does not follow retained decisions"
-            (test_approval_handoff ~failure:(Some Keeper_chat_operation.Turn_cancelled))
+            (test_approval_handoff (`Failure Keeper_chat_operation.Turn_cancelled))
+        ; case "a request cancelled while queued keeps no follow-up"
+            (test_approval_handoff `Queued_cancel)
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"

@@ -221,10 +221,14 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
 
 type handoff = { turns : execution list; pending : bool }
 
+let unavailable ~keeper_name reason =
+  Log.Keeper.debug ~keeper_name "approval follow-up unavailable: %s" reason;
+  None
+
 (* A caller can have other replies on the same turn. Only a unique
    pre-approval reply selects a request. No operation id comes from the
    browser, and the text of the reply never enters the join. *)
-let waiting_request messages =
+let waiting_request ~keeper_name messages =
   let open Keeper_chat_delivery_identity in
   let native (message : Keeper_chat_store.chat_message) =
     match message.delivery_provenance with
@@ -239,8 +243,12 @@ let waiting_request messages =
     | None -> None
   in
   match List.filter_map native messages with
-  | [id] -> Operation.Operation_id.of_string (Request_id.to_string id) |> Result.to_option
-  | [] | _ :: _ :: _ -> None
+  | [id] ->
+      (match Operation.Operation_id.of_string (Request_id.to_string id) with
+       | Ok id -> Some id
+       | Error _ -> unavailable ~keeper_name "invalid request identity")
+  | [] -> unavailable ~keeper_name "no native reply"
+  | _ :: _ :: _ -> unavailable ~keeper_name "ambiguous native replies"
 
 (* Read in closing order up to this exact reply. Several decisions can
    arrive together. Keep each receiving turn once, including later retries
@@ -260,7 +268,10 @@ let receiving_turns ~config ~keeper_name ~turn_ref approval_ids =
   let (turns, pending, found), error =
     Log_turn.fold ~path ~keeper_name ~init:([], approval_ids, false) ~f:visit
   in
-  if found && Option.is_none error then Some { turns; pending = pending <> [] } else None
+  match error with
+  | Some _ -> unavailable ~keeper_name "cannot read the turn log"
+  | None when not found -> unavailable ~keeper_name "original turn no longer present"
+  | None -> Some { turns; pending = pending <> [] }
 
 let approval_handoff ~config ~reads_keeper view =
   let keeper_name = view.source_keeper and turn_ref = view.source_turn in
@@ -268,13 +279,20 @@ let approval_handoff ~config ~reads_keeper view =
   else
     let open Option.Syntax in
     let base_path = config.Workspace.base_path in
-    let* messages = Keeper_chat_store.load_turn_replies_result ~base_dir:base_path
-        ~keeper_name ~turn_ref |> Result.to_option in
-    let* operation_id = waiting_request messages in
+    let* messages =
+      match Keeper_chat_store.load_turn_replies_result ~base_dir:base_path ~keeper_name ~turn_ref with
+      | Ok messages -> Some messages
+      | Error _ -> unavailable ~keeper_name "cannot read the reply"
+    in
+    let* operation_id = waiting_request ~keeper_name messages in
     let path = Keeper_chat_operation_store.path_for_keeper
         ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
-    let* request = Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id
-        |> Result.to_option |> Option.join in
+    let* request =
+      match Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id with
+      | Ok (Some request) -> Some request
+      | Ok None -> unavailable ~keeper_name "no retained request"
+      | Error _ -> unavailable ~keeper_name "cannot read the request"
+    in
     match request.approval_ids with
     | [] -> Some { turns = []; pending = not (Operation.is_terminal request.request_state) }
     | _ :: _ as ids ->

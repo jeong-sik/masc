@@ -16,6 +16,8 @@ struct Share: ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
   init(_ of: CGFloat, and: CGFloat = 0) { (self.of, self.and) = (of, and) }
   init(floatLiteral value: Double) { self.init(value) }
   init(integerLiteral value: Int) { self.init(CGFloat(value)) }
+  /// How much of all there is something has, and no more than that.
+  init(_ done: Double, of all: Double) { self.init(min(max(done / all, 0), 1)) }
   func callAsFunction(_ side: CGFloat) -> CGFloat? { side.isFinite ? max(0, side * of + and) : nil }
 }
 
@@ -234,11 +236,12 @@ extension View {
 
 // MARK: - Things that take a part of what holds them, or stand at its edges
 
-/// As wide as what it holds, as far as there is room, and no wider than \`most\`. What it holds can fill that.
+/// As wide as what it holds, as far as there is room, and no wider than \`most\`. What it holds can fill that. One that \`fills\` takes all of the room.
 struct Fit: Layout {
-  var most: CGFloat?
+  var most: CGFloat?, fills = false
   private func offered(_ proposal: ProposedViewSize, _ view: LayoutSubview) -> ProposedViewSize {
-    ProposedViewSize(width: min(view.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width, proposal.width ?? .infinity, most ?? .infinity), height: proposal.height)
+    let own = fills ? proposal.width : nil
+    return ProposedViewSize(width: min(own ?? view.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width, proposal.width ?? .infinity, most ?? .infinity), height: proposal.height)
   }
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { subviews.first.map { $0.sizeThatFits(offered(proposal, $0)) } ?? .zero }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }

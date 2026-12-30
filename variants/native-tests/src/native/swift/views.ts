@@ -9,7 +9,7 @@ import SwiftUI
 
 /// A font of the design, by its file. Nothing else in the app can take one of the same name for it. What it holds never changes, so any thread can read it.
 struct Face: @unchecked Sendable {
-  private var letters: CTFontDescriptor?
+  private var letters: CTFontDescriptor?, others: [CTFontDescriptor] = []
   private var weight: Font.Weight = .regular
 
   init(file: String) {
@@ -19,8 +19,24 @@ struct Face: @unchecked Sendable {
   private init(weight: Font.Weight) { self.weight = weight }
   static func system(_ weight: Font.Weight) -> Face { Face(weight: weight) }
 
-  func made(_ size: CGFloat) -> CTFont? { letters.map { CTFontCreateWithFontDescriptor($0, size, nil) } }
+  /// The other one draws the letters that this one does not have.
+  func or(_ other: Face) -> Face {
+    var both = self
+    both.others += [other.letters].compactMap { $0 } + other.others
+    return both
+  }
+
+  func made(_ size: CGFloat) -> CTFont? {
+    letters.map { CTFontCreateWithFontDescriptor(others.isEmpty ? $0 : CTFontDescriptorCreateCopyWithAttributes($0, [kCTFontCascadeListAttribute: others] as CFDictionary), size, nil) }
+  }
   func font(_ size: CGFloat) -> Font { made(size).map { Font($0) } ?? .system(size: size, weight: weight) }
+}
+
+extension String {
+  /// How much of all there is something has, in hundredths.
+  init(share done: Double, of all: Double) { self = "\\(Int((min(max(done / all, 0), 1) * 100).rounded()))%" }
+  /// A whole number without a point.
+  init(plain number: Double) { self = Int(exactly: number).map { "\\($0)" } ?? "\\(number)" }
 }
 
 /// A line under words or through them, in their colour or in its own.

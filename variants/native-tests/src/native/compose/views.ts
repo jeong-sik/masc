@@ -6,7 +6,11 @@ import { quoted } from './code.ts'
 /** `lang` is the language of the page, by which Android ends lines and chooses among the letters of a font. `design` names the folder that its fonts and pictures have in the app. */
 export const viewsFor = (pack: string, lang: string, design: string): string => `package ${pack}
 
+import android.content.res.AssetManager
 import android.graphics.BitmapFactory
+import android.graphics.Typeface
+import android.graphics.fonts.Font as FontFile
+import android.graphics.fonts.FontFamily as FontFiles
 import android.os.Build
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import androidx.compose.foundation.clickable
@@ -130,16 +134,32 @@ private val LANGUAGE: LocaleList? = ${lang ? `LocaleList(${quoted(lang)})` : 'nu
  * One font of the design, or that of the phone where it has no file. \`above\` and \`below\` are how far
  * it reaches from the line that its letters stand on, for a size of one.
  */
-class Face(private val file: String?, val weight: Int, val above: Float = 1.17f, val below: Float = 0.29f) {
+class Face(private val file: String?, val weight: Int, val above: Float = 1.17f, val below: Float = 0.29f, private val next: Face? = null) {
   private var made: FontFamily? = null
+
+  /** This one, and for the letters that it does not have another. Before version 10 Android has no such thing, and shows all of them in the other. */
+  infix fun or(other: Face): Face = Face(file, weight, above, below, next?.or(other) ?: other)
 
   @Composable
   @ReadOnlyComposable
   internal fun family(): FontFamily {
     val assets = LocalContext.current.applicationContext.assets
-    return made ?: (file?.let { FontFamily(Font("$FILES/fonts/$it", assets, FontWeight(weight))) } ?: FontFamily.Default).also { made = it }
+    return made ?: read(assets).also { made = it }
+  }
+
+  private fun read(assets: AssetManager): FontFamily = when {
+    file == null -> FontFamily.Default
+    next == null -> FontFamily(Font("$FILES/fonts/$file", assets, FontWeight(weight)))
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+      val files = generateSequence(this) { it.next }.mapNotNull { it.file }.map { FontFiles.Builder(FontFile.Builder(assets, "$FILES/fonts/$it").build()).build() }.toList()
+      FontFamily(Typeface.CustomFallbackBuilder(files.first()).apply { for (one in files.drop(1)) addCustomFallback(one) }.build())
+    }
+    else -> next.read(assets)
   }
 }
+
+/** A number that a text shows, without a point where it needs none. */
+fun plain(number: Double): String = if (number % 1 == 0.0) number.toLong().toString() else number.toString()
 
 @Composable
 @ReadOnlyComposable
@@ -342,6 +362,9 @@ fun Folds(
 }
 
 // -- Where things stand --
+
+/** How much of all there is something has, and no more than that. */
+fun share(done: Number, all: Number): Float = (done.toFloat() / all.toFloat()).coerceIn(0f, 1f)
 
 /** Parts of the box around something: how far it stands from a side of that, or how large it is. */
 class Parts(

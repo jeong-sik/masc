@@ -1,8 +1,23 @@
 // Lays a screen out again from its tree alone, for tests: where everything
 // comes to lie as it did, the tree says enough for a toolkit to do the same.
-import type { Across, Edge, Edges, Free, Inset, Look, Node, Paint, Part, Row, Run, Screen, Sides, Size, Stack, Track, Type } from '../../src/native/screen.ts'
+import type { Area, LayoutBox } from '../../src/eyes/layout.ts'
+import { around } from '../../src/native/areas.ts'
+import { type Across, type Edge, type Edges, type Free, type Gift, type Inset, isStack, type Look, type Made, type Node, type Paint, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Stack, type Track, turned, type Type, withEach } from '../../src/native/screen.ts'
+import { isWords } from '../../src/native/words.ts'
 
 export const AT = 'data-at'
+
+const wordsIn = (box: LayoutBox): readonly Area[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at ? [kid.at] : []))
+/** Where every element lies, and the words in it, by the name that `named` reads off it. */
+export function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Area>()): ReadonlyMap<string, Area> {
+  const name = named(box), words = around(wordsIn(box))
+  if (name !== undefined && box.at) { all.set(name, box.at); if (words) all.set(`the words of ${name}`, words) }
+  for (const kid of box.kids) if (!isWords(kid)) areas(kid, named, all)
+  return all
+}
+/** What came to lie elsewhere than on the page. */
+export const awayFrom = (was: ReadonlyMap<string, Area>, is: ReadonlyMap<string, Area>): readonly string[] => [...is].flatMap(([mark, at]) => { const page = was.get(mark); return page && (['x', 'y', 'w', 'h'] as const).every(side => Math.abs(at[side] - page[side]) <= 1) ? [] : [`${mark} ${JSON.stringify(page)} came to ${JSON.stringify(at)}`] })
+
 type Way = 'row' | 'column' | 'grid' | 'free'
 const px = (n: number) => `${Math.round(n * 1000) / 1000}px`
 const ENDS: Readonly<Record<string, string>> = { start: 'flex-start', end: 'flex-end', between: 'space-between', around: 'space-around', evenly: 'space-evenly' }
@@ -80,6 +95,8 @@ export function laidAgain(screen: Screen, turns: boolean): string {
       case 'drawing': return [['line-height:0'], node.svg]
       case 'picture': return [[], '']
       case 'field': return [[...type(node.type)], text(node.value || node.hint || ' ')]
+      // Only the body of a component has one, and no page.
+      case 'slot': return [[], '']
     }
   }
   /** What is closed takes no room, and lies as it does once it is open. */
@@ -94,4 +111,41 @@ export function laidAgain(screen: Screen, turns: boolean): string {
   }
   const { ground, lang, body, over, under } = screen
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><style>*{margin:0;padding:0} svg{display:block;width:100%;height:100%} html{background:${ground}} body{position:relative;min-height:100vh;display:flex;flex-direction:column;align-items:stretch}</style><body>${under.map(one => free(one, -1)).join('')}${element(body, 'column', 'stretch')}${over.map((one, i) => free(one, i + 1)).join('')}</body></html>`
+}
+
+/** The screen as its components draw it: where a part is one of them, that one's body with what the place gives it. */
+export function fromComponents(screen: Screen): Screen {
+  const components = new Map(screen.components.map(one => [one.name, one]))
+  const standing = (node: Node): Node => { const all = withEach(node, standing); return all.use?.is === undefined ? all : drawnAt(all, all.use.is, all.use.gives ?? {}, all.use.at) }
+  /** The place says how it lies there, and the component all else. */
+  function drawnAt({ width, height, apart, pushes, self }: Node, name: string, gives: Readonly<Record<string, Gift>>, at: string): Node {
+    const { body, takes } = components.get(name)!
+    const saidBy = (made: Made): string => made.map(piece => {
+      if (typeof piece === 'string') return piece
+      const gift = gives[piece.takes], taken = takes.find(one => one.name === piece.takes)
+      return gift?.is === 'words' ? gift.text : gift?.is === 'number' ? String(gift.number) : taken && 'otherwise' in taken ? String(taken.otherwise) : ''
+    }).join('')
+    const shareOf = ({ takes: name, of }: Share): number => { const gift = gives[name]; return gift?.is === 'number' ? gift.number / of : 0 }
+    const stateOf = (keeps: string | undefined) => { const gift = keeps === undefined ? undefined : gives[keeps]; return gift?.is === 'state' ? { text: gift.text, on: gift.on } : undefined }
+    const passed = (gift: Gift): Gift => {
+      switch (gift.is) {
+        case 'words': return gift.made ? { is: 'words', text: saidBy(gift.made) } : gift
+        case 'number': return gift.by ? { is: 'number', number: shareOf(gift.by) } : gift
+        case 'state': return { ...gift, ...stateOf(gift.keeps) }
+        case 'nodes': case 'action': return gift
+      }
+    }
+    const put = (one: Node): Node => {
+      const { use, mark, means: { made, by, does, ...means }, ...rest } = withEach(one, put), inside = mark === undefined ? {} : { mark: mark ? `${at}/${mark}` : at }
+      const all = { ...rest, means: { ...means, ...(made ? { label: saidBy(made) } : {}), ...(by ? { done: shareOf(by) } : {}) } }
+      if (use?.is !== undefined) return drawnAt({ ...all, ...inside } as Node, use.is, Object.fromEntries(Object.entries(use.gives ?? {}).map(([name, gift]) => [name, passed(gift)])), `${at}/${use.at}`)
+      const node = { ...all, ...inside, ...(all.width.is === 'part' && all.width.by ? { width: { is: 'part', of: shareOf(all.width.by) } } : {}) } as Node
+      if (node.is === 'words') return { ...node, runs: node.runs.map(run => (run.made ? { ...run, text: saidBy(run.made) } : run)) }
+      if (node.is === 'field') { const has = stateOf(node.keeps); return { ...node, ...(node.made ? { hint: saidBy(node.made) } : {}), ...(has ? { value: has.text, on: has.on } : {}) } }
+      return isStack(node) ? { ...node, kids: node.kids.flatMap(kid => { if (kid.is !== 'slot') return [kid]; const gift = gives[kid.takes]; return gift?.is === 'nodes' ? gift.nodes : [] }) } : node
+    }
+    const { self: own, ...drawn } = put(body)
+    return { ...drawn, width, height, apart, pushes, ...(self === undefined ? {} : { self }) } as Node
+  }
+  return turned({ ...screen, components: [] }, standing)
 }

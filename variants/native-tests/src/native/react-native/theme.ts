@@ -48,6 +48,7 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     'export const fontFiles = {', ...[...used.values()].map(({ face: one }) => `  ${quoted(nameOf(one))}: require(${quoted(`../fonts/${one.file}`)}),`), '}',
     ...(has('set') ? ['', '/** Words in a font of the design, each line so high. */', 'export const set = (font: string, size: number, line: number): TextStyle => ({ fontFamily: font, fontSize: size, lineHeight: line, includeFontPadding: false })'] : []),
     ...(has('run') ? ['', '/** Some of them that are set in another way. */', 'export const run = (font: string, size: number): TextStyle => ({ fontFamily: font, fontSize: size })'] : []),
+    ...(has('share') ? ['', '/** How much of all there is something has, and no more than that. */', 'export const share = (done: number, all: number): `${number}%` => `${Math.min(Math.max(done / all, 0), 1) * 100}%`'] : []),
     ...(has('lowered') ? [
       '', '/**', ' * For lines that are lower than their letters, by so much. A phone cuts off what stands out of the view, so there is room above', ' * and below, which the margins take back. iOS has the letters too high in such a line, so there they go down by half of it.', ' */',
       "export const lowered = (over: number): TextStyle => ({ paddingVertical: Math.ceil(over), marginVertical: -Math.ceil(over), ...(Platform.OS === 'ios' ? { top: over / 2 } : {}) })",

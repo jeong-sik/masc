@@ -3,6 +3,13 @@ import { camel, type Code, indented, number, typeFor, UNSEEN } from '../code.ts'
 
 const HEX = 16
 export const quoted = (text: string): string => `"${text.replace(/[\\"$]/g, sign => `\\${sign}`).replaceAll('\n', '\\n').replace(UNSEEN, sign => [...Array(sign.length).keys()].map(i => `\\u${sign.charCodeAt(i).toString(HEX).toUpperCase().padStart(4, '0')}`).join(''))}"`
+const NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u, GOES_ON = /^[\p{L}\p{N}_]/u
+/** A string that has something else put into it. A name ends where no letter follows it. */
+export const templated = (pieces: readonly (string | { readonly is: string })[]): string => `"${pieces.map((piece, i) => {
+  if (typeof piece === 'string') return quoted(piece).slice(1, -1)
+  const next = pieces[i + 1]
+  return NAME.test(piece.is) && !(typeof next === 'string' && GOES_ON.test(next)) ? `$${piece.is}` : `\${${piece.is}}`
+}).join('')}"`
 /** A number that stands before a unit has to be in brackets where it is less than nothing. */
 const before = (unit: string) => (n: number): string => { const said = number(n); return `${said.startsWith('-') ? `(${said})` : said}.${unit}` }
 export const dp = before('dp'), sp = before('sp')
@@ -36,7 +43,7 @@ const FROM: Readonly<Record<string, string>> = {
   'androidx.compose.foundation': 'Image background border clickable horizontalScroll rememberScrollState verticalScroll',
   'androidx.compose.foundation.layout': 'Arrangement Box BoxScope Column ColumnScope FlexAlignItems FlexAlignSelf FlexBox FlexBoxScope FlexDirection FlexJustifyContent FlexWrap Grid GridScope GridTrackSize IntrinsicSize Row RowScope Spacer aspectRatio fillMaxHeight fillMaxSize fillMaxWidth height heightIn offset padding safeDrawingPadding size width widthIn wrapContentHeight',
   'androidx.compose.foundation.shape': 'CircleShape RoundedCornerShape',
-  'androidx.compose.foundation.text.input': 'rememberTextFieldState',
+  'androidx.compose.foundation.text.input': 'TextFieldState rememberTextFieldState',
   'androidx.compose.material3': 'Slider',
   'androidx.compose.runtime': 'Composable mutableFloatStateOf mutableStateOf remember',
   'androidx.compose.ui': 'Alignment Modifier',
@@ -54,9 +61,9 @@ const FROM: Readonly<Record<string, string>> = {
 const PLACES = new Map(Object.entries(FROM).flatMap(([from, names]) => names.split(' ').map(name => [name, `${from}.${name}`] as const)))
 /** What is set by its name, and not the name of an argument. */
 const SET = /\b(?:contentDescription|progressBarRangeInfo)\b/g
-/** The imports of what stands in the code, and not only in the words that it shows. */
+/** The imports of what stands in the code, and not only in the words that it shows or in a remark. */
 export function importsOf(code: Code): string[] {
-  const said = code.join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\b(?:Colors|Drawings|Faces)\.\w+/g, ''), used = new Set([...said.match(/\b[A-Za-z_]\w*\b(?! =)/g) ?? [], ...said.match(SET) ?? []])
+  const said = code.join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '').replace(/\/\*\*[^]*?\*\//g, '').replace(/\b(?:Colors|Drawings|Faces)\.\w+/g, ''), used = new Set([...said.match(/\b[A-Za-z_]\w*\b(?! =)/g) ?? [], ...said.match(SET) ?? []])
   // A value that is kept `by` something is read and written through these.
   const kept = / by remember\b/.test(said) ? ['getValue', 'setValue'].map(name => `import androidx.compose.runtime.${name}`) : []
   return [...[...PLACES].flatMap(([name, place]) => (used.has(name) ? [`import ${place}`] : [])), ...kept].toSorted()
@@ -67,10 +74,11 @@ const JAVA = new Set('abstract assert boolean break byte case catch char class c
 /** The package that the code of a design is in. */
 export function packageFor(design: string): string { const own = design.toLowerCase().replace(/[^a-z\d]/g, ''); return `design.${/^[a-z]/.test(own) && !JAVA.has(own) ? own : `_${own}`}` }
 
-const WORDS = new Set('as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while'.split(' '))
+/** Words of Kotlin, and what the code of a view sets or calls by its bare name, which a value of the same name would stand in front of. */
+export const WORDS: ReadonlySet<string> = new Set('as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while alpha compositingStrategy contentDescription heading progressBarRangeInfo'.split(' '))
 /** What an author called something, as the name of a value. */
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}One` : name }
 /** These are taken by what every file has before it says a word, and by DesignViews.kt. */
-const TAKEN = new Set([...PLACES.keys(), ...'Any Array Boolean Byte Char CharSequence Colors Comparable Design Double Drawings Edge Enum Exception Face Faces Field Float Folds Int Lazy List Long Map Nothing Number Pair Pictures Pinned Result Parts Runs Sequence Set Short Side String Throwable Tick Triple Unit Words'.split(' ')])
+export const NAMES: ReadonlySet<string> = new Set([...PLACES.keys(), ...'Any Array Boolean Byte Char CharSequence Colors Comparable Design Double Drawings Edge Enum Exception Face Faces Field Float Folds Int Lazy List Long Map Nothing Number Pair Pictures Pinned Result Parts Runs Sequence Set Short Side String Throwable Tick Triple Unit Words'.split(' ')])
 /** The same as the name of a view. Those begin with a capital. */
-export const viewFor = (called: string): string | undefined => { const name = camel(called) === undefined ? undefined : typeFor(called); return name !== undefined && TAKEN.has(name) ? `${name}View` : name }
+export const viewFor = (called: string): string | undefined => { const name = camel(called) === undefined ? undefined : typeFor(called); return name !== undefined && NAMES.has(name) ? `${name}View` : name }

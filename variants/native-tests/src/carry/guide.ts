@@ -155,7 +155,7 @@ export function guide({ name, version, decided, components, called, files, fonts
     ['Package.swift', `makes this folder a package for Xcode, and ${code('swift/')} has its code: the page as it is on a phone, in SwiftUI.`],
     ['build.gradle.kts', `makes this folder a module of an Android app, and ${code('compose/')} has its code: the page as it is on a phone, in Jetpack Compose.`],
     ['react-native/', 'has the page as it is on a phone, as a component of React Native.'],
-    ['screen.json', 'says how that page is laid out, as rows and columns with their sizes, colours and fonts. It is there for whoever writes the page for another toolkit.'],
+    ['screen.json', 'says how that page is laid out, as rows and columns with their sizes, colours and fonts, and has each part of the design once, with what it takes. It is there for whoever writes the page for another toolkit.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
     ['release.json', 'names every file with its SHA-256.'],

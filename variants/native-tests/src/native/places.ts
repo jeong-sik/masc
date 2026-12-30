@@ -2,7 +2,7 @@
 // and what the place gives it.
 import type { Built } from '../built.ts'
 import type { Gift } from '../expand.ts'
-import { camel, naming } from './code.ts'
+import { naming } from './code.ts'
 import { type Pieces, SHARE, type Signed, wordsOf } from './gifts.ts'
 import { type Field, type FieldKind, FILLS, heldBy, HUGS, isStack, type Made, type Means, type Node, NOWHERE, PLAINLY, type Screen, type Share, type Slot, type Stack, withEach, type Words } from './screen.ts'
 
@@ -96,12 +96,12 @@ export const seenAt = (pieces: Pieces, at: string): readonly Seen[] => mended(ap
 export const joined = (all: Made): Made => all.reduce<Made>((made, piece) => { const last = made.at(-1); return typeof piece === 'string' && typeof last === 'string' ? [...made.slice(0, -1), last + piece] : [...made, piece] }, [])
 export const isMade = (made: Made): boolean => made.some(piece => typeof piece !== 'string')
 
-export interface Reads { readonly woven: Woven; readonly signing: Signing; readonly built: Built; readonly parts: ReadonlyMap<string, Described> }
+export interface Reads { readonly woven: Woven; readonly signing: Signing; readonly built: Built; readonly parts: ReadonlyMap<string, Described>; /** The name of something that a component is given. */ readonly valueFor: (called: string) => string }
 /** `withNodes` are the slots that have more than words in them at another place, by their keys. */
-export function readAt(root: Node, { at, part }: { readonly at: string; readonly part: string }, { woven: { pieces, shares }, signing, built, parts }: Reads, withNodes: ReadonlySet<string>): Placed {
+export function readAt(root: Node, { at, part }: { readonly at: string; readonly part: string }, { woven: { pieces, shares }, signing, built, parts, valueFor }: Reads, withNodes: ReadonlySet<string>): Placed {
   const inside = `${at}/`, { slots, looks, shapes } = parts.get(part)!, { given, fills } = built.places[at]!, whys = new Set<string>(), holds = new Map<string, Held>(), names = new Map<string, string>(), became = new Map<Node, Node>(), once = naming()
   const hold = (key: string, wanted: string, raw: Raw): string => {
-    const known = holds.get(key), name = known?.name ?? once(camel(wanted) ?? 'text')
+    const known = holds.get(key), name = known?.name ?? once(valueFor(wanted))
     if (known && !('words' in raw && 'words' in known.raw && wordsOf(raw.words) === wordsOf(known.raw.words))) whys.add(WHY.twice)
     // One that is a number somewhere is one everywhere.
     if (!known || raw.is === 'number') holds.set(key, { name, raw })

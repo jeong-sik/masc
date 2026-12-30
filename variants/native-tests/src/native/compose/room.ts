@@ -1,39 +1,26 @@
 // The room that something takes and what it keeps free, as links of a modifier,
 // and what can be seen of that.
-import { call, fine } from '../code.ts'
-import { type Across, isBare, NARROWEST, type Node, type Part, type Sides, type Size, type Stack, type Words } from '../screen.ts'
+import { call, fine, number } from '../code.ts'
+import { NARROWEST, type Node, type Part, type Sides, type Stack, type Words } from '../screen.ts'
+import { begins, isEmpty, isFill, isHighSeen, isOutlined, kidsOf } from '../seen.ts'
 import { dp, type Links } from './code.ts'
 
 /** The width and the height that there is for something on this frame, and the width on the narrowest phone. */
 export interface Room { readonly w: number; readonly least: number; readonly h?: number }
-/** Where something stands. `hugs` is a column or a box that has no height to give away. */
-export interface Place { readonly in: 'column' | 'flex column' | 'row' | 'flex' | 'grid' | 'box' | 'free'; readonly across: Across; readonly hugs: boolean; readonly room?: Room }
+/** Where something stands. `hugs` is a column or a box that has no height to give away. The outside of a component is on its `own`: nobody knows what that stands in. */
+export interface Place { readonly in: 'column' | 'flex column' | 'row' | 'flex' | 'grid' | 'box' | 'free' | 'own'; readonly across: Across; readonly hugs: boolean; readonly room?: Room }
 /** What there is inside of something. The narrowest phone is as wide as this frame times `narrow`. */
 export const roomIn = ({ at, pad, width, height }: Node, narrow: number): Pick<Place, 'room'> => (at ? { room: { w: at.w - pad.left - pad.right, least: at.w * (width.is === 'fixed' ? 1 : narrow) - pad.left - pad.right, ...(height.is === 'fixed' ? { h: at.h - pad.top - pad.bottom } : {}) } } : {})
 
-export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
-export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
-export const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
-export const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
 /** It has words that took more than one line, so its width was not its own to choose. */
 export const isBroken = (node: Node): boolean => (node.is === 'words' ? node.rows > 1 && !node.straight : node.width.is !== 'fixed' && kidsOf(node).some(isBroken))
 const hasBreak = (node: Words): boolean => !node.straight && /\s/.test(node.runs.map(run => run.text).join('').trim())
 const canBreak = (node: Node): boolean => (node.is === 'words' ? hasBreak(node) : node.width.is !== 'fixed' && kidsOf(node).some(canBreak))
 
-/** Whether anybody sees how high it is, where that is more than what it holds takes. */
-export function isHighSeen(node: Node): boolean {
-  if (!isBare(node.look) || node.over.length || node.under.length || isPressed(node)) return true
-  switch (node.is) {
-    case 'words': return node.down !== undefined
-    case 'column': return node.along !== 'start' || node.kids.some(kid => kid.pushes.top || kid.pushes.bottom || (isFill(kid.height) && isHighSeen(kid)))
-    case 'row': return node.kids.some(kid => { const at = kid.self ?? node.across; return at === 'center' || at === 'end' || (isFill(kid.height) && isHighSeen(kid)) })
-    case 'grid': case 'picture': case 'drawing': case 'field': return true
-  }
-}
 /** In a column whose things begin at one side it is not seen whether this is as wide as the column, so nothing is said of it. */
 export function isLoose(node: Node, { in: way, across }: Place): boolean {
-  const { width, least, most, look, over, under, ratio, self } = node, begins = (at: Across) => at === 'start' || at === 'stretch'
-  if (way !== 'column' || !begins(self ?? across) || width.is !== 'fill' || least.width !== undefined || most.width !== undefined || ratio !== undefined || !isBare(look) || over.length || under.length || isPressed(node)) return false
+  const { width, least, most, ratio, self } = node
+  if (way !== 'column' || !begins(self ?? across) || width.is !== 'fill' || least.width !== undefined || most.width !== undefined || ratio !== undefined || isOutlined(node)) return false
   // What takes all of it says so by itself.
   return node.is === 'words' ? node.align === 'start' : node.is === 'column' ? begins(node.across) && !isEmpty(node) : node.is === 'row' ? node.along === 'start' && !node.scrolls && !isEmpty(node) : false
 }
@@ -72,17 +59,19 @@ export function paddingOf(sides: Sides): Links {
   return [...(same ?? (more.some(Boolean) ? [`.${call('padding', named(more))}`] : [])), ...(less.some(Boolean) ? [`.${call('closer', named(less))}`] : [])]
 }
 
-const shareOf = (name: 'Width' | 'Height', { of, and = 0 }: Part, apart: number): string => {
+/** How much of something it takes, which in a component can go with what that is given. */
+export const partOf = ({ of, by }: Part): string => (by ? `share(${by.takes}, ${number(by.of)})` : `${fine(of)}f`)
+const shareOf = (name: 'Width' | 'Height', part: Part, apart: number): string => {
   // What it keeps free around it is taken from the room before it takes its part.
-  const more = and + of * apart
-  return Math.abs(more) < 0.05 ? `.fillMax${name}(${fine(of)}f)` : `.part${name}(${fine(of)}f, and = ${dp(more)})`
+  const { of, and = 0, by } = part, more = by ? and : and + of * apart, all = [Math.abs(more) >= 0.05 && dp(more), by && apart !== 0 && `${dp(apart)} * ${partOf(part)}`].filter(one => one !== false && one !== undefined)
+  return all.length ? `.part${name}(${partOf(part)}, and = ${all.join(' + ')})` : `.fillMax${name}(${partOf(part)})`
 }
 /** A size within the limits that it has. */
 export const heldTo = ({ least, most }: Node, name: 'width' | 'height', px: number): number => Math.min(Math.max(px, least[name] ?? 0), most[name] ?? Infinity)
 /** The room that it takes, once what it keeps free around it is off. What stands freely is told that where it is told its place. */
 export function sizesOf(node: Node, place: Place): Links {
   const { width, height, least, most, ratio, apart, at } = node, { in: way, hugs, room } = place, isFree = way === 'free'
-  const bounds = (name: 'width' | 'height'): Links => (least[name] === undefined && most[name] === undefined ? [] : [`.${call(`${name}In`, [least[name] !== undefined && `min = ${dp(least[name])}`, most[name] !== undefined && `max = ${dp(most[name])}`])}`])
+  const bounds = (name: 'width' | 'height'): Links => (!least[name] && most[name] === undefined ? [] : [`.${call(`${name}In`, [least[name] ? `min = ${dp(least[name])}` : undefined, most[name] !== undefined && `max = ${dp(most[name])}`])}`])
   // A field has no width of its own that anybody would want.
   const across = width.is === 'fixed' && !(way === 'flex' && width.gives) ? heldTo(node, 'width', width.px) : width.is === 'hug' && node.is === 'field' && at ? at.w : undefined, down = height.is === 'fixed' ? heldTo(node, 'height', height.px) : undefined
   const isWide = isFill(width) && way !== 'row' && way !== 'flex' && !isFree && !isLoose(node, place)

@@ -4,13 +4,15 @@
 import type { Built } from '../built.ts'
 import { few, type Loss } from '../loss.ts'
 import { isAlike } from './alike.ts'
-import { naming, typeFor } from './code.ts'
+import { naming } from './code.ts'
 import { wordsOf } from './gifts.ts'
 import { type Described, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
 import { type Component, FILLS, type Gift, HUGS, type Made, type Node, nodesIn, nodesOf, type Run, type Screen, type Taken, turned, type Use, withEach } from './screen.ts'
 
 type Side = 'width' | 'height'
-const SIDES = ['width', 'height'] as const, ACTION = 'action'
+const SIDES = ['width', 'height'] as const
+/** What a tap is called. Nothing else has that name. */
+export const ACTION = 'action'
 interface Standing { readonly place: Placed; /** The sides of its room that it fills there. */ readonly fills: Readonly<Record<Side, boolean>> }
 
 /** Those that a tree can tell from what is around them, by the marks of the elements that name them. */
@@ -41,8 +43,8 @@ const isWhole = (words: string): boolean => /^-?\d+$/.test(words)
 /** What a component takes: what its markup names first, and in that order. */
 function takenBy(places: readonly Placed[], { holes }: Described): readonly Taken[] {
   const all = [...places[0]?.holds ?? []], order = [...holes.keys()], rankOf = (key: string) => { const at = key.startsWith(HOLE) ? order.indexOf(key.slice(HOLE.length)) : -1; return at < 0 ? order.length : at }
-  // A tap has one name everywhere, unless there are several of them, or an attribute has that name.
-  const isOnly = all.filter(([, { raw }]) => raw.is === 'action').length === 1 && !all.some(([, { name, raw }]) => raw.is !== 'action' && name === ACTION)
+  // A tap has one name everywhere, unless there are several of them.
+  const isOnly = all.filter(([, { raw }]) => raw.is === 'action').length === 1
   return all.toSorted(([a], [b]) => rankOf(a) - rankOf(b)).map(([key, { name, raw }]): Taken => {
     if (raw.is === 'action') return { is: 'action', name: isOnly ? ACTION : name }
     if (raw.is === 'state') return { is: 'state', name, of: raw.of }
@@ -64,10 +66,11 @@ function lettered(from: Placed, places: readonly Placed[]): Node {
 }
 /** A component, and the place that shows how it looks. */
 interface Drawn { readonly component: Component; readonly from: Placed }
+/** One that is as high as its room at every place still says so of each of them: on the page that is no more than what it holds, and in an app there can be more. */
 function componentOf(group: readonly [Standing, ...Standing[]], name: string, described: Described): Drawn {
   const places = group.map(({ place }) => place), [first] = group
   // The place with the most words shows where its lines end, and how round something is that is as high as these.
-  const from = places.toSorted((a, b) => rowsIn(b) - rowsIn(a) || (b.body.at?.h ?? 0) - (a.body.at?.h ?? 0))[0] ?? first.place, fills = SIDES.filter(side => new Set(group.map(one => one.fills[side])).size > 1)
+  const from = places.toSorted((a, b) => rowsIn(b) - rowsIn(a) || (b.body.at?.h ?? 0) - (a.body.at?.h ?? 0))[0] ?? first.place, fills = SIDES.filter(side => group.some(one => one.fills[side]) && (side === 'height' || !group.every(one => one.fills[side])))
   const { use, ...body } = lettered(from, places), gives = places.some(({ body: { width } }) => width.is === 'fixed' && width.gives)
   const sides = SIDES.map(side => { const size = body[side]; return [side, size.is === 'fixed' ? { is: 'fixed', px: size.px, ...(gives && side === 'width' ? { gives } : {}) } : !/^(fill|hug)$/.test(size.is) ? size : !fills.includes(side) && first.fills[side] ? FILLS : HUGS] as const })
   return { from, component: { name, part: first.place.part, about: described.about, takes: takenBy(places, described), body: { ...body, ...Object.fromEntries(sides) } as Node, fills } }
@@ -79,10 +82,12 @@ function doing(node: Node): Node {
 }
 const hasOneTap = ({ takes }: Component): boolean => takes.some(one => one.is === 'action' && one.name === ACTION)
 
+/** Names that code can have for a component, and for something that it is given. */
+export interface Named extends Pick<Reads, 'valueFor'> { readonly typeFor: (called: string) => string }
 export interface Parted { readonly screen: Screen; readonly lost: readonly Omit<Loss, 'in'>[] }
 /** The screen with the parts of its design as components. `screen` was read with the uses of `usesIn`. */
-export function parted(screen: Screen, signing: Signing, built: Built, parts: ReadonlyMap<string, Described>): Parted {
-  const reads: Reads = { woven: wovenIn(screen, signing), signing, built, parts }, roots = rootsIn(screen), once = naming(), made: Drawn[] = [], called = new Map<string, { readonly component: Component; readonly place: Placed }>()
+export function parted(screen: Screen, signing: Signing, built: Built, parts: ReadonlyMap<string, Described>, { typeFor, valueFor }: Named): Parted {
+  const reads: Reads = { woven: wovenIn(screen, signing), signing, built, parts, valueFor }, roots = rootsIn(screen), once = naming(), made: Drawn[] = [], called = new Map<string, { readonly component: Component; readonly place: Placed }>()
   const left = new Map<string, { readonly part: string; readonly why: string; readonly marks: string[] }>()
   const leave = (part: string, at: string, why: string): void => { const key = `${part} ${why}`, one = left.get(key) ?? { part, why, marks: [] }; one.marks.push(at); left.set(key, one) }
   const seen = new Set(roots.map(({ use }) => use.at))

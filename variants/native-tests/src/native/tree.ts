@@ -5,6 +5,7 @@ import type { Frame } from '../eyes/look.ts'
 import { few, type Loss, type Outcome } from '../loss.ts'
 import { around, lined, middle, taken, tenth } from './areas.ts'
 import { fieldOf, isField } from './fields.ts'
+import { columned } from './columns.ts'
 import { folded } from './fold.ts'
 import { liesIn, packingOf, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
@@ -189,7 +190,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   }
   /** Lines of code, or a table that is wider than a phone. */
   const rolled = (box: LayoutBox, inner: Inner, inside: Area): Inner => {
-    if (!scrollsIn(box) || inner.is === 'picture' || inner.is === 'drawing' || inner.is === 'field' || (inner.is !== 'words' && inner.is !== 'grid' && inner.scrolls)) return inner
+    if (!scrollsIn(box) || !(inner.is === 'words' || inner.is === 'grid' || ((inner.is === 'row' || inner.is === 'column') && !inner.scrolls))) return inner
     const held = inner.is === 'words' ? [] : inner.is === 'grid' ? inner.cells.map(cell => cell.node) : inner.kids, wide = inner.is === 'words' ? inner.wide : Math.max(0, ...held.map(({ at }) => (at ? at.x + at.w - inside.x : 0)))
     if (inner.is === 'words' ? !inner.straight || wide <= narrowly(inside) : wide <= inside.w + 1) return inner
     return { ...EMPTY, is: 'row', across: 'start', scrolls: true, kids: [{ ...PLAINLY, width: inner.is === 'words' ? HUGS : { is: 'fixed', px: tenth(wide) }, height: HUGS, ...inner }] }
@@ -270,6 +271,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
   // What stays on the screen behind the page shows through it, down to its end.
   const hung = hungOf(page), whole = around([root, body].flatMap(({ at }) => (at ? [at] : []))), ends = whole && !hung.under.length ? endOf(top, whole) : undefined
   for (const { box, what } of goingWithWidth(root, others)) unsay(what, box, `Here it is as on a screen ${frame.width} wide.`, 'approximated')
+  const read: Screen = { frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung, components: [] }
+  const screen = folded(columned(read, grid => unsay('rows that share the height of a part', { tag: 'grid', ...grid }, 'They stand at the top of it, so that it is one component at all of its places.', 'approximated')))
   for (const [what, { marks, say, outcome }] of unsaid) lost.set(what, { in: SCREEN_JSON, what: `${few([...marks])}: ${what}`, outcome, say })
-  return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung, components: [] }), lost: [...lost.values()] }
+  return { screen, lost: [...lost.values()] }
 }

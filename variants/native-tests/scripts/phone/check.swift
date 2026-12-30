@@ -6,19 +6,19 @@ import UIKit
 
 /// What one drawing tells. One that was taken away lays itself out once more, so each has its own.
 @MainActor final class Told {
-  var boxes: [String: CGRect] = [:], loose: Set<String> = []
-  func note(_ mark: String, _ at: CGRect, _ isLoose: Bool) { boxes[mark] = at; if isLoose { loose.insert(mark) } }
+  var boxes: [String: [CGFloat]] = [:]
+  func note(_ mark: String, _ at: CGRect, wide: Bool, high: Bool) { boxes[mark] = [at.minX, at.minY, at.width, at.height, wide ? 1 : 0, high ? 1 : 0] }
 }
 private struct ToldKey: EnvironmentKey { static let defaultValue: Told? = nil }
 extension EnvironmentValues { var told: Told? { get { self[ToldKey.self] } set { self[ToldKey.self] = newValue } } }
 struct Tells: ViewModifier {
-  var mark: String, loose: Bool
+  var mark: String, wide: Bool, high: Bool
   @Environment(\.told) var told
-  func body(content: Content) -> some View { content.background(GeometryReader { g in let _ = told?.note(mark, g.frame(in: .named("screen")), loose); Color.clear }) }
+  func body(content: Content) -> some View { content.background(GeometryReader { g in let _ = told?.note(mark, g.frame(in: .named("screen")), wide: wide, high: high); Color.clear }) }
 }
 extension View {
-  /// `loose` is one that is only as wide as what it holds, where nobody sees that.
-  func tells(_ mark: String, loose: Bool = false) -> some View { modifier(Tells(mark: mark, loose: loose)) }
+  /// One that is not `wide`, or not `high`, is only as large as what it holds, where nobody sees that.
+  func tells(_ mark: String, wide: Bool = true, high: Bool = true) -> some View { modifier(Tells(mark: mark, wide: wide, high: high)) }
 }
 
 @MainActor func draw(in root: UIViewController) async {
@@ -33,7 +33,7 @@ extension View {
     host.view.frame = CGRect(x: 0, y: 0, width: width, height: high)
     host.view.layoutIfNeeded()
     try? await Task.sleep(for: .milliseconds(700))
-    all["\(Int(width))"] = Dictionary(uniqueKeysWithValues: told.boxes.map { mark, at in (mark, [at.minX, at.minY, at.width, at.height, told.loose.contains(mark) ? 1 : 0]) })
+    all["\(Int(width))"] = told.boxes
     // The system draws no more of a view at once than a few screens.
     let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = true
     let picture = UIGraphicsImageRenderer(size: CGSize(width: width, height: high), format: format).image { _ in

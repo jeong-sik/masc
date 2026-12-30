@@ -1,19 +1,22 @@
-// Writes the code of a screen in Jetpack Compose from its tree.
+// Writes the code of a screen in Jetpack Compose from its tree, and that of the
+// components that it is made of.
 import type { Area } from '../../eyes/layout.ts'
 import { call, type Code, fine, naming, number } from '../code.ts'
 import { ungridded } from '../plain.ts'
-import { type Across, BARE, type Cell, type Drawing, type Edges, type End, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, NOWHERE, type Row, type Screen, type Stack, type Track, type Type } from '../screen.ts'
+import { type Across, BARE, type Cell, type Component, type Drawing, type Edges, type End, FILLS, type Free, type Grid, HUGS, isStack, NARROWEST, type Node, NOWHERE, type Row, type Screen, type Slot, type Stack, type Track, type Use } from '../screen.ts'
+import { isEmpty, isFill, isHighSeen, isPressed, kidsOf } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links, made, quoted, viewFor, worn } from './code.ts'
+import { callOf, type Drawn, tapOf, TOLD } from './component.ts'
 import { linksOf, scaleOf } from './looks.ts'
-import { baseOf, heldTo, isEmpty, isFill, isHeaped, isHighSeen, isLoose, isPressed, isShared, kidsOf, paddingOf, type Place, roomIn, sizesOf, softIn } from './room.ts'
-import type { Ink } from './theme.ts'
-import { type Draw, writing } from './words.ts'
+import { baseOf, heldTo, isHeaped, isLoose, isShared, paddingOf, partOf, type Place, roomIn, sizesOf, softIn } from './room.ts'
+import type { Ink, Theme } from './theme.ts'
+import { type Draw, wording } from './words.ts'
 
 /** What the code calls the things that stand beside it. */
 export interface Names {
   readonly ink: Ink
-  readonly face: (type: Type) => string
+  readonly face: Theme['face']
   readonly drawing: (drawing: Drawing) => string
   /** What paints the picture of that file. */
   readonly picture: (file: string) => string
@@ -22,8 +25,10 @@ export interface Names {
 }
 /** `on` is what has to be around it, where it is only some of the things that stand there. */
 export interface Part { readonly name: string; readonly on?: string; readonly code: Code }
+/** The ways that one part of the design looks. They are in a file together. */
+export interface Group { readonly part: string; readonly drawn: readonly Drawn[] }
 /** `held` is what stays on the screen while the page moves, behind it and on it. */
-export interface Written { readonly page: Draw; readonly parts: readonly Part[]; readonly held: { readonly under: Code; readonly over: Code } }
+export interface Written { readonly page: Draw; readonly parts: readonly Part[]; readonly held: { readonly under: Code; readonly over: Code }; readonly groups: readonly Group[] }
 
 /** So many lines of one part are easier to read under a name of their own. */
 const LONG = 40
@@ -35,6 +40,10 @@ const ALONG = { start: 'Start', center: 'Center', end: 'End', between: 'SpaceBet
 const ACROSS_FLEX = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', baseline: 'Baseline' } as const
 const X = { start: 'Start', center: 'Center', end: 'End' } as const, Y = { start: 'Top', center: 'Center', end: 'Bottom' } as const
 const SIDES = [['left', 'start'], ['top', 'top'], ['right', 'end'], ['bottom', 'bottom']] as const
+/** Where a component stands is for whoever uses it to say. */
+const OWN: Place = { in: 'own', across: 'start', hugs: false }
+/** What lets something say how it is set there. */
+const SCOPES: Readonly<Record<Place['in'], string | undefined>> = { 'column': 'ColumnScope', 'flex column': 'FlexBoxScope', 'row': 'RowScope', 'flex': 'FlexBoxScope', 'grid': 'GridScope', 'box': undefined, 'free': undefined, 'own': undefined }
 
 /** Where it came to lie, or how large it says it is. */
 const areaOf = ({ at, width, height }: Node): Area | undefined => at ?? (width.is === 'fixed' && height.is === 'fixed' ? { x: 0, y: 0, w: width.px, h: height.px } : undefined)
@@ -43,6 +52,9 @@ const alongEnd = (along: Stack['along']): End => (along === 'center' || along ==
 const cornerOf = (x: End, y: End): string => `Alignment.${x === 'center' && y === 'center' ? 'Center' : Y[y] + X[x]}`
 /** Where something stands across, with what its margins take. */
 const pushedBy = (low: boolean | undefined, high: boolean | undefined, usual: End): End => (low && high ? 'center' : low ? 'end' : high ? 'start' : usual)
+/** What can be larger at some of its places than what it holds says where that stands then. */
+const roomy = ({ body, fills }: Component): Node => ({ ...body, least: { ...Object.fromEntries(fills.map(side => [side, 0])), ...body.least } })
+const hasSlot = ({ kids }: Stack): boolean => kids.some(kid => kid.is === 'slot')
 /** Lines that come more than twice are written once. */
 function again(lines: readonly string[]): string[] {
   const all: string[] = []
@@ -54,12 +66,20 @@ function again(lines: readonly string[]): string[] {
   return all
 }
 
-export function writeScreen({ frame, body, over, under }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
-  const parts: Part[] = [], once = naming(), oncePart = naming(), { words, field } = writing({ ink, face, once }, missAt), narrow = NARROWEST / frame.width
+/** A component with where in it things stand that it is given. */
+interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, Place> }
+interface Around { readonly names: Names; /** The width of the frame. */ readonly wide: number; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** The component that this is the view of. */ readonly own?: Component; /** Names that its pieces cannot have. */ readonly taken?: readonly string[] }
+interface Writing { readonly rootOf: (node: Node, place: Place) => Draw; readonly freeOf: (one: Free) => Code; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[] }
+
+function writing({ names: { ink, face, drawing, picture, tells }, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
+  const parts: Part[] = [], once = naming(), oncePart = naming(), slots = new Map<string, Place>(), takes = own?.takes ?? [], { says, words, field, keptBy } = wording({ ink, face, once, takes }, missAt), narrow = NARROWEST / frame
+  once('modifier')
+  for (const name of taken) oncePart(name)
 
   /** Things that stand beside each other in something, in several functions where they are many. */
   const together = (on: string, { called = '' }: Node, kids: readonly Code[]): Code => {
-    if (kids.flat().length <= MANY) return kids.flat()
+    // A piece of a component would not know what that is given.
+    if (own || kids.flat().length <= MANY) return kids.flat()
     const some: Code[] = []
     for (const kid of kids) { const last = some.at(-1); if (last && last.length + kid.length <= MANY / 2) some.splice(-1, 1, [...last, ...kid]); else some.push(kid) }
     return some.map(code => { const name = oncePart(`${viewFor(called) ?? 'Section'}Part`); parts.push({ name, on, code }); return `${name}()` })
@@ -73,7 +93,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     return gap ? `${name} = ${call('Arrangement.spacedBy', [dp(gap), end !== 'start' && `Alignment.${to}`])}` : end === 'start' ? undefined : `${name} = Arrangement.${is === 'column' && end === 'end' ? 'Bottom' : ALONG[end]}`
   }
   const rowOf = (row: Stack): Draw => {
-    const { kids, across, width, least } = row, soft = softIn(row, frame.width), isFull = kids.some(kid => isFill(kid.width)), { room } = row.scrolls ? {} as Pick<Place, 'room'> : roomIn(row, narrow)
+    const { kids, across, width, least } = row, soft = softIn(row, frame), isFull = kids.some(kid => isFill(kid.width)), { room } = row.scrolls ? {} as Pick<Place, 'room'> : roomIn(row, narrow)
     let taken = 0
     const held = together('RowScope', row, kids.map(kid => {
       const { left, right } = isFull ? {} as Node['pushes'] : kid.pushes, place: Place = { in: 'row', across, hugs: false, ...(room ? { room: { ...room, w: room.w - taken, least: room.least - taken } } : {}) }
@@ -84,7 +104,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   }
   /** Things that give way to each other, or go on in the next line. */
   const flexOf = (row: Stack): Draw => {
-    const { kids, gap, along, across, wraps } = row, isHigh = across !== 'stretch' || kids.some(kid => isFill(kid.height) && isHighSeen(kid)), isFull = kids.some(kid => isFill(kid.width))
+    const { kids, gap, along, across, wraps } = row, isHigh = across !== 'stretch' || hasSlot(row) || kids.some(kid => isFill(kid.height) && isHighSeen(kid)), isFull = kids.some(kid => isFill(kid.width))
     const config = [
       ...(wraps === undefined ? [] : ['wrap(FlexWrap.Wrap)']), ...(wraps !== undefined && wraps !== gap ? [`gap(row = ${dp(wraps)}, column = ${dp(gap)})`] : gap ? [`gap(${dp(gap)})`] : []),
       ...(along === 'start' ? [] : [`justifyContent(FlexJustifyContent.${ALONG[along]})`]), ...(across === 'start' || !isHigh ? [] : [`alignItems(FlexAlignItems.${ACROSS_FLEX[across]})`]),
@@ -113,8 +133,9 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     const [only, second] = stack.kids
     if (stack.folds) return foldsOf(stack)
     if (!only) return (links, on) => made('Spacer', [worn(links, on, '') ?? 'Modifier'])
-    if (!second && !stack.scrolls && stack.wraps === undefined) return boxOf(stack, only)
-    return stack.is === 'column' ? columnOf(stack) : isShared(stack) ? flexOf(stack) : rowOf(stack)
+    // What a component is given can be several things, and nobody knows whether they have to give way to each other.
+    if (!second && !stack.scrolls && stack.wraps === undefined && !hasSlot(stack)) return boxOf(stack, only)
+    return stack.is === 'column' ? columnOf(stack) : isShared(stack) || (hasSlot(stack) && !stack.scrolls) ? flexOf(stack) : rowOf(stack)
   }
 
   // -- Grids --
@@ -170,7 +191,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
       const size = node[name]
       // Between two sides it is that by itself.
       if (size.is === 'fill' && !(name === 'width' ? from.left && from.right : from.top && from.bottom)) parts.push(`${name} = 1f`)
-      if (size.is === 'part') parts.push(`${name} = ${fine(size.of)}f`)
+      if (size.is === 'part') parts.push(`${name} = ${partOf(size)}`)
       if (size.is === 'fixed' || (size.is === 'part' && size.and)) given.push(`${name} = ${dp(size.is === 'fixed' ? heldTo(node, name, size.px) : size.and!)}`)
     }
     told('width')
@@ -184,11 +205,11 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   }
 
   /** What it is for whoever does not see it. */
-  const saidBy = ({ is, means: { heading, label, whole, done, silent } }: Node): Links => {
+  const saidBy = ({ is, means: { heading, label, made: its, whole, done, by, silent } }: Node): Links => {
     // A picture is called something where it is made, and one that has no name says nothing.
     const isShown = is === 'picture' || is === 'drawing', holds = is === 'row' || is === 'column' || is === 'grid'
     if (silent) return isShown ? [] : ['.clearAndSetSemantics {}']
-    const all = [...(heading === undefined ? [] : ['heading()']), ...(label === undefined || isShown || is === 'field' ? [] : [`contentDescription = ${quoted(label)}`]), ...(done === undefined ? [] : [`progressBarRangeInfo = ProgressBarRangeInfo(${fine(done)}f, 0f..1f)`])]
+    const all = [...(heading === undefined ? [] : ['heading()']), ...(label === undefined || isShown || is === 'field' ? [] : [`contentDescription = ${says(label, its)}`]), ...(done === undefined ? [] : [`progressBarRangeInfo = ProgressBarRangeInfo(${partOf({ is: 'part', of: done, ...(by ? { by } : {}) })}, 0f..1f)`])]
     return all.length ? [`.${whole ? 'clearAndSetSemantics' : holds && heading !== undefined ? 'semantics(mergeDescendants = true)' : 'semantics'} { ${all.join('; ')} }`] : []
   }
   /** What tells the row, the column or the grid around it how to set it. */
@@ -211,7 +232,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     if (way !== 'flex') return []
     const base = baseOf(node), beside = node.apart.left + node.apart.right, isStiff = (width.is === 'fixed' && !width.gives) || (node.is === 'words' && node.straight)
     const all = [
-      ...(isFill(width) ? [`grow(${number(width.share)}f)`, ...(typeof base === 'number' ? [`basis(${dp(base)})`] : base === 'content' ? [] : [`basis(${fine(base.of)}f)`])] : width.is === 'part' ? [`basis(${width.and || beside ? `(flexBoxMainAxisMaxPx * ${fine(width.of)}f).toDp() + ${dp((width.and ?? 0) + beside)}` : `${fine(width.of)}f`})`] : width.is === 'fixed' && width.gives ? [`basis(${dp(width.px + beside)})`] : []),
+      ...(isFill(width) ? [`grow(${number(width.share)}f)`, ...(typeof base === 'number' ? [`basis(${dp(base)})`] : base === 'content' ? [] : [`basis(${fine(base.of)}f)`])] : width.is === 'part' ? [`basis(${width.and || beside ? `(flexBoxMainAxisMaxPx * ${partOf(width)}).toDp() + ${dp((width.and ?? 0) + beside)}` : partOf(width)})`] : width.is === 'fixed' && width.gives ? [`basis(${dp(width.px + beside)})`] : []),
       ...(isStiff ? ['shrink(0f)'] : []),
       // One that has a height of its own is not made higher.
       ...(at !== across ? [`alignSelf(FlexAlignSelf.${ACROSS_FLEX[at]})`] : across === 'stretch' && !isFill(height) ? ['alignSelf(FlexAlignSelf.Start)'] : []),
@@ -221,19 +242,21 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   }
 
   /** Something without what it wears and where it stands. */
-  const drawOf = (node: Node): Draw => {
+  const drawOf = (node: Exclude<Node, Slot>): Draw => {
     switch (node.is) {
       case 'row': case 'column': return stackOf(node)
       case 'grid': return gridOf(node)
       // Words in a box that is higher than they are, or lower, stand where their author has them.
       case 'words': return node.down && (node.height.is !== 'hug' || node.least.height !== undefined) ? (links, on) => words(node)([...links, node.down === 'center' ? '.wrapContentHeight(unbounded = true)' : '.wrapContentHeight(Alignment.Bottom, unbounded = true)'], on) : words(node)
       case 'field': return field(node)
-      case 'drawing': return (links, on) => made('Image', [`Drawings.${drawing(node)}`, says(node), worn(links, on)])
-      case 'picture': return node.picture === undefined ? (links, on) => made('Spacer', [worn(links, on, '') ?? 'Modifier']) : (links, on) => made('Image', [picture(node.picture!), says(node), worn(links, on), node.fit !== 'contain' && `contentScale = ${scaleOf(node.fit)}`])
+      case 'drawing': return (links, on) => made('Image', [`Drawings.${drawing(node)}`, calling(node), worn(links, on)])
+      case 'picture': return node.picture === undefined ? (links, on) => made('Spacer', [worn(links, on, '') ?? 'Modifier']) : (links, on) => made('Image', [picture(node.picture!), calling(node), worn(links, on), node.fit !== 'contain' && `contentScale = ${scaleOf(node.fit)}`])
     }
   }
-  const says = ({ means }: Node): string => (means.label === undefined || means.silent ? 'null' : quoted(means.label))
+  const calling = ({ means }: Node): string => (means.label === undefined || means.silent ? 'null' : says(means.label, means.made))
 
+  /** What a test calls the element with that mark. That of a component comes after the place that it stands at. */
+  const toldAt = (mark: string): string => (!own ? quoted(mark) : mark ? `"$${TOLD}/${mark}"` : TOLD)
   /** Which of its sides nobody sees the end of, so that it does not matter how long they are. */
   const unseenIn = (node: Node, place: Place): readonly string[] => [...(isLoose(node, place) ? ['wide = false'] : []), ...(isFill(node.height) && !isHighSeen(node) ? ['high = false'] : [])]
   /** How large something is, how it looks, and what it is for. */
@@ -242,43 +265,77 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     // A picture stays inside its own box by itself.
     const shown = (node.is === 'picture' || node.is === 'drawing') && !look.corners.some(Boolean) ? { ...look, cuts: false } : look
     return [
-      ...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [quoted(mark), ...unseenIn(node, place)])}`] : []), ...linksOf(shown, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
-      ...(isTapped ? ['.clickable(role = Role.Button) {}'] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : []),
+      ...sizesOf(node, place), ...(tells && mark !== undefined ? [`.${call('tells', [toldAt(mark), ...unseenIn(node, place)])}`] : []), ...linksOf(shown, areaOf(node), { ink, picture }, { taps: isTapped, covered: isCovered }, missAt(node)),
+      ...(isTapped ? [node.means.does === undefined ? '.clickable(role = Role.Button) {}' : `.clickable(role = Role.Button, onClick = ${tapOf(node.means.does)})`] : []), ...saidBy(node), ...(isStack(node) && node.scrolls ? ['.horizontalScroll(rememberScrollState())'] : []),
     ]
   }
   /** Something with all that it wears. */
-  function dressed(node: Node, place: Place): Draw {
+  function dressed(node: Exclude<Node, Slot>, place: Place): Draw {
     const { look, over: above, under: below, pad, height, width } = node, own = wearsOf(node, place)
     // Something with nothing in it is as large as what it keeps free, unless it has a size.
     const inside = isEmpty(node) && height.is === 'fixed' && width.is !== 'hug' ? [] : paddingOf(pad)
     if (!above.length && !below.length) { const plain = drawOf(node); return (links, on) => plain([...links, ...own, ...inside], on) }
     // What stands on it, or behind what it holds, changes nothing of how large it is.
-    const bare = { ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} } as Node, free = (all: readonly Free[]) => all.flatMap(one => freeOf(one, look.edges))
+    const bare = { ...node, look: BARE, over: [], under: [], means: {}, apart: NOWHERE, pushes: {} } as Exclude<Node, Slot>, free = (all: readonly Free[]) => all.flatMap(one => freeOf(one, look.edges))
     const inner = isEmpty(node) ? [] : drawOf(bare)(inside, 'Modifier'), held = [...free(below), ...inner, ...free(above)]
     return (links, on) => made('Box', [worn([...links, ...own, ...(inner.length ? [] : inside)], on, ''), inner.length > 0 && 'propagateMinConstraints = true'], held)
   }
   /** What a box holds that neither says nor shows anything, and holds that alone. */
   const aloneIn = (node: Node, { in: way, across }: Place): Node | undefined => {
-    if (!isStack(node) || node.kids.length !== 1 || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(way)) return undefined
+    if (!isStack(node) || node.kids.length !== 1 || hasSlot(node) || node.folds || node.scrolls || node.wraps !== undefined || !['column', 'row', 'box'].includes(way)) return undefined
     const kid = node.kids[0]!, { pushes } = kid, isRow = node.is === 'row', x = isRow ? alongEnd(node.along) : endOf(kid.self ?? node.across), y = isRow ? endOf(kid.self ?? node.across) : alongEnd(node.along)
     if (x !== 'start' || y !== 'start' || Object.values(pushes).some(Boolean)) return undefined
     return { ...kid, self: across, ...(isFill(kid.width) && node.width.is === 'hug' ? { width: HUGS } : {}), ...(isFill(kid.height) && node.height.is === 'hug' ? { height: HUGS } : {}) }
   }
+  /** A component has its look from its own view. Only its room there, and what it is given, is said of it. */
+  const calledAt = (node: Node, use: Use, { component, slots: inside }: Slotted, place: Place): Draw => {
+    const has = new Set(sizesOf(roomy(component), OWN)), sizes = sizesOf(node, place).filter(link => !has.has(link))
+    const called = callOf(component, {
+      use, says, takes, told: tells ? toldAt(use.at) : undefined, keeps: ({ keeps, ...start }, of) => keptBy(keeps, of, start),
+      shows: (slot, { nodes }) => nodes.flatMap(one => viewOf(one, inside.get(slot)!)),
+    })
+    return (links, on) => called(worn([...links, ...sizes], on))
+  }
+  function rootOf(node: Node, place: Place): Draw {
+    if (node.use?.is !== undefined) return calledAt(node, node.use, componentAt(node.use.is), place)
+    return node.is === 'slot' ? () => [`${node.takes}()`] : dressed(node, place)
+  }
   /** `outside` is what the grid around it says of it. */
   function viewOf(whole: Node, place: Place, isSoft = false, outside: Links = []): Code {
-    const node = whole.is === 'grid' ? plainly(whole) : whole, outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart)], alone = outer.length || node.over.length || node.under.length || wearsOf(node, place).length || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
+    // What it is given has a room of its own at each of its places.
+    if (whole.is === 'slot') { const { room, ...its } = place; slots.set(whole.takes, its) }
+    const isUse = whole.use?.is !== undefined, node = whole.is === 'grid' && !isUse ? plainly(whole) : whole, outer = [...outside, ...placedBy(node, place, isSoft), ...paddingOf(node.apart)]
+    const alone = isUse || outer.length || node.over.length || node.under.length || wearsOf(node, place).length || paddingOf(node.pad).length ? undefined : aloneIn(node, place)
     if (alone) return viewOf(alone, place)
-    const draw = dressed(node, place), code = draw(outer, 'Modifier')
-    if (code.length <= LONG) return code
+    const draw = rootOf(node, place), code = draw(outer, 'Modifier')
+    if (own || code.length <= LONG) return code
     const name = oncePart(viewFor(node.called ?? '') ?? 'Section')
     parts.push({ name, code: draw([], 'modifier') })
     return made(name, [worn(outer, 'Modifier', '')])
   }
 
+  return { rootOf: (node, place) => rootOf(node.is === 'grid' && node.use?.is === undefined ? plainly(node) : node, place), freeOf, slots, parts }
+}
+
+/** `taken` are the names that the file of the screen has already. */
+export function writeScreen({ frame, body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss, taken: readonly string[]): Written {
+  const groups = new Map<string, Group & { readonly drawn: readonly Slotted[] }>()
+  /** Whoever uses one has to know where in it things stand, so it is written before that, with all the ways that its part looks. */
+  const componentAt = (name: string): Slotted => {
+    const { part } = components.find(one => one.name === name)!, known = groups.get(part)
+    if (known) return known.drawn.find(one => one.component.name === name)!
+    const drawn = components.filter(one => one.part === part).toSorted((a, b) => (a.name < b.name ? -1 : 1)).map((own): Slotted => {
+      const { rootOf, slots } = writing({ names, wide: frame.width, componentAt, missAt: node => missAt(node, own), own }), code = rootOf(roomy(own), OWN)([], 'modifier')
+      return { component: own, code, slots, scopes: new Map([...slots].map(([slot, place]) => [slot, SCOPES[place.in]])) }
+    })
+    groups.set(part, { part, drawn })
+    return componentAt(name)
+  }
+  const { rootOf, freeOf, parts } = writing({ names, wide: frame.width, componentAt, missAt, taken: [...taken, ...components.map(one => one.name)] })
   const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one)), behind = free(under, false), above = free(over, false)
-  const root = body.is === 'grid' ? plainly(body) : body, { pushes, apart } = root, main = dressed(root, { in: 'box', across: 'start', hugs: true })
+  const root = body, { pushes, apart } = root, main = rootOf(root, { in: 'box', across: 'start', hugs: true })
   // On a wider screen a page that is only so wide stands where its margins send it.
   const isNarrow = root.most.width !== undefined || root.width.is === 'fixed', corner = cornerOf(pushedBy(pushes.left, pushes.right, 'start'), 'start')
   const page: Draw = (links, on) => (behind.length || above.length || isNarrow ? made('Box', [worn(isNarrow ? [...links, '.fillMaxWidth()'] : links, on, ''), isNarrow && corner !== 'Alignment.TopStart' && `contentAlignment = ${corner}`], [...behind, ...main(paddingOf(apart), 'Modifier'), ...above]) : main([...links, ...paddingOf(apart)], on))
-  return { page, parts, held: { under: free(under, true), over: free(over, true) } }
+  return { page, parts, held: { under: free(under, true), over: free(over, true) }, groups: [...groups.values()] }
 }

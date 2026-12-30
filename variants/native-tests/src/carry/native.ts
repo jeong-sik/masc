@@ -102,7 +102,7 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
     known.set(address, file)
     return file
   }
-  const readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame, pictureAt, others, uses }), { screen: read, lost } = source?.parts.length ? inParts(source, layout, readAs) : readAs(layout, new Map())
+  const readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame, pictureAt, others, uses }), { screen: read, lost } = source?.parts.length ? inParts(source, layout, name, readAs) : readAs(layout, new Map())
   const { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
   const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given), compose = composeFiles(given)
   files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`)

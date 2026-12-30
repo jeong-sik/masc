@@ -131,12 +131,12 @@ async function build(name: string, page: string, sdk: string): Promise<App | und
 
 // -- What stands where. --
 
-type Stood = readonly [x: number, y: number, w: number, h: number, isLoose: 0 | 1]
+type Stood = readonly [x: number, y: number, w: number, h: number, isWide: 0 | 1, isHigh: 0 | 1]
 const NEAR = 1, DOWN = 2, WORST = 12, shown = (all: readonly number[]) => all.map(n => n.toFixed(1)).join(' ')
-/** How far one is from where it stands on the page and from how large it is there. A line of words that is only as wide as its letters is on the page as wide as what is around it, and nobody sees that: its letters begin, end or have their middle at the same place. */
-const offOf = (was: Area, [x, , w, h, isLoose]: Stood): number => {
+/** How far one is from where it stands on the page and from how large it is there. A line of words that is only as wide as its letters is on the page as wide as what is around it, and nobody sees that: its letters begin, end or have their middle at the same place. The same goes for one that is only as high as they are. */
+const offOf = (was: Area, [x, , w, h, isWide, isHigh]: Stood): number => {
   const [left, middle, right] = [was.x - x, was.x + was.w / 2 - x - w / 2, was.x + was.w - x - w].map(Math.abs) as [number, number, number]
-  return Math.max(Math.abs(was.h - h), isLoose ? Math.min(left, middle, right) : Math.max(left, Math.abs(was.w - w)))
+  return Math.max(isHigh ? Math.abs(was.h - h) : 0, isWide ? Math.max(left, Math.abs(was.w - w)) : Math.min(left, middle, right))
 }
 /** How many boxes have the place across and the size that they have on the page, and which have not. */
 function compared(was: App['was'], is: Readonly<Record<string, Readonly<Record<string, Stood>>>>): { readonly line: string; readonly text: string } {

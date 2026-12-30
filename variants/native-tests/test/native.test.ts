@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
-import { transform } from 'esbuild'
+import { build } from 'esbuild'
 import { nativeOf } from '../src/carry/native.ts'
 import { compose } from '../src/compose.ts'
 import { heldFont, toWoff2 } from '../src/cut.ts'
@@ -17,7 +17,6 @@ import { draw } from '../src/eyes/look.ts'
 import type { Pixels } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
-import { around } from '../src/native/areas.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
@@ -30,7 +29,7 @@ import { isWords } from '../src/native/words.ts'
 import { type Font, openFont } from '../src/sfnt.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
-import { AT, laidAgain } from './native/relaid.ts'
+import { areas, AT, awayFrom, laidAgain } from './native/relaid.ts'
 import { browser, drawing, noFonts, start } from './program.ts'
 
 const PAGE = `<style>
@@ -107,14 +106,6 @@ const PAGE = `<style>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
-const wordsIn = (box: LayoutBox): readonly Area[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at ? [kid.at] : []))
-/** Where every element lies, and the words in it, by the name that `named` reads off it. */
-function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Area>()): ReadonlyMap<string, Area> {
-  const name = named(box), words = around(wordsIn(box))
-  if (name !== undefined && box.at) { all.set(name, box.at); if (words) all.set(`the words of ${name}`, words) }
-  for (const kid of box.kids) if (!isWords(kid)) areas(kid, named, all)
-  return all
-}
 const withoutGrids = (screen: Screen): Screen => {
   const plain = (node: Node): Node => withEach(node.is === 'grid' ? ungridded(node, () => undefined) : node, plain)
   return turned(screen, plain)
@@ -129,8 +120,7 @@ test('what was read on one phone lies on every other as the page does there', { 
   for (const [what, tree] of [['with grids', screen], ['of rows and columns alone', withoutGrids(screen)]] as const) for (const width of ['360', '390', '430']) {
     const was = areas(await hand.layout(jobOf(PAGE), frameOf(width)), box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(tree, false)), frameOf(width)), box => box.attributes[AT])
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)
-    const away = [...is].flatMap(([mark, at]) => { const page = was.get(mark); return page && (['x', 'y', 'w', 'h'] as const).every(side => Math.abs(at[side] - page[side]) <= 1) ? [] : [`${mark} ${JSON.stringify(page)} came to ${JSON.stringify(at)}`] })
-    assert.deepEqual(away, [], `${what}, on ${width}`)
+    assert.deepEqual(awayFrom(was, is), [], `${what}, on ${width}`)
   }
 })
 
@@ -359,9 +349,9 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button></main>`
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
-  const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
+  const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '1440'], brief: '' })
   const { tar } = await told({ ask: 'carry', draft, page, pictures: frames.map(({ frame, picture: bytes }) => ({ frame, picture: bytes })), name: 'slow-bread', version: '1.0.0', story: [] })
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
@@ -380,7 +370,10 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
-  for (const file of ['SlowBreadScreen.tsx', 'theme.tsx', 'drawings.ts']) await transform(await read(`react-native/${file}`), { loader: 'tsx', jsx: 'automatic' })
+  // Every file of the page finds what it takes from the others, and none is left over.
+  const { metafile } = await build({ absWorkingDir: release, entryPoints: ['react-native/SlowBreadScreen.tsx'], bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
+  const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
+  assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
   for (const file of files) if (/\.(svg|swift|kts?|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')

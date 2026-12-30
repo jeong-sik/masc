@@ -4,10 +4,11 @@
 import type { Loss } from '../../loss.ts'
 import { block, type Code, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
-import { type Node, nodesOf } from '../screen.ts'
+import { type Component, type Node, nodesOf } from '../screen.ts'
 import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { changed, nameFor, quoted } from './code.ts'
+import { structOf } from './component.ts'
 import { LAYOUTS } from './layouts.ts'
 import { theming } from './theme.ts'
 import { writeScreen } from './view.ts'
@@ -22,7 +23,9 @@ const MIXED = /[\uac00-\ud7a3][\dA-Za-z]|[\dA-Za-z][\uac00-\ud7a3]/
 
 export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells = false }: Given): Made {
   const theme = theming(faces, named), files = new Map<string, string>(), drawings = drawingsBy(nameFor), pictures = new Set<string>(), type = typeFor(name), file = `${type}Screen.swift`, lost = new Map<string, Loss>()
-  const missAt = ({ mark, is }: Node): Miss => (what, say, outcome = 'dropped') => { const one = { in: file, what: `${mark ?? is}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
+  /** Every way that a part looks is in the file of the first one. */
+  const fileOf = ({ part }: Component): string => `${screen.components.find(one => one.part === part)!.name}.swift`
+  const missAt = ({ mark, is }: Node, own?: Component): Miss => (what, say, outcome = 'dropped') => { const one = { in: own ? fileOf(own) : file, what: `${mark || own?.part || is}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
   if (nodesOf(screen).some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each is a button that does nothing yet. screen.json has their addresses.' })
   const mixed = nodesOf(screen).flatMap(node => (node.is === 'words' && node.byWord && !node.straight && node.rows > 1 ? MIXED.exec(node.runs.map(run => run.text).join(''))?.[0] ?? [] : []))
   if (mixed.length) lost.set('mixed', { in: file, what: 'lines that end only between words', outcome: 'approximated', say: `SwiftUI keeps Korean words whole, and can still end a line between a digit or a Latin letter and a Korean one, as in "${mixed[0]}".` })
@@ -33,7 +36,7 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
     pictures.add(file)
     return `Image(file: ${quoted(file)})`
   }
-  const { body, views, states, held } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
+  const { body, views, states, held, components } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
   const page = ends ? block('ScrollView', [`${type}Content()`, `  .background(${ground})`]) : [`ScrollView { ${type}Content() }`]
   const behind = ends ? block('.background', ['// The room below the page goes on in the colour that the page ends in.', ...block('VStack(spacing: 0)', [ground, ends]), '.ignoresSafeArea()']) : [`.background(${ground})`]
   files.set(file, written([
@@ -48,6 +51,7 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
       ...block('var body: some View', screen.lang ? changed(body, [`.typesettingLanguage(Locale.Language(identifier: ${quoted(screen.lang)}))`]) : body), ...views.toReversed().flatMap(({ name: view, code }) => ['', ...block(`private var ${view}: some View`, code)]),
     ]),
   ]))
+  for (const [own, all] of Map.groupBy(components, one => fileOf(one.component))) files.set(own, written(['import SwiftUI', ...all.flatMap(one => ['', ...structOf(one, tells)])]))
   files.set('Theme.swift', written(theme.code()))
   files.set('DesignLayouts.swift', LAYOUTS)
   files.set('DesignViews.swift', VIEWS)

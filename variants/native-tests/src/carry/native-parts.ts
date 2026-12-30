@@ -6,10 +6,15 @@ import { compose } from '../compose.ts'
 import type { LayoutBox } from '../eyes/layout.ts'
 import type { Part } from '../expand.ts'
 import type { Loss } from '../loss.ts'
+import { camel, typeFor } from '../native/code.ts'
+import * as COMPOSE from '../native/compose/code.ts'
 import { openGifts, signedIn } from '../native/gifts.ts'
-import { parted, usesIn } from '../native/parts.ts'
+import { ACTION, type Named, parted, usesIn } from '../native/parts.ts'
 import type { Described } from '../native/places.ts'
+import * as REACT_NATIVE from '../native/react-native/code.ts'
 import type { Screen } from '../native/screen.ts'
+import { WORDS as SWIFT_WORDS } from '../native/swift/code.ts'
+import * as SWIFT from '../native/swift/names.ts'
 import { SCREEN_JSON } from '../native/tree.ts'
 import { isElement, nodesOf } from '../tree.ts'
 import { type Component, type Components, partAt } from './components/part.ts'
@@ -31,10 +36,20 @@ function describedIn(component: Component, components: Components): Described {
   return { about, holes, slots, looks, shapes }
 }
 
+/** What a component cannot be called, and what it cannot call something that it is given: one name serves in every language. */
+const TAKEN = new Set([...SWIFT.NAMES, ...REACT_NATIVE.NAMES, ...COMPOSE.NAMES]), WORDS = new Set([...SWIFT_WORDS, ...REACT_NATIVE.WORDS, ...REACT_NATIVE.SHARED, ...COMPOSE.WORDS, ACTION, ...'children isTall isWide key modifier onChange onClick onPress ref style testID told'.split(' ')])
+const namedIn = (design: string): Named => {
+  const own = new Set(['Screen', 'Content', 'Preview'].map(what => `${typeFor(design)}${what}`))
+  return {
+    typeFor: called => { const name = typeFor(called); return TAKEN.has(name) || own.has(name) ? `${name}View` : name },
+    valueFor: called => { const name = camel(called) ?? 'text'; return WORDS.has(name) ? `${name}Text` : name },
+  }
+}
+
 /** `readAs` reads boxes as a screen that knows where its parts stand. */
-export function inParts({ sheet, lang, parts, components }: Source, layout: LayoutBox, readAs: (layout: LayoutBox, uses: ReadonlyMap<string, string>) => { readonly screen: Screen; readonly lost: readonly Loss[] }): { readonly screen: Screen; readonly lost: readonly Loss[] } {
+export function inParts({ sheet, lang, parts, components }: Source, layout: LayoutBox, design: string, readAs: (layout: LayoutBox, uses: ReadonlyMap<string, string>) => { readonly screen: Screen; readonly lost: readonly Loss[] }): { readonly screen: Screen; readonly lost: readonly Loss[] } {
   const { signs, read } = openGifts(), { drawn, parts: { built } } = compose({ html: sheet, lang, css: '', parts, assets: new Map() }, signs), uses = usesIn(built), { screen, lost } = readAs(layout, uses)
   const { layout: signed, ...signing } = signedIn(layout, drawn), described = new Map(parts.flatMap(({ name }) => { const its = components.get(name); return its ? [[name, describedIn(its, components)] as const] : [] }))
-  const { screen: made, lost: left } = parted(screen, { ...signing, read, screen: readAs(signed, uses).screen }, built, described)
+  const { screen: made, lost: left } = parted(screen, { ...signing, read, screen: readAs(signed, uses).screen }, built, described, namedIn(design))
   return { screen: made, lost: [...lost, ...left.map(one => ({ in: SCREEN_JSON, ...one }))] }
 }

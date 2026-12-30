@@ -3,13 +3,23 @@ import { camel, type Code, indented, UNSEEN } from '../code.ts'
 
 /** Code that stands in a style as it is, such as the name of a colour. */
 export class Said { readonly code: string; constructor(code: string) { this.code = code } }
+/** Code that goes with what a component is given, so that no sheet can hold it. */
+export class Live extends Said {}
 export type Value = string | number | Said | readonly Value[] | { readonly [key: string]: Value }
 export type Style = Readonly<Record<string, Value>>
 
-const RESERVED = new Set('await break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null package return static super switch this throw true try typeof var void while with yield styles'.split(' '))
-export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && RESERVED.has(name) ? `${name}View` : name }
+/** Words of TypeScript, and what every file calls its styles. */
+export const WORDS: ReadonlySet<string> = new Set('await break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null package return static super switch this throw true try typeof var void while with yield styles'.split(' '))
+export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}View` : name }
+/** What a part cannot be called, because React Native has it, or a file that goes with every screen. */
+export const NAMES: ReadonlySet<string> = new Set('Array Children Folds Image ImageStyle Math Number Object Platform Pressable ReactNode ScrollView StatusBar String StyleProp StyleSheet SvgXml Switch Text TextInput TextProps TextStyle View ViewProps ViewStyle Words'.split(' '))
+/** What the files of a design give each other. No value in a view has one of these names. */
+export const SHARED = ['colors', 'drawings', 'fonts', 'share'] as const
 
-export const quoted = (text: string): string => `'${text.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replace(UNSEEN, space => `\\u{${space.codePointAt(0)!.toString(16)}}`)}'`
+const spelled = (text: string): string => text.replaceAll('\n', '\\n').replace(UNSEEN, space => `\\u{${space.codePointAt(0)!.toString(16)}}`)
+export const quoted = (text: string): string => `'${spelled(text.replace(/[\\']/g, '\\$&'))}'`
+/** A string that has something else put into it. */
+export const templated = (pieces: readonly (string | { readonly is: string })[]): string => `\`${pieces.map(piece => (typeof piece === 'string' ? spelled(piece.replace(/[\\`]|\$(?=\{)/g, '\\$&')) : `\${${piece.is}}`)).join('')}\``
 const isName = (key: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(key)
 export function valued(value: Value): string {
   if (value instanceof Said) return value.code
@@ -23,11 +33,16 @@ export function valued(value: Value): string {
 export const worded = (text: string): string => (/[{}<>&\n]|^\s|\s$|\s{2}/.test(text) || text.search(UNSEEN) >= 0 ? `{${quoted(text)}}` : text)
 /** What is given to an element as text. */
 export const told = (text: string): string => (/["\\\n&]/.test(text) || text.search(UNSEEN) >= 0 ? `{${quoted(text)}}` : `"${text}"`)
+export const giving = (name: string, value: Value): string => `${name}=${typeof value === 'string' ? told(value) : `{${valued(value)}}`}`
 const SHORT = 100
 /** An element with what stands in it: in one line where that is short. */
-export function element(name: string, given: readonly (string | false | undefined)[], held: Code = []): Code {
-  const head = [name, ...given.filter(Boolean)].join(' '), [only, second] = held
-  if (!held.length) return [`<${head} />`]
-  if (only !== undefined && second === undefined && !only.startsWith('<') && head.length + only.length < SHORT) return [`<${head}>${only}</${name}>`]
-  return [`<${head}>`, ...indented(held), `</${name}>`]
+export function element(name: string, given: readonly (string | Code | false | undefined)[], held: Code = []): Code {
+  const all = given.filter(one => one !== undefined && one !== false), head = [name, ...all].join(' '), [only, second] = held
+  // Each thing that it is given has a line of its own where they are long together.
+  const isLong = all.some(one => typeof one !== 'string') || (all.length > 1 && head.length > SHORT), opened = isLong ? [`<${name}`, ...indented(all.flat())] : undefined
+  if (!held.length) return opened ? [...opened, '/>'] : [`<${head} />`]
+  if (!opened && only !== undefined && second === undefined && !only.startsWith('<') && head.length + only.length < SHORT) return [`<${head}>${only}</${name}>`]
+  return [...(opened ? [...opened, '>'] : [`<${head}>`]), ...indented(held), `</${name}>`]
 }
+/** What a view gives back. */
+export const returned = (code: Code): Code => (code.length === 1 ? [`return ${code[0]}`] : ['return (', ...indented(code), ')'])

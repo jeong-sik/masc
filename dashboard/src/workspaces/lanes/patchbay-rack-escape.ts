@@ -41,6 +41,8 @@ export function useRackEscape(input: RackEscapeInput): void {
     const onKey = (event: KeyboardEvent) => {
       // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
       if (!isDismissEscape(event) || yields) return
+      // The native comparison dialog owns Escape even if the key targets body.
+      if (document.querySelector('dialog[data-pb-version-review][open]')) return
       if (sheetOpened) {
         // Keep Escape in this layer while the save is pending, including
         // the browser's default cancel action on a held key.

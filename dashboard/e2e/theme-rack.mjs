@@ -379,9 +379,12 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   await comparison.getByTestId('pb-version-compare').click()
   const from = office.cables[0].fromJack
   await comparison.getByTestId('pb-version-source').selectOption(from)
-  await comparison.getByTestId('recipe-trial-run').click()
+  const runTrial = comparison.getByTestId('recipe-trial-run')
+  await runTrial.focus()
+  await page.keyboard.press('Enter')
   const result = comparison.getByTestId('pb-version-results')
   await result.waitFor()
+  assert.ok(await runTrial.evaluate(el => document.activeElement === el))
   assert.equal(received.length, 1)
   const [{ req, body }] = received
   assert.equal(req.headers()['x-masc-expected-user-id'], 'example')

@@ -135,7 +135,7 @@ export function ServerEvent({ trial, from, scope, ports, patch, before, revision
     ${!turn && (context === 'member' || (owner?.kind === 'keeper' && context === 'fixed')) && html`
       <p>승인 예시는 작업에 연결되지 않은 가상 도구 요청입니다.</p>
     `}
-    <button type="button" className="pb-btn" data-testid="recipe-trial-run" onClick=${test} disabled=${loading || !complete}>
+    <button type="button" className="pb-btn" data-testid="recipe-trial-run" onClick=${test} disabled=${!complete} aria-disabled=${loading}>
       ${loading ? '시험 중…' : before ? '같은 사건으로 비교' : canScope && goal ? '목표 연결 유무 비교' : '이 사건 시험'}
     </button>
     ${error && html`<p role="alert" className="pb-recipe-warn">${error}</p>`}

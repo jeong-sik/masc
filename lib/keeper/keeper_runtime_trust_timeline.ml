@@ -58,19 +58,49 @@ let severity_of_outcome = function
   | Rested -> "warn"
 ;;
 
-let severity_of_tool_call = function
-  | Tool_result.Recorded_succeeded -> "ok"
-  | Tool_result.Recorded_failed -> "bad"
-  | Tool_result.Recorded_deferred | Tool_result.Recorded_unsettled
-  | Tool_result.Recorded_malformed ->
-      "warn"
+(* The compact event also reaches readers without access to the Keeper's
+   words. In particular, a background request's address stays in the ledger. *)
+let command_summary : Keeper_command_result.t -> string = function
+  | Process status -> "process " ^ Process_exit_text.of_status status
+  | Timed_out (Default seconds | Named_by_caller seconds) ->
+    Printf.sprintf "timed out (limit %gs)" seconds
+  | Started _ -> "started in the background"
+  | Effect_unknown -> "command effect unknown"
+  | Unknown -> "command outcome unknown"
+;;
 
-let outcome_word_of_tool_call = function
-  | Tool_result.Recorded_succeeded -> "succeeded"
-  | Tool_result.Recorded_failed -> "failed"
-  | Tool_result.Recorded_deferred -> "deferred"
-  | Tool_result.Recorded_unsettled -> "outcome unknown"
-  | Tool_result.Recorded_malformed -> "outcome unreadable"
+let completed_command row command =
+  let summary = command_summary command in
+  let settlement = Keeper_tool_settlement.of_command command in
+  let wire =
+    Keeper_row_facts.unique_string "wire_outcome" row
+    |> Option.map Tool_result.tool_call_outcome_of_string
+  in
+  match wire with
+  | Some (Ok Tool_result.Error) -> summary ^ " · reply failed", "bad"
+  | Some (Ok Tool_result.Ok) ->
+    summary, (match settlement with Succeeded -> "ok" | Failed -> "bad" | Unsettled -> "warn")
+  | Some (Ok Tool_result.Unknown | Error _) | None ->
+    summary ^ " · reply unconfirmed",
+    (match settlement with Failed -> "bad" | Succeeded | Unsettled -> "warn")
+;;
+
+let tool_call_report ~tool row =
+  let command () = Keeper_command_result.of_evidence ~tool (Some row) in
+  match Tool_result.recorded_call_outcome row with
+  | Recorded_succeeded ->
+    (match command () with
+     | None -> "succeeded", "ok"
+     | Some result -> completed_command row result)
+  | Recorded_failed ->
+    (match command () with
+     | None | Some Unknown -> "failed", "bad"
+     | Some ((Process _ | Timed_out _ | Started _ | Effect_unknown) as result) ->
+       "call failed · " ^ command_summary result, "bad")
+  | Recorded_deferred -> "deferred", "warn"
+  | Recorded_unsettled -> "outcome unknown", "warn"
+  | Recorded_malformed -> "outcome unreadable", "warn"
+;;
 
 (* Severities follow how the writer already treats each event: [Log.Keeper.error]
    at the site becomes "bad", [Log.Keeper.warn] becomes "warn", and the paths
@@ -110,8 +140,7 @@ let timeline_call json =
   | Some ts_unix, Some tool_name ->
       let trace = Keeper_row_facts.trace_id json in
       let turn = Keeper_row_facts.turn_number "keeper_turn_id" json in
-      let outcome = Tool_result.recorded_call_outcome json in
-      let outcome_word = outcome_word_of_tool_call outcome in
+      let outcome_word, severity = tool_call_report ~tool:tool_name json in
       let duration_ms = json_float_opt_member "duration_ms" json in
       let summary =
         match duration_ms with
@@ -126,7 +155,7 @@ let timeline_call json =
            ~goal_ids:(goal_ids_of_json json)
            ~ts_unix ~kind:"tool_call"
            ~title:(Printf.sprintf "Tool · %s" tool_name)
-           ~summary ~severity:(severity_of_tool_call outcome) ()
+           ~summary ~severity ()
       in
       Ok { event; trace; turn; at = ts_unix }
   | None, _ -> Error "tool call has no displayable timestamp"

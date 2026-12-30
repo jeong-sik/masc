@@ -60,42 +60,47 @@ let on_one_line text =
   |> String.concat " "
 ;;
 
-let instruction_skill_row
-      ~(available_list : Skill_source_config.available_list)
-      (skill : instruction_skill)
-  =
-  let name = skill.reference.identity.name in
-  match available_list with
-  | Names -> name
-  | Names_and_descriptions -> Printf.sprintf "%s: %s" name (on_one_line skill.description)
-;;
-
 let instruction_skill_description
-      ~available_list
+      ~(available_list : Skill_source_config.available_list)
       (instruction_skills : instruction_skill list)
   =
-  let listed =
-    instruction_skills
-    |> List.map (instruction_skill_row ~available_list)
-    (* Only the rendered list belongs to the cache prefix. Keep the catalog
-       and name resolution in source order, including ambiguous names. *)
-    |> List.sort String.compare
-    |> String.concat "\n"
+  let with_rows row =
+    let listed =
+      instruction_skills
+      |> List.map row
+      (* Only the rendered list belongs to the cache prefix. Keep the catalog
+         and name resolution in source order, including ambiguous names. *)
+      |> List.sort String.compare
+      |> String.concat "\n"
+    in
+    skill_tool_schema.description ^ "\n\nAvailable:\n" ^ listed
   in
-  skill_tool_schema.description ^ "\n\nAvailable:\n" ^ listed
+  let name (skill : instruction_skill) = skill.reference.identity.name in
+  match available_list with
+  | Deferred -> skill_tool_schema.description
+  | Names -> with_rows name
+  | Names_and_descriptions ->
+    with_rows (fun skill -> Printf.sprintf "%s: %s" (name skill) (on_one_line skill.description))
 ;;
 
-(* A refusal names what the call could have meant and nothing else. The whole
-   list is already in the description. Of 56 refusals on 2026-11-21..27, 49
-   printed every reference the Keeper carried: 10,418 to 13,685 bytes each,
-   13,551 at the median. *)
-let carried_names_text (instruction_skills : instruction_skill list) =
-  match instruction_skills with
-  | [] -> "(none)"
-  | skills ->
-    String.concat
-      ", "
-      (List.map (fun (skill : instruction_skill) -> skill.reference.identity.name) skills)
+(* A typo must not put the entire inventory back into the next request.
+   A stale pin still returns the matching reference, never unrelated rows. *)
+let discovery_hint
+      ~(available_list : Skill_source_config.available_list)
+      (instruction_skills : instruction_skill list)
+  =
+  match available_list with
+  | Deferred -> "Search for the task or name with keeper_capability_search."
+  | Names | Names_and_descriptions ->
+    let names =
+      match instruction_skills with
+      | [] -> "(none)"
+      | skills ->
+        String.concat
+          ", "
+          (List.map (fun (skill : instruction_skill) -> skill.reference.identity.name) skills)
+    in
+    "this keeper carries: " ^ names
 ;;
 
 (* Each reference prints as the [identity] and [content_revision] a call
@@ -113,8 +118,8 @@ let references_text (skills : instruction_skill list) =
        skills)
 ;;
 
-(* What a call says about the Skill it reads. [name] is the row of the
-   Available list. The other fields narrow it: each one the call wrote is
+(* [name] identifies a Skill in the frozen catalog. The other fields narrow
+   it: each one the call wrote is
    compared with the carried Skill's own, and one left out is not compared.
 
    The three parsers behind [Skill_reference.identity] and [content_revision]
@@ -366,10 +371,9 @@ let make_instruction_skill_tool
                  ~class_:Tool_result.Workflow_rejection
                  ~start_time
                  (Printf.sprintf
-                    "keeper_skill reads the Skill named by identity.name, one row of \
-                     the Available list. source_id, package_id and content_revision \
-                     are optional strings. This keeper carries: %s"
-                    (carried_names_text instruction_skills))
+                    "Pass the Skill name in identity.name. source_id, package_id and \
+                     content_revision are optional strings. %s"
+                    (discovery_hint ~available_list instruction_skills))
              | Error Duplicate_resource_path ->
                Tool_result.make_err
                  ~tool_name:name
@@ -552,9 +556,9 @@ let make_instruction_skill_tool
                      with
                      | [] ->
                        Printf.sprintf
-                         "%s; this keeper carries: %s"
+                         "%s; %s"
                          (uncarried_skill_text ~skill_row_for_name selector.name)
-                         (carried_names_text instruction_skills)
+                         (discovery_hint ~available_list instruction_skills)
                      | _ :: _ as named when List.exists listed named ->
                        Printf.sprintf
                          "a Skill named %s is carried, and it does not have every \

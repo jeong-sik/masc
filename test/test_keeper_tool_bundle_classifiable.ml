@@ -1292,7 +1292,6 @@ let check_listed_row ?skills_lines ~expected_row () =
 ;;
 
 let test_the_skill_tool_lists_rows_as_the_workspace_chose () =
-  check_listed_row ~expected_row:"gate-instruction" ();
   check_listed_row
     ~skills_lines:"available-list = \"names\"\n"
     ~expected_row:"gate-instruction"
@@ -1303,48 +1302,103 @@ let test_the_skill_tool_lists_rows_as_the_workspace_chose () =
     ()
 ;;
 
+(* Exercise the same resident tools the agent receives. A denied discovery
+   handler still permits the selection to be found by its listed names. *)
+let test_discovery_without_search_lists_only_selected_names () =
+  with_bundle_tools ~agent_core:true ~tool_deny:[ "keeper_capability_search" ]
+    ~skill_names:(Some [ "gate-instruction" ])
+  @@ fun _ _ _ () _ tools ->
+  let find name =
+    List.find_opt (fun (tool : Agent_core.Tool.t) -> String.equal name tool.schema.name) tools
+  in
+  check bool "the denied tool stays out of the agent" true
+    (Option.is_none (find "keeper_capability_search"));
+  match find Keeper_instruction_skill.skill_tool_name with
+  | None -> fail "denying search also removed the reader"
+  | Some reader ->
+    check bool "the selected name is discoverable without search" true
+      (contains ~needle:"gate-instruction" reader.schema.description);
+    check bool "the fallback respects the Keeper selection" false
+      (contains ~needle:"gate-other" reader.schema.description);
+    let served =
+      run_tool reader (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
+    in
+    check bool "the visible name is directly readable" true
+      (contains ~needle:"distinctive gate-instruction body" served)
+;;
+
 (* The point of the tool is that a body reaches the keeper. A tool that is on
    the surface and classifiable but answers nothing would pass every other
    assertion here. *)
 let test_the_skill_tool_serves_the_body () =
-  with_bundle_tools (fun _config _meta _snapshot () _surface tools ->
-    match
-      List.find_opt
-        (fun (tool : Agent_core.Tool.t) ->
-           String.equal tool.schema.name
-             Keeper_instruction_skill.skill_tool_name)
-        tools
-    with
-    | None -> fail "the instruction skill put no tool on the surface"
-    | Some tool ->
-      check bool "the description names the skill it can serve" true
-        (contains ~needle:"gate-instruction" tool.schema.description);
-      let reference = instruction_reference () in
-      let served = run_tool tool (Skill_reference.to_yojson reference) in
-      check bool "asking by exact reference returns the body" true
-        (contains ~needle:"distinctive gate-instruction body" served);
-      let served_again =
-        run_tool
-          ~tool_use_id:"bundle-instruction-activation-second"
-          tool
-          (Skill_reference.to_yojson reference)
-      in
-      check bool "second invocation also returns the body" true
-        (contains ~needle:"distinctive gate-instruction body" served_again);
-      let stale =
-        Skill_reference.make
-          ~identity:reference.identity
-          ~content_revision:
-            (Skill_reference.content_revision_of_source_text "stale body")
-      in
-      let missing = run_tool tool (Skill_reference.to_yojson stale) in
-      check bool "a revision the turn does not carry under that name is refused" true
-        (contains ~needle:"it does not have every field the call wrote" missing);
-      check bool "and the refusal prints the revision it does carry" true
-        (contains
-           ~needle:
-             (Skill_reference.content_revision_to_string reference.content_revision)
-           missing))
+  with_bundle_tools ~agent_core:true (fun config _meta _snapshot () _surface tools ->
+    let find name =
+      match List.find_opt (fun (t : Agent_core.Tool.t) -> String.equal t.schema.name name) tools with
+      | None -> failf "missing resident tool %s" name
+      | Some tool -> tool
+    in
+    let tool = find Keeper_instruction_skill.skill_tool_name in
+    let search = find "keeper_capability_search" in
+    let no_inventory message =
+      List.iter
+        (fun needle ->
+           check bool ("not sent before discovery: " ^ needle) false (contains ~needle message))
+        [ "gate-instruction"; "gate-other"; "what the gate reads"; "distinctive gate-instruction body" ]
+    in
+    no_inventory tool.schema.description;
+    let typo =
+      run_tool ~tool_use_id:"unknown-skill" tool
+        (`Assoc [ "identity", `Assoc [ "name", `String "absent-skill" ] ])
+    in
+    no_inventory typo;
+    check bool "an unknown name points back to the resident search tool" true
+      (contains ~needle:search.schema.name typo);
+    let found =
+      run_tool ~tool_use_id:"find-skill-by-purpose" search
+        (`Assoc [ "query", `String "what the gate reads" ])
+      |> decode_tool_json ~base_path:config.base_path
+    in
+    let row =
+      Yojson.Safe.Util.(found |> member "matches" |> to_list)
+      |> List.find_opt (fun hit ->
+           Yojson.Safe.Util.member "invocation_name" hit = `String tool.schema.name)
+    in
+    let reference = instruction_reference () in
+    let discovered =
+      match row with
+      | None -> fail "the description no longer discovers the callable Skill"
+      | Some hit ->
+        Yojson.Safe.Util.(hit |> member "candidate" |> member "capability" |> member "reference")
+    in
+    check bool "search returns the exact frozen reference" true
+      (Yojson.Safe.equal discovered (Skill_reference.to_yojson reference));
+    check bool "search does not deliver the body" false
+      (contains ~needle:"distinctive gate-instruction body" (Yojson.Safe.to_string found));
+    let served = run_tool tool discovered in
+    check bool "the discovered reference returns the body" true
+      (contains ~needle:"distinctive gate-instruction body" served);
+    let served_again =
+      run_tool
+        ~tool_use_id:"bundle-instruction-activation-second"
+        tool
+        (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
+    in
+    check bool "a known name reads directly without a pin" true
+      (contains ~needle:"distinctive gate-instruction body" served_again);
+    let stale =
+      Skill_reference.make
+        ~identity:reference.identity
+        ~content_revision:
+          (Skill_reference.content_revision_of_source_text "stale body")
+    in
+    let missing = run_tool tool (Skill_reference.to_yojson stale) in
+    check bool "a revision the turn does not carry under that name is refused" true
+      (contains ~needle:"it does not have every field the call wrote" missing);
+    check bool "and the refusal prints the revision it does carry" true
+      (contains
+         ~needle:
+           (Skill_reference.content_revision_to_string reference.content_revision)
+         missing))
 ;;
 
 (* The production bundle hands [keeper_skill] the Skills a [skills] names
@@ -1353,6 +1407,7 @@ let test_the_skill_tool_serves_the_body () =
    bundle that stops passing them fails here. *)
 let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
   with_bundle_tools
+    ~skills_lines:"available-list = \"names\"\n"
     ~skill_names:(Some [ "gate-other" ])
     (fun _config _meta _snapshot () _surface tools ->
        match
@@ -1363,8 +1418,8 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
        with
        | None -> fail "the selected Skills put no keeper_skill tool on the surface"
        | Some tool ->
-         check bool "the Available list leaves the unselected Skill out" false
-           (List.mem "gate-instruction" (available_rows tool.schema.description));
+         check (list string) "only the selection is listed" [ "gate-other" ]
+           (available_rows tool.schema.description);
          let served =
            run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
          in
@@ -1672,6 +1727,8 @@ let () =
             test_attached_discovery_does_not_load_or_widen
         ; test_case "restricted discovery has no attached service tools" `Quick
             test_restricted_discovery_excludes_attached_tools
+        ; test_case "a Keeper without search can still find selected Skills" `Quick
+            test_discovery_without_search_lists_only_selected_names
         ; test_case "the skill tool serves the body" `Quick
             test_the_skill_tool_serves_the_body
         ; test_case "the skill tool lists rows as the workspace chose" `Quick

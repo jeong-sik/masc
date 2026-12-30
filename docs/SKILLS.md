@@ -95,8 +95,7 @@ description: Walk the release checklist before shipping.
   원문을 그대로 보여 주지만 정책 상태로 해석하지 않는다.
 - frontmatter가 잘못된 스킬은 snapshot에서 거부된다. Task가 해소할 수 없는 exact
   reference를 지명하면 admission이 typed 오류를 반환한다.
-- 본문은 frozen snapshot bytes로 보존된다. Keeper는 `keeper_skill`에 Available 목록의
-  이름을 넘겨 본문을 받는다. `source_id`·`package_id`·`content_revision`을 함께 쓰면
+- 본문은 frozen snapshot bytes로 보존된다. Keeper는 `keeper_skill`에 정확한 호출 이름을 넘겨 본문을 받는다. `source_id`·`package_id`·`content_revision`을 함께 쓰면
   그 값이 정확히 맞는 Skill만 읽고, 하나라도 다르면 거절한다.
 
 ## 2. Skill 로 둘 것과 Tool 로 둘 것
@@ -115,7 +114,8 @@ description: Walk the release checklist before shipping.
 
 ## 3. Keeper별 Skill 표면과 지시 스킬
 
-Keeper별 Skill 표면은 Keeper profile의 `[keeper.skills]`가 정한다.
+각 Keeper의 검색 결과에서 활성 상태로 표시할 스킬은 프로필의 `[keeper.skills]`가 정한다.
+선택에서 빠진 스킬이 검색 결과에 나오면 `outside_skill_surface`로 표시되고 `invocation_name`은 비어 있다.
 
 ```toml
 [keeper.skills]
@@ -144,25 +144,35 @@ names = ["release-checklist", "memory-probe"]
 
 ### 지시 스킬 (instruction)
 
-keeper 는 `keeper_skill` 도구 설명의 Available 목록에서 이름을 골라 본문을 연다.
-턴에 실리는 스킬은 Keeper 카탈로그가 정한다.
-지시 본문은 전용 `keeper_skill`이 서빙하므로 파일시스템 `Read` 도구 유무와는 무관하다.
+서버는 발행할 때 선택된 문서를 검증하고 턴이 시작될 때 카탈로그를 고정한다.
+읽을 수 있는 스킬이 있으면 `keeper_skill` 도구가 제공된다.
+모델은 본문이 필요할 때 이 도구를 호출하고, 부속 파일이 필요하면 `file`로 경로를 지정한다.
+별도의 파일시스템 `Read` 도구는 필요 없다.
 
 ### 발견 → 읽기
 
-이름을 모르면 `keeper_capability_search` 로 작업에 맞는 이름과 설명을 검색한다.
-검색은 해당 턴의 고정된 카탈로그를 대상으로 하며, 도구를 로드하거나 실행하지 않는다.
-`availability` 와 설명을 읽고, 실행 가능한 결과의 `invocation_name` 을 사용한다.
-이름을 이미 알면 검색을 거치지 않아도 된다.
+이름을 모르면 `keeper_capability_search`에서 이름이나 설명을 검색한다.
+검색은 이번 턴에 고정된 카탈로그에서 수행한다. 본문을 열거나 스킬을 실행하지 않는다.
 
-`keeper_skill` 도구 설명의 Available 목록은 기본이 이름만 싣는다. 설명은
-`keeper_capability_search` 결과에 실린다. 행에 `이름: 설명`을 싣고 싶으면
-`runtime.toml`의 `[skills]` 아래, 첫 `[[skills.sources]]` 앞에
-`available-list = "names-and-descriptions"`를 쓴다. 값은 `"names"`(키가 없을 때의
-기본값)와 `"names-and-descriptions"` 둘뿐이고, 다른 값은 `[skills]` 표 전체를
-거절한다. 대시보드에서 저장하거나 `POST /api/v1/skills/refresh`를 부르면 재시작
-없이 각 Keeper의 다음 턴부터 바뀐다. 이 키를 `[[skills.sources]]` 줄 아래에 쓰면 그
-source의 필드로 읽혀 `[skills]` 표 전체가 거절된다.
+1. 검색 결과에서 `invocation_name`이 `keeper_skill`이고 `candidate.capability.availability`가
+   `active`인 항목을 고른다.
+2. `candidate.capability.reference.identity`를 `keeper_skill`의 `identity`에 넘긴다.
+   특정 판본을 지정할 때는 같은 참조의 `content_revision`도 함께 보낸다.
+3. 이름을 이미 알고 있다면 바로 `{"identity":{"name":"release-checklist"}}`로 읽는다.
+
+`runtime.toml`의 `[skills]` 아래에 `available-list`를 설정할 수 있다.
+`[[skills.sources]]`나 `[[skills.marketplaces]]`보다 위에 둔다.
+
+| 값 | 턴 시작 시 `keeper_skill` 설명에 포함되는 내용 |
+|---|---|
+| `"deferred"` 또는 키 생략 | 읽는 방법만 제공한다. 검색 도구가 허용되지 않으면 선택된 이름만 제공한다. |
+| `"names"` | 선택된 이름 |
+| `"names-and-descriptions"` | 선택된 이름과 설명 |
+
+이 설정은 표시 방식만 바꾼다. `names = []`인 Keeper는 여전히 읽기 도구를 받지 않는다.
+기존 파일에 `available-list = "names"`가 명시돼 있으면 그 설정을 유지한다.
+검색할 때만 이름을 받으려면 `"deferred"`로 바꾸거나 키를 지운다.
+설정을 대시보드에서 저장하거나 `POST /api/v1/skills/refresh`를 호출하면 다음 턴부터 적용된다.
 
 기본 검색은 입력 전체를 하나의 literal phrase로 찾는다. 하이픈이 있는 이름도
 `{"query":"verify-before-claiming-done"}`처럼 그대로 넘긴다. 따옴표나 `OR`도 검색할

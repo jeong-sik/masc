@@ -338,8 +338,12 @@ let test_instruction_description_changes_digest () =
    moves with it. *)
 let test_available_list_reaches_the_tool_surface () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
-  let project_with skills_lines =
-    let snapshot = skill_snapshot ?skills_lines () in
+  let project_with ?(extra = []) skills_lines =
+    let snapshot =
+      configured_snapshot ?skills_lines
+        ~source_id:"fixture-catalog" ~anchor:"base-path" ~path:"skills"
+        (("guide", instruction_skill "guide") :: extra)
+    in
     match
       project
         ~snapshot
@@ -350,12 +354,26 @@ let test_available_list_reaches_the_tool_surface () =
     | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
   in
   let names_only = project_with (Some "available-list = \"names\"\n") in
-  let absent = project_with None in
+  let default = project_with None in
   let with_descriptions = project_with (Some names_and_descriptions_line) in
-  check int
-    "an absent key lists names like \"names\""
-    names_only.skill_tool_surface_bytes
-    absent.skill_tool_surface_bytes;
+  let extra =
+    List.init 999 (fun i ->
+      let name = Printf.sprintf "external-%d" i in
+      name, instruction_skill ~description:"Installed from another package" name)
+  in
+  let large = project_with ~extra (Some "available-list = \"deferred\"\n") in
+  check int "the larger catalog really reaches the turn"
+    (1 + List.length extra) (List.length large.instruction_skills);
+  check bool "the reader is still offered"
+    true (large.skill_tool_surface_bytes > 0 && Option.is_some large.tool_surface_sha256);
+  check int "a thousand Skills cost the same schema bytes as one"
+    default.skill_tool_surface_bytes large.skill_tool_surface_bytes;
+  check bool "inventory growth preserves the official client tool prefix"
+    true (default.tool_surface_sha256 = large.tool_surface_sha256);
+  check bool "inventory growth still changes the frozen Skill snapshot"
+    true (default.skill_snapshot_revision <> large.skill_snapshot_revision);
+  check bool "a requested name list is distinct from deferred discovery"
+    true (default.skill_tool_surface_bytes < names_only.skill_tool_surface_bytes);
   check int
     "descriptions cost exactly \": \" and the description"
     (String.length (": " ^ default_description))
@@ -390,7 +408,7 @@ let test_listing_needs_the_setting () =
          rows
      with
      | Ok (Some (Skill_source_config.Names_and_descriptions, listed)) -> listed == rows
-     | Ok (Some (Skill_source_config.Names, _)) | Ok None | Error _ -> false);
+     | Ok (Some ((Skill_source_config.Deferred | Names), _)) | Ok None | Error _ -> false);
   check bool "Skills without a setting are the missing-setting error" true
     (match Keeper_instruction_skill.listing ~available_list:None rows with
      | Error error -> error = Keeper_instruction_skill.available_list_missing

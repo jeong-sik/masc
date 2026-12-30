@@ -26,10 +26,12 @@ type source = private
   }
 
 type available_list =
+  | Deferred
   | Names
   | Names_and_descriptions
 [@@deriving enumerate]
-(** What one row of the [keeper_skill] Available list carries. *)
+(** How a Keeper discovers instruction Skills. [Deferred] keeps names out of
+    the reader's schema when the turn can search the frozen inventory. *)
 
 type t = private
   { resource_read_max_bytes : resource_read_max_bytes option
@@ -158,7 +160,7 @@ val available_list_key : string
 (** ["skills.available-list"]. *)
 
 val available_list_to_string : available_list -> string
-(** The spelling [runtime.toml] uses: ["names"], ["names-and-descriptions"]. *)
+(** The spelling [runtime.toml] uses: ["deferred"], ["names"], ["names-and-descriptions"]. *)
 val to_yojson : t -> Yojson.Safe.t
 (** Canonical Skill-only projection used for configuration revisions and
     observation. Source order is preserved. *)

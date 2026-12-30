@@ -5,11 +5,14 @@ Find a Tool or Skill for the task when you do not know its exact name. Search \
 the names and descriptions in this turn's frozen capability inventory, including \
 tools from attached services selected for this Keeper. Inspect \
 each match's availability, description and invocation_name before choosing it. \
-For an Instruction Skill, pass reference.identity as keeper_skill identity; \
-optionally pass reference.content_revision as content_revision to pin the revision. \
+For an active Instruction Skill, pass candidate.capability.reference.identity \
+as keeper_skill identity. Optionally pin its revision by passing \
+candidate.capability.reference.content_revision as content_revision. \
 Do not pass a reference argument. Search does not load schemas or execute candidates. If only the \
 name of a chosen tool is listed for you, load that exact name before calling \
 it. Unavailable candidates cannot be invoked through this search."""
+# Skill discovery is available before any schema load.
+defer_loading = false
 
 [[params]]
 name = "query"

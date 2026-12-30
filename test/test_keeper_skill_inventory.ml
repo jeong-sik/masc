@@ -89,7 +89,7 @@ let test_available_list_follows_the_config_state () =
     | Some value -> Skill_source_config.available_list_to_string value
     | None -> "none"
   in
-  check string "an absent key lists names" "names" (shape (available_list_of (configured "")));
+  check string "an absent key defers discovery" "deferred" (shape (available_list_of (configured "")));
   check string
     "names-and-descriptions"
     "names-and-descriptions"

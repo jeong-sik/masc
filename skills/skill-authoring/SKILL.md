@@ -21,11 +21,10 @@ Prefer the direct tool for one call.
 
 ## 2. What the Keeper sees
 
-`keeper_capability_search` shows the frontmatter `description`. The
-`keeper_skill` Available list shows the name, and the description too when this
-workspace lists descriptions. Choose a name that says what the Skill is for: it
-may be all a Keeper reads before deciding to open it. The Keeper opens the body
-with `keeper_skill`.
+The Keeper can find a Skill by its name or frontmatter `description` with
+`keeper_capability_search`. Include words from the tasks the Skill handles.
+By default the reader lists no names. A workspace may show names or names and
+descriptions up front. The Keeper reads a body by exact name with `keeper_skill`.
 To pin the source and revision, pass `reference.identity` as `identity` and
 `reference.content_revision` as `content_revision` from the Task reference or
 capability search result.

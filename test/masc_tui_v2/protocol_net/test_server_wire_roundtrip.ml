@@ -2357,15 +2357,39 @@ let test_task_cancel_roundtrip () =
       (match commit (`Assoc [ ("task_id", `String "task-001") ]) with
       | Error _ -> ()
       | Ok _ -> Alcotest.fail "a cancel without expected_workspace committed");
-      match
-        commit
-          (Wire_tasks.encode_task_cancel ~task_id:"task-001"
-             ~reason:(Some "wrong scope") ~expected_workspace)
-      with
-      | Ok outcome ->
-          Alcotest.(check bool)
-            "the cancel commits instead of a no-op" false outcome.Workspace.noop
-      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
+      let task_id = "task-001" in
+      let cancel () =
+        match commit (Wire_tasks.encode_task_cancel ~task_id
+                         ~reason:(Some "wrong scope") ~expected_workspace) with
+        | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+        | Ok receipt -> receipt
+      in
+      let first = cancel () in
+      let retry = cancel () in
+      Alcotest.(check bool) "a retry sees the existing cancellation" true
+        (Wire_tasks.decode_task_cancel ~task_id first = Ok Wire_tasks.Cancellation_committed
+         && Wire_tasks.decode_task_cancel ~task_id retry = Ok Wire_tasks.Previously_cancelled);
+      Alcotest.(check bool) "cancellation cannot settle a different Task or Goal link" true
+        (Result.is_error (Wire_tasks.decode_task_cancel ~task_id:"task-002" first)
+         && Result.is_error (Wire_tasks.decode_task_link_goal ~task_id ~goal_id:"g" first));
+      let linked =
+        `Assoc [ "ok", `Bool true; "task_id", `String task_id; "goal_id", `String "g" ] in
+      Alcotest.(check bool) "link requires both identities" true
+        (Result.is_ok (Wire_tasks.decode_task_link_goal ~task_id ~goal_id:"g" linked)
+         && Result.is_error (Wire_tasks.decode_task_link_goal ~task_id ~goal_id:"another" linked));
+      let verification_id = "vrf-1" in
+      let verdict =
+        `Assoc [ "ok", `Bool true; "task_id", `String task_id; "verification_id", `String verification_id;
+                 "verdict", `String "approve"; "noop", `Bool false ] in
+      let check ~verification_id decision receipt =
+        Result.is_ok (Wire_verification.decode_verification_verdict ~task_id
+          ~verification_id ~verdict:decision receipt)
+      in
+      Alcotest.(check bool) "the decision is about one submission" true
+        (check ~verification_id Verdict_approve verdict
+         && not (check ~verification_id:"vrf-2" Verdict_approve verdict)
+         && not (check ~verification_id (Verdict_reject { reason = "missing proof" }) verdict)
+         && not (check ~verification_id Verdict_approve first)))
 
 (* The server receives the request at 09:00 on Friday in Seoul. A daily
    rule for that time must next run on Saturday, a weekday rule on Monday. *)
@@ -4107,7 +4131,7 @@ let () =
           Alcotest.test_case
             "prompt list -> savePromptOverride, deletePromptOverride" `Quick
             test_prompt_write_roundtrip;
-          Alcotest.test_case "task cancel body -> commit_operator_cancel_json"
+          Alcotest.test_case "operator Task receipt distinguishes cancellation, a retry, a link and a verdict"
             `Quick test_task_cancel_roundtrip;
           Alcotest.test_case "verification evidence query -> decode_verification_evidence"
             `Quick test_verification_evidence_roundtrip;

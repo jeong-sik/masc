@@ -258,8 +258,18 @@ let test_operator_verdict_boundary_is_reachable () =
         ~operator_id:"operator-test"
         request
     in
-    Alcotest.(check bool) "operator boundary commits verdict" true
-      (Result.is_ok committed);
+    (match committed with
+     | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
+     | Ok receipt ->
+         let open Yojson.Safe.Util in
+         Alcotest.(check string) "the submitted Task" request.task_id
+           (receipt |> member "task_id" |> to_string);
+         Alcotest.(check string) "the accepted submission" request.verification_id
+           (receipt |> member "verification_id" |> to_string);
+         Alcotest.(check string) "the committed verdict" "approve"
+           (receipt |> member "verdict" |> to_string);
+         Alcotest.(check bool) "the decision changed the Task" false
+           (receipt |> member "noop" |> to_bool));
     match find_task config "task-001" with
     | Some { task_status = Masc_domain.Done _; _ } -> ()
     | _ -> Alcotest.fail "operator boundary did not complete the task")

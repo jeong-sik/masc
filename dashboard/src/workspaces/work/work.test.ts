@@ -6344,7 +6344,7 @@ describe('workspaces/work', () => {
         })
       }
       if (url === '/api/v1/verification/verdict' && method === 'POST') {
-        return jsonResponse({ ok: true })
+        return jsonResponse({ ok: true, task_id: 'task-goalless-1', verification_id: 'vr-100', verdict: 'approve', noop: false })
       }
       if (operation === 'TaskVerificationRunsQuery') {
         return gqlTaskVerificationRun('task-goalless-1', 'vr-100', 'verifier-bot')

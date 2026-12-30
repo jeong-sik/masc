@@ -101,6 +101,11 @@ val encode_verification_verdict :
   Yojson.Safe.t
 (** Encode strict allowlist request body for [POST /api/v1/verification/verdict]. *)
 
+val decode_verification_verdict :
+  task_id:string -> verification_id:string -> verdict:operator_verdict ->
+  Yojson.Safe.t -> (unit, string) result
+(** The accepted verdict must belong to the submission the operator read. *)
+
 (** {1 Harness health and verification evidence} *)
 
 type harness_verdict_decision =

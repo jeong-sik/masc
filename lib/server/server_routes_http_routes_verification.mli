@@ -54,10 +54,11 @@ val add_routes :
 
 module For_testing : sig
   (** The route authenticates CanAdmin before calling this shared parser/commit.
-      Body actor overrides and missing workspace preconditions are refused. *)
+      Body actor overrides and missing workspace preconditions are refused.
+      A successful commit returns the same receipt the HTTP handler sends. *)
   val commit_operator_cancel_json :
     config:Workspace.config -> operator_id:string -> Yojson.Safe.t ->
-    (Workspace.transition_outcome, Masc_domain.masc_error) result
+    (Yojson.Safe.t, Masc_domain.masc_error) result
 
   val parse_operator_verdict_json :
     Yojson.Safe.t -> (operator_verdict_request, string) result
@@ -73,5 +74,5 @@ module For_testing : sig
     config:Workspace.config ->
     operator_id:string ->
     operator_verdict_request ->
-    (Workspace.transition_outcome, Masc_domain.masc_error) result
+    (Yojson.Safe.t, Masc_domain.masc_error) result
 end

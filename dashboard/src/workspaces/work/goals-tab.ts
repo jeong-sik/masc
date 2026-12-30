@@ -55,6 +55,7 @@ import {
   resourceCache, type FetchReason, type Observed,
 } from '../../core/resource-cache'
 import { apiMutate, type ApiError } from '../../core/transport'
+import { submitVerdict, taskWriteFailure } from './task-operation'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
 import { VerificationSubmission } from './verification-submission'
@@ -677,17 +678,16 @@ export function GoalsTab(props: GoalsTabProps) {
     }
     setOtherAction(`verif:${req.requestId}`)
     setActionFeedback(null)
-    const body: Record<string, unknown> = {
-      task_id: req.taskId,
-      verification_id: req.requestId,
-      verdict,
-    }
-    if (verdict === 'reject') body.reason = reason
-    const res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
+    const res = await submitVerdict(req.taskId, req.requestId, verdict, reason)
     if (!isEpochCurrent(epoch)) return
     setOtherAction(null)
     if (!res.ok) {
-      setActionFeedback({ kind: 'err', message: `검증 판정 실패: ${res.error.message}` })
+      const { message, reread } = taskWriteFailure('검증 판정', res.error)
+      setActionFeedback({ kind: 'err', message })
+      if (reread) {
+        resourceCache.invalidateTopic('verification')
+        void loadData('manual')
+      }
       return
     }
     setActionFeedback(null)

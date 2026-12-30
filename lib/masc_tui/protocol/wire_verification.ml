@@ -230,13 +230,29 @@ let decode_verification_snapshot json =
         }
     }
 
+let verdict_name = function
+  | Verdict_approve -> "approve"
+  | Verdict_reject _ -> "reject"
+
+let decode_verification_verdict ~task_id ~verification_id ~verdict json =
+  let* ok = required_bool_field json "ok" in
+  let* noop = required_bool_field json "noop" in
+  let* task = required_string_field json "task_id" in
+  let* submission = required_string_field json "verification_id" in
+  let* decision = required_string_field json "verdict" in
+  if ok && not (noop || has_field json "error" || has_field json "error_code")
+     && String.equal task (String.trim task_id)
+     && String.equal submission (String.trim verification_id)
+     && String.equal decision (verdict_name verdict)
+  then Ok ()
+  else Error "Verdict not confirmed for this submission. Check the Task before retrying."
+
 let encode_verification_verdict ~task_id ~verification_id ~verdict ~notes =
-  (* Strict allowlist: [task_id; verification_id; verdict; reason; notes]. *)
   let verdict_fields =
-    match verdict with
-    | Verdict_approve -> [ ("verdict", `String "approve") ]
-    | Verdict_reject { reason } ->
-        [ ("verdict", `String "reject"); ("reason", `String reason) ]
+    ("verdict", `String (verdict_name verdict)) ::
+    (match verdict with
+     | Verdict_approve -> []
+     | Verdict_reject { reason } -> [ "reason", `String reason ])
   in
   let notes_field =
     match notes with None -> [] | Some n -> [ ("notes", `String n) ]

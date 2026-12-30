@@ -90,6 +90,11 @@ val encode_task_cancel :
 (** Body for [POST /api/v1/dashboard/tasks/cancel]: [task_id], the trimmed
     [reason] when it is not blank, and the required [expected_workspace]. *)
 
+type cancellation = Cancellation_committed | Previously_cancelled
+
+val decode_task_cancel :
+  task_id:string -> Yojson.Safe.t -> (cancellation, string) result
+
 type task_transition_action =
   | Task_claim
   | Task_start
@@ -123,6 +128,9 @@ val encode_task_transition :
 val encode_task_link_goal :
   goal_id:string -> expected_workspace:Wire_common.expected_workspace -> Yojson.Safe.t
 (** Strict 2-field allowlist body for [POST /api/v1/tasks/:task_id/link-goal]. *)
+
+val decode_task_link_goal :
+  task_id:string -> goal_id:string -> Yojson.Safe.t -> (unit, string) result
 
 val decode_tasks_graphql : Yojson.Safe.t -> (task list, string) result
 (** Decode a [GET /graphql?query=...] response for {!Tasks_graphql_query.query}

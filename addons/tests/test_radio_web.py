@@ -2112,7 +2112,11 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         clip = await self.client.get(url)
         self.assertEqual(clip.status, 200)
         self.assertEqual(clip.headers.get("Cache-Control"), "no-store")
-        inline = await self.client.get(check)
+        forwarded = {"X-Forwarded-Host": "radio.example"}
+        inline, plain = await asyncio.gather(
+            self.client.get(check, headers=forwarded), self.client.get("/on-air?ch=main", headers=forwarded),
+        )
+        self.assertNotIn("audio_base64", (await plain.json())["playing"]["backchannel"])
         self.assertEqual(inline.headers.get("Cache-Control"), "no-store")
         cue_data = (await inline.json())["playing"]["backchannel"]
         self.assertEqual(base64.b64decode(cue_data["audio_base64"], validate=True), await clip.read())
@@ -2526,6 +2530,82 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(song["duration"], 9)
             self.assertEqual(song["track"]["seconds"], self.track["seconds"])
             await self.air.tick(self.now)
+
+    async def test_public_burst_reads_once_per_channel_without_sharing_local_capabilities(self):
+        await self.air.speak(actor="host-a", channel="main", text="On air", consent=True)
+        await self.air.speak(actor="host-b", channel="cinema", text="At the movies", consent=True)
+        headers = {"Host": f"127.0.0.1:{self.port}", "X-Forwarded-Host": "radio.example"}
+        local = {"Host": headers["Host"]}
+        channels = ("main", "cinema")
+        cases = [
+            (path, channel, headers) for _ in range(4) for channel in channels for path in ("on-air", "station")
+        ] + [
+            ("station", "main", local),
+            ("on-air", "main", {**headers, "Authorization": "test"}),
+            ("on-air", "main", {**headers, "X-Radio-Agent": "test"}),
+            ("on-air", "main&cue=question", headers),
+        ]
+        start = asyncio.Event()
+        arrived = 0
+
+        @radio_web.web.middleware
+        async def release_together(request, handler):
+            nonlocal arrived
+            arrived += 1
+            if arrived == len(cases):
+                start.set()
+            await start.wait()
+            return await handler(request)
+
+        app = radio_web.build_app(
+            self.store, self.config, self.search, self.air, allowed_origin=self.origin, local_only=True,
+        )
+        app.middlewares.insert(0, release_together)
+        async with TestClient(TestServer(app)) as client, asyncio.timeout(10):
+            with (
+                patch.object(self.air, "public_on_air", wraps=self.air.public_on_air) as reads,
+                patch.object(self.air, "public_channel_schedule", wraps=self.air.public_channel_schedule) as schedules,
+            ):
+                replies = await asyncio.gather(*(
+                    client.get(f"/{path}?ch={cid}", headers=options) for path, cid, options in cases
+                ))
+                self.assertEqual(reads.call_count, 5)
+                self.assertEqual(schedules.call_count, 3)
+            for (path, cid, options), reply in zip(cases, replies, strict=True):
+                self.assertEqual(reply.status, 200)
+                self._assert_security_headers(reply)
+                data = await reply.json()
+                if path == "on-air":
+                    self.assertEqual(data["channel"]["id"], cid.split("&")[0])
+                    self.assertEqual(data["playing"]["text"], "At the movies" if cid == "cinema" else "On air")
+                else:
+                    self.assertEqual(data["selected_channel"], cid)
+                    self.assertEqual("live_voice" in data["capabilities"], options is local)
+            self.now += 0.25
+            later = await client.get("/on-air?ch=main", headers=headers)
+            self.assertEqual((await later.json())["now"], self.now)
+
+    async def test_waiting_snapshot_cannot_capture_polls_after_a_cut(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        headers = {"X-Forwarded-Host": "radio.example"}
+
+        async def wait(_channel, _now):
+            entered.set()
+            await release.wait()
+            return False
+
+        async with asyncio.timeout(5):
+            with patch.object(self.air, "wait_for_turnover", new=wait):
+                slow = asyncio.ensure_future(self.client.get("/on-air?ch=main", headers=headers))
+                try:
+                    await entered.wait()
+                    await self.air.speak(actor="host-a", channel="main", text="A new cue", consent=True)
+                    current = await self.client.get("/on-air?ch=main", headers=headers)
+                    self.assertEqual((await current.json())["playing"]["text"], "A new cue")
+                finally:
+                    release.set()
+                    await slow
 
     async def test_multichannel_station_on_air_and_voice_range(self):
         # Broadcast simultaneously on main and cinema

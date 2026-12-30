@@ -550,12 +550,13 @@ class LocalStudio(receiver.StationCase):
             with self.subTest(following=following.segment, delay=delay):
                 await exercise(following, delay)
 
-    async def test_cut_aligns_sample_zero_once_but_never_extends_a_recording(self) -> None:
+    async def test_cut_keeps_aligned_samples_when_a_recording_ends_early(self) -> None:
         audio = b"ID3" + bytes(512)
         file = self.store.audio_dir / "test_cut.mp3"
         file.write_bytes(audio)
         output, permit = self.grant(audio, "full-hd")
-        cue = Cue("take", Speech(file.name), self.at, self.at + 0.08)
+        cue = Cue("take", Speech(file.name), self.at, self.at + 0.5)
+        shortened = Cue(cue.segment, cue.source, cue.start, cue.start + 0.08)
         room = Transmission(lambda: Programme({}, cue.end, cue), self.air.clock)
         room.programme = room.read()
         room.picture = Frame(room.programme, FIRST, 1, 0)
@@ -575,14 +576,19 @@ class LocalStudio(receiver.StationCase):
                 # entire first block and part of the second at 30 fps.
                 ahead = 0.047
                 first = cue.start - ahead
-                blocks = [await stream._audio(cue, first + i / 30) for i in range(3)]
+                blocks = [
+                    await stream._audio(cue, first),
+                    await stream._audio(shortened, first + 1 / 30),
+                    await stream._audio(shortened, first + 2 / 30),
+                ]
                 received = b"".join(blocks)
                 end = round(.08 * 48_000) * 2
                 self.assertEqual(received[:end], pcm[:end])
                 self.assertFalse(any(received[end:]))
                 self.assertEqual(stream.report()["cue_advance_ms"], 47)
                 start.assert_awaited_once()
-                self.assertEqual(await stream._audio(None, cue.end), stream.sound.silence)
+                self.assertEqual(await stream._audio(shortened, first + 3 / 30), stream.sound.silence)
+                self.assertEqual(await stream._audio(None, shortened.end), stream.sound.silence)
                 self.assertEqual(stream.report()["cue_advance_ms"], 0)
                 future = Cue("future", cue.source, self.at + .005, self.at + 2)
                 self.assertEqual(await stream._audio(future, self.at), stream.sound.silence)

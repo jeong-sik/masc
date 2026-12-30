@@ -79,6 +79,10 @@ class Cue:
     start: float
     end: float
 
+    @property
+    def timing_key(self) -> tuple[str, float]:
+        return self.segment, self.start
+
 
 def master(
     candidates: Iterable[tuple[dict, str | None]], permit: Permit,
@@ -228,7 +232,14 @@ class Soundtrack:
         if cue and (lead >= len(self.silence) or at >= cue.end):
             cue = None
         if cue != self.cue:
-            await self._open(cue, at)
+            previous = self.cue
+            if (cue and previous and self.decoder
+                    and cue.timing_key == previous.timing_key and cue.source == previous.source):
+                # The programme can cut the same recording at a new beat.
+                # Keep the decoder cursor and apply the new end below.
+                self.cue = cue
+            else:
+                await self._open(cue, at)
         if not cue or not self.decoder:
             return self.silence
         # The output clock counts samples, not timer wakeups. Seek afresh on

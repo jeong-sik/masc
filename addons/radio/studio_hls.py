@@ -107,7 +107,7 @@ class Simulcast:
         self.slate_frames = 0
         self.held_frames = 0
         self.max_cut_wait = 0.0
-        self._audio_cue: Cue | None = None
+        self._audio_timing: tuple[str, float] | None = None
         self._advance = 0.0
         self.encoder_late = 0.0
         self.max_encoder_late = 0.0
@@ -257,8 +257,9 @@ class Simulcast:
         # actually started. A late join still seeks to the station offset.
         if cue and at < cue.start and self.clock() < cue.start:
             cue = None
-        if cue != self._audio_cue:
-            self._audio_cue = cue
+        timing = cue.timing_key if cue is not None else None
+        if timing != self._audio_timing:
+            self._audio_timing = timing
             self._advance = 0.0
             if cue and 0 < cue.start - at <= 2 / self.picture.fps:
                 self._advance = cue.start - at

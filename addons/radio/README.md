@@ -1182,6 +1182,41 @@ The player pauses half a second before it starts. For another analysis,
 copy only `capture.json`, `tv.mp4` and `radio.m4a` to a fresh directory.
 Capture-only and relay modes cannot check these limits.
 
+#### Check individual channels and mono playback
+
+A matching TV and radio recording can lose the same channel. A stereo
+recording can also sound quiet when the two sides are averaged. To look
+for either fault, choose limits for the programme, for example
+
+```sh
+python3 -B scripts/radio-aircheck.py --analyze artifacts/shift \
+  --max-channel-silence-seconds 1 --max-mono-loss-db 6
+```
+
+The numbers are examples. Use each option independently. An intentional
+pan can leave one side silent. [BBC delivery guidance](https://downloads.bbc.co.uk/scotland/commissioning/TechnicalDeliveryStandardsBBCFile.pdf#page=16)
+discusses stereo compatibility with mono. The meter and the limits here
+are specific to this tool.
+
+- The first option checks the longest run below −60 dBFS on each
+  channel, including a single-channel recording. Runs shorter than
+  half a second are ignored. The minimum limit is 0.5 seconds.
+- The second checks half-second windows of the decoded stereo signal.
+  It reports the largest loss in dB from the mean power of the left and
+  right channels to the power of their sample-by-sample average. Each
+  window covers 24,000 sample frames. An extra window ends at the last
+  sample when a partial block remains. Windows below −60 dBFS stereo
+  RMS are excluded. Exact cancellation of an active window fails any
+  finite limit. Mono, insufficient audio or no active window makes the
+  measurement unavailable and fails the requested check.
+
+Both use the same 48 kHz signed 16-bit samples as the PCM digest. The
+optional meter processes them as they arrive from the decoder. Its
+`channel_levels` frame offsets start at zero. Ends are exclusive.
+`programme_check` includes the file's audio start time for seeking.
+The report links to the worst interval in the original recording.
+No downmix is written into either file.
+
 #### Check where silence began
 
 Open **Silent input** during a local HLS transmission to see the latest

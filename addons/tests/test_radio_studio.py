@@ -151,6 +151,70 @@ class RecordedInput(unittest.TestCase):
 
 
 class ProgrammeLimits(unittest.TestCase):
+    def test_decoded_sides_have_independent_boundaries_and_a_mono_check(self) -> None:
+        folder = Path(__file__).resolve().parents[2] / "scripts" / "lib"
+        scan = runpy.run_path(str(folder / "radio_channel_levels.py"))["scan"]
+        policy = runpy.run_path(str(folder / "radio_programme_limits.py"))
+        limits, check = policy["Limits"], policy["check"]
+        # Cross a block boundary. +32 and -32 are below -60 dBFS, 33 is above it.
+        raw = (struct.pack("<hh", 33, 33) * 10 + struct.pack("<hh", -32, 500) * 24001
+               + struct.pack("<hh", 700, 32) * 24000 + struct.pack("<hh", 400, 400) * 23989)
+        levels = scan(BytesIO(raw), 2)
+        self.assertEqual(levels["pcm_s16le_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(levels["quiet_frames"], [(10, 24011), (24011, 48011)])
+        self.assertEqual(levels["frames"], 72000)
+        self.assertEqual(levels["mono"]["windows"], 3)
+        track = {"channel_levels": levels,
+                 "streams": [{"codec_type": "audio", "channels": 2, "start_time": "0.125"}]}
+        pair = {"tv": track, "radio": track}
+        verdict = check(limits(None, None, {}, .5), pair)
+        self.assertFalse(verdict["within_limits"])
+        for left, right in (verdict["measurements"][:2], verdict["measurements"][2:]):
+            self.assertEqual((left["metric"], left["outcome"]), ("left_silence", "outside"))
+            self.assertEqual((right["metric"], right["outcome"]), ("right_silence", "within"))
+            self.assertEqual(left["interval_s"][1], right["interval_s"][0])
+            self.assertAlmostEqual(left["interval_s"][0], .125 + 10 / 48000)
+        self.assertTrue(check(limits(None, None, {}, 24001 / 48000), pair)["within_limits"])
+
+        for right, expected, result in ((1024, 0., "within"), (0, 3.01029995664, "within"),
+                                        (-512, 10., "outside"), (-1024, None, "outside")):
+            samples = struct.pack("<hh", 1024, right) * 24000
+            track["channel_levels"] = scan(BytesIO(samples), 2)
+            row = check(limits(None, None, {}, mono_loss=6), pair)["measurements"][0]
+            self.assertEqual(row["outcome"], result)
+            self.assertEqual(row["interval_s"], [.125, .625])
+            if expected is None:
+                self.assertIsNone(row["value"])
+                self.assertEqual(row["reason"], "cancelled")
+            else:
+                self.assertAlmostEqual(row["value"], expected)
+
+    def test_mono_meter_covers_the_tail_and_cannot_pass_an_absent_reference(self) -> None:
+        folder = Path(__file__).resolve().parents[2] / "scripts" / "lib"
+        scan = runpy.run_path(str(folder / "radio_channel_levels.py"))["scan"]
+        api = runpy.run_path(str(folder / "radio_programme_limits.py"))
+        raw = struct.pack("<hh", 250, 250) * 101 + struct.pack("<hh", 250, -250) * 24000
+        class Pieces(BytesIO):
+            def read(self, size: int | None = -1, /) -> bytes:
+                return super().read(103 if size is None or size < 0 else min(size, 103))
+
+        levels = scan(Pieces(raw), 2)
+        self.assertEqual(levels["mono"]["windows"], 2)
+        self.assertEqual(levels["mono"]["interval"], [101, 24101])
+        self.assertEqual(levels["mono"]["cancelled"], 1)
+        self.assertEqual(levels["frames"], 24101)
+        self.assertEqual(levels["pcm_s16le_sha256"], hashlib.sha256(raw).hexdigest())
+        for n, samples, reason in ((1, bytes(48000), "mono"), (2, bytes(96000), "quiet"), (2, raw[:400], "short")):
+            track = {"channel_levels": scan(BytesIO(samples), n),
+                     "streams": [{"codec_type": "audio", "channels": n, "start_time": "0"}]}
+            result = api["check"](api["Limits"](None, None, {}, mono_loss=6), {"tv": track, "radio": track})
+            self.assertFalse(result["within_limits"])
+            self.assertEqual([(r["outcome"], r["reason"]) for r in result["measurements"]],
+                             [("unavailable", reason)] * 2)
+        for n, samples in ((2, b""), (1, b"\x00"), (2, raw + b"\x01"), (3, raw)):
+            with self.assertRaises(ValueError):
+                scan(BytesIO(samples), n)
+
     def test_last_picture_and_reported_frame_numbers_set_the_edges(self) -> None:
         folder = Path(__file__).resolve().parents[2] / "scripts"
         intervals = runpy.run_path(str(folder / "radio-aircheck.py"))["intervals"]

@@ -469,7 +469,7 @@ def probe(file: Path, *options: str) -> list[dict]:
     ]))["streams"]
 
 
-def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
+def measure(file: Path, seconds: int, source: dict, *, video: bool, channel_meter: bool = False) -> dict:
     streams = probe(file) if video else probe(file, "-count_frames")
     expected = {"audio": "aac", **({"video": "h264"} if video else {})}
     tracks = {row["codec_type"]: row for row in streams}
@@ -483,18 +483,32 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
     # Decode once for both the meter and the audio comparison. Hash a
     # separate, unfiltered output. Loudness processing changes the samples.
     visual = ["-map", "0:v:0", "-vf", picture_filters(source["fps"]), "-fps_mode:v", "passthrough"] if video else []
-    meter = subprocess.run([
-        *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
+    command = [*_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror"]
+    outputs = [
         "-threads", "1", "-filter_threads", "1", *_LOCAL_MP4, "-i", str(file), *visual,
         "-map", "0:a:0", "-af", f"silencedetect=n=-60dB:d={WINDOW['silence']},loudnorm=print_format=json",
         "-f", "null", "-",
-        "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1", "-f", "hash", "-hash", "sha256", "pipe:1",
-    ], check=True, capture_output=True, text=True)
-    digests = re.findall(r"^SHA256=([0-9a-f]{64})$", meter.stdout, re.MULTILINE)
-    if len(digests) != 1 or "progress=end" not in meter.stdout.splitlines():
+        "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1",
+    ]
+    levels = None
+    if channel_meter:
+        from lib.radio_channel_levels import meter
+
+        levels, progress, diagnostics = meter(command, outputs, tracks["audio"]["channels"])
+        pcm_digest = levels.pop("pcm_s16le_sha256")
+    else:
+        measured = subprocess.run([
+            *command, "-progress", "pipe:1", *outputs, "-f", "hash", "-hash", "sha256", "pipe:1",
+        ], check=True, capture_output=True, text=True)
+        progress, diagnostics = measured.stdout, measured.stderr
+        digests = re.findall(r"^SHA256=([0-9a-f]{64})$", progress, re.MULTILINE)
+        if len(digests) != 1:
+            raise ValueError(f"Missing decoded audio digest in {file.name}")
+        pcm_digest = digests[0]
+    if "progress=end" not in progress.splitlines():
         raise ValueError(f"Missing final decoded audio measurement in {file.name}")
     if video:
-        counts = re.findall(r"^frame=[ \t]*(\d+)$", meter.stdout, re.MULTILINE)
+        counts = re.findall(r"^frame=[ \t]*(\d+)$", progress, re.MULTILINE)
         if not counts:
             raise ValueError("Missing final decoded video count")
         picture = tracks["video"]
@@ -511,9 +525,13 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
             or abs(int(audio["nb_read_frames"]) * 1024 - seconds * 48000) > 1024
             or float(audio["duration"]) < seconds - 1024 / 48000):
         raise ValueError(f"Unexpected or incomplete audio in {file.name}")
-    stats, _ = json.JSONDecoder().raw_decode(meter.stderr[meter.stderr.rindex("{"):])
-    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(meter.stderr, tracks),
-              "pcm_s16le_sha256": digests[0]}
+    stats, _ = json.JSONDecoder().raw_decode(diagnostics[diagnostics.rindex("{"):])
+    result = {"bytes": file.stat().st_size, "streams": streams, "intervals_s": intervals(diagnostics, tracks),
+              "pcm_s16le_sha256": pcm_digest}
+    if levels is not None:
+        if abs(levels["frames"] - seconds * 48000) > 1024:
+            raise ValueError(f"Incomplete decoded samples in {file.name}")
+        result["channel_levels"] = levels
     result["sha256"] = digest(file)
     for field, unit in (("input_i", "integrated_lufs"), ("input_tp", "true_peak_dbtp")):
         value = float(stats[field])
@@ -847,7 +865,8 @@ def evaluate(directory: Path, receipt: dict, *, offline: bool, limits: Limits | 
 
     initial = versions()
     for key, path in paths.items():
-        report[key] = measure(path, observations["seconds_requested"], recording["profile"], video=key == "tv")
+        report[key] = measure(path, observations["seconds_requested"], recording["profile"], video=key == "tv",
+                              channel_meter=limits is not None and limits.channel_meter)
         if report[key]["sha256"] != files[key]["sha256"]:
             raise ValueError(f"Recording changed during analysis: {path.name}")
     comparison = compare_audio(paths, report, {k: files[k]["first_aac"] for k in paths})

@@ -858,7 +858,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     }));
     report.offline.limits = [];
     for (const [index, key] of ["tv", "radio"].entries()) {
-      await policy.getByRole("button").nth(index).click();
+      await policy.getByRole("button", { name: / · 무음 구간으로 이동$/ }).nth(index).click();
       await review.waitForFunction(id => {
         const player = document.getElementById(id);
         return !player.seeking || !!player.error;
@@ -869,6 +869,33 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       assert(playback.paused);
       if (playback.playable) assert(Math.abs(playback.seconds + .5 - saved[key].intervals_s.silence[0][0]) < .1);
       report.offline.limits.push({ key, ...playback });
+    }
+    assert(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const inspected = JSON.parse(await fs.readFile(path.join(screens, "limits/measurement.json"), "utf8"));
+    report.offline.channelChecks = [];
+    const channelChecks = inspected.programme_check.measurements.filter(row => row.metric !== "silence");
+    for (const reading of channelChecks) {
+      const name = reading.stream === "tv" ? "영상과 소리" : "소리 전용";
+      const kind = { mono_silence: "단일 채널 무음", left_silence: "왼쪽 무음", right_silence: "오른쪽 무음",
+        mono_loss_db: "모노 합산 손실" }[reading.metric];
+      assert(kind);
+      if (!reading.interval_s) {
+        assert.equal(reading.reason, "mono");
+        assert(await policy.getByText("원본이 단일 채널", { exact: false }).first().isVisible());
+        continue;
+      }
+      await policy.getByRole("button", { name: name + " · " + kind + " 구간으로 이동", exact: true }).click();
+      await review.waitForFunction(id => {
+        const player = document.getElementById(id);
+        return !player.seeking || !!player.error;
+      }, reading.stream);
+      const point = await review.locator("#" + reading.stream).evaluate(p => ({
+        seconds: p.currentTime, playable: !p.error, focused: document.activeElement === p,
+        paused: Array.from(document.querySelectorAll("video,audio")).every(v => v.paused),
+      }));
+      assert(point.paused && point.focused);
+      if (point.playable) assert(Math.abs(point.seconds - Math.max(0, reading.interval_s[0] - .5)) < .1);
+      report.offline.channelChecks.push({ metric: reading.metric, key: reading.stream, ...point });
     }
     assert(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(review, "limits-mobile");

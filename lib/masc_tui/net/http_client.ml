@@ -1229,56 +1229,68 @@ let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ~bytes ep =
         if String.equal encoded "" then [] else [ ("X-Filename", encoded) ]
     | None -> []
   in
+  let upload_id = Random_id.uuid_v7 () in
+  let extra_headers = ("X-Masc-Upload-Id", upload_id) :: extra_headers in
   match
-    send_raw ~io ~clock ~timeout_sec ~extra_headers
+    post_response ~io ~clock ~timeout_sec ~extra_headers
       ~content_type:(Wire_attachment.declared_upload_mime filename)
-      ~method_:`POST ~body:bytes ep
-      ~path:Wire_attachment.attachments_upload_path
+      ~body:bytes ep ~path:Wire_attachment.attachments_upload_path
   with
   | Error _ as err -> err
-  | Ok resp_body ->
-      decode_body ~decode:Wire_attachment.decode_upload_response resp_body
+  | Ok response when response.status <> 201 ->
+      Error (Decode_error "the attachment server did not confirm storage")
+  | Ok response ->
+      (* Hash the exact string passed to the HTTP client. The local path can
+         already refer to another file by the time this response arrives. *)
+      Eio_unix.run_in_systhread (fun () ->
+        decode_body ~decode:(Wire_attachment.decode_upload_response ~upload_id ~bytes)
+          response.body)
 
 let read_local_file_bounded ~max_bytes path =
-  match Unix.stat path with
-  | exception Unix.Unix_error (code, _, _) ->
+  (* Inspect and read the same open descriptor. Do not publish a prefix when
+     the file grows after fstat. O_NONBLOCK also keeps a FIFO from hanging us. *)
+  try
+    let fd = Unix.openfile path [Unix.O_RDONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK] 0 in
+    let channel =
+      match Unix.in_channel_of_descr fd with
+      | ch -> ch
+      | exception exn -> Unix.close fd; raise exn
+    in
+    Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
+      let st = Unix.fstat fd in
+      if st.st_kind <> Unix.S_REG then Error (path ^ " is not a regular file")
+      else if st.st_size <= 0 then Error (path ^ " is empty")
+      else if st.st_size > max_bytes then
+        Error (Printf.sprintf "%s is %s; the server takes up to %s" path
+                 (Wire_attachment.format_bytes_short st.st_size)
+                 (Wire_attachment.format_bytes_short max_bytes))
+      else if st.st_size > Sys.max_string_length then
+        Error "attachment exceeds the local buffer limit"
+      else
+        let bytes = really_input_string channel st.st_size in
+        match In_channel.input_char channel with
+        | None -> Ok bytes
+        | Some _ -> Error (path ^ ": file grew while reading"))
+  with
+  | End_of_file -> Error (path ^ ": truncated read")
+  | Sys_error detail -> Error detail
+  | Unix.Unix_error (code, _, _) ->
       Error (Printf.sprintf "%s: %s" path (Unix.error_message code))
-  | st when st.Unix.st_kind <> Unix.S_REG ->
-      Error (Printf.sprintf "%s is not a regular file" path)
-  | st when st.Unix.st_size <= 0 ->
-      Error (Printf.sprintf "%s is empty" path)
-  | st when st.Unix.st_size > max_bytes ->
-      Error
-        (Printf.sprintf "%s is %s; the server takes up to %s" path
-           (Wire_attachment.format_bytes_short st.Unix.st_size)
-           (Wire_attachment.format_bytes_short max_bytes))
-  | st -> (
-      match open_in_bin path with
-      | exception Sys_error detail -> Error detail
-      | ch ->
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr ch)
-            (fun () ->
-              match really_input_string ch st.Unix.st_size with
-              | bytes -> Ok bytes
-              | exception End_of_file -> Error (path ^ ": truncated read")
-              | exception Sys_error detail -> Error detail))
 
 let upload_attachment_file ~io ~clock ?(timeout_sec = 30.0) ~path ep =
   let filename = Filename.basename path in
-  let max_bytes =
-    match
-      get_json ~io ~clock ~timeout_sec ep
-        ~path:Wire_attachment.attachment_limits_path
-        ~decode:(Wire_attachment.decode_upload_limit ~filename)
-    with
-    | Ok max_bytes -> max_bytes
-    (* The server did not say; it checks the size of what arrives. *)
-    | Error (_ : http_error) -> max_int
-  in
-  match read_local_file_bounded ~max_bytes path with
-  | Error msg -> Error (Decode_error msg)
-  | Ok bytes -> upload_attachment ~io ~clock ~timeout_sec ~filename ~bytes ep
+  match send_response ~io ~clock ~timeout_sec ep ~method_:`GET
+          ~path:Wire_attachment.attachment_limits_path with
+  | Error _ as err -> err
+  | Ok response when response.status <> 200 ->
+      Error (Decode_error "the attachment server did not report upload limits")
+  | Ok response ->
+      let open Result.Syntax in
+      let* max_bytes = decode_body ~decode:(Wire_attachment.decode_upload_limit ~filename)
+          response.body in
+      match Eio_unix.run_in_systhread (fun () -> read_local_file_bounded ~max_bytes path) with
+      | Error msg -> Error (Decode_error msg)
+      | Ok bytes -> upload_attachment ~io ~clock ~timeout_sec ~filename ~bytes ep
 
 (* A stored file is as large as the server's own limit let it be, so the read
    has none of its own. *)

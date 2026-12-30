@@ -28,7 +28,14 @@ let make_temp_dir () =
   Unix.mkdir base 0o700;
   base
 
-let with_loopback_exchange ?stream_capacity ~exchange run =
+let upload_header headers =
+  List.find_map (fun header ->
+    match String.split_on_char ':' header with
+    | [ key; value ] when String.equal (String.lowercase_ascii key) "x-masc-upload-id" ->
+        Some (String.trim value)
+    | _ -> None) headers
+
+let with_loopback_exchange ?(on_headers = ignore) ?stream_capacity ~exchange run =
   let open Masc_tui_net in
   let open Masc_tui_app in
   Eio_main.run @@ fun env ->
@@ -44,6 +51,7 @@ let with_loopback_exchange ?stream_capacity ~exchange run =
         let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
         let request = Eio.Buf_read.line reader in
         let headers = Eio.Buf_read.lines reader |> Seq.take_while (fun s -> s <> "") |> List.of_seq in
+        on_headers headers;
         let length = headers |> List.find_map (fun header ->
           match String.split_on_char ':' (String.lowercase_ascii header) with
           | ["content-length"; n] -> int_of_string_opt (String.trim n) | _ -> None) in
@@ -57,7 +65,7 @@ let with_loopback_exchange ?stream_capacity ~exchange run =
             let raw = Yojson.Safe.to_string body in
             Eio.Flow.copy_string (Printf.sprintf
               "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
-              status (if status = 200 then "OK" else "Unavailable") (String.length raw) raw) flow);
+              status (match status with 200 -> "OK" | 201 -> "Created" | _ -> "Unavailable") (String.length raw) raw) flow);
       accept () in
     accept ());
   let cli = match Cli_args.parse ~env:empty_env ~cwd:"/tmp" ["--port"; string_of_int port; "--no-auto-start"] with

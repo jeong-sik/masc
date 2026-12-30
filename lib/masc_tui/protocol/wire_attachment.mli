@@ -185,16 +185,17 @@ val pasted_media_files : string -> string list
     ordinary text is never taken for a list of files. *)
 
 val decode_attachment_ref : Yojson.Safe.t -> (t, string) result
-(** Decode a canonical server [AttachmentRef] JSON object. *)
+(** Decode a current or historical attachment reference from a read. *)
 
 val decode_upload_limit : filename:string -> Yojson.Safe.t -> (int, string) result
 (** Decode [GET /api/v1/attachments/limits] for one file: the document limit
     when its name says it is a document or a text file, else the larger of the
     two, since the server reads from the bytes whether it is a video. *)
 
-val decode_upload_response : Yojson.Safe.t -> (t, string) result
-(** Decode [POST /api/v1/attachments] [{ "ok": true, "data": <AttachmentRef> }]
-    or a bare [AttachmentRef] object. *)
+val decode_upload_response :
+  upload_id:string -> bytes:string -> Yojson.Safe.t -> (t, string) result
+(** Confirm a new, durable upload against its attempt and the raw bytes sent.
+    A historical reference alone does not identify a completed upload. *)
 
 val encode_attachment_ref : t -> Yojson.Safe.t
 (** Encode an [AttachmentRef] for [POST /api/v1/keepers/chat/stream]

@@ -186,6 +186,37 @@ let with_router ?operator_keepers f =
              f ~env ~fx ~base_path ~state ~router ~worker ~player))))
 ;;
 
+let test_reused_opaque_upload_in_tui () =
+  let module Wire = Masc_tui_protocol.Wire_attachment in
+  with_router (fun ~env:_ ~fx:_ ~base_path ~state:_ ~router ~worker ~player:_ ->
+    let bytes = "A previously captured transcript." in
+    let original =
+      Att.put_opaque ~declared_mime:"application/x-capture" ~filename:"capture.bin"
+        ~origin:Att.Model_generated ~created_by:"keeper:transcript"
+        ~retention:Att.Durable (Att.create ~base_path) ~bytes |> Result.get_ok
+    in
+    Alcotest.(check bool) "first stored as opaque" true (Att.is_opaque_binary original);
+    let upload_id = Random_id.uuid_v7 () in
+    let status, _, body =
+      dispatch_in_eio ~router ~meth:"POST" ~path:"/api/v1/attachments" ~auth_headers:worker
+        ~headers:[ "Content-Type", "text/plain"; "X-Filename", "notes.txt";
+                   "X-Masc-Upload-Id", upload_id ] ~body:bytes ()
+      |> split_response
+    in
+    Alcotest.(check int) "server accepts these bytes as text" 201 status;
+    let json = Yojson.Safe.from_string body in
+    match Wire.decode_upload_response ~upload_id ~bytes json with
+    | Error e -> Alcotest.fail e
+    | Ok item ->
+      Alcotest.(check string) "original format" "application/octet-stream" item.mime_type;
+      (match item.kind with
+       | Wire.Kind_document -> ()
+       | Wire.Kind_image | Wire.Kind_video | Wire.Kind_audio -> Alcotest.fail "wrong kind");
+      let open Yojson.Safe.Util in
+      Alcotest.(check string) "TUI submits the reused file" original.id
+        (Wire.encode_user_block item |> member "attachment_id" |> to_string))
+;;
+
 let test_upload_attempt_identity () =
   with_router (fun ~env:_ ~fx ~base_path ~state:_ ~router ~worker ~player:_ ->
     let png = make_png ~width:31 ~height:29 ~seed:41 in
@@ -1392,7 +1423,8 @@ let () =
   Alcotest.run
     "attachments_http_and_gc"
     [ ( "http, gc scope, and mcp resource"
-      , [ Alcotest.test_case "upload attempt and stored content" `Quick test_upload_attempt_identity
+      , [ Alcotest.test_case "TUI attaches an earlier opaque capture on re-upload" `Quick test_reused_opaque_upload_in_tui
+        ; Alcotest.test_case "upload attempt and stored content" `Quick test_upload_attempt_identity
         ; Alcotest.test_case "HTTP upload/get/head/304/download/thumb/meta/media-delegation" `Quick test_http_auth_and_upload_variants
         ; Alcotest.test_case "HTTP ?max_px and ?format=png with Process_eio.init active" `Quick test_derivatives_with_process_eio_init
         ; Alcotest.test_case "start and seek streamed media" `Quick test_streamed_media_range

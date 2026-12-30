@@ -3937,6 +3937,11 @@ jobs:
           export OUT="$RUNNER_TEMP/proof"
           export INPUT="$RUNNER_TEMP/meter"
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/reader-session"
+          python3 -m venv "$RUNNER_TEMP/meter-python"
+          PY="$RUNNER_TEMP/meter-python/bin/python"
+          "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          "$PY" -I -B "$BASE/meter_sparse.py" "$INPUT" "$OUT" prior base
+          "$PY" -I -B "$BASE/meter_sparse.py" "$INPUT" "$OUT" . head
           timeout 425s dbus-run-session -- xvfb-run --auto-servernum -s "-screen 0 1520x1100x24" bash "$BASE/reader.sh"
       - name: Save the screen reader's observations and console samples
         if: ${{ !cancelled() }}

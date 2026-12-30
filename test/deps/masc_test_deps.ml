@@ -1707,8 +1707,11 @@ let write_closed_turn_log ~keepers_dir ~keeper_name ~trace_id closings =
     [closing] closed, with [working_state] ([Keep] leaves the none a new
     store has). The store is booted first, which starts it when it has no
     commit log, and the question names the snapshot its tail names, as a
-    question the writer made would. *)
+    question the writer made would. [memory] and [ops] can supply the
+    shown references and answer when the read revises a fact. *)
 let commit_memory_read
+      ?(memory = [])
+      ?(ops = [])
       ~(config : Masc.Workspace.config)
       ~keeper_name
       ~trace_id
@@ -1735,7 +1738,7 @@ let commit_memory_read
   in
   let question : Masc.Librarian_read_result.question =
     { Masc.Librarian_read_result.id
-    ; shown = Masc.Librarian_plan.Range { memory = []; shared = []; units = [ "turn", closing.line ] }
+    ; shown = Masc.Librarian_plan.Range { memory; shared = []; units = [ "turn", closing.line ] }
     ; shown_memory = None
     ; personal_sources = []
     ; basis = Masc.Librarian_log.snapshot_after (Masc.Librarian_store.tail store)
@@ -1759,7 +1762,7 @@ let commit_memory_read
       ~removed_since:[]
       ~at:11.
       ~trace_id
-      { Masc.Librarian_answer.question = id; ops = []; working_state }
+      { Masc.Librarian_answer.question = id; ops; working_state }
   in
   match Masc.Librarian_store.commit_read store ~at:11. ~question ~slot:"fixture.librarian" plan with
   | Masc.Librarian_store.Committed _ -> ()

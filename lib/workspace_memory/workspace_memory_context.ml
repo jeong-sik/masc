@@ -1,9 +1,14 @@
 include Workspace_memory_inventory
 
+type ordinary_basis =
+  { image : Keeper_memory_commit_notifications.snapshot
+  ; predecessors : string list Set_util.StringMap.t
+  }
+
 type t =
   { observed_at : float
   ; keepers : keeper list
-  ; ordinary_bases : Keeper_memory_commit_notifications.snapshot Set_util.StringMap.t
+  ; ordinary_bases : ordinary_basis Set_util.StringMap.t
   }
 
 open Result.Syntax
@@ -163,12 +168,26 @@ let departures ~complete (left : Keeper_memory_left.t) =
   Available { molted; absorbed; extent }
 ;;
 
+(* [Keeper_memory_left] has already followed the chain to its current
+   endpoint. Superseded entries cannot supply previous claims, but they
+   can be intermediate steps on the path of an earlier revision. Keep
+   their ordinary ids as dependencies, never as additional evidence. *)
+let predecessors (left : Keeper_memory_left.t) =
+  let module Map = Set_util.StringMap in
+  List.fold_left (fun by_target (entry : Keeper_memory_left.absorbed) ->
+    if entry.into_current then
+      let source = Keeper_memory_os_types.memory_id entry.left.fact in
+      Map.update entry.into (fun prior -> Some (source :: Option.value prior ~default:[])) by_target
+    else by_target) Map.empty left.absorbed
+;;
+
 (* What a Keeper's snapshot, journal and archive say, without asking its
    Memory writer. *)
 type files =
   { ordinary : Current.t observation
   ; file : Keeper_memory_commit_notifications.snapshot option
   ; departures : departures observation
+  ; predecessors : string list Set_util.StringMap.t
   ; unreadable : int
   ; journal : Librarian_archive.journal
   }
@@ -190,6 +209,7 @@ let read_files ~keepers_dir ~keeper_id =
         { ordinary
         ; file
         ; departures = departures ~complete:journal.continuous left
+        ; predecessors = predecessors left
         ; unreadable = left.unreadable
         ; journal
         }
@@ -244,7 +264,7 @@ let writer_gap ~mismatch ~detail (verdict : Keeper_memory_observation.assessment
     Some { reason; detail }
 ;;
 
-let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; journal } : files) =
+let inventory_of_files ~had_journal ({ ordinary; file; departures; unreadable; journal; _ } : files) =
   let named =
     Option.map (fun (_, (line : Librarian_log.line)) ->
       let revision =
@@ -296,7 +316,8 @@ let read_ordinary ~base_path ~keepers_dir ~keeper_id ~had_journal =
       let known = function Available _ -> true | Unavailable _ | Missing -> false in
       let basis =
         if Option.is_none verdict.warning && known current && known history
-        then row.file else None
+        then Option.map (fun image -> { image; predecessors = row.predecessors }) row.file
+        else None
       in
       observed, basis
 ;;

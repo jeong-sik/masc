@@ -43,7 +43,14 @@ val collect : base_path:string -> (t, string) result
 val keepers : t -> keeper list
 (** Every discovered Keeper, in discovery order. *)
 
-val ordinary_bases : t -> Keeper_memory_commit_notifications.snapshot Set_util.StringMap.t
+type ordinary_basis = private
+  { image : Keeper_memory_commit_notifications.snapshot
+  ; predecessors : string list Set_util.StringMap.t
+  }
+(** All ordinary predecessor ids by their current endpoint, including
+    intermediate replacements. Only the ledger can attribute a claim. *)
+
+val ordinary_bases : t -> ordinary_basis Set_util.StringMap.t
 (** Snapshot identities vouched for by an open writer, with matching
     current and history reads. An offline or incomplete read supplies none. *)
 

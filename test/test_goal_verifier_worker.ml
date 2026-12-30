@@ -378,7 +378,7 @@ let test_unknown_and_cancellation_never_redispatch () =
       let error = Agent_core.Error.Api (Agent_core.Error.Retry.NetworkError
         {message="Goal reply lost"; kind=Llm_provider.Http_error.Connection_reset}) in
       Alcotest.(check bool) "unknown certainty may dispatch the next slot" true
-        (attempt_continuation ~dispatch:Runtime_attempt_dispatch.Dispatched error = Runtime_attempt_dispatch.Next_may_dispatch);
+        (attempt_continuation.AR.after_failure ~dispatch:Runtime_attempt_dispatch.Dispatched error = Runtime_attempt_dispatch.Next_may_dispatch);
       on_runtime_attempt_error ~runtime_id:"goal-reviewer" ~attempt:0 ~dispatch:Runtime_attempt_dispatch.Dispatched error;
       Error error) (fun () ->
       Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
@@ -477,6 +477,43 @@ let test_unknown_and_cancellation_never_redispatch () =
          Alcotest.(check int) "a cancelled run prepares its successor authority" 1 !authority_calls
        | [] | _::_::_ -> Alcotest.fail "observation did not retain the cancelled original");
       Alcotest.(check int) "cancelled reviewer called once" 1 !calls))
+
+let test_goal_preflight_cannot_hide_an_unreported_attempt () =
+  let exercise failure = with_workspace (fun config store _ ->
+    let authority, retained = prepared config store in
+    let calls = ref 0 in
+    with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime ~candidate_kind:_ ~prompt:_
+        ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+        ~attempt_continuation ~on_runtime_attempt_error () ->
+      Alcotest.(check bool) "a Goal walk has no Task execution owner" true
+        (Option.is_none execution_owner);
+      incr calls;
+      attempt_continuation.AR.entered ~runtime_id:"first" ~attempt:0;
+      on_runtime_attempt_error ~runtime_id:"first" ~attempt:0
+        ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch
+        (Agent_core.Error.Config (InvalidConfig {field="fixture";detail="first refused"}));
+      attempt_continuation.entered ~runtime_id:evaluator_runtime ~attempt:1;
+      failure ()) (fun () ->
+      let receipt = checked (run store retained authority) in
+      Alcotest.(check bool) "unobserved candidate did not judge" true (receipt.result.verdict = None);
+      let saved = load store (W.original retained) in
+      (match P.phase (W.progress saved) with
+       | P.Rejected {stage=P.Execution; _} -> ()
+       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+       | Commit_unknown _ | Finished _ | Conflicted _ | Subdividing _ | Subdivided _
+       | Rejected {stage=Before_dispatch; _} ->
+         Alcotest.fail "the earlier local refusal masked the later candidate");
+      ignore (run store saved authority);
+      Alcotest.(check int) "the Goal original cannot reenter admission" 1 !calls))
+  in
+  exercise (fun () -> raise (Failure "candidate stopped without a dispatch callback"));
+  exercise (fun () ->
+    let verdict = `Assoc [ "verdict", `String "APPROVE"; "reason", `String "checked" ] in
+    let first, _ = AR.step_verdict_call AR.empty_verdict_call verdict in
+    let second, _ = AR.step_verdict_call first verdict in
+    match second.violation with
+    | None -> Alcotest.fail "two verdict calls must violate the protocol"
+    | Some detail -> Error (Agent_core.Error.Internal detail))
 
 let test_pre_admission_repair_keeps_original () = with_workspace (fun config store _ ->
   let authority, retained = prepared config store in
@@ -2082,6 +2119,7 @@ let () = match restart_probe with
   Alcotest.test_case "actual retained visual lookup and restart receipt" `Quick test_actual_retained_lookup_and_restored_receipt;
   Alcotest.test_case "reported measurement reaches retained worker without changing recovery authority" `Quick test_reported_measurement_snapshot_reaches_retained_worker;
   Alcotest.test_case "unknown and cancellation never redispatch" `Quick test_unknown_and_cancellation_never_redispatch;
+  Alcotest.test_case "a later Goal attempt cannot disappear behind preflight" `Quick test_goal_preflight_cannot_hide_an_unreported_attempt;
   Alcotest.test_case "same-original pre-admission repair" `Quick test_pre_admission_repair_keeps_original;
   Alcotest.test_case "authority destination and strict inventory" `Quick test_destination_authority_and_inventory;
   Alcotest.test_case "linked frontier restores the original staged run" `Quick test_linked_frontier_and_staged_run_recovery;

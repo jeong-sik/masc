@@ -809,7 +809,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
         ~quota_scope_of:(fun _ -> None)
         ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
         ~read_usage_after_account_refusal:(fun _ -> ())
-        ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+        ~attempt_continuation:attempt_continuation.AR.after_failure ~on_attempt_error:on_runtime_attempt_error
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx ~runtime_id _candidate ->
           calls:=runtime_id::!calls;
@@ -841,7 +841,7 @@ let test_actual_inner_walk_respects_retained_disposition () =
   exercise true;exercise false
 
 let test_unreported_dispatch_keeps_recorded_call () =
-  let exercise ~earlier error = with_workspace (fun config store ->
+  let exercise ?(other_replied=false) ~earlier error = with_workspace (fun config store ->
     let a=authority config in
     retain store (original a 0);
     let calls = ref [] and observed = ref [] in
@@ -862,9 +862,12 @@ let test_unreported_dispatch_keeps_recorded_call () =
             ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch error;
         record_call ~execution_owner ~runtime_id:"bound-call"
           (Types_core.Native_execution {call_id="call-bound"});
-        Error error)) (fun () ->
-      let replies = if earlier then ["answer"] else [] in
-      let slots = replies @ ["slot";"next"] in
+        if other_replied then
+          Ok {AR.selected_runtime_id="other";evaluator_execution=None;verdict=None}
+        else Error error)) (fun () ->
+      let prior = if earlier then ["answer"] else [] in
+      let replies = if other_replied then prior @ ["other"] else prior in
+      let slots = prior @ ["slot";"next"] in
       Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn
         (fun () -> Ok (List.map (fun slot -> slot,Types_core.Catalog_slot) slots));
       let check_pending () =
@@ -874,7 +877,7 @@ let test_unreported_dispatch_keeps_recorded_call () =
       in
       check_pending ();
       check_pending ();
-      Alcotest.(check (list string)) "no replay and no next reviewer" (replies @ ["slot"])
+      Alcotest.(check (list string)) "no replay and no next reviewer" (prior @ ["slot"])
         (List.rev !calls);
       let saved=loaded (O.load_retained ~store ~verification_id ~attempt:0 ~installation_id ~package_id) in
       let module Walk = Masc.Verifier_review_walk_result in
@@ -892,7 +895,8 @@ let test_unreported_dispatch_keeps_recorded_call () =
       (InvalidConfig {field="fixture";detail="local configuration"}));
     exercise ~earlier (Agent_core.Error.Api
       (RateLimited {retry_after=Some 60.;message="rate limit"})))
-    [false;true]
+    [false;true];
+  exercise ~other_replied:true ~earlier:false (Agent_core.Error.Internal "no outcome")
 
 let test_dispatch_without_an_observer_is_not_a_refusal () =
   with_workspace (fun config store ->
@@ -953,7 +957,7 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
           ~quota_scope_of:(fun _ -> None)
           ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
           ~read_usage_after_account_refusal:(fun _ -> ())
-          ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+          ~attempt_continuation:attempt_continuation.AR.after_failure ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~contact_of:(fun ~attempt ->
             if attempt > 0 then Masc.Keeper_attempt_dispatch.Turn_request
@@ -1022,7 +1026,7 @@ let test_rejected_before_dispatch_keeps_retained_review_rotating () =
           ~quota_scope_of:(fun _ -> None)
           ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
           ~read_usage_after_account_refusal:(fun _ -> ())
-          ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+          ~attempt_continuation:attempt_continuation.AR.after_failure ~on_attempt_error:on_runtime_attempt_error
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~composed_request_of:(fun ~attempt:_ -> Masc.Keeper_composed_request.Not_composed)
           ~run_attempt:(fun ~idx ~runtime_id _candidate ->

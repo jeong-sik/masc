@@ -88,6 +88,12 @@ let outcome_observer_fn
   : (outcome:observer_outcome -> runtime:string -> unit) Atomic.t
   = Atomic.make (fun ~outcome:_ ~runtime:_ -> ())
 
+type attempt_continuation =
+  { entered : runtime_id:string -> attempt:int -> unit
+  ; after_failure :
+      dispatch:Runtime_attempt_dispatch.t -> Agent_core.Error.t -> Runtime_attempt_dispatch.continuation
+  }
+
 let run_llm_reviewer_fn
   : (base_path:string ->
      ?sw:Eio.Switch.t ->
@@ -100,7 +106,7 @@ let run_llm_reviewer_fn
      report_tool_schema:Types_core.tool_schema ->
      lookup:lookup_surface ->
      on_tool_result:(input:Yojson.Safe.t -> Tool_result.result -> unit) ->
-     attempt_continuation:(dispatch:Runtime_attempt_dispatch.t -> Agent_core.Error.t -> Runtime_attempt_dispatch.continuation) ->
+     attempt_continuation:attempt_continuation ->
      on_runtime_attempt_error:
        (runtime_id:string
         -> attempt:int
@@ -1159,17 +1165,27 @@ let run_walk
            let failure = observe_failure ~runtime_id ~certainty error in
            attempt_failures := !attempt_failures @ [ runtime_id, failure ]
          in
-         (* A settled candidate cannot account for a later execution. Keep
-            the identities the owner accepted until each one reports its
-            own result. A binding alone never establishes dispatch. *)
+         (* An earlier refusal cannot account for a later execution. Each
+            visit has its own index even if the runtime repeats. An owner
+            can also bind an execution outside the indexed driver. *)
          let pending = ref [] in
+         let entered ~runtime_id ~attempt =
+           pending := (runtime_id, Some attempt) :: !pending
+         in
          let execution_owner = Option.map (fun owner ->
            let on_execution_ready ~runtime_id ~execution =
              Result.map
-               (fun () -> pending := append_unique !pending [ runtime_id ])
+               (fun () ->
+                  if not (List.mem_assoc runtime_id !pending)
+                  then pending := (runtime_id, None) :: !pending)
                (owner.on_execution_ready ~runtime_id ~execution)
            in
            { owner with on_execution_ready }) execution_owner
+         in
+         let after_failure ~dispatch:_ _ =
+           if must_preserve_original ()
+           then Runtime_attempt_dispatch.Original_must_resolve
+           else Runtime_attempt_dispatch.Next_may_dispatch
          in
          let result =
            try
@@ -1185,15 +1201,12 @@ let run_walk
                ~report_tool_schema:report_review_verdict_schema
                ~lookup
                ~on_tool_result
-               (* The runtime walk reports a failure before it asks whether its
-                  next candidate may run. *)
-               ~attempt_continuation:(fun ~dispatch:_ _ ->
-                 if must_preserve_original ()
-                 then Runtime_attempt_dispatch.Original_must_resolve
-                 else Runtime_attempt_dispatch.Next_may_dispatch)
+               ~attempt_continuation:{entered;after_failure}
                ~on_runtime_attempt_error:
-                 (fun ~runtime_id ~attempt:_ ~dispatch error ->
-                    pending := List.filter (fun id -> not (String.equal id runtime_id)) !pending;
+                 (fun ~runtime_id ~attempt ~dispatch error ->
+                    pending := List.filter (fun (id, index) ->
+                      not (String.equal id runtime_id && Option.for_all (Int.equal attempt) index))
+                      !pending;
                     record_failure ~runtime_id ~certainty:(failure_certainty ~dispatch error) error)
                ()
            with
@@ -1206,13 +1219,25 @@ let run_walk
                      "review evaluator raised unexpectedly: %s"
                      (Printexc.to_string exn)))
          in
-         (match result with
-          | Ok {selected_runtime_id;verdict;evaluator_execution=_} ->
-            let report = match verdict with Some _ -> Verdict_reported | None -> No_report_call in
-            on_execution (Reply_received {runtime_id=selected_runtime_id;report})
-          | Error error ->
-            List.iter (fun runtime_id ->
-              record_failure ~runtime_id ~certainty:Dispatch_unobserved error) !pending);
+         let record_pending error pending =
+           List.iter (fun (runtime_id, _) ->
+             record_failure ~runtime_id ~certainty:Dispatch_unobserved error) (List.rev pending)
+         in
+         let result =
+           match result with
+           | Error error -> record_pending error !pending; result
+           | Ok {selected_runtime_id;verdict;evaluator_execution=_} ->
+             let report = match verdict with Some _ -> Verdict_reported | None -> No_report_call in
+             on_execution (Reply_received {runtime_id=selected_runtime_id;report});
+             match report with
+             | Verdict_reported -> result
+             | No_report_call ->
+               (* Only the latest visit to the answering runtime replied. *)
+               let unanswered = List.remove_assoc selected_runtime_id !pending in
+               let missing = Agent_core.Error.Internal "review attempt ended without an observation" in
+               record_pending missing unanswered;
+               if must_preserve_original () then Error missing else result
+         in
          (* The walk reports after recording the refusal's rest. Retain that
             classification here: another candidate in this slot can outlive
             the stated reset, and a read after the slot finds no rest. *)

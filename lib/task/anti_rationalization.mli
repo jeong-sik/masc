@@ -431,6 +431,15 @@ val observer_outcome_to_string : observer_outcome -> string
 
 val outcome_observer_fn : (outcome:observer_outcome -> runtime:string -> unit) Atomic.t
 
+(** [entered] reports each new candidate, including those without a
+    durable execution owner. It is not proof of dispatch. The walk reports
+    its failure before querying [after_failure] for permission to continue. *)
+type attempt_continuation =
+  { entered : runtime_id:string -> attempt:int -> unit
+  ; after_failure :
+      dispatch:Runtime_attempt_dispatch.t -> Agent_core.Error.t -> Runtime_attempt_dispatch.continuation
+  }
+
 (** Report explicit preflight refusals as [Rejected_before_dispatch] at
     the preparation boundary. A failed call without a dispatch observation
     remains [Dispatch_unobserved] regardless of the error category. *)
@@ -446,7 +455,7 @@ val run_llm_reviewer_fn
       -> report_tool_schema:Types_core.tool_schema
       -> lookup:lookup_surface
       -> on_tool_result:(input:Yojson.Safe.t -> Tool_result.result -> unit)
-      -> attempt_continuation:(dispatch:Runtime_attempt_dispatch.t -> Agent_core.Error.t -> Runtime_attempt_dispatch.continuation)
+      -> attempt_continuation:attempt_continuation
       -> on_runtime_attempt_error:
         (runtime_id:string
          -> attempt:int

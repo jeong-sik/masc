@@ -304,6 +304,12 @@ let install () =
        provider. Only the preparation phase can prove a local refusal
        without the driver's own per-candidate report. *)
     let preparing = ref true in
+    let on_runtime_attempt (candidate : Keeper_turn_driver.runtime_attempt) =
+      preparing := false;
+      attempt_continuation.Task.Anti_rationalization.entered ~runtime_id:candidate.runtime_id
+        ~attempt:candidate.lane_attempt_index
+    in
+    let attempt_continuation = attempt_continuation.Task.Anti_rationalization.after_failure in
     let on_runtime_attempt_error ~runtime_id ~attempt ~dispatch error =
       preparing := false;
       if not (verdict_stands ())
@@ -381,7 +387,7 @@ let install () =
             ~raw_trace:None
             ~runtime_id:evaluator_runtime
             ~on_selected_runtime:(fun runtime_id -> selected_runtime_id := Some runtime_id)
-            ~on_runtime_attempt:(fun _ -> preparing := false)
+            ~on_runtime_attempt
             ?on_request_execution_ready:(Option.map
               (fun owner -> owner.Task.Anti_rationalization.on_execution_ready) execution_owner)
             ~base_path:review_root

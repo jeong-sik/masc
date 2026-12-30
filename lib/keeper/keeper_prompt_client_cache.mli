@@ -16,7 +16,8 @@ val read : store:Dated_jsonl.t -> keeper:string -> turn_ref:Ids.Turn_ref.t -> ca
 (** Look up one Keeper, trace and turn in the metrics store, newest first.
     Settlement can cross midnight. Only files from the capture's UTC day
     onward can contain it. Missing reports, unresolved counters, read errors
-    and measured zeroes are distinct. *)
+    and measured zeroes are distinct. A settled reading uses its own
+    evidence. The terminal response may have reported different usage. *)
 
 val cacheable : t -> bool
 (** Retry a failed store read on the next request. A bad measurement

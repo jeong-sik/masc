@@ -3,82 +3,51 @@
    (subscription runtimes give no cost; some give no usage). [Unread] is a
    row whose field is missing or has a shape the writer never produces. The
    three stay apart so an unknown value never reads as 0. *)
-type 'a reading =
-  | Reported of 'a
-  | Unreported
-  | Unread
+module Usage = Keeper_metric_usage
 
-type token_counts =
-  { input : int
-  ; output : int
-  ; total : int
-  }
-
-let cost_reading_of_row json =
-  match Json_util.assoc_member_opt "cost_usd" json with
-  | Some (`Float value) when Float.is_finite value && value >= 0.0 -> Reported value
-  | Some (`Int value) when value >= 0 -> Reported (float_of_int value)
-  | Some `Null -> Unreported
-  | Some _
-  | None -> Unread
-
-(* The writer ([Keeper_unified_metrics_snapshot]) puts either three integers
-   or three [null]s in [usage]; any other shape is unread. *)
-let token_reading_of_row json =
-  match Json_util.assoc_member_opt "usage" json with
-  | Some (`Assoc _ as usage) ->
-      (match
-         Json_util.assoc_member_opt "input_tokens" usage,
-         Json_util.assoc_member_opt "output_tokens" usage,
-         Json_util.assoc_member_opt "total_tokens" usage
-       with
-       | Some (`Int input), Some (`Int output), Some (`Int total)
-         when input >= 0 && output >= 0 && total >= 0 ->
-           Reported { input; output; total }
-       | Some `Null, Some `Null, Some `Null -> Unreported
-       | _ -> Unread)
-  | Some _
-  | None -> Unread
-
-(* [cache_read_tokens] is an optional additive integer inside [usage]. Absent
-   or [null] stays [Unreported] so a cache share is never fabricated as 0. *)
-let cache_read_reading_of_row json =
-  match Json_util.assoc_member_opt "usage" json with
-  | Some (`Assoc _ as usage) ->
-      (match Json_util.assoc_member_opt "cache_read_tokens" usage with
-       | Some (`Int value) when value >= 0 -> Reported value
-       | Some `Null | None -> Unreported
-       | Some _ -> Unread)
-  | Some _
-  | None -> Unread
+let cost_reading_of_row json : float Usage.reading =
+  match Usage.values "cost_usd" json with
+  | [ `Float value ] when Float.is_finite value && value >= 0.0 -> Reported value
+  | [ `Int value ] when value >= 0 -> Reported (float_of_int value)
+  | [ `Null ] -> Unreported
+  | _ -> Unread
 
 type 'a tally =
-  { mutable reported : 'a
+  { mutable reported : 'a option
   ; mutable reported_samples : int
   ; mutable unreported_samples : int
   ; mutable unread_samples : int
   }
 
-let empty_tally zero =
-  { reported = zero; reported_samples = 0; unreported_samples = 0; unread_samples = 0 }
+let empty_tally () =
+  { reported = None; reported_samples = 0; unreported_samples = 0; unread_samples = 0 }
 
-let add_reading tally ~add reading =
+let add_reading tally ~add (reading : _ Usage.reading) =
   match reading with
   | Reported value ->
-      tally.reported <- add tally.reported value;
+      tally.reported <-
+        (if tally.reported_samples = 0 then Some value
+         else Option.bind tally.reported (fun sum -> add sum value));
       tally.reported_samples <- tally.reported_samples + 1
   | Unreported -> tally.unreported_samples <- tally.unreported_samples + 1
   | Unread -> tally.unread_samples <- tally.unread_samples + 1
 
-(* A sum is known only when some sample reported a value. *)
-let reported_sum tally project =
-  if tally.reported_samples = 0 then None else Some (project tally.reported)
-
+(* A non-representable sum stays unavailable. The wire only counts
+   reported samples that contributed to a representable subtotal. *)
 let sample_counts tally =
-  { Keeper_cost_view.reported = tally.reported_samples
-  ; unreported = tally.unreported_samples
-  ; unread = tally.unread_samples
-  }
+  let reported, unread = match tally.reported with
+    | Some _ -> tally.reported_samples, tally.unread_samples
+    | None -> 0, tally.unread_samples + tally.reported_samples
+  in
+  { Keeper_cost_view.reported; unreported = tally.unreported_samples; unread }
+
+let add_counts (a : Usage.tokens) (b : Usage.tokens) : Usage.tokens option =
+  if b.total > max_int - a.total then None
+  else Some { input = a.input + b.input; output = a.output + b.output; total = a.total + b.total }
+
+let add_cost a b =
+  let sum = a +. b in
+  if Float.is_finite sum then Some sum else None
 
 (* The longest window a keeper-costs request may ask for. Every day file the
    window touches is read on each refresh, so the window is bounded by what
@@ -104,14 +73,13 @@ let keeper_costs_window_of_minutes minutes =
 type timed_row =
   | Turn_sample of
       { ts : float
-      ; latency_ms : float
-      ; cost : float reading
-      ; tokens : token_counts reading
-      ; cache_read : int reading
+      ; latency_ms : float option
+      ; cost : float Usage.reading
+      ; tokens : Usage.tokens Usage.reading
+      ; cache : Prompt_cache_counts.t Usage.reading
       }
   | Unread_turn of { ts : float }
-      (** A row that may have been a turn, at a readable time, whose kind or
-          latency this build cannot read. *)
+      (** A row at a readable time whose kind this build cannot read. *)
 
 (* One day file's rows. A malformed row and a row with no readable time have
    nothing to place them by, so they count while their file's day is in the
@@ -126,14 +94,12 @@ type file_rows =
 let no_rows = { timed = []; untimed_unread = 0; malformed = 0 }
 
 let finite_ts json =
-  match Json_util.assoc_member_opt "ts_unix" json with
-  | Some (`Float value) when Float.is_finite value -> Some value
-  | Some _ | None -> None
+  match Usage.values "ts_unix" json with
+  | [ `Float value ] when Float.is_finite value -> Some value
+  | _ -> None
 
-(* Each row is read once, when its file is first read up to it. A heartbeat
-   never counts. A row of a kind this build cannot read (another schema, or
-   no [record_kind]) may have been a turn, and so may a turn whose latency
-   has a shape the writer never produces. *)
+(* Time and kind place a turn in a window. Its timing, price and
+   usage are separately observed. A heartbeat never counts. *)
 let add_file_row rows = function
   | Dated_jsonl.Malformed_json _ -> { rows with malformed = rows.malformed + 1 }
   | Dated_jsonl.Parsed json ->
@@ -143,19 +109,20 @@ let add_file_row rows = function
            { rows with untimed_unread = rows.untimed_unread + 1 }
        | None, Some ts -> { rows with timed = Unread_turn { ts } :: rows.timed }
        | Some Keeper_metrics_record.Turn, Some ts ->
-           (match Json_util.assoc_member_opt "latency_ms" json with
-            | Some (`Int latency_ms) when latency_ms >= 0 ->
-                let sample =
-                  Turn_sample
-                    { ts
-                    ; latency_ms = float_of_int latency_ms
-                    ; cost = cost_reading_of_row json
-                    ; tokens = token_reading_of_row json
-                    ; cache_read = cache_read_reading_of_row json
-                    }
-                in
-                { rows with timed = sample :: rows.timed }
-            | Some _ | None -> { rows with timed = Unread_turn { ts } :: rows.timed }))
+           let latency_ms = match Usage.values "latency_ms" json with
+             | [ `Int n ] when n >= 0 -> Some (float_of_int n)
+             | _ -> None
+           in
+           let usage = Usage.read json in
+           let sample =
+             Turn_sample
+               { ts; latency_ms
+               ; cost = cost_reading_of_row json
+               ; tokens = usage.tokens
+               ; cache = usage.cache
+               }
+           in
+           { rows with timed = sample :: rows.timed })
 
 let window_seconds window_minutes = float_of_int window_minutes *. 60.0
 
@@ -300,11 +267,7 @@ let keeper_costs_next_change ~base_path ~now =
 
 let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let window_sec = window_seconds window_minutes in
-  let cost = empty_tally 0.0 in
-  let tokens = empty_tally { input = 0; output = 0; total = 0 } in
-  let paired_cache_read = ref 0 in
-  let paired_cache_input = ref 0 in
-  let paired_cache_samples = ref 0 in
+  let cost = empty_tally () and tokens = empty_tally () and cache = empty_tally () in
   let sample_count = ref 0 in
   let latencies = Measured_samples.create () in
   let metrics_read =
@@ -324,23 +287,12 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
                   | Unread_turn _ -> incr unread_turn_rows
                   | Turn_sample sample ->
                       incr sample_count;
-                      Measured_samples.add latencies sample.latency_ms;
-                      add_reading cost ~add:( +. ) sample.cost;
-                      add_reading tokens
-                        ~add:(fun sum counts ->
-                          { input = sum.input + counts.input
-                          ; output = sum.output + counts.output
-                          ; total = sum.total + counts.total
-                          })
-                        sample.tokens;
-                      (match sample.tokens, sample.cache_read with
-                       | Reported { input; _ }, Reported read when input > 0 ->
-                           paired_cache_read := !paired_cache_read + read;
-                           paired_cache_input := !paired_cache_input + input;
-                           incr paired_cache_samples
-                       | Reported _, Reported _
-                       | Reported _, (Unreported | Unread)
-                       | (Unreported | Unread), _ -> ()))
+                      (match sample.latency_ms with
+                       | Some latency -> Measured_samples.add latencies latency
+                       | None -> incr unread_turn_rows);
+                      add_reading cost ~add:add_cost sample.cost;
+                      add_reading tokens ~add:add_counts sample.tokens;
+                      add_reading cache ~add:Prompt_cache_counts.add sample.cache)
               rows.timed
           end);
         Keeper_cost_view.Read
@@ -349,23 +301,13 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
           }
   in
   let latency = Measured_samples.summary_in_place Linear ~tail:P95 latencies in
-  let cache_hit_pct =
-    if !paired_cache_samples = 0 || !paired_cache_input <= 0
-    then None
-    else
-      let pct =
-        100.0 *. float_of_int !paired_cache_read /. float_of_int !paired_cache_input
-      in
-      if Float.is_nan pct || not (Float.is_finite pct)
-      then None
-      else Some (Float.min 100.0 (Float.max 0.0 pct))
-  in
+  let cache_hit_pct = Option.bind cache.reported Prompt_cache_counts.percent in
   { Keeper_cost_view.keeper_name
-  ; total_cost_usd = reported_sum cost Fun.id
+  ; total_cost_usd = cost.reported
   ; cost_samples = sample_counts cost
-  ; total_input_tokens = reported_sum tokens (fun sum -> sum.input)
-  ; total_output_tokens = reported_sum tokens (fun sum -> sum.output)
-  ; total_tokens = reported_sum tokens (fun sum -> sum.total)
+  ; total_input_tokens = Option.map (fun (sum : Usage.tokens) -> sum.input) tokens.reported
+  ; total_output_tokens = Option.map (fun (sum : Usage.tokens) -> sum.output) tokens.reported
+  ; total_tokens = Option.map (fun (sum : Usage.tokens) -> sum.total) tokens.reported
   ; cache_hit_pct
   ; tokens_samples = sample_counts tokens
   ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency
@@ -396,8 +338,8 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     [Read.unread_turn_rows] counts turn rows the window may hold but whose
     [ts_unix] or [latency_ms] has a shape the writer never produces: a time
     that cannot place the row, or an in-window row with no readable latency.
-    Either may have been a turn in the window, so a sum beside a non-zero
-    count is a floor. A row whose kind this build cannot read (another
+    An identified turn still contributes its cost and usage without
+    a latency. A row whose kind this build cannot read (another
     schema, or no [record_kind]) is counted there too: it may have been a
     turn. A row whose time places it before the window start is outside it
     and counts nowhere. A row with no readable time counts while its day

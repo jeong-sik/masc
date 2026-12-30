@@ -4,18 +4,18 @@
     calls (verifier, librarian, harness, compaction) are not in it; they are
     in [Query.modelsMetrics].
 
-    A sum is [None] when no sample in the window reported it. A sample can say
+    A sum is [None] when absent or unrepresentable. A sample can say
     nothing about a value in two ways, and the counts keep them apart so an
     unknown value never reads as 0. *)
 
 type sample_counts =
-  { reported : int  (** The row carried the value. *)
+  { reported : int  (** The row contributed to a representable subtotal. *)
   ; unreported : int
         (** The row's explicit [null]: the runtime gave no value (a
             subscription runtime gives no cost; some give no usage). *)
   ; unread : int
-        (** The row's field is missing or in a shape the writer never
-            produces. *)
+        (** The field was missing, malformed or could not be included
+            because the sum was out of range. *)
   }
 
 type metrics_read =
@@ -23,9 +23,9 @@ type metrics_read =
       { malformed_rows : int
             (** Rows that were not JSON, any of which may have been a turn. *)
       ; unread_turn_rows : int
-            (** Rows that may have been a turn in the window but whose time
-                or latency cannot be read, or whose kind this build does not
-                know. *)
+            (** Rows whose time or kind cannot be read, plus identifiable
+                turns whose latency is unreadable. For the latter the cost
+                and usage readings remain independent. *)
       }
       (** The whole window was read. A sum beside a non-zero count is a
           floor. *)
@@ -42,11 +42,12 @@ type keeper_row =
   ; total_tokens : int option
   ; cache_hit_pct : float option
         (** Cache reads over input tokens in percent, between 0 and 100, from
-            the samples that reported both with input tokens above 0. *)
+            the settled readings that reported both with input above 0.
+            Unknown when no consistent pairs exist or their sum overflows. *)
   ; tokens_samples : sample_counts
   ; p50_latency_ms : float option
   ; p95_latency_ms : float option
-  ; sample_count : int  (** Turn rows in the window with a readable latency. *)
+  ; sample_count : int  (** Identifiable turn rows in the window, regardless of latency. *)
   ; metrics_read : metrics_read
   }
 

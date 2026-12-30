@@ -879,7 +879,8 @@ let test_prompt_capture_after_settlement () =
       [ "name", `String keeper_name; "trace_id", `String trace_id; "keeper_turn_id", `Int 7
       ; "ts_unix", `Float (Time_compat.now ())
       ; "runtime", `Assoc [ "runtime_id", `String "test-client" ]
-      ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json resolution ]));
+      ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json resolution
+      ; "usage", Keeper_metric_usage.projection resolution ]));
   let text, usage = read () in
   check int "late usage reaches a cached timeline without reopening the body"
     90 (index_usage () |> member "cache_read_input_tokens" |> to_int);

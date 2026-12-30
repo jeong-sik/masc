@@ -106,36 +106,37 @@ let session_of_runtime ~basis (runtime : Yojson.Safe.t) =
 ;;
 
 let of_turn row =
-  let runtime = Json_util.assoc_object_opt "runtime" row in
-  let runtime_id = Option.bind runtime (Json_util.assoc_string_opt "runtime_id") in
-  match Json_util.assoc_member_opt "usage_resolution" row with
-  | None | Some `Null -> Unreported
-  | Some json ->
-    (match Resolution.of_json json with
-     | Error _ -> Unreadable
-     | Ok { delta = None; status; _ } ->
-       (match status with
-        | Usage_missing -> Unreported
-        | Baseline_missing | Counter_regressed | Invalid_observation | Scope_unavailable ->
-          Unresolved status
-        | Exact | Exact_cost_unavailable -> Unreadable)
-     | Ok { delta = Some sample; basis; _ } ->
-       match runtime_id, Json_util.assoc_string_opt "usage_trust" row with
-       | Some runtime_id, Some trust
-         when String.equal trust (Keeper_usage_trust.to_string Usage_trusted) ->
-         let client_session = Option.bind runtime (session_of_runtime ~basis) in
+  let module Usage = Keeper_metric_usage in
+  let reading = Usage.read row in
+  match reading.resolution with
+  | Usage.Unreported -> Unreported
+  | Unread -> Unreadable
+  | Reported { delta = None; status; _ } ->
+    (match status with
+     | Usage_missing -> Unreported
+     | Baseline_missing | Counter_regressed | Invalid_observation | Scope_unavailable ->
+       Unresolved status
+     | Exact | Exact_cost_unavailable -> Unreadable)
+  | Reported { delta = Some sample; basis; _ } ->
+    match reading.cache, Usage.values "runtime" row with
+    | Unread, _ -> Unreadable
+    | Unreported, _ when Option.is_some sample.cache_read_input_tokens -> Unreported
+    | (Reported _ | Unreported), [] -> Unreported
+    | (Reported _ | Unreported), [ (`Assoc _ as runtime) ] ->
+      (match Usage.values "runtime_id" runtime with
+       | [] | [ `Null ] -> Unreported
+       | [ `String runtime_id ] when String.trim runtime_id <> "" ->
+         let client_session = session_of_runtime ~basis runtime in
          let paired = paired ~basis ~runtime_id ~client_session in
-         (match Json_util.assoc_member_opt "cache_window" row with
-          | None | Some `Null -> paired ~window:None sample
-          | Some value ->
-            match Window.of_json value with
-            | Ok window -> paired ~window:(Some window) sample
-            | Error _ -> Unreadable)
-       | None, _ | Some _, None -> Unreported
-       | Some _, Some trust ->
-         if String.equal trust (Keeper_usage_trust.to_string Usage_missing)
-         then Unreported
-         else Unreadable)
+         (match Usage.values "cache_window" row with
+          | [] | [ `Null ] -> paired ~window:None sample
+          | [ value ] ->
+            (match Window.of_json value with
+             | Ok window -> paired ~window:(Some window) sample
+             | Error _ -> Unreadable)
+          | _ :: _ :: _ -> Unreadable)
+       | _ -> Unreadable)
+    | (Reported _ | Unreported), _ -> Unreadable
 ;;
 
 let cacheable = function

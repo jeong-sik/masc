@@ -201,7 +201,13 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # interface where it was; one written on this pin is refused by a build on
 # 024fa83. The top-level lib source digest moves
 # 8e860f777bd8b574bda51610dd24f7b3 -> 0337be9d57852123487d7f492eb68b00.
-readonly OCAML_MSX_SHA="bde774312ec09f2423467bc4c6b6eac7a180e718"
+# 36f6857 = ocaml-msx main, #185 squash-merged on bde7743. SCREEN 7 and 8 pick
+# their display page with R#2 bit 5 alone, so a program that writes 0x3F shows
+# page 1; the core read bit 6 and kept showing page 0. The save-state format
+# stays 18, and a checkpoint written on either pin restores on the other. The
+# top-level lib source digest moves
+# 0337be9d57852123487d7f492eb68b00 -> 368f1221c574412c41defee8ae8680ca.
+readonly OCAML_MSX_SHA="36f68574cea00d17497cfaebc3b293e05b948a50"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

@@ -1,3 +1,13 @@
+/* Fit fractional beats such as 1023.75 alongside the native number controls. */
+.music-studio .ms-loop input {min-width:calc(7.5ch + 2.25em);padding-inline:4px}
+@container (max-width:365px) {
+  .ms-transport > div.ms-loop {
+    display:grid;grid-template-columns:auto auto auto;gap:4px 6px
+  }
+  .ms-loop > button {grid-area:1/1/3/2}
+  .ms-loop > label {justify-content:space-between}
+  .ms-loop > span {grid-area:1/3/3/4}
+}
 .ms-roll-loop {
   position:absolute;inset-block-start:0;height:25px;pointer-events:none;
   border-inline:2px solid var(--brass-1);border-block-end:3px solid var(--brass-1);
@@ -44,4 +54,9 @@
   .ms-roll-pitch {grid-area:2/1}
   .ms-roll-time {grid-area:1/2/2/4}
   .ms-roll-hint {grid-area:2/1/3/4;margin:0}
+  .ms-roll-readout > .is-loop {grid-template-columns:auto minmax(0,1fr)}
+  .is-loop .ms-roll-mode {grid-area:1/1/3/2}
+  .is-loop .ms-roll-pitch {grid-area:1/2}
+  .is-loop .ms-roll-time {grid-area:2/2}
+  .is-loop :is(.ms-roll-length,.ms-roll-velocity) {display:none}
 }

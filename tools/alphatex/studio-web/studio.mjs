@@ -538,13 +538,17 @@ export function mountStudio(host, bridge) {
   const played = () => loop ?? { startTick: 0, endTick: maxTick }
   // The page can stand before the range that repeats, or at the end, where nothing begins any more.
   const standing = () => clamp(tick, played().startTick, played().endTick - 1)
-  function seek(value, follow = true) {
+  function seek(value, follow = true, refresh = drawRoll) {
     pausedTick = null
     entry = null
     const page = first
     updateTime(value, follow)
     player.move(songMidi, wish(), standing())
-    if (!picked.length && (view !== 'roll' || first === page)) drawRoll()
+    // updateTime already drew both editors if the roll turned a page.
+    if (view === 'roll' && first !== page) return true
+    if (picked.length) return false
+    refresh()
+    return true
   }
   function stop(reset = true) {
     pausedTick = null
@@ -624,12 +628,18 @@ export function mountStudio(host, bridge) {
       made = null
       render()
     }
-    if (fromStart && range) seek(range.startTick)
-    else adjust()
+    let refreshed = false
+    if (fromStart && range) {
+      // A loop on the same page moves two overlays. Only the new-note
+      // fields follow its start. Paging and clearing the entry still redraw.
+      const t = track()
+      const refresh = view === 'roll' && !entry && t ? () => drawInspector(t, null, writable()) : drawRoll
+      refreshed = seek(range.startTick, true, refresh)
+    } else adjust()
     roll.repeat(range)
     showLoop()
     updateArrangement()
-    drawNotation()
+    if (!refreshed) drawNotation()
   }
   function repeatSelection() {
     if (!range || busy) return
@@ -1698,6 +1708,9 @@ export function mountStudio(host, bridge) {
       step: step(),
       meter: (v) => meterAt(timing, v),
     })
+    drawInspector(t, n, editable)
+  }
+  function drawInspector(t, n, editable) {
     const at = n ?? insertionPoint(), chosen = pickedNotes()
     // Where the picked notes differ, a field is empty until a value is typed for all.
     mixed = ['duration', 'velocity'].filter((field) => chosen.some((note) => note[field] !== n[field]))

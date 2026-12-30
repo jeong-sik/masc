@@ -2138,7 +2138,7 @@ describe('WorkflowsTab DOM integration', () => {
     const gate = (value: string) => act(async () => {
       fireEvent.change(q('pb-cable-gate-kind') as HTMLSelectElement, { target: { value } })
     })
-    await gate('group_has_idle')
+    await gate('group_has_idle:builders')
     await click('pb-cable-pulse')
     expect(done()).toBe('false')
     await gate('approval_clear')

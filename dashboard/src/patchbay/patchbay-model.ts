@@ -2620,7 +2620,8 @@ export function parseGateExpr(raw: string | null): ParsedGateExpr {
   }
 }
 
-export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string | null {
+/** null clears an optional gate. An incomplete choice must not clear it. */
+export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string | null | undefined {
   const unset = optional ? null : 'true'
   const text = (gate: Gate) => gateText(expr.negated ? { kind: 'not', gate } : gate)
   switch (expr.kind) {
@@ -2632,16 +2633,15 @@ export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string |
       return text({ kind: 'approval_clear' })
     case 'group_has_idle': {
       const groupId = expr.groupId.trim()
-      return groupId === '' ? unset : text({ kind: 'group_has_idle', groupId })
+      return groupId === '' ? undefined : text({ kind: 'group_has_idle', groupId })
     }
     case 'goal_phase': {
       const goalId = expr.goalId.trim()
-      return goalId === ''
-        ? unset
-        : text({ kind: 'goal_phase', goalId, phase: expr.phase.trim() || DEFAULT_GOAL_PHASE })
+      const phase = expr.phase.trim()
+      return goalId && phase ? text({ kind: 'goal_phase', goalId, phase }) : undefined
     }
     case 'custom':
-      return expr.raw.trim() || unset
+      return expr.raw.trim() || undefined
   }
 }
 
@@ -2692,7 +2692,8 @@ export function parseFilterExpr(raw: string): ParsedFilterExpr {
   }
 }
 
-export function encodeFilterExpr(expr: ParsedFilterExpr): string {
+/** Only an explicit "all signals" choice may broaden a filter to any. */
+export function encodeFilterExpr(expr: ParsedFilterExpr): string | null {
   switch (expr.kind) {
     case 'any':
       return 'any'
@@ -2709,10 +2710,10 @@ export function encodeFilterExpr(expr: ParsedFilterExpr): string {
     case 'has_ref_addon_output':
       return 'has_ref:addon_output'
     case 'tool':
-      return expr.value.trim().length > 0 ? `tool:${expr.value.trim()}` : 'any'
+      return expr.value.trim().length > 0 ? `tool:${expr.value.trim()}` : null
     case 'goal':
-      return expr.value.trim().length > 0 ? `goal:${expr.value.trim()}` : 'any'
+      return expr.value.trim().length > 0 ? `goal:${expr.value.trim()}` : null
     case 'custom':
-      return expr.raw.trim() || 'any'
+      return expr.raw.trim() || null
   }
 }

@@ -70,7 +70,7 @@ interface QueueNode {
 }
 
 export function previewGateState(raw: string | null, context?: GateEvalContext): PatchbayGateState {
-  return raw?.trim() && context ? evaluateGateState(raw, { ...context, approvalClear: 'dynamic' }) : 'open'
+  return evaluateGateState(raw, { groups: [], ...context, approvalClear: 'dynamic' })
 }
 
 function previewGateStop(state: PatchbayGateState, assumeUnknown: boolean | undefined): PreviewGateStop | null {

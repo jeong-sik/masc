@@ -25,11 +25,72 @@ import {
   saveButton,
   setUpRack,
   startEditing,
+  storedWithCable,
 } from './patchbay-rack.test-fixture'
 import { makeFixtureSnapshot } from './patchbay-snapshot.test-fixture'
 
 describe('plugging cables on the rack', () => {
   setUpRack()
+
+  it('filters by the event of the actual output, independently of a gate on a different goal', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack(storedWithCable(), { savedCalls })
+    const rack = within(container)
+    await startEditing(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const choose = (id: string, value: string) => act(async () => {
+      fireEvent.change(rack.getByTestId(id), { target: { value } })
+    })
+    await choose('pb-cable-when-kind', 'goal:g-beta')
+    await choose('pb-cable-gate-kind', 'goal_phase:g-alpha')
+    await choose('pb-cable-gate-phase', 'verifying')
+    expect(savedCalls).toEqual([])
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { from: OUT_JACK, when: 'goal:g-beta', gate: 'goal_phase:g-alpha=verifying' },
+    ])
+  })
+
+  it('does not treat an Add-on output named after a task as a task event', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const from = 'addon:run1/wkbl.out.task_submitted'
+    const line = { ...patch.cables[0]!, fromJack: from, toJack: 'keeper:b-1.in.inbox' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base, patches: [{ ...patch, cables: [line] }] }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const when = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    for (const value of ['goal:g-beta', 'has_ref:task', 'has_ref:goal', 'has_ref:verification',
+      'tool:masc_transition', 'verdict:approved', 'verdict:rejected']) {
+      await act(async () => { fireEvent.change(when, { target: { value } }) })
+      expect(saveButton().disabled).toBe(true)
+    }
+    await act(async () => { fireEvent.change(when, { target: { value: 'has_ref:addon_output' } }) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ from, when: 'has_ref:addon_output' }])
+  })
+
+  it('preserves a stored goal unavailable in the picker when another option changes', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const line = { ...patch.cables[0]!, toJack: 'keeper:b-1.in.inbox', whenFilter: 'goal:missing', gate: 'goal_phase:missing=verifying' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base, groups: base.groups.map(group => ({ ...group, goals: [] })), goalThroughput: { linkedGoalIds: [] },
+      patches: [{ ...patch, cables: [line] }] }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-wake-CARRY')) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { when: 'goal:missing', gate: 'goal_phase:missing=verifying', wake: 'carry' },
+    ])
+  })
 
   it('keeps a guided first connection in its draft and previews a gate without saving', async () => {
     const transport = makeMockTransport([])

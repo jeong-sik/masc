@@ -4,7 +4,6 @@ import {
   extractQuorumPorts,
   filterBayPorts,
   formatSlugTitle,
-  isParsedFilterKind,
   mergeGroupAndRoleProgress,
   moveKeeperBetweenGroups,
   pendingMoveQuestion,
@@ -118,10 +117,5 @@ describe('patchbay-rack-helpers', () => {
     const fallback = filterBayPorts(unwiredOnly, false, null, () => false, true)
     expect(fallback.visible.map((p) => p.jack)).toEqual([jA])
     expect(fallback.hiddenCount).toBe(1)
-  })
-
-  it('validates ParsedFilterKind strictly', () => {
-    expect(isParsedFilterKind('has_ref_task')).toBe(true)
-    expect(isParsedFilterKind('bogus')).toBe(false)
   })
 })

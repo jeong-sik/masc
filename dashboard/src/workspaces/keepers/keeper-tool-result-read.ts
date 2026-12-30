@@ -10,6 +10,7 @@ import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
 export interface FetchKeeperToolResultOptions {
+  readonly cache?: 'no-store'
   readonly offset?: number
   readonly sourceId?: string
   /** `artifact` asks the operator route for the artifact a recorded stored
@@ -46,6 +47,7 @@ export function fetchKeeperToolResultApi(
     `${route}?${params.toString()}`,
     {
       signal,
+      cache: opts?.cache,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
         const body = isRecord(raw) && isRecord(raw.data) ? raw.data : raw

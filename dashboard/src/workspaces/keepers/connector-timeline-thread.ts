@@ -4,36 +4,40 @@ import { randomUuid } from '../../lib/uuid'
 import { recoverCutReplyFromJournal } from './chat-reply-journal'
 import { streamKeeperChat } from './chat-stream'
 import { acceptedReplyState } from './chat-stream-notices'
-import { contextFor, mayAsk, type Evidence, type TimelineSelection } from './connector-timeline-selection'
+import { useQuestionQuotes } from './connector-question-quotes'
+import { mayAsk, type Evidence, type TimelineSelection } from './connector-timeline-selection'
 
 interface Question {
   readonly keeper: string
   readonly id: string
   readonly prompt: string
   readonly records: readonly Evidence[]
+  readonly included: readonly number[]
   readonly reply: string
   readonly status: 'sending' | 'streaming' | 'done' | 'failed' | 'unknown'
   readonly problem?: string
 }
 
-export function useTimelineThread({ keeper, ownership, records, missing }: TimelineSelection) {
+export function useTimelineThread(selection: TimelineSelection, personal: boolean) {
+  const { keeper, ownership, records, missing } = selection
   const [questions, setQuestions] = useState<readonly Question[]>([])
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map())
   const active = useRef<AbortController | null>(null)
   const draft = keeper ? drafts.get(keeper) ?? '' : ''
+  const quotes = useQuestionQuotes(selection, personal, draft)
   const edit = (text: string) => {
     if (keeper) setDrafts(prev => new Map(prev).set(keeper, text))
   }
   useLayoutEffect(() => () => { active.current?.abort() }, [])
   const pending = questions.find(q => q.status === 'sending' || q.status === 'streaming')
-  const canSend = !pending && !missing && !!records.length && !!draft.trim()
+  const canSend = quotes.ready && !pending && !missing && !!records.length && !!draft.trim()
   // A cut stream may already have caused a turn. Read the same operation's
   // journal on recovery. Never submit the question again to obtain its reply.
   const run = async (previous?: Question) => {
     if (!keeper || active.current || !mayAsk(ownership, authSession.peek())) return
     if (previous ? previous.keeper !== keeper : !canSend || records.some(r => r.keeper !== keeper)) return
     const question: Question = previous ?? {
-      id: 'btw-' + randomUuid(), keeper, prompt: draft.trim(), records, status: 'sending', reply: '',
+      id: 'btw-' + randomUuid(), keeper, prompt: draft.trim(), records, included: quotes.included, status: 'sending', reply: '',
     }
     const controller = new AbortController()
     active.current = controller
@@ -51,8 +55,8 @@ export function useTimelineThread({ keeper, ownership, records, missing }: Timel
         setQuestions(list => [...list, question])
         edit('')
         const result = await streamKeeperChat({
-          keeper, message: question.prompt, operationId: question.id, signal,
-          mode: { kind: 'btw', surfaceContext: contextFor(question.records) },
+          keeper, message: quotes.payload.message, operationId: question.id, signal,
+          mode: { kind: 'btw', surfaceContext: quotes.payload.surface_context },
           callbacks: {
             onAccepted: () => update(() => ({ status: 'streaming' })),
             onTurnStarted: resetReply, onAttemptStarted: resetReply,
@@ -85,6 +89,7 @@ export function useTimelineThread({ keeper, ownership, records, missing }: Timel
   }
   return {
     questions: questions.filter(q => q.keeper === keeper), draft, edit, canSend, pending,
-    send: () => void run(), recover: (question: Question) => void run(question),
+    quotes, send: () => { if (canSend) void quotes.send(() => void run()) },
+    recover: (question: Question) => { if (!quotes.busy) void run(question) },
   }
 }

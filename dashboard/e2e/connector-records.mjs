@@ -56,6 +56,12 @@ async function withRecords(page, origin) {
   await page.route(url => url.origin === origin && responses.has(url.pathname), route =>
     route.fulfill({ json: responses.get(new URL(route.request().url()).pathname) }))
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
+    && url.searchParams.has('message_for'), route => {
+    const id = new URL(route.request().url()).searchParams.get('message_for')
+    return route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
+      entries: entries.filter(row => row.id === id) } })
+  })
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
     && url.searchParams.get('webhooks') === 'problems', route =>
     route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
       entries: entries.filter(row => row.service !== 'webhook' || row === refused) } }))
@@ -272,6 +278,27 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await press(page.getByRole('button', { name: 'Keeper에게 묻기', exact: true }))
   const attachments = page.locator('.ct-attachments')
   await press(attachments.locator('summary'))
+  const ask = page.getByRole('dialog', { name: 'Keeper에게 묻기' })
+  const statusOnly = ask.getByRole('button', { name: '상태만' })
+  const input = ask.getByRole('textbox', { name: 'Keeper에게 할 질문' })
+  const preview = async () => JSON.parse(await ask.locator('.ct-ask-preview pre').textContent())
+  const question = '다음 회의에서 어떤 화면을 확인하면 돼?'
+  await input.fill(question)
+  assert.equal(await statusOnly.getAttribute('aria-pressed'), 'true')
+  await press(ask.getByRole('button', { name: '내용 선택' }))
+  await press(attachments.getByRole('button', { name: '기록 1 메시지 본문 확인' }))
+  const include = attachments.getByRole('checkbox', { name: '기록 1 메시지 본문 포함' })
+  await include.waitFor()
+  assert.equal((await preview()).message, question, 'Reading a message granted permission to send it')
+  await press(include)
+  const request = await preview()
+  const quote = JSON.parse(request.message.split('\n').at(-1))
+  assert.deepEqual(quote, [{ record: 1, kind: '메시지 본문', text: '다음 회의에서 검색 결과 화면을 같이 봐요.' }])
+  assert(!JSON.stringify(request.surface_context).includes(quote[0].text))
+  await capture(page, size + '-connector-quote')
+  await press(statusOnly)
+  assert.equal((await preview()).message, question, 'Switching back retained a quotation')
+  await input.clear()
   await press(attachments.getByRole('button', { name: /Slack/ }))
   const source = page.locator('.ct-cited-outside [data-cited]')
   await source.locator('.ct-message').waitFor()

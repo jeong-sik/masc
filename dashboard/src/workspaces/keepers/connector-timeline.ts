@@ -1164,7 +1164,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         selection.setOpen(true)
       } : undefined} />
     </div>
-    <${TimelineQuestions} selection=${selection} view=${start} reveal=${reveal} loaded=${loadedIds} />
+    <${TimelineQuestions} selection=${selection} view=${start} reveal=${reveal} loaded=${loadedIds} personal=${personal} />
     ${reading && readingId && html`<${OutputPanel} view=${start} item=${reading} readingId=${readingId} selection=${selection}
       previous=${readerIndex > 0 ? () => readItem(ordered[readerIndex - 1]!) : undefined}
       next=${readerIndex + 1 < ordered.length ? () => readItem(ordered[readerIndex + 1]!) : undefined}

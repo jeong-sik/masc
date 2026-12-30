@@ -455,6 +455,7 @@ React 컴포넌트와 CSS, 디자인 토큰 등을 하나씩 확인하고 받을
 | [운영자 퀴즈](docs/guides/operator-quiz.md) | 자료를 고르고 작업 공간에서 달라진 내용을 문제로 풀어 보세요. 틀린 답은 근거가 된 원문과 함께 복습합니다. |
 | [뮤직 스튜디오](addons/music-studio/README.md) | MIDI 프로젝트를 편집하고 [악보](docs/guides/MUSIC-STUDIO-SCORE.md)에서 파트를 비교하거나 [GP 기보와 TAB](docs/guides/MUSIC-STUDIO-GP.md)을 다룹니다. |
 | [라디오](addons/radio/README.md) | 방송국을 직접 구성하고 원고를 검수에 넘긴 뒤 승인된 코너를 편성합니다. |
+| [맥 앱 쓰기](docs/guides/mac-apps.md) | 방금 만든 앱을 열어 끝까지 눌러 보라고 Keeper에게 부탁하세요. 앱을 뒤에 둔 채 여러 단계를 하고, 도중과 끝의 화면을 보여 줍니다. 맥에 깔면 같이 들어 있고, 설정에서 켠 Keeper만 씁니다. |
 
 <details>
 <summary>틀린 퀴즈를 출처와 함께 다시 보기</summary>

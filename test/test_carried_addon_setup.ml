@@ -1,6 +1,7 @@
 open Alcotest
 open Masc
 module Setup = Carried_addon_setup
+module Mac_apps = Mac_apps_addon_setup
 module Carried = Lane_addon_carried
 
 let write path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
@@ -176,6 +177,94 @@ let declared_writes_the_worker_packages_with_no_declaration () =
       check bool (Carried.name id ^ " is found where a declaration looks") true
         (Result.is_ok (Carried.installed_manifest ~packages id)))
     (List.filter (fun id -> List.mem (Carried.name id) every_install) Carried.all))
+
+(* The packages are in place, and the workspace has a config root: that is when an install declares mac-apps. *)
+let with_an_installed_workspace f = with_workspace (fun ~base_path ->
+  ignore (reports ~base_path ());
+  Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  f ~base_path ~directory:(Lane_addon_config.directory ~config_root))
+
+let declare ?(host = Sandbox_readiness.Macos) ~base_path () =
+  match Mac_apps.declare ~host ~base_path with
+  | Ok outcome -> outcome
+  | Error reason -> fail reason
+
+let declarations ~base_path ~directory =
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let snapshot = Lane_addon_config.load ~packages ~workspace:base_path ~directory in
+  check (list string) "every declaration loads" []
+    (List.map (fun (issue : Lane_addon_config.issue) -> issue.message) snapshot.issues);
+  snapshot.declarations
+
+let an_install_on_a_mac_is_all_it_takes () =
+  with_an_installed_workspace (fun ~base_path ~directory ->
+  let path = match declare ~base_path () with
+    | Mac_apps.Declared { path } -> path
+    | Not_on_a_mac | No_config_root | There_already | Unread _ -> fail "mac-apps was not declared" in
+  (match declarations ~base_path ~directory with
+   | [ declared ] ->
+       check string "the file it names" path declared.source_path;
+       check bool "the worker starts" true (declared.enabled && declared.authority = Lane_addon_config.Operator_marked);
+       check bool "for no Keeper but those that are chosen" true
+         (declared.package.tool_callers = Lane_addon_types.Keeper_with_mac_apps)
+   | declared -> failf "%d declarations" (List.length declared));
+  let written = read path in
+  check bool "the next install finds it" true (declare ~base_path () = Mac_apps.There_already);
+  check string "and leaves it" written (read path))
+
+(* Two installations of the same tools take them from every Keeper. *)
+let what_the_operator_declared_stays_alone () =
+  List.iter (fun (what, file, keys) ->
+    with_an_installed_workspace (fun ~base_path ~directory ->
+      Fs_compat.mkdir_p directory;
+      let source = Printf.sprintf
+          "id = \"desk\"\nrun_id = \"desk\"\noperator_authority = true\n%s\n[binding]\nsources = []\n" keys in
+      write (Filename.concat directory file) source;
+      check bool what true (declare ~base_path () = Mac_apps.There_already);
+      check (array string) (what ^ ": nothing beside it") [| file |] (Sys.readdir directory);
+      check string (what ^ ": unchanged") source (read (Filename.concat directory file))))
+    [ "switched off", "mac-apps.toml", "enabled = false\npackage = \"mac-apps\"";
+      "under another name", "desk.toml", "package = \"mac-apps\"";
+      "not loading yet", "desk.toml", "package = \"mac-apps\"\narguments = 1";
+      "not even naming a package", "mac-apps.toml", "package = 1" ]
+
+(* A second declaration would take the tools from every Keeper once the first is repaired. *)
+let a_declaration_that_cannot_be_read_may_be_the_one () =
+  with_an_installed_workspace (fun ~base_path ~directory ->
+    Fs_compat.mkdir_p directory;
+    let desk = "id = \"desk\"\nrun_id = \"desk\"\noperator_authority = true\npackage = \"mac-apps\"\n" in
+    write (Filename.concat directory "desk.toml") (desk ^ "arguments = [\n");
+    let outcome = declare ~base_path () in
+    (match outcome with
+     | Mac_apps.Unread issues ->
+         check (list string) "it is named" [ "desk.toml" ]
+           (List.map (fun (issue : Lane_addon_config.issue) -> Filename.basename issue.source_path) issues)
+     | Not_on_a_mac | No_config_root | There_already | Declared _ -> fail "the declaration was read");
+    (match Mac_apps.note (Ok outcome) with
+     | Some (Mac_apps.Trouble line) ->
+         check bool "and the operator is told which" true (String_util.contains_substring line "desk.toml")
+     | Some (Routine _) | None -> fail "the operator is not told");
+    check (array string) "nothing beside it" [| "desk.toml" |] (Sys.readdir directory);
+    write (Filename.concat directory "desk.toml") desk;
+    check bool "repaired, it is the one" true (declare ~base_path () = Mac_apps.There_already))
+
+let where_mac_apps_is_not_declared () =
+  with_an_installed_workspace (fun ~base_path ~directory ->
+    List.iter (fun host ->
+      check bool "another system" true (declare ~host ~base_path () = Mac_apps.Not_on_a_mac))
+      [ Sandbox_readiness.Linux Sandbox_readiness.Arm64; Linux X64; Unsupported ];
+    check bool "no file there" false (Sys.file_exists directory));
+  with_workspace (fun ~base_path ->
+    ignore (reports ~base_path ());
+    check bool "a workspace without a config root" true (declare ~base_path () = Mac_apps.No_config_root);
+    (* A server fills only a config root that is not there. *)
+    check bool "and none is made" false
+      (Sys.file_exists (Config_dir_resolver.config_root_path_for_base_path ~base_path)));
+  with_workspace (fun ~base_path ->
+    Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+    check bool "a workspace without the package" true
+      (Result.is_error (Mac_apps.declare ~host:Sandbox_readiness.Macos ~base_path)))
 
 let a_relative_base_path_is_refused () =
   match Setup.run ~base_path:"relative/workspace" ~scope:Setup.Every_carried
@@ -697,6 +786,11 @@ let () =
             declared_installs_what_the_declarations_name;
           test_case "declared writes the worker packages with no declaration" `Quick
             declared_writes_the_worker_packages_with_no_declaration;
+          test_case "an install on a Mac declares mac-apps" `Quick an_install_on_a_mac_is_all_it_takes;
+          test_case "what the operator declared stays alone" `Quick what_the_operator_declared_stays_alone;
+          test_case "a declaration that cannot be read may be the one" `Quick
+            a_declaration_that_cannot_be_read_may_be_the_one;
+          test_case "where mac-apps is not declared" `Quick where_mac_apps_is_not_declared;
           test_case "nested dirs and files keep readable permissions under restrictive umask" `Quick
             nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
           test_case "prunes superseded carried folders and fails closed" `Quick

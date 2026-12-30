@@ -6,7 +6,8 @@
     folder does not exist ({!Lane_addon_carried.install}).
 
     It writes no declaration and starts nothing. A declaration uses a package
-    with [package = "<name>"]. A package that fails does not stop the others. *)
+    with [package = "<name>"]; {!Mac_apps_addon_setup} writes the one that masc
+    declares itself. A package that fails does not stop the others. *)
 
 type scope =
   | Every_carried

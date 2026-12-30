@@ -1,3 +1,10 @@
+### Upgrade notes
+
+- Going back to an earlier version: it refuses the settings of a Keeper that
+  have `mac_apps` in `[keeper.tools]`, so take that line out first. It also
+  reports `.masc/config/lane-addons/mac-apps.toml`, which names a package that
+  it does not carry. Deleting the file ends that.
+
 ### Added
 
 - Keepers can use the apps of the Mac that masc runs on. The `mac-apps` Lane
@@ -6,7 +13,11 @@
   shows the window in between and at the end, and says what each step did. The
   app stays behind whatever is in front. It needs macOS 26, and the Accessibility
   and Screen & System Audio Recording permissions for the app that masc was
-  started in. See `docs/guides/mac-apps.md`.
+  started in. An install on a Mac declares the package, and no Keeper gets the
+  tools before an admin turns `맥 앱 쓰기` on in its settings
+  (`[keeper.tools] mac_apps = true`). See `docs/guides/mac-apps.md`.
+- `world.tools.callers` of an Add-on takes `"keeper_with_mac_apps"`: its tools go
+  only to the Keepers with that setting, and no other Keeper carries its Skills.
 - An Add-on tool can say that a picture is for the Keeper alone, with MCP's
   `annotations.audience`. The call still shows it, and the reply does not attach it.
 - An argument that is wrong inside a list is named with its place in the list,

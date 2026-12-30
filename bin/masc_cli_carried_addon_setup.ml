@@ -1,4 +1,5 @@
 module Setup = Masc.Carried_addon_setup
+module Mac_apps = Masc.Mac_apps_addon_setup
 
 let failed_package_exit = 1
 let refused_exit = 2
@@ -28,10 +29,15 @@ let run ~base_path ~declared ~host_packages =
         | Error _ -> prerr_endline (Setup.report_line report))
       reports;
     List.iter (fun path -> print_endline (Setup.pruned_line path)) pruned;
+    let declared = Mac_apps.declare ~host:Masc.Sandbox_readiness.(detect_host ~run:system_runner) ~base_path in
+    (match Mac_apps.note declared with
+     | None -> ()
+     | Some (Mac_apps.Routine line) -> print_endline line
+     | Some (Trouble line) -> prerr_endline ("masc carried-addon-setup: " ^ line));
     let refreshed = refresh_operator_addons ~base_path in
     Result.iter_error
       (fun message -> prerr_endline ("masc carried-addon-setup: " ^ message)) refreshed;
-    if Result.is_ok refreshed &&
+    if Result.is_ok declared && Result.is_ok refreshed &&
        List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) reports
     then 0
     else failed_package_exit
@@ -60,8 +66,12 @@ let cmd =
               A declaration that names one finds its worker beside masc."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \
-              writes no declaration and starts nothing. A package that fails does not \
-              stop the others, and the exit status is 1 when any failed."
+              starts nothing. A package that fails does not stop the others, and the \
+              exit status is 1 when any failed."
+         ; `P
+             "On a Mac it also declares mac-apps when no declaration names that package. \
+              Only the Keepers whose settings turn mac_apps on get its tools. It writes \
+              no other declaration."
          ; `P
              "--declared installs the packages the workspace's Lane declarations name \
               with package, and always the ones masc-addon-worker runs, so a module \

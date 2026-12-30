@@ -153,7 +153,18 @@ let init_carried_packages ~report ~base_path =
         (0, false) reports
     in
     List.iter (fun path -> routine (Packages.pruned_line path)) pruned;
-    if missing then say_what_tries_again ();
+    let declared =
+      Masc.Mac_apps_addon_setup.declare
+        ~host:Masc.Sandbox_readiness.(detect_host ~run:system_runner)
+        ~base_path
+    in
+    let undeclared =
+      match Masc.Mac_apps_addon_setup.note declared with
+      | None -> false
+      | Some (Masc.Mac_apps_addon_setup.Routine line) -> routine line; false
+      | Some (Trouble line) -> trouble line; true
+    in
+    if missing || undeclared then say_what_tries_again ();
     written
 
 let init_cmd_exit_with ~report base_path force scope record_default =
@@ -267,8 +278,8 @@ let init_cmd =
      Operator edits and other packages without installation receipts are kept, \
      and each package's result is printed. The Add-on packages this masc carries \
      are written to .masc/packages/ the way `masc carried-addon-setup --declared` \
-     writes them, so the Dashboard can register them. One that is not written is \
-     named and does not fail the command."
+     writes them, so the Dashboard can register them, and on a Mac mac-apps is \
+     declared. One that is not written is named and does not fail the command."
   in
   let info = Cmd.info "init" ~doc in
   Cmd.v info

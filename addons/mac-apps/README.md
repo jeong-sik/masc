@@ -3,18 +3,33 @@
 Keepers see and use the apps of the Mac that masc runs on. One call does several
 steps in a window, shows it in between and says what each step did. The app stays
 behind whatever is in front, and the cursor of the person at the Mac does not
-move.
+move. An install of masc on a Mac brings the package, and only the Keepers whose
+settings turn it on get its tools.
 
 The Korean guide says how to set it up and what to look out for:
 [맥 앱 쓰기](../../docs/guides/mac-apps.md).
 
-## Install in a workspace
+## Give it to a Keeper
 
-masc brings the worker (`masc-addon-worker mac-apps`). It needs macOS 26 or newer
-and nothing else. Put [this declaration](../../docs/examples/lane-addons/mac-apps.toml)
-into `.masc/config/lane-addons/`, or paste it into **Lanes → Add-ons**. Install the
-package once: two installations with the same tools are both left out of what
-Keepers can call.
+An admin turns on `맥 앱 쓰기` in the settings of a Keeper, or writes into
+`.masc/config/keepers/<name>.toml`:
+
+```toml
+[keeper.tools]
+mac_apps = true
+```
+
+No other Keeper has the tools or the Skill, in its turns or from the MCP server of
+masc. The settings of a Keeper that a person has made for themselves do not have
+the switch.
+
+masc brings the worker (`masc-addon-worker mac-apps`), which needs Apple Silicon and
+macOS 26 or newer. On such a Mac an install, `masc init`, `masc setup` and
+`masc carried-addon-setup` write `.masc/config/lane-addons/mac-apps.toml` when no
+declaration names the package. `enabled = false` in that file stops the worker and
+stays. One declaration is enough: two installations with the same tools are both
+left out of what Keepers can call. So nothing is written while another declaration
+cannot be read, and the command names that file.
 
 macOS asks for two permissions, in **System Settings → Privacy & Security**:
 
@@ -27,7 +42,7 @@ macOS keeps them for the app that masc was started in, such as a terminal, and n
 for masc. The add-on's card and `mac_windows` name that app. It has to be started
 again after a permission has changed.
 
-`arguments` can hold three options. The last of several wins.
+`arguments` of the declaration can hold three options. The last of several wins.
 
 | Option | What it says |
 | --- | --- |
@@ -72,18 +87,44 @@ the app a pointer event that names the window it is meant for. macOS has that fi
 and does not document it. When a version of macOS stops taking it, a step says so,
 and `front` still works: there the events are the ordinary ones.
 
-An app built with Electron, such as Slack or VS Code, tells of its page only to a
-screen reader that has made itself known. The worker does so once for every app
-that a Keeper uses. Electron
+An app that is not in front leaves undone much of what a click does there. The first
+press only takes the window to the keyboard, and a tool bar or a menu finds no window
+to work on. So the worker tells the app that it is in front, with the event that macOS
+sends for it, and one minute after the last run in it that it is not any more. Only the
+app hears of it: what is in front on the screen stays there and gets the keys of the
+person at the Mac. An app that comes up by itself, for an alert or for a link, goes back
+behind the one that was there, unless somebody has gone to it by hand. macOS 26 can also
+put a window of the app over the one that somebody works in, and after the step theirs
+is on top again.
+
+A shortcut goes to the key that has its letter on the keyboard that the Mac has at that
+moment, whatever its language. A text says itself which letters it has.
+
+A field takes a text as a whole, but for the rich text of a page in Chromium, as in the
+box for a message in Slack. A text that is put there does not reach the page, so its
+button to send stays off. There the worker types, and a line break is Shift and Enter,
+because Enter alone sends the message.
+
+Chrome and an app built with Electron, such as Slack or VS Code, tell of a page only
+to a screen reader that has made itself known. The worker does so once for every app
+that a Keeper uses. The app
 [waits two seconds](https://github.com/electron/electron/blob/main/shell/browser/mac/electron_application.mm)
 before it begins, so the first look at such an app takes that much longer.
+
+These apps let a page rest when other windows cover all of its own. The page then
+draws nothing and does not scroll, and it tells of what has changed in it only when
+somebody asks what is at a place there. The worker asks, chooses a shortcut from the
+menu bar, and says of a picture that it can be an old one. A page that has not shown
+since the app was asked tells of nothing at all. The Keeper hears that, and that one
+run with `front` is enough.
 
 The worker reads the window that a Keeper names, and keeps nothing after it stops.
 
 ## Check it on macOS
 
 The checks of a pull request run on Linux and play a Mac. This mode uses real apps
-on a machine of GitHub, and compares what reached them with what the worker said:
+on machines of GitHub, one with macOS 26 and one with macOS 27, and compares what
+reached them with what the worker said:
 
 ```sh
 gh workflow run lane-addon-images.yml --ref <branch> -f mode=mac_apps

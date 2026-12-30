@@ -24,7 +24,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | Keeps judgment requests and results in its state folder as a host process. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
 | [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice and written questions from granted Board and repository records. A chosen answer is graded by its key, a written one by the `grade` output. | Keeps sessions, keys and attempts in a log in its state folder; the host retains the read pages, exact outputs, questions and answers. |
-| [mac-apps](mac-apps/README.md) | Lets Keepers see and use the apps of the Mac that masc runs on, several steps in one call. | A host process that asks macOS. The app that masc was started in needs two permissions. |
+| [mac-apps](mac-apps/README.md) | Lets the Keepers that are chosen for it see and use the apps of the Mac that masc runs on, several steps in one call. | A host process that asks macOS. The app that masc was started in needs two permissions. |
 | [camera](camera/README.md) | Offers a local preview for built-in and external cameras. | The browser owns the video. Patchbay carries preview requests and connection state. |
 | [webhook](webhook/README.md) | Exposes signed incoming events and a bound outbound HTTP action to Patchbay. | The host manages keys, signed receipts and HTTP delivery. Direct worker sends fail before effect. |
 
@@ -45,7 +45,8 @@ and `masc carried-addon-setup` writes its folder. It writes the DOS and MSX
 packages only with `--host-packages`, which an install passes when it put
 their workers beside masc. The others run on `masc-addon-worker`, which every
 install puts beside masc, so they are written without the flag
-([TOML installation](../docs/guides/lane-addon-toml.md)).
+([TOML installation](../docs/guides/lane-addon-toml.md)). On a Mac it also declares
+`mac-apps`, when no declaration names that package.
 
 For a container package, load the image into the runtime selected by its
 manifest. `runtime` defaults to `docker` and can select `apple_container`.

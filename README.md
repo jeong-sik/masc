@@ -501,6 +501,7 @@ CSS and design tokens when present.
 | [Operator Quiz](docs/guides/operator-quiz.md) | Choose source material, answer questions about changes and review missed answers against the cited passages. |
 | [Music Studio](addons/music-studio/README.md) | Edit a MIDI project, compare parts in the [score](docs/guides/MUSIC-STUDIO-SCORE.md) and work with [GP notation and TAB](docs/guides/MUSIC-STUDIO-GP.md). |
 | [Radio](addons/radio/README.md) | Configure your own station, route scripts for review and schedule approved segments. |
+| [Mac apps](docs/guides/mac-apps.md) | Ask a Keeper to click through the app that you have just built. It leaves the app in the background, does several steps and shows the screen in between and at the end. An install on a Mac brings it, and only the Keepers that you turn it on for can use it. |
 
 <details>
 <summary>Review a missed quiz question with its source</summary>

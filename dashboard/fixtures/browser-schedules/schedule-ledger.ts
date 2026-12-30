@@ -43,7 +43,7 @@ type Entry = {
   schedule_instance_id: string
   status: 'scheduled' | 'cancelled'
   cancelled_at_iso?: string
-  cancellation?: { reason: string }
+  cancellation?: { reason: string; cancelled_by?: { id: string; kind: string } }
   payload_summary: string
   payload_keeper_name: string
   payload_target: string
@@ -151,18 +151,24 @@ export function scheduleLedger() {
       if (!reason) return invalid()
       row.status = 'cancelled'
       row.cancelled_at_iso = new Date().toISOString()
-      row.cancellation = { reason }
+      const cancelled_by = { id: 'preview', kind: 'human_operator' }
+      row.cancellation = { reason, cancelled_by }
       row.next_due_at_iso = null
-      return Response.json({ ok: true, data: {} })
+      const schedule = { ...row, next_due_at: null, cancelled_at: Date.parse(row.cancelled_at_iso) / 1000 }
+      return Response.json({ ok: true, data: { status: 'ok', schedule, reason, cancelled_by } })
     }
     const keeper = asNonEmptyString(args.keeper_name)
     const message = asNonEmptyString(args.message)
     const title = asNonEmptyString(args.title)
-    const rule = row && args.recurrence_kind === undefined ? row : timing(args, Date.now())
+    const now = Date.now()
+    const rule = row && args.recurrence_kind === undefined ? row : timing(args, now)
     if (!keeper || !message || !rule) return invalid()
     // An older history entry must not reach a new edit after a reset.
     const schedule_instance_id = randomUuid()
-    const schedule_id = row?.schedule_id ?? randomUuid()
+    const schedule_id = row?.schedule_id ?? asNonEmptyString(args.schedule_id) ?? randomUuid()
+    if (!row && rows.some(item => item.schedule_id === schedule_id)) {
+      return Response.json({ ok: false, data: { status: 'error', error_kind: 'schedule_already_exists', schedule_id } }, { status: 400 })
+    }
     const saved: Entry = {
       schedule_id, schedule_instance_id, status: 'scheduled',
       payload_summary: title ?? message, payload_keeper_name: keeper, payload_target: 'keeper:' + keeper,
@@ -172,7 +178,11 @@ export function scheduleLedger() {
     }
     if (row) Object.assign(row, saved)
     else rows.push(saved)
-    return Response.json({ ok: true, data: { schedule_id, schedule_instance_id } })
+    const due_at = saved.due_at_iso ? Math.floor(Date.parse(saved.due_at_iso) / 1000) : null
+    return Response.json({ ok: true, data: {
+      ...saved, requested_at: now / 1000, created_at: now / 1000, edited_at: row ? now / 1000 : null,
+      due_at, next_due_at: due_at, cancellation: null, prior_instance_ids: [], expires_at: null,
+    } }, { status: row ? 200 : 201 })
   }
 
   return { page, detail, write }

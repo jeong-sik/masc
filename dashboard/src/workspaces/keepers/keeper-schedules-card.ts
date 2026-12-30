@@ -34,7 +34,7 @@ import {
 import { loadSchedulePage, SCHEDULE_READS, schedulePageKey } from '../work/schedule-read'
 import { ScheduleBadge, ScheduleTime, scheduleDueLabel } from '../work/schedule-view'
 import {
-  scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule, type ScheduleWriteKind,
+  scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, scheduleWriteTone, writeSchedule, type ScheduleWriteKind, type ScheduleWritten,
 } from '../work/schedule-write'
 import './keeper-schedules-card.css'
 
@@ -111,7 +111,7 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
   const title = row.summary ?? row.scheduleId
   const changes = scheduleRowChanges(row)
   // A write names the instance it expects, read from a page that is up to date.
-  const blocked = !current || row.scheduleInstanceId === null
+  const blocked = !current || !row.scheduleInstanceId?.trim()
   const badge = scheduleStatus(row.status)
   const showActions = canWrite && changes.cancel
   const due = scheduleDueLabel(row)
@@ -212,11 +212,11 @@ function ScheduleList({ page, canWrite, onOpen }: {
 
 /** What to tell the person after a write went through. A schedule this card
  *  sent to another Keeper is not in its list, so the notice says where it is. */
-function writeNotice(kind: ScheduleWriteKind, args: Record<string, unknown>, keeperName: string): string {
+function writeNotice(kind: ScheduleWriteKind, args: Record<string, unknown>, keeperName: string, written: ScheduleWritten): string {
   const target = args.keeper_name
   return kind !== 'cancel' && typeof target === 'string' && target !== keeperName
-    ? `${scheduleWriteNotice(kind)} 대상 Keeper(${target})가 달라 이 카드에는 보이지 않습니다.`
-    : scheduleWriteNotice(kind)
+    ? `${scheduleWriteNotice(kind, written)} 대상 Keeper(${target})가 달라 이 카드에는 보이지 않습니다.`
+    : scheduleWriteNotice(kind, written)
 }
 
 export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: string }) {
@@ -266,7 +266,7 @@ export function KeeperSchedulesCard({ keeperName }: { readonly keeperName: strin
       return
     }
     settle(null)
-    if (sameSession) pushShellToast(writeNotice(kind, args, keeperName), 'success')
+    if (sameSession) pushShellToast(writeNotice(kind, args, keeperName, written.value), scheduleWriteTone(written.value))
   }
 
   const count = page.kind === 'value' && page.data.state === 'available' ? page.data.totalCount : null

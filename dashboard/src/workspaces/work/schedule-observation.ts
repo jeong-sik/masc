@@ -202,7 +202,7 @@ export interface ScheduleDetail {
   readonly retention: number | null
 }
 
-function readRepeat(raw: unknown): ScheduleRepeat | null {
+export function readRepeat(raw: unknown): ScheduleRepeat | null {
   if (!isRecord(raw)) return null
   const zone = asNonEmptyString(raw.timezone)
   switch (raw.kind) {
@@ -245,7 +245,7 @@ function readWatch(body: Record<string, unknown>): Extract<ScheduleDefinition, {
   return undefined
 }
 
-function readDefinition(kind: unknown, body: Record<string, unknown> | null): ScheduleDefinition | null {
+export function readDefinition(kind: unknown, body: Record<string, unknown> | null): ScheduleDefinition | null {
   if (body === null) return null
   if (kind === 'masc.lane_act') {
     const installation = asNonEmptyString(body.installation_id)

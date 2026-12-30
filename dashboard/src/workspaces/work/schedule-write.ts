@@ -5,19 +5,12 @@
 // reply is read, is the same for both.
 
 import { apiMutate } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
+import { err, type Result } from '../../lib/result'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
 import type { ScheduleRow } from './schedule-observation'
-import { isRecord } from '../../lib/type-guards'
-import { asNonEmptyString } from '../../lib/json-coerce'
+import { duplicateSchedule, scheduleReceipt, type ScheduleWriteKind, type ScheduleWritten } from './schedule-receipt'
 
-export type ScheduleWriteKind = 'create' | 'edit' | 'cancel'
-
-export interface ScheduleWritten {
-  readonly scheduleId: string | null
-  /** The instance the ledger answered with. A cancel answers none. */
-  readonly scheduleInstanceId: string | null
-}
+export type { ScheduleWriteKind, ScheduleWritten } from './schedule-receipt'
 
 /**
  * Sends one write. `row` is the schedule being edited or cancelled and null
@@ -27,6 +20,11 @@ export interface ScheduleWritten {
 export async function writeSchedule(
   kind: ScheduleWriteKind, row: ScheduleRow | null, args: Record<string, unknown>,
 ): Promise<Result<ScheduleWritten, string>> {
+  if (kind === 'create') {
+    if (row || typeof args.schedule_id !== 'string' || !args.schedule_id.trim()) return err('예약 입력창을 다시 여세요.')
+  } else if (!row?.scheduleInstanceId?.trim() || !scheduleRowChanges(row)[kind]) {
+    return err('선택한 예약의 현재 버전을 확인할 수 없습니다. 예약을 다시 읽어 주세요.')
+  }
   const tool = kind === 'create' ? 'masc_schedule_create'
     : kind === 'cancel' ? 'masc_schedule_cancel'
     : row?.definition?.kind === 'lane' ? 'masc_schedule_lane_act_update' : 'masc_schedule_update'
@@ -35,19 +33,18 @@ export async function writeSchedule(
   } : args
   const result = await apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body)
   if (!result.ok) {
+    if (kind === 'create' && (result.error.status === 400 || result.error.status === 409)) {
+      const duplicate = duplicateSchedule(body, result.error.body)
+      if (duplicate !== null) return duplicate
+    }
+    if (kind === 'create' && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(result.error.kind)) {
+      return err('등록 결과를 확인하지 못했습니다. 이 창에서 재시도하면 같은 예약 번호를 씁니다. · ' + args.schedule_id)
+    }
     return err(kind === 'cancel' && row
       ? scheduleCancelFailure(result.error, row.scheduleId)
       : result.error.message)
   }
-  if (!isRecord(result.value) || result.value.ok !== true) {
-    return err('원장이 반환한 저장 결과를 확인할 수 없습니다.')
-  }
-  return ok({
-    scheduleId: isRecord(result.value.data) ? asNonEmptyString(result.value.data.schedule_id) : null,
-    scheduleInstanceId: isRecord(result.value.data)
-      ? asNonEmptyString(result.value.data.schedule_instance_id)
-      : null,
-  })
+  return scheduleReceipt(kind, row, body, result.value)
 }
 
 /**
@@ -70,7 +67,19 @@ export function scheduleReadOnlyNotice(sharedReadOnly: boolean): string {
 }
 
 /** What to tell the person after a write went through. */
-export function scheduleWriteNotice(kind: ScheduleWriteKind): string {
+export function scheduleWriteNotice(kind: ScheduleWriteKind, written: ScheduleWritten): string {
+  if (written.timing === 'calendar-disagrees') {
+    return '저장된 반복 규칙은 일치합니다. 이 기기의 계산과 다른 다음 실행 시각을 원장에서 확인하세요. · ' + written.scheduleId
+  }
+  if (written.timing === 'zone-unavailable') {
+    return '예약을 확인했습니다. 이 기기에서 첫 실행 시각을 확인할 수 없습니다. · ' + written.scheduleId
+  }
+  if (written.recovered) return '같은 예약을 확인했습니다. 새로 등록하지 않았습니다. · ' + written.scheduleId
   return kind === 'create' ? '새 예약을 등록했습니다.'
     : kind === 'edit' ? '예약을 수정했습니다.' : '예약을 취소했습니다. 전체 이력에서 확인할 수 있습니다.'
+}
+
+export function scheduleWriteTone(written: ScheduleWritten): 'success' | 'info' | 'warning' {
+  if (written.timing === 'zone-unavailable' || written.timing === 'calendar-disagrees') return 'warning'
+  return written.recovered ? 'info' : 'success'
 }

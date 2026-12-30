@@ -16,7 +16,10 @@ import {
 import { routed } from '../../test-support/routed-screen'
 import { SchedulesTab } from './schedules-tab'
 
+const due = Date.parse('2100-01-01T00:00:00Z') / 1000
 const row = (id: string, instance: string, title: string) => ({
+  due_at: due, next_due_at: due, created_at: due - 1000, requested_at: due - 1001, edited_at: null,
+  recurrence: { kind: 'one_shot' }, expires_at: null, cancellation: null, prior_instance_ids: [],
   schedule_id: id, schedule_instance_id: instance, status: 'scheduled', payload_summary: title,
   payload_keeper_name: 'desk', payload_target: 'keeper:desk',
   payload: { kind: 'masc.keeper_wake', body: { keeper_name: 'desk', message: 'Review the ledger.', title } },
@@ -62,7 +65,7 @@ beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   resourceCache.clearAll()
   readDetail = () => detail(linked)
-  write = () => Response.json({ ok: true, data: { schedule_id: linked.schedule_id, schedule_instance_id: 'edited' } })
+  write = () => Response.json({ ok: true, data: { ...linked, schedule_instance_id: 'edited', edited_at: due - 500 } })
   page = { requests: [first], requestCount: 2, nextCursor: 'more', truncated: true }
   calls = []
   writes = []
@@ -226,13 +229,30 @@ it('checks the target again on submit if the open dialog outlives a schedule inv
   expect(writes).toEqual([])
 })
 
+it('retains the selected instance and draft on a reply with only replacement ids', async () => {
+  const view = open()
+  fireEvent.click(await view.findByRole('button', { name: '수정' }))
+  const dialog = await view.findByRole('dialog')
+  const title = dialog.querySelector<HTMLInputElement>('[name="title"]')!
+  fireEvent.change(title, { target: { value: 'Do not lose this' } })
+  write = () => Response.json({ ok: true, data: { schedule_id: linked.schedule_id, schedule_instance_id: 'edited' } })
+  fireEvent.submit(dialog.querySelector('form')!)
+  await waitFor(() => expect(dialog.querySelector('[role="alert"]')).not.toBeNull())
+  expect(writes).toHaveLength(1)
+  expect(currentRoute.value.query.instance).toBe('expected')
+  expect(title.value).toBe('Do not lose this')
+})
+
 it('follows the replacement instance returned by edit even outside the loaded page', async () => {
   const view = open()
   const edit = await view.findByRole('button', { name: '수정' })
   edit.focus()
   fireEvent.click(edit)
   const dialog = await view.findByRole('dialog')
-  readDetail = () => detail(row(linked.schedule_id, 'edited', 'Updated meeting'))
+  fireEvent.change(dialog.querySelector('[name="title"]')!, { target: { value: 'Updated meeting' } })
+  const saved = row(linked.schedule_id, 'edited', 'Updated meeting')
+  write = () => Response.json({ ok: true, data: { ...saved, edited_at: due - 500 } })
+  readDetail = () => detail(saved)
   fireEvent.submit(dialog.querySelector('form')!)
   await waitFor(() => expect(view.container.querySelector('.md-detail')?.textContent).toContain('Updated meeting'))
   expect(writes).toMatchObject([{ schedule_id: 'agenda', expected_schedule_instance_id: 'expected' }])

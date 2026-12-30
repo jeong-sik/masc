@@ -1,3 +1,5 @@
+import { parseUniqueJson } from '../../lib/json-unique'
+import { randomUuid } from '../../lib/uuid'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent as ReactSubmitEvent, type SyntheticEvent } from 'react'
@@ -81,7 +83,7 @@ function definitionArguments(data: FormData, row: ScheduleRow | null) {
   if (definition?.kind === 'lane') {
     let action: unknown
     try {
-      action = JSON.parse(formText(data, 'action'))
+      action = parseUniqueJson(formText(data, 'action'))
     } catch {
       throw new ScheduleFieldError('action', '레인 작업의 JSON 형식을 확인하세요.')
     }
@@ -116,6 +118,8 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
 }) {
   const row = 'row' in dialog ? dialog.row : null
   const definition = row?.definition
+  // Keep the original id if the response is lost and the person resubmits.
+  const [creationId] = useState(() => dialog.kind === 'create' ? randomUuid() : null)
   const [time, setTime] = useState(() => (row === null ? newWhenEdit(Date.now()) : storedWhenEdit(row, Date.now())))
   const [validation, setValidation] = useState<{ field?: ScheduleField; message: string } | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
@@ -164,7 +168,8 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
       const reason = formText(data, 'reason').trim()
       if (dialog.kind === 'cancel' && !reason) throw new ScheduleFieldError('reason', '취소 이유를 입력하세요.')
       const body = edit
-        ? { ...definitionArguments(data, row), ...timingArguments(time) }
+        ? { ...definitionArguments(data, row), ...timingArguments(time),
+          ...(dialog.kind === 'create' ? { schedule_id: creationId } : {}) }
         : { reason }
       // The fieldset is disabled while saving. Keep one Tab stop in the dialog,
       // including when Enter submitted from a field rather than the button.

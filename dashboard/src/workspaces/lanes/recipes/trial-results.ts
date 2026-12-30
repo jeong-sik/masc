@@ -2,7 +2,8 @@ import { html } from '../../../lib/html'
 import type { PlanEffect, Rehearsal, TrialResult } from '../../../api/patchbay-plan-wire'
 import { parseGate, gateText, type Gate } from '../../../patchbay/patchbay-gate'
 import {
-  humanGateLabel, parseFilterExpr, parseInJack, parseOutJack, shortJackLabel, verdictBranch, type PatchbayCable,
+  humanGateLabel, parseFilterExpr, parseInJack, parseOutJack, receiverLabel, shortJackLabel, verdictBranch,
+  type PatchbayCable,
 } from '../../../patchbay/patchbay-model'
 import { outcomes } from '../patchbay-trial-outcomes'
 import { verifierInput, type Ports } from './ports'
@@ -25,7 +26,7 @@ export function TrialRoute({ cable, composition, ports, repair }: {
   const role = composition.labels.get(cable.id) ?? '기존 연결'
   return html`
     <span className="pb-trial-route">
-      <strong>${role} → ${shortJackLabel(cable.toJack, names, utilities)}</strong>
+      <strong>${role} → ${receiverLabel(cable, names, utilities)}</strong>
       <small>${shortJackLabel(cable.fromJack, names, utilities)}
         ${scope.kind === 'goal' && ` · 목표 ${scope.value} 범위`}
         ${guard && ` · ${gateLabel(guard, ports)}`}

@@ -2,7 +2,7 @@ import type { Ref } from 'react'
 import { html } from '../../lib/html'
 import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import {
-  bringsOwnerMentions, humanFilterLabel, humanGateLabel, shortJackLabel, wakeModeText,
+  bringsOwnerMentions, humanFilterLabel, humanGateLabel, receiverLabel, shortJackLabel, wakeModeText,
   type PatchbayCable, type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
 import './patchbay-run-order.css'
@@ -63,7 +63,7 @@ export function RunGuide({ cable, enabled, names, groups, utilities, onTrace, on
       <${RunOrder} observed=${false} values=${{
         input: { value: cable ? runInput(cable.fromJack, shortJackLabel(cable.fromJack, groups, utilities)) : '연결별 신호' },
         condition: { value: condition || '연결별 조건' },
-        delivery: { value: cable ? shortJackLabel(cable.toJack, groups, utilities) : 'Keeper 또는 그룹' },
+        delivery: { value: cable ? receiverLabel(cable, groups, utilities) : 'Keeper 또는 그룹' },
         start: { value: cable ? wakeModeText(cable.wake) : '깨우기 설정' },
         request: { value: 'Keeper가 선택' },
         approval: { value: '필요할 때 판정' },

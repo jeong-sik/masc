@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode, type Ref } from 'react'
 import { html } from '../../lib/html'
 import {
-  memberKey, shortJackLabel, wakeModeText, type PatchbayCable, type PatchbayPatch, type PatchbayUtility,
+  memberKey, receiverLabel, wakeModeText, type PatchbayCable, type PatchbayPatch, type PatchbayUtility,
 } from '../../patchbay/patchbay-model'
 import { currentPatchEdit } from './patchbay-edit-rights'
 import { SaveButton, type SaveButtonProps } from './patchbay-header-buttons'
@@ -59,8 +59,8 @@ function draftSummary(draft: PatchbayPatch, stored: PatchbayPatch | null, isNew:
 export function DraftBar({ draft, stored, isNew, save, review, groups, utilities, undo, feedback }: Props) {
   const bar = useRef<HTMLElement>(null)
   const { counts, detail, connections } = useMemo(() => draftSummary(draft, stored, isNew), [draft, stored, isNew])
-  const removed = undo && shortJackLabel(undo.cable.toJack, groups, utilities)
-  const targets = useMemo(() => [...new Set(connections?.map(c => shortJackLabel(c.toJack, groups, utilities)))],
+  const removed = undo && receiverLabel(undo.cable, groups, utilities)
+  const targets = useMemo(() => [...new Set(connections?.map(c => receiverLabel(c, groups, utilities)))],
     [connections, groups, utilities])
   useLayoutEffect(() => {
     const node = bar.current

@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import {
-  createEmptyPatch, newCable, renderPatchToml, repointed, type PatchbayCable, type PatchbayGroup,
+  buildFlowSummaryChips, createEmptyPatch, newCable, receiverLabel, renderPatchToml, repointed, shortJackLabel,
+  type PatchbayCable, type PatchbayGroup,
 } from '../../patchbay/patchbay-model'
 import { CableMembers } from './patchbay-cable-members'
 import { DraftBar } from './patchbay-draft-bar'
@@ -68,6 +69,19 @@ it('offers nothing on a cable to one Keeper, and no control on a locked patch', 
   expect(locked.querySelector('input, button')).toBeNull()
   expect(locked.textContent).toContain('build')
 })
+
+it.each(['broadcast', 'dispatch_one', 'route_owner', 'quorum:2'])(
+  'names who takes a signal at %s, never the whole group when some of it is chosen', (port) => {
+    const every = toTeam(port)
+    const label = (members: readonly string[] | null) => receiverLabel({ ...every, members })
+    expect(label(null)).toBe(shortJackLabel(every.toJack))
+    expect(label(['build', 'design'])).toMatch(/build.*design/)
+    expect(label(['design', 'build'])).toBe(label(['build', 'design']))
+    // A long list is shortened, and still told from the whole group.
+    expect(label(['build', 'design', 'lead'])).not.toBe(label(null))
+    const [chip] = buildFlowSummaryChips([{ ...every, members: ['build', 'design'] }], [team], [])
+    expect(chip?.to).toMatch(/build.*design/)
+  })
 
 it('tells the draft summary of a changed choice, and not of another order', () => {
   const cable = { ...toTeam('dispatch_one'), members: ['build', 'design'] }

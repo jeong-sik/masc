@@ -253,6 +253,11 @@ export async function checkDesignByHand({ page, origin, size, capture }) {
     })
     await settled(1, 'e5')
     assert.deepEqual(previews.at(-1), [{ kind: 'move', mark: 'e5', where: 'before', of: 'e4' }])
+    if (!isPhone) {
+      const [now, fields] = await Promise.all([picture.boundingBox(), panel.boundingBox()])
+      for (const side of ['x', 'y', 'width']) assert.equal(now[side], sheet[side], 'The page stays where it was when the fields open')
+      assert(fields.x >= now.x + now.width, 'The fields open beside a page that leaves room for them')
+    }
     await capture(page, size + '-design-by-hand')
 
     // The arrow keys go on from there, and the numbers count from the page or from the box around it.

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import {
-  asDrawn, lyingWhile, paneFor, scaleFor, seatsFor, swapped, zoomBy, zoomIn, zoomOut,
+  asDrawn, groundFor, lyingWhile, paneFor, scaleFor, seatsFor, swapped, zoomBy, zoomIn, zoomOut,
   type Held, type Lying, type ZoomMode,
 } from './design-lie'
 
@@ -78,6 +78,10 @@ export interface Stand {
   readonly pane: number
   /** Width of one pane slot on the stage, expanding when zoomed beyond `pane`. */
   readonly slot: number
+  /** Where the middle of the drafts is that stand. */
+  readonly middle: number
+  /** Whether the panel about an element stands at their right, and not below the stage. */
+  readonly hasSide: boolean
   readonly scale: number
   readonly zoom: ZoomMode
   /** True when the zoomed drawing exceeds the available pane width and 2D scroll panning is active. */
@@ -123,7 +127,7 @@ export interface Stand {
  * The browser's own scrolling holds the place: down is the place on the page, the same for every draft. For a draft that
  * stands alone, across is which draft that is. So a finger, a wheel and a key all move the same thing.
  */
-export function useStand({ stage, count, page, tall, chosen }: {
+export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   readonly stage: Stand['stage']
   readonly count: number
   /** The width of the pages, and the height of the longest, in CSS pixels. */
@@ -131,6 +135,8 @@ export function useStand({ stage, count, page, tall, chosen }: {
   readonly tall: number
   /** The draft that is marked as the one. It keeps its place when another comes. */
   readonly chosen: number | null
+  /** Whether the drafts make room at their right for the panel about an element. */
+  readonly hasPanel: boolean
 }): Stand {
   const [{ outer, width, height }, setSize] = useState({ outer: 0, width: 0, height: 0 })
   const [viewChoice, setViewChoice] = useState<ViewMode>('beside')
@@ -161,6 +167,7 @@ export function useStand({ stage, count, page, tall, chosen }: {
   const panning = zoom !== 'fit'
     && (seats === 1 ? width > 0 && drawnWidth > width + PAN_EPSILON : pane > 0 && drawnWidth > pane + PAN_EPSILON)
   const slot = panning ? Math.max(pane, drawnWidth) : pane
+  const { middle, hasSide } = groundFor(width, view === 'beside' ? seats * slot : drawnWidth, hasPanel)
   const row = view === 'alone' ? asDrawn(count) : lying
   const now = lyingWhile(row, held)
   const overlayPair: readonly [number, number] | null = view === 'overlay' && now.length >= 2 ? [now[0]!, now[1]!] : null
@@ -306,7 +313,7 @@ export function useStand({ stage, count, page, tall, chosen }: {
   }, [count])
 
   return {
-    stage, width, height, seats, roomy: room > 1, canOverlay, view, pane, slot, scale, zoom, panning,
+    stage, width, height, seats, roomy: room > 1, canOverlay, view, pane, slot, middle, hasSide, scale, zoom, panning,
     overlayPair, wipe, opacity, pinsHidden, helpOpen, lying: now,
     standing: overlayPair !== null ? overlayPair : seats === 1 ? [now[at]!] : now.slice(0, seats),
     held: held !== null,

@@ -374,8 +374,8 @@ export function Outlines({ touch: { hand, isFree, standing }, pinning, draft, sh
     <span className="db-selection-layer">
       ${hole !== undefined && html`<span className="db-move-hole" aria-hidden="true" style=${boxOn(shot, hole)}></span>`}
       ${over !== undefined && html`<${SelectionBox} item=${over} shot=${shot} over=${true} />`}
-      ${isAround && still?.outer && html`<${DistanceLines} outer=${still.outer} item=${still.box} shot=${shot} />`}
       ${held !== undefined && html`<${SelectionBox} key=${held.mark} item=${held} shot=${shot} />`}
+      ${isAround && still?.outer && html`<${DistanceLines} outer=${still.outer} item=${still.box} shot=${shot} />`}
       ${now.kind === 'carries' && pinning.tool !== null && html`
         <${Landing} all=${all} carried=${now.placed} by=${now.by} isFree=${isFree} shot=${shot} />`}
     </span>

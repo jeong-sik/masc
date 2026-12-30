@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { isAtMostShifted, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import type { MeasuredElement } from './design-answers'
 import type { Bench, Grasp, Hands } from './design-by-hand'
-import { countOf, rowOf, sayChanges, sayScreens, type Extent, type Pads } from './design-by-hand-changes'
+import { countOf, MOST_PX, rowOf, sayChanges, sayScreens, STILL, type Extent, type Pads } from './design-by-hand-changes'
 import type { Elements, Measurements } from './design-elements'
 import { Ancestors, Distances, nameOf, OriginSwitch, tidy, type Inspection } from './design-inspect'
 import type { Pinning } from './design-pinning'
@@ -29,8 +29,8 @@ function numberIn(text: string): number | null {
   return said !== '' && Number.isFinite(Number(said)) ? Number(said) : null
 }
 
-/** A number to type over. The arrow keys take it one step on, and with Shift ten. */
-function NumberField({ label, name = label, value, orElse = '0', least = -Infinity, most = Infinity, step = 1, onGive }: {
+/** A number to type over, and a length if nothing else is said. The arrow keys take it one step on, and with Shift ten. */
+function NumberField({ label, name = label, value, orElse = '0', least = 0, most = MOST_PX, step = 1, onGive }: {
   label: string
   /** What it is of, where the label alone does not say so. */
   name?: string
@@ -88,7 +88,7 @@ function ExtentField({ label, px, takes, canFill, onGive }: {
   const choices = (['fixed', 'hug', 'fill', 'share'] as const).filter(one => one === takes || (one !== 'share' && (one !== 'fill' || canFill)))
   return html`
     <span className="db-field-pair">
-      <${NumberField} label=${label} value=${px} least=${0} onGive=${onGive} />
+      <${NumberField} label=${label} value=${px} onGive=${onGive} />
       <select aria-label=${`${label} 정하는 법`} value=${takes} onChange=${choose}>
         ${choices.map(one => html`<option key=${one} value=${one}>${TAKES[one]}</option>`)}
       </select>
@@ -148,7 +148,7 @@ function Letters({ grasp: { measured, given, give }, sizes, colours }: { grasp: 
           </select>`}
       </span>
       <${NumberField} label="굵기" value=${given.weight ?? font.weight} least=${1} most=${1000} step=${100} onGive=${(to: number) => give({ weight: to })} />
-      <${NumberField} label="줄 높이" value=${given.lead ?? font.lead} orElse="자동" least=${0} most=${10} step=${0.05} onGive=${(to: number) => give({ lead: to })} />
+      <${NumberField} label="줄 높이" value=${given.lead ?? font.lead} orElse="자동" most=${10} step=${0.05} onGive=${(to: number) => give({ lead: to })} />
       <${NumberField} label="자간 em" value=${given.tracking ?? font.tracking ?? 0} least=${-1} most=${10} step=${0.01} onGive=${(to: number) => give({ tracking: to })} />
       <${ColourField} label="글자색" value=${given.ink ?? font.named?.ink ?? font.ink} colours=${colours} onGive=${(to: string) => give({ ink: to })} />
       ${room?.width !== undefined && html`
@@ -165,6 +165,9 @@ function Fields({ grasp, measured: { elements, colours, sizes }, hands }: { gras
   const { room, part, ground, fill } = measured
   const from = hands.origin.value === 'around' ? outer : undefined
   const at = { x: box.x - (from?.x ?? 0), y: box.y - (from?.y ?? 0) }
+  const { moved = STILL } = given
+  /** So far it can be moved from its place. */
+  const within = (side: 'x' | 'y') => ({ least: at[side] - moved[side] - MOST_PX, most: at[side] - moved[side] + MOST_PX })
   const pads = given.pads ?? room?.pads ?? NO_PADS
   const takes = (side: 'width' | 'height') => {
     const asked = given[side]
@@ -175,8 +178,8 @@ function Fields({ grasp, measured: { elements, colours, sizes }, hands }: { gras
   return html`
     <div className="db-fields">
       <${Group} name="위치">
-        <${NumberField} label="X" value=${at.x} onGive=${(to: number) => nudge({ x: to - at.x, y: 0 })} />
-        <${NumberField} label="Y" value=${at.y} onGive=${(to: number) => nudge({ x: 0, y: to - at.y })} />
+        <${NumberField} label="X" value=${at.x} ...${within('x')} onGive=${(to: number) => nudge({ x: to - at.x, y: 0 })} />
+        <${NumberField} label="Y" value=${at.y} ...${within('y')} onGive=${(to: number) => nudge({ x: 0, y: to - at.y })} />
         <${OriginSwitch} origin=${hands.origin} outer=${outer} />
         ${from && html`<dl className="db-geometry"><${Distances} outer=${from} item=${box} /></dl>`}
         ${rowOf(elements, measured).length > 1 && html`
@@ -194,14 +197,14 @@ function Fields({ grasp, measured: { elements, colours, sizes }, hands }: { gras
         <//>
         <${Group} name="안쪽 여백">
           ${SIDES.map((side, index) => html`
-            <${NumberField} key=${side} label=${side} name=${`안쪽 여백 ${side}`} value=${pads[index]} least=${0}
+            <${NumberField} key=${side} label=${side} name=${`안쪽 여백 ${side}`} value=${pads[index]}
               onGive=${(to: number) => give({ pads: withPad(pads, index, to) })} />`)}
         <//>`}
       ${room !== undefined && html`
         <${Group} name="모양">
-          ${room.sets && html`<${NumberField} label="사이 간격" value=${given.gap ?? room.sets.gap} least=${0} onGive=${(to: number) => give({ gap: to })} />`}
-          <${NumberField} label="모서리" value=${given.radius ?? room.radius} least=${0} onGive=${(to: number) => give({ radius: to })} />
-          <${NumberField} label="불투명도 %" value=${(given.opacity ?? room.opacity ?? 1) * 100} least=${0} most=${100}
+          ${room.sets && html`<${NumberField} label="사이 간격" value=${given.gap ?? room.sets.gap} onGive=${(to: number) => give({ gap: to })} />`}
+          <${NumberField} label="모서리" value=${given.radius ?? room.radius} onGive=${(to: number) => give({ radius: to })} />
+          <${NumberField} label="불투명도 %" value=${(given.opacity ?? room.opacity ?? 1) * 100} most=${100}
             onGive=${(to: number) => give({ opacity: to / 100 })} />
           <${ColourField} label="배경색" value=${given.ground ?? ground ?? fill} colours=${colours} onGive=${(to: string) => give({ ground: to })} />
         <//>

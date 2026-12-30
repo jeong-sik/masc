@@ -65,7 +65,9 @@ export function useSheets(
 
   const tall = Math.max(1, ...shots.map(shot => shot.height))
   const front = chosen !== null && reference ? chosen + 1 : chosen
-  const stand = useStand({ stage, count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall })
+  const stand = useStand({
+    stage, count: sheets.length, chosen: front, page: Math.max(1, ...shots.map(shot => shot.width)), tall, hasPanel: lot.isChangeable === true,
+  })
 
   // Start with the visible sheets, then the thumbnails for this frame.
   // Other sizes wait for a frame change.

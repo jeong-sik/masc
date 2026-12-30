@@ -59,6 +59,9 @@ export interface Move extends Slot {
 export type Change = Gift | Move
 export type Changes = readonly Change[]
 
+/** The studio takes no larger length (`MOST_PX` in tools/design/src/serve/questions.ts). */
+export const MOST_PX = 100_000
+
 /** There is one empty list, by which a draft without changes is known. */
 export const NOTHING: Changes = []
 export const STILL: Point = { x: 0, y: 0 }

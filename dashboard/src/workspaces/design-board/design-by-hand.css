@@ -35,7 +35,7 @@
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7), inset 0 0 0 1px rgb(255 255 255 / 0.7);
 }
 
-/* From a side of the element to that side of the box around it, with its length in the middle. */
+/* From a side of the element to that side of the box around it. Its length is beside it: on a short line there is no room for that. */
 .db-distance {
   position: absolute;
   display: grid;
@@ -53,6 +53,15 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
+  white-space: nowrap;
+}
+
+.db-distance:is([data-side="top"], [data-side="bottom"]) > b {
+  left: 8px;
+}
+
+.db-distance:is([data-side="left"], [data-side="right"]) > b {
+  bottom: 8px;
 }
 
 /* It is there for the keys and for its handles. The pointer reaches the page through it. */
@@ -294,12 +303,21 @@
 
 @container db-room (width >= 720px) {
   .db-fields {
-    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
   }
 }
 
 /* A telephone makes a page larger under letters that are smaller than this. */
 @container db-room (width < 720px) {
+  /* The fields can be scrolled. The more of the page is in sight above them, the better. */
+  .db-room .db-by-hand {
+    max-height: 38cqh;
+  }
+
+  .db-beam:has(> .db-by-hand) .db-help-toggle {
+    display: none;
+  }
+
   .db-field input[type="text"],
   .db-fields select {
     font-size: var(--fs-16);

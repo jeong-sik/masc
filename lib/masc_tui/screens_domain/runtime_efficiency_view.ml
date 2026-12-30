@@ -62,7 +62,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       end
     in
     let cache_obs = Runtime_spend_store.effective_cache_hit_pct rt in
-    let cache_val = Format_val.format_observed Format_val.Percent cache_obs ~lang in
+    let cache_val = Format_val.format_observed Format_val.Share_percent cache_obs ~lang in
     let cache_style, cache_ratio =
       match Observed.to_option cache_obs with
       | Some pct ->
@@ -218,42 +218,18 @@ let is_observed_loading = function
       false
 
 let build_cache_hit_samples ~(rt : Runtime_state.t) =
-  let hourly = Runtime_spend_store.cache_hit_series_24h rt in
-  let has_hourly = List.exists (fun (_, p) -> Option.is_some p) hourly in
-  if has_hourly then
-    Array.of_list
-      (List.map
-         (fun (_, pct_opt) ->
-           match pct_opt with
-           | Some pct when Float.is_finite pct ->
-               let clamped = Float.max 0.0 (Float.min 100.0 pct) in
-               if clamped <= 0.0 then Chart.Series.Zero
-               else Chart.Series.Value clamped
-           | Some _ | None -> Chart.Series.Absent)
-         hourly)
-  else
-    match Observed.to_option rt.efficiency with
-    | Some eff when eff.velocity <> [] ->
-        Array.of_list
-          (List.map
-             (fun (v : Wire_keeper_efficiency.token_velocity_sample) ->
-               match
-                 ( Observed.to_option v.input_tok_per_min
-                 , Observed.to_option v.cache_read_tok_per_min )
-               with
-               | Some inp, Some cr when inp > 0.0 ->
-                   let pct =
-                     Float.max 0.0 (Float.min 100.0 (cr /. inp *. 100.0))
-                   in
-                   if pct <= 0.0 then Chart.Series.Zero
-                   else Chart.Series.Value pct
-               | Some _, Some _ -> Chart.Series.Absent
-               | None, _ | _, None -> Chart.Series.Absent)
-             eff.velocity)
-    | Some _ | None ->
-        if is_observed_loading rt.models_metrics || is_observed_loading rt.efficiency
-        then [| Chart.Series.Unread |]
-        else [| Chart.Series.Absent |]
+  match Runtime_spend_store.cache_hit_series_24h rt with
+  | [] ->
+      if is_observed_loading rt.models_metrics || is_observed_loading rt.runtime_metrics
+      then [| Chart.Series.Unread |]
+      else [| Chart.Series.Absent |]
+  | hourly ->
+      Array.of_list
+        (List.map (function
+           | _, Some 0. -> Chart.Series.Zero
+           | _, Some pct when pct > 0. && pct <= 100. -> Chart.Series.Value pct
+           | _, (Some _ | None) -> Chart.Series.Absent)
+           hourly)
 
 (* Prompt cache hit % over 24 hours. *)
 let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
@@ -263,7 +239,7 @@ let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
   let series_stats = Chart.Series.stats ~observed_at:model.freshness.last_mono in
   let cache_pct_obs = Runtime_spend_store.effective_cache_hit_pct rt in
   let cache_badge_txt =
-    Format_val.format_observed Format_val.Percent cache_pct_obs ~lang
+    Format_val.format_observed Format_val.Share_percent cache_pct_obs ~lang
   in
   let cache_badge =
     match cache_pct_obs with
@@ -293,36 +269,9 @@ let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
   let cache_content = H.pad_content ~bp cache_inner in
   if not (Rect.is_empty cache_content) then begin
     let samples = build_cache_hit_samples ~rt in
-    let s_cur, s_peak, avg = series_stats samples in
-    let current =
-      if Observed.is_value cache_pct_obs then cache_pct_obs else s_cur
-    in
-    let peak =
-      match (s_peak, current) with
-      | Observed.Value { data = p; observed_at }, Observed.Value { data = c; _ } ->
-          Observed.known ~observed_at (Float.max p c)
-      | ( Observed.Value _
-        , ( Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ) ) ->
-          s_peak
-      | ( ( Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ )
-        , Observed.Value _ ) ->
-          current
-      | ( ( Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ )
-        , ( Observed.Loading _
-          | Observed.Absent
-          | Observed.Unreported
-          | Observed.Failed _ ) ) ->
-          s_peak
-    in
+    (* The badge is the weighted day. Chart statistics describe the
+       observed hourly series, including gaps in the most recent hour. *)
+    let current, peak, avg = series_stats samples in
     let spec : Chart.Spec.t =
       {
         title = Say.make ~ko:"캐시 적중률" ~en:"Cache Hit";
@@ -333,7 +282,7 @@ let draw_cache_hits ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
               series =
                 {
                   label = Say.literal "";
-                  unit = Format_val.Percent;
+                  unit = Format_val.Share_percent;
                   gradient = Chart.Gradient.Efficiency;
                   samples;
                   current;
@@ -433,7 +382,7 @@ let draw_velocity ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
         let empty_sample =
           if
             is_observed_loading rt.models_metrics
-            || is_observed_loading rt.efficiency
+            || is_observed_loading rt.runtime_metrics
             || is_observed_loading (Runtime_tools_store.daily_tool_usage rt)
           then [| Chart.Series.Unread |]
           else [| Chart.Series.Absent |]
@@ -677,7 +626,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                 in
                 Table.text_cell
                   ~fg:(Color.of_rgb (Theme.status_color theme tone))
-                  (Format_val.format_value Format_val.Percent pct)
+                  (Format_val.format_value Format_val.Share_percent pct)
               | Some _ | None ->
                 Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
                   ~attrs:Attr.italic
@@ -717,7 +666,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_state.t)
                         in
                         Table.text_cell
                           ~fg:(Color.of_rgb (Theme.status_color theme tone))
-                          (Format_val.format_value Format_val.Percent pct)
+                          (Format_val.format_value Format_val.Share_percent pct)
                     | Some _ | None ->
                         Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
                           ~attrs:Attr.italic

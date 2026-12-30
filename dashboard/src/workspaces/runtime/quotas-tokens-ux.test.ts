@@ -44,6 +44,21 @@ describe('TokensSection', () => {
     })
   }
 
+  it('distinguishes a warm cache from a complete hit after refresh', () => {
+    const measured = (read: number) => readyMetrics({ runtimes: [{
+      runtime_id: 'warm', entry_count: 1, reading_count: 1, total_input_tokens: 100_000,
+      cached_input: { input_tokens: 100_000, cache_read_tokens: read, sample_count: 1 },
+    }] })
+    draw(measured(99_740))
+    expect(host.textContent).toContain('캐시 99.74%')
+    draw(measured(99_999))
+    expect(host.textContent).toContain('캐시 >99.99%')
+    draw(measured(100_000))
+    expect(host.textContent).toContain('캐시 100%')
+    draw(measured(100_001))
+    expect(host.textContent).not.toContain('캐시 100%')
+  })
+
   it('distinguishes zero, unreported and partial input, then updates the hovered hour and table on refresh', () => {
     const hour = 3600
     const base = Math.floor(NOW / hour) * hour

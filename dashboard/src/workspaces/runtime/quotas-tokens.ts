@@ -15,6 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
+import { formatSharePercent } from '../../lib/format-metrics'
 import { formatTimestampKo } from '../../lib/format-time'
 import { isDismissEscape } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
@@ -43,7 +44,7 @@ function inputPart(hour: HourTokens, value: number): string {
 }
 
 function pct(value: number | null): string {
-  return value === null ? '보고 없음' : `${Math.round(value)}%`
+  return value === null ? '보고 없음' : formatSharePercent(value)
 }
 
 function hourLabel(startSec: number): string {
@@ -341,7 +342,7 @@ function TokensBody(props: {
           initialSort=${{ id: 'hour', desc: true }}
         />
       `}
-      ${undivided > 0 && html`<p className="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었습니다.</p>`}
+      ${undivided > 0 && html`<p className="qo-note">입력과 캐시 보고가 맞지 않아 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었습니다.</p>`}
       ${hours.kind === 'hours' && hours.outside > 0 && html`<p className="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았습니다.</p>`}
       ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">모델을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 모델별 목록에 없습니다.</p>`}
       ${allRuntimes.length > 0 && html`

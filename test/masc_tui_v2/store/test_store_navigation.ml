@@ -548,7 +548,6 @@ let test_p2_grouped_top_header_row0_restoration () =
       cost_rows_rejected = 0;
       cost_rows_conflicting = 0;
       keepers = List.init 12 mk_eff;
-      velocity = [];
     }
   in
   let rt0 =

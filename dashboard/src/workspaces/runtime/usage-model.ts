@@ -1,3 +1,4 @@
+import { decodeCachedInput } from '../../lib/cached-input'
 import { SECONDS_PER_MINUTE } from '../../lib/format-time'
 import type { ModelsMetricsPayload } from './types'
 
@@ -98,10 +99,11 @@ export function aggregateModelBuckets(payload: ModelsMetricsPayload | null): rea
       } else if (measurementCount(b) > 0) {
         cur.costShort = true
       }
-      if (b.cached_input) {
-        cur.pairedInputTokens += b.cached_input.input_tokens
-        cur.pairedCacheReadTokens += b.cached_input.cache_read_tokens
-        cur.pairedSamples += b.cached_input.sample_count
+      const paired = decodeCachedInput(b.cached_input)
+      if (paired) {
+        cur.pairedInputTokens += paired.input_tokens
+        cur.pairedCacheReadTokens += paired.cache_read_tokens
+        cur.pairedSamples += paired.sample_count
       }
       map.set(b.ts_start, cur)
     }
@@ -127,7 +129,7 @@ export function pairedCacheCoverage(models: ModelsMetricsPayload['models']) {
   let expectedSamples = 0
   for (const model of models) {
     expectedSamples += measurementCount(model)
-    const paired = model.cached_input
+    const paired = decodeCachedInput(model.cached_input)
     if (!paired) continue
     inputTokens += paired.input_tokens
     cacheReadTokens += paired.cache_read_tokens

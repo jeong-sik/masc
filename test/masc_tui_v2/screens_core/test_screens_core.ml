@@ -642,27 +642,6 @@ let populated_model ~cols ~rows ~lang =
                 subtotal_ms = Some 4200.0; rows_complete = true; total_ms = Some 4200.0 };
           };
         ];
-      velocity =
-        [
-          {
-            at_unix = now_unix -. 3600.0;
-            input_tok_per_min = obs 120_000.0;
-            cache_read_tok_per_min = obs 114_000.0;
-            output_tok_per_min = obs 8_000.0;
-          };
-          {
-            at_unix = now_unix -. 1800.0;
-            input_tok_per_min = obs 180_000.0;
-            cache_read_tok_per_min = obs 172_000.0;
-            output_tok_per_min = obs 11_500.0;
-          };
-          {
-            at_unix = now_unix;
-            input_tok_per_min = obs 150_000.0;
-            cache_read_tok_per_min = obs 143_000.0;
-            output_tok_per_min = obs 9_200.0;
-          };
-        ];
     }
   in
   let runtime_resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
@@ -1878,7 +1857,7 @@ let test_pulse_company_metric_selection () =
             && Grapheme.display_width text <= selected.output.w) rows))
     [ Say.Lang_ko; Say.Lang_en ]
 
-let test_pulse_selection_scroll_and_velocity_units () =
+let test_pulse_selection_and_scroll () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* 1. Companies panel follows selected keeper's company when Companies pane is focused *)
   let m_wkbl =
@@ -3133,7 +3112,7 @@ let () =
           Alcotest.test_case "Pulse keeps the same metrics across refresh and protects alerts"
             `Quick test_pulse_company_metric_selection;
           Alcotest.test_case "Pulse selection sync and scroll windows"
-            `Quick test_pulse_selection_scroll_and_velocity_units;
+            `Quick test_pulse_selection_and_scroll;
           Alcotest.test_case "P1 #3: Pulse highlights collapsed company row correctly"
             `Quick test_p1_pulse_collapsed_company_highlight_and_scroll;
         ] );

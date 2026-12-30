@@ -219,7 +219,7 @@ let mirror_axis_value unit value =
   | Format_val.Usd when value >= 100.0 -> Printf.sprintf "$%.0f" value
   | Format_val.Usd when value < 0.01 -> Printf.sprintf "$%.3f" value
   | Format_val.Usd | Format_val.Count | Format_val.Rate_per_sec | Format_val.Percent
-  | Format_val.Milliseconds | Format_val.Bytes | Format_val.Tokens | Format_val.Candles ->
+  | Format_val.Share_percent | Format_val.Milliseconds | Format_val.Bytes | Format_val.Tokens | Format_val.Candles ->
       Format_val.format_value unit value
 
 (* How far along its gradient a series is named. *)

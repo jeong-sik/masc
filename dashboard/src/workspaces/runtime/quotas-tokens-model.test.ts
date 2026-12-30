@@ -168,6 +168,20 @@ describe('tokens by hour', () => {
     expect(hourlyTokens(metrics)).toEqual({ kind: 'no_buckets' })
   })
 
+  it('keeps invalid pairs out of both the ranking and the input split', () => {
+    for (const [input_tokens, cache_read_tokens, sample_count] of [
+      [100, 110, 1], [101, 90, 1], [100, -1, 1], [100, 1.1, 1], [100, 50, 0],
+    ] as const) {
+      const metrics = readyRuntimeMetrics({ observedAt: NOW, runtimes: [{
+        runtime_id: 'bad-pair', entry_count: 1, total_input_tokens: 100,
+        cached_input: { input_tokens, cache_read_tokens, sample_count },
+      }] })
+      const [row] = rankRuntimesByInput(metrics.runtimes).top
+      expect(row?.cacheHitPct).toBeNull()
+      expect(row?.parts).toEqual({ cacheRead: 0, fresh: 0, unsplit: 100, inconsistent: true })
+    }
+  })
+
   it('totals the day', () => {
     const totals = tokenTotals(metricsFixture().runtimes)
     expect(totals).toMatchObject({ input: 10_000, output: 350 })

@@ -1315,6 +1315,13 @@ let test_observed_and_format_val () =
     (Format_val.format_cost Format_val.Exhausted_zero ~lang:Say.Lang_en);
   Alcotest.(check string) "? Unreported EN" "? Unreported"
     (Format_val.format_cost Format_val.Unreported ~lang:Say.Lang_en);
+  let share = Format_val.format_value Format_val.Share_percent in
+  List.iter (fun (value, expected) ->
+    Alcotest.(check string) "measured share preserves exact boundaries" expected (share value))
+    [ 0., "0.0%"; 0.0001, "<0.01%"; 99.74, "99.74%";
+      99.9999, ">99.99%"; 100., "100.0%" ];
+  Alcotest.(check string) "an impossible share stays unavailable"
+    (Glyph.to_utf8 Glyph.Missing_unreported) (share 150.);
   Alcotest.(check string) "Amount USD" "$40.95"
     (Format_val.format_cost (Format_val.Amount 40.95) ~lang:Say.Lang_en);
   Alcotest.(check string) "Amount below a cent keeps its digits" "$0.00004"

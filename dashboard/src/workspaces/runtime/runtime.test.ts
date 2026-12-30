@@ -353,6 +353,14 @@ describe('Usage coverage aggregation', () => {
     })
   })
 
+  it('excludes an impossible report before a different denominator can conceal it', () => {
+    const cached_input = { input_tokens: 100, cache_read_tokens: 150, sample_count: 1 }
+    const rows = [model(), model({ cached_input, buckets: [bucket({ cached_input })] })]
+    expect(pairedCacheCoverage(rows as never)).toMatchObject({ hitPct: 90, reportedSamples: 1 })
+    expect(aggregateModelBuckets({ models: rows } as never)[0])
+      .toMatchObject({ cacheHitPct: 50, cacheReportedSamples: 1 })
+  })
+
   it('counts the unreported intervals in the cache coverage denominator', () => {
     const buckets = aggregateModelBuckets({ models: [
       model({ buckets: [

@@ -2,6 +2,7 @@ type unit_kind =
   | Count
   | Rate_per_sec
   | Percent
+  | Share_percent
   | Milliseconds
   | Bytes
   | Tokens
@@ -101,6 +102,14 @@ let format_value unit_kind v =
     | Count -> format_compact_number v
     | Rate_per_sec -> format_compact_number v ^ "/s"
     | Percent -> Printf.sprintf "%.1f%%" v
+    | Share_percent ->
+      if v < 0. || v > 100. then Glyph.to_utf8 Glyph.Missing_unreported
+      else if v > 0. && v < 0.01 then "<0.01%"
+      else if v > 99.99 && v < 100. then ">99.99%"
+      else
+        let text = Printf.sprintf "%.2f" v in
+        (if String.ends_with ~suffix:"0" text
+         then String.sub text 0 (String.length text - 1) else text) ^ "%"
     | Milliseconds -> format_ms v
     | Bytes -> format_bytes v
     | Tokens -> format_compact_number v ^ " tok"

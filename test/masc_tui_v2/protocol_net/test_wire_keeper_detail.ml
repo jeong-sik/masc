@@ -47,7 +47,6 @@ let test_keeper_efficiency_wire () =
     (eff.window_kind = Some Wire_keeper_efficiency.Efficiency_month_complete);
   Alcotest.(check string) "month" "2026-10" eff.month;
   Alcotest.(check int) "days covered" 31 eff.days_covered;
-  Alcotest.(check bool) "no velocity samples" true (eff.velocity = []);
   (match eff.keepers with
   | [ r ] ->
       Alcotest.(check bool) "keeper null cacheHitPct stays Absent" true

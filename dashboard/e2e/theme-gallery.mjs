@@ -21,6 +21,7 @@ import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkBrowserRuns } from './keeper-browser-run.mjs'
 import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
+import { checkRuntimeCache } from './runtime-cache-reading.mjs'
 import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkKeeperServices } from './keeper-services.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
@@ -220,6 +221,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
         console.info('Interrupted request', label, name, request.timing().startTime, request.failure()?.errorText)
       })
     }
+    if (journey === 'runtime-cache') return await checkRuntimeCache({ page, origin, size, capture })
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -494,6 +496,7 @@ try {
   const names = values.journeys.split(/\s+/).filter(Boolean)
   // Targeted operator check. The scheduled gallery still covers the empty
   // Sandboxes preflight in the route tour without provisioning any worker.
+  if (names.includes('runtime-cache')) journeys.push('runtime-cache')
   if (names.includes('firecracker')) journeys.push('firecracker')
   if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')
   if (names.includes('webhook-conditions')) journeys.push('webhook-conditions')

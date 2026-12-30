@@ -342,7 +342,7 @@ export function UsageTab(props: WorkspaceViewProps) {
       </div>
       ${snapshotError !== null ? html`<div className="ap-error" role="alert">추이를 읽지 못했습니다: ${snapshotError}</div>`
       : !effectiveModels ? html`<div className="wka-card dtable-absent us-reading">불러오는 중…</div>`
-      : nothing ? html`<div className="wka-card dtable-absent">이 기간에 모델을 부르지 않았습니다.</div>`
+      : nothing ? html`<div className="wka-card dtable-absent">선택한 기간에 집계된 요청이 없습니다.</div>`
       : html`
         <section className="us-charts" aria-label="추이">
           ${cost.usd !== null && html`
@@ -395,7 +395,7 @@ export function UsageTab(props: WorkspaceViewProps) {
       `}
       ${buckets.length > 0 && !cacheReported && html`<p className="us-unreported">캐시 적중을 알려 준 모델이 없습니다.</p>`}
 
-      ${!nothing && canReadOperatorAccounts(session) && html`<${UsageTokens} />`}
+      ${canReadOperatorAccounts(session) && html`<${UsageTokens} />`}
       <${UsageKeepers} costs=${costsObs} amountAbove=${cost.usd !== null} onNavigate=${props.onNavigate} />
     </div>
   `

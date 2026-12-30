@@ -9,6 +9,8 @@ type unit_kind =
   | Count
   | Rate_per_sec
   | Percent
+  | Share_percent
+      (** A share from 0 to 100. Only exact endpoints display as empty or full. *)
   | Milliseconds
   | Bytes
   | Tokens

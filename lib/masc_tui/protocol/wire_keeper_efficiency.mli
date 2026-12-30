@@ -36,13 +36,6 @@ type keeper_efficiency_row = {
   tool_timing : tool_timing;
 }
 
-type token_velocity_sample = {
-  at_unix : float;
-  input_tok_per_min : float Observed.t;
-  cache_read_tok_per_min : float Observed.t;
-  output_tok_per_min : float Observed.t;
-}
-
 type efficiency_window_kind =
   | Efficiency_month_mtd
   | Efficiency_month_complete
@@ -56,10 +49,8 @@ type efficiency_month = {
   cost_rows_rejected : int;
   cost_rows_conflicting : int;
   keepers : keeper_efficiency_row list;
-  velocity : token_velocity_sample list;
 }
 
 val decode_efficiency_month :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (efficiency_month, string) result
-(** Decodes the answer to [keeper_efficiency_path]. The server answers no
-    [velocity] samples, so that list is empty. *)
+(** Decodes the monthly totals from [keeper_efficiency_path]. *)

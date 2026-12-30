@@ -158,7 +158,7 @@ let month_bar (m : Model.t) { name; usage } =
       float_of_int usage.output_tokens,
       Theme.Status_historical )
   in
-  let hit = Format_val.format_observed Format_val.Percent hit ~lang:m.lang in
+  let hit = Format_val.format_observed Format_val.Share_percent hit ~lang:m.lang in
   let writes =
     Format_val.format_observed Format_val.Tokens
       (Observed.map float_of_int usage.cache_creation_tokens)

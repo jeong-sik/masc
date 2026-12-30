@@ -471,6 +471,72 @@ let test_prune_settled_verifier_executions () =
   Alcotest.(check bool) "live referenced execution kept even if old" true (Sys.file_exists live_dir);
   Alcotest.(check bool) "fresh settled execution kept" true (Sys.file_exists fresh_dir_exec)
 
+(* A folder whose request body is in the store is kept on the body's name. The
+   records are read only for a folder without one, and then they decide. *)
+let test_prune_verifier_executions_reads_records_only_without_a_body () =
+  let base_path = fresh_dir "masc_verifier_execution_bodies" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  Fs_compat.mkdir_p masc_root;
+  let store =
+    Masc.Lane_addon_store.create ~root:(Masc.Lane_addon_store.directory ~masc_dir:masc_root)
+  in
+  let scope = Masc.Verifier_review_owner.scope in
+  let now = 1_800_000_000.0 in
+  let old_ts = now -. (40.0 *. Masc_time_constants.day) in
+  let retained_execution name =
+    let request = `Assoc [ "input", `String name ] in
+    (match
+       Masc.Lane_addon_tool_request_owner.retain
+         ~store
+         ~scope
+         ~request_id:(name ^ ":attempt-0")
+         ~installation_id:"inst-1"
+         ~package_id:"pkg-1"
+         ~tool:"verifier_review"
+         ~summary:`Null
+         ~request
+     with
+     | Ok () -> ()
+     | Error err -> Alcotest.fail (Masc.Lane_addon_tool_request_owner.error_to_string err));
+    match Masc.Lane_addon_tool_request_owner.request_digest request with
+    | Error detail -> Alcotest.fail detail
+    | Ok digest ->
+      let dir = Filename.concat (Filename.concat masc_root "verifier-executions") digest in
+      let file = Filename.concat dir "journal.json" in
+      Fs_compat.mkdir_p dir;
+      Fs_compat.save_file file "{}";
+      Unix.utimes file old_ts old_ts;
+      Unix.utimes dir old_ts old_ts;
+      digest, dir
+  in
+  let prune () = SM.prune_settled_verifier_executions ~now ~base_path ~days:30 () in
+  let _, with_body = retained_execution "verif-with-body" in
+  let digest, without_body = retained_execution "verif-without-body" in
+  let unreadable_record =
+    List.fold_left
+      Filename.concat
+      (Masc.Lane_addon_store.root store)
+      [ Masc.Lane_addon_store.tool_request_owners_directory
+      ; Agent_core_sha256.hex scope
+      ; Agent_core_sha256.hex "verif-unreadable:attempt-0" ^ ".json"
+      ]
+  in
+  (match Fs_compat.save_file_atomic_strict unreadable_record "{" with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  Alcotest.(check (result int string)) "every body is there, so no record is read" (Ok 0) (prune ());
+  Sys.remove
+    (Filename.concat
+       (Masc.Lane_addon_store.root store)
+       (Masc.Lane_addon_store.tool_request_body_path ~scope ~request_digest:digest));
+  (match prune () with
+   | Error _ -> ()
+   | Ok n -> Alcotest.failf "pruned %d executions without reading the records" n);
+  Sys.remove unreadable_record;
+  Alcotest.(check (result int string)) "a record still names the folder without a body" (Ok 0) (prune ());
+  Alcotest.(check bool) "folder with a body kept" true (Sys.file_exists with_body);
+  Alcotest.(check bool) "folder named by a record kept" true (Sys.file_exists without_body)
+
 let test_prune_terminal_shutdown_operations_and_empty_dirs () =
   Eio_main.run @@ fun _env ->
   let base_path = fresh_dir "masc_shutdown_ops_prune" in
@@ -2055,6 +2121,8 @@ let () =
         [
           Alcotest.test_case "settled verifier executions" `Quick
             test_prune_settled_verifier_executions;
+          Alcotest.test_case "verifier executions kept on their request bodies" `Quick
+            test_prune_verifier_executions_reads_records_only_without_a_body;
           Alcotest.test_case "terminal shutdown operations and empty owner dirs" `Quick
             test_prune_terminal_shutdown_operations_and_empty_dirs;
           Alcotest.test_case "atomic orphan sweep unlinks dead stage and preserves flocked" `Quick

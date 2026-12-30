@@ -153,11 +153,13 @@ type error =
 
 val error_to_string : error -> string
 
-val input_changed : memory -> pass -> sent:fact list -> (memory * pass, error) result
+val input_changed :
+  memory -> pass -> sent:fact list -> affected:fact list -> (memory * pass, error) result
 (** Retire a pass whose input changed, including before dispatch. [sent]
-    names the prepared subjects. Keep only their identities for the next
-    observation in this generation. If any left the pending set, ask the
-    still eligible subjects together before mixing in new ones. An
+    names the prepared subjects and [affected] the ones whose dependencies
+    failed a check. Keep only this grouping for the next observation in
+    this generation. If a subject left the pending set or needs rechecking,
+    ask the other eligible subjects together before mixing in new ones. An
     unreadable store does not establish departure. No refusal, kept size,
     place, waiting status or ledger decision is learned from a withdrawal.
     Narrowed requests already occupy their own places. *)

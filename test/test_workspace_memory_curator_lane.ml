@@ -909,13 +909,16 @@ let test_replaced_subject phase () =
     let probes =
       match previous with
       | [] ->
-        if phase <> `Classification then replace second;
+        (match phase with
+         | `Search | `Neighbor -> replace second
+         | `Same_subject -> replace first
+         | `Classification -> ());
         [peer]
       | [_] ->
         check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"];
         (match phase with
          | `Search -> replace last; [peer]
-         | `Classification -> [peer]
+         | `Classification | `Same_subject -> [peer]
          | `Neighbor -> [second])
       | _ -> [peer]
     in
@@ -935,6 +938,7 @@ let test_replaced_subject phase () =
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     let next, assignments = match phase with
       | `Search -> [last], [[stable]; [last]]
+      | `Same_subject -> [first], [[stable]; [first]]
       | `Classification -> [second], [[first; stable]; [stable]; [second]]
       | `Neighbor -> [last; stable], [[stable]; [stable; last]]
     in
@@ -942,7 +946,10 @@ let test_replaced_subject phase () =
       [[first; stable]; [stable]; next] (List.rev !searches);
     check (list (list string)) "a newer revision only interrupts a request that uses it"
       assignments (classified ());
-    let final = if phase = `Classification then second else last in
+    let final = match phase with
+      | `Classification -> second
+      | `Same_subject -> first
+      | `Search | `Neighbor -> last in
     let claims = Ledger.claims (get (Ledger.load ~base_path)) |> List.map snd in
     check (list string) "only current claims" (List.sort String.compare [peer; stable; final])
       (List.sort String.compare claims);
@@ -1098,7 +1105,7 @@ let test_evidence_departure change () =
     ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript }));
     { fact = Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
   in
-  let shown = keep "marigold" in
+  let shown = keep "marigold compass" in
   let other = keep "obsidian" in
   let first, second = match change with
     | `Conflict | `Both -> Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
@@ -1108,8 +1115,8 @@ let test_evidence_departure change () =
       [{ fact = shown.fact; decision = first }; { fact = other.fact; decision = second }]
       |> Result.map_error Ledger.apply_error_to_string |> get in
   get (Ledger.save ~base_path ledger);
-  commit_facts ~base_path ~keeper_id:"observer" [subject];
-  let search = search_answer (fun _ -> [shown.claim]) in
+  let sibling = "beacon" in
+  commit_facts ~base_path ~keeper_id:"observer" [subject; sibling];
   let attempts = Atomic.make [] in
   let removed = match change with `Shown | `Both -> shown | `Conflict | `Unrelated -> other in
   let classify claims body =
@@ -1129,14 +1136,23 @@ let test_evidence_departure change () =
                      ["neighbor"; "conflict"]);
     answered body
   in
-  let server, _ = scene_server ~sw ~net ~clock ~search classify in
+  let server, assigned = scene_server ~sw ~net ~clock classify in
   publish_lane base_path [server.base_url];
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
-    let sources = [subject; shown.claim] in
+    let sources = [sibling; subject; shown.claim] in
+    let first = [sibling; subject] in
+    let attempts_by_subject = match change with
+      | `Unrelated -> [first]
+      | `Shown -> [first; [sibling]; [subject]]
+      (* A dissolved conflict returns its other member to the fresh pool. *)
+      | `Conflict -> [first; [sibling]; [subject; shown.claim]]
+      | `Both -> [first; [sibling]; [subject; other.claim]] in
+    check (list (list string)) "the row without this dependency gets its own fresh request"
+      attempts_by_subject (assigned ());
     let expected = match change with
       | `Unrelated -> [sources, 0]
       | `Shown -> [sources, 0; [subject], 0]
-      | `Conflict -> [sources, 1; sources, 0]
+      | `Conflict -> [sources, 1; [subject; shown.claim], 0]
       | `Both -> [sources, 1; [subject; other.claim], 0]
     in
     check (list (pair (list string) int)) "only changed evidence needs another classification"
@@ -1144,7 +1160,7 @@ let test_evidence_departure change () =
     let final = get (Ledger.load ~base_path) in
     check bool "fresh reconciliation retires the retraction" true
       (Option.is_none (Ledger.disposition final removed.fact));
-    check int "subject and surviving source classified" 2 (List.length (Ledger.claims final))
+    check int "both subjects and surviving source classified" 3 (List.length (Ledger.claims final))
 ;;
 
 let test_restored_predecessor () =
@@ -1159,6 +1175,7 @@ let test_restored_predecessor () =
       ~origin:{ kind = Types.Authored; trace_id = "earlier" } in
   let current = "opens at noon UTC" in
   add current;
+  add "last entry at sunset";
   let context = get (Context.collect ~base_path) in
   (* Supply a past revision in the inventory. The writer then publishes
      a touch and the return of the earlier version under its own id. *)
@@ -1184,7 +1201,10 @@ let test_restored_predecessor () =
     check bool "last_seen leaves the link in place" true (Option.is_none (Inputs.losses !seen required));
     add earlier.claim;
     check bool "a returning predecessor changes the link without removing the subject" true
-      (Inputs.losses !seen required = Some (Inputs.Previous_claims_unconfirmed, [])))
+      (Inputs.losses !seen required = Some (Inputs.Previous_claims_unconfirmed, []));
+    let affected = Inputs.affected_subjects !seen ~ledger batch in
+    check bool "only the row with a previous claim needs rechecking" true
+      (affected = [Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex current }]))
 ;;
 
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
@@ -2465,6 +2485,8 @@ let () =
             (test_search_loses_its_subject Keeper_memory_commit_notifications.Source_bound)
         ; test_case "another replacement leaves the surviving search alone" `Quick
             (test_replaced_subject `Search)
+        ; test_case "a changed store need not lose a subject to release the other search" `Quick
+            (test_replaced_subject `Same_subject)
         ; test_case "a withdrawn assignment gives surviving subjects a fresh search" `Quick
             (test_replaced_subject `Classification)
         ; test_case "a replacement retrieved as evidence still guards the answer" `Quick

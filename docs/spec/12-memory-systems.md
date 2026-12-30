@@ -706,10 +706,13 @@ membership change requires a fresh read of those links. A broken chain,
 a notice during the initial read, recovery, or a commit without an
 attested basis invalidates the whole affected store for this pass.
 Source-bound commits always invalidate requests using that store.
-Each new pass reads the stores again. When a fresh request loses a subject
-to a replacement, the next pass can ask about its surviving subjects
-before admitting new ones. This carries source identities only across
-the read. A temporarily unreadable store cannot prove a departure.
+Each new pass reads the stores again. A withdrawal discards the whole
+answer. For a fresh group, the Curator checks each row's dependencies and
+keeps only the grouping of subject identities until the next observation.
+A subject can still be pending after its evidence changed. The next pass
+can ask for the unaffected subjects first, with a new search over the full
+readable inventory. The other subjects remain eligible in pending order
+alongside new ones. A temporarily unreadable store cannot prove a departure.
 
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points

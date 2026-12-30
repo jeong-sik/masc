@@ -39,3 +39,9 @@ type losses = loss * loss list
 val losses : t -> inputs -> losses option
 (** [None] when all dependencies remain usable. Otherwise report each
     failed check once, without identifying a source or ordering writes. *)
+
+val affected_subjects :
+  t -> ledger:Workspace_memory_ledger.t -> Workspace_memory_request.batch ->
+  Workspace_memory_ledger.fact_ref list
+(** Subjects with a failed dependency in this read. Only for grouping a
+    fresh request after withdrawal. Never accept part of an old answer. *)

@@ -375,7 +375,7 @@ let test_withdrawal_keeps_waiting_evidence () =
   let memory, pass = start (fresh ()) [1; 2] in
   let memory, _ = run memory pass ~reply:(fun _ _ -> Heard []) in
   let memory, tick = start ~wake:N.Tick memory [1; 2; 3; 4] in
-  let memory, _ = accepted (N.input_changed memory tick ~sent:(facts [1; 2; 3])) in
+  let memory, _ = accepted (N.input_changed memory tick ~sent:(facts [1; 2; 3]) ~affected:(facts [2])) in
   Alcotest.(check bool) "the former selection cannot publish" false (N.live memory tick);
   let drive expected label (memory, pass) =
     let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
@@ -385,6 +385,8 @@ let test_withdrawal_keeps_waiting_evidence () =
     (start memory [5; 1; 3; 4]);
   drive [[1; 3]; [5; 4]] "a tick may recover the waiting survivor"
     (start ~wake:N.Tick memory [5; 1; 3; 4]);
+  drive [[1; 3]; [5; 2; 4]] "a subject can remain pending with changed evidence"
+    (start ~wake:N.Tick memory [5; 1; 2; 3; 4]);
   drive [[5; 1; 3; 4]] "an unreadable store does not prove a replacement"
     (N.start memory ~generation:first_lane ~slots:["a"] ~wake:N.Tick
        ~unavailable:(fun f -> Ledger.compare_fact_ref f (fact 2) = 0) ~pending:(facts [5; 1; 3; 4]));

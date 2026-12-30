@@ -51,6 +51,8 @@ type item =
   ; as_is : bool
   }
 
+type prior_input = Unaffected | Needs_recheck
+
 type memory =
   { generation : generation
   ; lane_slots : slot list
@@ -58,7 +60,7 @@ type memory =
   ; places : item Fact_map.t
   ; refused : Slot_set.t Fact_map.t
   ; quiet : Fact_set.t
-  ; interrupted : Fact_set.t
+  ; interrupted : prior_input Fact_map.t
   ; kept_size : Request.size
   }
 
@@ -90,7 +92,7 @@ let empty generation ~slots =
   ; places = Fact_map.empty
   ; refused = Fact_map.empty
   ; quiet = Fact_set.empty
-  ; interrupted = Fact_set.empty
+  ; interrupted = Fact_map.empty
   ; kept_size = Request.Fill_frame
   }
 ;;
@@ -189,16 +191,18 @@ let fresh_item = function
   | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false } ]
 ;;
 
-(* A replacement can sort before the other subjects it interrupted. If
-   the next read no longer includes one of them, give those still eligible
-   their own request before adding replacements. Partition only the fresh
-   pool, in its current order. This neither revives a waiting fact nor
-   removes any source from the inventory used for retrieval. *)
+(* A subject may survive even though an input to its classification
+   changed. Asking for exactly the same group again lets one busy source
+   keep retiring every row. Separate the unaffected subjects for this
+   read only. The fresh pool already enforces eligibility and order.
+   No source leaves the inventory used for retrieval. *)
 let fresh_items ~interrupted ~pending ~unavailable pool =
-  let missing fact = not (Fact_set.mem fact pending || unavailable fact) in
-  if Fact_set.exists missing interrupted
+  let changed fact prior =
+    not (unavailable fact) && (prior = Needs_recheck || not (Fact_set.mem fact pending))
+  in
+  if Fact_map.exists changed interrupted
   then (
-    let prior, later = List.partition (fun fact -> Fact_set.mem fact interrupted) pool in
+    let prior, later = List.partition (fun fact -> Fact_map.find_opt fact interrupted = Some Unaffected) pool in
     fresh_item prior @ fresh_item later)
   else fresh_item pool
 ;;
@@ -222,7 +226,7 @@ let retain memory pending_set ~unavailable =
     places
   ; refused = Fact_map.filter (fun fact _ -> still fact) memory.refused
   ; quiet = Fact_set.filter still memory.quiet
-  ; interrupted = Fact_set.empty
+  ; interrupted = Fact_map.empty
   }
 ;;
 
@@ -316,13 +320,20 @@ let ended pass = { pass with todo = [] }
 
 (* Validate the issued prefix without consuming it. In particular, do
    not keep [take]'s changes to the quiet set or to any narrowed place. *)
-let input_changed memory pass ~sent =
+let input_changed memory pass ~sent ~affected =
   if not (live memory pass)
   then Ok (memory, ended pass)
   else
     Result.map
       (fun (_, asked, _, fixed) ->
-         let interrupted = if fixed then Fact_set.empty else Fact_set.of_list asked.members in
+         let interrupted =
+           if fixed then Fact_map.empty
+           else
+             let failed = Fact_set.of_list affected in
+             List.fold_left (fun prior fact ->
+               let state = if Fact_set.mem fact failed then Needs_recheck else Unaffected in
+               Fact_map.add fact state prior) Fact_map.empty asked.members
+         in
          issue { memory with interrupted } [])
       (take memory pass ~sent)
 ;;

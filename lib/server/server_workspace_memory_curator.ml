@@ -902,7 +902,11 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
          let withdraw = function
            | Input_committed _ as why ->
-             let+ _ended = decide (fun memory -> Narrowing.input_changed memory pass ~sent) in
+             (* Inspect the immutable read outside the lock. This only
+                groups the next inventory. The original refusal stands. *)
+             let read = Stdlib.Mutex.protect owner.mutex (fun () -> owner.inputs) in
+             let affected = compute (fun () -> Inputs.affected_subjects read ~ledger batch) in
+             let+ _ended = decide (fun memory -> Narrowing.input_changed memory pass ~sent ~affected) in
              Withdrawn why
            | (Read_scope_changed | Lane_changed | Pass_retired) as why -> Ok (Withdrawn why)
          in

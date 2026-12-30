@@ -31,30 +31,32 @@ let include_source inputs (source : Ledger.pending_fact) =
   include_fact inputs ~uses_history:false source.fact
 ;;
 
+let include_row inputs (row : Request.row) =
+  let uses_history = not (List.is_empty row.previous_claims) in
+  { inputs with
+    subjects = include_fact inputs.subjects ~uses_history row.fact.fact
+  ; neighbors = List.fold_left include_source inputs.neighbors row.neighbors
+  }
+;;
+
 (* Losing an unquoted member can dissolve a quoted conflict. Follow
    ledger identities, including support kept outside current Memory. *)
-let conflict_sources ledger conflicts =
-  let shown = Ids.of_list (List.map snd conflicts) in
-  List.fold_left (fun inputs (fact, disposition) ->
-    match disposition with
-    | Ledger.Conflict_member id when Ids.mem id shown -> include_fact inputs ~uses_history:false fact
-    | Conflict_member _ | Claim_member _ | Excluded _ -> inputs)
-    Stores.empty (Ledger.dispositions ledger)
+let fold_members ~ledger batch add init =
+  match Request.conflict_ids batch with
+  | [] -> init
+  | conflicts ->
+    let shown = Ids.of_list (List.map snd conflicts) in
+    List.fold_left (fun acc (fact, disposition) ->
+      match disposition with
+      | Ledger.Conflict_member id when Ids.mem id shown -> add acc id fact
+      | Conflict_member _ | Claim_member _ | Excluded _ -> acc)
+      init (Ledger.dispositions ledger)
 ;;
 
 let required ~ledger (batch : Request.batch) =
-  let subjects, neighbors =
-    List.fold_left (fun (subjects, neighbors) (row : Request.row) ->
-      let uses_history = not (List.is_empty row.previous_claims) in
-      include_fact subjects ~uses_history row.fact.fact,
-      List.fold_left include_source neighbors row.neighbors)
-      (Stores.empty, Stores.empty) batch.rows
-  in
-  let conflicts = match Request.conflict_ids batch with
-    | [] -> Stores.empty
-    | conflicts -> conflict_sources ledger conflicts
-  in
-  { subjects; neighbors; conflicts }
+  let conflicts = fold_members ~ledger batch
+      (fun stores _ fact -> include_fact stores ~uses_history:false fact) Stores.empty in
+  List.fold_left include_row { none with conflicts } batch.rows
 ;;
 
 type continuity =
@@ -135,4 +137,23 @@ let losses read inputs =
         |> Loss.elements with
   | [] -> None
   | first :: rest -> Some (first, rest)
+;;
+
+(* Only used for scheduling after the whole answer was discarded. Check
+   each row separately so a shared Keeper need not mean shared evidence.
+   Index the failed conflicts once, including their unquoted members. *)
+let affected_subjects read ~ledger (batch : Request.batch) =
+  let failed inputs = Option.is_some (losses read inputs) in
+  let lost = fold_members ~ledger batch (fun lost id fact ->
+    if failed { none with conflicts = include_fact Stores.empty ~uses_history:false fact }
+    then Ids.add id lost else lost) Ids.empty in
+  let quotes (source : Ledger.pending_fact) =
+    match Ledger.disposition ledger source.fact with
+    | Some (Ledger.Conflict_member id) -> Ids.mem id lost
+    | Some (Claim_member _ | Excluded _) | None -> false
+  in
+  List.filter_map (fun (row : Request.row) ->
+    if failed (include_row none row)
+       || (not (Ids.is_empty lost) && (quotes row.fact || List.exists quotes row.neighbors))
+    then Some row.fact.fact else None) batch.rows
 ;;

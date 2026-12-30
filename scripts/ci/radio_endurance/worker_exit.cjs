@@ -75,7 +75,7 @@ async function trial(browser,name){
      if(name==="missing")assert(await p.isHidden("#encoder-choice"))
    }
    if(name==="take"){
-     for(const layer of ["background","logo","wave"])await p.click("[data-layer="+layer+"]")
+     for(const layer of ["background","logo"])await p.click("[data-layer="+layer+"]")
      await p.waitForFunction(()=>window.examinePicture(document.getElementById("preview"))==="captions")
    }
    if(name==="cancel")await p.evaluate(()=>{window.action="cancel"})

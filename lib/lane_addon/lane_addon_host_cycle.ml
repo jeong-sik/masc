@@ -55,7 +55,9 @@ let host_wait_reason_json = function
       `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
   | Lane_addon_instance.Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.Lane_addon_instance.reason
 
-let host_status_json ~listing (status : Lane_addon_instance.host_status) =
+let host_status_json (entry : Lane_addon_instance.entry) =
+  let status = entry.host_status in
+  let observed = not (uses_host_requests entry.package) || Option.is_some status.observed_at in
   let current = function
     | Lane_addon_instance.Exact_waiting exact as prior ->
       (match Hashtbl.find_opt status.rechecked exact.request_id with
@@ -63,7 +65,7 @@ let host_status_json ~listing (status : Lane_addon_instance.host_status) =
        | Some updated -> Option.map (fun wait -> Lane_addon_instance.Exact_waiting wait) updated)
     | (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) as reason -> Some reason in
   `Assoc ["cycles", `Int status.cycles;
-    "waiting_complete", `Bool (listing = Lane_addon_instance.From_start &&
+    "waiting_complete", `Bool (observed && entry.host_listing = Lane_addon_instance.From_start &&
                                 not status.omitted_waits && Option.is_none status.issue);
     "waiting", `List (List.filter_map (fun (request_id, reason) ->
       Option.map (fun live ->

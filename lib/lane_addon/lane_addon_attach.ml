@@ -63,7 +63,7 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
   let* () = package_ready m ~package in
   (* Record grants are checked before an instance exists (RFC operator-quiz
      §4.5): only an operator-owned declaration may hold them. *)
-  let* (_ : Lane_addon_records.grant list) =
+  let* grants =
     Lane_addon_records.grants ~operator_owned:(Lane_addon_operator_authority.operator_owned ~configuration ~source_access) binding in
   let* delivery_origin = match configuration, package.state_storage with
     | None, _ -> Ok None
@@ -107,7 +107,9 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     (match configuration with
      | Some owner -> "attached for installation " ^ owner.Lane_addon_retained_binding.id
      | None -> "attached manually");
-  Lane_addon_instance.wake e; Lane_addon_instance_run.run ~sw ~read_browser_document:(Lane_addon_browser_service.read_browser_document m)
+  Lane_addon_instance.wake e;
+  Lane_addon_instance_run.run ~sw ~has_record_grants:(not (List.is_empty grants))
+    ~read_browser_document:(Lane_addon_browser_service.read_browser_document m)
     (Lane_addon_worker_backend.backend ~store:m.Lane_addon_instance.store ~artifact_store:m.Lane_addon_instance.artifact_store ~base_path:m.Lane_addon_instance.base_path ()) m e;
   Ok e
 let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_actions ~webhook_outputs ~source_access ~visibility ~max_exact_in_flight =

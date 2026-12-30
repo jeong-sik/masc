@@ -2,7 +2,7 @@
 import { signalReader } from '../../../patchbay/patchbay-output-fields'
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
-  humanModuleTitle, parseOutJack, outEventLabel,
+  humanModuleTitle, parseOutJack, outEventLabel, verdictBranch,
   type ParsedOutPort, type PatchbayGroup, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import type { Signal } from './catalog'
@@ -137,7 +137,15 @@ export function indexPorts(inventory: Inventory) {
 
 export type Ports = ReturnType<typeof indexPorts>
 
-export function verifierInput(source: string, ports: Ports): boolean {
+/** Only a concrete verifier event can choose an arm. The combined stream
+ * and other inputs do not encode a verdict. */
+export function sampleBranch(source: string, ports: Ports) {
   const jack = parseOutJack(source)
-  return ports.verdictSource !== null && jack?.owner.kind === 'domain' && jack.owner.source === 'verifier'
+  if (!ports.verdictSource || jack?.owner.kind !== 'domain' || jack.owner.source !== 'verifier') return null
+  switch (jack.port.kind) {
+    case 'verdict_approved': return verdictBranch.approved
+    case 'verdict_rejected':
+    case 'verdict_stopped': return verdictBranch.rejected
+    default: return null
+  }
 }

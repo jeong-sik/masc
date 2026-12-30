@@ -3,9 +3,9 @@
 import { moduleAddrKey, outJack } from '../../../lib/patchbay-address'
 import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import {
-  evaluateGateState, parseFilterExpr, parseInJack, parseOutJack, verdictBranch, type PatchbayCable, type PatchbayGateState,
+  evaluateGateState, parseFilterExpr, parseInJack, parseOutJack, type PatchbayCable, type PatchbayGateState,
 } from '../../../patchbay/patchbay-model'
-import { verifierInput, type Ports } from './ports'
+import { sampleBranch, type Ports } from './ports'
 import type { Composition } from './wiring'
 
 export type ExampleState = PatchbayGateState | 'outside' | 'links-unread'
@@ -14,7 +14,8 @@ export type Availability = 'unknown' | 'busy' | 'current'
 export function examplePaths(composition: Composition, ports: Ports, from: string) {
   const source = parseOutJack(from)!
   const heard = new Set([from])
-  if (verifierInput(from, ports) && ports.verdictSource) heard.add(ports.verdictSource)
+  const branch = sampleBranch(from, ports)
+  if (branch && ports.verdictSource) heard.add(ports.verdictSource)
   if (source.port.kind === 'verdict_stopped') heard.add(outJack(moduleAddrKey(source.owner), 'verdict_rejected'))
   // Patchbay_producer.task_voice always emits a workspace Task event.
   // A named actor also rings their own jack and their groups' jacks. A
@@ -33,9 +34,10 @@ export function examplePaths(composition: Composition, ports: Ports, from: strin
   const input = composition.patch.cables.filter(c => heard.has(c.fromJack))
   const parent = new Map<string, PatchbayCable>()
   for (const line of [...input]) {
+    const split = composition.verdictSplit
+    if (!branch || !split || line.id !== split.input.id) continue
     const next = parseInJack(line.toJack)?.target
-    if (next?.kind !== 'utility') continue
-    const branch = source.port.kind === 'verdict_approved' ? verdictBranch.approved : verdictBranch.rejected
+    if (next?.kind !== 'utility' || next.id !== split.id) continue
     const output = outJack(moduleAddrKey(next), `branch:${branch}`)
     for (const cable of composition.patch.cables.filter(c => c.fromJack === output)) {
       parent.set(cable.id, line)

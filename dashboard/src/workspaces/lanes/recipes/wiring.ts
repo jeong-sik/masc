@@ -103,15 +103,15 @@ export function branchOf(route: Route) {
 
 /** Apply the choice to the originating event. An output already bound to
  * one goal cannot be retargeted. A split is filtered once at its inlet. */
-function acceptsGoal(ports: Ports, source: string): boolean {
+export function canFilterGoal(ports: Ports, source: string): boolean {
   const fields = ports.readSignal(source)
   return fields?.filters.includes('goal') === true && !fields.goals
 }
 
-export function scoping(row: Route, ports: Ports, split: boolean): boolean {
-  if (split && branchOf(row)) return !!ports.verdictSource && acceptsGoal(ports, ports.verdictSource)
-  if (row.source) return acceptsGoal(ports, row.source)
-  return ports.from.get(row.signal)?.some(choice => acceptsGoal(ports, choice.value)) ?? false
+export function canScopeRoute(row: Route, ports: Ports, split: boolean): boolean {
+  if (split && branchOf(row)) return !!ports.verdictSource && canFilterGoal(ports, ports.verdictSource)
+  if (row.source) return canFilterGoal(ports, row.source)
+  return ports.from.get(row.signal)?.some(choice => canFilterGoal(ports, choice.value)) ?? false
 }
 
 export function canSplit(routes: readonly Route[], ports: Ports) {
@@ -156,6 +156,8 @@ export function compose(options: {
   readonly panels: readonly Panel[]
   readonly isAdmin: boolean
   readonly goal?: string
+  /** Keep the operator's original restrictions when live port metadata changes. */
+  readonly scopedRoutes?: readonly number[]
 }): ComposeResult {
   const { ports, recipe, base, id, taken, isAdmin } = options
   const refuse = (reason: string, field?: Field) => ({ ok: false as const, reason, field })
@@ -180,8 +182,13 @@ export function compose(options: {
   if (options.split && !canSplit(routes, ports)) {
     return refuse('전체 검증 승인과 반려 출력을 모두 고르거나 판정 분기를 해제하세요.', 'split')
   }
-  if (options.goal && !routes.some(row => scoping(row, ports, !!options.split))) {
-    return refuse('선택한 출력 중 목표를 지정할 수 있는 곳이 없습니다. 출력을 바꾸거나 목표 제한을 해제하세요.', 'goal')
+  if (options.goal) {
+    const scoped = routes.filter(row => canScopeRoute(row, ports, !!options.split))
+    const lost = routes.find(row => options.scopedRoutes?.includes(row.key) && !scoped.includes(row))
+    if (lost || scoped.length === 0) {
+      const affected = lost?.role ?? '선택한 출력'
+      return refuse(affected + '에 목표 제한을 적용할 수 없습니다. 출력을 다시 고르거나 목표 제한을 해제하세요.', 'goal')
+    }
   }
   const split = options.split ? verdictSwitch(nextUniqueSlug('by-verdict', start.utilities.map(u => u.id))) : null
   const address = split && moduleAddrKey({ kind: 'utility', id: split.id })
@@ -220,7 +227,7 @@ export function compose(options: {
   }
   let verdictSplit: Composition['verdictSplit'] = null
   if (split && address && ports.verdictSource) {
-    const goal = acceptsGoal(ports, ports.verdictSource) ? options.goal : undefined
+    const goal = canFilterGoal(ports, ports.verdictSource) ? options.goal : undefined
     const error = add('검증 결과', ports.verdictSource, inJack(address, 'trigger'), null, goal)
     if (error) return refuse(error, 'split')
     verdictSplit = { id: split.id, input: cables[cables.length - 1]! }
@@ -236,7 +243,7 @@ export function compose(options: {
     if (!to) return refuse(`${row.role} · 합동 인원은 1명 이상의 정수로 정하세요.`, `count-${row.key}`)
     const branch = address && branchOf(row)
     const source = address && branch ? outJack(address, `branch:${branch}`) : row.source
-    const goal = !branch && acceptsGoal(ports, row.source) ? options.goal : undefined
+    const goal = !branch && canFilterGoal(ports, row.source) ? options.goal : undefined
     const guard = row.guard
     if (guard?.kind === 'goal_phase') {
       const parsed = parseGate(gateText(guard))

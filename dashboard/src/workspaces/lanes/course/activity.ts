@@ -5,7 +5,7 @@ import type { Selections } from '../recipes/composer'
 import { exampleInventory } from '../recipes/example-inventory'
 import type { Availability } from '../recipes/example-paths'
 import { indexPorts } from '../recipes/ports'
-import { canSplit, compose, newRoute, scopedSignals } from '../recipes/wiring'
+import { canScopeRoute, canSplit, compose, newRoute } from '../recipes/wiring'
 import { lessons } from './syllabus'
 import { courseEvents, traceEvent } from './trace'
 
@@ -31,9 +31,10 @@ export function activity(recipe: Recipe) {
       idleOnly: gated, otherwise: gated ? 'keeper:auditor' : null,
     }
   })
-  const scope = routes.some(row => scopedSignals.has(row.signal)) ? 'rollout' : ''
+  const split = canSplit(routes, ports)
+  const scope = routes.some(row => canScopeRoute(row, ports, split)) ? 'rollout' : ''
   const selections: Selections = {
-    id: 'practice-' + recipe.id, append: false, scope, routes, panel: null, split: canSplit(routes, ports),
+    id: 'practice-' + recipe.id, append: false, scope, routes, panel: null, split,
   }
   const built = compose({ recipe, ports, ...selections, base: null, taken: [], goal: scope, panels: [], isAdmin: false })
   if (!built.ok) return built

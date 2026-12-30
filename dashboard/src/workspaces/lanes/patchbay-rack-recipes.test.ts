@@ -256,15 +256,20 @@ describe('choosing work recipes in the rack', () => {
   })
 
   it('does not silently broaden a contract review when a refresh removes goal support', async () => {
-    const first = available()
+    const base = available()
+    const team = outJack('group:builders', 'task_submitted')
+    const first: PatchbaySnapshot = { ...base,
+      outJacks: [...base.outJacks, { jack: team, produced: true, signalCases: [events.submission] }] }
     const next = { current: first }
     const savePatch = makeMockTransport([]).savePatch
     const rack = await mountListening(first, next, undefined, { savePatch })
     await configure('01')
-    click('recipe-include-1')
     click('recipe-include-2')
+    select('recipe-from-0', submit)
+    select('recipe-from-1', team)
     select('recipe-goal', 'pilot')
     select('recipe-to-0', 'group:builders')
+    select('recipe-to-1', 'group:reviewers')
     expect(q('recipe-apply')).toHaveProperty('disabled', false)
     next.current = { ...first, outJacks: first.outJacks.map(entry => entry.jack === submit
       ? { ...entry, signalCases: [{ canNameActor: false, filters: ['has_ref_task'] }] } : entry) }
@@ -278,7 +283,10 @@ describe('choosing work recipes in the rack', () => {
     await act(async () => { fireEvent.click(saveButton()) })
     await waitFor(() => expect(savePatch).toHaveBeenCalledOnce())
     const packet = parse(vi.mocked(savePatch).mock.calls[0]![1])
-    expect(packet.cables).toMatchObject([{ from: submit, when: 'any', exclude_actor: false }])
+    expect(packet.cables).toMatchObject([
+      { from: submit, when: 'any', exclude_actor: false },
+      { from: team, when: 'any', exclude_actor: true },
+    ])
   })
 
   it('applies actor exclusion only to events that can name one, including after a source change', async () => {

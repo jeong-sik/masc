@@ -13,7 +13,7 @@ import { Endpoint } from './endpoint'
 import { RouteEditor } from './route-editor'
 import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
-import { canSplit, compose, newRoute, routeActorExclusion, scoping, type Field, type RecipientField, type Route } from './wiring'
+import { canSplit, compose, newRoute, routeActorExclusion, canScopeRoute, type Field, type RecipientField, type Route } from './wiring'
 import { ChooseAlerts, receiverStatus, SignalPath, stepForField, WizardSteps, type WizardStep } from './wizard'
 
 export interface DraftOptions {
@@ -35,6 +35,7 @@ export interface Selections {
   readonly id: string
   readonly append: boolean
   readonly scope: string
+  readonly scopedRoutes?: readonly number[]
   readonly routes: readonly Route[]
   readonly panel: PanelChoice | null
   readonly split: boolean
@@ -67,7 +68,9 @@ export function Composer(props: DraftOptions & {
     return taken.includes(prefix) ? nextUniqueSlug(prefix, taken) : prefix
   })
   const [append, setAppend] = useState(resume?.append ?? false)
-  const [scope, setScope] = useState(resume?.scope ?? '')
+  const [{ goal: scope, scopedRoutes }, setScope] = useState({
+    goal: resume?.scope ?? '', scopedRoutes: resume?.scopedRoutes,
+  })
   const [routes, setRoutes] = useState(() => resume?.routes ?? recipe.wires.map(([event, role], i) => newRoute(i, role, event, ports)))
   const [panel, setPanel] = useState<Selections['panel']>(resume?.panel ?? null)
   const [split, setSplit] = useState(resume?.split ?? false)
@@ -94,7 +97,7 @@ export function Composer(props: DraftOptions & {
       else if (changes.target === panel.failureTarget) setPanel({ ...panel, failureTarget: null })
     }
   }
-  const scoped = active.filter(row => scoping(row, ports, split))
+  const scoped = active.filter(row => canScopeRoute(row, ports, split))
   const unscoped = active.filter(row => !scoped.includes(row))
   const canScope = scoped.length > 0
   const fillMissing = (chosen: Route) => {
@@ -106,7 +109,7 @@ export function Composer(props: DraftOptions & {
   const hasVerdicts = active.some(row => row.signal === 'pass') && active.some(row => row.signal === 'reject')
   const readyToSplit = canSplit(active, ports)
   const result = compose({ recipe, ports, routes, id, base: append ? base : null, taken, panel, panels, isAdmin, split,
-    goal: scope })
+    goal: scope, scopedRoutes })
   const blocked = props.blocked ?? (append && !base ? '현재 패치를 더 이상 편집할 수 없습니다.'
     : !recipients.length ? '받을 대상이 없습니다. Keeper를 등록하거나 그룹을 만든 뒤 다시 여세요.'
     : null)
@@ -177,7 +180,7 @@ export function Composer(props: DraftOptions & {
       <div>
         <div className="pb-recipe-nav">
           <button type="button" className="pb-btn" data-testid="recipe-back"
-            onClick=${() => props.back({ id, append, scope, routes, panel, split })}>‹ 조합 보기</button>
+            onClick=${() => props.back({ id, append, scope, scopedRoutes, routes, panel, split })}>‹ 조합 보기</button>
           <h3>${recipe.title}</h3>
           <span className="pb-setup-mode">${example ? '실습용' : '실제 설정'}</span>
           ${!testing && html`<button type="button" className="pb-btn pb-setup-switch" data-testid="recipe-switch"
@@ -207,7 +210,8 @@ export function Composer(props: DraftOptions & {
                 </select>
               </label>
               ${(scope || (canScope && ports.goals.size > 0)) && html`<label>신호에 연결된 목표
-                <select value=${scope} name="recipe-goal" data-testid="recipe-goal" onChange=${(e: Change) => setScope(e.currentTarget.value)}>
+                <select value=${scope} name="recipe-goal" data-testid="recipe-goal" onChange=${(e: Change) =>
+                  setScope({ goal: e.currentTarget.value, scopedRoutes: scoped.map(row => row.key) })}>
                   <option value="">목표로 제한하지 않음</option>
                   ${scope && !ports.goals.has(scope) && html`<option value=${scope} disabled>선택한 목표 없음</option>`}
                   ${[...ports.goals].map(goal => html`<option key=${goal} value=${goal}>${goal}</option>`)}

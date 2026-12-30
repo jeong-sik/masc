@@ -16,6 +16,10 @@
   z-index: 1;
 }
 
+.wk-over:not(.wk-notice--err, .wk-notice--warn, .wk-notice--ok, .wk-notice--info) {
+  background: color-mix(in oklch, var(--fg-1) 4%, var(--bg-1));
+}
+
 .wk-detail-pad > .wk-status-pill {
   align-self: flex-start;
   max-width: 100%;

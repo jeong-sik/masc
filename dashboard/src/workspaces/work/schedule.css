@@ -38,7 +38,7 @@
 
 .wk-schedule-switch {
   padding: var(--sp-0);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-0);
 }
@@ -72,7 +72,7 @@
   justify-content: start;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: color-mix(in oklch, var(--schedule-tone, var(--schedule-accent)) 7%, var(--bg-2));
 }
@@ -136,7 +136,7 @@
   content: '';
   flex: 1;
   height: 1px;
-  background: var(--line-1);
+  background: var(--line-quiet);
 }
 
 .wk-schedule-list-item { padding: 0 var(--sp-4) var(--sp-2); }
@@ -149,7 +149,7 @@
   width: 100%;
   min-height: 76px;
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-2);
   color: var(--fg-2);
@@ -263,7 +263,7 @@
 
 .wk-schedule-pager {
   padding-block: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   color: var(--fg-2);
   font-size: var(--fs-12);
 }
@@ -454,7 +454,7 @@
   gap: var(--sp-3) var(--sp-6);
   margin: 0;
   padding: 0 0 var(--sp-4);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .wk-schedule-meta > div { min-width: 0; }
@@ -475,7 +475,7 @@
   min-width: 0;
   gap: var(--sp-2);
   padding: var(--sp-4);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--schedule-radius);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
@@ -538,7 +538,7 @@
 .wk-schedule-payload {
   min-width: 0;
   padding: var(--sp-4);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--schedule-radius);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
@@ -563,7 +563,7 @@
   max-width: 72ch;
   margin: var(--sp-3) 0 0;
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-0);
   color: var(--fg-2);
@@ -575,7 +575,7 @@
 
 .wk-schedule-run {
   margin-block-start: var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--schedule-surface);
   font-size: var(--fs-12);
@@ -694,6 +694,22 @@
 }
 
 @media (forced-colors: active) {
+  .wk-schedule-switch,
+  .wk-schedule-metrics > div,
+  .wk-schedule-row,
+  .wk-schedule-result,
+  .wk-schedule-history,
+  .wk-schedule-payload,
+  .wk-schedule-prompt,
+  .wk-schedule-run {
+    border-color: CanvasText;
+  }
+  .wk-schedule-switch .wk-chip:not([aria-pressed="true"]) {
+    border-color: Canvas;
+  }
+  .wk-schedule-switch .wk-chip[aria-pressed="true"] {
+    border-color: Highlight;
+  }
   .wk-schedule-row[aria-current="true"] {
     border-color: Highlight;
     border-inline-start: 4px solid Highlight;

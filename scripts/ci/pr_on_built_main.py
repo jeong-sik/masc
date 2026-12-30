@@ -35,6 +35,7 @@ JOB_FILES = (
     "scripts/ci/opam-system-packages.sh",
     "scripts/ci/run_radio_tests.py",
     "scripts/opam-pin-external-deps.sh",
+    "addons/tests/radio_ci_requirements.txt",
 )
 CACHE_KEY = re.compile(r"main-dune-v2-\S+-([0-9a-f]{40})")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -90,8 +91,8 @@ def merged_tree(fork: str, built: str, head: str) -> str:
             raise Stay(f"`git merge-tree` failed: {result.stderr.strip()}")
 
 
-def on_built_main(repo: str, merge: str, cache_key: str) -> tuple[str, str]:
-    """The new commit, and the main commit it stands on."""
+def on_built_main(repo: str, merge: str, cache_key: str) -> tuple[str, str, str]:
+    """The new commit, the main commit it stands on and the one GitHub merged."""
     key = CACHE_KEY.fullmatch(cache_key)
     if key is None:
         raise Stay("no Dune cache of main was restored")
@@ -106,7 +107,7 @@ def on_built_main(repo: str, merge: str, cache_key: str) -> tuple[str, str]:
         ["git", "commit-tree", tree, "-p", built, "-p", head, "-m", f"{head} on main at {built}"],
         env={**os.environ, **AUTHOR}, capture_output=True, text=True, check=True,
     ).stdout.strip()
-    return commit, built
+    return commit, built, main
 
 
 def append(variable: str, line: str) -> None:
@@ -122,14 +123,15 @@ def main() -> None:
     parser.add_argument("--cache-key", required=True, help="the key of the restored Dune cache, or nothing")
     args = parser.parse_args()
     try:
-        commit, built = on_built_main(args.repo, args.merge, args.cache_key)
+        commit, built, main_now = on_built_main(args.repo, args.merge, args.cache_key)
     except Stay as reason:
         note = f"Checked GitHub's merge commit {args.merge}: {reason}."
         commit = args.merge
     else:
         # A checkout that stops half way is not a tree to compile, so it fails.
         subprocess.run(["git", "checkout", "--quiet", "--detach", commit], check=True)
-        note = f"Checked this branch on main at {built}, the newest commit with a saved build."
+        note = (f"Checked this branch on main at {built}, the newest commit with a saved build. "
+                f"Main since then: https://github.com/{args.repo}/compare/{built}...{main_now}")
     print(note, file=sys.stderr)
     append("GITHUB_STEP_SUMMARY", note)
     append("GITHUB_OUTPUT", f"commit={commit}")

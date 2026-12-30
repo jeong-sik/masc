@@ -147,7 +147,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'SWITCH',
-                      panelPreset: null, panelMember: null, modelSeat: null,
+                      panelPreset: null, minAnswered: null, modelSeat: null,
                       gate: null,
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
@@ -206,7 +206,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'GATE',
-                      panelPreset: null, panelMember: null, modelSeat: null,
+                      panelPreset: null, minAnswered: null, modelSeat: null,
                       gate: 'approval_clear',
                       branches: [],
                     },
@@ -669,29 +669,32 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
 
   it('round trips model seats through a draft read and refuses a reply that would lose their instructions', async () => {
     const modelSeat = { order: 'research', instructions: 'Cite the source.\nExplain "why".', webTools: true,
-      maxOutputTokens: 1024, timeoutS: 4.5, minAnswered: null }
-    const member = { id: 'panelist', kind: 'PANEL_ANSWER', gate: null, branches: [], panelPreset: 'team', panelMember: 'fact-check' } as const
-    const final = { ...member, id: 'combine', kind: 'PANEL_FINAL', panelMember: null,
-      modelSeat: { ...modelSeat, order: null, minAnswered: 1 } } as const
-    const reply = (seat: typeof modelSeat | null) => new Response(JSON.stringify({ data: { patchbayDraft: {
+      maxOutputTokens: 1024, timeoutS: 4.5 }
+    const member = { id: 'fact-check', kind: 'MODEL', gate: null, branches: [], panelPreset: 'team', minAnswered: null } as const
+    const compare = { ...member, id: 'combine', kind: 'COMPARE', modelSeat: { ...modelSeat, order: null } } as const
+    const reply = (seat: typeof modelSeat | null, minAnswered: number | null = 1) => new Response(JSON.stringify({ data: { patchbayDraft: {
       __typename: 'PatchbayDraftView',
       patch: {
         id: 'local', name: 'Local', description: '', enabled: false,
         authority: { __typename: 'PatchbayOperatorPatch', editable: true, deletable: true },
         archetype: null, cover: null, mounted: [], bays: [], layout: null, toml: '', revision: 'observed', selfRunningLoop: null,
-        utilities: [{ ...member, modelSeat: seat }, final], outsideText: [], judges: [], walks: [], cables: [],
+        utilities: [{ ...member, modelSeat: seat }, { ...member, id: 'answers', kind: 'COLLECT', modelSeat: null, minAnswered }, compare],
+        outsideText: [], judges: [], walks: [], cables: [],
       } satisfies PatchResponse,
     } } }), { status: 200, headers: { 'content-type': 'application/json' } })
     vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => reply(modelSeat)).mockImplementationOnce(async () => reply(null))
+      .mockImplementationOnce(async () => reply(modelSeat, null))
     const view = (name: string) => defaultPatchbayTransport.viewDraft!('local', `[patch]\nname = "${name}"\n`, new AbortController().signal)
     const result = await view('Local')
     if (!result.ok || result.value.kind !== 'viewed') throw new Error('Expected a draft with its model seats')
     const { utilities } = parseToml(renderPatchToml(result.value.patch))
-    expect(utilities).toContainEqual({ id: 'panelist', kind: 'panel_answer', preset: 'team', seat: 'fact-check',
+    expect(utilities).toContainEqual({ id: 'fact-check', kind: 'model', preset: 'team',
       order: 'research', instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
-    expect(utilities).toContainEqual({ id: 'combine', kind: 'panel_final', preset: 'team', min_answered: 1,
+    expect(utilities).toContainEqual({ id: 'answers', kind: 'collect', preset: 'team', min_answered: 1 })
+    expect(utilities).toContainEqual({ id: 'combine', kind: 'compare', preset: 'team',
       instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
     expect((await view('Incomplete')).ok).toBe(false)
+    expect((await view('Missing minimum')).ok).toBe(false)
   })
 
   it('keeps each delivery mode on a direct add-on cable when a draft is written back, and refuses unknown wire values', async () => {

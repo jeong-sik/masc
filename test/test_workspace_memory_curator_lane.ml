@@ -2502,14 +2502,16 @@ let test_vanished_refusal_is_forgotten () =
 
 let prior_inventory status = member "last_pass" status |> member "inventory"
 
-let check_cause label expected inventory =
+let check_causes label expected inventory =
   let open Yojson.Safe.Util in
   let cause row =
     check (list string) "only the cause and count, no Keeper or error detail"
       ["keepers"; "kind"] (keys row |> List.sort String.compare);
     member "kind" row |> to_string, member "keepers" row |> to_int
   in
-  check (list (pair string int)) label [expected] (member "causes" inventory |> to_list |> List.map cause)
+  let sorted = List.sort Stdlib.compare in
+  check (list (pair string int)) label (sorted expected)
+    (member "causes" inventory |> to_list |> List.map cause |> sorted)
 ;;
 
 (* Model silence and a failed inventory are separate reasons for a retry. *)
@@ -2571,7 +2573,7 @@ let test_unreadable_is_not_removed () =
       let bound row = member "source_bound" row |> Yojson.Safe.Util.to_int in
       check int "a model request still sees the previous pass" 0 (bound (prior_inventory during));
       check int "the new failure is already visible" 1 (bound current);
-      check_cause "one affected Keeper even across three failed reads" ("snapshot_read_failed", 1) current;
+      check_causes "one affected Keeper even across three failed reads" ["snapshot_read_failed", 1] current;
       check bool "the captured observation moves to the previous pass on completion" true
         (current = prior_inventory (operator_status base_path));
       get (Fs_compat.save_file_atomic_strict path bytes);
@@ -2613,9 +2615,21 @@ let test_departure_retry () =
       check int "the read failure is not a departure" 1 (claim_count base_path);
       inventory_check "unreadable history alone needs a retry"
         (Some (0, 0, 1), true) (last_inventory base_path);
-      check_cause "the current snapshot was readable" ("history_read_failed", 1)
+      check_causes "the current snapshot was readable" ["history_read_failed", 1]
         (prior_inventory (operator_status base_path));
       Unix.rmdir path;
+      let partial content causes =
+        get (Fs_compat.save_file_atomic_strict path content);
+        tick ~clock base_path;
+        check int "a partial journal cannot withdraw support" 1 (claim_count base_path);
+        inventory_check "one unknown history despite several checks"
+          (Some (0, 0, 1), true) (last_inventory base_path);
+        check_causes "only observed gaps, one Keeper per cause" causes
+          (prior_inventory (operator_status base_path))
+      in
+      partial "" ["history_head_unconfirmed", 1];
+      partial "broken\nsecond broken entry\n"
+        ["history_unreadable_entries", 1; "history_head_unconfirmed", 1];
       Unix.rename (path ^ ".saved") path;
       tick ~clock base_path;
       check int "the next tick sees the durable retraction" 0 (claim_count base_path);

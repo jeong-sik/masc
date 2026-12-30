@@ -313,7 +313,10 @@ function queueDetails({ queues, held, postponed }: Schema.Schema.Type<typeof Wai
 const causeWords = new Map<string, string>([
   ['snapshot_read_failed', '저장본 읽기 실패'],
   ['history_read_failed', '변경 이력 읽기 실패'],
-  ['history_incomplete', '변경 이력 일부 누락'],
+  ['history_incomplete', '변경 이력 일부 미확인'],
+  ['history_unreadable_entries', '판독할 수 없는 변경 기록'],
+  ['history_head_unconfirmed', '저장본과 대조할 마지막 기록 미확인'],
+  ['history_sequence_unconfirmed', '변경 이력의 연속성 미확인'],
   ['store_mismatch', '저장본과 변경 이력 불일치'],
   ['writer_busy', '기록 작업이 처리 중'],
   ['writer_changed', '읽는 사이에 기록 상태 변경'],
@@ -353,6 +356,7 @@ function inventoryRow(pass: 'current' | 'previous', inventory: Owner['current_in
         ${causes.map(({ kind, keepers }, i) => html`<span key=${i}>
           ${causeWords.get(kind) ?? '기타 사유'} · ${count(keepers)}명
         </span>`)}
+        ${departures > 0 && html`<span>이력을 확인하지 못했다는 이유만으로 이전 근거를 철회하지 않습니다.</span>`}
       </div>`}
     </dd>
   </div>`

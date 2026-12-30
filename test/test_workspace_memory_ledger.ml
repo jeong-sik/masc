@@ -487,7 +487,7 @@ let test_a_molted_fact_keeps_its_support () =
     (new_refs after.reconciliation);
   let unknown = Ledger.reconcile_detailed ledger
       [ keeper "writer" ~ordinary:(Context.Available (ordinary []))
-          ~departures:(Context.Unavailable { reason = History_read_failed; detail = "commit log unreadable" }) ] in
+          ~departures:(Context.Unavailable (Context.gap History_read_failed "commit log unreadable")) ] in
   Alcotest.(check (list fact_ref)) "unknown departures remove no ordinary support" []
     unknown.reconciliation.vanished
 
@@ -731,10 +731,17 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   Alcotest.(check (list string)) "the molted and current claims stay"
     (List.sort String.compare [ molted_claim; current_claim ])
     (List.sort String.compare (List.map snd (Ledger.claims after.reconciliation.ledger)));
-  let keep_unknown label =
+  let keep_unknown ?reasons label =
     let samples = collect () in
     let retained = Ledger.reconcile_detailed ledger samples in
     Alcotest.(check (list fact_ref)) label [] retained.reconciliation.vanished;
+    Option.iter (fun expected ->
+      match samples with
+      | [ { Context.ordinary = Available _; departures = Unavailable { reason; also; _ }; _ } ] ->
+        let sorted = List.sort Stdlib.compare in
+        Alcotest.(check bool) (label ^ ": known current facts, exact history gaps")
+          true (sorted (reason :: also) = sorted expected)
+      | _ -> Alcotest.fail "expected readable facts and unconfirmed changes") reasons;
     Alcotest.(check bool) "departures unknown" true
       (match samples with
        | [ { Context.departures = Unavailable _ | Available { extent = Since_start []; _ }; _ } ] -> true
@@ -916,9 +923,15 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   let second = String.index_from journal first '\n' + 1 in
   let rest = String.sub journal second (String.length journal - second) in
   save log_path (String.sub journal 0 first ^ rest);
-  keep_unknown "missing sequence cannot retire a ledger claim";
+  keep_unknown ~reasons:[Context.History_sequence_unconfirmed]
+    "missing sequence cannot retire a ledger claim";
   save log_path (String.sub journal 0 first ^ "malformed\n" ^ rest);
-  keep_unknown "bad historical row keeps claims";
+  keep_unknown ~reasons:[Context.History_unreadable_entries; History_sequence_unconfirmed]
+    "bad historical row keeps claims";
+  save log_path (String.sub journal 0 first ^ "malformed\n" ^
+    String.sub journal first (String.length journal - first));
+  keep_unknown ~reasons:[Context.History_unreadable_entries]
+    "a damaged line between all known changes does not prove a missing sequence";
   save log_path journal;
   Sys.remove current_path;
   keep_unknown "discover a Keeper from just the journal";

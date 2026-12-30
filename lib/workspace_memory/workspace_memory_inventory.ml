@@ -1,7 +1,9 @@
 type gap_reason =
   | Snapshot_read_failed
   | History_read_failed
-  | History_incomplete
+  | History_unreadable_entries
+  | History_head_unconfirmed
+  | History_sequence_unconfirmed
   | Store_mismatch
   | Writer_busy
   | Writer_changed
@@ -14,10 +16,17 @@ type gap_reason =
   | Writer_history_mismatch
   | Unconfirmed
 
-type gap = { reason : gap_reason; detail : string }
+type gap =
+  { reason : gap_reason
+  ; also : gap_reason list
+  ; detail : string
+  }
+
+let gap ?(also = []) reason detail = { reason; also; detail }
+
 type 'snapshot observation = Missing | Unavailable of gap | Available of 'snapshot
 
-let unreadable detail = Unavailable { reason = Snapshot_read_failed; detail }
+let unreadable detail = Unavailable (gap Snapshot_read_failed detail)
 type absorbed = { earlier : Keeper_memory_os_types.fact; into : string }
 type extent =
   | Full

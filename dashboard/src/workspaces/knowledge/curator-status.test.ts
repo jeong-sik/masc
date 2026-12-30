@@ -184,7 +184,11 @@ it('keeps the collection behind each count while a new pass runs, recovers and l
   }
   const prior = {
     kind: 'partial', ordinary: 0, source_bound: 0, departures: 5,
-    causes: [{ kind: 'history_incomplete', keepers: 5 }],
+    causes: [
+      { kind: 'history_unreadable_entries', keepers: 3 },
+      { kind: 'history_head_unconfirmed', keepers: 1 },
+      { kind: 'history_sequence_unconfirmed', keepers: 2 },
+    ],
   }
   const asking = {
     ...owner, activity: { kind: 'walking_lane', facts: 1 },
@@ -197,14 +201,18 @@ it('keeps the collection behind each count while a new pass runs, recovers and l
   )
   await view.findByText('이번 수집')
   expect(counts('이번 수집')).toEqual([4, 4, 3, 1])
-  expect(counts('직전 수집')).toEqual([5, 5])
+  expect(counts('직전 수집')).toEqual([5, 3, 1, 2])
+  const history = () => view.getByText('직전 수집').nextElementSibling!
+  expect(history().textContent).toContain('판독할 수 없는 변경 기록')
+  expect(history().textContent).toContain('저장본과 대조할 마지막 기록')
+  expect(history().textContent).toContain('변경 이력의 연속성')
   expect(view.container.textContent).not.toContain('new_reason')
   expect(view.container.querySelector('.kn-notice--warn')).not.toBeNull()
   answer = { owner: { ...asking, current_inventory: { kind: 'collected' } } }
   act(() => { rereadMountedViews() })
   await view.findByText('이번 수집')
   expect(counts('이번 수집')).toEqual([])
-  expect(counts('직전 수집')).toEqual([5, 5])
+  expect(counts('직전 수집')).toEqual([5, 3, 1, 2])
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
   answer = { owner: { ...owner, current_inventory: current } }
   act(() => { rereadMountedViews() })
@@ -215,6 +223,7 @@ it('keeps the collection behind each count while a new pass runs, recovers and l
   act(() => { rereadMountedViews() })
   await view.findByRole('status')
   expect(view.container.querySelector('dl, data')).toBeNull()
+  expect(view.container.textContent).not.toContain('판독할 수 없는 변경 기록')
 })
 
 it('attributes only the last withdrawal and drops its reason on a phase-only read', async () => {

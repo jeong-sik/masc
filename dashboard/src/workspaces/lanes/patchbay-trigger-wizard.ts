@@ -12,7 +12,6 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { useOneWrite } from '../../lib/use-request'
-import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookDeclarationInventory, WebhookInventoryRead, WebhookSource } from '../runtime/addon-webhooks'
 import { WIZARD_TRIGGER_CHOICES, type WizardCategory, type WizardTriggerChoice } from '../runtime/addon-trigger-choices'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
@@ -264,7 +263,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const finish = (completion: WizardCompletion, held: HeldKeys) => {
-    const { choice, installationId, registration, providerKeyPending } = completion
+    const { choice, installationId } = completion
     const now = latest.current.props
     if (choice.signalKind !== undefined) {
       now.onSignalConfigured?.(completion, completion.bindingId, completion.port, completion.signalArg)
@@ -272,10 +271,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     now.onSelectInstallation(installationId)
     const refreshId = refresh()
     setStep({ at: 'done', held, completion: { ...completion, refreshId: typeof refreshId === 'number' ? refreshId : undefined } })
-    if (registration.kind === 'occupied') pushShellToast('선언을 저장했습니다. 기존 키를 유지했습니다.', 'info')
-    else if (registration.kind === 'retry') pushShellToast('선언은 저장됐지만 서명 키 등록이 필요합니다. 아래 안내를 확인해 주세요.', 'info')
-    else if (providerKeyPending) pushShellToast('수신 주소를 만들었습니다. 서비스에서 발급한 키를 저장하세요.', 'info')
-    else pushShellToast(`${choice.shortLabel} 설정과 서명 키를 저장했습니다.`, 'success')
   }
 
   const choose = (choice: WizardTriggerChoice) => {

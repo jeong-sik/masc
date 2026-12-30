@@ -111,19 +111,9 @@ let statement (row : Keeper_chat_store.chat_message) =
    posts. *)
 let assistant_line (m : Keeper_chat_store.chat_message) =
   match m.delivery_provenance with
-  | Some { Keeper_chat_delivery_identity.delivery_key = Operator_reply (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
-    Operator_reply (Keeper_surface_read.user_line_writer m)
-  | Some
-      { Keeper_chat_delivery_identity.delivery_key =
-          ( Operation (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Operation_checkpoint _ | Operation_native _
-          | Workspace_message (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Connector_message (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Approval_lifecycle (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Autonomous_turn _ )
-      ; transcript_slot = _
-      }
-  | None -> Own_line (statement m)
+  | Some p when Keeper_chat_delivery_identity.is_operator_reply p.delivery_key ->
+      Operator_reply (Keeper_surface_read.user_line_writer m)
+  | Some _ | None -> Own_line (statement m)
 
 type recent_direct_line = {
   role : direct_line_role;

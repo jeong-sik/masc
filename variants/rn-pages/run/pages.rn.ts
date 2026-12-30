@@ -32,10 +32,14 @@ for (const name of pages) {
   await fetcher.bring(wantedBy([html, ...parts.map(part => part.html)], new Map()))
   const job = { html, lang: 'ko', foundation: undefined, parts, assets, frames: [] }, at390 = readFrame('390')!
   const pictures = new Map([...assets.values()].map(({ name: file, type, data }) => [dataUrl(type, data), file])), svgs = new Map([...assets.values()].flatMap(one => (one.type === SVG ? [[one.name, handed(one.name, one).data.toString()] as const] : [])))
-  const pictureAt = (address: string): string | undefined => {
-    const known = pictures.get(address), [, type, text = ''] = /^data:(image\/svg\+xml),([^]*)$/.exec(address) ?? []
+  const pictureAt = (address: string, called = 'styles'): string | undefined => {
+    const known = pictures.get(address), [, type, how = '', text = ''] = /^data:(image\/[\w+]+)(;[^,]*)?,([^]*)$/.exec(address) ?? []
     if (known || !type) return known
-    const file = `styles-${pictures.size}.svg`; pictures.set(address, file); svgs.set(file, decodeURIComponent(text)); return file
+    const file = `${called}-${pictures.size}.${type === SVG ? 'svg' : type.slice(6)}`, data = how.includes('base64') ? Buffer.from(text, 'base64') : Buffer.from(decodeURIComponent(text))
+    pictures.set(address, file)
+    if (type === SVG) svgs.set(file, data.toString())
+    else assets.set(file, { name: file, type, data })
+    return file
   }
   const layout = await hand.layout(job, at390), readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame: at390, pictureAt, uses })
   const { screen: read, lost } = parts.length ? inParts({ sheet: html, lang: job.lang, parts, components: componentsOf(parts, html).components }, layout, name, readAs) : readAs(layout, new Map())

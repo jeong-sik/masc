@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /** The language of the design. */
 private val LANGUAGE: LocaleList? = ${lang ? `LocaleList(${quoted(lang)})` : 'null'}
@@ -87,6 +89,19 @@ class Face(private val file: String?, val weight: Int, val above: Float = 1.17f,
 
   /** This one, and for the letters that it does not have another. Before version 10 Android has no such thing, and shows all of them in the other. */
   infix fun or(other: Face): Face = Face(file, weight, above, below, next?.or(other) ?: other)
+
+  /**
+   * How Compose shares out the room that its letters leave in a line. A browser puts them on a whole px, which is
+   * not always the middle. In a line that is lower than they are, the share is what they lose below.
+   */
+  internal fun share(size: Float, line: Float): Float {
+    val up = (above * size).roundToInt()
+    val down = (below * size).roundToInt()
+    val left = line - (above + below) * size
+    val top = floor((line - up - down) / 2) + up - above * size
+    val share = (if (left < 0) left - top else top) / left
+    return if (file != null && share.isFinite()) share.coerceIn(0f, 1f) else 0.5f
+  }
 
   @Composable
   @ReadOnlyComposable
@@ -123,7 +138,7 @@ private fun lettering(
   align: TextAlign = TextAlign.Start,
   breaks: LineBreak = LineBreak.Simple,
 ): TextStyle {
-  // A line that is lower than its font has to be cut to that. Any other gets half of what is left on each side.
+  // A line that is lower than its font has to be cut to that. Any other keeps what is left above and below.
   val isLow = line.value < size.value * (face.above + face.below)
   return TextStyle(
     color = ink,
@@ -141,7 +156,7 @@ private fun lettering(
     lineBreak = breaks,
     platformStyle = PlatformTextStyle(includeFontPadding = false),
     lineHeightStyle = LineHeightStyle(
-      LineHeightStyle.Alignment.Center,
+      LineHeightStyle.Alignment(face.share(size.value, line.value)),
       if (isLow) LineHeightStyle.Trim.Both else LineHeightStyle.Trim.None,
       if (isLow) LineHeightStyle.Mode.Tight else LineHeightStyle.Mode.Fixed,
     ),

@@ -501,40 +501,37 @@ describe('artifact-drafts API helpers & decoders', () => {
     const gen = generateUuidV7()
     const b1 = generateUuidV7()
 
-    const okFetch = vi.fn<typeof fetch>(async () =>
-      new Response(
-        JSON.stringify({
-          status: 'imported',
-          source_attachment_id: srcId,
-          source_format: 'hwpx',
-          artifact: {
-            id: newArtId,
-            revision: 1,
-            title: '가져온 기안서',
-            summary: 'HWPX에서 가져옴',
-            format: 'markdown',
-            author: 'operator',
-            created_at: '2026-12-02T01:20:00Z',
-            body: { _blob: { sha256: '7'.repeat(64), bytes: 256 } },
-            task_id: null,
-            goal_id: null,
-          },
-          draft: {
-            mode: 'full',
-            target: { artifact_id: newArtId, generation: gen },
-            base_publication: 1,
-            base_sha256: '7'.repeat(64),
-            rev: 0,
-            blocks: [makeBlock(b1, '본문 내용')],
-            content: '본문 내용',
-            threads: [],
-            exports: [],
-            next_request_id: generateUuidV7(),
-          },
-        }),
-        { status: 201, headers: { 'Content-Type': 'application/json' } },
-      ),
-    )
+    const response = (import_id: string) => ({
+      status: 'imported', import_id,
+      source_attachment_id: srcId,
+      source_format: 'hwpx',
+      artifact: {
+        id: newArtId,
+        revision: 1,
+        title: '가져온 기안서',
+        summary: 'HWPX에서 가져옴',
+        format: 'markdown',
+        author: 'operator',
+        created_at: '2026-12-02T01:20:00Z',
+        body: { _blob: { sha256: '7'.repeat(64), bytes: 256 } },
+        task_id: null,
+        goal_id: null,
+      },
+      draft: {
+        mode: 'full',
+        target: { artifact_id: newArtId, generation: gen },
+        base_publication: 1,
+        base_sha256: '7'.repeat(64),
+        rev: 0,
+        blocks: [makeBlock(b1, '본문 내용')],
+        content: '본문 내용',
+        threads: [],
+        exports: [],
+        next_request_id: generateUuidV7(),
+      },
+    })
+    const okFetch = vi.fn<typeof fetch>(async (_input, init) =>
+      Response.json(response(JSON.parse(String(init?.body)).import_id), { status: 201 }))
 
     const imported = await importDocumentToArtifactDraft(
       { attachment_id: srcId, title: '가져온 기안서' },
@@ -549,6 +546,39 @@ describe('artifact-drafts API helpers & decoders', () => {
         expect(imported.value.draft.blocks).toHaveLength(1)
       }
     }
+
+    const wrongId = `artifact-${'4'.repeat(32)}`
+    const faults: Array<(row: ReturnType<typeof response>) => unknown> = [
+      row => ({ ...row, import_id: generateUuidV7() }),
+      row => ({ ...row, source_attachment_id: 'att_' + 'c'.repeat(64) }),
+      row => ({ ...row, artifact: { ...row.artifact, id: wrongId } }),
+      row => ({ ...row, artifact: { ...row.artifact, author: null } }),
+      row => ({ ...row, artifact: { ...row.artifact, format: 'html' } }),
+      row => ({ ...row, artifact: { ...row.artifact, title: '다른 문서' } }),
+      row => ({ ...row, draft: { ...row.draft, base_publication: 2 } }),
+      row => ({ ...row, draft: { ...row.draft, base_sha256: 'a'.repeat(64) } }),
+    ]
+    for (const fault of faults) {
+      const fetchImpl = vi.fn<typeof fetch>(async (_input, init) =>
+        Response.json(fault(response(JSON.parse(String(init?.body)).import_id)), { status: 201 }))
+      const refused = await importDocumentToArtifactDraft({ attachment_id: srcId, title: '가져온 기안서' }, { fetchImpl })
+      expect(refused.ok).toBe(false)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+    }
+    for (const status of [200, 202, 503]) {
+      const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+        const source = response(JSON.parse(String(init?.body)).import_id)
+        if (status !== 503) return Response.json(source, { status })
+        return Response.json({
+          ...source, code: 'draft_unavailable', import_status: 'published', error: 'failed to open draft',
+          artifact_id: newArtId, revision: 1, source_attachment_id: 'att_' + '9'.repeat(64),
+        }, { status })
+      })
+      expect((await importDocumentToArtifactDraft({ attachment_id: srcId }, { fetchImpl })).ok).toBe(false)
+    }
+    const never = vi.fn<typeof fetch>()
+    expect((await importDocumentToArtifactDraft({ attachment_id: 'invalid' }, { fetchImpl: never })).ok).toBe(false)
+    expect(never).not.toHaveBeenCalled()
 
     const errCases: Array<[number, Record<string, unknown>, string]> = [
       [404, { code: 'attachment_not_found', error: '첨부 없음' }, 'attachment_not_found'],

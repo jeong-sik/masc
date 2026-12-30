@@ -972,31 +972,29 @@ function decodeDraftExportReceiptList(raw: unknown, allowOmitted: boolean): read
 }
 
 export function decodePublishedArtifactSummary(raw: unknown): PublishedArtifactSummary | null {
-  if (!isRecord(raw)) return null
-  const id = asStr(raw.id)?.trim() ?? ''
-  const title = asStr(raw.title)?.trim() ?? ''
-  const revision = asSafeInt(raw.revision)
-  if (!id || !title || revision === null || revision < 1) return null
-  if (!isArtifactFormat(raw.format)) return null
-  const bodyObj = isRecord(raw.body) ? raw.body : null
-  const blobObj = bodyObj && isRecord(bodyObj._blob) ? bodyObj._blob : bodyObj
-  const sha256 = (blobObj ? asStr(blobObj.sha256)?.trim() : null) || asStr(raw.sha256)?.trim() || ''
-  const bytes = blobObj ? asSafeInt(blobObj.bytes) : asSafeInt(raw.bytes)
-  const taskId = asStr(raw.task_id)?.trim() || null
-  const goalId = asStr(raw.goal_id)?.trim() || null
+  if (!isRecord(raw) || !isRecord(raw.body) || !isRecord(raw.body._blob)) return null
+  const { id, title, author, summary, created_at, task_id, goal_id } = raw
+  const revision = asCount(raw.revision)
+  const { sha256 } = raw.body._blob
+  const bytes = asCount(raw.body._blob.bytes)
+  if (!isValidPublishedArtifactId(id) || !revision || !isArtifactFormat(raw.format)
+    || typeof title !== 'string' || !title.trim() || typeof author !== 'string' || !author.trim()
+    || typeof created_at !== 'string' || !created_at.trim() || typeof summary !== 'string'
+    || (task_id !== null && typeof task_id !== 'string') || (goal_id !== null && typeof goal_id !== 'string')
+    || !isWorkspaceMediaSha256(sha256) || !bytes) return null
   const url = asStr(raw.url)?.trim() || null
   return {
     id,
     revision,
     title,
-    summary: asStr(raw.summary) ?? '',
+    summary,
     format: raw.format,
-    author: asStr(raw.author) ?? 'unknown',
-    created_at: asStr(raw.created_at) ?? '',
+    author,
+    created_at,
     sha256,
     bytes,
-    task_id: taskId,
-    goal_id: goalId,
+    task_id,
+    goal_id,
     url,
   }
 }
@@ -1648,12 +1646,16 @@ export async function exportArtifactDraft(
 }
 
 export function decodeDraftImportSuccess(raw: unknown): Extract<DraftImportResult, { readonly status: 'imported' }> | null {
-  if (!isRecord(raw) || raw.status !== 'imported') return null
-  const source_attachment_id = asStr(raw.source_attachment_id)?.trim() ?? ''
+  if (!isRecord(raw) || raw.status !== 'imported' || !isCanonicalUuidV7(raw.import_id)
+    || raw.error !== undefined || raw.errors !== undefined || (raw.ok !== undefined && raw.ok !== true)) return null
+  const source_attachment_id = raw.source_attachment_id
   const source_format = parseDocumentFormat(raw.source_format)
   const artifact = decodePublishedArtifactSummary(raw.artifact)
   const draft = decodeDraftReadView(raw.draft)
-  if (!source_attachment_id || !source_format || !artifact || !draft || draft.mode !== 'full') {
+  if (!isWorkspaceAttachmentId(source_attachment_id) || !source_format || raw.source_format !== source_format
+    || artifact?.format !== 'markdown' || !draft || draft.mode !== 'full'
+    || draft.target.artifact_id !== artifact.id || draft.base_publication !== artifact.revision
+    || draft.base_sha256 !== artifact.sha256) {
     return null
   }
   return {
@@ -1683,19 +1685,43 @@ export async function importDocumentToArtifactDraft(
   if (payload.task_id?.trim()) body.task_id = payload.task_id.trim()
   if (payload.goal_id?.trim()) body.goal_id = payload.goal_id.trim()
 
+  if (!isWorkspaceAttachmentId(body.attachment_id)) {
+    return err({ kind: 'validation', status: null, code: 'invalid_attachment_id',
+      message: '원본 파일의 첨부 ID를 확인하세요.', retryable: false })
+  }
+  try {
+    body.import_id = uuidV7()
+  } catch {
+    return err({ kind: 'validation', status: null, code: 'import_id_unavailable',
+      message: '가져오기 요청을 식별할 수 없어 전송하지 않았습니다.', retryable: false })
+  }
+  const matches = (artifact: PublishedArtifactSummary) =>
+    artifact.format === 'markdown'
+    && (body.title === undefined || body.title === artifact.title)
+    && (body.summary === undefined || body.summary === artifact.summary)
+    && (body.task_id === undefined || body.task_id === artifact.task_id)
+    && (body.goal_id === undefined || body.goal_id === artifact.goal_id)
   const res = await apiMutate<unknown>(
     'POST',
     '/api/v1/artifact-drafts/imports',
     body,
-    { signal: opts?.signal, fetchImpl: opts?.fetchImpl },
+    {
+      signal: opts?.signal, fetchImpl: opts?.fetchImpl,
+      decode: (raw, status) => {
+        if (status !== 201) throw new Error('문서 생성 여부를 확인할 수 없습니다. 목록을 확인하세요.')
+        return raw
+      },
+    },
   )
   if (!res.ok) {
     const details = extractStructuredErrorDetails(res.error)
     const failureBody = res.error.body
-    if (isRecord(failureBody)) {
+    if (isRecord(failureBody) && failureBody.import_status === 'published'
+      && failureBody.import_id === body.import_id && failureBody.source_attachment_id === body.attachment_id
+      && parseDocumentFormat(failureBody.source_format) !== null && res.error.status !== null
+      && [400, 404, 409, 422, 503].includes(res.error.status)) {
       const artifact = decodePublishedArtifactSummary(failureBody.artifact)
-      if (artifact?.format === 'markdown'
-        && failureBody.artifact_id === artifact.id
+      if (artifact && matches(artifact) && failureBody.artifact_id === artifact.id
         && failureBody.revision === artifact.revision) {
         return ok({
           status: 'draft_open_failed',
@@ -1741,8 +1767,9 @@ export async function importDocumentToArtifactDraft(
     }
   }
   const decoded = decodeDraftImportSuccess(res.value)
-  if (!decoded) {
-    return err(decodeFailed('문서 가져오기 응답을 해석할 수 없습니다.'))
+  if (!decoded || !isRecord(res.value) || res.value.import_id !== body.import_id
+    || decoded.source_attachment_id !== body.attachment_id || !matches(decoded.artifact)) {
+    return err(decodeFailed('가져온 문서와 원본을 대조할 수 없습니다. 다시 가져오기 전에 목록을 확인하세요.'))
   }
   return ok(decoded)
 }

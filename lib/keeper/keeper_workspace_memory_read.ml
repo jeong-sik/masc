@@ -152,6 +152,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
            `Assoc
              (World_memory_types.search_hit_fields row
               @ [ "revision", `Int fact.revision
+                ; "updated_seq", `Int fact.updated_seq
                 ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle) ]
               @ fields fact)
        in
@@ -168,10 +169,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ])
      | Error e -> err_of e)
   | Detail id ->
-    let reads_fact (fact : World_memory_types.world_fact) =
-      (not (World_memory_types.is_private_scope fact.scope))
-      && World_memory_types.fact_readable ~reads_keeper fact
-    in
+    let reads_fact = World_memory_snapshot.shared ~reads_keeper in
     (match
        World_memory_snapshot.read_fact_with_edges ~reads_fact ~base_path ~fact_id:id ()
      with
@@ -209,8 +207,14 @@ let handle ~keeper_name ~base_path ~args =
     failure ~failure_class:Tool_result.Policy_rejection
       "Expected {}, a nonblank query, a nonblank id, or view=conflicts|index|briefing. Use one selector"
   | Some selection ->
-    let reads_keeper = Keeper_access.reads_in_turn_of keeper_name in
-    match Workspace_memory_ledger.read_source ~base_path with
-    | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
-    | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
-    | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
+    let read ~reads_keeper =
+      match Workspace_memory_ledger.read_source ~base_path with
+      | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
+      | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
+      | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
+    in
+    match Workspace_memory_visibility.with_confirmed_reader
+            ~resolve:(fun () -> Keeper_access.turn_reader keeper_name) read with
+    | Ok answer -> answer
+    | Error _ -> failure ~failure_class:Tool_result.Dependency_unavailable
+        "Cannot confirm access to this shared memory view."

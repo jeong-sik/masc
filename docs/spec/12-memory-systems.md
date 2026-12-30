@@ -219,7 +219,9 @@ For each such match `Fts5_query` uses the inverse document frequency from
 [SQLite FTS5 BM25](https://sqlite.org/fts5.html#the_bm25_function) for one
 occurrence in an average-length document. Repeating a word in the document
 does not increase this contribution. World search counts its short-term
-frequencies over the reader's visible rows before pagination. Keeper search
+frequencies over distinct visible indexed documents before pagination.
+A duplicate of a match or a miss counts once. The trigram ranking still
+uses SQLite's index-wide statistics. Keeper search
 counts them over the indexed claims. If ranking fails, a partial scan keeps store order within each group
 and indicates incomplete coverage. For current results the ordered
 `selection_evidence.match_reasons` distinguishes `whole_query`, `all_terms`,
@@ -656,6 +658,39 @@ hidden, excluded or unreadable classifications otherwise give `unresolved`.
 No group IDs or Curator text are included. A Curator conflict does not
 create a World edge or change its conflict count. The Curator, original
 stores and World revision can change independently between observations.
+
+An explicit `keeper_workspace_memory_read` uses one set of reader decisions
+across the chosen store, source observations and Curator classifications.
+Before returning, it checks the consulted permissions again. If it cannot
+confirm them, the read fails without returning the page or its counts.
+This does not freeze the source stores or confer authority to act.
+
+A World search hit names its `target_id`. A fact hit also includes
+`revision` and `updated_seq`.
+The rank orders results within the search engine. The response omits
+the raw corpus score. The search index and its visible records are read
+in one transaction. If the kind, title, body or facets of a visible search
+row disagree with the record, the read fails. A resource replacing an
+earlier kind under one ID retires the previous search row. A World fact
+with the same ID occupies a separate namespace. Before the next refresh,
+identical copies of a document count once and take one place in the page.
+Each matching copy still has to agree with the visible record.
+
+The Curator index refresh, queued at server startup, reconciles the FTS
+table inside its write transaction. It uses the complete shared inventory
+read for the digest. It retains one matching copy, removes obsolete copies
+and restores missing rows, including entries kept because their source
+could not be opened. A repair alone consumes no fact revision, digest
+revision or change sequence. Keeper searches never run this repair.
+
+For a mismatch or unknown search kind, look up `world_memory_fts rowid=`
+in the server log. The number locates the affected SQLite row in that
+database before another write. It is not a durable document ID. The tool
+error omits the row number and the stored value. A matching stale row
+can keep failing searches until the next successful index refresh. An
+unknown kind aborts the entire refresh, including Wiki and artifact updates.
+Use a build that understands the stored kinds before the next startup
+refresh. Do not delete rows or rewrite the source facts to bypass this check.
 
 `keeper_workspace_memory_read` returns at most five search hits. On both
 backends, `total_matches` counts readable matches before the limit and

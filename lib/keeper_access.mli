@@ -233,6 +233,11 @@ val caller_of_keeper_turn : string -> caller
     memory that Keepers share asks it for each Keeper a fact came from. *)
 val reads_in_turn_of : string -> string -> bool
 
+val turn_reader : string -> ((string -> bool), string) result
+(** Snapshot the active turn's reader and all of its private-read decisions
+    from one authorization state. An unresolved Keeper cannot open a view.
+    Only for one read. Resolve again before publishing the result. *)
+
 (** One synchronous read of the common operator Keeper scope for a scheduled
     job. Uses [Private_read] for [Operator_keeper_turn], independent of any
     administrator's personal Keepers. An uncertain zone returns an error.

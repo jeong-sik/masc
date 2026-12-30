@@ -137,6 +137,150 @@ let test_complete_terms_precede_partial_evidence () =
      && Json.member "all_terms_count" shortened = `Null)
 ;;
 
+let test_same_id_new_kind_and_stale_index () =
+  with_workspace @@ fun base_path ->
+  let module Index = Masc.World_memory_index in
+  let fact_id = publish base_path "writer" 1. "Harbour beacon lit" in
+  let entry : Index.input =
+    { entry_id = fact_id; kind = Wiki_page; title = "Tide guide"
+    ; uri = "masc://wiki/harbour"; summary = "Obsolete timetable"
+    ; facets = ["sunrise"]; sha256 = None } in
+  let lookup term = `Assoc ["query", `String term] in
+  let matches term = read base_path (lookup term) |> items "matches" in
+  let only term = match matches term with
+    | [row] -> row
+    | _ -> failf "expected exactly one result for %s" term in
+  ignore (Index.put ~base_path ~now:2. ~actor:keeper_name entry |> world);
+  check string "the resource is indexed" "wiki_page" (field "entry_type" (only "Obsolete"));
+  let changed = {entry with kind = Artifact; summary = "Revised harbour timetable"; facets = ["sunset"]} in
+  ignore (Index.sync ~base_path ~now:3. ~actor:keeper_name ~unread:[] [changed] |> world);
+  check bool "the earlier body and facet are gone" true
+    (matches "Obsolete" = [] && matches "sunrise" = []);
+  check string "only the new resource kind remains" "artifact" (field "entry_type" (only "timetable"));
+  check (list string) "matching IDs in separate namespaces still yield two documents"
+    ["artifact"; "world_fact"]
+    (matches "harbour" |> List.map (field "entry_type") |> List.sort String.compare);
+  ignore (Index.sync ~base_path ~now:4. ~actor:keeper_name ~unread:[] [] |> world);
+  check bool "pruning the resource removes its body" true (matches "timetable" = []);
+  let hit = only "beacon" in
+  let fact = Json.member "fact" (read base_path (detail fact_id)) in
+  check string "the distinct World fact survives both operations" fact_id (field "target_id" hit);
+  List.iter (fun key ->
+    check int key Json.(fact |> member key |> to_int) Json.(hit |> member key |> to_int))
+    ["revision"; "updated_seq"];
+  let guide = {entry with entry_id = "wiki:port"; summary = "Tugboat schedule ZX"} in
+  let sync now unread inputs =
+    Index.sync ~base_path ~now ~actor:keeper_name ~unread inputs |> world in
+  let _, _, original, _ = sync 5. [] [changed; guide] in
+  let cursor () =
+    Masc.World_memory_db.read ~base_path Masc.World_memory_db.cursor |> world |> Option.get in
+  let before = cursor () in
+  let module Sqlite = Masc_sqlite3.Sqlite3 in
+  let alter_index sql =
+    let db = Sqlite.db_open (Masc.World_memory_db.db_path ~base_path) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite.db_close db : bool)) (fun () ->
+      let rc = Sqlite.exec db sql in
+      if not (Sqlite.Rc.is_success rc) then fail (Sqlite.errmsg db))
+  in
+  let guide_copies () =
+    Masc.World_memory_db.read ~base_path (fun db ->
+      Masc.World_memory_db.Sql.rows db ~operation:"read guide copies"
+        "SELECT rowid FROM world_memory_fts WHERE entry_type = 'wiki_page' AND target_id = ?1"
+        [Sqlite.Data.TEXT guide.entry_id] (fun stmt -> Ok (Sqlite.column_int stmt 0)))
+    |> world |> Option.get |> List.length
+  in
+  let short_hit () =
+    let module Search = Masc.World_memory_search in
+    let page = world (Search.find ~base_path ~reads_keeper:(Fun.const true) ~query:"ZX" ~limit:1) in
+    match page.hits with
+    | [ Search.Resource_hit hit ] when hit.target_id = guide.entry_id -> hit.score, page.total_matches
+    | _ -> fail "only the guide contains the short word"
+  in
+  let ranked = short_hit () in
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'artifact'";
+  check bool "a second copy of a miss cannot inflate the corpus" true (short_hit () = ranked);
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'wiki_page'";
+  check bool "a second copy of a match cannot change its frequency" true (short_hit () = ranked);
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+         SELECT entry_type,target_id,title,'Misdirected beacon',facets \
+         FROM world_memory_fts WHERE entry_type = 'world_fact'; \
+         DELETE FROM world_memory_fts WHERE entry_type = 'artifact'";
+  let page = read base_path (lookup "Tugboat") in
+  check (list string) "one place before the index refresh" [guide.entry_id]
+    (List.map (field "target_id") (items "matches" page));
+  check int "one document in the total" 1 Json.(page |> member "total_matches" |> to_int);
+  check int "one document covers the query" 1 Json.(page |> member "all_terms_count" |> to_int);
+  check int "the read did not repair the index" 2 (guide_copies ());
+  let refused = Reader.handle ~keeper_name ~base_path ~args:(lookup "beacon") in
+  check bool "a valid copy cannot hide a stale copy carrying the same revision" true
+    (refused.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+     && not (String_util.contains_substring refused.raw_output "Misdirected"));
+  let hidden = world (Masc.World_memory_search.find ~reads_keeper:(Fun.const false)
+      ~base_path ~query:"beacon" ~limit:5) in
+  check int "a hidden row cannot change the reader's result" 0 hidden.total_matches;
+  check string "the actual fact remains readable" "Harbour beacon lit"
+    (field "claim" (Json.member "fact" (read base_path (detail fact_id))));
+  let repaired now =
+    (* Keep the unread guide. All authoritative rows are unchanged. *)
+    let written, removed, digest, changed_digest = sync now [guide.entry_id] [changed] in
+    check bool "repair has no semantic change" true
+      (written = 0 && removed = 0 && not changed_digest
+       && digest.digest_revision = original.digest_revision && cursor () = before);
+    check string "restored from the fact" "Harbour beacon lit" (field "body" (only "beacon"));
+    check bool "stale words have no match" true (matches "Misdirected" = []);
+    check string "restored the distinct resource" "artifact" (field "entry_type" (only "timetable"));
+    check int "the refresh retired the extra search row" 1 (guide_copies ());
+    check string "one copy of the unread guide" guide.entry_id (field "target_id" (only "Tugboat"))
+  in
+  repaired 6.;
+  repaired 7.;
+  (* An older reader must not silently discard a kind it cannot interpret.
+     Even the authoritative removals staged by the batch must roll back. *)
+  alter_index
+    "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
+     VALUES ('unrecognized','new-kind','heading','other document','')";
+  let unknown = Reader.handle ~keeper_name ~base_path ~args:(lookup "document") in
+  check bool "unknown storage data stays out of the tool failure" true
+    (unknown.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+     && not (String_util.contains_substring unknown.raw_output "unrecognized")
+     && not (String_util.contains_substring unknown.raw_output "new-kind"));
+  check bool "unknown format refuses the refresh" true
+    (Result.is_error (Index.sync ~base_path ~now:8. ~actor:keeper_name ~unread:[] []));
+  check int "no sequence consumed by failed reconciliation" before (cursor ());
+  let entries = read base_path index |> items "index" in
+  check (list string) "the authoritative entries survived the failed prune"
+    (List.sort String.compare [guide.entry_id; changed.entry_id])
+    (List.map (field "entry_id") entries |> List.sort String.compare)
+;;
+
+let test_shared_read_confirms_its_audience () =
+  with_workspace @@ fun base_path ->
+  ignore (publish base_path "writer" 1. "Evening departure");
+  let read ~before ~after =
+    let authority = ref (Some before) in
+    let resolve () = match !authority with
+      | None -> Error "cannot verify access"
+      | Some allowed -> Ok (fun owner -> allowed && String.equal owner "writer")
+    in
+    Masc.Workspace_memory_visibility.with_confirmed_reader ~resolve (fun ~reads_keeper ->
+      let page = world (Masc.World_memory_search.find ~reads_keeper ~base_path
+          ~query:"departure" ~limit:5) in
+      authority := after;
+      page.total_matches)
+  in
+  check int "confirmed grant returns the visible page" 1 (read ~before:true ~after:(Some true) |> require);
+  check int "confirmed denial omits the private match" 0 (read ~before:false ~after:(Some false) |> require);
+  List.iter (fun (before, after) ->
+    check bool "scope changed before return, withhold the page and counts" true
+      (Result.is_error (read ~before ~after)))
+    [ true, Some false; true, None; false, Some true ]
+;;
+
 let test_source_identity_is_observed_on_demand () =
   with_workspace @@ fun base_path ->
   let module Types = Masc.Keeper_memory_os_types in
@@ -449,6 +593,10 @@ let () =
       [ test_case "Curator source groups and conflicts remain separate from World edges" `Quick
           test_visible_curator_classification_of_world_sources
       ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
+      ; test_case "a new resource kind replaces its index row and stale text cannot borrow a revision"
+          `Quick test_same_id_new_kind_and_stale_index
+      ; test_case "reader decisions still hold at the end of a search" `Quick
+          test_shared_read_confirms_its_audience
       ; test_case "original claim changes and unavailable evidence reach search and detail" `Quick
           test_source_identity_is_observed_on_demand
       ; test_case "the same rows observe new rights and committed retirements" `Quick

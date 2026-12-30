@@ -54,14 +54,15 @@ export interface LookRoomProps extends Pick<SceneInput, 'turns' | 'tasks'> {
 }
 
 /** Asks the tab's one reader of the flows for a read that starts now, and waits for its end. */
-function useFlowReread(asked: number, answered: number, ask: () => void): () => Promise<void> {
+function useFlowReread(asked: number, answered: number, read: FlowRead, ask: () => void): () => Promise<boolean> {
   const newest = useRef(asked)
-  const waits = useRef<readonly { readonly past: number; readonly done: () => void }[]>([])
+  const waits = useRef<readonly { readonly past: number; readonly done: (ok: boolean) => void }[]>([])
   useEffect(() => {
     newest.current = asked
-    for (const wait of waits.current) if (answered > wait.past) wait.done()
+    const ok = read.kind === 'value' && read.refreshError === null
+    for (const wait of waits.current) if (answered > wait.past) wait.done(ok)
     waits.current = waits.current.filter((wait) => answered <= wait.past)
-  }, [asked, answered])
+  }, [asked, answered, read])
   return useCallback(() => new Promise((done) => {
     waits.current = [...waits.current, { past: newest.current, done }]
     ask()
@@ -184,7 +185,7 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   const look = useMemo(() => ({ ...LOOKS[props.look], id: props.look, loadCards: cardStyles[props.look] }), [props.look])
   const patches = flowRead.kind === 'value' ? flowRead.snapshot : null
   const { isAdmin, canWrite, keeperOwners } = props
-  const reread = useFlowReread(props.flowsAsked, props.flowsAnswered, props.askFlows)
+  const reread = useFlowReread(props.flowsAsked, props.flowsAnswered, flowRead, props.askFlows)
   const moves = useMemo(() => laneMovesFor(transport), [transport])
   const names = useKeeperNames(keepers)
   useLayoutEffect(

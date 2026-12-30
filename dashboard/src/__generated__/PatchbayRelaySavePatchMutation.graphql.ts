@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<5a71e69aed9f933777281219b83ea647>>
- * @relayHash 9758b24a2198a42eea49aeab3ede4755
+ * @generated SignedSource<<c9bb2743aee1ef3dde40ae3905c087c8>>
+ * @relayHash 474c614d286b456ecb71966693ada8b9
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 1cf0604fca5e2d7732f2257585f0fd1b378efc0a9412450c25c3c183e122867a
+// @relayRequestID ecb40440eb93853883cfddfa1f5c3622876120b54ad6725d310f2b176f02341e
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -26,6 +26,9 @@ export type PatchbayRelaySavePatchMutation$data = {
   } | {
     readonly __typename: "PatchAuthorityDenied";
     readonly reason: string;
+  } | {
+    readonly __typename: "PatchRevisionConflict";
+    readonly id: string;
   } | {
     readonly __typename: "PatchStorageFailure";
     readonly reason: string;
@@ -780,24 +783,31 @@ v19 = [
     "storageKey": null
   }
 ],
-v20 = {
+v20 = [
+  (v6/*:: as any*/)
+],
+v21 = {
   "kind": "InlineFragment",
-  "selections": [
-    (v6/*:: as any*/)
-  ],
+  "selections": (v20/*:: as any*/),
   "type": "PatchAlreadyExists",
   "abstractKey": null
 },
-v21 = [
-  (v17/*:: as any*/)
-],
 v22 = {
   "kind": "InlineFragment",
-  "selections": (v21/*:: as any*/),
+  "selections": (v20/*:: as any*/),
+  "type": "PatchRevisionConflict",
+  "abstractKey": null
+},
+v23 = [
+  (v17/*:: as any*/)
+],
+v24 = {
+  "kind": "InlineFragment",
+  "selections": (v23/*:: as any*/),
   "type": "PatchValidationFailure",
   "abstractKey": null
 },
-v23 = {
+v25 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -830,15 +840,15 @@ v23 = {
   "type": "PatchWalkLawFailure",
   "abstractKey": null
 },
-v24 = {
+v26 = {
   "kind": "InlineFragment",
-  "selections": (v21/*:: as any*/),
+  "selections": (v23/*:: as any*/),
   "type": "PatchAuthorityDenied",
   "abstractKey": null
 },
-v25 = {
+v27 = {
   "kind": "InlineFragment",
-  "selections": (v21/*:: as any*/),
+  "selections": (v23/*:: as any*/),
   "type": "PatchStorageFailure",
   "abstractKey": null
 };
@@ -888,11 +898,12 @@ return {
             "type": "SavePatchSuccess",
             "abstractKey": null
           },
-          (v20/*:: as any*/),
+          (v21/*:: as any*/),
           (v22/*:: as any*/),
-          (v23/*:: as any*/),
           (v24/*:: as any*/),
-          (v25/*:: as any*/)
+          (v25/*:: as any*/),
+          (v26/*:: as any*/),
+          (v27/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -937,27 +948,28 @@ return {
             "type": "SavePatchSuccess",
             "abstractKey": null
           },
-          (v20/*:: as any*/),
+          (v21/*:: as any*/),
           (v22/*:: as any*/),
-          (v23/*:: as any*/),
           (v24/*:: as any*/),
-          (v25/*:: as any*/)
+          (v25/*:: as any*/),
+          (v26/*:: as any*/),
+          (v27/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "9758b24a2198a42eea49aeab3ede4755",
-    "id": "1cf0604fca5e2d7732f2257585f0fd1b378efc0a9412450c25c3c183e122867a",
+    "cacheID": "474c614d286b456ecb71966693ada8b9",
+    "id": "ecb40440eb93853883cfddfa1f5c3622876120b54ad6725d310f2b176f02341e",
     "metadata": {},
     "name": "PatchbayRelaySavePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n  $expectedRevision: String\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly, expectedRevision: $expectedRevision) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchWalkLawFailure {\n      refusals {\n        law\n        walk\n        keeper\n      }\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n      minAnswered\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n  $expectedRevision: String\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly, expectedRevision: $expectedRevision) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchRevisionConflict {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchWalkLawFailure {\n      refusals {\n        law\n        walk\n        keeper\n      }\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n      minAnswered\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "8929ae9bd671d5f5a80c80f8212aabbd";
+(node as any).hash = "fa97f3f71a417ce008f499732d5b8db8";
 
 export default node;

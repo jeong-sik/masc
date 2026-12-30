@@ -85,14 +85,14 @@ export function desk(flows: readonly PatchbayPatch[], who: Who = {}) {
     const outcome = (): SavePatchOutcome => {
       const now = stored.get(id)
       if (createOnly && now !== undefined) return { kind: 'already_exists', id }
-      if (!createOnly && now?.revision !== revision) return { kind: 'validation_failure', reason: 'changed' }
+      if (!createOnly && now?.revision !== revision) return { kind: 'revision_conflict', id }
       const access = now?.access ?? (who.isAdmin === false ? ownedBy('me').access : shared)
       return { kind: 'saved', patch: write({ ...readDocument(id, toml), access }) }
     }
     return ok(outcome())
   })
   const deletePatch = vi.fn<PatchbayTransport['deletePatch']>(async (id, revision) => {
-    if (stored.get(id)?.revision !== revision) return ok({ kind: 'validation_failure', reason: 'changed' })
+    if (stored.get(id)?.revision !== revision) return ok({ kind: 'revision_conflict', id })
     stored.delete(id)
     return ok({ kind: 'deleted', id })
   })
@@ -108,7 +108,12 @@ export function desk(flows: readonly PatchbayPatch[], who: Who = {}) {
     patches, isAdmin: who.isAdmin ?? true, canWrite: who.canWrite ?? true, keeperOwners: new Map(Object.entries(who.owners ?? {})),
     keepers: new Set(keepers),
   })
-  const reread = async () => { if (readable) { patches = snapshot(); tell() } }
+  const reread = async () => {
+    if (!readable) return false
+    patches = snapshot()
+    tell()
+    return true
+  }
   const cutOff = () => { readable = false }
   /** A look goes on the stage. The answer takes it off. */
   const join = () => { tell(); return moves.join(reread) }

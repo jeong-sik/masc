@@ -490,6 +490,17 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value).toEqual({ kind: 'authority_denied', reason: 'operator_authority_required' })
   })
 
+  it('distinguishes a stale save or delete from an invalid document', async () => {
+    const reply = (field: 'savePatch' | 'deletePatch') => Response.json({
+      data: { [field]: { __typename: 'PatchRevisionConflict', id: 'wire' } },
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(reply('savePatch')).mockResolvedValueOnce(reply('deletePatch'))
+    const patchbay = defaultPatchbayTransport
+    const conflict = { ok: true, value: { kind: 'revision_conflict', id: 'wire' } }
+    expect(await patchbay.savePatch('wire', 'edited', false, 'old')).toEqual(conflict)
+    expect(await patchbay.deletePatch('wire', 'old')).toEqual(conflict)
+  })
+
   it('decodes PatchStorageFailure from savePatch and deletePatch as storage_failure', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       const body = typeof init?.body === 'string' ? init.body : ''

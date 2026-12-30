@@ -1602,6 +1602,15 @@ let make_fields (type ctx)
             ~resolve:(fun _ (p : Graphql_patch_view.patch_view) -> p)
         ]
   in
+  let patch_revision_conflict_typ =
+    Schema.obj "PatchRevisionConflict"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (id : string) -> id)
+        ]
+  in
   let patch_validation_failure_typ =
     Schema.obj "PatchValidationFailure"
       ~fields:
@@ -1625,6 +1634,9 @@ let make_fields (type ctx)
   in
   let save_patch_as_success =
     Schema.add_type save_patch_result_typ save_patch_success_typ
+  in
+  let save_patch_as_revision_conflict =
+    Schema.add_type save_patch_result_typ patch_revision_conflict_typ
   in
   let save_patch_as_validation_failure =
     Schema.add_type save_patch_result_typ patch_validation_failure_typ
@@ -1744,6 +1756,9 @@ let make_fields (type ctx)
   in
   let delete_patch_as_authority_denied =
     Schema.add_type delete_patch_result_typ patch_authority_denied_typ
+  in
+  let delete_patch_as_revision_conflict =
+    Schema.add_type delete_patch_result_typ patch_revision_conflict_typ
   in
   let delete_patch_as_validation_failure =
     Schema.add_type delete_patch_result_typ patch_validation_failure_typ
@@ -2376,6 +2391,8 @@ let make_fields (type ctx)
                 | Graphql_patch_edits.Save_patch_ok patch ->
                     announce_stored ();
                     save_patch_as_success patch
+                | Graphql_patch_edits.Save_patch_revision_conflict patch_id ->
+                    save_patch_as_revision_conflict patch_id
                 | Graphql_patch_edits.Save_patch_validation_failure reason ->
                     save_patch_as_validation_failure reason
                 | Graphql_patch_edits.Save_patch_walk_law_failure refusals ->
@@ -2416,6 +2433,8 @@ let make_fields (type ctx)
                     delete_patch_as_not_found missing_id
                 | Graphql_patch_edits.Delete_patch_authority_denied reason ->
                     delete_patch_as_authority_denied reason
+                | Graphql_patch_edits.Delete_patch_revision_conflict patch_id ->
+                    delete_patch_as_revision_conflict patch_id
                 | Graphql_patch_edits.Delete_patch_validation_failure reason ->
                     delete_patch_as_validation_failure reason
                 | Graphql_patch_edits.Delete_patch_storage_failure failure ->

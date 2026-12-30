@@ -210,6 +210,7 @@ export async function saveTargets(
     if (!active()) return cancelled
     if (!result.ok) return uncertain
     switch (result.value.kind) {
+      case 'revision_conflict':
       case 'already_exists': return stale
       case 'walk_refused': return { kind: 'refused', message: walkRefusalsMessage(result.value.refusals) }
       case 'authority_denied': return { kind: 'refused', message: '이 Patch를 변경할 권한이 없습니다.' }

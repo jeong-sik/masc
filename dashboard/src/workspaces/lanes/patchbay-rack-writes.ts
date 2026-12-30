@@ -61,6 +61,8 @@ type SaveRefusal = Exclude<SavePatchOutcome, { readonly kind: 'saved' | 'already
 /** Why the server did not take a patch, in words. */
 export function saveRefusalMessage(outcome: SaveRefusal): string {
   switch (outcome.kind) {
+    case 'revision_conflict':
+      return '원본이 변경되었거나 사라져 저장하지 않았습니다. 초안을 보관한 뒤 최신 저장본을 확인하세요.'
     case 'validation_failure':
     case 'authority_denied':
       return outcome.reason

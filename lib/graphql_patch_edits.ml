@@ -121,6 +121,7 @@ let walk_refusal_view (refusal : Patchbay_wiring.refusal) =
 type save_patch_outcome =
   | Save_patch_ok of Graphql_patch_view.patch_view
   | Save_patch_validation_failure of string
+  | Save_patch_revision_conflict of string
   | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
@@ -131,6 +132,7 @@ type delete_patch_outcome =
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
+  | Delete_patch_revision_conflict of string
   | Delete_patch_storage_failure of Patch_store.storage_failure
 
 (* Each call reads the declaration directory again: a mutation answers from
@@ -159,11 +161,7 @@ let save_answer ~(config : Workspace_utils.config)
   | Patch_store.Save_already_exists patch_id ->
       Save_patch_already_exists patch_id
   | Patch_store.Save_revision_conflict patch_id ->
-      Save_patch_validation_failure
-        (Printf.sprintf
-           "Patch '%s' changed or is no longer available. Copy your edits, \
-            discard the draft and reload Rack before applying them again."
-           patch_id)
+      Save_patch_revision_conflict patch_id
   | Patch_store.Save_storage_failure failure ->
       Save_patch_storage_failure failure
   | Patch_store.Saved normalized ->
@@ -436,9 +434,7 @@ let delete_answer : Patch_store.delete_outcome -> delete_patch_outcome = functio
   | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
   | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
   | Patch_store.Delete_revision_conflict patch_id ->
-      Delete_patch_validation_failure
-        (Printf.sprintf "Patch '%s' changed. Reload it and review the changes before deleting."
-           patch_id)
+      Delete_patch_revision_conflict patch_id
   | Patch_store.Delete_authority_denied reason ->
       Delete_patch_authority_denied reason
   | Patch_store.Delete_validation_failure reason ->

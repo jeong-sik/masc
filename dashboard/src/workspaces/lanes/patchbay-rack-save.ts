@@ -149,6 +149,7 @@ export function usePatchSaves(input: {
       case 'walk_refused':
         setRefused({ draft, refusals: res.value.refusals })
         return fail(saveRefusalMessage(res.value))
+      case 'revision_conflict':
       case 'validation_failure':
       case 'authority_denied':
       case 'storage_failure':
@@ -217,6 +218,9 @@ export function usePatchSaves(input: {
     switch (res.value.kind) {
       case 'deleted':
         settleDeleted(res.value.id)
+        return
+      case 'revision_conflict':
+        setNotice('저장본이 변경되어 삭제하지 않았습니다. 새로고침 후 다시 확인하세요.')
         return
       case 'not_found':
         setNotice(`찾을 수 없음: ${res.value.id}`)

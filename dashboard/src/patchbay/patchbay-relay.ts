@@ -99,6 +99,7 @@ import { decodeUndeliveredReason } from '../lib/patchbay-delivery'
 import { decodeWalkRefusal, type WalkRefusal } from './patchbay-walk-law'
 
 export type SavePatchOutcome =
+  | { readonly kind: 'revision_conflict'; readonly id: string }
   | { readonly kind: 'saved'; readonly patch: PatchbayPatch }
   | { readonly kind: 'validation_failure'; readonly reason: string }
   /** The patch is switched on and breaks the walk laws. Nothing was written. */
@@ -121,6 +122,7 @@ export type DraftViewOutcome =
   | { readonly kind: 'validation_failure'; readonly reason: string }
 
 export type DeletePatchOutcome =
+  | { readonly kind: 'revision_conflict'; readonly id: string }
   | { readonly kind: 'deleted'; readonly id: string }
   | { readonly kind: 'not_found'; readonly id: string }
   | { readonly kind: 'authority_denied'; readonly reason: string }
@@ -582,6 +584,9 @@ const patchbaySavePatchMutation = graphql`
       ... on PatchAlreadyExists {
         id
       }
+      ... on PatchRevisionConflict {
+        id
+      }
       ... on PatchValidationFailure {
         reason
       }
@@ -614,6 +619,9 @@ const patchbayDeletePatchMutation = graphql`
       }
       ... on PatchAuthorityDenied {
         reason
+      }
+      ... on PatchRevisionConflict {
+        id
       }
       ... on PatchValidationFailure {
         reason
@@ -1280,6 +1288,8 @@ export const defaultPatchbayTransport: PatchbayTransport = {
             kind: 'saved',
             patch: mapPatch(readInlineData<PatchbayRelayPatch_patch$key>(patchbayPatchFragment, payload.patch)),
           })
+        case 'PatchRevisionConflict':
+          return ok({ kind: 'revision_conflict', id: payload.id })
         case 'PatchValidationFailure':
           return ok({ kind: 'validation_failure', reason: payload.reason })
         case 'PatchWalkLawFailure': {
@@ -1318,6 +1328,8 @@ export const defaultPatchbayTransport: PatchbayTransport = {
         return ok({ kind: 'not_found', id: payload.id })
       case 'PatchAuthorityDenied':
         return ok({ kind: 'authority_denied', reason: payload.reason })
+      case 'PatchRevisionConflict':
+        return ok({ kind: 'revision_conflict', id: payload.id })
       case 'PatchValidationFailure':
         return ok({ kind: 'validation_failure', reason: payload.reason })
       case 'PatchStorageFailure':

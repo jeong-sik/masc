@@ -421,7 +421,7 @@ describe('what each account may do with a Keeper', () => {
         return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       if (url.includes('/api/v1/keepers/turn/interrupt')) {
-        return json({ signalled: true, interrupt_token: 'cbd9ed04-5dfa-434c-8cfb-8d6a759034e2', chat_control_token: 'next' })
+        return json({ keeper_name: makeRosterKeeper().name, actor: 'worker', signalled: true, interrupt_token: 'cbd9ed04-5dfa-434c-8cfb-8d6a759034e2', chat_control_token: 'next' })
       }
       if (graphqlOperation(url, init) === 'KeeperToolApprovalModesQuery') {
         return json({

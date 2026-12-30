@@ -238,8 +238,7 @@ type get_request =
     }
   | Get_lane_addon_asks of { include_resolved : bool }
 
-type keeper_turn_interrupt_target =
-  [ `Turn_token of string | `Operation_id of string ]
+type keeper_turn_interrupt_target = Wire_turn_interrupt.target
 
 type config_submission = {
   patch : Wire_config.patch_request;
@@ -345,6 +344,7 @@ type post_request =
   | Post_keeper_turn_interrupt of {
       keeper : string;
       target : keeper_turn_interrupt_target;
+      expected_control_token : string option;
     }
   | Post_board_direct of {
       modal_submission_id : int;
@@ -787,6 +787,9 @@ val provider_accounts_read : Account_store.t -> get_request
 val integrations_read : Account_store.t -> get_request
 (** The next read of each account resource. A mutation or a retry can
     supersede an earlier read within the same signed-in session. *)
+
+val recent_chat_history : keeper:string -> get_request
+(** First history page shared by chat entry, event refreshes and interrupt reconciliation. *)
 
 val get_request_path : get_request -> string
 val post_request_path : post_request -> string

@@ -906,16 +906,35 @@ let test_agui_chat_stream_and_history_provenance () =
       Alcotest.fail "expected Thinking_partial");
   Alcotest.(check bool) "non-bool redacted fails closed without exposing content"
     true (Option.is_none (List.nth thinking_page.messages 3).thinking);
-  (* Turn interrupt response decoder *)
-  let int_resp =
-    expect_ok "turn interrupt response"
-      (Wire_turn_interrupt.decode_turn_interrupt_response
-         (parse_json
-            {|{"request_id":"tui-99-1","chat_control_token":"ctrl-88","signalled":true}|}))
+  let open Wire_turn_interrupt in
+  let operation = `Operation_id "tui-99-1" in
+  let decode ?(target = operation) ?expected_control_token fields =
+    decode_turn_interrupt_response ~keeper:"alpha" ~target ~expected_control_token
+      (`Assoc (("actor", `String "operator") :: ("keeper_name", `String "alpha") :: fields))
   in
-  Alcotest.(check bool) "interrupt signalled" true int_resp.signalled;
-  Alcotest.(check (option string)) "interrupt chat_control_token"
-    (Some "ctrl-88") int_resp.chat_control_token
+  let tokens = ["request_id", `String "tui-99-1"; "chat_control_token", `String "ctrl-88"] in
+  let stopped = ("signalled", `Bool true) :: tokens in
+  let paused = ["signalled", `Bool false; "reason", `String "paused_pending_admission";
+                "paused", `Bool true] @ tokens in
+  Alcotest.(check bool) "a signal is distinct from an invalidated pending control" true
+    (decode stopped = Ok Signal_sent
+     && decode ~expected_control_token:"ctrl-87" paused = Ok Pending_control_invalidated);
+  List.iter (fun fields ->
+      Alcotest.(check bool) "unbound or contradictory responses have no effect" true
+        (Result.is_error (decode fields)))
+    [ tokens; paused; ["signalled", `Bool true; "request_id", `String "tui-99-1"];
+      ("request_id", `String "other") :: stopped; ("interrupt_token", `String "other") :: stopped;
+      ("cancelled", `Bool true) :: stopped; ("error", `String "failed") :: stopped;
+      ("reason", `String "settling") :: stopped; ("signalled", `Bool false) :: tokens;
+      ("signalled", `Bool false) :: ("reason", `String "unknown") :: tokens ];
+  Alcotest.(check bool) "the old control cannot confirm its own invalidation" true
+    (Result.is_error (decode ~expected_control_token:"ctrl-88" paused));
+  let failure = ["request_id", `String "tui-99-1"; "signalled", `Bool false;
+                 "reason", `String "owner_unavailable"; "incident_id", `String "case";
+                 "error_code", `String "unavailable"; "detail", `String "owner unavailable"] in
+  Alcotest.(check bool) "only a public incident confirms a control failure" true
+    (decode failure = Ok (Interrupt_failed { detail = "owner unavailable"; incident_id = "case" })
+     && Result.is_error (decode (List.remove_assoc "incident_id" failure)))
 
 (* Every Keeper input is a [user] row; only [speaker_authority] says whether
    the operator wrote it. *)

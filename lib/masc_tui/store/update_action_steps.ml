@@ -601,6 +601,11 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
   match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
+  let expected_control_token =
+    match target with
+    | `Turn_token _ -> None
+    | `Operation_id operation_id -> Drafts.pending_steer_control ~keeper ~operation_id m.drafts
+  in
   let fleet0, drafts =
     match target with
     | `Turn_token interrupt_token ->
@@ -631,7 +636,7 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
       Cmd.Http_post
         {
           epoch = m.epoch;
-          req = Cmd.Post_keeper_turn_interrupt { keeper; target };
+          req = Cmd.Post_keeper_turn_interrupt { keeper; target; expected_control_token };
         };
     ] )
 

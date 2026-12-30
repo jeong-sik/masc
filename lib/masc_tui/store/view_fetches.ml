@@ -696,8 +696,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       ([]
       |> add_if (needs_keeper_turn ~force ~keeper:name m) Cmd.Get_keeper_turns
       |> add_if hist_needed
-           (Cmd.Get_chat_history
-              { keeper = name; limit = Some 80; cursor = None }))
+           (Cmd.recent_chat_history ~keeper:name))
       (* A Keeper that was still starting could not say. *)
       @ confirming_message_reads (Drafts.pending_txs_for_keeper ~keeper:name m.drafts)
       @ cut_reply_reqs ~force ~keeper:name m

@@ -237,66 +237,63 @@ let keeper_turn_records ~now ~keeper
 
 let turn_interrupt ~now ~keeper ~(target : Cmd.keeper_turn_interrupt_target)
     (result : (Wire_turn_interrupt.turn_interrupt_response, Msg.http_error) result) (m : Model.t) =
+  let open Wire_turn_interrupt in
+  (* Only a fresh turns read can replace current control. A late receipt
+     cannot release a different operation or announce it as stopped. *)
+  let current = Chat_live_phase.interrupt_target_pending ~model:m ~keeper target in
+  let notice ~level text model =
+    if not current then model
+    else Model.with_toast ~now ~level
+        (Say.concat ~sep:" · " [ Say.literal (Text_util.sanitize_single_line keeper); text ]) model
+  in
+  let release () = release_keeper_interrupt ~now ~keeper ~target m in
+  let refresh (next : Model.t) cmds =
+    let read req = Cmd.Http_get { epoch = next.epoch; req } in
+    next, cmds @ [ read (Cmd.recent_chat_history ~keeper); read Cmd.Get_keeper_turns ]
+  in
   match result with
-  | Ok resp ->
-      (* The follow-up turns read refreshes the control token. This older
-         POST's receipt can arrive after a new operation has started. *)
-      let m, toast_level, toast_msg =
-        if resp.signalled then
-          ( m
-          , Model.Toast_info
-          , Say.make
-              ~ko:("턴 중단 신호 전송됨: " ^ keeper)
-              ~en:("Turn interrupt signalled: " ^ keeper) )
-        else
-          let m = release_keeper_interrupt ~now ~keeper ~target m in
-          if resp.paused then
-            ( m
-            , Model.Toast_info
-            , Say.make
-                ~ko:("대기 요청 일시정지됨: " ^ keeper)
-                ~en:("Pending admission paused: " ^ keeper) )
-          else
-            let detail = Option.value resp.reason ~default:"not_signalled" in
-            ( m
-            , Model.Toast_warning
-            , Say.make
-                ~ko:(Printf.sprintf "턴 중단 미적용 (%s): %s" keeper detail)
-                ~en:(Printf.sprintf "Turn interrupt not signalled (%s): %s" keeper detail) )
+  | Ok response ->
+      let next =
+        match response with
+        | Signal_sent ->
+            notice ~level:Model.Toast_info
+              (Say.make ~ko:"턴 중단 신호 전송됨 · 종료 대기 중" ~en:"Signal sent · waiting for turn to end") m
+        | Pending_control_invalidated ->
+            notice ~level:Model.Toast_info
+              (Say.make ~ko:"이전 제어 요청은 만료됐습니다. 메시지는 대기열에 남을 수 있습니다."
+                 ~en:"Earlier control expired. The message may still be queued.") (release ())
+        | Not_signalled reason ->
+            let explanation = match reason with
+              | Skipped_not_current -> Say.make ~ko:"중단 대상이 바뀌었습니다." ~en:"The target changed."
+              | Skipped_settling -> Say.make ~ko:"이미 마무리 중입니다." ~en:"Already settling."
+              | Skipped_maintenance_running ->
+                  Say.make ~ko:"정리 작업 중이라 중단하지 않았습니다." ~en:"Maintenance in progress. No signal sent."
+              | Skipped_held_by_autonomous_turn ->
+                  Say.make ~ko:"자율 실행 중인 다른 턴은 중단하지 않았습니다."
+                    ~en:"A different autonomous turn is running. No signal sent."
+            in
+            notice ~level:Model.Toast_warning explanation (release ())
+        | Interrupt_failed { detail; incident_id } ->
+            let public value = Chat_secrets.scrub_secrets_in_text value |> Text_util.sanitize_single_line |> Say.literal in
+            notice ~level:Model.Toast_error (Say.concat ~sep:" · " [ public detail; public incident_id ]) (release ())
       in
-      let next = Model.with_toast ~now ~level:toast_level toast_msg m in
-      ( next
-      , [
-          Cmd.Http_get
-            {
-              epoch = m.epoch;
-              req =
-                Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None };
-            };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns };
-        ] )
+      refresh next []
   | Error err ->
-      let m = release_keeper_interrupt ~now ~keeper ~target m in
-      let next, inc_cmds =
+      let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_keeper keeper)
-          ~context:(Say.make ~ko:"턴 중단 요청" ~en:"Turn interrupt")
-          err m
+          ~context:(Say.make ~ko:"턴 중단 요청" ~en:"Turn interrupt") err (release ())
       in
       (match err with
-      | Msg.Workspace_mismatch _ -> (next, inc_cmds)
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , inc_cmds
-            @ [
-                Cmd.Http_get
-                  {
-                    epoch = next.epoch;
-                    req =
-                      Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None };
-                  };
-                Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns };
-              ] ))
+       | Msg.Workspace_mismatch _ -> next, cmds
+       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+           let level, text = match Msg.write_outcome err with
+             | Msg.Write_refused -> Model.Toast_error, Msg.http_error_summary err
+             | Msg.Write_unknown ->
+                 Model.Toast_warning, Say.make
+                   ~ko:"중단 결과 미확인 · 다시 요청하기 전에 현재 턴을 확인하세요."
+                   ~en:"Interrupt unconfirmed · check the current turn before retrying."
+           in
+           refresh (notice ~level text next) cmds)
 
 let keeper_run_next ~now ~keeper (result : (Wire_keeper_control.priority_receipt, Msg.http_error) result) (m : Model.t) =
   let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in

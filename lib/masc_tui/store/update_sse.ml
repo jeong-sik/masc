@@ -995,8 +995,7 @@ let apply_observation_changed ~now (m : Model.t)
             if is_viewing_keeper_chat ~keeper:keeper_name m then
               [
                 get_cmd e
-                  (Cmd.Get_chat_history
-                     { keeper = keeper_name; limit = Some 80; cursor = None });
+                  (Cmd.recent_chat_history ~keeper:keeper_name);
               ]
             else []
           in
@@ -1469,7 +1468,7 @@ let apply_observer_event ~now (m : Model.t) = function
         if viewing_chat || has_pending then
           [
             get_cmd m.epoch
-              (Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None });
+              (Cmd.recent_chat_history ~keeper);
           ]
         else []
       in
@@ -1503,8 +1502,7 @@ let apply_observer_event ~now (m : Model.t) = function
               if viewing_chat || has_pending then
                 [
                   get_cmd next.epoch
-                    (Cmd.Get_chat_history
-                       { keeper; limit = Some 80; cursor = None });
+                    (Cmd.recent_chat_history ~keeper);
                 ]
               else []
             in
@@ -2004,8 +2002,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
                 ( d_conf
                 , [
                     get_cmd m.epoch
-                      (Cmd.Get_chat_history
-                         { keeper; limit = Some 80; cursor = None });
+                      (Cmd.recent_chat_history ~keeper);
                   ] )
             | Keeper_chat_operation.State_name.Failed ->
                 let d_fail =
@@ -2017,8 +2014,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
                 ( d_fail
                 , [
                     get_cmd m.epoch
-                      (Cmd.Get_chat_history
-                         { keeper; limit = Some 80; cursor = None });
+                      (Cmd.recent_chat_history ~keeper);
                   ] )
           in
           (d1, extra_cmds)
@@ -2038,14 +2034,13 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
           ( Drafts.mark_confirming ~now ~request_id m.drafts
           , [
               get_cmd m.epoch
-                (Cmd.Get_chat_history
-                   { keeper; limit = Some 80; cursor = None });
+                (Cmd.recent_chat_history ~keeper);
             ] )
       | Wire_chat_stream.Chunk_error { message; _ } ->
           let tx = Drafts.pending_txs_for_keeper ~keeper m.drafts
             |> List.find_opt (fun (tx : Drafts.pending_message) -> String.equal tx.request_id request_id) in
           let history = get_cmd m.epoch
-            (Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None }) in
+            (Cmd.recent_chat_history ~keeper) in
           if Option.fold ~none:false ~some:(fun (tx : Drafts.pending_message) -> tx.state = Drafts.No_operation_record) tx then
             (m.drafts, [])
           else (match Option.bind tx (fun (tx : Drafts.pending_message) -> tx.operation_id) with
@@ -2161,7 +2156,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
   else
     let hist_cmd epoch =
       get_cmd epoch
-        (Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None })
+        (Cmd.recent_chat_history ~keeper)
     in
     let tx =
       List.find_opt (fun (tx : Drafts.pending_message) ->

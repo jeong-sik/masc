@@ -1271,7 +1271,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_keeper_turn_interrupt
-                   { keeper = "alpha"; target = `Turn_token "int-tok-7" };
+                   { keeper = "alpha"; target = `Turn_token "int-tok-7"; expected_control_token = None };
                _;
              } ->
              true

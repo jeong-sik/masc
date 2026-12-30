@@ -97,6 +97,7 @@ let suites =
                                {
                                  keeper = "alpha";
                                  target = `Turn_token "tok-narrow-1";
+                                 expected_control_token = None;
                                };
                            _;
                          } ->

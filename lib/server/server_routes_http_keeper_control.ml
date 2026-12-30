@@ -329,6 +329,9 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
     let base_path = (Mcp_server.workspace_config state).base_path in
     let target_result =
       Result.bind (Server_json_object_body.fields body_str) (fun fields ->
+          let open Result.Syntax in
+          let* () = Json_decode_fields.object_members ~context:"turn interrupt request"
+              ~required:["name"] ~optional:["request_id"; "interrupt_token"; "expected_control_token"] fields in
           (match List.assoc_opt "name" fields with
            | Some (`String s) when String.trim s <> "" ->
              let request_id_result =
@@ -365,6 +368,11 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (control_error_json Invalid_input msg)
     | Ok (keeper_name, request_id, interrupt_token, expected_control_token) ->
+      let targeted field value fields =
+        let json = `Assoc (("keeper_name", `String keeper_name) :: ("actor", `String actor)
+                           :: (field, `String value) :: fields) in
+        respond_json_value_with_cors ~status:`OK request reqd json
+      in
       Server_auth_gate_wrappers.with_keeper_access
         reqd
         ~scope:Server_auth_context.Private_mutate
@@ -394,7 +402,7 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
           | Error error -> ["signalled", `Bool false; "reason", `String "interrupt_failed"]
               @ control_failure_fields (Keeper_chat_public_error.of_command_error error)
                 (Keeper_owner_registry.command_error_to_string error) in
-        respond_json_value_with_cors ~status:`OK request reqd (`Assoc (("interrupt_token", `String (Keeper_interrupt_token.to_string token)) :: fields))
+        targeted "interrupt_token" (Keeper_interrupt_token.to_string token) fields
       | None ->
         match request_id with
         | Some request_id ->
@@ -422,7 +430,7 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
                | Error error -> ["signalled", `Bool false; "reason", `String "owner_unavailable"]
                    @ control_failure_fields (Keeper_chat_public_error.of_command_error error)
                      (Keeper_owner_registry.command_error_to_string error) in
-             respond_json_value_with_cors ~status:`OK request reqd (`Assoc (("request_id", `String request_id) :: fields)))
+             targeted "request_id" request_id fields)
         | None ->
         (* The server fails the turn switch and learns nothing more within this
            request: whether the signal reaches the running fiber, and whether

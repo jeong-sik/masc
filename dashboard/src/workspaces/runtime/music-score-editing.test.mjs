@@ -463,6 +463,58 @@ it('teaches one edit at a time on the practice score, and goes on only when it h
   expect(at()).toBe(1)
 })
 
+it('opens the manual beside the score, and tries one task from it on a practice score with notes', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const { host, field, edit } = await studio([lead([]), second([])])
+  const at = () => Number(host.querySelector('[data-lesson=title]').textContent.match(/(\d+)\/\d+/)?.[1])
+  const ask = (target, more) => target.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true, ...more }))
+  ask(field('paper'))
+  expect(field('manualMenu').open).toBe(true)
+  ask(field('paper'), { repeat: true })
+  expect(field('manualMenu').open).toBe(true)
+  // The score has a use for Escape as well, and gets it once the manual is closed.
+  ask(field('paper'), { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
+  ask(field('paper'))
+  const name = field('manualMenu').querySelector('summary')
+  field('learn').focus()
+  ask(field('learn'), { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
+  expect(document.activeElement).toBe(name)
+  ask(name)
+  // A question mark in a title is only a letter.
+  ask(field('title'))
+  expect(field('manualMenu').open).toBe(true)
+  host.querySelector('[data-step=hold]').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  expect(field('manualMenu').open).toBe(false)
+  expect(at()).toBe(4)
+  host.querySelector('[data-el=paper] [data-note-id] rect')
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
+  expect(at()).toBe(5)
+})
+
+it('goes on with the practice score as it was left when another task is tried', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const kept = new Map()
+  const { host, field, edit, saved } = await studio([lead([]), second([])],
+    { remember: (id, state) => kept.set(id, state), recall: id => kept.get(id) })
+  const attempt = async (step, number) => {
+    host.querySelector('[data-step=' + step + ']').click()
+    await vi.waitFor(() => expect(host.querySelector('[data-lesson=title]').textContent).toMatch(new RegExp('^' + number + '/')))
+  }
+  await attempt('hold', 4)
+  host.querySelector('[data-el=paper] [data-note-id] rect')
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  edit('up').click()
+  await attempt('insert', 5)
+  expect(field('undo').disabled).toBe(false)
+  expect((await saved()).notes.Lead).toEqual([[0, 68, 480], [960, 69, 480]])
+})
+
 it('has something to change in a practice score that is in 3/4 and G already, and marks nothing in another song', () => {
   const bar = document.createElement('section'), root = document.createElement('div')
   root.innerHTML = '<button data-el="play"></button>'

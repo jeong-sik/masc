@@ -82,6 +82,16 @@
 .ms-popover[open] summary {background:var(--bg-4)}
 .ms-popover > div {position:absolute;right:0;top:calc(100% + 5px);z-index:5;padding:10px;display:grid;gap:7px;min-width:10rem;max-width:90vw;border:1px solid var(--line-2);border-radius:4px;background:var(--bg-2);box-shadow:var(--shadow-2)}
 .ms-popover button {white-space:nowrap}
+/* The manual hangs from the whole bar, so that it fits a phone too. */
+.ms-appbar {position:relative}
+.ms-manual {position:static}
+.ms-manual > div {right:12px;top:calc(100% - 4px);width:min(27rem,calc(100% - 24px));max-width:none;box-sizing:border-box;max-height:min(36rem,70dvh);overflow:auto;overscroll-behavior:contain;gap:14px;line-height:1.55}
+.ms-manual h4 {font-size:12px;color:var(--brass-1);margin:0 0 6px}
+.ms-manual dl {display:grid;gap:10px;margin:0}
+.ms-manual dt {display:flex;align-items:center;gap:8px;color:var(--fg-1);font-weight:600}
+.ms-manual dt button {margin-inline-start:auto}
+.ms-manual kbd {font:500 11px/1.4 var(--font-mono,monospace);color:var(--fg-2);border:1px solid var(--line-2);border-radius:3px;padding:1px 5px;white-space:nowrap}
+.ms-manual dd {margin:2px 0 0;color:var(--fg-2)}
 .ms-library > div {min-width:15rem}
 .ms-keeper > div {width:17rem;font-size:12px;line-height:1.5}
 .ms-keeper p {color:var(--fg-2)}

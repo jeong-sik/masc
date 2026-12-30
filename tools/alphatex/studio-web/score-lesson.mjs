@@ -17,26 +17,26 @@ const signatures = ({ song }) => activeKeys(song).map(({ key }) => key && fifths
 const says = (read, state) => read(state).filter((value, i, all) => value !== all[i - 1]).join(' ')
 const changed = read => (now, before) => says(read, now) !== says(read, before)
 
-const steps = [
-  { title: '음 찍기', how: 'TAB의 빈 칸을 고르고 프렛 숫자를 치세요. Enter나 화살표로 넘어가면 들어갑니다. 음을 두 개 만드세요.',
+export const steps = [
+  { id: 'enter', title: '음 찍기', how: 'TAB의 빈 칸을 고르고 프렛 숫자를 치세요. Enter나 화살표로 넘어가면 들어갑니다.', task: '음을 두 개 만드세요.',
     done: (now, before) => added(now, before).length >= 2 },
-  { title: '음 늘리기', how: '음을 눌러 고르고 「길게」를 누르세요. 음 오른쪽의 손잡이를 끌어도 됩니다.',
+  { id: 'longer', title: '음 늘리기', how: '음을 눌러 고르고 「길게」를 누르세요. 음 오른쪽의 손잡이를 끌어도 됩니다.',
     targets: ['[data-edit=longer]'], done: (now, before) => relengthened(now, before).length > 0 },
-  { title: '되돌리기', how: '「↶ 실행 취소」나 ⌘Z(Ctrl+Z)를 누르세요. 무엇이든 되돌릴 수 있으니 마음껏 눌러 보세요.',
+  { id: 'undo', title: '되돌리기', how: '「↶ 실행 취소」나 ⌘Z(Ctrl+Z)를 누르세요. 무엇이든 되돌릴 수 있으니 마음껏 눌러 보세요.',
     targets: ['[data-el=undo]'], done: (now, before, last) => now.undone > last.undone },
-  { title: '다음 마디까지 잇기', how: '음을 고르고 「다음 박까지 잇기」를 마디선을 넘을 때까지 누르세요. 붙임줄은 저절로 그려집니다.',
+  { id: 'hold', title: '다음 마디까지 잇기', how: '음을 고르고 「다음 박까지 잇기」를 마디선을 넘을 때까지 누르세요. 붙임줄은 저절로 그려집니다.',
     targets: ['[data-edit=hold]'], done: (now, before) => relengthened(now, before).some(({ tick, duration }) =>
       tick + duration > (selectionBar(now.song, tick, now.end)?.endTick ?? Infinity)) },
-  { title: '마디 넣기', how: '악보의 빈 곳을 눌러 마디를 고르고 「＋ 뒤에」를 누르세요. 음이 골라져 있으면 「마디 고치기」부터 누릅니다.',
+  { id: 'insert', title: '마디 넣기', how: '악보의 빈 곳을 눌러 마디를 고르고 「＋ 뒤에」를 누르세요. 음이 골라져 있으면 「마디 고치기」부터 누릅니다.',
     targets: ['[data-edit=after]', '[data-edit=toBars]'], done: now => now.did === 'insert' },
-  { title: '복사해서 붙이기', how: '음이 있는 마디를 고르고 「복사」, 다른 마디를 고르고 「붙여넣기」를 누르세요. 다른 트랙을 고르고 붙여도 됩니다.',
+  { id: 'paste', title: '복사해서 붙이기', how: '음이 있는 마디를 고르고 「복사」, 다른 마디를 고르고 「붙여넣기」를 누르세요. 다른 트랙을 고르고 붙여도 됩니다.',
     targets: ['[data-el=pasteNotes]', '[data-el=copyNotes]'], done: now => now.did === 'paste' },
-  { title: '박자 바꾸기', how: '마디를 고르고 「박자」에서 3/4처럼 지금과 다른 박자를 골라 적용하세요. 음 길이는 그대로 두고 마디선만 다시 긋습니다.',
+  { id: 'meter', title: '박자 바꾸기', how: '마디를 고르고 「박자」에서 3/4처럼 지금과 다른 박자를 골라 적용하세요. 음 길이는 그대로 두고 마디선만 다시 긋습니다.',
     targets: ['[data-edit=meterMenu] > summary', '[data-edit=toBars]'], done: changed(meterNames) },
-  { title: '조표 넣기', how: '첫 마디를 고르고 「조표」에서 G장조처럼 지금과 다른 조를 골라 「여기부터 끝까지」를 누르세요.',
+  { id: 'sign', title: '조표 넣기', how: '첫 마디를 고르고 「조표」에서 G장조처럼 지금과 다른 조를 골라 「여기부터 끝까지」를 누르세요.',
     targets: ['[data-edit=signMenu] > summary', '[data-edit=toBars]'], done: changed(signatures) },
-  { title: '들어 보기', how: '「재생」이나 Space를 누르세요.', targets: ['[data-el=play]'], done: now => now.playing },
-  { title: '스케일 연습', how: '「스케일 연습」을 열고 「따라 치기」를 누르세요. 불이 켜지는 자리를 메트로놈에 맞춰 칩니다.',
+  { id: 'play', title: '들어 보기', how: '「재생」이나 Space를 누르세요.', targets: ['[data-el=play]'], done: now => now.playing },
+  { id: 'practise', title: '스케일 연습', how: '「스케일 연습」을 열고 「따라 치기」를 누르세요. 불이 켜지는 자리를 메트로놈에 맞춰 칩니다.',
     targets: ['[data-scale=run]', '[data-el=scales]'], done: now => now.did === 'practise' },
 ]
 
@@ -67,7 +67,7 @@ export function scoreLesson(bar, root, { closed }) {
     mark()
     ui.done.textContent = done ? '「' + done.title + '」 해냈어요.' : ''
     ui.title.textContent = step ? index + 1 + '/' + steps.length + ' ' + step.title : '다 해 봤습니다.'
-    ui.how.textContent = step?.how ?? '연습한 악보는 프로젝트 목록에 남습니다. 이제 새 기타 악보에서 내 곡을 시작하세요.'
+    ui.how.textContent = step ? [step.how, step.task].filter(Boolean).join(' ') : '연습한 악보는 프로젝트 목록에 남습니다. 이제 새 기타 악보에서 내 곡을 시작하세요.'
     ui.skip.hidden = !step
     ui.close.textContent = step ? '그만하기' : '닫기'
     if (!step && skipped) ui.close.focus()
@@ -92,9 +92,10 @@ export function scoreLesson(bar, root, { closed }) {
     closed()
   }
   return {
-    start(id) {
+    // From the first step, or from the one that has been asked for.
+    start(id, step = steps[0].id) {
       songId = id
-      index = 0
+      index = steps.findIndex(({ id }) => id === step)
       before = last
       bar.hidden = false
       show()

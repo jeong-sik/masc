@@ -1210,8 +1210,8 @@ export function isConnectorInPort(port: ParsedInPort): boolean {
   return port.kind === 'connector_turn' || port.kind === 'connector_reply'
 }
 
-/** Patchbay_signal accepts guest mentions only on a message into the same
- * Keeper's connector turn. The answer uses the writer but has no allow list. */
+/** Patchbay_signal limits guest lists to the message → turn direction.
+ * Patchbay_walks requires a single Keeper for the enabled path. */
 function matchConnector(from: ParsedOutJack, to: ParsedInJack) {
   if (from.owner.kind !== 'keeper' || to.target.kind !== 'keeper' || from.owner.name !== to.target.name) return null
   if (from.port.kind === 'connector_message' && to.port.kind === 'connector_turn') {

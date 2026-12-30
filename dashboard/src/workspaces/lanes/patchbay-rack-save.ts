@@ -31,13 +31,15 @@ export interface LatestRack {
   readonly patches: readonly PatchbayPatch[]
 }
 
-function channelProblem(cable: PatchbayCable): string | null {
+function channelProblem(cable: PatchbayCable, enabled: boolean): string | null {
   if (bringsOwnerMentions(cable)) return channelSelectionError(cable.whenFilter, 'owner')
   if (!carriesConnector(cable)) return null
   const route = connectorRoute(cable)
-  if (!route) return '같은 Keeper의 커넥터 입력과 출력을 연결하세요.'
+  // The store permits an unfinished route in a disabled patch. Writer
+  // input still needs to be valid while the patch is off.
+  if (enabled && !route) return '같은 Keeper의 커넥터 입력과 출력을 연결하세요.'
   const writer = writerDraft(cable.whenFilter)
-  if (route.kind === 'answer' && writer.mentions) return 'Slack 멘션 허용 목록은 메시지를 받는 연결에서만 지정할 수 있습니다.'
+  if (route?.kind === 'answer' && writer.mentions) return 'Slack 멘션 허용 목록은 메시지를 받는 연결에서만 지정할 수 있습니다.'
   return writer.error
 }
 
@@ -116,7 +118,7 @@ export function usePatchSaves(input: {
     if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
     const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
     for (const cable of draft.cables) {
-      const reason = channelProblem(cable)
+      const reason = channelProblem(cable, draft.enabled)
       if (reason === null) continue
       // Compare the exact documents the editor would send. The server
       // checks the typed cables and current authority under the store lock.

@@ -486,6 +486,30 @@ describe('connector paths and walks on the rack', () => {
     })
   })
 
+  it('permits a partial route while off but requires the same Keeper to enable it', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const crossed = connectorCable('partial', 'keeper:imp.out.connector_message', 'keeper:b-1.in.connector_turn')
+    const other = connectorCable('other', 'domain:tasks.out.task_submitted', 'keeper:imp.in.inbox')
+    const rack = await mountConnectorPatch({
+      enabled: false, revision: 'partial-a', walks: [], cables: [crossed, other],
+    }, { saved })
+    await startEditing(container)
+    const click = (id: string) => act(async () => { fireEvent.click(rack.getByTestId(id)) })
+    await click('pb-flow-chip-2')
+    await click('pb-wake-CARRY')
+    await click('patchbay-toggle-enabled')
+    await click('patchbay-save-btn')
+    expect(rack.getByTestId('patchbay-error').textContent).toContain('같은 Keeper')
+    expect(saved).toEqual([])
+    await click('patchbay-toggle-enabled')
+    await click('patchbay-save-btn')
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(parseToml(saved[0]!.toml)).toMatchObject({
+      patch: { enabled: false },
+      cables: [{ from: crossed.fromJack, to: crossed.toJack }, { id: other.id, wake: 'carry' }],
+    })
+  })
+
   it('does not save an inbound guest list on the answer and keeps its writer choice on removal', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const receive = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')

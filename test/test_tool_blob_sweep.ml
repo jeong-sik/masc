@@ -320,6 +320,52 @@ let test_keeper_receipts_leave_history_readable () =
         Alcotest.(check string) "a symlink under a known name still blocks the scan" login path
       | _ -> Alcotest.fail "a symlink was treated as a regular login file")
 
+let test_legacy_muse_home_beside_receipts () =
+  with_temp_dir (fun base_path ->
+      let module Outbox = Masc.Keeper_client_tool_outbox in
+      let require = function Ok value -> value | Error detail -> Alcotest.fail detail in
+      let keeper_name = "keeper-a" in
+      let state = require (Keeper_official_client_paths.state_dir ~base_path ~keeper_name) in
+      let store = B.create ~base_path in
+      let marker bytes = O.encode_for_agent_core (O.Stored (put store bytes)) in
+      let retain call_id =
+        require (Outbox.retain ~base_path ~keeper_name
+          ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+          { thread_id = "thread"; turn_id = "turn"; call_id; tool_name = "fixture"
+          ; arguments = Outbox.Known `Null; response = `String (marker call_id) })
+      in
+      retain "consumed";
+      require (Outbox.acknowledge
+        (require (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only)));
+      retain "pending";
+      let save relative bytes =
+        let path = Filename.concat state relative in
+        Fs_compat.mkdir_p (Filename.dirname path);
+        Fs_compat.save_file path bytes
+      in
+      save "muse-storage/data/muse/local-tracing/bootstrap/cli.log"
+        "2026-01-01T00:00:00Z INFO client started\n";
+      save "muse-storage/data/muse/session-index.db" "SQLite format 3\000";
+      save "sessions/muse-storage/record" (marker "same name deeper");
+      save "muse-storage-copy/record" (marker "same prefix");
+      forget_marks ();
+      let report = observe_ok ~base_path in
+      Alcotest.(check int) "pending, consumed and both lookalikes" 4 report.live_digests;
+      Alcotest.(check int) "no result left unreferenced" 0 report.candidates;
+      let home = Filename.concat state "muse-storage" in
+      Fs_compat.remove_tree home;
+      save "muse-storage" "not a directory";
+      (match S.observe ~base_path ~scope with
+       | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_parse_failed { path; _ })) ->
+         Alcotest.(check string) "a same-named file is still a source" home path
+       | _ -> Alcotest.fail "accepted an invalid record");
+      Sys.remove home;
+      Unix.symlink "sessions" home;
+      match S.observe ~base_path ~scope with
+      | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })) ->
+        Alcotest.(check string) "a link cannot claim a private directory" home path
+      | _ -> Alcotest.fail "accepted a link in place of the client directory")
+
 (* Write through the product's tool and journal paths. The tool's result
    exists in no chat history or tool-call ledger. *)
 let write_journal ~sw ~env ~runtime directory marker =
@@ -1448,6 +1494,8 @@ let () =
             test_finder_file_below_a_store_does_not_end_the_scan
         ; Alcotest.test_case "Keeper receipts, private configuration and adjacent records" `Quick
             test_keeper_receipts_leave_history_readable
+        ; Alcotest.test_case "old Muse storage beside pending and consumed results" `Quick
+            test_legacy_muse_home_beside_receipts
         ; Alcotest.test_case "Keeper, native and verification journal results" `Quick
             test_journals_hold_results
         ; Alcotest.test_case "empty sqlite and lane-addon stores leave sweep classified" `Quick

@@ -1159,9 +1159,14 @@ type tree_file =
           ('a, string) result
       }
 
+type tree_policy =
+  { classify_file : root:string -> path:string -> tree_file
+  ; exclude_directory : root:string -> path:string -> exclusion option
+  }
+
 type source =
   | Tree
-  | Classified_tree of (root:string -> path:string -> tree_file)
+  | Classified_tree of tree_policy
   | Dated_tree of
       { is_day_file : month:string -> file:string -> bool
       ; is_side_file : string -> bool
@@ -1221,7 +1226,7 @@ type consumer_source =
   | Tree_source of string (* scanned recursively; an absent root holds no references *)
   | Classified_tree_source of
       { root : string
-      ; classify : root:string -> path:string -> tree_file
+      ; policy : tree_policy
       }
   | Dated_tree_source of
       { root : string
@@ -1239,8 +1244,8 @@ let rec sources_of ~dir entries =
     (function
       | Store { name; classification = In_scope (Tree | Tree_with_blob_bodies) } ->
         [ Tree_source (Filename.concat dir name) ]
-      | Store { name; classification = In_scope (Classified_tree classify) } ->
-        [ Classified_tree_source { root = Filename.concat dir name; classify } ]
+      | Store { name; classification = In_scope (Classified_tree policy) } ->
+        [ Classified_tree_source { root = Filename.concat dir name; policy } ]
       | Store { name; classification = In_scope (Dated_tree { is_day_file; is_side_file }) } ->
         [ Dated_tree_source { root = Filename.concat dir name; is_day_file; is_side_file } ]
       | Store { name; classification = In_scope Payload_tree } -> [ Payload_tree_source (Filename.concat dir name) ]
@@ -1332,7 +1337,7 @@ let consumer_paths scope ~base_path =
   |> List.map
        (function
          | Tree_source path | Payload_tree_source path | Request_records_source path
-         | Classified_tree_source { root = path; classify = _ }
+         | Classified_tree_source { root = path; policy = _ }
          | Dated_tree_source { root = path; is_day_file = _; is_side_file = _ }
          | Optional_file path -> path)
 ;;
@@ -1691,10 +1696,14 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
                  Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
              })
   in
-  let rec scan_entry ?(is_foreign = fun _ -> false) read_file path references =
+  let rec scan_entry ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
+      read_file path references =
     try
       match (Unix.lstat path).Unix.st_kind with
-      | Unix.S_DIR -> scan_directory ~is_foreign read_file path references
+      | Unix.S_DIR ->
+        (match exclude_directory path with
+         | Some _ -> Ok references
+         | None -> scan_directory ~is_foreign ~exclude_directory read_file path references)
       | (Unix.S_REG | Unix.S_LNK) when is_foreign path ->
         on_foreign_file path;
         Ok references
@@ -1774,7 +1783,8 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
            ; reason =
                Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
            })
-  and scan_directory ?(is_foreign = fun _ -> false) read_file path references =
+  and scan_directory ?(is_foreign = fun _ -> false) ?(exclude_directory = fun _ -> None)
+      read_file path references =
     match read_directory path with
     | Error _ as error -> error
     | Ok None -> Ok references
@@ -1785,7 +1795,7 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
       |> List.fold_left
            (fun result name ->
               Result.bind result (fun current ->
-                scan_entry ~is_foreign read_file (Filename.concat path name) current))
+                scan_entry ~is_foreign ~exclude_directory read_file (Filename.concat path name) current))
            (Ok references)
   in
   let context =
@@ -1797,14 +1807,14 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
   in
   let scan_source references = function
     | Tree_source root -> scan_directory (references_in_file ~mode ~context) root references
-    | Classified_tree_source { root; classify } ->
+    | Classified_tree_source { root; policy } ->
       (* Pair names from this traversal. A fresh existence check can see
          a companion created after the listing and accidentally count a
          journal whose contents were never visited. *)
       let module Paths = Set.Make (String) in
       let pending = ref Paths.empty in
       let read_file ~ownership_root path =
-        match classify ~root ~path with
+        match policy.classify_file ~root ~path with
         | Record -> references_in_file ~mode ~context ~ownership_root path
         | Private_config -> Ok Live_reference_set.empty
         | Journal { wal_name; authority_name; fold } ->
@@ -1839,7 +1849,11 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
                  { path; line = 1; detail = "invalid receipt signature" })
       in
       let open Result.Syntax in
-      let* scanned = scan_directory read_file root references in
+      let* scanned =
+        scan_directory
+          ~exclude_directory:(fun path -> policy.exclude_directory ~root ~path)
+          read_file root references
+      in
       (match Paths.min_elt_opt !pending with
        | None -> Ok scanned
        | Some path ->

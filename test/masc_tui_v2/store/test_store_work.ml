@@ -1066,7 +1066,7 @@ let test_goal_block () =
   in
   let check m event expected =
     match posts m event with
-    | [ (Cmd.Post_goal_transition { goal_id; action; note; _ } as req) ] ->
+    | [ (Cmd.Post_goal_transition { request = { goal_id; action; note; _ }; _ } as req) ] ->
         Alcotest.(check string) "only the selected Goal changes" "picked" goal_id;
         Alcotest.(check bool) "the key selects the right transition" true
           (action = expected && Option.is_none note);

@@ -247,10 +247,8 @@ type post_request =
       reason : string option;
     }
   | Post_goal_transition of {
-      goal_id : string;
-      action : Wire_goals.goal_action;
-      note : string option;
-      expected_workspace : Wire_common.expected_workspace;
+      request : Wire_goal_transition.request;
+      modal_submission_id : int option;
     }
   | Post_goal_confirmation of {
       goal_id : string;
@@ -1091,9 +1089,7 @@ let post_request_body = function
         ~decision ?expected_workspace ()
   | Post_gate_resolution { id; approved; reason; via = _ } ->
       Wire_gate.encode_gate_resolution ~id ~approved ~reason
-  | Post_goal_transition { goal_id; action; note; expected_workspace } ->
-      Wire_goals.encode_goal_transition ~goal_id ~action ~note
-        ~expected_workspace
+  | Post_goal_transition { request; _ } -> Wire_goal_transition.encode request
   | Post_goal_confirmation { proof; _ } -> Wire_goal_confirmation.confirm_body proof
   | Post_verification_verdict { task_id; verification_id; verdict; notes } ->
       Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
@@ -1652,7 +1648,8 @@ let request_answered_by : post_request -> Answer_guard.request option = function
       Some (Answer_guard.Question { ask_id; addon = Some declaration_id })
   | Post_verification_verdict { verification_id; _ } ->
       Some (Answer_guard.Verification verification_id)
-  | Post_goal_transition { goal_id; _ } | Post_goal_confirmation { goal_id; _ } ->
+  | Post_goal_transition { request = { goal_id; _ }; _ }
+  | Post_goal_confirmation { goal_id; _ } ->
       Some (Answer_guard.Goal goal_id)
   | Post_memory_act _
   | Post_models _

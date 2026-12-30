@@ -210,6 +210,70 @@ let submitted_modal ~modal_submission_id ~accept (m : Model.t) =
     then Some modal.kind
     else None)
 
+let refresh_after_action ((next : Model.t), cmds) =
+  let reads = View_fetches.fetches_for_current_view ~force:true next in
+  let work = List.fold_left invalidate_reread_work_slot next.work reads in
+  { next with work }, cmds @ reads
+
+(* Preserve the operator's text on a lost write or an unchanged review
+   note. Read the selected view without dispatching another mutation. *)
+let retain_and_refresh ~now ~for_modal notice (m : Model.t) cmds =
+  let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+    if ack_matches_modal ~for_modal modal then
+      { modal with submitting = false; error = Some (Say.resolve m.lang notice) }
+    else modal) m.inline_modal in
+  let next = Model.with_toast ~now ~level:Model.Toast_warning notice { m with inline_modal } in
+  refresh_after_action (next, cmds)
+
+let goal_transition ~now ~goal_id ~modal_submission_id result m =
+  let open Masc_tui_protocol.Wire_goal_transition in
+  let for_modal = Option.bind modal_submission_id (fun modal_submission_id ->
+    submitted_modal ~modal_submission_id m ~accept:(Nav.equal_inline_action_kind (Nav.Goal_drop goal_id))) in
+  let ack_scope = Msg.Ack_close_modal_and_refresh in
+  let label = Say.make ~ko:"목표 변경" ~en:"Goal transition" in
+  let with_goal notice = Say.concat ~sep:" · " [Say.literal (Text_util.sanitize_single_line goal_id); notice] in
+  match result with
+  | Error err ->
+      (match Msg.write_outcome err with
+       | Msg.Write_refused ->
+           apply ~now ~label ~ack_scope ~for_modal (Error err) m |> refresh_after_action
+       | Msg.Write_unknown ->
+           let next, cmds =
+             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+               ~context:label err m
+           in
+           let notice = with_goal (Say.make
+               ~ko:"변경 결과 미확인 · 다시 요청하기 전에 단계와 사유를 확인하세요."
+               ~en:"Change unconfirmed · check the phase and reason before resubmitting.") in
+           retain_and_refresh ~now ~for_modal notice next cmds)
+  | Ok { change; delivery } ->
+      let level, notice, retain =
+        match change with
+        | Phase_changed phase ->
+            let phase = Masc_tui_protocol.Wire_goals.goal_phase_to_string phase in
+            Model.Toast_success, Say.make ~ko:("목표 단계 변경 · " ^ phase)
+              ~en:("Goal phase changed · " ^ phase), false
+        | Already_in_phase _ when Option.is_some modal_submission_id ->
+            Model.Toast_warning, Say.make
+              ~ko:"이미 중단된 목표라 새 사유는 저장되지 않았습니다."
+              ~en:"Goal already dropped. The new reason was not saved.", true
+        | Already_in_phase _ ->
+            Model.Toast_info, Say.make ~ko:"이미 요청한 단계입니다." ~en:"Already in the requested phase.", false
+        | Verification_requested id ->
+            let id = Text_util.sanitize_single_line id in
+            Model.Toast_info, Say.make ~ko:("완료 검증 대기 · " ^ id)
+              ~en:("Verification pending · " ^ id), false
+      in
+      let level, label =
+        match delivery with
+        | Delivered -> level, with_goal notice
+        | Deferred ->
+            let pending = Say.make ~ko:"후속 전달 재시도 대기" ~en:"Follow-up delivery pending retry" in
+            Model.Toast_warning, with_goal (Say.concat ~sep:" · " [notice; pending])
+      in
+      if retain then retain_and_refresh ~now ~for_modal label m []
+      else apply_with_level ~level ~now ~label ~ack_scope ~for_modal (Ok ()) m
+
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with
   | Published { unresolved = []; _ } -> Model.Toast_success, label

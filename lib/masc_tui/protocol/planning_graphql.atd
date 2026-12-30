@@ -139,10 +139,12 @@ type goal_completion_idle = {
 }
 
 type goal_proof_pending = {
+  request_id <json name="requestId"> : string;
   requested_at <json name="requestedAt"> : string;
 }
 
 type goal_proof_verdict = {
+  request_id <json name="requestId"> : string;
   recorded_at <json name="recordedAt"> : string;
 }
 
@@ -151,10 +153,12 @@ type goal_proof_proven = {
 }
 
 type goal_proof_refuted = {
+  verdict : goal_proof_verdict;
   reason : string nullable;
 }
 
 type goal_human_confirmed = {
+  verdict : goal_proof_verdict;
   confirmed_at <json name="confirmedAt"> : string;
 }
 

@@ -121,41 +121,30 @@ let goal_measure_target (m : Model.t) : (Nav.goal_measure_target, Say.t) result 
         Ok { Nav.goal_id = id; criterion_revision;
              workspace_base_path = workspace.base_path; workspace_masc_root = workspace.masc_root }
 
+let request_goal_transition ~now (m : Model.t) ~level ~toast goal action =
+  let refuse detail = Model.with_toast ~now ~level:Model.Toast_warning detail m, [] in
+  match Model.expected_workspace_of m with
+  | None ->
+      refuse (Say.make ~ko:"목표를 변경하려면 서버 작업 공간 정보가 필요합니다."
+                ~en:"Goal transitions need the server workspace identity.")
+  | Some expected_workspace ->
+      match Wire_goal_transition.for_goal ~goal ~action ~expected_workspace with
+      | Error detail -> refuse detail
+      | Ok request ->
+          let req = Cmd.Post_goal_transition { request; modal_submission_id = None } in
+          Model.with_toast ~now ~level toast m, [Cmd.Http_post { epoch = m.epoch; req }]
+
 let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_goals.goal) =
   match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason ->
       Notice.denied ~now reason m
   | Rbac.Allowed ->
   match g.phase with
-  | Wire_goals.Executing -> (
-      match Model.expected_workspace_of m with
-      | Some expected_workspace ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:("목표 완료 검증 요청: " ^ g.title)
-                 ~en:("Requesting goal completion verification: " ^ g.title))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_goal_transition
-                      {
-                        goal_id = g.id;
-                        action = Wire_goals.Request_complete;
-                        note = None;
-                        expected_workspace;
-                      };
-                };
-            ] )
-      | None ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make
-                 ~ko:"Goal 상태를 변경하려면 서버 작업 공간 정보가 필요합니다"
-                 ~en:"Goal transitions need the server workspace identity")
-              m
-          , [] ))
+  | Wire_goals.Executing ->
+      request_goal_transition ~now m ~level:Model.Toast_info
+        ~toast:(Say.make ~ko:("목표 완료 검증 요청 · " ^ g.title)
+                  ~en:("Requesting goal completion verification · " ^ g.title))
+        g Wire_goals.Request_complete
   | Wire_goals.Verifying ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:"목표가 이미 검증 진행 중입니다"

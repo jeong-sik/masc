@@ -261,12 +261,12 @@ let respond_json_tool_request ~request reqd body_str run =
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> bad_request (Printexc.to_string exn)
 
-(* A tool's answer: [success_status] when it succeeded, 400 when it did not,
-   with the tool's message either way. *)
+(* The message remains for existing clients. The typed tool result names
+   the saved Goal, the exact transition and the outbox disposition. *)
 let tool_result_answer ~success_status result =
   let ok = Tool_result.is_success result in
   let status = if ok then success_status else `Bad_request in
-  Ok (status, activity_result_json ~ok ~message:(Tool_result.message result))
+  Ok (status, activity_result_json_with_tool_result result)
 
 (* A Board write on behalf of the authorised caller: the caller replaces
    [actor_field] in the arguments, whatever the body says. *)

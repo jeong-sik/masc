@@ -7,14 +7,24 @@
 ;; (workspace_goals adapter, dashboards) depend on masc_goal; masc_goal depends
 ;; only on neutral libraries below.
 
+;; Keep the wire format and the extracted phase rules available to both
+;; HTTP clients and the store without linking clients to storage.
+(library
+ (name goal_phase)
+ (public_name masc.goal_phase)
+ (wrapped false)
+ (modules goal_phase)
+ (libraries masc.goal_phase_laws masc.json_field yojson))
+
 (library
  (name masc_goal)
+ (modules (:standard \ goal_phase))
  (public_name masc.masc_goal)
  (wrapped false)
  (private_modules goal_document goal_measurement_snapshot)
  (libraries
   masc_types
-  masc.goal_phase_laws
+  (re_export masc.goal_phase)
   ; A Goal's criterion carries the typed measure.
   masc.goal_measure
   masc.json_field

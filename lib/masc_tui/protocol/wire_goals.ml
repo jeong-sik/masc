@@ -3,12 +3,12 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-type goal_resumable = Goal_phase_laws.resumable =
+type goal_resumable = Goal_phase.resumable =
   | Resume_executing
   | Resume_verifying
   | Resume_awaiting_confirmation
 
-type goal_phase = Goal_phase_laws.phase =
+type goal_phase = Goal_phase.t =
   | Executing
   | Verifying
   | Awaiting_confirmation
@@ -17,7 +17,7 @@ type goal_phase = Goal_phase_laws.phase =
   | Paused of goal_resumable
   | Blocked of goal_resumable
 
-type goal_action = Goal_phase_laws.Public_action.t =
+type goal_action = Goal_phase.Public_action.t =
   | Request_complete
   | Drop
   | Reopen
@@ -32,9 +32,9 @@ type goal_criterion_verdict =
   | Criterion_invalid of string
   | Criterion_unavailable of string
 
-type goal_proof_refusal =
-  | Proof_not_refused
-  | Proof_refused of string
+type goal_proof =
+  | Proof_idle
+  | Proof_observed of { request_id : string; refusal : string option }
   | Proof_unreadable of string
 
 type goal_measurement =
@@ -62,29 +62,13 @@ type goal = {
   criterion_verdict : goal_criterion_verdict;
   last_review_note : string option;
   last_review_at : string option;
-  proof_refusal : goal_proof_refusal;
+  proof : goal_proof;
   created_at : string option;
   updated_at : string option;
   linked_task_count : int Observed.t;
 }
 
-let goal_phase_to_string = function
-  | Executing -> "executing"
-  | Verifying -> "verifying"
-  | Awaiting_confirmation -> "awaiting_confirmation"
-  | Completed -> "completed"
-  | Dropped -> "dropped"
-  | Paused _ -> "paused"
-  | Blocked _ -> "blocked"
-
-let goal_action_to_string = function
-  | Request_complete -> "request_complete"
-  | Drop -> "drop"
-  | Reopen -> "reopen"
-  | Pause -> "pause"
-  | Resume -> "resume"
-  | Block -> "block"
-  | Unblock -> "unblock"
+let goal_phase_to_string = Goal_phase.to_string
 
 let format_measure_float f =
   if Float.is_integer f && Float.abs f < 1e15 then
@@ -123,7 +107,7 @@ let graphql_goal_phase : goal_phase -> Planning_graphql_t.goal_phase = function
 
 let map_graphql_goal_phase (p : Planning_graphql_t.goal_phase) =
   match
-    List.find_opt (fun phase -> graphql_goal_phase phase = p) Goal_phase_laws.all_phases
+    List.find_opt (fun phase -> graphql_goal_phase phase = p) Goal_phase.all
   with
   | Some phase -> Ok phase
   | None when Option.is_none p.resume_phase ->
@@ -185,29 +169,40 @@ let map_graphql_criterion_review (cr : Planning_graphql_t.goal_criterion_review)
       Criterion_unavailable
         (first_note (Some r.Planning_graphql_t.detail) "unavailable")
 
-let map_graphql_proof_refusal :
-    Planning_graphql_t.goal_verification_result -> goal_proof_refusal = function
-  | Planning_graphql_t.GoalVerificationLedgerError e ->
-      Proof_unreadable e.Planning_graphql_t.detail
-  | Planning_graphql_t.GoalVerificationRecord r -> (
-      match r.Planning_graphql_t.completion with
-      | Planning_graphql_t.GoalProofRefuted p -> (
-          match nonblank_opt p.Planning_graphql_t.reason with
-          | Some reason -> Proof_refused reason
-          | None -> Proof_unreadable "the refused proof names no reason")
-      | Planning_graphql_t.GoalCompletionIdle _
-      | Planning_graphql_t.GoalProofPending _
-      | Planning_graphql_t.GoalProofProven _
-      | Planning_graphql_t.GoalHumanConfirmed _
-      | Planning_graphql_t.GoalStaleCriterion _ ->
-          Proof_not_refused)
+let map_graphql_proof (result : Planning_graphql_t.goal_verification_result) =
+  let open Planning_graphql_t in
+  let observed ?refusal request_id =
+    if String.trim request_id = "" || String.trim request_id <> request_id then
+      Proof_unreadable "invalid verification request id"
+    else Proof_observed { request_id; refusal }
+  in
+  match result with
+  | GoalVerificationLedgerError e -> Proof_unreadable e.detail
+  | GoalVerificationRecord r ->
+      match r.completion with
+      | GoalCompletionIdle { idle = true } -> Proof_idle
+      | GoalCompletionIdle { idle = false } -> Proof_unreadable "ledger did not confirm idle"
+      | GoalProofPending pending -> observed pending.request_id
+      | GoalProofRefuted refused ->
+          (match nonblank_opt refused.reason with
+           | Some reason -> observed ~refusal:reason refused.verdict.request_id
+           | None -> Proof_unreadable "the refused proof names no reason")
+      | GoalProofProven proof -> observed proof.verdict.request_id
+      | GoalHumanConfirmed confirmed -> observed confirmed.verdict.request_id
+      | GoalStaleCriterion stale ->
+          match stale.historical_completion with
+          | None -> Proof_idle
+          | Some (Historical_proof_pending pending) -> observed pending.request_id
+          | Some (Historical_proof_proven proof) -> observed proof.verdict.request_id
+          | Some (Historical_proof_refuted refused) -> observed refused.verdict.request_id
+          | Some (Historical_human_confirmed confirmed) -> observed confirmed.verdict.request_id
 
 let review_text (goal : goal) =
-  match goal.last_review_note, goal.proof_refusal with
-  | Some note, (Proof_not_refused | Proof_refused _ | Proof_unreadable _) ->
-      Some note
-  | None, (Proof_refused text | Proof_unreadable text) -> Some text
-  | None, Proof_not_refused -> None
+  match goal.last_review_note, goal.proof with
+  | Some note, (Proof_idle | Proof_observed _ | Proof_unreadable _) -> Some note
+  | None, Proof_observed { refusal; _ } -> refusal
+  | None, Proof_unreadable text -> Some text
+  | None, Proof_idle -> None
 
 let map_measurement ~revision (measurement : Planning_graphql_t.goal_measurement) =
   let open Planning_graphql_t in
@@ -260,8 +255,7 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
         map_graphql_criterion_review g.Planning_graphql_t.criterion_review;
       last_review_note = nonblank_opt g.Planning_graphql_t.last_review_note;
       last_review_at = nonblank_opt g.Planning_graphql_t.last_review_at;
-      proof_refusal =
-        map_graphql_proof_refusal g.Planning_graphql_t.verification;
+      proof = map_graphql_proof g.Planning_graphql_t.verification;
       created_at = nonblank_opt (Some g.Planning_graphql_t.created_at);
       updated_at = nonblank_opt (Some g.Planning_graphql_t.updated_at);
       linked_task_count = Observed.unreported;
@@ -289,23 +283,6 @@ let string_of_reset_step : Planning_graphql_t.goal_reset_step_kind -> string =
   | Planning_graphql_t.RESET_GOAL_STORE -> "RESET_GOAL_STORE"
   | Planning_graphql_t.RESTORE_PERMISSION -> "RESTORE_PERMISSION"
   | Planning_graphql_t.INSPECT_PATH -> "INSPECT_PATH"
-
-(* The route refuses a transition that does not name the workspace the
-   operator read the Goal from ([validate_goal_workspace] in
-   server_routes_http_routes_activity.ml), so the field is not optional. *)
-let encode_goal_transition ~goal_id ~action ~note ~expected_workspace =
-  let note_field =
-    match note with
-    | None -> []
-    | Some n -> [ ("note", `String n) ]
-  in
-  `Assoc
-    ([
-       ("goal_id", `String goal_id);
-       ("action", `String (goal_action_to_string action));
-     ]
-    @ note_field
-    @ [ ("expected_workspace", encode_expected_workspace expected_workspace) ])
 
 let split_first_word raw =
   let s = String.trim raw in

@@ -313,30 +313,7 @@ let step_settings_pane_lr ~now (m : Model.t) (dir : Keymap.move_dir) =
               { m with config = cfg0 }
           , [] ))
 
-(* The route refuses a Goal transition that does not name the workspace the
-   operator saw. Until [/health] has named it there is nothing true to name,
-   so the key posts nothing and says why. *)
-let request_goal_transition ~now (m : Model.t) ~level ~toast
-    (g : Wire_goals.goal) action =
-  match Model.expected_workspace_of m with
-  | Some expected_workspace ->
-      ( Model.with_toast ~now ~level toast m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req =
-                Cmd.Post_goal_transition
-                  { goal_id = g.id; action; note = None; expected_workspace };
-            };
-        ] )
-  | None ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Say.make
-             ~ko:"Goal 상태를 변경하려면 서버 작업 공간 정보가 필요합니다"
-             ~en:"Goal transitions need the server workspace identity")
-          m
-      , [] )
+let request_goal_transition = Work_decisions.request_goal_transition
 
 let goal_action_on_approve ~now (m : Model.t) (g : Wire_goals.goal) =
   match g.phase with

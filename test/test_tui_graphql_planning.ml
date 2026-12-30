@@ -183,9 +183,24 @@ let test_live_refusal_is_read_from_the_ledger () =
     | [ (goal : Wire_goals.goal) ] -> goal
     | goals -> Alcotest.failf "expected one goal, got %d" (List.length goals)
   in
-  let refusal () = (read_goal ()).proof_refusal in
+  let module Write = Masc_tui_protocol.Wire_goal_transition in
+  let expected_workspace : Masc_tui_protocol.Wire_common.expected_workspace =
+    { base_path = Unix.realpath base_path; masc_root = Unix.realpath (Workspace.masc_dir config) }
+  in
+  let prepare goal = Write.for_goal ~goal ~action:Wire_goals.Request_complete ~expected_workspace in
+  let body goal =
+    match prepare goal with
+    | Ok request -> Write.encode request
+    | Error _ -> Alcotest.fail "cannot prepare a verification request from a readable Goal"
+  in
+  let submit args =
+    let ctx : Masc.Workspace_types.context = { config; agent_name = "tester" } in
+    Masc.Workspace_goals.handle_goal_transition ~actor:(Goal_event_row.Person "tester")
+      ~tool_name:"masc_goal_transition" ~start_time:(Tool_timing.start ()) ctx args
+  in
   let goal = save "Run suite" in
   let first = read_goal () in
+  let first_request = body first in
   Alcotest.(check bool) "no measurement exists yet" true
     (first.measurement = Wire_goals.Measurement_not_recorded);
   let record observed_value evidence =
@@ -218,9 +233,11 @@ let test_live_refusal_is_read_from_the_ledger () =
     | Ok _ -> Alcotest.fail "proof request is not pending"
     | Error detail -> Alcotest.fail detail
   in
-  Alcotest.(check bool)
-    "a request without a verdict refuses nothing" true
-    (refusal () = Wire_goals.Proof_not_refused);
+  let pending = read_goal () in
+  Alcotest.(check bool) "a pending proof binds the next request without refusing it" true
+    (pending.proof = Wire_goals.Proof_observed { request_id; refusal = None });
+  Alcotest.(check bool) "a new request between read and write prevents a stale submission" false
+    (Tool_result.is_success (submit first_request));
   let verdict : Goal_verification.verdict =
     { outcome = Goal_verification.Refuted { reason = "R-1" }
     ; request_id
@@ -237,20 +254,28 @@ let test_live_refusal_is_read_from_the_ledger () =
        (Goal_verification.record_proof_verdict config ~goal_id:goal.id verdict));
   Alcotest.(check bool)
     "the verifier's reason reaches the card" true
-    (refusal () = Wire_goals.Proof_refused "R-1");
+    ((read_goal ()).proof = Wire_goals.Proof_observed { request_id; refusal = Some "R-1" });
+  let before_edit = body (read_goal ()) in
   let revised = save ~id:goal.id "Run suite twice" in
   Alcotest.(check bool)
     "the edit starts a new criterion" false
     (String.equal revised.criterion_revision goal.criterion_revision);
   Alcotest.(check bool) "an earlier measurement is not current after changing the procedure"
     true ((read_goal ()).measurement = Wire_goals.Measurement_not_recorded);
-  Alcotest.(check bool)
-    "a verdict on the earlier criterion refuses nothing" true
-    (refusal () = Wire_goals.Proof_not_refused);
+  let after_edit = read_goal () in
+  Alcotest.(check bool) "the earlier verdict no longer refuses but its request still binds" true
+    (after_edit.proof = Wire_goals.Proof_observed { request_id; refusal = None });
+  Alcotest.(check bool) "the earlier criterion cannot be submitted" false
+    (Tool_result.is_success (submit before_edit));
+  Alcotest.(check bool) "the current criterion with the last observed request can proceed" true
+    (Tool_result.is_success (submit (body after_edit)));
   Fs_compat.save_file (Goal_verification.verifications_path config) "not JSON";
-  match refusal () with
-  | Wire_goals.Proof_unreadable _ -> ()
-  | Wire_goals.Proof_not_refused | Wire_goals.Proof_refused _ ->
+  let unreadable = read_goal () in
+  match unreadable.proof with
+  | Wire_goals.Proof_unreadable _ ->
+      Alcotest.(check bool) "a ledger error cannot authorize a fresh proof request" true
+        (Result.is_error (prepare { unreadable with phase = Executing }))
+  | Wire_goals.Proof_idle | Wire_goals.Proof_observed _ ->
       Alcotest.fail "an unreadable ledger must not read as no refusal"
 
 (* 2. Corrupted goals.json resolves to GoalStoreUnavailable union on the server

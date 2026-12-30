@@ -4,12 +4,12 @@ open Masc_tui_core
 
 (** {1 Goals (Strict [goal_phase], Legacy [status] Forbidden)} *)
 
-type goal_resumable = Goal_phase_laws.resumable =
+type goal_resumable = Goal_phase.resumable =
   | Resume_executing
   | Resume_verifying
   | Resume_awaiting_confirmation
 
-type goal_phase = Goal_phase_laws.phase =
+type goal_phase = Goal_phase.t =
   | Executing
   | Verifying
   | Awaiting_confirmation
@@ -18,7 +18,7 @@ type goal_phase = Goal_phase_laws.phase =
   | Paused of goal_resumable
   | Blocked of goal_resumable
 
-type goal_action = Goal_phase_laws.Public_action.t =
+type goal_action = Goal_phase.Public_action.t =
   | Request_complete
   | Drop
   | Reopen
@@ -33,13 +33,12 @@ type goal_criterion_verdict =
   | Criterion_invalid of string
   | Criterion_unavailable of string
 
-(** What the verification ledger says against the criterion the Goal has now. *)
-type goal_proof_refusal =
-  | Proof_not_refused
-      (** No verdict yet, a passing one, or one on an earlier criterion. *)
-  | Proof_refused of string  (** The verifier's reason. *)
+(** A historical request still identifies the ledger row for the next
+    write. Only a verdict on the current criterion supplies a refusal. *)
+type goal_proof =
+  | Proof_idle
+  | Proof_observed of { request_id : string; refusal : string option }
   | Proof_unreadable of string
-      (** The ledger could not be read, or its refusal names no reason. *)
 
 (** Only a report for the current criterion supplies a value. Neither a
     missing record nor a failed read implies anything about completion. *)
@@ -68,7 +67,7 @@ type goal = {
   criterion_verdict : goal_criterion_verdict;
   last_review_note : string option;
   last_review_at : string option;
-  proof_refusal : goal_proof_refusal;
+  proof : goal_proof;
   created_at : string option;
   updated_at : string option;
   linked_task_count : int Observed.t;
@@ -76,19 +75,10 @@ type goal = {
 
 val review_text : goal -> string option
 (** The one review line of a Goal card: the last transition's note, else what
-    {!goal_proof_refusal} says. What draws the line and what counts its rows
+    {!goal_proof} says. What draws the line and what counts its rows
     both read it here. *)
 
 val goal_phase_to_string : goal_phase -> string
-
-val encode_goal_transition :
-  goal_id:string ->
-  action:goal_action ->
-  note:string option ->
-  expected_workspace:Wire_common.expected_workspace ->
-  Yojson.Safe.t
-(** Body for [POST /api/v1/tools/masc_goal_transition]. The route refuses a
-    transition whose body does not name the workspace the operator saw. *)
 
 val parse_goal_measure_input :
   kind:string -> spec:string -> (Goal_measure.t, string) result

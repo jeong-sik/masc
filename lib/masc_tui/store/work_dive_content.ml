@@ -34,9 +34,9 @@ let json_of_goal (g : Wire_goals.goal) : Yojson.Safe.t =
           ]
   in
   let refusal =
-    match g.proof_refusal with
-    | Wire_goals.Proof_not_refused -> `Null
-    | Wire_goals.Proof_refused reason -> `Assoc [ ("refused", `String reason) ]
+    match g.proof with
+    | Wire_goals.Proof_idle | Wire_goals.Proof_observed { refusal = None; _ } -> `Null
+    | Wire_goals.Proof_observed { refusal = Some reason; _ } -> `Assoc [ ("refused", `String reason) ]
     | Wire_goals.Proof_unreadable detail ->
         `Assoc [ ("unreadable", `String detail) ]
   in

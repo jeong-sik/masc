@@ -5,6 +5,7 @@ let () =
        ; Test_app_cli_args.suites
        ; Test_app_scheduler.suites
        ; Test_app_commands.suites
+       ; Test_app_decisions.suites
        ; Test_app_local_programs.suites
        ; Test_app_reads.suites
        ; Test_app_skill_editor.suites

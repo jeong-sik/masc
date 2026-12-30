@@ -16,12 +16,13 @@ import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { AskAnswerDraft } from '../work/ask-answer'
 import { AddonAskCard } from './addon-asks'
 import { StudyGuide, StudyLandscape } from './study-guide'
+import { StudyNotes } from './study-notes'
 import { StudyFeedback } from './study-feedback'
 import { loadStudy, studyCacheKey, waitingForStudyWorker, type StudySnapshot, type StudyTarget } from './study-results'
 import { checkClosedRound, closeStudy, currentQuestion, goToQuestion, openQuestion, progressOf, putAnswer, sendRound, studySteps, studyWindow } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
-function Round({ ask }: { ask: LaneAddonAskRow }) {
+function Round({ ask, initial }: { ask: LaneAddonAskRow; initial?: 'notes' }) {
   const { draft, index, sending, error } = progressOf(ask)
   const heading = useRef<HTMLHeadingElement>(null)
   const navigation = useRef<HTMLDivElement>(null)
@@ -76,6 +77,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
             href=${`#${addonSettingsPath(ask.declaration_id)}`} onClick=${closeStudy}>연결과 설정</a>에서 다시 켜면 풀이가 도착합니다.</p>`
           : html`<p role="status">답은 지금 보낼 수 있습니다. 워커가 연결되면 풀이가 도착합니다.</p>`)}
         ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+        <${StudyNotes} ask=${ask} questionId=${question.questionId} initial=${initial} />
         ${ask.keeper && html`<p>${ask.keeper.called
           ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
           : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}
@@ -224,7 +226,7 @@ export function StudyDialog() {
         </button>
       </header>
       ${panel.kind === 'question'
-        ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} />`
+        ? html`<${Round} key=${addonAskKey(panel.ask)} ask=${panel.ask} initial=${panel.initial} />`
         : html`<div className="study-scroll" role="region" aria-label="풀이와 복습" tabIndex=${0}
             key=${JSON.stringify([panel.target.declarationId, panel.target.askId])}>
             <${Results} target=${panel.target} pinned=${layout === 'sidebar'} />

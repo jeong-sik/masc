@@ -137,6 +137,10 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               Say.resolve lang
                 (Say.make ~ko:"[Enter] 확정 · [Esc] 선택으로"
                    ~en:"[Enter] Confirm · [Esc] Back")
+          | Model.Ask_live_open when modal.study_notes <> [] ->
+              Say.resolve lang
+                (if modal.notes_open then Say.make ~ko:"[B] 노트 닫기 · [J/K] 읽기" ~en:"[B] Close notes · [J/K] Scroll"
+                 else Say.make ~ko:"[B] 노트 열기 · [Esc] 닫기" ~en:"[B] Open notes · [Esc] Close")
           | Model.Ask_live_open when from_addon ->
               Say.resolve lang
                 (Say.make ~ko:"[Enter] 확인/제출 · [Esc] 닫기" ~en:"[Enter] Confirm/Submit · [Esc] Close")
@@ -324,8 +328,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let prompt_overflow = ref None in
               if md_h > 0 then begin
                 let prompt_md =
-                  Ask_modal_draft.ask_modal_prompt_markdown ~compact:(md_h <= 4)
-                    modal.ask q
+                  Ask_modal_draft.ask_modal_prompt_markdown ~lang ~compact:(md_h <= 4) modal q
                 in
                 let total_md_lines =
                   List.length

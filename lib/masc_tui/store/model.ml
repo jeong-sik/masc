@@ -232,6 +232,8 @@ type ask_modal = {
   ask : Wire_approvals.ask_row;
   lane_addon_declaration_id : string option;
   opens_study : bool;
+  study_notes : Shared_types.Study_notes.t list;
+  notes_open : bool;
   question_idx : int;
   cursor : int;
   prompt_scroll : int;

@@ -8,7 +8,7 @@ const formats = [
   { mode: 'mixed', name: '섞어 풀기', hint: '새 자료와 아직 헷갈리는 내용을 선택형과 서술형으로 풉니다.' },
   { mode: 'quick', name: '한 가지 고르기', hint: '선택지 하나를 고릅니다. 제출하면 바로 채점합니다.' },
   { mode: 'explain', name: '직접 설명하기', hint: '왜 바뀌었는지 내 말로 씁니다. 채점 모델의 판정을 기다립니다.' },
-  { mode: 'review', name: '오답 다시 풀기', hint: '틀리거나 건너뛴 문제를 다시 풉니다. 새 자료는 읽지 않습니다.' },
+  { mode: 'review', name: '오답 다시 풀기', hint: '틀리거나 건너뛴 문제 중 정리 노트가 있는 문항을 당시 노트와 함께 다시 풉니다.' },
 ] as const
 export type StudyMode = typeof formats[number]['mode']
 
@@ -70,6 +70,7 @@ export function StudyPlanFields({ plan, disabled, onChange, scheduled = false }:
         `)}
       </div>
       <small>${formats.find((entry) => entry.mode === plan.mode)?.hint}</small>
+      ${plan.mode !== 'review' && html`<small>허용한 자료를 주제별 노트로 정리한 뒤 그 범위에서만 출제합니다. 풀이 중에도 노트를 열 수 있습니다.</small>`}
       <div className="study-switch">
         <label>문제 수
           <input type="number" min="1" step="1" inputMode="numeric" value=${plan.questions}

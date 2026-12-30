@@ -601,6 +601,7 @@ let test_a_question_of_the_same_name_is_another_question () =
     ; asked_at = ask.asked_at
     ; context = None
     ; study = None
+    ; study_notes = []
     ; asked_for = None
     ; questions = ask.questions
     ; resolution = Wire_approvals.Ask_open

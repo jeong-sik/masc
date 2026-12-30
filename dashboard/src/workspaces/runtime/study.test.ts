@@ -100,6 +100,47 @@ describe('an operator in another workspace tab', () => {
     globalThis.fetch = originalFetch
   })
 
+  it('opens the offered scope and keeps the current answer while reading the book', async () => {
+    const quote = '![원문](https://example.invalid/private) <img src="private">'
+    const first = { question_id: 'q1', topic: '시점', summary: '판단한 시점을 보존합니다.', quotes: [quote] }
+    const next = { question_id: 'q2', topic: '복습', summary: '놓친 내용을 다시 살펴봅니다.', quotes: ['이전 기록을 쓴다.'] }
+    const third = { ...first, question_id: 'q3', summary: '수정 시점도 따로 남깁니다.' }
+    open = [{ ...quiz, study_notes: [first, next, third] }]
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: /시험 범위와 노트 보기/ }))
+    const panel = within(await view.findByRole('dialog'))
+    const book = () => panel.getByRole('region', { name: '주제별 정리 노트' })
+    const chapter = (summary: string) => within(book()).getByText(summary).closest('details')
+    expect(chapter(first.summary)?.open).toBe(true)
+    expect(chapter(third.summary)).toBe(chapter(first.summary))
+    expect(chapter(next.summary)?.open).toBe(false)
+    expect(book().querySelector('img, a')).toBeNull()
+    expect(book().textContent).toContain(quote)
+    fireEvent.click(panel.getByRole('button', { name: '계획' }))
+    fireEvent.click(panel.getByRole('button', { name: /다음 문제/ }))
+    expect(chapter(next.summary)?.open).toBe(true)
+    expect(chapter(first.summary)?.open).toBe(false)
+    const text = panel.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.input(text, { target: { value: '작성 중' } })
+    fireEvent.click(panel.getByRole('button', { name: '노트 닫기' }))
+    expect(panel.queryByRole('region', { name: '주제별 정리 노트' })).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: '노트 열기' }))
+    expect(panel.getByRole('textbox')).toBe(text)
+    expect(text.value).toBe('작성 중')
+    fireEvent.click(panel.getByRole('button', { name: '이전' }))
+    expect(panel.getByRole('button', { name: '계획', pressed: true })).toBeTruthy()
+    expect(sent).toEqual([])
+    expect(reads).toBe(0)
+  })
+
+  it('cannot offer a book with unbound notes or private grading fields', () => {
+    const notes = quiz.questions.map(({ question_id }) => ({ question_id, topic: '근거', summary: '요약', quotes: ['본문'] }))
+    for (const study_notes of [notes.slice(1), [...notes].reverse(),
+      [{ ...notes[0], key: ['a'] }, ...notes.slice(1)], [{ ...notes[0], quotes: [] }, ...notes.slice(1)]]) {
+      expect(() => decodeLaneAddonAsksResponse({ asks: [{ ...quiz, study_notes }] })).toThrow()
+    }
+  })
+
   it('announces a new round without taking focus, resumes a draft and follows a late grade', async () => {
     open = []
     updateUserPrefs({ theme: 'cult' })

@@ -96,7 +96,7 @@ export function StudyInstallFields({ settings, disabled, onChange }: {
         </label>
       </div>
       <small>설치한 뒤 ‘정기 출제’에서 시간과 문제 수를 정하세요.
-        출제에는 author 모델이, 서술형 채점에는 grade 모델이 필요합니다.</small>
+        새 문제는 author 모델이 노트 정리와 출제를 두 단계로 진행합니다. 서술형 채점에는 grade 모델이 필요합니다.</small>
     </fieldset>
   `
 }

@@ -2,6 +2,7 @@ import type { RefObject } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { StudyGuide } from './study-guide'
+import { StudyNotes } from './study-notes'
 import { openQuestion, progressOf, studyButton, studySteps } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
@@ -21,6 +22,7 @@ export function StudyInvite({ ask, disabled, headingRef, anchor }: {
         </button>
       </div>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+      <${StudyNotes} ask=${ask} />
       <ol>
         ${studySteps(ask, draft).map(({ question, mark }) => html`
           <li key=${question.questionId}>${question.header} ${mark && `· ${mark.label}`}</li>`)}

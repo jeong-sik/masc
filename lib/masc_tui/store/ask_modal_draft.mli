@@ -67,7 +67,7 @@ val ask_modal_set_cursor : int -> Model.ask_modal -> Model.ask_modal
 val ask_modal_scroll_prompt : ?max_scroll:int -> delta:int -> Model.ask_modal -> Model.ask_modal
 
 val ask_modal_prompt_markdown :
-  compact:bool -> Wire_approvals.ask_row -> Wire_approvals.ask_question -> string
+  lang:Masc_tui_core.Say.lang -> compact:bool -> Model.ask_modal -> Wire_approvals.ask_question -> string
 
 val ask_modal_select_question : Model.t -> int -> Model.ask_modal -> Model.ask_modal
 (** Goes to a question, with the cursor on its answer. *)

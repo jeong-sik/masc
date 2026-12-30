@@ -36,6 +36,30 @@ let test_notice () =
     (Option.is_none writing.nav.overlay && Drafts.is_focused writing.drafts
      && String.equal (Drafts.current_draft writing.drafts).text "draft")
 
+let test_read_notes_with_a_draft () =
+  let note = { Shared_types.Study_notes.question_id = "q"; topic = "Changes";
+               summary = "A retained snapshot"; quotes = [String.make 1200 'x'] } in
+  let row = { ask with study_notes = [note] } in
+  let before = opened ~row (session Nav.Knowledge) in
+  let picked, _ = key before (Keymap.Input.Char "b") in
+  let read, opening = key picked (Keymap.Input.Char "B") in
+  let scrolled, scrolling = key read (Keymap.Input.Char "J") in
+  Alcotest.(check bool) "open and scroll in the supplied book without a request" true
+    (opening = [] && scrolling = []
+     && match scrolled.ask_modal with
+        | Some modal -> modal.notes_open && modal.study_notes = [note] && modal.prompt_scroll > 0
+        | None -> false);
+  let back, closing = key scrolled (Keymap.Input.Char "B") in
+  Alcotest.(check bool) "closing returns to this question" true
+    (closing = [] && back.ask_modal = picked.ask_modal);
+  let _, submission = key back Keymap.Input.Enter in
+  Alcotest.(check bool) "the original answer reaches the installation" true
+    (List.exists (function
+       | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer
+           { declaration_id = "learning"; ask_id = "round";
+             answers = ["q", Wire_approvals.Ask_chose ["b"]] }; _ } -> true
+       | _ -> false) submission)
+
 let test_cycle_questions () =
   let second = { ask with ask_id = "second" } in
   let other = { ask with declaration_id = "other"; asked_at = 2.; study = None } in
@@ -345,6 +369,7 @@ let () =
     [ "installation", [Alcotest.test_case "register only selected quiz sources" `Quick
                           Test_study_installation.test_register];
       "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
+                   Alcotest.test_case "open study notes without submitting a draft" `Quick test_read_notes_with_a_draft;
                    Alcotest.test_case "cycle waiting questions without dropping a draft" `Quick test_cycle_questions;
                    Alcotest.test_case "shared questions and operator-only study" `Quick test_operator_questions];
       "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;

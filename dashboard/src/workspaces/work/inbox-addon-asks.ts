@@ -9,6 +9,7 @@ import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { boardOfAsk } from '../design-board/design-ask'
 import { StudyInvite } from '../runtime/study-invite'
+import { studyScope } from '../runtime/study-notes'
 import { openQuestion, progressOf, studyButton } from '../runtime/study-session'
 import type { AskPlace, LaneAddonAskRow } from '../runtime/types'
 import { QueueWait } from './inbox-queue'
@@ -32,7 +33,8 @@ export function AddonAskRow({ entry, place, selected, canAnswer, onGo }: {
 }) {
   const { item } = entry
   const prompt = item.questions[0]?.prompt
-  const rowTitle = prompt === undefined ? headline(item) : `${headline(item)} — ${prompt}`
+  const rowTitle = item.studyNotes ? `시험 범위 · ${studyScope(item)}`
+    : prompt === undefined ? headline(item) : `${headline(item)} — ${prompt}`
   return html`
     <button type="button" role=${item.study ? undefined : 'link'} className="wk-row-btn" data-selected=${selected ? 'true' : 'false'}
       disabled=${item.study && (!canAnswer || progressOf(item).sending)}

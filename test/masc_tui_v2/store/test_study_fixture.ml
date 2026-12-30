@@ -51,7 +51,7 @@ let presentation : Wire_lane_addons.study =
 
 let ask : Wire_lane_addons.lane_addon_ask_row =
   { declaration_id = "learning"; ask_id = "round"; title = "Course"; asked_at = 1.;
-    context = None; asked_for = None; study = Some (Wire_lane_addons.Serving presentation);
+    context = None; study_notes = []; asked_for = None; study = Some (Wire_lane_addons.Serving presentation);
     questions =
       [{ question_id = "q"; header = "h"; prompt = "What changed?";
          mode = Wire_approvals.Ask_single; allow_free_text = false; free_text_hint = None;

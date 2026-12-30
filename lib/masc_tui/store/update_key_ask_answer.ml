@@ -39,7 +39,7 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
         else
           let theme = Theme.of_preset m.theme_preset in
           let prompt_md =
-            Ask_modal_draft.ask_modal_prompt_markdown ~compact:(md_h <= 4) modal.ask q
+            Ask_modal_draft.ask_modal_prompt_markdown ~lang:m.lang ~compact:(md_h <= 4) modal q
           in
           let total_lines =
             List.length
@@ -192,6 +192,9 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
       | Keymap.Input.Page_down -> (
           let norm = Keymap.replay_ime_event norm in
           match norm.key with
+          | Keymap.Input.Char "B" when modal.study_notes <> [] && Update_key_text.is_printable_key norm ->
+              let modal = { modal with notes_open = not modal.notes_open; prompt_scroll = 0 } in
+              Some ({ m with ask_modal = Some modal }, [])
           | Keymap.Input.Char "J" when Update_key_text.is_printable_key norm ->
               let max_scroll = ask_modal_prompt_max_scroll m modal in
               Some

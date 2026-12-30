@@ -301,7 +301,9 @@
 }
 
 .user-only-box .ap-input {
-  width: 190px;
+  width: min(190px, 100%);
+  max-width: 100%;
+  min-width: 0;
 }
 
 /* ── Live Abstracted Slack / Discord Thread Preview ── */
@@ -317,6 +319,7 @@
 
 .chat-preview-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -584,7 +587,7 @@
   gap: var(--sp-2);
 }
 
-@container (min-width: 24rem) {
+@container (min-width: 32rem) {
   .conn-model-practice .conn-row-actions {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -629,6 +632,7 @@
 
 .conn-form-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--sp-2);
 }

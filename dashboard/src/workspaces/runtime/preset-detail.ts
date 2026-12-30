@@ -44,6 +44,7 @@ import { stepBody } from '../models/changes'
 import { Chip } from './prompt-chip'
 import { DefaultPromptsLine } from './preset-restore-report'
 import { noteStyle } from './prompt-styles'
+import './prompts.css'
 import {
   AUTOSAVE_PRESET,
   type DefaultPrompts,
@@ -396,8 +397,8 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PresetDetailOverri
   return html`
     <${Section} title="Keeper마다 쓰는 모델 순서" count=${preset.assignments.length}>
       <div style=${noteStyle}>복원하면 Keeper마다 쓰는 순서를 이 목록으로 맞춥니다. 여기 없는 Keeper는 고른 순서를 지워 기본 순서를 씁니다.</div>
-      <div style=${{ display: 'grid', gridTemplateColumns: 'minmax(8rem, max-content) 1fr', gap: 'var(--sp-0) var(--sp-3)', fontSize: 'var(--fs-12)' }}>
-        ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span><//>`)}
+      <div className="pr-assignments">
+        ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono">${a.runtime}</span><//>`)}
       </div>
     </${Section}>
     <${Section} title="내부 작업" count=${preset.lanes.length}>

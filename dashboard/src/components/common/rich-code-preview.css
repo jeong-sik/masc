@@ -497,7 +497,11 @@
   max-height: 92dvh;
   min-width: 0;
   gap: var(--sp-2);
-  padding: var(--sp-3);
+  padding:
+    max(var(--sp-3), env(safe-area-inset-top))
+    max(var(--sp-3), env(safe-area-inset-right))
+    max(var(--sp-3), env(safe-area-inset-bottom))
+    max(var(--sp-3), env(safe-area-inset-left));
 }
 
 .media-lightbox-actions,
@@ -674,12 +678,31 @@
   .media-lightbox-panel {
     max-width: 100%;
     max-height: 100%;
-    padding: var(--sp-2);
+    padding:
+      max(var(--sp-2), env(safe-area-inset-top))
+      max(var(--sp-2), env(safe-area-inset-right))
+      max(var(--sp-2), env(safe-area-inset-bottom))
+      max(var(--sp-2), env(safe-area-inset-left));
   }
   .media-lightbox-panel:has(.media-lightbox-body[data-image]) {
     width: 100%;
     height: 100%;
   }
+}
+
+:root[data-mobile="true"] .media-lightbox-panel {
+  max-width: 100%;
+  max-height: 100%;
+  padding:
+    max(var(--sp-2), env(safe-area-inset-top))
+    max(var(--sp-2), env(safe-area-inset-right))
+    max(var(--sp-2), env(safe-area-inset-bottom))
+    max(var(--sp-2), env(safe-area-inset-left));
+}
+
+:root[data-mobile="true"] .media-lightbox-panel:has(.media-lightbox-body[data-image]) {
+  width: 100%;
+  height: 100%;
 }
 
 @media (max-width: 420px) {
@@ -880,10 +903,13 @@
 
 .rich-code-expand-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
+  gap: var(--sp-1);
   width: 100%;
   padding: var(--sp-2) var(--sp-3);
+  text-align: center;
   border: 0;
   border-top: 1px solid var(--line-1);
   background: var(--bg-1);
@@ -1041,8 +1067,10 @@
 
 .udiff-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
+  max-width: 100%;
 }
 
 .udiff-pre {
@@ -1127,6 +1155,23 @@
 .udiff-shared { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .udiff-shared[data-kind="hunk"] { color: var(--info-fg); background: var(--info-soft); }
 
+:root[data-mobile="true"] .udiff-pairing,
+:root[data-mobile="true"] .udiff-shell.is-wrapped .udiff-pairing {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+:root[data-mobile="true"] .udiff-pair-label,
+:root[data-mobile="true"] .udiff-blank,
+:root[data-mobile="true"] .udiff-pair > .udiff-row[data-kind="ctx"] + .udiff-row[data-kind="ctx"] {
+  display: none;
+}
+:root[data-mobile="true"] .udiff-pair > :last-child {
+  border-inline-start: 0;
+}
+:root[data-mobile="true"] .source-edit .udiff-pair > :last-child {
+  border-block-start: 1px solid var(--line-1);
+}
+
 .udiff-truncated {
   display: block;
   padding: var(--sp-1) var(--sp-3);
@@ -1137,6 +1182,7 @@
 /* StructuredPayloadView Tree Enhancements (Search, Copy Path/Value, Secret Mask) */
 .spv-tree-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-2);
@@ -1145,7 +1191,7 @@
 }
 
 .spv-search-input {
-  flex: 1 1 auto;
+  flex: 1 1 8rem;
   min-width: 0;
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-xs);

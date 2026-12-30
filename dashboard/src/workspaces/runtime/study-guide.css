@@ -47,6 +47,14 @@
   & h2 { min-width: 0; }
   & button { flex: none; }
 }
+@media (max-width: 480px) {
+  .study-panel > header:has(> .study-landscape) {
+    flex-wrap: wrap;
+  }
+}
+:root[data-mobile="true"] .study-panel > header:has(> .study-landscape) {
+  flex-wrap: wrap;
+}
 .study-landscape {
   flex: 1 1 0;
   min-width: 0;

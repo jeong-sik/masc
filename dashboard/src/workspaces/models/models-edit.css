@@ -152,7 +152,7 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 .mdl-inline .mdl-tokens { flex: none; }
 .mdl-inline > :is(p, .mdl-note) { flex-basis: 100%; }
 
-.mdl-pop { display: flex; flex-direction: column; gap: var(--sp-3); inline-size: 300px; }
+.mdl-pop { display: flex; flex-direction: column; gap: var(--sp-3); inline-size: 300px; max-inline-size: calc(100vw - 2 * var(--sp-3)); }
 .mdl-pop.pm-popover { padding: var(--sp-3); }
 .mdl-pop-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); color: var(--fg-3); font-size: var(--fs-12); }
 
@@ -201,7 +201,19 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 
 /* ── Replacing a model ── */
 /* It is held at the top: it grows as more is chosen, and what a person is about to press must not move away. */
-.mdl-overlay { position: fixed; z-index: var(--z-modal); inset: 0; display: grid; place-items: start center; padding: clamp(var(--sp-4), 8dvh, 96px) var(--sp-4) var(--sp-4); background: var(--dialog-overlay-bg); }
+.mdl-overlay {
+  position: fixed;
+  z-index: var(--z-modal);
+  inset: 0;
+  display: grid;
+  place-items: start center;
+  padding:
+    max(clamp(var(--sp-4), 8dvh, 96px), env(safe-area-inset-top))
+    max(var(--sp-4), env(safe-area-inset-right))
+    max(var(--sp-4), env(safe-area-inset-bottom))
+    max(var(--sp-4), env(safe-area-inset-left));
+  background: var(--dialog-overlay-bg);
+}
 .mdl-dialog, .mdl-dialog > form { display: flex; flex-direction: column; gap: var(--sp-4); }
 .mdl-dialog { inline-size: min(760px, 100%); max-block-size: 100%; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--radius-lg); background: var(--bg-2); color: var(--fg-1); font-size: var(--fs-13); box-shadow: var(--shadow-2); }
 .mdl-dialog :is(h2, p, ul, ol) { margin: 0; }
@@ -217,6 +229,14 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
   .mdl-options { max-block-size: 220px; }
 }
 @media (max-width: 600px) {
+  .mdl-replace { grid-template-columns: minmax(0, 1fr); }
+  .mdl-replace > .mdl-then { justify-self: center; padding: 0; transform: none; }
+  .mdl-dialog .mdl-options { max-block-size: 180px; }
+  .mdl-undo { flex-wrap: wrap; justify-content: flex-end; }
+  .mdl-undo > div { flex: 1 0 100%; }
+}
+
+:root[data-mobile="true"] {
   .mdl-replace { grid-template-columns: minmax(0, 1fr); }
   .mdl-replace > .mdl-then { justify-self: center; padding: 0; transform: none; }
   .mdl-dialog .mdl-options { max-block-size: 180px; }

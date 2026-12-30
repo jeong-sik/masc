@@ -108,6 +108,7 @@
 
 .ap-acct-filter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   margin-bottom: var(--sp-3);
@@ -118,7 +119,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1 1 0;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 
@@ -152,9 +153,11 @@
 
 .ap-acct-filter-meta {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .ap-acct-filter-count {

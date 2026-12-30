@@ -137,8 +137,39 @@ textarea.pr-text {
   resize: vertical;
 }
 
+.pr-assignments {
+  display: grid;
+  grid-template-columns: minmax(min(8rem, 100%), max-content) minmax(0, 1fr);
+  gap: var(--sp-0) var(--sp-3);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.pr-assignments > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 :where(:root[data-mobile="true"]) .pr-row {
   min-height: var(--mobile-touch-target-min);
+}
+
+:root[data-mobile="true"] .pr-assignments {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0;
+}
+
+:root[data-mobile="true"] .pr-assignments > :nth-child(odd) {
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+:root[data-mobile="true"] .pr-assignments > :nth-child(even) {
+  color: var(--fg-2);
+}
+
+:root[data-mobile="true"] .pr-assignments > :nth-child(even):not(:last-child) {
+  margin-block-end: var(--sp-2);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -115,12 +115,18 @@
 
 .storage-editor label {
   flex: 1 1 11rem;
-  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
   padding: var(--sp-2);
   border: 1px solid var(--line-1);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.storage-editor label:not(.storage-field) > span {
+  flex: 1 1 8rem;
+  min-width: 0;
 }
 
 .storage-editor label:not(.storage-field, .storage-s3-checkbox):hover {

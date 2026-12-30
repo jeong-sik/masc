@@ -182,11 +182,12 @@
 /* ── Volume GC: the last pass in a line, the report itself behind it ── */
 .sbx-gc-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
 }
 
-.sbx-gc-line { flex: 1 1 auto; }
+.sbx-gc-line { flex: 1 1 auto; min-width: 0; }
 
 .sbx-gc-line h2 {
   margin: 0;

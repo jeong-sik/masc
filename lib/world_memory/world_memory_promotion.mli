@@ -45,6 +45,11 @@ val apply
     statement has its own identity until classified. Facts that share a
     facet stay separate facts (§3.3).
 
+    A promotion that replaces facts supersedes them with the fact it joined,
+    in the same transaction. It is not written when one of them no longer
+    rests on its Keeper alone ({!World_memory_own_proposals.alone}), so
+    applying the same promotion again changes nothing.
+
     Computes the update inside the write transaction and returns it only
     after commit. No public change and no digest change give [None]. *)
 

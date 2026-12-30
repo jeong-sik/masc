@@ -20,7 +20,9 @@
       in [effects.promotions] without removing local facts. If any supporting
       source leaves Memory in the same answer, the promotion is withdrawn as
       [Successor_unsupported]. {!World_memory_write.content} judges its scope,
-      claim and facets, so World Memory takes what the effects hold. *)
+      claim and facets, so World Memory takes what the effects hold. The names
+      in [replaces] resolve against [shared] alone, and one answer names each
+      at most once. A promotion replaces facts of its own scope only. *)
 
 open Keeper_memory_os_types
 
@@ -34,9 +36,18 @@ val rests_on_private
   -> fact
   -> bool
 
+(** A World fact the answer may replace, and the scope it was shared in. *)
+type shared_fact =
+  { fact_id : string
+  ; scope : World_memory_types.scope
+  }
+
 type read =
   | Range of
       { memory : (string * string) list
+      ; shared : (string * shared_fact) list
+      (** Short name of each promotion of this Keeper that the question let the
+          answer replace. *)
       ; units : (string * int) list
       }
   | Item_alone of { units : (string * int) list }
@@ -50,9 +61,13 @@ type personal_source =
 
 type shown =
   | Read of read
-  | Room of { memory : (string * string) list }
+  | Room of
+      { memory : (string * string) list
+      ; shared : (string * shared_fact) list
+      }
   | Molt of
       { memory : (string * string) list
+      ; shared : (string * shared_fact) list
       ; trigger : Librarian_lifecycle.molt_trigger
       }
   (** Proactive declarative consolidation, synthesis, and molting triggered at

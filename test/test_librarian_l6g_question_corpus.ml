@@ -119,7 +119,7 @@ let make_question ?(working_state = Some "PR release blockers under review") pro
   match
     Question.make ~lane
       ~from:(from_commit ~working_state ())
-      ~shows:(With_memory (memory_of facts))
+      ~shows:(With_memory { memory = memory_of facts; promoted = Some [] })
       ~reach ~trace:"trace-l6g" ~offered:(offered_of units) units
   with
   | Question.Made { question; text; schema = (_ : Yojson.Safe.t) } -> question, text
@@ -132,8 +132,8 @@ let extract_trailing_lines prompt text =
     true (String.starts_with ~prefix text);
   let rest = String.sub text (String.length prompt + 1) (String.length text - String.length prompt - 1) in
   match String.split_on_char '\n' (String.trim rest) with
-  | [ q; mem; ws; units; q_end ] -> q, mem, ws, units, q_end
-  | lines -> failf "expected 5 trailer lines after prompt, got %d" (List.length lines)
+  | [ q; mem; ws; (_ : string); units; q_end ] -> q, mem, ws, units, q_end
+  | lines -> failf "expected 6 trailer lines after prompt, got %d" (List.length lines)
 ;;
 
 let json_after_label label line =

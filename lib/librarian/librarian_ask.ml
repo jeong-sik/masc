@@ -320,22 +320,42 @@ let walk env (input : input) ~which ~schema (question : Read_result.question) te
   | Lane_unanswered slots -> Ok (Read_result.No_answer { question; slots })
 ;;
 
+(* A question is asked without the Keeper's promotions when they do not read:
+   its own Memory still has to be kept. The question says that they are
+   unknown. *)
+let promoted ~base_path (place : Librarian_machine.place) (memory : Keeper_memory_os_current_types.t) =
+  match
+    World_memory_own_proposals.read
+      ~reads_keeper:(Keeper_access.reads_in_turn_of place.keeper_id)
+      ~base_path ~keepers_dir:place.memory_dir
+      ~keeper_id:place.keeper_id ~current:memory.facts
+  with
+  | Ok promoted -> Some promoted
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name:place.keeper_id
+      "librarian question asked without this Keeper's World promotions: %s" detail;
+    None
+;;
+
 (* What the question is made of is read, and its text is written, as one pool
-   job: the unread turns, the content of each unit and the world index. *)
-let compose (input : input) ~width ~shows tail =
+   job: the unread turns, the content of each unit, the Keeper's promotions
+   and the world index. [memory] is [None] for the item alone. *)
+let compose (input : input) ~width ~memory tail =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__
   @@ fun () ->
   let* range = read_units input ~width tail in
   let* ({ units; reach; trace; offered } : Librarian_question_units.contents) =
     read_range input ~width range
   in
-  let world_index =
-    match shows with
-    | Librarian_question.With_memory _ ->
-      World_memory.read_index_snapshot_for_librarian
-        ~reads_keeper:(Keeper_access.reads_in_turn_of input.place.keeper_id)
-        ~base_path:input.stores.base_path
-    | Librarian_question.Item_alone -> None
+  let shows, world_index =
+    match memory with
+    | Some memory ->
+      let base_path = input.stores.base_path in
+      ( Librarian_question.With_memory { memory; promoted = promoted ~base_path input.place memory }
+      , World_memory.read_index_snapshot_for_librarian
+          ~reads_keeper:(Keeper_access.reads_in_turn_of input.place.keeper_id)
+          ~base_path )
+    | None -> Librarian_question.Item_alone, None
   in
   match
     Librarian_question.make ?world_index ~lane:input.lane.question ~from:tail ~shows ~reach ~trace
@@ -353,12 +373,12 @@ let ask env (input : input) =
   (* The item alone is read as the head item is at the narrowest width, and
      the snapshot is still read under the tail: the question is made against
      it whether or not it shows it. *)
-  let width, shows, which =
+  let width, memory, which =
     match input.asked with
-    | Read_range width -> width, Librarian_question.With_memory memory, Librarian_bottom.With_memory
-    | Read_item_alone -> Librarian_width.head_item, Librarian_question.Item_alone, Librarian_bottom.Alone
+    | Read_range width -> width, Some memory, Librarian_bottom.With_memory
+    | Read_item_alone -> Librarian_width.head_item, None, Librarian_bottom.Alone
   in
-  let* question, text, schema = compose input ~width ~shows tail in
+  let* question, text, schema = compose input ~width ~memory tail in
   walk env input ~which ~schema question text
 ;;
 
@@ -377,6 +397,7 @@ let compose_room env (input : room_input) ~memory tail =
     ~lane:input.lane.question
     ~from:tail
     ~memory
+    ~promoted:(promoted ~base_path:env.base_dir input.place memory)
     ~trace:input.asked.trace
     ()
 ;;

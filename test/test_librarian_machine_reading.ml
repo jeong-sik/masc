@@ -510,7 +510,7 @@ let check_redaction ~external_config =
   let q = room_question molting in
   let promo_op =
     Answer.Promote_to_world
-      { refs = [ "m1" ]
+      { refs = [ "m1" ]; replaces = []
       ; scope = "workspace"
       ; claim = "shared config uses " ^ opaque_secret
       ; category = Types.Validated_approach

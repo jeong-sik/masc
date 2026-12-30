@@ -504,7 +504,7 @@ let unanswered_with outcome config (input : Masc.Librarian_ask.input)
   No_answer
     { question =
         { id = question_id
-        ; shown = Range { memory = []; units = [ "u1", span.line ] }
+        ; shown = Range { memory = []; shared = []; units = [ "u1", span.line ] }
         ; basis = Masc.Librarian_log.snapshot_after tail
         ; reach = Masc.Librarian_unread.reach ~passed:[] span Whole
         ; trace = span.through.trace

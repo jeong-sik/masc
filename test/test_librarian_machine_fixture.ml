@@ -361,6 +361,7 @@ let question place (value : Machine.t) : Read_result.question =
             List.mapi
               (fun index fact -> Printf.sprintf "m%d" (index + 1), Types.memory_id fact)
               (Store.memory store).facts
+        ; shared = []
         ; units = [ "u1", span.line ]
         }
   ; shown_memory = None
@@ -441,6 +442,7 @@ let room_question (value : Machine.t) : Masc.Librarian_room_result.question =
       List.mapi
         (fun index fact -> Printf.sprintf "m%d" (index + 1), Types.memory_id fact)
         (Store.memory store).facts
+  ; shared = []
   ; shown_memory = None
   ; basis = Log.snapshot_after (Store.tail store)
   ; trace =

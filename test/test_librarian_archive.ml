@@ -662,7 +662,7 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
     }
   in
   let trigger = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 1 } in
-  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory:shown
+  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory:shown ~promoted:(Some [])
     ~trace:"molt-promo-test" ~molt_trigger:trigger ~category_filter:Types.Constraint () in
   let question = room.question in
   check (list (pair string string)) "the rendered category admits only its source"
@@ -684,12 +684,12 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
     (Some shown_version <> Version.of_fact current_fact);
   let plan =
     Masc.Librarian_plan.of_answer ~keeper:keeper_id
-      ~shown:(Molt { memory = question.memory; trigger })
+      ~shown:(Molt { memory = question.memory; shared = []; trigger })
       ~facts:current.facts ~removed_since:[] ~at:210.0 ~trace_id:question.trace
       { question = question.id
       ; ops =
           [ Promote_to_world
-              { refs = ["m1"]; claim = "shared platform invariant"; category = Types.Validated_approach
+              { refs = ["m1"]; replaces = []; claim = "shared platform invariant"; category = Types.Validated_approach
               ; facets = ["platform"]; scope = "workspace"
               } ]
       ; working_state = Keep

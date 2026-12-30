@@ -29,6 +29,8 @@ type question =
   ; memory : (string * string) list
   (** Short name and Memory id of every fact shown
       ({!Librarian_plan.Room}). *)
+  ; shared : (string * Librarian_plan.shared_fact) list
+  (** Short name of every promotion the answer may replace. *)
   ; shown_memory : Librarian_read_result.shown_memory option
   (** The ordinary fact versions rendered into this question. *)
   ; basis : Digest.digest (** The snapshot the question showed. *)

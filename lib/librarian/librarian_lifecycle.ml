@@ -74,6 +74,7 @@ type world_promotion_receipt =
 
 type world_promotion =
   { source_fact_ids : string list
+  ; replaces : string list
   ; claim : string
   ; category : category
   ; facets : string list
@@ -211,6 +212,7 @@ let world_promotion_receipt_of_json = function
 ;;
 
 let f_source_fact_ids = "source_fact_ids"
+let f_replaces = "replaces"
 let f_claim = wire_field_claim
 let f_category = wire_field_category
 let f_facets = "facets"
@@ -226,6 +228,9 @@ let world_promotion_to_json (p : world_promotion) =
      ; f_facets, `List (List.map (fun f -> `String f) p.facets)
      ; f_scope, `String p.scope
      ]
+     @ (match p.replaces with
+        | [] -> []
+        | _ :: _ as ids -> [ f_replaces, `List (List.map (fun id -> `String id) ids) ])
      @ (match p.receipt with
         | None -> []
         | Some receipt -> [ f_receipt, world_promotion_receipt_to_json receipt ]))
@@ -247,7 +252,9 @@ let decode_string_list field ~validate fields =
 let world_promotion_of_json = function
   | `Assoc fields ->
     let has_receipt = List.mem_assoc f_receipt fields in
+    let has_replaces = List.mem_assoc f_replaces fields in
     let expected = if has_receipt then f_receipt :: world_promotion_fields else world_promotion_fields in
+    let expected = if has_replaces then f_replaces :: expected else expected in
     let* () = exact_field_names_result expected fields in
     let* source_fact_ids =
       decode_string_list f_source_fact_ids
@@ -258,6 +265,20 @@ let world_promotion_of_json = function
       match source_fact_ids with
       | [] -> wire_fail [ Wire_field f_source_fact_ids ] Empty_list
       | _ :: _ -> Ok ()
+    in
+    let* replaces =
+      if not has_replaces
+      then Ok []
+      else
+        let* ids =
+          decode_string_list f_replaces
+            ~validate:(fun id ->
+              if World_memory_types.is_world_fact_id id then Ok id else wire_here (Unknown_token id))
+            fields
+        in
+        match ids with
+        | [] -> wire_fail [ Wire_field f_replaces ] Empty_list
+        | _ :: _ -> Ok ids
     in
     let* claim = wire_string_field f_claim fields in
     let* () =
@@ -294,7 +315,7 @@ let world_promotion_of_json = function
         else Ok (Some receipt)
       else Ok None
     in
-    Ok { source_fact_ids; claim; category; facets; scope; receipt }
+    Ok { source_fact_ids; replaces; claim; category; facets; scope; receipt }
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     wire_here Expected_object
 ;;

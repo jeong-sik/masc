@@ -214,7 +214,7 @@ let test_formation_uses_only_the_captured_generation () =
   in
   let question : Masc.Librarian_read_result.question =
     { id
-    ; shown = Plan.Range { memory = [ "prior", initial_id ]; units = [ "a", first.line; "b", last.line ] }
+    ; shown = Plan.Range { memory = [ "prior", initial_id ]; shared = []; units = [ "a", first.line; "b", last.line ] }
     ; shown_memory = None
     ; personal_sources = []
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
@@ -314,7 +314,7 @@ let test_formation_uses_only_the_captured_generation () =
     { question with
       id = merge_id
     ; shown = Plan.Range { memory = [ "other", Types.memory_id_of_claim predecessor
-                                   ; "current", memory_id ]; units = [ "c", next.line ] }
+                                   ; "current", memory_id ]; shared = []; units = [ "c", next.line ] }
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; reach = { line = next.line; within = Whole
               ; covered = Masc_test_deps.turn_log_mark ~trace_id:trace ~closed_messages:next.closed_messages
@@ -361,14 +361,14 @@ let test_formation_uses_only_the_captured_generation () =
     }
   in
   let memory = Store.memory store in
-  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory ~trace () in
+  let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory ~promoted:(Some []) ~trace () in
   let ref_ = fst (List.find (fun (_, id) -> String.equal memory_id id) room.question.memory) in
   let at = 146. in
-  let plan = Plan.of_answer ~keeper:keeper_id ~shown:(Room { memory = room.question.memory })
+  let plan = Plan.of_answer ~keeper:keeper_id ~shown:(Room { memory = room.question.memory; shared = [] })
     ~facts:memory.facts ~removed_since:[] ~at ~trace_id:trace
     { question = room.question.id
     ; ops = [ Promote_to_world
-        { refs = [ ref_ ]; claim = updated_claim; category = Types.Constraint
+        { refs = [ ref_ ]; replaces = []; claim = updated_claim; category = Types.Constraint
         ; facets = [ "deployment" ]; scope = "workspace" } ]
     ; working_state = Keep
     }

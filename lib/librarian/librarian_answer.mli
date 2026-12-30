@@ -72,6 +72,10 @@ type op =
   | Promote_to_world of
       { refs : string list
       (** At least one supporting local fact name, none repeated. *)
+      ; replaces : string list
+      (** The names, from the question's [shared:] line, of this Keeper's
+          earlier promotions that the new claim takes the place of. Empty for
+          a new promotion, none repeated. *)
       ; scope : string
       ; claim : string
       ; category : category

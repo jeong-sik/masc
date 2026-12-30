@@ -30,17 +30,6 @@ let union_facets ~own ~others =
 
 let is_claim (a : shared_claim) (b : shared_claim) = String.equal a.claim_id b.claim_id
 
-(* The original text fact and independent proposals following its fold are
-   the only identities which can transfer to an identified claim. *)
-let is_text_fact (fact : world_fact) =
-  let matches = String.equal fact.fact_id in
-  matches (fact_id_of_claim ~scope:fact.scope ~claim:fact.claim)
-  || match fact.provenance with
-     | Proposed_by proposal ->
-       matches (fact_id_of_reproposal ~scope:fact.scope ~claim:fact.claim proposal)
-     | Proposed_by_keepers _ -> false
-;;
-
 (* Writes one fact out of the stored one, a promotion, and the facts that fold
    into it. What is stored comes first: it keeps its category and its facets,
    and the fact never stands below itself or a fact it folds. [None], and no
@@ -140,7 +129,7 @@ let new_after_fold db (stored : world_fact) (proposal : proposal) =
       edge.kind = Supersedes && String.equal edge.to_fact_id stored.fact_id) edges
 ;;
 
-let join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~category =
+let join_text ~promotion db ~now ~actor ~(proposal : proposal) ~scope ~claim ~facets ~category =
   let fact_id = fact_id_of_claim ~scope ~claim in
   let* stored = World_memory_rows.fact db ~fact_id in
   let* fact_id, stored =
@@ -155,7 +144,10 @@ let join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~categor
     | Some _ | None -> Ok (fact_id, stored)
   in
   match stored with
-  | Some stored when not (is_active_lifecycle stored.lifecycle) -> Ok None
+  | Some stored when not (is_active_lifecycle stored.lifecycle) ->
+    Log.Server.info "world_memory promotion of %s not written: its fact %s is %s" proposal.keeper_id
+      fact_id (lifecycle_to_string stored.lifecycle);
+    Ok None
   | Some stored when stored.scope <> scope || not (String.equal stored.claim claim) ->
     Error
       (World_memory_db.Invalid_state
@@ -166,9 +158,43 @@ let join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~categor
     |> Result.map (Option.map (fun fact -> fact, []))
 ;;
 
-let apply_one db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write.promotion) =
+(* The facts a promotion takes the place of, or [None] when one of them has
+   another scope or no longer rests on this Keeper alone. The question showed
+   each as such, and a Keeper may have joined it or a write may have ended it
+   since. A promotion that is delivered again finds its facts ended here. *)
+let to_replace db ~keeper_id ~scope ids =
+  let+ stored = each_in_order (fun fact_id -> World_memory_rows.fact db ~fact_id) ids in
+  let alone =
+    List.filter_map
+      (function
+        | Some (fact : world_fact)
+          when fact.scope = scope && World_memory_own_proposals.alone ~keeper_id fact ->
+          Some fact
+        | Some _ | None -> None)
+      stored
+  in
+  if List.compare_lengths alone ids = 0 then Some alone else None
+;;
+
+(* The joined fact may be one of them, or may have folded one already. *)
+let replace db ~now ~actor ~by facts =
+  let+ edges =
+    each_in_order
+      (fun (fact : world_fact) ->
+         let* stored = World_memory_rows.fact db ~fact_id:fact.fact_id in
+         match stored with
+         | Some stored
+           when is_active_lifecycle stored.lifecycle && not (String.equal stored.fact_id by) ->
+           supersede db ~now ~by ~reason:("replaced by " ^ actor) stored |> Result.map Option.some
+         | Some _ | None -> Ok None)
+      facts
+  in
+  List.filter_map Fun.id edges
+;;
+
+let join db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write.promotion) =
   let { World_memory_write.scope; claim; facets } = item.content in
-  let { World_memory_write.source_fact_ids; category; receipt; content = _ } = item in
+  let { World_memory_write.source_fact_ids; category; receipt; content = _; replaces = _ } = item in
   let proposal = { keeper_id; source_fact_ids } in
   let promotion = { World_memory_fact_history.keeper_id; receipt } in
   let shared =
@@ -179,13 +205,30 @@ let apply_one db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write
     let* active = World_memory_rows.facts ~include_inactive:false db in
     let folding =
       List.filter (fun (fact : world_fact) ->
-        fact.scope = scope && is_text_fact fact
+        fact.scope = scope && World_memory_own_proposals.is_text_fact fact
         && Option.exists (is_claim shared) (World_memory_sources.proposed_claim ~shared_claim fact)) active
     in
     join_shared_claim ~promotion db ~now ~actor ~proposal:(Some proposal) ~shared
       ~folding ~scope ~claim ~facets ~category
   | None ->
     join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~category
+;;
+
+let apply_one db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write.promotion) =
+  let* replaced = to_replace db ~keeper_id ~scope:item.content.scope item.replaces in
+  match replaced with
+  | None ->
+    Log.Server.info
+      "world_memory promotion of %s not written: a fact it replaces is not its alone in that scope now (%s)"
+      keeper_id (String.concat " " item.replaces);
+    Ok None
+  | Some replaced ->
+    let* joined = join db ~now ~actor ~keeper_id ~shared_claim item in
+    (match joined with
+     | None -> Ok None
+     | Some ((fact : world_fact), folded) ->
+       let+ edges = replace db ~now ~actor ~by:fact.fact_id replaced in
+       Some (fact, folded @ edges))
 ;;
 
 module Sequences = Set.Make (Int)
@@ -270,7 +313,7 @@ let claims_to_fold ~sources active =
   let scopes = Hashtbl.create 4 in
   let collect groups (fact : world_fact) =
     if is_private_scope fact.scope then groups
-    else if is_text_fact fact then (
+    else if World_memory_own_proposals.is_text_fact fact then (
       match World_memory_sources.proposed_claim ~shared_claim fact with
       | None -> groups
       | Some shared -> add groups ~transfer:true fact shared)

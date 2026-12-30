@@ -44,6 +44,7 @@ type op =
       }
   | Promote_to_world of
       { refs : string list
+      ; replaces : string list
       ; scope : string
       ; claim : string
       ; category : category
@@ -84,6 +85,7 @@ let field_basis = wire_field_basis
 let field_from = "from"
 let field_ref = "ref"
 let field_refs = "refs"
+let field_replaces = "replaces"
 let field_reason = wire_field_reason
 let field_rule_id = "rule_id"
 let field_scope = "scope"
@@ -190,6 +192,7 @@ let op_properties = function
   | Kind_molt -> [ field_refs, names_schema; field_reason, string_schema ]
   | Kind_promote_to_world ->
     [ field_refs, names_schema
+    ; field_replaces, names_schema
     ; field_scope, string_schema
     ; field_claim, string_schema
     ; field_category, string_schema
@@ -277,10 +280,11 @@ let op_to_json op =
       ]
   | Molt { refs; reason } ->
     `Assoc [ tag; field_refs, Json_encode.string_list refs; field_reason, `String reason ]
-  | Promote_to_world { refs; scope; claim; category; facets } ->
+  | Promote_to_world { refs; replaces; scope; claim; category; facets } ->
     `Assoc
       [ tag
       ; field_refs, Json_encode.string_list refs
+      ; field_replaces, Json_encode.string_list replaces
       ; field_scope, `String scope
       ; field_claim, `String claim
       ; field_category, `String (category_to_string category)
@@ -334,12 +338,18 @@ let first_repeated names =
   scan Set_util.StringSet.empty names
 ;;
 
+let unique_names field fields =
+  let* names = names_field field fields in
+  match first_repeated names with
+  | Some name -> wire_fail [ Wire_field field ] (Duplicate_entry name)
+  | None -> Ok names
+;;
+
 let unique_nonempty_refs field fields =
-  let* refs = names_field field fields in
-  match refs, first_repeated refs with
-  | [], _ -> wire_fail [ Wire_field field ] Empty_list
-  | _ :: _, Some name -> wire_fail [ Wire_field field ] (Duplicate_entry name)
-  | _ :: _, None -> Ok refs
+  let* refs = unique_names field fields in
+  match refs with
+  | [] -> wire_fail [ Wire_field field ] Empty_list
+  | _ :: _ -> Ok refs
 ;;
 
 let category_field fields =
@@ -440,11 +450,12 @@ let op_of_json = function
           Ok (Molt { refs; reason })
         | Kind_promote_to_world ->
           let* refs = unique_nonempty_refs field_refs fields in
+          let* replaces = unique_names field_replaces fields in
           let* scope = nonblank_field field_scope fields in
           let* claim = nonblank_field field_claim fields in
           let* category = category_field fields in
           let* facets = names_field field_facets fields in
-          Ok (Promote_to_world { refs; scope; claim; category; facets })))
+          Ok (Promote_to_world { refs; replaces; scope; claim; category; facets })))
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     wire_here Expected_object
 ;;

@@ -1,0 +1,369 @@
+(* A Keeper's promotions, from its Librarian's question to World Memory: what
+   it is shown, what it may replace, and what replacing one leaves stored. The
+   Memory journal and the World database are written by the stores themselves. *)
+
+open Alcotest
+module Machine = Masc.Librarian_machine
+module Store = Masc.Librarian_store
+module Direct = Masc.Librarian_direct
+module Effects = Masc.Librarian_effects
+module Plan = Masc.Librarian_plan
+module Question = Masc.Librarian_question
+module Lifecycle = Masc.Librarian_lifecycle
+module Types = Masc.Keeper_memory_os_types
+module Turn_log = Masc.Keeper_turn_log
+module Turn_store = Masc.Keeper_turn_log_store
+module Own = Masc.World_memory_own_proposals
+module World = Masc.World_memory_types
+module Curator = Masc.World_memory_curator
+
+let keeper_id = "keeper-a"
+let transcript = Types.Observed Types.Transcript
+let id_of = Types.memory_id_of_claim
+
+let turn_log =
+  match Turn_log.Log_id.of_string (String.make 32 'a') with
+  | Some id -> id
+  | None -> fail "the test log id is not 32 hexadecimal characters"
+;;
+
+let mark : Turn_log.mark =
+  { trace = "trace-1"
+  ; closed_messages = 0
+  ; session = ""
+  ; history_bytes = 0
+  ; internal_bytes = 0
+  ; chat_bytes = 0
+  ; external_rows = 0
+  }
+;;
+
+type fixture =
+  { root : string (* the workspace that holds World Memory *)
+  ; place : Machine.place
+  }
+
+let with_fixture f =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:2 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let root = Filename.temp_dir "own-promotions" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root)
+  @@ fun () ->
+  let directory name =
+    let path = Filename.concat root name in
+    Unix.mkdir path 0o700;
+    path
+  in
+  let place : Machine.place =
+    { memory_dir = directory "memory"; turns_dir = directory "turns"; keeper_id }
+  in
+  (match
+     Turn_store.append
+       ~path:(Turn_store.path_for_keepers_dir ~keepers_dir:place.turns_dir ~keeper_id)
+       ~at_end:0
+       (Turn_log.Log_started { id = turn_log; at = 50.0; mark }, [])
+   with
+   | Ok (_ : Turn_store.appended) -> ()
+   | Error (_ : Turn_store.append_error) -> fail "the turn log was not written");
+  f { root; place }
+;;
+
+let write place state ~at change =
+  match Machine.write place state ~at ~by:Effects.Keeper ~trace:"turn" change with
+  | state, Written (_ : Masc.Librarian_log.commit) -> state
+  | ( (_ : Machine.t)
+    , ( Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _
+      | Recovery_required _ | Unavailable _ ) ) -> fail "the Memory write was not committed"
+;;
+
+let remember claim = Direct.Remember { claim; category = Types.Lesson; basis = transcript }
+
+let supersede old claim =
+  Direct.Supersede { old = id_of old; claim; category = Types.Lesson; basis = transcript }
+;;
+
+let booted place = Machine.booted place ~at:100.0 ~lane:None ~last_ask:0 (Machine.boot place ~at:100.0)
+
+let store (state : Machine.t) =
+  match state.state with
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) } -> store
+  | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _ -> fail "the Memory store is not idle"
+;;
+
+let world = function
+  | Ok value -> value
+  | Error error -> fail (Masc.World_memory_db.error_to_string error)
+;;
+
+let promotion ?(replaces = []) ?(scope = "workspace") ~from claim : Lifecycle.world_promotion =
+  { source_fact_ids = List.map id_of from
+  ; replaces
+  ; claim
+  ; category = Types.Lesson
+  ; facets = []
+  ; scope
+  ; receipt = None
+  }
+;;
+
+let promote ?(by = keeper_id) fixture ~now promotion =
+  ignore
+    (world (Curator.process_promotions_sync ~base_path:fixture.root ~now ~keeper_id:by [ promotion ])
+     : Curator.batch_report)
+;;
+
+let active fixture =
+  (world (Masc.World_memory_snapshot.read ~base_path:fixture.root ())).facts
+  |> List.map (fun (fact : World.world_fact) -> fact.claim)
+  |> List.sort String.compare
+;;
+
+let stored fixture fact_id =
+  match
+    world
+      (Masc.World_memory_snapshot.read_fact_with_edges ~include_inactive:true
+         ~reads_fact:(Fun.const true) ~base_path:fixture.root ~fact_id ())
+  with
+  | Some found -> found
+  | None -> failf "World Memory has no fact %s" fact_id
+;;
+
+let own ?(reads_keeper = Fun.const true) fixture state =
+  match
+    Own.read ~reads_keeper ~base_path:fixture.root ~keepers_dir:fixture.place.memory_dir ~keeper_id
+      ~current:(Store.memory (store state)).facts
+  with
+  | Ok own -> own
+  | Error detail -> fail detail
+;;
+
+let text_id claim = World.fact_id_of_claim ~scope:(World.Shared "workspace") ~claim
+
+let lane : Masc.Librarian_memory_lane.question_side =
+  { prompt = "fixture"
+  ; answer_schemas = { range = `Null; item_alone = `Null; room = `Null }
+  ; max_output_tokens = 1024
+  }
+;;
+
+let room state promoted =
+  let store = store state in
+  Question.make_room ~lane ~from:(Store.tail store) ~memory:(Store.memory store) ~promoted
+    ~trace:"trace-1" ()
+;;
+
+let shared_json (room : Question.room) =
+  let label = "shared: " in
+  let line = List.find (String.starts_with ~prefix:label) (String.split_on_char '\n' room.text) in
+  String.sub line (String.length label) (String.length line - String.length label)
+  |> Yojson.Safe.from_string
+;;
+
+let op ?(replaces = []) ?(scope = "workspace") claim : Masc.Librarian_answer.op =
+  Promote_to_world
+    { refs = [ "m1" ]; replaces; scope; claim; category = Types.Lesson; facets = [] }
+;;
+
+let plan state (room : Question.room) ops =
+  Plan.of_answer ~keeper:keeper_id
+    ~shown:(Room { memory = room.question.memory; shared = room.question.shared })
+    ~facts:(Store.memory (store state)).facts ~removed_since:[] ~at:400.0 ~trace_id:"trace-1"
+    { question = room.question.id; ops; working_state = Keep }
+;;
+
+let first = "body is refused by the comment tool"
+let corrected = "the comment tool takes content and refuses body"
+let shared_first = "Send comments without body"
+let shared_corrected = "Send the comment text in content. body is refused"
+
+(* The whole way round: promoted, corrected in the Keeper's own Memory, shown
+   again under the corrected memory, and replaced. *)
+let a_corrected_memory_replaces_its_promotion () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  let state = write fixture.place state ~at:203.0 (supersede first corrected) in
+  let earlier = text_id shared_first in
+  let shown = own fixture state in
+  check (list (list string)) "the promotion now rests on the corrected memory" [ [ id_of corrected ] ]
+    (List.map (fun (own : Own.t) -> own.from) shown);
+  let room = room state (Some shown) in
+  check bool "the model reads its claim, the memory it rests on and a name to replace it by" true
+    (Yojson.Safe.equal
+       (`List
+           [ `Assoc
+               [ "name", `String "w1"
+               ; "scope", `String "workspace"
+               ; "claim", `String shared_first
+               ; "from", `List [ `String "m1" ]
+               ]
+           ])
+       (shared_json room));
+  let replacement =
+    match (plan state room [ op ~replaces:[ "w1" ] shared_corrected ]).effects.promotions with
+    | [ promotion ] -> promotion
+    | promotions -> failf "expected one promotion, got %d" (List.length promotions)
+  in
+  let from_journal =
+    match Lifecycle.world_promotion_of_json (Lifecycle.world_promotion_to_json replacement) with
+    | Ok promotion -> promotion
+    | Error error -> fail (Types.wire_error_to_string error)
+  in
+  check (list string) "the journal keeps what it replaces" [ earlier ] from_journal.replaces;
+  promote fixture ~now:401.0 from_journal;
+  check (list string) "one shared memory says it" [ shared_corrected ] (active fixture);
+  let ended, edges = stored fixture earlier in
+  check string "the earlier one is superseded" "superseded" (World.lifecycle_to_string ended.lifecycle);
+  check (list (pair string string)) "and leads to the one that took its place"
+    [ text_id shared_corrected, earlier ]
+    (List.map (fun (edge : World.world_edge) -> edge.from_fact_id, edge.to_fact_id) edges);
+  let revision () = (fst (stored fixture (text_id shared_corrected))).revision in
+  let before = revision () in
+  promote fixture ~now:402.0 from_journal;
+  check (list string) "delivering it again adds nothing" [ shared_corrected ] (active fixture);
+  check int "and rewrites nothing" before (revision ())
+;;
+
+let another_keepers_support_is_not_ended () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  (* The question was made while the fact was this Keeper's alone. *)
+  let asked = room state (Some (own fixture state)) in
+  promote fixture ~by:"keeper-b" ~now:203.0 (promotion ~from:[ "seen by b" ] shared_first);
+  List.iter (promote fixture ~now:401.0)
+    (plan state asked [ op ~replaces:[ "w1" ] shared_corrected ]).effects.promotions;
+  check (list string) "the fact two Keepers hold stays, and nothing takes its place" [ shared_first ]
+    (active fixture);
+  let next = room state (Some (own fixture state)) in
+  check (list string) "the next question gives it no name" [] (List.map fst next.question.shared);
+  check bool "but still shows it, so it is not promoted again" true
+    (Yojson.Safe.equal
+       (`List
+           [ `Assoc
+               [ "name", `Null
+               ; "scope", `String "workspace"
+               ; "claim", `String shared_first
+               ; "from", `List [ `String "m1" ]
+               ]
+           ])
+       (shared_json next))
+;;
+
+(* Every Keeper's promotion of a ledger claim joins one fact. Ending it would
+   leave the next Keeper's promotion of that claim nowhere to join. *)
+let a_ledger_claims_fact_is_the_ledgers () =
+  let scope = World.Shared "workspace" in
+  let fact fact_id : World.world_fact =
+    { fact_id
+    ; claim = shared_first
+    ; category = Types.Lesson
+    ; facets = []
+    ; scope
+    ; provenance = Proposed_by { keeper_id; source_fact_ids = [ id_of first ] }
+    ; lifecycle = Working
+    ; revision = 1
+    ; created_seq = 1
+    ; updated_seq = 1
+    }
+  in
+  let replaceable fact_id =
+    Own.select ~keeper_id ~held:Option.some [ fact fact_id ]
+    |> List.map (fun (own : Own.t) -> own.replaceable)
+  in
+  check (list bool) "a fact known by its text" [ true ] (replaceable (text_id shared_first));
+  check (list bool) "the fact of a ledger claim" [ false ]
+    (replaceable (World.fact_id_of_shared_claim ~scope ~claim_id:"claim-1"))
+;;
+
+let a_name_is_replaced_once_and_only_if_shown () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  let room = room state (Some (own fixture state)) in
+  let plan =
+    plan state room
+      [ op ~replaces:[ "w9" ] "names nothing shown"
+      ; op ~replaces:[ "w1" ] shared_corrected
+      ; op ~replaces:[ "w1" ] "names it a second time"
+      ; op "replaces nothing"
+      ]
+  in
+  check (list string) "the others still go" [ shared_corrected; "replaces nothing" ]
+    (List.map (fun (p : Lifecycle.world_promotion) -> p.claim) plan.effects.promotions);
+  check (list (pair int string)) "each refused alone, with its reason"
+    [ 0, Effects.why_not_kind Unknown_ref; 2, Effects.why_not_kind Ref_used_twice ]
+    (List.map (fun (number, why, _) -> number, Effects.why_not_kind why) plan.effects.not_applied)
+;;
+
+(* Everybody reads what was shared with the workspace. A correction only this
+   Keeper reads would end it for the others and give them nothing. *)
+let a_replacement_keeps_the_scope () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  let narrower = "keeper:" ^ keeper_id in
+  let room = room state (Some (own fixture state)) in
+  let plan = plan state room [ op ~replaces:[ "w1" ] ~scope:narrower shared_corrected ] in
+  check int "the answer promotes nothing" 0 (List.length plan.effects.promotions);
+  check int "and the journal says one op was left out" 1 (List.length plan.effects.not_applied);
+  promote fixture ~now:401.0
+    (promotion ~replaces:[ text_id shared_first ] ~scope:narrower ~from:[ first ] shared_corrected);
+  check (list string) "nor does the write end it" [ shared_first ] (active fixture)
+;;
+
+(* A joined fact shows the last proposer's wording. *)
+let wording_of_a_keeper_it_may_not_read_is_left_out () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  promote fixture ~now:202.0 (promotion ~from:[ first ] shared_first);
+  promote fixture ~now:203.0 (promotion ~from:[ first ] "Mine alone");
+  promote fixture ~by:"keeper-b" ~now:204.0 (promotion ~from:[ "seen by b" ] shared_first);
+  let claims reads_keeper =
+    own ~reads_keeper fixture state
+    |> List.map (fun (own : Own.t) -> own.claim)
+    |> List.sort String.compare
+  in
+  check (list string) "a reader of both sees both" [ "Mine alone"; shared_first ]
+    (claims (Fun.const true));
+  check (list string) "a reader of itself alone sees its own" [ "Mine alone" ]
+    (claims (String.equal keeper_id))
+;;
+
+let unread_promotions_are_not_shown_as_none () =
+  with_fixture
+  @@ fun fixture ->
+  let state = write fixture.place (booted fixture.place) ~at:201.0 (remember first) in
+  check bool "none were made" true (Yojson.Safe.equal (`List []) (shared_json (room state (Some []))));
+  let unread = room state None in
+  check bool "they could not be read" true (Yojson.Safe.equal `Null (shared_json unread));
+  check (list string) "and none can be replaced" [] (List.map fst unread.question.shared)
+;;
+
+let () =
+  run "world_memory_own_proposals"
+    [ ( "replace"
+      , [ test_case "a corrected memory replaces its promotion" `Quick
+            a_corrected_memory_replaces_its_promotion
+        ; test_case "another Keeper's support is not ended" `Quick another_keepers_support_is_not_ended
+        ; test_case "a ledger claim's fact is the ledger's" `Quick a_ledger_claims_fact_is_the_ledgers
+        ; test_case "a name is replaced once and only if shown" `Quick
+            a_name_is_replaced_once_and_only_if_shown
+        ; test_case "a replacement keeps the scope" `Quick a_replacement_keeps_the_scope
+        ; test_case "wording of a Keeper it may not read is left out" `Quick
+            wording_of_a_keeper_it_may_not_read_is_left_out
+        ; test_case "unread promotions are not shown as none" `Quick
+            unread_promotions_are_not_shown_as_none
+        ] )
+    ]
+;;

@@ -38,6 +38,7 @@ type promotion = private
   { content : content
   ; category : Keeper_memory_os_types.category
   ; source_fact_ids : string list
+  ; replaces : string list
   ; receipt : Librarian_lifecycle.world_promotion_receipt option
   }
 

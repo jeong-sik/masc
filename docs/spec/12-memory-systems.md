@@ -834,8 +834,18 @@ World proposals are never counted as Curator classifications. Its briefing body
 is available on demand via `view=briefing`. World Memory lists visible
 facts by lifecycle and latest write within a lifecycle. A `Canonical`
 label can come from a joint Keeper proposal. It does not prove the
-underlying claim. When a Librarian question includes memory, it may
-also include a preview of readable canonical facts and resource counts.
+underlying claim. When a Librarian question includes memory, its
+`shared:` line lists the active World facts this Keeper proposed that rest
+on a memory the question shows. A cited memory that was merged, revised or
+superseded since is followed to the one that took its place. A fact has a
+name when it is this Keeper's to replace: the Keeper is its one proposer,
+it is still `Working`, and no ledger claim owns it. `promote_to_world`
+names such facts in `replaces`, and World Memory stores the new fact and
+supersedes the named ones in one transaction. If another Keeper or the
+ledger took one over since the question, the promotion is not written.
+The line is `null` when the promotions could not be read.
+
+The question may also include a preview of readable canonical facts and resource counts.
 It pairs each claim with its scope, the two inputs that identify a
 possible duplicate. A promotion cites local memory names.
 The 4 KiB limit covers the entire `world_index:` line, including the

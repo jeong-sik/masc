@@ -56,7 +56,7 @@ let proposals : (Answer.op * Answer.mode list) list =
     , [ Reading; Cleanup ] )
   ; Molt { refs = [ "m6" ]; reason = "compaction epoch advanced" }, [ Cleanup ]
   ; ( Promote_to_world
-        { refs = [ "m1" ]
+        { refs = [ "m1" ]; replaces = [ "w1"; "w2" ]
         ; scope = "workspace"
         ; claim = "shared port policy is 8935"
         ; category = Types.Constraint

@@ -762,7 +762,7 @@ let reach : Read_result.reach =
 
 let question : Read_result.question =
   { id = question_id
-  ; shown = Range { memory = []; units = [ "u1", reach.line ] }
+  ; shown = Range { memory = []; shared = []; units = [ "u1", reach.line ] }
   ; shown_memory = None
   ; personal_sources = []
   ; basis = Agent_core.Checkpoint_objects.digest_of_bytes "the snapshot the question saw"
@@ -951,7 +951,7 @@ let test_a_clear_ends_the_working_state () =
     let store = reading () in
     let reach = past conversation in
     let question =
-      { question with reach; shown = Range { memory = []; units = [ "u1", reach.line ] } }
+      { question with reach; shown = Range { memory = []; shared = []; units = [ "u1", reach.line ] } }
     in
     match
       Store.commit_read store ~at:203.0 ~question ~slot:fast
@@ -2550,7 +2550,7 @@ let test_answer_inherits_the_right_span () =
     let at = 202. in
     let facts = (Store.memory store).facts in
     let memory = List.mapi (fun i fact -> "m" ^ string_of_int (i + 1), Types.memory_id fact) facts in
-    let question = { question with shown = Range { memory; units = ["u1", reach.line] } } in
+    let question = { question with shown = Range { memory; shared = []; units = ["u1", reach.line] } } in
     let plan = Plan.of_answer ~keeper:keeper_id ~shown:(Read question.shown) ~facts
         ~removed_since:[] ~at ~trace_id:question.trace { question = question.id; ops = [op]; working_state = Keep } in
     let added = List.hd plan.effects.added in

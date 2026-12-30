@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -57,7 +58,8 @@ describe('what each account may do with a Keeper', () => {
     authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin', csrfToken: 'csrf-admin' })
     const paths: string[] = []
     const urls: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
       const url = new URL(String(input), 'http://localhost')
       paths.push(url.pathname)
       urls.push(url.toString())
@@ -76,7 +78,7 @@ describe('what each account may do with a Keeper', () => {
         return Response.json(keeperSandboxFoundGqlBody({ keeper: 'alice-personal', backend: 'docker' }))
       }
       if (url.pathname === '/api/v1/keepers/alice-personal/shutdown') {
-        return Response.json({ ok: true, action: 'shutdown', name: 'alice-personal' })
+        return Response.json({ ok: true, action: 'shutdown', name: 'alice-personal', already_absent: true })
       }
       return Response.json({ ok: true })
     }))

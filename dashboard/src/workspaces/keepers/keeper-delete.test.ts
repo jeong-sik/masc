@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream } from '../../core/observer'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
 import { screenShortSide, viewportWidth } from '../../shell/shell-state'
@@ -27,6 +28,7 @@ import { KeeperHeader } from './keeper-header'
 
 beforeEach(() => {
   resetAuthStateForTests()
+  resourceCache.clearAll()
   bumpSessionEpoch()
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-delete' })
 })
@@ -89,6 +91,7 @@ it.each([
     let reads = 0
     let posts = 0
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
       const url = String(input)
       const path = new URL(url, 'http://localhost').pathname
       if (path === '/api/v1/auth/events') {
@@ -172,6 +175,7 @@ function deleting(
   const posts: unknown[] = []
   const reads = vi.fn(read)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
     const path = new URL(String(input), 'http://localhost').pathname
     if (path === '/api/v1/dashboard/agents/purge') {
       posts.push(JSON.parse(String(init?.body)))
@@ -206,7 +210,10 @@ function deleting(
     expect(asksBeforeClosing()).toBe(true)
     expect(keeperChatDraft(scope).text.peek()).toBe('half a message')
     expect(keeperEdits('alpha')[instructions.full_key]?.text).toBe('half a sentence')
-    expect(posts).toEqual([{ agent_name: 'alpha', expected_target_kind: 'keeper' }])
+    expect(posts).toEqual([{
+      agent_name: 'alpha', expected_target_kind: 'keeper',
+      expected_workspace: { base_path: '/room', masc_root: '/room/.masc' },
+    }])
   }
   return { view, onDeleted, posts, reads, scope, draft, checkPending }
 }

@@ -178,7 +178,7 @@ let kept_audits : Yojson.Safe.t list File_version_cache.Strict.t =
 
 let read_json_file_uncached path =
   match
-    try Ok (Unix.openfile path [ Unix.O_RDONLY ] 0) with
+    try Ok (Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0) with
     | Unix.Unix_error (Unix.ENOENT, _, _) -> Error `Missing
     | Unix.Unix_error (code, fn, arg) ->
       Error (`Message (unix_error_message path fn arg code))
@@ -186,7 +186,14 @@ let read_json_file_uncached path =
   | Error `Missing -> Ok None
   | Error (`Message msg) -> Error msg
   | Ok fd ->
-    let ic = Unix.in_channel_of_descr fd in
+    let ic =
+      match Unix.in_channel_of_descr fd with
+      | ic -> ic
+      | exception exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        (try Unix.close fd with Unix.Unix_error _ -> ());
+        Printexc.raise_with_backtrace exn backtrace
+    in
     Fun.protect
       ~finally:(fun () -> close_in_noerr ic)
       (fun () ->

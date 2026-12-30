@@ -117,7 +117,15 @@ let read_agent_record config path =
   | Memory _, None -> Error "agent path is outside the configured backend"
   | FileSystem _, _ ->
     try
-      let channel = Unix.in_channel_of_descr (Unix.openfile path [Unix.O_RDONLY] 0) in
+      let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+      let channel =
+        match Unix.in_channel_of_descr fd with
+        | channel -> channel
+        | exception exn ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          (try Unix.close fd with Unix.Unix_error _ -> ());
+          Printexc.raise_with_backtrace exn backtrace
+      in
       Fun.protect ~finally:(fun () -> close_in_noerr channel)
         (fun () -> decode (Yojson.Safe.from_channel channel))
     with

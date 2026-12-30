@@ -107,6 +107,66 @@ let test_int_param_reads_both_signs_and_rejects_the_rest () =
        check_read raw (Error "utc_offset_min must be an integer") (read (Some raw)))
     [ "abc"; ""; "-"; "--3"; "+5"; "3.5"; "0x10"; "1_000"; " 5 "; "99999999999999999999" ]
 
+let duplicate_error =
+  testable
+    (fun fmt (`Duplicate key) -> Format.fprintf fmt "`Duplicate %S" key)
+    (fun (`Duplicate a) (`Duplicate b) -> String.equal a b)
+
+let test_query_params_and_single_query_param () =
+  let check_pairs = check (list (pair string string)) in
+  let check_single = check (result (option string) duplicate_error) in
+
+  let empty_req = make_req "/callback" in
+  check_pairs "no query" [] (Masc.Server_utils.query_params empty_req);
+  check_single "absent key" (Ok None)
+    (Masc.Server_utils.single_query_param empty_req "code");
+
+  let blank_query = make_req "/callback?#frag" in
+  check_pairs "empty query before fragment" []
+    (Masc.Server_utils.query_params blank_query);
+
+  let req =
+    make_req
+      "/callback?error_description=access+denied%21&scope=a%2Bb&&flag&my+key=v%3D1#ignored=2"
+  in
+  check_pairs "decodes plus, percent-escapes, bare keys, skips empty segments and fragment"
+    [ ("error_description", "access denied!")
+    ; ("scope", "a+b")
+    ; ("flag", "")
+    ; ("my key", "v=1")
+    ]
+    (Masc.Server_utils.query_params req);
+  check_single "plus decoded to space"
+    (Ok (Some "access denied!"))
+    (Masc.Server_utils.single_query_param req "error_description");
+  check_single "percent-encoded plus stays literal plus"
+    (Ok (Some "a+b"))
+    (Masc.Server_utils.single_query_param req "scope");
+  check_single "bare key returns empty string"
+    (Ok (Some ""))
+    (Masc.Server_utils.single_query_param req "flag");
+  check_single "plus decoded in key"
+    (Ok (Some "v=1"))
+    (Masc.Server_utils.single_query_param req "my key");
+  check_single "fragment is ignored"
+    (Ok None)
+    (Masc.Server_utils.single_query_param req "ignored");
+
+  let dup_req =
+    make_req "/callback?code=c1&iss=https://a.example&iss=https://b.example"
+  in
+  check_single "unique key alongside duplicate key still succeeds"
+    (Ok (Some "c1"))
+    (Masc.Server_utils.single_query_param dup_req "code");
+  check_single "duplicate literal key rejected"
+    (Error (`Duplicate "iss"))
+    (Masc.Server_utils.single_query_param dup_req "iss");
+
+  let encoded_dup_req = make_req "/callback?code=c1&%63ode=c2" in
+  check_single "duplicate percent-encoded key rejected"
+    (Error (`Duplicate "code"))
+    (Masc.Server_utils.single_query_param encoded_dup_req "code")
+
 let () =
   run "server_utils_bounded_cache"
     [ ( "evict_oldest_if_full"
@@ -121,5 +181,7 @@ let () =
         ; test_case "typed query params" `Quick test_typed_query_params
         ; test_case "integers read both signs and reject the rest" `Quick
             test_int_param_reads_both_signs_and_rejects_the_rest
+        ; test_case "query_params and single_query_param decode plus and reject duplicates"
+            `Quick test_query_params_and_single_query_param
         ] )
     ]

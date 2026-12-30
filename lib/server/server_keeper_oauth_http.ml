@@ -98,43 +98,6 @@ let respond_page ?status ?completion reqd ~title ~heading ~detail =
   Http.Response.html ?status ~headers body reqd
 ;;
 
-let query_params_of_request (request : Httpun.Request.t) =
-  let target = request.Httpun.Request.target in
-  match String.index_opt target '?' with
-  | None -> []
-  | Some qpos ->
-    let after_q = qpos + 1 in
-    let end_pos =
-      match String.index_from_opt target after_q '#' with
-      | Some hpos -> hpos
-      | None -> String.length target
-    in
-    if after_q >= end_pos then []
-    else
-      let decode s =
-        Uri.pct_decode
-          (if String.contains s '+' then String.map (function '+' -> ' ' | c -> c) s else s)
-      in
-      String.sub target after_q (end_pos - after_q)
-      |> String.split_on_char '&'
-      |> List.filter_map (fun part ->
-           if String.equal part "" then None
-           else
-             match String.index_opt part '=' with
-             | Some eq ->
-               Some
-                 ( decode (String.sub part 0 eq)
-                 , decode (String.sub part (eq + 1) (String.length part - eq - 1)) )
-             | None -> Some (decode part, ""))
-;;
-
-let single_param params name =
-  match List.filter_map (fun (k, v) -> if String.equal k name then Some v else None) params with
-  | [] -> Ok None
-  | [ value ] -> Ok (Some value)
-  | _ :: _ :: _ -> Error name
-;;
-
 (* Who else uses the login, and who was to and does not. *)
 let about_sharing = function
   | None -> []
@@ -165,8 +128,7 @@ let about_sharing = function
 ;;
 
 let handle_callback ~clock request reqd =
-  let params = query_params_of_request request in
-  let single name = single_param params name in
+  let single = Server_utils.single_query_param request in
   match Server_auth.current_server_state () with
   | None ->
     respond_page ~status:`Service_unavailable reqd ~title:"masc"
@@ -176,10 +138,10 @@ let handle_callback ~clock request reqd =
     let config = Mcp_server.workspace_config state in
     (match single "error", single "code", single "state", single "iss" with
      (* RFC 6749 §3.1 & RFC 9207 §2 forbid duplicate OAuth callback parameters. *)
-     | Error _, _, _, _
-     | _, Error _, _, _
-     | _, _, Error _, _
-     | _, _, _, Error _ ->
+     | Error (`Duplicate _), _, _, _
+     | _, Error (`Duplicate _), _, _
+     | _, _, Error (`Duplicate _), _
+     | _, _, _, Error (`Duplicate _) ->
        respond_page ~status:`Bad_request reqd ~title:"masc"
          ~heading:"This callback is malformed"
          ~detail:
@@ -200,7 +162,7 @@ let handle_callback ~clock request reqd =
        let base_detail =
          match single "error_description" with
          | Ok (Some description) -> description
-         | Ok None | Error _ -> provider_error
+         | Ok None | Error (`Duplicate _) -> provider_error
        in
        let detail =
          if cimd_fell_back then

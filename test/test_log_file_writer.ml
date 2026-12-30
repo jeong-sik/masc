@@ -429,7 +429,124 @@ let test_failed_restore_disables_previous_directory () =
   check bool "no directory remains configured" true (Yojson.Safe.Util.member "dir" sink = `Null)
 ;;
 
+let rec read_ignoring_eintr fd buf off len =
+  match Unix.read fd buf off len with
+  | n -> n
+  | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+    read_ignoring_eintr fd buf off len
+;;
+
+let rec write_ignoring_eintr fd buf off len =
+  match Unix.write fd buf off len with
+  | n -> n
+  | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+    write_ignoring_eintr fd buf off len
+;;
+
+let rec select_ignoring_eintr readers timeout =
+  match Unix.select readers [] [] timeout with
+  | result -> result
+  | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+    select_ignoring_eintr readers timeout
+;;
+
+let rec waitpid_ignoring_eintr pid =
+  match Unix.waitpid [] pid with
+  | result -> result
+  | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+    waitpid_ignoring_eintr pid
+;;
+
+let run_cloexec_child () =
+  let ready = Bytes.of_string "R" in
+  ignore (write_ignoring_eintr Unix.stdout ready 0 1 : int);
+  let hold = Bytes.create 1 in
+  (try ignore (read_ignoring_eintr Unix.stdin hold 0 1 : int) with
+   | Unix.Unix_error _ -> ());
+  exit 0
+;;
+
+(* The daily log sink FD must be opened with [O_CLOEXEC] so child processes
+   spawned by the server do not inherit a writable descriptor to it. A FIFO
+   proves this behaviorally: after the parent switches away from the FIFO and
+   closes its own sink channel, the FIFO reader sees EOF only if the live child
+   process does not hold the write FD open. *)
+let test_log_sink_fd_is_not_inherited_by_child_process () =
+  silence_console ();
+  let dir = Filename.temp_dir "masc-log-cloexec-" "" in
+  open_file_sink ~identity_recheck_interval_s:0.0 dir;
+  let path = sink_file dir in
+  Unix.rename path (Filename.concat dir "previous-sink");
+  Unix.mkfifo path 0o600;
+  let fifo_reader =
+    Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0
+  in
+  let hold_r, hold_w = Unix.pipe ~cloexec:true () in
+  let ready_r, ready_w = Unix.pipe ~cloexec:true () in
+  let hold_r_open = ref true in
+  let hold_w_open = ref true in
+  let ready_w_open = ref true in
+  let close_once fd flag =
+    if !flag then (
+      flag := false;
+      Unix.close fd)
+  in
+  let child_pid = ref None in
+  Fun.protect
+    ~finally:(fun () ->
+      close_once hold_r hold_r_open;
+      close_once hold_w hold_w_open;
+      close_once ready_w ready_w_open;
+      (match !child_pid with
+       | Some pid -> ignore (waitpid_ignoring_eintr pid : int * Unix.process_status)
+       | None -> ());
+      Unix.close ready_r;
+      Unix.close fifo_reader)
+    (fun () ->
+      emit "cloexec-probe";
+      let pid =
+        Unix.create_process
+          Sys.executable_name
+          [| Sys.executable_name; "--cloexec-child" |]
+          hold_r
+          ready_w
+          Unix.stderr
+      in
+      child_pid := Some pid;
+      close_once hold_r hold_r_open;
+      close_once ready_w ready_w_open;
+      let ready_buf = Bytes.create 1 in
+      bounded 10.0 "child signals post-exec readiness" (fun () ->
+        let n = read_ignoring_eintr ready_r ready_buf 0 1 in
+        check int "child wrote readiness byte" 1 n;
+        check char "readiness byte" 'R' (Bytes.get ready_buf 0));
+      open_file_sink (Filename.temp_dir "masc-log-cloexec-next-" "");
+      let drained = Buffer.create 256 in
+      let chunk = Bytes.create 4096 in
+      let rec drain_to_eof () =
+        match select_ignoring_eintr [ fifo_reader ] 5.0 with
+        | [], _, _ ->
+          fail "child process inherited the log sink FD (FIFO never reached EOF)"
+        | _ :: _, _, _ ->
+          (match read_ignoring_eintr fifo_reader chunk 0 (Bytes.length chunk) with
+           | 0 -> ()
+           | n ->
+             Buffer.add_subbytes drained chunk 0 n;
+             drain_to_eof ())
+      in
+      drain_to_eof ();
+      check (list string) "probe record was written through the FIFO sink"
+        [ "cloexec-probe" ]
+        (our_messages (lines_of (Buffer.contents drained)));
+      close_once hold_w hold_w_open;
+      let _, status = waitpid_ignoring_eintr pid in
+      child_pid := None;
+      check bool "child exited cleanly" true (status = Unix.WEXITED 0))
+;;
+
 let () =
+  if Array.length Sys.argv = 2 && String.equal Sys.argv.(1) "--cloexec-child"
+  then run_cloexec_child ();
   run
     "log_file_writer"
     [ ( "file sink writer"
@@ -478,6 +595,8 @@ let () =
             (test_failed_reconfiguration_retries_intended_directory ~queued:true)
         ; test_case "failed restore disables previous directory" `Quick
             test_failed_restore_disables_previous_directory
+        ; test_case "log sink FD is not inherited by child process" `Quick
+            test_log_sink_fd_is_not_inherited_by_child_process
         ] )
     ]
 ;;

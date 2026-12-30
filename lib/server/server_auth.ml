@@ -5,13 +5,6 @@ let is_loopback_host = Host_address.is_loopback_host
 
 let is_unspecified_host = Host_address.is_unspecified_host
 
-let bearer_token_from_header value =
-  let prefix_len = 7 in (* String.length "Bearer " *)
-  if String.length value > prefix_len
-     && String_util.starts_with_ci ~prefix:"Bearer " value
-  then Some (String.sub value prefix_len (String.length value - prefix_len))
-  else None
-
 let authorization_header_name = Server_auth_context.authorization_header_name
 let internal_token_header_name = Server_auth_context.internal_token_header_name
 
@@ -28,9 +21,7 @@ let request_auth_credential_from_request request =
     Httpun.Headers.get request.Httpun.Request.headers internal_token_header_name
   in
   let bearer =
-    Option.bind
-      (Option.bind authorization bearer_token_from_header)
-      (fun token -> String_util.option_trim (Some token))
+    Option.bind authorization Authz_credential_presentation.bearer_token
   in
   match bearer with
   | Some token -> Parsed_credential token

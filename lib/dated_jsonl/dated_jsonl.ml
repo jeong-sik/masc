@@ -1268,7 +1268,7 @@ let collect_matching_files ?(offset = 0) t n ~month_is_in_range
              then begin
                let path = Filename.concat month_path d in
                let open_input path =
-                 match Unix.openfile path [ Unix.O_RDONLY ] 0 with
+                 match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
                  | descriptor -> Ok (input_channel_of_descriptor descriptor)
                  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error ()
                in

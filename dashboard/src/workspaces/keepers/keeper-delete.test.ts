@@ -1,10 +1,10 @@
-// @vitest-environment happy-dom
+// @vitest-environment jsdom
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
-import { viewportWidth } from '../../shell/shell-state'
+import { screenShortSide, viewportWidth } from '../../shell/shell-state'
 import {
   isKeepersRosterGqlUrl,
   isKeepersTurnsGqlUrl,
@@ -65,12 +65,19 @@ const inventory = (operations: unknown[] = [], configuration: unknown[] = []) =>
   operations, configuration_removals: configuration, errors: [], configuration_errors: [],
 })
 
-it.each(['delivered', 'delivery_failed'] as const)(
-  'checks deletion records on the phone after the Keeper header disappears (%s)',
-  async (outcome) => {
+it.each([
+  { width: 390, outcome: 'delivered' },
+  { width: 390, outcome: 'delivery_failed' },
+  { width: 1280, outcome: 'delivered' },
+  { width: 1280, outcome: 'delivery_failed' },
+] as const)(
+  'checks deletion records after the Keeper header disappears ($outcome, $width)',
+  async ({ width, outcome }) => {
     const originalWidth = viewportWidth.peek()
-    viewportWidth.value = 390
-    resetRouterForTests('/keepers/alpha/chat')
+    const originalShortSide = screenShortSide.peek()
+    screenShortSide.value = null
+    viewportWidth.value = width
+    resetRouterForTests('/keepers/alpha/memory')
     const keeper = makeRosterKeeper({ name: 'alpha' })
     const scope = keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())
     const draft = keeperChatDraft(scope)
@@ -90,13 +97,17 @@ it.each(['delivered', 'delivery_failed'] as const)(
         })
       }
       if (isKeepersRosterGqlUrl(url, init)) {
-        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: 'room', keepers: rows }))
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: 'room', total: rows.length, keepers: rows }))
       }
       if (isKeepersTurnsGqlUrl(url, init)) {
         return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'room', keepers: [] }))
       }
       if (path === '/api/v1/dashboard/agents/purge') {
         posts++
+        records = inventory([{
+          completed: false, can_retry: false, phase: 'joining_lanes', failure: null,
+          operation: { keeper_name: 'alpha', operation_id: 'op-1', phase: { kind: 'joining_lanes' } },
+        }])
         return Response.json(accepted, { status: 202 })
       }
       if (path === '/api/v1/dashboard/keepers/deletions') {
@@ -108,7 +119,7 @@ it.each(['delivered', 'delivery_failed'] as const)(
     const stream = startObserverStream({ autoReconnect: false })
     try {
       await vi.waitFor(() => expect(observerConnected.peek()).toBe(true))
-      const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat"
+      const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="alpha" entityTab="memory"
         onNavigate=${navigate} onInspect=${vi.fn()} />`)
       const actions = await view.findByTestId('keeper-actions-menu')
       await vi.waitFor(() => expect(reads).toBe(1))
@@ -118,24 +129,29 @@ it.each(['delivered', 'delivery_failed'] as const)(
       fireEvent.click(view.getByRole('button', { name: '영구 삭제 실행' }))
       await vi.waitFor(() => expect(reads).toBe(2))
 
+      await view.findByTestId('keeper-delete-pending')
       rows = []
+      if (outcome === 'delivery_failed') records = inventory([runtime(outcome)])
       observer?.enqueue(new TextEncoder().encode('data: {"type":"keeper_roster_changed"}\n\n'))
       await vi.waitFor(() => expect(view.queryByTestId('keeper-actions-menu')).toBeNull())
-      expect(draft.text.peek()).toBe('unsent message')
+      await vi.waitFor(() => expect(reads).toBe(3))
+      expect(keeperChatDraft(scope).text.peek()).toBe('unsent message')
       expect(navigate).not.toHaveBeenCalled()
       const panel = view.getByTestId('keeper-deletions')
-      expect(panel.closest('.kp-stage')).not.toBeNull()
-
-      records = inventory([runtime(outcome)])
-      fireEvent.click(within(panel).getByRole('button', { name: '다시 불러오기' }))
-      if (outcome === 'delivered') {
-        await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/keepers'))
-        expect(draft.text.peek()).toBe('')
-      } else {
+      expect(panel.closest(width === 390 ? '.kp-stage' : 'aside')).not.toBeNull()
+      const again = within(panel).getByRole('button', { name: '삭제 기록 다시 확인' })
+      await vi.waitFor(() => expect(again.hasAttribute('disabled')).toBe(false))
+      if (outcome === 'delivery_failed') {
         await within(panel).findByRole('button', { name: '남은 정리 재시도' })
-        expect(draft.text.peek()).toBe('unsent message')
+        expect(keeperChatDraft(scope).text.peek()).toBe('unsent message')
         expect(navigate).not.toHaveBeenCalled()
       }
+      records = inventory([runtime('delivered')])
+      fireEvent.click(again)
+      await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/keepers'))
+      expect(keeperChatDraft(scope).text.peek()).toBe('')
+      expect(view.queryByTestId('keeper-delete-pending')).toBeNull()
+      expect(reads).toBe(4)
       expect(posts).toBe(1)
     } finally {
       cleanup()
@@ -143,6 +159,7 @@ it.each(['delivered', 'delivery_failed'] as const)(
       resourceCache.clearAll()
       resetRouterForTests()
       viewportWidth.value = originalWidth
+      screenShortSide.value = originalShortSide
     }
   },
 )
@@ -160,7 +177,9 @@ function deleting(
       posts.push(JSON.parse(String(init?.body)))
       return Response.json(receipt, { status })
     }
-    if (path === '/api/v1/dashboard/keepers/deletions') return reads()
+    if (path === '/api/v1/dashboard/keepers/deletions') {
+      return posts.length === 0 ? Response.json(inventory()) : reads()
+    }
     return Response.json({})
   }))
   const keeper = keeperRosterRows([{ name: 'alpha', ownership: { kind: 'operator' } }])[0]!
@@ -172,7 +191,10 @@ function deleting(
 
   const onDeleted = vi.fn()
   const view = render(html`
-    <${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${onDeleted} />
+    <div>
+      <${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} />
+      <${KeeperDeletionRecords} onCompleted=${onDeleted} />
+    </div>
   `)
   fireEvent.click(view.getByTestId('keeper-actions-menu'))
   fireEvent.click(view.getByRole('menuitem', { name: /^삭제/ }))
@@ -200,7 +222,7 @@ it.each([
   const { view, checkPending, reads } = deleting(receipt, () => Response.json(inventory()), status)
   await view.findAllByRole('alert')
   checkPending()
-  expect(reads).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1))
 })
 
 it.each([

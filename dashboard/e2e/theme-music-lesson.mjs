@@ -59,6 +59,45 @@ async function checkViews(page, app, width) {
 // Few buttons at first. One that is taken out stays, and one that is on is not hidden.
 async function checkChoice(app, { el, directory }) {
   const metronome = el('metronome')
+  const page=app.page()
+  const survey={}
+  const options=[['Shift+Tab','Tab'], ['Alt+Shift+Tab','Alt+Tab']]
+  // Establish the runner's keyboard policy outside the app. The button
+  // has no tabindex or script. Test both directions independently.
+  const context=await page.context().browser().newContext()
+  try {
+    const plain=await context.newPage()
+    await plain.setContent('<input id="before"><button id="switch">Switch</button><input id="after">')
+    for(const [key,next] of options) {
+      const go=async (start,stroke)=>{
+        await plain.locator('#'+start).focus()
+        await plain.keyboard.press(stroke)
+        return await plain.evaluate(()=>document.activeElement.id)
+      }
+      survey[key]=[await go('after',key),await go('before',next)]
+    }
+    await plain.setContent('<input type="range" id="seek"><button id="toggle">Pulse</button><details><summary id="menu">Open</summary><input type="checkbox"></details><input id="after">')
+    for(const [back,forward] of options){
+      for(const [source,key] of [['menu',back],['seek',forward]]){
+        await plain.locator('#'+source).focus()
+        await plain.keyboard.press(key)
+        console.info('CHOICE_HTML '+JSON.stringify({source,key,arrive:await plain.evaluate(()=>document.activeElement.id)}))
+      }
+    }
+  } finally { await context.close() }
+  await page.bringToFront()
+  console.info('CHOICE_NATIVE '+JSON.stringify(survey))
+  await metronome.evaluate(button => {
+    const log = [], menu = button.closest('.music-studio').querySelector('[data-el=toolChoice]')
+    const key = node => node && (node.dataset?.el || node.localName)
+    for (const event of ['keydown','keyup','focusin','focusout','click','mousedown','pointerdown','toggle']) {
+      document.addEventListener(event, e => {
+        if (e.target !== button && !menu.contains(e.target) && !(e.relatedTarget instanceof Node && menu.contains(e.relatedTarget)) && button !== e.relatedTarget) return
+        log.push([Math.round(performance.now()), e.type, key(e.target), e.key, e.detail, key(document.activeElement), e.relatedTarget && key(e.relatedTarget), button.matches(':focus-visible'),button.matches(':focus'),button.classList.contains('is-away'),button.getAttribute('aria-pressed'),menu.open])
+      }, true)
+    }
+    window.choiceTrace = log
+  })
   assert(!await metronome.isVisible())
   await takeOut(app, 'metronome')
   await metronome.click()
@@ -75,6 +114,7 @@ async function checkChoice(app, { el, directory }) {
   await choice.locator('summary').press('Escape')
   await metronome.press('Enter')
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
+  console.info('CHOICE_TRACE '+JSON.stringify(await metronome.evaluate(button => ({log:window.choiceTrace,active:document.activeElement.tagName,nativeFocus:button.matches(':focus-visible'),focus:document.activeElement===button,outline:getComputedStyle(button).outlineStyle,display:getComputedStyle(button).display}))))
   assert(await metronome.evaluate(button => button === document.activeElement))
   // Enter used the keyboard even when the preceding focus came from a script.
   // Space on that button keeps toggling it. The transport stays still.
@@ -85,6 +125,73 @@ async function checkChoice(app, { el, directory }) {
   }
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
+  // Repeat by moving the focus with the keyboard after a pointer visit.
+  await takeOut(app,'metronome')
+  await metronome.click()
+  await putAway(app,'metronome')
+  assert.equal(await metronome.getAttribute('aria-pressed'),'true')
+  await choice.locator('summary').focus()
+  const realKeys=app.page().keyboard
+  const status=()=>metronome.evaluate(el=>({active:el===document.activeElement,ring:el.matches(':focus-visible'),drawn:getComputedStyle(el).outlineStyle,pressed:el.getAttribute('aria-pressed')}))
+  const paths=[]
+  const where=()=>metronome.evaluate(node=>{
+    const a=document.activeElement
+    return {tag:a.tagName,id:a.dataset?.el||a.parentElement?.dataset?.el||a.id||a.getAttribute('type'),button:a===node,
+     menu:node.closest('.music-studio').querySelector('[data-el=toolChoice]').open,style:getComputedStyle(node).display,focus:document.hasFocus()}
+  })
+  await page.evaluate(()=>{
+    const log=window.directionTrace=[]
+    const id=e=>e?.dataset?.el||e?.id||e?.parentElement?.dataset?.el||e?.tagName
+    for(const event of ['keydown','keyup','focusin','focusout','blur','focus']){
+      window.addEventListener(event,e=>{
+        if(e.key&&e.key!=='Tab')return
+        const row=[event,id(e.target),id(e.relatedTarget),id(document.activeElement),e.shiftKey,e.altKey,e.defaultPrevented]
+        log.push(row)
+        setTimeout(()=>row.push(e.defaultPrevented,id(document.activeElement)))
+      },true)
+    }
+  })
+  const trialPaths=[]
+  for (const source of ['pointer','escape','range','previous']) {
+    for(const [back,forward] of options)trialPaths.push({back,forward,source})
+  }
+  for(const {back,forward,source} of trialPaths){
+    if(source==='range')await el('seek').focus()
+    else {
+      if(source==='previous')await metronome.focus()
+      await choice.locator('summary').focus()
+      if(source==='escape'){
+        await choice.locator('summary').press('Enter')
+        await choice.locator('summary').press('Escape')
+      }
+    }
+    await page.evaluate(()=>window.directionTrace.splice(0))
+    const start=await where(),stops=[]
+    const stroke=source==='range'?forward:back
+    do {
+      await realKeys.press(stroke)
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))))
+      stops.push(await where())
+    } while(!stops.at(-1).button&&stops.length<3&&survey[back][0]==='switch'&&stops.at(-1).id!==start.id)
+    const events=await page.evaluate(()=>window.directionTrace.slice(-18))
+    const route={back,forward,start,source,stroke,stops,steps:stops.length,last:await status()}
+    paths.push(route)
+    console.info('KEY_BOARD '+JSON.stringify({source,stroke,events}))
+    console.info('CHOICE_ROUTE '+JSON.stringify(route))
+    if(route.last.active)break
+  }
+  const {steps,back,forward,source,stroke,last:initial}=paths.at(-1)
+  assert(steps&&initial.active,JSON.stringify(paths))
+  const trace=[]
+  for(const [key,on] of [['Enter','false'],['Space','true'],['Space','false']]){
+     await realKeys.press(key)
+     const value=await status()
+     assert(value.active&&value.pressed===on,JSON.stringify(value))
+     trace.push(value)
+  }
+  await realKeys.press(forward)
+  await metronome.waitFor({state:'hidden'})
+  console.info('CHOICE_KEYS '+JSON.stringify({steps,initial,trace,hidden:true,back,forward,source,stroke,paths,survey}))
   await el('toolChoice').locator('summary').click()
   await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
   await el('toolChoice').locator('summary').click()
@@ -144,11 +251,84 @@ async function checkVersions(page, app, { edit, bar, note, directory }) {
   await edit('up').click()
   const after = await pitch()
   assert.notEqual(after, before)
+  const pressed=async name=>assert.equal(await version(name).getAttribute('aria-pressed'),'true')
+  const flag=name=>app.locator('[data-el='+name+']')
+  const armed=()=>flag('play').evaluate(el=>el.dataset.mode)
+  const active=()=>app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:18000})
+  const trace=await page.evaluateHandle(()=>{
+    const sent=[],input=[]
+    const begin=e=>input.push({when:performance.now(),kind:e.type,code:e.code,take:e.target?.closest?.('[data-take]')?.dataset.take})
+    for(const kind of ['keydown','pointerdown'])document.addEventListener(kind,begin,true)
+    const post=MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage=function(order,...args){
+       const at=performance.now()
+       let row
+       if(order?.song?.repeat&&order?.song?.line){
+          const {from,upto}=order.song.repeat
+          const {time,messages}=order.song.line
+          const attack=[]
+          for(let i=0;i<time.length;i++){
+             const status=messages[i*4+1]
+             if((status&240)===144&&messages[i*4+3])attack.push(messages[i*4+2])
+          }
+          row={op:order.kind,from,upto,attack,when:at,late: +(at-(input.at(-1)?.when??at)).toFixed(2)}
+       }
+       const result=post.call(this,order,...args)
+       if(row)sent.push(row)
+       return result
+    }
+    return {sent,input,stop:()=>{
+       MessagePort.prototype.postMessage=post
+       for(const kind of ['keydown','pointerdown'])document.removeEventListener(kind,begin,true)
+    }}
+  })
+  const observed=[]
+  const signal=async name=>{
+     const previous=observed.length
+     const check=await page.waitForFunction(({t,n})=>t.sent.length>n,{t:trace,n:previous},{timeout:16000})
+     await check.dispose()
+     await active()
+     const latest=await trace.evaluate(t=>t.sent.at(-1))
+     assert(latest.upto>latest.from&&latest.attack.length>0,JSON.stringify(latest))
+     const reading={name,...latest,mode:await armed()}
+     observed.push(reading)
+     console.info('TAKE_STEP '+JSON.stringify(reading))
+     return reading
+  }
   await page.keyboard.press('a')
   assert.equal(await version('A').getAttribute('aria-pressed'), 'true')
   assert.equal(await pitch(), before)
+  const original=await signal('A')
   await version('B').click()
   assert.equal(await pitch(), after)
+  const next=await signal('B')
+  assert.notDeepEqual(next.attack,original.attack)
+  const flip=async dest=>{
+    await page.keyboard.press('v')
+    await app.locator('[data-el='+dest+'][aria-pressed=true]').waitFor({timeout:6000})
+    assert.equal(await armed(),'playing')
+  }
+  await flip('rollView')
+  await pressed('B')
+  await page.keyboard.press('c')
+  await pressed('C')
+  assert.equal(await armed(),'playing')
+  await app.screenshot({path:join(directory,'desktop-music-compare-roll.png'),animations:'disabled'})
+  await page.keyboard.press('a')
+  await pressed('A')
+  assert.deepEqual((await signal('A')).attack,original.attack)
+  await page.keyboard.press('b')
+  await pressed('B')
+  assert.deepEqual((await signal('B')).attack,next.attack)
+  await flip('scoreView')
+  assert.equal(await pitch(),after)
+  const events=await trace.evaluate(t=>{t.stop();return {sent:t.sent,input:t.input}})
+  await trace.dispose()
+  assert.equal(events.sent.length,4,JSON.stringify(events))
+  assert(events.sent.every(r=>r.from===original.from&&r.upto===original.upto))
+  assert.equal(original.op,'play')
+  assert(events.sent.slice(1).every(r=>r.op==='change'),JSON.stringify(events))
+  console.info('TAKE_RUN '+JSON.stringify({before,after,observed,events}))
   await app.locator('[data-el=stop]').click()
   await app.screenshot({ path: join(directory, 'desktop-music-compare.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -161,6 +341,7 @@ async function checkVersions(page, app, { edit, bar, note, directory }) {
   await app.locator('[data-t=end]').click()
   await version('A').waitFor({ state: 'hidden' })
   assert.equal(await pitch(), after)
+  console.info('TAKE_FINISHED '+JSON.stringify({before,after,final:await pitch(),active:await armed()}))
 }
 
 // Follow the whole lesson with a real pointer and keyboard. It reaches note
@@ -194,6 +375,7 @@ export async function checkLesson(page, app, directory) {
     // A picked note already displays the same bar number. Jumping to
     // that bar must also release the note and expose the bar actions.
     assert(await edit('after').isVisible())
+    console.info('TAKE_JUMP '+JSON.stringify({number,notes:await el('paper').locator('[data-note-id].is-picked').count()}))
   }
   await el('startLesson').click()
   await reach(1)

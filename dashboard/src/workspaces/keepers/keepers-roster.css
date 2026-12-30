@@ -323,6 +323,10 @@
   font-weight: 600;
   line-height: 1.25;
   color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+
+.kp-roster-row .kp-roster-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -13,13 +13,15 @@ const CLOSABLE_PUNCT_AST = '(?<![\\s\\p{Ps}\\p{Pi}])(?!\\*)(?!\\p{Ps})(?!\\p{Pi}
 const CLOSABLE_PUNCT_DEL = '(?<![\\s\\p{Ps}\\p{Pi}])(?!~)(?!\\p{Ps})(?!\\p{Pi})[\\p{P}\\p{S}]'
 
 // Mirrors marked's 6-group `emStrongRDelimAst` structure with two fixes:
-// 1. Group 1 allows closable punctuation/symbols before CJK (`**`code`**을`, `**(a)**을`, `**100%**를`).
+// 1. Group 1 allows closable punctuation/symbols before `**`+ + CJK (`**`code`**을`,
+//    `**(a)**을`, `**100%**를`, `***(a)***을`) while leaving single `*` strictly CommonMark
+//    so multiplication/footnote asterisks (`단가*(수량+1)*환율`, `*(부가세 별도)*참고`) stay literal.
 // 2. Single `~` is treated as ordinary Unicode symbol (`\p{S}`), not a word char,
 //    so `**`02:22:52Z`**~**`02:23:09Z`**` and `**`foo`**~`bar`` close cleanly.
 const EM_STRONG_R_DELIM_AST_CJK = new RegExp(
   '^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)'
   + '|[^*]+(?=[^*])'
-  + `|(?:(?!\\*)[\\p{P}\\p{S}](?=(?:\\*+)(?:[\\s]|$))|${CLOSABLE_PUNCT_AST}(?=(?:\\*+)[${CJK_CLASS}]))(\\*+)`
+  + `|(?:(?!\\*)[\\p{P}\\p{S}](?=(?:\\*+)(?:[\\s]|$))|${CLOSABLE_PUNCT_AST}(?=\\*{2,}[${CJK_CLASS}]))(\\*+)`
   + '|[^\\s\\p{P}\\p{S}](\\*+)(?!\\*)(?=[\\s\\p{P}\\p{S}]|$)'
   + '|(?!\\*)[\\s\\p{P}\\p{S}](\\*+)(?=[^\\s\\p{P}\\p{S}])'
   + '|[\\s](\\*+)(?!\\*)(?=[\\p{P}\\p{S}])'
@@ -169,11 +171,16 @@ export const cjkMarkdownExtension: MarkedExtension = {
       if (src[0] !== '*') return false
       const match = this.rules.inline.emStrongLDelim.exec(src)
       if (!match || (!match[1] && !match[2])) return undefined
+      const lLength = [...match[0]].length - 1
       const isPunctAfter = Boolean(match[1])
-      if (isPunctAfter && prevChar && !this.rules.inline.punctuation.exec(prevChar) && !CJK_RE.test(prevChar)) {
+      if (
+        isPunctAfter
+        && prevChar
+        && !this.rules.inline.punctuation.exec(prevChar)
+        && !(lLength >= 2 && CJK_RE.test(prevChar))
+      ) {
         return undefined
       }
-      const lLength = [...match[0]].length - 1
       let open = lLength
       let other = 0
       EM_STRONG_R_DELIM_AST_CJK.lastIndex = 0

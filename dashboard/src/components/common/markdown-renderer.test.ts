@@ -1092,12 +1092,14 @@ describe('MarkdownContent Korean / CJK range tilde, backtick, and emphasis handl
         '앞**`code`**뒤 · **`02:22:52Z`**~**`02:23:09Z`** · **외부 (**내부**) 끝** · **$a * b$**을',
         '',
         '**"내부"**을 · **\'내부\'**을 · **외부 "**내부**" 끝** · ~~외부 "~~내부~~" 끝~~',
+        '',
+        '***(테스트)***을 · 앞***`code`***뒤 · **외부 *`code`***을',
       ].join('\n')
 
       render(h(MarkdownContent, { document: documentMode, text: sample }), { container })
 
       const paragraphs = Array.from(container.querySelectorAll('p'))
-      expect(paragraphs).toHaveLength(5)
+      expect(paragraphs).toHaveLength(6)
 
       // 1. Single-tilde ranges do not trigger <del>, and tilde immediately before `` ` `` keeps both codespans.
       expect(paragraphs[0]!.querySelectorAll('del')).toHaveLength(0)
@@ -1143,18 +1145,33 @@ describe('MarkdownContent Korean / CJK range tilde, backtick, and emphasis handl
       expect(paragraphs[4]!.querySelector('strong > strong')?.textContent).toBe('내부')
       expect(paragraphs[4]!.querySelector(':scope > del')?.textContent).toBe('외부 "내부" 끝')
       expect(paragraphs[4]!.querySelector('del > del')?.textContent).toBe('내부')
+
+      // 6. Bold-italic (`***`) and bold ending in italic codespan keep CJK flanking intact.
+      expect(paragraphs[5]!.textContent).not.toContain('*')
+      expect(Array.from(paragraphs[5]!.querySelectorAll('em > strong'), el => el.textContent)).toEqual([
+        '(테스트)',
+        'code',
+      ])
+      expect(paragraphs[5]!.querySelector('em > strong > code')?.textContent).toBe('code')
+      expect(paragraphs[5]!.querySelector('strong > em > code')?.textContent).toBe('code')
     } finally {
       render(null, { container })
     }
   })
 
-  it.each([false, true])('keeps underscores, ASCII intraword punct, escapes, URLs, and code fences untouched (document=%s)', (documentMode) => {
+  it.each([false, true])('keeps underscores, ASCII intraword punct, single-* multiplication/footnotes, escapes, URLs, and code fences untouched (document=%s)', (documentMode) => {
     const container = window.document.createElement('div')
     try {
       const sample = [
         'foo_bar_baz 한글_변수_이름',
         '',
         'a**(b)**c',
+        '',
+        '단가*(수량+1)*환율',
+        '',
+        '3만원*(부가세 별도), 5만원*(할인가)',
+        '',
+        '*(부가세 별도)*참고',
         '',
         '\\*\\*`code`\\*\\*을',
         '',
@@ -1168,13 +1185,16 @@ describe('MarkdownContent Korean / CJK range tilde, backtick, and emphasis handl
       render(h(MarkdownContent, { document: documentMode, text: sample }), { container })
 
       const paragraphs = Array.from(container.querySelectorAll('p'))
-      expect(paragraphs).toHaveLength(4)
+      expect(paragraphs).toHaveLength(7)
       expect(container.querySelectorAll('em, strong, del')).toHaveLength(0)
       expect(paragraphs[0]!.textContent).toBe('foo_bar_baz 한글_변수_이름')
       expect(paragraphs[1]!.textContent).toBe('a**(b)**c')
-      expect(paragraphs[2]!.querySelector('code')?.textContent).toBe('code')
-      expect(paragraphs[2]!.textContent).toBe('**code**을')
-      expect(paragraphs[3]!.querySelector('a')?.getAttribute('href')).toBe('https://example.com/a**b**c')
+      expect(paragraphs[2]!.textContent).toBe('단가*(수량+1)*환율')
+      expect(paragraphs[3]!.textContent).toBe('3만원*(부가세 별도), 5만원*(할인가)')
+      expect(paragraphs[4]!.textContent).toBe('*(부가세 별도)*참고')
+      expect(paragraphs[5]!.querySelector('code')?.textContent).toBe('code')
+      expect(paragraphs[5]!.textContent).toBe('**code**을')
+      expect(paragraphs[6]!.querySelector('a')?.getAttribute('href')).toBe('https://example.com/a**b**c')
       expect(container.querySelector('pre code')?.textContent).toContain('**`code`**을 10~20~30')
     } finally {
       render(null, { container })

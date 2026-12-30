@@ -201,7 +201,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
   in
   let looked_up = ref [] in
   let user_directory =
-    Server_slack_names.user_directory ~clock
+    Server_slack_names.user_directory ~sw ~clock
       ~fetch:(fun ~user_id ->
         slack_calls := "users.info" :: !slack_calls;
         looked_up := user_id :: !looked_up;
@@ -303,7 +303,8 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
     ; looked_up
     ; user_directory
     ; resolve =
-        (fun user_directory ev -> Server_slack_names.with_sender_team ~clock ?user_directory ev Result.ok)
+        (fun user_directory ev ->
+          Server_slack_names.with_sender_team ~clock ~keeper_name:keeper ?user_directory ev Result.ok)
     ; context_cache
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])
     ; kept

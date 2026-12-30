@@ -83,18 +83,26 @@ let without_a_directory_the_event_goes_on_as_it_came () =
    linked person away. *)
 let a_failed_lookup_is_a_retryable_refusal () =
   Rig.with_rig @@ fun rig ->
+  Eio.Switch.run @@ fun sw ->
+  let failed = ref false in
   let failing =
-    Slack_user_directory.create
-      ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
-      ~fetch:(fun ~user_id:_ -> Error
-          (Slack_rest_client.Network
-             (Masc_http_client.Request_failed
-                (Masc_http_client.Pool.Exchange_failed "connection reset"))))
-      ~now:(fun () -> 0.0) ()
+    Server_slack_names.user_directory ~sw ~clock:rig.clock ~fetch:(fun ~user_id ->
+      if !failed then
+        Ok { Slack_rest_client.user_id; team_id = Some Rig.team; is_bot = Some false
+           ; name = None; real_name = None; display_name = Some "Writer" }
+      else (
+        failed := true;
+        Error (Slack_rest_client.Network
+          (Masc_http_client.Request_failed (Masc_http_client.Pool.Exchange_failed "connection reset")))))
   in
-  match rig.resolve (Some failing) (no_workspace ~user_id:linked ~ts:"1710000000.000407") with
-  | Error (Gw.Retryable_refusal (_ : string)) -> ()
-  | Ok (_ : Gw.slack_event) -> fail "a failed lookup let the event through"
+  let event = no_workspace ~user_id:linked ~ts:"1710000000.000407" in
+  (match rig.resolve (Some failing) event with
+   | Error (Gw.Retryable_refusal (_ : string)) -> ()
+   | Ok (_ : Gw.slack_event) -> fail "a failed lookup let the event through");
+  check (option string) "no display retry inside the failure TTL" None
+    (Slack_user_directory.display_label failing ~user_id:linked);
+  check (option string) "the next identity check can recover" (Some Rig.team)
+    (sender_team (resolved rig (Some failing) event))
 ;;
 
 let a_profile_for_another_person_does_not_supply_a_workspace () =
@@ -108,35 +116,68 @@ let a_profile_for_another_person_does_not_supply_a_workspace () =
 ;;
 
 let receive (rig : Rig.t) event =
-  Server_slack_names.with_sender_team ~clock:rig.clock ~user_directory:rig.user_directory event
+  Server_slack_names.with_sender_team ~clock:rig.clock ~keeper_name:Rig.keeper ~user_directory:rig.user_directory event
     rig.submit
   |> Rig.receipt_label
 ;;
 
-let pause_once pending () =
-  if !pending then (
-    pending := false;
-    Eio.Fiber.await_cancel ())
+let with_delayed_profile test =
+  let holding = ref false in
+  let wait, respond = Eio.Promise.create () in
+  let hold () = holding := true in
+  let release () = ignore (Eio.Promise.try_resolve respond () : bool) in
+  let on_lookup () = if !holding then Eio.Promise.await wait in
+  Rig.with_rig ~on_lookup @@ fun rig ->
+  Fun.protect ~finally:release (fun () -> test rig ~hold ~release)
 ;;
 
 let a_missing_workspace_still_needs_an_answer () =
-  let pending = ref true in
-  Rig.with_rig ~on_lookup:(pause_once pending) @@ fun rig ->
+  with_delayed_profile @@ fun rig ~hold ~release ->
+  hold ();
+  let acks = ref [] in
   let event = no_workspace ~user_id:linked ~ts:"1710000000.000410" in
-  check string "the writer was not identified by the deadline" "retryable" (receive rig event);
+  let deliver id =
+    Slack_socket_client.For_testing.deliver
+      ~admit:(fun ev -> Server_slack_names.with_sender_team ~clock:rig.clock
+        ~keeper_name:Rig.keeper ~user_directory:rig.user_directory ev rig.submit)
+      ~send_ack:(fun id -> acks := id :: !acks) { envelope_id = Some id; event }
+    |> Rig.receipt_label
+  in
+  let display () =
+    let another = Rig.message ~user_id:linked ~ts:"1710000000.000420" () in
+    Server_slack_names.with_sender_team ~clock:rig.clock ~keeper_name:Rig.keeper
+      ~user_directory:rig.user_directory another (fun _ ->
+        Ok (Slack_user_directory.display_label rig.user_directory ~user_id:linked))
+  in
+  let first, label = Eio.Fiber.pair (fun () -> deliver "first") display in
+  check string "identity needed before acceptance" "retryable" first;
+  check bool "the label alone can be skipped" true (label = Ok None);
+  check (list string) "the two waits shared one pending profile" [linked] !(rig.looked_up);
+  check (list string) "no premature acknowledgement" [] !acks;
   check (pair int int) "no attention or wake" (0, 0) (rig.kept ());
-  check string "a redelivery has its own deadline" "durable" (receive rig event);
+  Eio.Switch.run (fun sw ->
+    let other = Server_slack_names.user_directory ~sw ~clock:rig.clock ~fetch:(fun ~user_id ->
+      Ok { Slack_rest_client.user_id; team_id = Some Rig.host_team; is_bot = Some false
+         ; name = None; real_name = None; display_name = Some "Other app" })
+    in
+    check (option string) "the same ID in another app reads its own workspace" (Some Rig.host_team)
+      (sender_team (resolved rig (Some other) event)));
+  release ();
   rig.drain ();
+  check (pair int int) "a late profile cannot start the expired turn" (0, 0) (rig.kept ());
+  check string "the original app can accept the retry" "durable" (deliver "retry");
+  rig.drain ();
+  check (list string) "only the retry is acknowledged" ["retry"] !acks;
+  check (list string) "the checked profile serves the retry too" [linked] !(rig.looked_up);
   check int "delivered once" 1 !(rig.turns)
 ;;
 
 let display_names_share_the_time_left_for_a_message () =
-  let pending = ref false in
-  Rig.with_rig ~on_lookup:(pause_once pending) @@ fun rig ->
+  with_delayed_profile @@ fun rig ~hold ~release ->
   let known = "U0KNOWN" and missed = "U0NEW" in
   let local = Slack_user_directory.display_label rig.user_directory ~user_id:known in
   check (option string) "a cached mention" (Some (Rig.display_name known)) local;
-  pending := true;
+  hold ();
   let send ts =
     let text = Printf.sprintf "<@%s> <@%s>" known missed in
     let event = Rig.message ~user_id:linked ~text ~ts () in
@@ -151,7 +192,10 @@ let display_names_share_the_time_left_for_a_message () =
     [ known; linked ] (List.rev !(rig.looked_up));
   check string "the cached name and the unresolved ID reach the Keeper"
     ("@" ^ Rig.display_name known ^ " <@" ^ missed ^ ">") first;
+  release ();
   let next = send "1710000000.000412" in
+  check (list string) "only the previously skipped mention needs Slack"
+    [known; linked; missed] (List.rev !(rig.looked_up));
   check string "a skipped name is eligible on the next message"
     ("@" ^ Rig.display_name known ^ " @" ^ Rig.display_name missed) next;
   check (option string) "the late writer was not cached as a failed account"
@@ -159,7 +203,8 @@ let display_names_share_the_time_left_for_a_message () =
 ;;
 
 let an_app_mention_cannot_start_a_late_channel_read () =
-  Rig.with_rig ~on_lookup:(pause_once (ref true)) @@ fun rig ->
+  with_delayed_profile @@ fun rig ~hold ~release ->
+  hold ();
   let clock = rig.clock and user_directory = rig.user_directory in
   let calls = ref 0 in
   let read ~timeout_sec =
@@ -170,7 +215,7 @@ let an_app_mention_cannot_start_a_late_channel_read () =
   in
   let label ts =
     let event = app_mention ~ts ~sender_team_id:(Some Rig.team) in
-    match Server_slack_names.with_sender_team ~clock ~user_directory event (fun ev ->
+    match Server_slack_names.with_sender_team ~clock ~keeper_name:Rig.keeper ~user_directory event (fun ev ->
       ignore (Server_slack_names.resolve_event_identity ~user_directory ev : Gw.slack_event);
       Ok (Server_slack_names.channel_before_ack ~clock read))
     with
@@ -181,6 +226,7 @@ let an_app_mention_cannot_start_a_late_channel_read () =
   check (option string) "only the ID when the author used the time" None
     (label "1710000000.000413");
   check int "no HTTP request" 0 !calls;
+  release ();
   check (option string) "the next event can read its channel" (Some "updates")
     (label "1710000000.000414");
   check int "one channel lookup" 1 !calls

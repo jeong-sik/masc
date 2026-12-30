@@ -1,10 +1,6 @@
-(** Slack_user_directory — inbound identity rendering for Slack user ids
-    (issue #28376).
-
-    Resolves [U…]/[W…] ids to display labels through an injected
-    [users.info] fetch with a TTL cache, and rewrites [<@U…>] mention
-    escapes into plain [@label] text. Rendering only: the raw id stays the
-    identity key everywhere; an unresolvable id keeps its exact wire form. *)
+(** An app's checked [users.info] profiles. A writer's workspace and bot
+    classification use the profile for the requested ID. Display labels
+    are only for rendering and never identify a writer. *)
 
 type t
 
@@ -23,11 +19,18 @@ type config =
 
 type profile_result = (Slack_rest_client.user_info_ok, Slack_rest_client.error) result
 
+type lookup_error =
+  | Different_user  (** Slack answered for someone else. No authority follows. *)
+  | Lookup_failed of Slack_rest_client.error
+
+type lookup_result = (Slack_rest_client.user_info_ok, lookup_error) result
+
 val create :
   success_ttl_sec:float ->
   failure_ttl_sec:float ->
   ?capacity:cache_capacity ->
-  ?on_display_miss:((unit -> profile_result) -> profile_result option) ->
+  ?sw:Eio.Switch.t ->
+  ?on_display_miss:((unit -> lookup_result) -> lookup_result option) ->
   fetch:(user_id:string -> profile_result) ->
   now:(unit -> float) ->
   unit ->
@@ -39,12 +42,16 @@ val create :
     once. The server passes both from [slack_caches] in runtime.toml. [fetch] and [now] are injected so cache behavior is
     deterministic under test; production passes
     {!Slack_rest_client.users_info} and [Unix.gettimeofday].
-    [on_display_miss] may skip or interrupt a lookup needed only for a
-    label. Cached names and mandatory {!user_info} reads bypass it. *)
+    [sw] is the receiving app's switch. If supplied, late and overlapping
+    reads of the same account share one request and one checked cache
+    update. Without a switch the caller owns the read.
+    [on_display_miss] may skip or stop waiting for a label. Cached names
+    and mandatory {!user_info} reads bypass it. *)
 
 val create_with_config :
   config:config ->
-  ?on_display_miss:((unit -> profile_result) -> profile_result option) ->
+  ?sw:Eio.Switch.t ->
+  ?on_display_miss:((unit -> lookup_result) -> lookup_result option) ->
   fetch:(user_id:string -> profile_result) ->
   now:(unit -> float) ->
   unit ->
@@ -54,13 +61,8 @@ val create_with_config :
 val config : t -> config
 (** Resolved cache configuration. *)
 
-type lookup_error =
-  | Different_user  (** Slack answered for someone else. No authority follows. *)
-  | Lookup_failed of Slack_rest_client.error
-
 val checked_profile :
-  user_id:string -> profile_result ->
-  (Slack_rest_client.user_info_ok, lookup_error) result
+  user_id:string -> profile_result -> lookup_result
 (** Bind a [users.info] reply to the requested user before keeping it for
     display, a writer's workspace or a bot classification. *)
 
@@ -86,7 +88,7 @@ val display_label : ?team_id:string -> t -> user_id:string -> string option
     handle). [None] when the lookup failed or no name is usable — callers
     render the raw id. Serves from cache within the TTLs; fetches otherwise. *)
 
-val user_info : t -> user_id:string -> (Slack_rest_client.user_info_ok, lookup_error) result
+val user_info : t -> user_id:string -> lookup_result
 (** The matching [users.info] profile from the same cache. A failure,
     including a response for a different user, is returned to the caller.
     The next call asks Slack again even inside the display failure TTL. *)

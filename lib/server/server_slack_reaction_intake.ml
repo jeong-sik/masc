@@ -18,7 +18,7 @@ type judged_reaction =
 
 let default_reaction_reads ~(app : Server_slack_gateway_app.gateway_app) ~clock : Server_slack_reaction_turn.reads =
   let ask request =
-    Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_error) (request app.Server_slack_gateway_app.bot_token)
+    Result.map_error Slack_app.error_kind (request app.Server_slack_gateway_app.bot_token)
   in
   { channel =
       (fun ~channel_id ->
@@ -27,6 +27,13 @@ let default_reaction_reads ~(app : Server_slack_gateway_app.gateway_app) ~clock 
       (fun ~channel_id ~ts ->
         ask (fun token -> Slack_rest_client.thread_message_at ~clock ~token ~channel_id ~ts ()))
   }
+
+let diagnostic ~(app : Server_slack_gateway_app.gateway_app) reaction reason =
+  let event_id = Server_slack_reaction_turn.attention_key reaction
+    |> Keeper_external_attention.event_id_of_dedupe_key in
+  Printf.sprintf "Slack reaction keeper=%s event_id=%s reason=%s"
+    app.keeper_name event_id reason
+;;
 
 (* Who reacted, and where and on what. The event names
    neither the reactor's workspace nor the thread, so Slack is asked. Nothing
@@ -43,9 +50,7 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
   let from_slack what answer =
     Result.map_error
       (fun detail ->
-         Gw.Retryable_refusal
-           (Printf.sprintf "reaction channel=%s message=%s: %s: %s" channel_id message_ts what
-              detail))
+         Gw.Retryable_refusal (diagnostic ~app reaction (what ^ " " ^ detail)))
       answer
   in
   (* Only a missing conversation kind makes this read mandatory. If a
@@ -69,15 +74,13 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
   match Option.map (fun directory -> Slack_user_directory.user_info directory ~user_id) user_directory with
   | None | Some (Error Slack_user_directory.Different_user) -> ignored Gw.Sender_unjudged
   | Some (Error (Slack_user_directory.Lookup_failed error)) ->
-    from_slack "users.info" (Error (Format.asprintf "%a" Slack_rest_client.pp_error error))
+    from_slack "users.info" (Error (Slack_app.error_kind error))
   | Some (Ok info) ->
     let keeper_name = app.Server_slack_gateway_app.keeper_name in
     (match Slack_user_kind.of_user_info info with
      | Slack_user_kind.Bot -> ignored Gw.Bot_echo
      | Slack_user_kind.Unknown ->
-       Log.Server.warn
-         "Slack reaction dropped: users.info left out is_bot or team_id channel=%s user=%s"
-         channel_id user_id;
+       Log.Server.warn "%s" (diagnostic ~app reaction "incomplete_profile");
        ignored Gw.Sender_unjudged
      | Slack_user_kind.Person { team_id = reactor_team_id } ->
        (* A guest can send messages. Reactions never grant a turn. *)
@@ -152,7 +155,7 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~dispatch_for_
         && String.equal original.keeper_name keeper_name && String.equal original.dedupe_key dedupe_key
         && String.equal original.event_id (Keeper_external_attention.event_id_of_dedupe_key dedupe_key)
         && String.equal original.source_label State.channel && original.external_message = None
-        && String.equal original.conversation.conversation_id (Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id)
+        && String.equal original.conversation.conversation_id (Keeper_slack_conversation.id ~channel_id)
         && String.equal original.content_preview admitted.content
         && original.actor.actor_id = Some user_id && original.actor.authority = Keeper_chat_store.External
         && team_id = Some app.team_id ->
@@ -178,7 +181,7 @@ let accept_reaction ~(app : Server_slack_gateway_app.gateway_app) ~dispatch_for_
          message. *)
       Server_slack_joined_threads.remember_turn ~base_dir ~keeper_name { registration; channel_id; root_ts };
       let thread_ts = Some root_ts in
-      let conversation_id = Server_slack_keeper_queue_entry.slack_conversation_id ~channel_id in
+      let conversation_id = Keeper_slack_conversation.id ~channel_id in
       let delivery =
         { Gate_keeper_backend.continuation_channel
         ; fork_candidate = None
@@ -228,9 +231,7 @@ let submit_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_director
       match !awaiting_label with
       | Some admitted -> Ok (Admitted_reaction admitted)
       | None ->
-        Server_slack_gateway_app.ingress_refusal
-          (Printf.sprintf "reaction channel=%s message=%s: Slack did not answer in time"
-             reaction.channel_id reaction.message_ts)
+        Server_slack_gateway_app.ingress_refusal (diagnostic ~app reaction "deadline")
     in
     let* judged =
       Watched_work.run ~watcher (fun () ->

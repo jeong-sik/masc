@@ -111,6 +111,10 @@ type event = Recorded of item
 
 let event_id_of_dedupe_key = Agent_core_sha256.hex
 
+let slack_message_event_id ~channel_id ~ts =
+  event_id_of_dedupe_key (Keeper_slack_conversation.attention_key ~channel_id ~ts)
+;;
+
 let urgency_to_string = function
   | Mention -> "mention"
   | Direct_message -> "direct_message"

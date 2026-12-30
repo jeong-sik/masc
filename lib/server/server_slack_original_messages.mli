@@ -32,8 +32,6 @@ val resolve_channel_name :
   clock:_ Eio.Time.clock -> base_dir:string -> app:Server_slack_gateway_app.gateway_app ->
   channel_id:string -> string option
 
-val slack_attention_key : channel_id:string -> ts:string -> string
-
 type message_admission =
   { conversation : Slack_gateway_state.conversation_kind option
   ; registration : string option

@@ -32,13 +32,17 @@ val read_message :
 val remember_resolved_names :
   base_dir:string -> Slack_gateway_state.slack_event -> Slack_gateway_state.slack_event
 
+type sender_lookup =
+  | Message of { channel_id : string; ts : string }
+  | Session_stop
+
 val lookup_sender_team :
   clock:_ Eio.Time.clock -> user_directory:Slack_user_directory.t option ->
-  channel_id:string -> user_id:string ->
+  keeper_name:string -> source:sender_lookup -> user_id:string ->
   (string option, Slack_gateway_state.ingress_refusal) result
 
 val with_sender_team :
-  clock:_ Eio.Time.clock -> ?user_directory:Slack_user_directory.t ->
+  clock:_ Eio.Time.clock -> keeper_name:string -> ?user_directory:Slack_user_directory.t ->
   Slack_gateway_state.slack_event ->
   (Slack_gateway_state.slack_event -> ('a, Slack_gateway_state.ingress_refusal) result) ->
   ('a, Slack_gateway_state.ingress_refusal) result
@@ -55,8 +59,11 @@ val channel_before_ack :
     and the watcher both receive the remaining time. *)
 
 val user_directory :
-  clock:_ Eio.Time.clock -> fetch:(user_id:string -> Slack_user_directory.profile_result) ->
+  sw:Eio.Switch.t -> clock:_ Eio.Time.clock ->
+  fetch:(user_id:string -> Slack_user_directory.profile_result) ->
   Slack_user_directory.t
+(** Each opening owns its profiles and outstanding reads until its switch
+    closes. An event's deadline only ends the wait for that event. *)
 
 type mention_channels
 

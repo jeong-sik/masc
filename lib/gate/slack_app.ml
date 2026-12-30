@@ -17,6 +17,23 @@ let slack_api_error_of_string = function
      | May_have_applied -> Transient other
      | Applied_nothing | Refused_request -> Unknown other)
 
+let error_kind (error : Slack_rest_client.error) =
+  match error with
+  | Delivery_withdrawn -> "delivery_withdrawn"
+  | Network (Request_failed (Timed_out _ | Idle_timed_out _)) -> "timeout"
+  | Network (Pool_unavailable | Request_failed
+      (Connect_failed _ | Connect_held_back _ | Body_limit_exceeded _
+      | Exchange_failed _ | Invalid_request _)) -> "network"
+  | Http_status { code; _ } -> Printf.sprintf "http_%d" code
+  | Slack_api { error; _ } ->
+    (match slack_api_error_of_string error with
+     | Missing_scope -> "missing_scope"
+     | Auth_rejected _ -> "auth_rejected"
+     | Transient _ -> "transient"
+     | Unknown _ -> "slack_api")
+  | Other _ -> "other"
+;;
+
 type slack_call_error =
   | Call_withdrawn
   | Network of string

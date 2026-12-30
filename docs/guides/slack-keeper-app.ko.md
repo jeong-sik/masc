@@ -68,6 +68,13 @@ Slack에서 권한을 바꾸면 앱을 다시 설치하고 3번에서 두 토큰
 작성자의 소속이나 반응을 받은 원문을 제때 확인하지 못하면 Slack이 다시 보낼 수 있게 수신 확인을 보류합니다.
 표시 이름만 늦으면 알고 있는 이름이나 원래 ID로 전달합니다. 시간 부족으로 건너뛴 이름은 다음 메시지에서 다시 조회할 수 있습니다.
 
+같은 앱에서 한 계정의 소속과 표시 이름을 동시에 확인할 때는 [users.info](https://docs.slack.dev/reference/methods/users.info/)를 한 번만 호출합니다.
+먼저 도착한 메시지의 대기 시간이 끝나도 앱은 조회를 마칩니다. 늦게 도착한 응답만으로는 메시지를 접수하지 않습니다.
+Slack이 다시 보내면 해당 ID와 일치하는 프로필로 소속을 확인하고 현재의 대화 권한을 검사합니다. 앱을 다시 열면 프로필도 새로 읽습니다.
+
+운영 로그에서 `Slack sender workspace`의 `reason=deadline`은 발신자 소속을 제때 확인하지 못했다는 뜻입니다.
+같은 Keeper와 `event_id`로 이후 접수 기록을 확인하세요. `different_account`나 `incomplete_profile`이면 응답이 다른 계정의 것이거나 소속과 봇 여부를 판단할 정보가 빠진 경우입니다.
+
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.
 메시지 탭에 보이는 추천 질문은 매니페스트의 `suggested_prompts`에 적힌 문구입니다. 바꾸려면 Slack 앱 설정에서 고치세요.

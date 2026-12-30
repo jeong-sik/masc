@@ -1,11 +1,6 @@
 module Gw = Slack_gateway_state
 open Result.Syntax
 
-(* Slack threads share the parent channel id, so the conversation id is keyed
-   on the channel alone (unlike Discord's guild:channel). Consumed by the gate
-   recorder to thread the persisted user line. *)
-let slack_conversation_id ~channel_id = Printf.sprintf "slack:channel:%s" channel_id
-
 (* RFC a-keeper-has-its-own-slack-app §3.8: every DM of a Keeper's own app
    is that Keeper's, so a DM carries the app's workspace in its
    continuation and [keeper_surface_post] can answer in it. [app_mention]
@@ -80,7 +75,7 @@ let slack_delivery ~(app : Server_slack_gateway_app.gateway_app) ~writer ~regist
              ; channel_name
              ; thread_ts = Some reply_to_thread_ts
              }
-       ; conversation_id = Some (slack_conversation_id ~channel_id)
+       ; conversation_id = Some (Keeper_slack_conversation.id ~channel_id)
        ; external_message_id = Some ts
        ; attachments
        ; workspace_id = Some app.team_id

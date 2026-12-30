@@ -1198,7 +1198,6 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
         (Printf.sprintf
            "event: delta\ndata: {\"text\":\"\\u003c%s\\u003e\"}\n\ndata: [masc:blob sha256=%s cut"
            (hex named) (hex manifest));
-      let offline mode = Tool_blob_maintenance.run ~base_path ~scope ~mode in
       let report, second = sweep_ok ~base_path in
       Alcotest.(check (list string)) "the report names the capture" [ capture ]
         report.foreign_files;
@@ -1208,12 +1207,6 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
         (List.map
            (fun reference -> Sys.file_exists (blob_path store reference))
            [ named; manifest; child; dead ]);
-      (match offline Tool_blob_maintenance.Observe_only with
-       | Ok report ->
-         Alcotest.(check (list string)) "the offline scan names it too" [ capture ]
-           report.foreign_files;
-         Alcotest.(check int) "and finds nothing to delete" 0 report.candidates_recorded
-       | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error));
       (* The bodies a compressed copy names cannot be read from it. *)
       let doubtful = put store "a body a compressed copy may name" in
       set_mtime store doubtful (long_ago ());
@@ -1221,11 +1214,11 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
       Fs_compat.save_file compressed "\x1f\x8b\x08\x00compressed rows";
       let _report, blocked = sweep_ok ~base_path in
       Alcotest.(check int) "nothing is deleted beside it" 0 blocked.deleted;
-      (match offline Tool_blob_maintenance.Delete_previous_candidates with
+      (match Tool_blob_maintenance.live_references ~base_path ~scope with
        | Error (Tool_blob_maintenance.Durable_source_parse_failed { path; _ }) ->
-         Alcotest.(check string) "the offline command stops at it" compressed path
+         Alcotest.(check string) "the strict scan stops at it" compressed path
        | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
-       | Ok _ -> Alcotest.fail "the offline command went past a file it cannot read");
+       | Ok _ -> Alcotest.fail "the strict scan went past a file it cannot read");
       Alcotest.(check bool) "the doubtful body stays" true
         (Sys.file_exists (blob_path store doubtful)))
 

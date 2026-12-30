@@ -1633,8 +1633,8 @@ let test_completed_arguments_cross_start_resume_and_reseed ~overflow_resume () =
   check string "actual canonical reader restores original JSON"
     (Yojson.Safe.to_string old) (Buffer.contents recovered);
   let store = Tool_blob_store.create ~base_path:(Filename.dirname capture) in
-  (match Tool_blob_store.delete store ~sha256:reference.sha256 with
-   | Ok true -> () | Ok false -> fail "Start blob was absent"
+  (match Tool_blob_store.delete_unused store ~sha256:reference.sha256 ~unused_since:Float.infinity with
+   | Ok (Tool_blob_store.Deleted _) -> () | Ok Tool_blob_store.Kept -> fail "Start blob was absent"
    | Error _ -> fail "cannot remove fixture blob before Resume");
   write capture "";
   successful (send ());

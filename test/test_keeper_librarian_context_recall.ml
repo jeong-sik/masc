@@ -207,6 +207,11 @@ let test_failed_publication_recovers_on_recall () = with_store @@ fun ~base_path
     (Option.map Context.version (ok (Context.read ~keepers_dir ~keeper_id:"keeper"))
      = Some (Context.version snapshot))
 
+let sweep_blobs ~base_path =
+  ignore
+    (Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope
+     : Tool_blob_sweep.report * Tool_blob_sweep.deletion)
+
 let test_gc_and_missing_blob_repair () = with_store @@ fun ~base_path ~keepers_dir ->
   let store = Tool_blob_store.create ~base_path in
   let fetch reference =
@@ -214,10 +219,6 @@ let test_gc_and_missing_blob_repair () = with_store @@ fun ~base_path ~keepers_d
     | Ok (Some body) -> body
     | Ok None -> fail "referenced working context was collected"
     | Error error -> fail (Tool_blob_store.fetch_error_to_string error) in
-  let sweep mode = match Tool_blob_maintenance.run ~base_path
-      ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok _ -> ()
-    | Error error -> fail (Tool_blob_maintenance.error_to_string error) in
   let first = commit ~keepers_dir ~previous:None "historical working context" in
   ok (Recall.publish ~base_path ~keepers_dir ~keeper_name:"keeper" first);
   let historical = artifact_of_index ~keepers_dir in
@@ -226,18 +227,17 @@ let test_gc_and_missing_blob_repair () = with_store @@ fun ~base_path ~keepers_d
   ok (Recall.publish ~base_path ~keepers_dir ~keeper_name:"keeper" second);
   let current = artifact_of_index ~keepers_dir in
   let current_body = fetch current in
-  (* Production config is outside the roots scanned by blob maintenance. No
+  (* Production config is outside the roots the sweep scans. No
      tool read or prompt capture is needed to keep either publication alive. *)
   check bool "config and runtime keeper roots differ" false
     (String.equal keepers_dir (Common.keepers_runtime_dir_of_base ~base_path));
-  sweep Tool_blob_maintenance.Observe_only;
-  sweep Tool_blob_maintenance.Delete_previous_candidates;
+  sweep_blobs ~base_path;
   check string "historical context survives GC" historical_body (fetch historical);
   check string "current context survives GC" current_body (fetch current);
   let before = render ~base_path ~keepers_dir ~keeper_name:"keeper" () in
-  (match Tool_blob_store.delete store ~sha256:current.sha256 with
-   | Ok true -> ()
-   | Ok false -> fail "fixture current blob was absent"
+  (match Tool_blob_store.delete_unused store ~sha256:current.sha256 ~unused_since:Float.infinity with
+   | Ok (Tool_blob_store.Deleted _) -> ()
+   | Ok Tool_blob_store.Kept -> fail "fixture current blob was absent"
    | Error error -> fail error.Tool_blob_store.reason);
   check (option string) "missing artifact repairs to the same prompt" before
     (render ~base_path ~keepers_dir ~keeper_name:"keeper" ());
@@ -279,14 +279,6 @@ let librarian_pin ~base_path =
   Filename.concat
     (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "keeper")
     "librarian-recall-current.json"
-
-let sweep_blobs ~base_path =
-  List.iter (fun mode ->
-    match Tool_blob_maintenance.run ~base_path
-        ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok _ -> ()
-    | Error error -> fail (Tool_blob_maintenance.error_to_string error))
-    [Tool_blob_maintenance.Observe_only; Delete_previous_candidates]
 
 let expire_recall_history ~base_path =
   let config = Workspace.default_config base_path in

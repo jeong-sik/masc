@@ -103,6 +103,13 @@
   masc.runtime
   unix))
 
+; The server's sweep of tool results, for tests of what keeps one. It links no
+; masc_test_host_access either.
+(library
+ (name tool_result_sweep)
+ (modules tool_result_sweep)
+ (libraries alcotest masc.masc_tool_blob_store))
+
 (library
  (name masc_test_deps)
  (modules masc_test_deps)
@@ -148,6 +155,7 @@
   (re_export fmt)
   (re_export fs_compat)
   (re_export test_file_fixture)
+  (re_export tool_result_sweep)
   (re_export httpun)
   (re_export masc_backend)
   (re_export masc_candle_runtime)

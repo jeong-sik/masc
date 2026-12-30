@@ -141,13 +141,12 @@ let test_runtime_retains_inline_scene_and_log_roots () = with_base (fun base ->
       let roots = row |> member "artifact_refs" |> to_list in
       check int "root is independent of truncated output" 1 (List.length roots);
       check bool "long preview is truncated" true (String.length (row |> member "output" |> to_string) < String.length original);
-      let sweep = match Tool_blob_maintenance.run ~scope:Server_tool_blob_scope.scope ~base_path:base ~mode:Observe_only with
-        | Ok report -> report | Error error -> fail (Tool_blob_maintenance.error_to_string error) in
+      let report = Tool_result_sweep.scan_ok ~base_path:base ~scope:Server_tool_blob_scope.scope in
       let distinct_roots = [result; bound_scene; generic_regions]
         |> List.map (fun result -> (retained_reference result).Tool_output.sha256)
         |> List.sort_uniq Agent_core_sha256.compare in
-      check int "existing tool-call registry retains every read" (List.length distinct_roots) sweep.live_references;
-      check int "referenced scene is not a deletion candidate" 0 sweep.candidates_recorded))))
+      check int "existing tool-call registry retains every read" (List.length distinct_roots) report.live_digests;
+      check int "no scene is left unnamed" 0 report.unreferenced))))
 
 let test_invalid_or_unpersisted_scene_has_no_reference () = with_base (fun base ->
   let scene = routed (data "alpha" "visible") in
@@ -178,7 +177,7 @@ let test_duplicate_fields_never_enter_blobstore () = with_base (fun base ->
     check bool "ambiguity cannot publish a retained reference" true
       (Result.is_error (Observation.retain ~base_path:base ~view:Content result)))
     (nested :: ambiguous);
-  let blobs = Tool_blob_store.list_all (Tool_blob_store.create ~base_path:base)
+  let blobs = Tool_blob_store.list_all_putting_back (Tool_blob_store.create ~base_path:base)
     |> Result.map_error (fun _ -> "blob listing failed") |> ok in
   check int "ambiguous data creates no blob" 0 (List.length blobs))
 
@@ -238,7 +237,7 @@ let test_external_read_creates_no_hidden_blob () = with_base (fun base ->
           ~keeper_entry:None ~tool_name:"masc_browser_read" ~arguments:args ~start_time:(Tool_timing.start ()) result in
       check bool "external observation succeeds" true (Tool_result.is_success result);
       check int "no hidden reference" 0 (List.length (Tool_result.retained_artifacts result));
-      let blobs = Tool_blob_store.list_all (Tool_blob_store.create ~base_path:base)
+      let blobs = Tool_blob_store.list_all_putting_back (Tool_blob_store.create ~base_path:base)
           |> Result.map_error (fun _ -> "blob listing failed") |> ok in
       check int "external read creates no unrooted blob" 0 (List.length blobs))))
 

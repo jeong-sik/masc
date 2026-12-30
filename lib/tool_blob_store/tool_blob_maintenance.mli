@@ -1,4 +1,4 @@
-(** Single maintenance owner for the shared {!Tool_blob_store}.
+(** Which blobs of the shared {!Tool_blob_store} the durable records name.
 
     Live references are the union of exact {!Tool_output} markers in the
     stores a {!scope} puts in scope.
@@ -23,24 +23,15 @@
     markers and [_blob] references remain authoritative in those payloads.
     These are field-ownership projections, not complete validation of each
     result or call-log row. Sibling [content] and [content_blocks] remain
-    independently traversed; a recognized malformed media reference there
-    still aborts. A call's execution or wire outcome does not change ownership
-    of its arbitrary input.
-    Unrecognized envelopes retain the generic reference scan. A reference that
-    its existing codec recognizes as malformed still aborts before deletion;
-    this is not complete validation of every durable-owner schema.
+    independently traversed; a recognized malformed media reference there is
+    still a malformed reference. A call's execution or wire outcome does not
+    change ownership of its arbitrary input.
+    Unrecognized envelopes retain the generic reference scan. This is not
+    complete validation of every durable-owner schema.
     Only the stores a {!scope} puts in scope are traversed. A new durable
     consumer must be added to the scope in the same change that persists a
     reference.
 
-    Retention is an explicit two-state policy, not an age/count heuristic:
-    [Observe_only] records every currently unreferenced blob as a durable
-    candidate and deletes nothing. [Delete_previous_candidates] deletes only
-    hashes that were candidates in the previous durable snapshot and remain
-    unreferenced in the new complete scan. The offline deployment helper runs
-    it only while holding the BasePath process lease, so two complete offline
-    scans are required. The running server deletes by age instead
-    ({!Tool_blob_sweep}) and reads the references through the same scan.
     Record sources must decode as JSON documents,
     JSONL rows, or rows that are one marker; blank rows carry no references.
     Retained payload sources accept raw bytes and scan their exact tool blob
@@ -50,19 +41,14 @@
     the file.
     A lock file below a store ({!Fs_compat.is_lock_name}) holds no record and
     is not read. Nor is a Finder file ({!finder_metadata_name}) below one.
-    An undecodable row, malformed reference, file no store wrote whose digests
-    cannot be seen, scan failure, or candidate-store failure aborts visibly
-    before deletion. Parse failure leaves the previous
-    candidate snapshot intact. An unlink failure is reported during deletion;
-    earlier candidate deletions may already have succeeded.
+    A scan that cannot read a record, or meets a malformed marker, ends in an
+    [Error]. A malformed reference object ends {!live_references};
+    {!live_references_resilient} keeps the blob such an object may name and
+    warns.
 
     The blob store is one per BasePath and the consumers write under the same
     BasePath's [<base>/.masc]; a hash is live when any consumer there
     references it. *)
-
-type mode =
-  | Observe_only
-  | Delete_previous_candidates
 
 val finder_metadata_name : string
 
@@ -107,38 +93,10 @@ type error =
       { sha256 : Agent_core_sha256.t
       ; detail : string
       }
-  | Candidate_snapshot_invalid of
-      { path : string
-      ; detail : string
-      }
-  | Candidate_snapshot_read_failed of
-      { path : string
-      ; detail : string
-      }
-  | Candidate_snapshot_write_failed of
-      { path : string
-      ; detail : string
-      }
-  | Blob_listing_failed of Tool_blob_store.list_error
-  | Blob_delete_failed of Tool_blob_store.delete_error
   | Scope_place_unreadable of
       { path : string
       ; reason : string
       }
-
-type report =
-  { live_references : int
-  ; blobs_observed : int
-  ; candidates_recorded : int
-  ; deleted : int
-  ; (** Names the scope left unclassified. A run that sees any of these
-        deletes nothing in either mode — the stores behind these names are
-        not read for live references, so their blobs must stay — and the
-        offline run keeps the closed-classification guarantee the in-server
-        sweep has. *)
-    unclassified : string list
-  ; foreign_files : string list  (** The scan's {!foreign_files}. *)
-  }
 
 val error_to_string : error -> string
 
@@ -356,13 +314,6 @@ val live_sha256s_in_tree :
     under [root] (using the same strict ownership-checked directory walk as
     {!live_references}). Absent [root] returns [Ok []]. *)
 
-val candidate_snapshot_path : base_path:string -> string
-val run :
-  base_path:string ->
-  scope:scope ->
-  mode:mode ->
-  (report, error) result
-
 type live_references
 (** What one complete scan of the durable-consumer registry holds live: tool
     artifact references, with the children of the manifests they name, and
@@ -398,7 +349,8 @@ val live_references :
   base_path:string ->
   scope:scope ->
   (live_references, error) result
-(** The scan {!run} deletes against, with the same arguments and failures. *)
+(** The scan of the [media-reading-maintenance] command. A malformed reference
+    ends it. *)
 
 val live_references_resilient :
   base_path:string ->

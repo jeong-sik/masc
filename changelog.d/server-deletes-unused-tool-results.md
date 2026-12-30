@@ -5,8 +5,8 @@
   many days too. To keep them longer, raise it first: the server reads it when
   it starts.
 - The first run can start right after the upgrade and deletes the whole backlog.
-  It goes by when a result's file was last written. Older versions noted neither
-  a read nor the same result coming up again there.
+  It goes by when a result's file was last written. Older versions noted no
+  read there, and did not always note the same result coming up again.
 
 ### Changed
 
@@ -24,5 +24,9 @@
 
 ### Removed
 
+- `masc-deployment-preflight-helper tool-blob-maintenance` is gone. The server
+  now does this by itself. The command did not look at
+  `jsonl_retention_days`, so its second run could delete a result made a moment
+  before. Its `.masc/tool_blob_maintenance/candidates.json` can be deleted.
 - `.masc/tool_blob_maintenance/candidates-v2` is no longer written or read. A
   file left there can be deleted.

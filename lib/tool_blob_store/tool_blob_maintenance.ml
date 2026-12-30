@@ -27,10 +27,6 @@ module Live_reference_set = Set.Make (struct
     | History_media _, Artifact _ -> 1
 end)
 
-type mode =
-  | Observe_only
-  | Delete_previous_candidates
-
 let finder_metadata_name = ".DS_Store"
 
 let is_skippable_scan_name basename =
@@ -71,33 +67,10 @@ type error =
       { sha256 : Agent_core_sha256.t
       ; detail : string
       }
-  | Candidate_snapshot_invalid of
-      { path : string
-      ; detail : string
-      }
-  | Candidate_snapshot_read_failed of
-      { path : string
-      ; detail : string
-      }
-  | Candidate_snapshot_write_failed of
-      { path : string
-      ; detail : string
-      }
-  | Blob_listing_failed of Tool_blob_store.list_error
-  | Blob_delete_failed of Tool_blob_store.delete_error
   | Scope_place_unreadable of
       { path : string
       ; reason : string
       }
-
-type report =
-  { live_references : int
-  ; blobs_observed : int
-  ; candidates_recorded : int
-  ; deleted : int
-  ; unclassified : string list
-  ; foreign_files : string list
-  }
 
 let error_to_string = function
   | Durable_source_stat_failed { path; reason } ->
@@ -133,39 +106,11 @@ let error_to_string = function
       "artifact manifest invalid sha256=%s: %s"
       (Agent_core_sha256.to_hex sha256)
       detail
-  | Candidate_snapshot_invalid { path; detail } ->
-    Printf.sprintf "blob maintenance candidate snapshot invalid path=%s: %s" path detail
-  | Candidate_snapshot_read_failed { path; detail } ->
-    Printf.sprintf
-      "blob maintenance candidate snapshot read failed path=%s: %s"
-      path
-      detail
-  | Candidate_snapshot_write_failed { path; detail } ->
-    Printf.sprintf "blob maintenance candidate snapshot write failed path=%s: %s" path detail
-  | Blob_listing_failed error ->
-    Printf.sprintf
-      "blob listing failed path=%s: %s"
-      error.Tool_blob_store.path
-      error.reason
-  | Blob_delete_failed error ->
-    Printf.sprintf
-      "blob delete failed sha256=%s path=%s: %s"
-      (Agent_core_sha256.to_hex error.Tool_blob_store.sha256)
-      error.path
-      error.reason
   | Scope_place_unreadable { path; reason } ->
     Printf.sprintf "scope place unreadable path=%s: %s" path reason
 ;;
 
 let dirname = Masc_entry.(name Tool_blob_maintenance)
-
-let candidate_snapshot_path ~base_path =
-  Filename.concat
-    (Filename.concat
-       (Common.masc_dir_from_base_path ~base_path)
-       dirname)
-    "candidates.json"
-;;
 
 type malformed_reference_warning =
   | Pinned_legacy_blob_ref of
@@ -1709,11 +1654,11 @@ let scan_live_references ~mode ~on_foreign_file ~base_path ~scope =
         Ok references
       | Unix.S_REG ->
         let basename = Filename.basename path in
-        (* Offline maintenance holds the exclusive BasePath writer lease.
-           Leftover [.atomic_*.tmp] staging bytes are unpublished, rather
+        (* Leftover [.atomic_*.tmp] staging bytes are unpublished, rather
            than authoritative durable-source rows; an incomplete payload
            must not fail their JSONL scan. This skip does not synchronize
-           online writers or rescan a target renamed after [read_directory].
+           a running server's writers or rescan a target renamed after
+           [read_directory].
            A lock holds no record, and the Finder writes its metadata file
            in any directory it opens below a store. *)
         if is_skippable_scan_name basename
@@ -2010,130 +1955,6 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
   probe_untyped expanded references untyped_blobs
 ;;
 
-let candidate_snapshot_to_json candidates =
-  `Assoc
-    [ "schema_version", `Int 1
-    ; ( "unreferenced_candidates"
-      , `List
-          (Digest_set.elements candidates
-           |> List.map (fun sha256 -> `String (Agent_core_sha256.to_hex sha256))) )
-    ]
-;;
-
-let candidate_snapshot_of_json ~path = function
-  | `Assoc
-      [ "schema_version", `Int 1
-      ; "unreferenced_candidates", `List candidates
-      ] ->
-    let rec decode acc = function
-      | [] -> Ok acc
-      | `String sha256 :: rest ->
-        (match Agent_core_sha256.of_hex sha256 with
-         | Ok sha256 -> decode (Digest_set.add sha256 acc) rest
-         | Error invalid ->
-           Error
-             (Candidate_snapshot_invalid
-                { path
-                ; detail =
-                    Agent_core_sha256.hex_error_to_string invalid
-                }))
-      | _ ->
-        Error
-          (Candidate_snapshot_invalid
-             { path; detail = "candidate hashes must be strings" })
-    in
-    decode Digest_set.empty candidates
-  | _ ->
-    Error
-      (Candidate_snapshot_invalid
-         { path
-         ; detail =
-             "expected exact schema_version=1 and unreferenced_candidates"
-         })
-;;
-
-let load_candidate_snapshot ~base_path =
-  let path = candidate_snapshot_path ~base_path in
-  match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
-  | Ok None -> Ok Digest_set.empty
-  | Ok (Some payload) ->
-    (try
-       Yojson.Safe.from_string payload |> candidate_snapshot_of_json ~path
-     with
-    | Yojson.Json_error detail ->
-      Error (Candidate_snapshot_invalid { path; detail }))
-  | Error error ->
-    Error
-      (Candidate_snapshot_read_failed
-         { path
-         ; detail =
-             Fs_compat.owned_regular_file_read_error_to_string error
-         })
-;;
-
-let save_candidate_snapshot ~base_path candidates =
-  let path = candidate_snapshot_path ~base_path in
-  let parent = Filename.dirname path in
-  let payload =
-    candidate_snapshot_to_json candidates
-    |> Yojson.Safe.pretty_to_string
-  in
-  let inspect_parent () =
-    match
-      Fs_compat.inspect_owned_directory_chain
-        ~ownership_root:base_path
-        parent
-    with
-    | Ok observation -> Ok observation
-    | Error rejection ->
-      Error
-        (Fs_compat.owned_directory_chain_rejection_to_string rejection)
-  in
-  let open Result.Syntax in
-  let* before =
-    match inspect_parent () with
-    | Error detail ->
-      Error (Candidate_snapshot_write_failed { path; detail })
-    | Ok Fs_compat.Owned_directory_missing ->
-      Safe_ops.handle
-        (fun () ->
-           Fs_compat.mkdir_p parent;
-           match inspect_parent () with
-           | Ok (Fs_compat.Owned_directory stats) -> Ok stats
-           | Ok Fs_compat.Owned_directory_missing ->
-             Error
-               (Candidate_snapshot_write_failed
-                  { path; detail = "candidate snapshot parent was not created" })
-           | Error detail ->
-             Error (Candidate_snapshot_write_failed { path; detail }))
-        (fun exn ->
-           Error
-             (Candidate_snapshot_write_failed
-                { path; detail = Printexc.to_string exn }))
-    | Ok (Fs_compat.Owned_directory stats) -> Ok stats
-  in
-  let* () =
-    match Fs_compat.save_file_atomic_strict path payload with
-    | Ok () -> Ok ()
-    | Error detail ->
-      Error (Candidate_snapshot_write_failed { path; detail })
-  in
-  match inspect_parent () with
-  | Ok (Fs_compat.Owned_directory after)
-    when before.st_dev = after.st_dev && before.st_ino = after.st_ino ->
-    Ok ()
-  | Ok (Fs_compat.Owned_directory _) ->
-    Error
-      (Candidate_snapshot_write_failed
-         { path; detail = "candidate snapshot parent identity changed" })
-  | Ok Fs_compat.Owned_directory_missing ->
-    Error
-      (Candidate_snapshot_write_failed
-         { path; detail = "candidate snapshot parent disappeared" })
-  | Error detail ->
-    Error (Candidate_snapshot_write_failed { path; detail })
-;;
-
 type live_references =
   { references : Live_reference_set.t
   ; foreign_paths : string list
@@ -2241,63 +2062,4 @@ let holds_history_media live ~sha256 =
   | Some (History_media stored) ->
     Agent_core_sha256.equal stored.Agent_core_base.History.sha256 sha256
   | Some (Artifact _) | None -> false
-;;
-
-let run ~base_path ~scope ~mode =
-  let open Result.Syntax in
-  let store = Tool_blob_store.create ~base_path in
-  let* unclassified =
-    let* entries = unclassified_entries ~base_path scope in
-    Ok (List.map unclassified_entry_to_string entries)
-  in
-  (* Before the records are read: one of them may name, as its manifest, a file
-     an interrupted deletion set aside. *)
-  let* blob_list =
-    Result.map_error
-      (fun error -> Blob_listing_failed error)
-      (match mode with
-       | Observe_only -> Tool_blob_store.list_all store
-       | Delete_previous_candidates -> Tool_blob_store.list_all_putting_back store)
-  in
-  let* live_references = live_references ~base_path ~scope in
-  let live =
-    fold_live_sha256 live_references ~init:Digest_set.empty ~f:(fun hashes sha256 ->
-      Digest_set.add sha256 hashes)
-  in
-  let* previous_candidates = load_candidate_snapshot ~base_path in
-  let blobs =
-    blob_list
-    |> List.fold_left
-         (fun acc sha256 -> Digest_set.add sha256 acc)
-         Digest_set.empty
-  in
-  let current_candidates = Digest_set.diff blobs live in
-  let* () = save_candidate_snapshot ~base_path current_candidates in
-  let deletable =
-    match mode with
-    | Observe_only -> Digest_set.empty
-    | Delete_previous_candidates ->
-      if unclassified = []
-      then Digest_set.inter previous_candidates current_candidates
-      else Digest_set.empty
-  in
-  let* deleted =
-    Digest_set.fold
-      (fun sha256 result ->
-         let* count = result in
-         match Tool_blob_store.delete store ~sha256 with
-         | Ok true -> Ok (count + 1)
-         | Ok false -> Ok count
-         | Error error -> Error (Blob_delete_failed error))
-      deletable
-      (Ok 0)
-  in
-  Ok
-    { live_references = Digest_set.cardinal live
-    ; blobs_observed = Digest_set.cardinal blobs
-    ; candidates_recorded = Digest_set.cardinal current_candidates
-    ; deleted
-    ; unclassified
-    ; foreign_files = foreign_files live_references
-    }
 ;;

@@ -254,21 +254,16 @@ let test_cross_runtime_continuity_compaction_and_blob_sweep () =
     (List.length (Canonical.handoff_messages post_handoff));
   check bool "post-compaction handoff omits raw pre-anchor turn 1 user prompt" false
     (contains ~needle:"Inspect lib/keeper/keeper_canonical_turn_store.ml" post_text);
-  (* Verify Tool_blob_maintenance across .canonical-turns.db + .compaction.db + WAL/SHM sidecars:
+  (* Verify the tool-result sweep across .canonical-turns.db + .compaction.db + WAL/SHM sidecars:
      ZERO unclassified files, and the blob referenced by canonical turn 1 stays protected! *)
-  let run_sweep mode =
-    match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok report -> report
-    | Error err -> fail (Tool_blob_maintenance.error_to_string err)
+  let report, swept =
+    Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope
   in
-  let obs = run_sweep Tool_blob_maintenance.Observe_only in
   check (list string) "zero unclassified files across canonical-turns + compaction WALs"
-    [] obs.unclassified;
-  check bool "canonical-turns live blob reference counted" true (obs.live_references >= 1);
-  check int "zero candidates for live canonical-turns blob" 0 obs.candidates_recorded;
-  let del = run_sweep Tool_blob_maintenance.Delete_previous_candidates in
-  check (list string) "delete pass also has zero unclassified files" [] del.unclassified;
-  check int "zero live blobs deleted" 0 del.deleted;
+    [] report.unclassified;
+  check bool "canonical-turns live blob reference counted" true (report.live_digests >= 1);
+  check int "no blob is left unnamed" 0 report.unreferenced;
+  check int "zero live blobs deleted" 0 swept.deleted;
   (match Tool_blob_store.fetch blob_store ~sha256:live_ref.sha256 with
    | Ok (Some bytes) -> check string "live blob intact after sweep" live_blob_payload bytes
    | Ok None -> fail "sweep deleted live blob referenced by canonical turn store"
@@ -386,16 +381,11 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
   (match Current.read_for_keepers_dir ~keepers_dir ~keeper_id |> require_ok with
    | Some s -> check int "read_for_keepers_dir sees rev 2" 2 s.revision
    | None -> fail "read_for_keepers_dir returned None on valid snapshot");
-  (* Verify Memory OS files + sidecars also leave Tool_blob_maintenance unclassified = []. *)
-  match
-    Tool_blob_maintenance.run
-      ~base_path
-      ~scope:Server_tool_blob_scope.scope
-      ~mode:Tool_blob_maintenance.Observe_only
-  with
-  | Ok report ->
-    check (list string) "Memory OS files have zero unclassified entries" [] report.unclassified
-  | Error err -> fail (Tool_blob_maintenance.error_to_string err)
+  (* Verify Memory OS files + sidecars also leave the sweep unclassified = []. *)
+  let report =
+    Tool_result_sweep.scan_ok ~base_path ~scope:Server_tool_blob_scope.scope
+  in
+  check (list string) "Memory OS files have zero unclassified entries" [] report.unclassified
 ;;
 
 (* ── Test 3: Live Librarian_writers Molt, Asking-State Latch, Non-Spin & Wire Protocol ── *)

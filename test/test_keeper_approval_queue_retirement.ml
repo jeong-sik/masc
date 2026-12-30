@@ -193,12 +193,9 @@ let test_replay_retirement_repairs_public_artifact_owner () =
       ~days:1 ~masc_root:(Common.masc_dir_from_base_path ~base_path));
     Alcotest.(check bool) "audit retention does not remove canonical chat" true
       (Sys.file_exists chat_path);
-    for _pass = 1 to 2 do
-      match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope
-          ~mode:Tool_blob_maintenance.Delete_previous_candidates with
-      | Ok report -> Alcotest.(check (list string)) "complete fixture GC scope" [] report.unclassified
-      | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
-    done;
+    let report, _swept =
+      Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope in
+    Alcotest.(check (list string)) "complete fixture GC scope" [] report.unclassified;
     let retained reference expected = match Tool_blob_store.fetch store ~sha256:reference.Tool_output.sha256 with
       | Ok (Some bytes) -> Alcotest.(check string) "public bytes survive sidecar retirement" expected bytes
       | Ok None -> Alcotest.fail "retirement orphaned public replay bytes"

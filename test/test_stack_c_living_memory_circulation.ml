@@ -817,17 +817,12 @@ let test_stack_c_tool_blob_scope_classification () =
     (Sys.file_exists (Filename.concat keepers_dir ("keeper-scope" ^ Digest_mod.suffix)));
   check bool "C2 memory_fts.db exists" true
     (Sys.file_exists (Search_idx.db_path ~keepers_dir ~keeper_id:"keeper-scope"));
-  (* 4. Tool_blob_maintenance sweep across ALL C1 + C2 + C3 files in production layout *)
-  let run_sweep mode =
-    match Tool_blob_maintenance.run ~base_path:root ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok report -> report
-    | Error err -> fail (Tool_blob_maintenance.error_to_string err)
+  (* 4. The tool-result sweep across ALL C1 + C2 + C3 files in production layout *)
+  let report =
+    Tool_result_sweep.scan_ok ~base_path:root ~scope:Server_tool_blob_scope.scope
   in
-  let obs = run_sweep Tool_blob_maintenance.Observe_only in
-  check (list string) "all Stack C (C1+C2+C3) files have zero unclassified entries" [] obs.unclassified;
-  check bool "C1 archived blob handles remain live references" true (obs.live_references >= 1);
-  let del = run_sweep Tool_blob_maintenance.Delete_previous_candidates in
-  check (list string) "delete pass has zero unclassified entries" [] del.unclassified
+  check (list string) "all Stack C (C1+C2+C3) files have zero unclassified entries" [] report.unclassified;
+  check bool "C1 archived blob handles remain live references" true (report.live_digests >= 1)
 ;;
 
 let test_world_memory_red_team_security_hardening () =

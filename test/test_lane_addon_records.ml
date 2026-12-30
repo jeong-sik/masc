@@ -198,8 +198,9 @@ let missing_publication (config : Masc.Workspace.config) =
   no_changes (page config private_reports (Since (at +. 1.)));
   let start = Records.Since (at +. 0.5) in
   let store = Tool_blob_store.create ~base_path in
-  (match Tool_blob_store.delete store ~sha256:revision.body.sha256 with
-   | Ok true -> () | Ok false | Error _ -> fail "fixture blob was not removed");
+  (match Tool_blob_store.delete_unused store ~sha256:revision.body.sha256 ~unused_since:Float.infinity with
+   | Ok (Tool_blob_store.Deleted _) -> ()
+   | Ok Tool_blob_store.Kept | Error _ -> fail "fixture blob was not removed");
   (match read config private_reports start with
    | Unavailable _ -> ()
    | Page _ | Not_allowed _ -> fail "an unavailable body was skipped");

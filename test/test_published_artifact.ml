@@ -350,18 +350,13 @@ let test_create_and_revise () = with_base (fun base_path ->
      Alcotest.(check string) "listing retains blob sha256"
        (Agent_core_sha256.to_hex second.body.sha256) (blob |> member "sha256" |> to_string)
    | _ -> Alcotest.fail "expected exactly one artifact in listing");
-  let maintenance mode =
-    match Tool_blob_maintenance.run ~base_path
-      ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok report -> report
-    | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error) in
-  let observed = maintenance Tool_blob_maintenance.Observe_only in
-  Alcotest.(check int) "both revision blobs are roots" 2 observed.live_references;
-  let swept = maintenance Tool_blob_maintenance.Delete_previous_candidates in
+  let report, swept =
+    Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope in
+  Alcotest.(check int) "both revision blobs are roots" 2 report.live_digests;
   Alcotest.(check int) "no published body deleted" 0 swept.deleted;
   List.iter (fun (revision, expected) ->
     let _, _, actual = S.read ~base_path ~id:artifact.id ~revision:(Some revision) |> store_ok in
-    Alcotest.(check string) "revision survives offline retention" expected actual)
+    Alcotest.(check string) "revision survives the sweep" expected actual)
     [1, original; 2, next])
 
 let test_publication_link_updates () = with_base (fun base_path ->

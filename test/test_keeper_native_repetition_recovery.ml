@@ -146,9 +146,12 @@ let test_stored_answer_recovery_requires_original_evidence () =
       ~seed:empty ~checkpoint ~settled:[call] () in
   same "verified original joins existing checkpoint without repeating occurrence"
     checkpoint (restore () |> recover);
-  check bool "original evidence removed for recovery fault" true
-    (Tool_blob_store.delete store ~sha256:reference.sha256
-     |> require (fun (error : Tool_blob_store.delete_error) -> error.reason));
+  (match
+     Tool_blob_store.delete_unused store ~sha256:reference.sha256 ~unused_since:Float.infinity
+     |> require (fun (error : Tool_blob_store.delete_error) -> error.reason)
+   with
+   | Tool_blob_store.Deleted _ -> ()
+   | Tool_blob_store.Kept -> fail "the original evidence was absent");
   match restore () with
   | Error Recovery.Checkpoint_observation_not_settled -> ()
   | Ok _ | Error _ -> fail "lost original must refuse the previously verified checkpoint"

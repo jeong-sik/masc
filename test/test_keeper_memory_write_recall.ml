@@ -10,6 +10,11 @@ let recall_history config ~keeper =
        ~keeper
        Memory_recall_artifacts)
 
+let sweep_tool_results ~base_path =
+  ignore
+    (Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope
+     : Tool_blob_sweep.report * Tool_blob_sweep.deletion)
+
 let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   with_temp_dir @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
@@ -278,12 +283,7 @@ let test_recall_artifacts_follow_history_retention () =
     | Tool_output.Decoded_normalized_artifact_ref reference -> reference
     | _ -> Alcotest.fail "expected published recall artifact"
   in
-  let sweep mode =
-    match Tool_blob_maintenance.run ~base_path
-        ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok _ -> ()
-    | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
-  in
+  let sweep () = sweep_tool_results ~base_path in
   let present (reference : Tool_output.artifact_ref) =
     match Tool_blob_store.fetch store ~sha256:reference.sha256 with
     | Ok value -> Option.is_some value
@@ -295,14 +295,12 @@ let test_recall_artifacts_follow_history_retention () =
   let latest = artifact (render 2.) in
   Alcotest.(check bool) "changed memory creates a distinct snapshot" false
     (Agent_core_sha256.equal first.sha256 latest.sha256);
-  sweep Tool_blob_maintenance.Observe_only;
-  sweep Tool_blob_maintenance.Delete_previous_candidates;
+  sweep ();
   Alcotest.(check bool) "historical snapshot survives GC" true (present first);
   Alcotest.(check bool) "latest snapshot survives GC" true (present latest);
   let keeper_dir = Filename.concat (Masc.Workspace.keepers_runtime_dir config) meta.name in
   ignore (Dated_jsonl.prune (recall_history config ~keeper:(Filename.basename keeper_dir)) ~days:1);
-  sweep Tool_blob_maintenance.Observe_only;
-  sweep Tool_blob_maintenance.Delete_previous_candidates;
+  sweep ();
   Alcotest.(check bool) "expired historical snapshot becomes collectable" false (present first);
   Alcotest.(check bool) "current snapshot stays reachable" true (present latest);
   let current_pin = Filename.concat keeper_dir "memory-recall-current.json" in
@@ -367,10 +365,7 @@ let test_superseded_recall_pin_releases_only_after_history_retention () =
     ignore (render demand);
     Alcotest.(check bool) "superseded current root is empty" true
       (Yojson.Safe.from_string (Fs_compat.load_file pin) = `Null);
-    let sweep () = List.iter (fun mode -> match Tool_blob_maintenance.run ~base_path
-          ~scope:Server_tool_blob_scope.scope ~mode with
-      | Ok _ -> () | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error))
-        [Tool_blob_maintenance.Observe_only; Delete_previous_candidates] in
+    let sweep () = sweep_tool_results ~base_path in
     let present () = match Tool_blob_store.fetch store ~sha256:reference.sha256 with
       | Ok value -> Option.is_some value
       | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error) in
@@ -408,10 +403,7 @@ let test_late_pin_retirement_preserves_new_same_artifact_publication () =
   ok (Pin.retire_current ~config ~keeper_id:"keeper" ~kind:Memory_os observed);
   Alcotest.(check string) "late retirement cannot release newer same-hash publication" newer (Fs_compat.load_file pin);
   ignore (Dated_jsonl.prune (recall_history config ~keeper:(Filename.basename keeper_dir)) ~days:1);
-  let sweep () = List.iter (fun mode -> match Tool_blob_maintenance.run ~base_path
-        ~scope:Server_tool_blob_scope.scope ~mode with
-    | Ok _ -> () | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error))
-      [Tool_blob_maintenance.Observe_only; Delete_previous_candidates] in
+  let sweep () = sweep_tool_results ~base_path in
   let present () = match Tool_blob_store.fetch store ~sha256:artifact.sha256 with
     | Ok value -> Option.is_some value
     | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error) in

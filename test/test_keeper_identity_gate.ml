@@ -1116,12 +1116,9 @@ let check_history_owns_public_media ~base_path ~raw ~public_ref =
   Fs_compat.remove_tree (Masc.Keeper_gate_path.dir ~base_path);
   Fs_compat.remove_tree (Filename.concat (Common.masc_dir_from_base_path ~base_path)
     Masc.Keeper_chat_store.chat_dirname);
-  for _pass = 1 to 2 do
-    match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope
-      ~mode:Tool_blob_maintenance.Delete_previous_candidates with
-    | Ok report -> check (Alcotest.list str) "fixture has a complete GC scope" [] report.unclassified
-    | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
-  done;
+  let report, _swept =
+    Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope in
+  check (Alcotest.list str) "fixture has a complete GC scope" [] report.unclassified;
   ignore (fetch_reference ~base_path public_ref);
   List.iter (fun reference -> ignore (fetch_reference ~base_path reference)) children;
   (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:raw.Tool_output.sha256 with
@@ -1526,12 +1523,9 @@ let test_external_mime_cannot_mint_manifest_or_private_authority () =
          content_blocks=Some [Agent_core.Types.Text output.content];
          outcome=Tool_succeeded; json=None}]];
     Masc.Keeper_tool_invocation.release invocation;
-    for _pass = 1 to 2 do
-      match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope
-        ~mode:Tool_blob_maintenance.Delete_previous_candidates with
-      | Ok report -> check (Alcotest.list str) "reserved MIME fixture has a complete GC scope" [] report.unclassified
-      | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error)
-    done;
+    let report, _swept =
+      Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope in
+    check (Alcotest.list str) "reserved MIME fixture has a complete GC scope" [] report.unclassified;
     check str "history preserves external bytes without interpreting them" external_bytes
       (fetch_reference ~base_path external_ref);
     (match Tool_blob_store.fetch store ~sha256:fake_child.sha256 with

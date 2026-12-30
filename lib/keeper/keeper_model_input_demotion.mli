@@ -302,9 +302,5 @@ val materialize
     projection for a Start only. A Resume gives it none, so it plans and writes
     none of these blobs, while the vendor session it resumes can still hold
     the markers its Start sent. A read of such a marker after the deletion
-    answers that the artifact does not exist, and says to run the tool again.
-    Offline {!Tool_blob_maintenance} deletion runs only under the exclusive
-    BasePath process lease, which a running server holds, so the server has to
-    be stopped. It chooses what to delete from candidate sets rather than file
-    ages, and it counts only the references in the durable records its scope
-    reads, to which these markers add none. *)
+    answers that the artifact does not exist, and says to run the tool again
+    only if it just reads. *)

@@ -379,9 +379,9 @@ val carrier_reprojection :
 
     Otherwise the carrier step is [Unchanged] and [then_] decides, so a carrier
     switches at most once and never back. [Error] from the carrier step does
-    not call [then_]. The blob is named by no durable store, so offline blob
-    maintenance may delete it after the run; the next run that switches writes
-    it again at the same address. *)
+    not call [then_]. The blob is named by no durable store, so the
+    server deletes it once it has been unused for long enough; the next run
+    that switches writes it again at the same address. *)
 
 val switch_to_address :
   carrier -> (Keeper_memory_delivery_reprojection.reduction, string) result

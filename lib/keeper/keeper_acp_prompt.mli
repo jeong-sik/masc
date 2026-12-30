@@ -72,6 +72,6 @@ val resume
     Only the same form counts as held. A new run starts inline even when
     the previous run sent an address. If the text fits now, deliver it:
     an address digest proves neither that a reader was available nor that
-    the temporary blob survived offline maintenance. When the text still
+    the server has kept the temporary blob. When the text still
     exceeds the limit, validate or republish the blob before a matching
     address may be omitted (retained-results RFC sections 4.3 and 11.8). *)

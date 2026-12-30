@@ -6,6 +6,12 @@ import { updateControl, writeLabel } from './studio-labels.mjs'
 import { rollReadout } from './roll-readout.mjs'
 
 const RULER = 25
+// On a phone a finger presses the ruler to seek and draws a loop on it, so there it
+// is as high as a button. The button for larger keys stands at its start.
+const TOUCH_RULER = 44
+const PHONE_WIDTH = 480
+// How high a name beside the keys is, with the 2 px that the letters leave empty.
+const LETTERS = 10
 // The velocity lane, and the room its bars leave below and above them.
 const VELOCITY = 58
 const BAR_FOOT = 5
@@ -461,13 +467,15 @@ export function pianoRoll(container, palette, actions) {
     tick = 0
   function metrics(rect = canvas.getBoundingClientRect()) {
     const gutter = state?.drum ? 100 : 62
+    const ruler = rect.width <= PHONE_WIDTH ? TOUCH_RULER : RULER
     const bottom = rect.height - VELOCITY
     return {
       rect,
       gutter,
+      ruler,
       bottom,
       beat: (rect.width - gutter) / (state?.beats ?? 16),
-      row: (bottom - RULER) / rollRows(state.octaves),
+      row: (bottom - ruler) / rollRows(state.octaves),
     }
   }
   // Include sustained notes that began before the visible beats. The
@@ -479,15 +487,31 @@ export function pianoRoll(container, palette, actions) {
   function visibleNotes() {
     return windowNotes ??= noteCandidates(state.notes, state.first, state.first + state.beats * state.ppq).filter(inWindow)
   }
+  // Rows can be lower than the letters. A name that has no room is left out, and
+  // the drums that play on this page are named first.
+  function nameDrums(ctx, colors, ruler, row) {
+    const played = new Set(visibleNotes().map(n => n.pitch)), written = []
+    const order = pitch => played.has(pitch) ? 0 : drumNames.has(pitch) ? 1 : 2
+    const pitches = Array.from({ length: rollRows(state.octaves) }, (_, r) => state.high - r)
+    for (const pitch of pitches.sort((a, b) => order(a) - order(b))) {
+      const y = ruler + (state.high - pitch + 0.72) * row, name = drumNames.get(pitch)
+      if (y - LETTERS < ruler - 2 || written.some(other => Math.abs(other - y) < LETTERS)) continue
+      written.push(y)
+      ctx.fillStyle = name ? colors.ink : colors.muted
+      ctx.fillText(pitch + (name ? '  ' + name : ''), 6, y)
+    }
+  }
   function redraw() {
     if (!state || container.hidden) return
     const result = paint(canvas)
     if (!result) return
     const { ctx, width, height } = result,
-      { gutter, bottom, beat, row } = metrics({ width, height })
+      { gutter, ruler, bottom, beat, row } = metrics({ width, height })
     if (row <= 0 || beat <= 0) return
     ctx.font = canvasFont
-    painted = { gutter, beat }
+    // The overlays and the button follow the painted ruler.
+    if (painted?.ruler !== ruler) container.style.setProperty('--ms-ruler', ruler + 'px')
+    painted = { gutter, beat, ruler }
     const { ppq, first, high, picked, step, trackIndex } = state
     // A group can move onto the page from either side. Keep the original
     // stacking order even when its members started outside the window.
@@ -499,11 +523,11 @@ export function pianoRoll(container, palette, actions) {
     ctx.fillStyle = colors.page
     ctx.fillRect(0, 0, width, height)
     ctx.fillStyle = colors.panel
-    ctx.fillRect(0, 0, width, RULER)
+    ctx.fillRect(0, 0, width, ruler)
     const rows = rollRows(state.octaves)
     for (let r = 0; r < rows; r++) {
       const pitch = high - r,
-        y = RULER + r * row,
+        y = ruler + r * row,
         isBlack = blackKey(pitch)
       ctx.fillStyle = isBlack ? colors.panel : colors.surface
       ctx.fillRect(gutter, y, width - gutter, row)
@@ -512,9 +536,6 @@ export function pianoRoll(container, palette, actions) {
       if (state.drum) {
         ctx.fillStyle = colors.raised
         ctx.fillRect(0, y, gutter, row - 1)
-        const name = drumNames.get(pitch)
-        ctx.fillStyle = name ? colors.ink : colors.muted
-        ctx.fillText(pitch + (name ? '  ' + name : ''), 6, y + row * 0.72)
       } else {
         ctx.fillStyle = colors.naturalKey
         ctx.fillRect(0, y, gutter, row - 1)
@@ -528,6 +549,7 @@ export function pianoRoll(container, palette, actions) {
         }
       }
     }
+    if (state.drum) nameDrums(ctx, colors, ruler, row)
     ctx.fillStyle = colors.panel
     ctx.fillRect(0, bottom, width, VELOCITY)
     ctx.fillStyle = colors.secondary
@@ -538,7 +560,7 @@ export function pianoRoll(container, palette, actions) {
     const last = first + state.beats * ppq
     ctx.fillStyle = colors.grid
     for (let t = Math.ceil(first / lineStep) * lineStep; t <= last; t += lineStep) {
-      ctx.fillRect(Math.round(gutter + ((t - first) / ppq) * beat), RULER, 1, height - RULER)
+      ctx.fillRect(Math.round(gutter + ((t - first) / ppq) * beat), ruler, 1, height - ruler)
     }
     // Dotted grids can cross beat and bar lines. Keep the meter ruler independent.
     for (let t = first; t <= last;) {
@@ -547,10 +569,10 @@ export function pianoRoll(container, palette, actions) {
       // Panning and zooming can put the left edge between two beats.
       if ((t - pos.meterStart) % pos.beatTicks === 0) {
         ctx.fillStyle = boundary ? colors.bar : colors.beat
-        ctx.fillRect(x, RULER, 1, height - RULER)
+        ctx.fillRect(x, ruler, 1, height - ruler)
         if (boundary || beat >= 65) {
           ctx.fillStyle = boundary ? colors.ink : colors.muted
-          ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, 16)
+          ctx.fillText(boundary ? String(pos.bar) : pos.label, x + 4, Math.floor(ruler / 2) + 4)
         }
       }
       const minTicks = (4 / beat) * ppq
@@ -565,7 +587,7 @@ export function pianoRoll(container, palette, actions) {
     if (!cursor.hidden) {
       Object.assign(cursor.style, {
         left: gutter + ((at.tick - first) / ppq) * beat + 'px',
-        top: RULER + (high - at.pitch) * row + 'px',
+        top: ruler + (high - at.pitch) * row + 'px',
         width: Math.max(3, (step / ppq) * beat) + 'px',
         height: row + 'px',
       })
@@ -574,7 +596,7 @@ export function pianoRoll(container, palette, actions) {
     ctx.fillRect(0, bottom, width, 1)
     ctx.save()
     ctx.beginPath()
-    ctx.rect(gutter, RULER, width - gutter, bottom - RULER)
+    ctx.rect(gutter, ruler, width - gutter, bottom - ruler)
     ctx.clip()
     for (const n of notes) {
       if (
@@ -585,7 +607,7 @@ export function pianoRoll(container, palette, actions) {
       )
         continue
       const x = gutter + ((n.tick - first) / ppq) * beat,
-        y = RULER + (high - n.pitch) * row,
+        y = ruler + (high - n.pitch) * row,
         w = Math.max(3, (n.duration / ppq) * beat - 1)
       ctx.fillStyle = color
       ctx.fillRect(x + 1, y + 1, w, Math.max(2, row - 2))
@@ -639,10 +661,10 @@ export function pianoRoll(container, palette, actions) {
   function point(event, grid) {
     return pointAt(event.clientX - grid.rect.left, event.clientY - grid.rect.top, grid)
   }
-  function pointAt(x, y, { rect, gutter, beat, row, bottom }) {
+  function pointAt(x, y, { rect, gutter, ruler, beat, row, bottom }) {
     return {
       time: state.first + Math.max(0, (x - gutter) / beat) * state.ppq,
-      pitch: state.high - Math.floor((y - RULER) / row),
+      pitch: state.high - Math.floor((y - ruler) / row),
       x,
       y,
       velocity: limit(Math.round(((rect.height - BAR_FOOT - y) / (rect.height - bottom - BAR_FOOT - BAR_HEAD)) * 127), 1, 127),
@@ -686,8 +708,8 @@ export function pianoRoll(container, palette, actions) {
   }
   // A frame ends at the edges of the notes on view, so it picks only what it shows.
   function onView({ x, y }, grid) {
-    const { rect, gutter, bottom } = grid
-    return pointAt(limit(x, gutter, rect.width), limit(y, RULER, bottom - 1), grid)
+    const { rect, gutter, ruler, bottom } = grid
+    return pointAt(limit(x, gutter, rect.width), limit(y, ruler, bottom - 1), grid)
   }
   function framed(from, to) {
     const [start, end] = [from.time, to.time].sort((a, b) => a - b), [low, high] = [from.pitch, to.pitch].sort((a, b) => a - b)
@@ -696,13 +718,13 @@ export function pianoRoll(container, palette, actions) {
   canvas.onpointerdown = (e) => {
     // Another finger leaves the drag alone.
     if (!state || e.button !== 0 || drag && drag.id !== e.pointerId) return
-    const grid = metrics(), p = point(e, grid), { gutter, bottom } = grid
+    const grid = metrics(), p = point(e, grid), { gutter, ruler, bottom } = grid
     canvas.focus({ preventScroll: true })
     if (p.x < gutter) {
-      if (p.y >= RULER && p.y < bottom) actions.key(p.pitch)
+      if (p.y >= ruler && p.y < bottom) actions.key(p.pitch)
       return
     }
-    if (p.y < RULER) {
+    if (p.y < ruler) {
       drag = { ...p, kind: 'loop', rect: grid.rect, id: e.pointerId }
       canvas.setPointerCapture(e.pointerId)
       return
@@ -730,12 +752,12 @@ export function pianoRoll(container, palette, actions) {
       return
     }
     if (!drag) {
-      if (p.x >= grid.gutter && p.y < RULER) {
+      if (p.x >= grid.gutter && p.y < grid.ruler) {
         if (canvas.style.cursor !== 'crosshair') canvas.style.cursor = 'crosshair'
         readout.loop(state, state.loop, false)
         return
       }
-      const inside = p.y >= RULER && p.y < grid.bottom && p.x >= grid.gutter
+      const inside = p.y >= grid.ruler && p.y < grid.bottom && p.x >= grid.gutter
       const note = inside && noteAt(p)
       const cursor = !state.writable || !note ? '' : atEnd(note, p, grid) ? 'ew-resize' : 'grab'
       if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor

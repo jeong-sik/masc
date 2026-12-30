@@ -16,8 +16,11 @@ function place(menu, root) {
 }
 
 // Called once every menu has its own handler for opening, which fills it and so
-// decides how wide it is.
+// decides how wide it is. Turning a phone moves a menu that is open.
 export function keepMenusInside(root) {
-  for (const menu of root.querySelectorAll('.ms-popover'))
-    menu.addEventListener('toggle', () => { if (menu.open) place(menu, root) })
+  const menus = [...root.querySelectorAll('.ms-popover')]
+  for (const menu of menus) menu.addEventListener('toggle', () => { if (menu.open) place(menu, root) })
+  const observer = new ResizeObserver(() => { for (const menu of menus) if (menu.open) place(menu, root) })
+  observer.observe(root)
+  return () => observer.disconnect()
 }

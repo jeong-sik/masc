@@ -116,6 +116,9 @@
 /* Notes and bars have different buttons. Where they would not both fit beside
    the first ones, they always stand on a line of their own. */
 @container (max-width: 1160px) {
+  /* Keeps the row of the track to one line on a page of 1024 px. */
+  .ms-document .ms-sound select { width: 9.5rem }
+  .ms-document .ms-sound input { width: 3.5rem }
   .ms-edit-row > * { flex: 1 1 100%; min-width: 0 }
   .ms-edit-bar { border-inline-start: 0; padding-inline-start: 0 }
 }

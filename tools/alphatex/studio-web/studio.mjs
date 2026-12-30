@@ -152,6 +152,8 @@ export function mountStudio(host, bridge) {
     <section class="ms-audio" data-el="audio" aria-label="WAV 샘플 편집기" hidden></section>
     <section class="ms-document" data-el="document" hidden>
       <div class="ms-transport">
+        <div class="ms-view-tabs ms-joined"><button data-el="rollView" aria-keyshortcuts="V" title="피아노 롤로 보기 · V">피아노 롤</button><button data-el="scoreView" aria-keyshortcuts="V" title="악보와 TAB으로 보기 · V">악보 · TAB</button>
+          <button data-el="sourceView" hidden>원본 악보</button></div>
         <div class="ms-controls ms-joined"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
         <button class="ms-tempo" data-el="meter" title="이 마디의 빠르기와 박자 바꾸기"></button><input data-el="seek" type="range" aria-label="재생 위치" min="0">
@@ -179,8 +181,6 @@ export function mountStudio(host, bridge) {
           <div class="ms-sound"><select data-el="program" aria-label="악기"></select>
             <label>볼륨 <input data-el="level" type="range" min="0" max="127"><output data-el="levelText"></output></label>
             <label>좌우 <input data-el="pan" type="range" min="0" max="127"><output data-el="panText"></output></label></div>
-          <div class="ms-view-tabs ms-joined"><button data-el="rollView" title="MIDI 피아노롤">피아노 롤</button><button data-el="scoreView">악보 · TAB</button>
-            <button data-el="sourceView" hidden>원본 악보</button></div>
           <button data-el="gpEditor" aria-haspopup="dialog" hidden>GP 기보 편집</button>
           <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option>
             <option value="numbered">숫자보</option><option value="slash">리듬 슬래시</option></select>
@@ -1855,7 +1855,11 @@ export function mountStudio(host, bridge) {
     // A lane click will move the playhead. The toolbar and track names
     // instead keep the page the musician was editing, even if scrolled.
     const from = at != null && (at < first || at >= first + page) ? Math.floor(at / page) * page : first
-    const n = current && noteInView(current.notes, from, from + page, at ?? tick)
+    showNotes(current, from, at ?? tick)
+  }
+  // Turns the keys to the note that sounds nearest to a place on the page.
+  function showNotes(current, from, at) {
+    const n = current && noteInView(current.notes, from, from + song.ppq * span(), at)
     if (current?.channel === 9 && octaves === 2 && (!n || (n.pitch >= 31 && n.pitch <= 55))) high = 55
     else if (n) high = centered(n.pitch)
   }
@@ -2908,20 +2912,42 @@ export function mountStudio(host, bridge) {
     ui[field].oninput = drawSoundText
     ui[field].onchange = () => setSound(field, Number(ui[field].value))
   }
-  // Switching tabs keeps the same arrangement, mix, timing and selection.
+  // The place that the last change of the view opened, and the notation that it left.
+  let openedAt = 0, notationView = 'score'
+  // Where the next view opens: at what is worked on if that is on view, and otherwise
+  // at the music that is. A page of the roll seldom starts with a line of the score,
+  // so the way back without scrolling leads to the place that was opened.
+  function placeOnView() {
+    if (mode === 'playing') return tick
+    const seen = view === 'score' ? notation.seen()
+      : view === 'roll' ? { startTick: first, endTick: first + song.ppq * span() } : null
+    const edited = lead() ?? entry
+    if (!seen) return edited?.tick ?? openedAt
+    return [edited?.tick, range?.startTick, tick, openedAt].find(at => at >= seen.startTick && at < seen.endTick) ?? seen.startTick
+  }
+  // Switching tabs keeps the same arrangement, mix, timing, selection and place.
   function changeView(next) {
+    const at = placeOnView(), edited = lead() ?? entry
     if (view === 'source' && next !== view) sourceViewport.leave()
+    if (next === 'roll' && view !== next) notationView = view
     view = next
+    openedAt = at
     if (view === 'roll') {
-      const at = lead() ?? entry
-      if (at) show(at.tick, at.pitch)
+      const page = song.ppq * span()
+      if (edited?.tick === at) show(at, edited.pitch)
+      else if (at < first || at >= first + page) {
+        first = Math.floor(at / page) * page
+        showNotes(track(), first, at)
+      }
     }
     showView()
     if (view === 'source') drawNotation()
     else drawRoll()
     updateTime(tick)
-    if (view === 'score') ui.paper.focus({ preventScroll: true })
-    else if (view === 'source') drawScore()
+    if (view === 'score') {
+      notation.show(at)
+      ui.paper.focus({ preventScroll: true })
+    } else if (view === 'source') drawScore()
     else roll.focus()
   }
   listen(ui.scoreView, () => changeView('score'))
@@ -3073,6 +3099,11 @@ export function mountStudio(host, bridge) {
     }
     // Fields that take text keep these keys for it. A slider does not.
     if (typing) return
+    if (alone && keyName(e) === 'v' && song.kind !== 'audio' && track() && !e.target.matches('select')) {
+      e.preventDefault()
+      if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView)
+      return
+    }
     if (editor && alone && keyName(e) === 'i') {
       e.preventDefault()
       if (free) inspectNote()
@@ -3152,7 +3183,7 @@ export function mountStudio(host, bridge) {
       .catch(error => { if (active() && !request.signal.aborted) fail(error) })
       .finally(() => { if (initialOpen === request) initialOpen = null })
   }
-  keepMenusInside(host.querySelector('.music-studio'))
+  const releaseMenus = keepMenusInside(host.querySelector('.music-studio'))
   return () => {
     remember()
     disposed = true
@@ -3177,6 +3208,7 @@ export function mountStudio(host, bridge) {
     notation.destroy()
     owner++
     stopWatchingWidth()
+    releaseMenus()
     sourceViewport.clear()
     theme.disconnect()
     contrast?.removeEventListener('change', repaintTheme)

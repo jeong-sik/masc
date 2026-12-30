@@ -177,6 +177,19 @@ export function scoreSurface(host, actions) {
       showPages()
     }
   }
+  // The bars on view. A line that is cut off counts only if no line is whole.
+  function seen() {
+    if (!drawing || host.hidden) return null
+    const { top, height } = look(), from = top / state.scale, until = (top + height) / state.scale
+    const whole = page.rows.filter(row => row.top >= from && row.bottom <= until)
+    const rows = whole.length ? whole : page.rows.filter(row => row.bottom > from && row.top < until)
+    return rows.length ? { startTick: rows[0].bars[0].startTick, endTick: rows.at(-1).bars.at(-1).endTick } : null
+  }
+  function show(tick) {
+    if (!drawing || host.hidden) return
+    const note = lead()
+    followTick(tick, note?.tick === tick ? note : undefined)
+  }
   function position(tick, follow = false) {
     if (!drawing) return
     playhead = tick
@@ -568,7 +581,7 @@ export function scoreSurface(host, actions) {
       else if (!cell) arrow(...direction, e.shiftKey)
       // Putting a note in goes one step to the right. The other ways start from the note.
       else if (!note && key !== 'ArrowRight') arrow(...direction, false, cell)
-    } else if (key === ' ') keepTyped()
+    } else if (key === ' ' || key === 'v') keepTyped()
   })
   const stopWatchingWidth = watchScoreWidth(host, () => width, () => {
     if (state) draw({ ...state, tick: playhead })
@@ -579,7 +592,7 @@ export function scoreSurface(host, actions) {
     return host.hidden ? undefined : page?.fingers.get(id)?.string
   }
   return {
-    draw, position, stringOf, dragging: () => !!drag,
+    draw, position, seen, show, stringOf, dragging: () => !!drag,
     destroy() {
       if (drawing) cancel()
       stopWatchingWidth()

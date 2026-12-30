@@ -1133,6 +1133,18 @@ it('respects a hidden group member at each limit and drags the enlarged keys thr
   await vi.waitFor(() => expect(kept.notes()).toEqual([[[120, 58], [2400, 60], [2760, 125]]]))
 })
 
+it('takes a loop from the whole height of the ruler on a phone, where it is as high as a button', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const { field } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  vi.mocked(roll.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 382, 333))
+  pointer('pointerdown', 142, 40)
+  pointer('pointermove', 302, 40)
+  pointer('pointerup', 302, 40)
+  expect([field('loopA').valueAsNumber, field('loopB').valueAsNumber]).toEqual([1, 3])
+  expect(field('loop').getAttribute('aria-pressed')).toBe('true')
+})
+
 it('previews a backward ruler drag, then sends just the released loop to the player and keeps it through mistakes', async () => {
   const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
   const { field, host, asked } = await studio(kept.open(), 'Keys', kept.reply)

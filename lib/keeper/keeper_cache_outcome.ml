@@ -1,5 +1,6 @@
 module Snapshot = Keeper_provider_input_snapshot
 module Cost_events = Keeper_hooks_agent_core_cost_events
+module Prefix = Keeper_request_prefix
 
 (* The answer's types; this module derives the answer. *)
 open Keeper_cache_outcome_reading
@@ -30,7 +31,7 @@ let recorded_start (request : request) =
    that the input was saved or that the provider read any cache tokens. *)
 type observed_request =
   { facts : request
-  ; capture : Keeper_reply_capture.id option
+  ; capture : Prefix.t option
   }
 
 type row_kind =
@@ -56,7 +57,7 @@ let request_of_row ~turn_ref ~scope ~ended_at json : (observed_request, string) 
   | Ok { Cost_events.runtime_id = None; _ } -> Error "a request row names no runtime"
   | Ok
       { Cost_events.runtime_id = Some runtime_id
-      ; request_capture_id
+      ; request_capture
       ; request_latency_ms
       ; cache_creation_tokens
       ; cache_read_tokens
@@ -73,7 +74,7 @@ let request_of_row ~turn_ref ~scope ~ended_at json : (observed_request, string) 
       ; lifetime = cache_write_lifetime
       }
     in
-    Ok { facts; capture = request_capture_id }
+    Ok { facts; capture = request_capture }
 ;;
 
 let read_row ~keeper (entry : Dated_jsonl.recent_entry) =
@@ -347,15 +348,6 @@ let idle ~provider_default_s ~(earlier : request) ~(current : request) =
   | None, (Some _ | None) | Some _, None -> Start_unrecorded
 ;;
 
-let system_sha256 parts =
-  List.find_map
-    (fun (part : Snapshot.part) ->
-       match part.Snapshot.part_kind with
-       | Snapshot.System_prompt -> Some part.Snapshot.part_sha256
-       | Snapshot.Message _ | Snapshot.Tool_schema _ -> None)
-    parts
-;;
-
 (* The last request can be a different call on the same runtime. Only the
    matching committed reply archive can describe this observation. *)
 let snapshot_digests ~snapshot { facts; capture } =
@@ -364,7 +356,7 @@ let snapshot_digests ~snapshot { facts; capture } =
   let unread detail = Error (Snapshot_unread { turn_ref; detail }) in
   let* id =
     match facts.scope, capture with
-    | Runtime_usage_scope.Per_request, Some id -> Ok id
+    | Runtime_usage_scope.Per_request, Some capture -> Ok (Prefix.id capture)
     | Per_request, None -> unread "request has no input capture identity"
     | (Turn_total | Conversation_cumulative | Usage_scope_unavailable), _ ->
       unread "usage does not identify a single provider request"
@@ -381,33 +373,28 @@ let snapshot_digests ~snapshot { facts; capture } =
   else if not (Option.exists (Keeper_reply_capture.equal_id id) view.reply_capture_id)
   then unread "input snapshot is not bound to this request"
   else (
-    match Keeper_projection_change.digests_of_parts view.parts with
+    match Prefix.digests_of_parts view.parts with
     | Error detail -> unread detail
-    | Ok digests -> Ok (system_sha256 view.parts, digests))
+    | Ok digests -> Ok digests)
 ;;
 
 let compare_prefix ~snapshot ~earlier ~current =
-  let pair =
-    let open Result.Syntax in
-    let* current = snapshot_digests ~snapshot current in
-    let* earlier = snapshot_digests ~snapshot earlier in
-    Ok (earlier, current)
+  let live =
+    let open Option.Syntax in
+    let* earlier_capture = earlier.capture in
+    let* current_capture = current.capture in
+    Prefix.for_pair ~earlier:earlier.facts ~earlier_capture ~current:current.facts ~current_capture
   in
-  match pair with
-  | Error reason -> Not_compared reason
-  | Ok ((earlier_system, earlier_digests), (current_system, current_digests)) ->
-    Compared
-      { system_changed =
-          not (Option.equal Agent_core_sha256.equal earlier_system current_system)
-      ; tools_changed =
-          Keeper_projection_change.tool_schemas_differ
-            ~previous:earlier_digests
-            ~current:current_digests
-      ; messages =
-          Keeper_projection_change.compare_messages
-            ~previous:earlier_digests
-            ~current:current_digests
-      }
+  match live with
+  | Some prefix -> prefix
+  | None ->
+    let pair =
+      let open Result.Syntax in
+      let* current = snapshot_digests ~snapshot current in
+      let* earlier = snapshot_digests ~snapshot earlier in
+      Ok (Prefix.compare_archives ~earlier ~current)
+    in
+    (match pair with Ok prefix -> prefix | Error reason -> Not_compared reason)
 ;;
 
 let reading_of_walk walk ~provider_default_s ~snapshot =

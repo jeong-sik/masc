@@ -52,7 +52,7 @@ let row
       ~agent_core_turn_ordinal:0
       ~model:"model"
       ~usage_projection:projection
-      ?request_capture_id
+      ?request_capture:(Option.map (fun id -> lazy (Keeper_request_prefix.unpaired id)) request_capture_id)
       ~runtime_attempt:("routing-run", runtime, 0)
       ~input_tokens:100
       ~output_tokens:1

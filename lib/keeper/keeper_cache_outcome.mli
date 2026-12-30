@@ -4,10 +4,10 @@
     A provider keeps a cache entry for a lifetime counted from the start of
     the newest request that wrote or read it. The first request of a turn can
     read only what an earlier request of the same runtime left, and only for
-    the prefix the two share. This module derives, from the cost ledger's
-    request rows and the provider-input snapshots, how long that runtime was
-    idle, the lifetime the earlier request asked for, and where the two
-    turns' inputs first differ. It stores nothing.
+    the prefix the two share. This module derives idle time and lifetime
+    from the request rows of the cost ledger. Input differences come from
+    the first response's comparison bound to both requests, or from two
+    exact provider-input snapshots. The reader itself stores nothing.
 
     The runtime matters because a lane can answer one turn on a fallback and
     the next on its first runtime again: that request can still read what the
@@ -77,9 +77,9 @@ val reading_of_walk :
   provider_default_s:(string -> (float, Keeper_cache_outcome_reading.default_unknown) result) ->
   snapshot:(Ids.Turn_ref.t -> (snapshot_view, string) result) ->
   Keeper_cache_outcome_reading.reading
-(** A comparison requires two request-scope rows, a settled earlier turn
-    and two archives bound by turn, runtime and capture id. A turn's most
-    recent snapshot alone does not identify its first request. *)
+(** A comparison requires two request-scope rows and a settled earlier turn.
+    Use the comparison observed on the first request when it names this
+    exact pair. Otherwise require two individually bound archives. *)
 
 (** {1 Reading} *)
 

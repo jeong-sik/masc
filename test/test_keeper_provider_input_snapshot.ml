@@ -622,6 +622,149 @@ let test_native_response_capture () =
     let absent label value = check bool label true (Option.is_none value) in
     begin_attempt ();
     Acc.record_assembly acc ~prompt_blocks:[] assembly;
+    let masc_root = Workspace.masc_dir config in
+    let hooks =
+      Keeper_hooks_agent_core.make_hooks ~config ~meta_ref:(ref meta)
+        ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
+        ~trace_id ~keeper_turn_id:7 ~current_runtime_attempt:(fun () -> runtime_attempt)
+        ~current_attempt_usage:(fun () -> Some Keeper_hooks_agent_core_response.Agent_core_attempt)
+        ~reserve_response_capture:(Acc.reserve_response_capture acc)
+        ~trajectory_acc:(Trajectory.create_accumulator ~masc_root ~keeper_name:keeper ~trace_id ())
+        ()
+    in
+    let previous_id =
+      Snapshot.write_best_effort ~config ~keeper ~trace_id ~absolute_turn:6
+        ~runtime_profile:runtime_id ~reply_request_node_id:(Some "previous-node")
+        ~automatic_memory_digest:None ~wire ~system_prompt:"base" ~messages:[ message ] ~tools:[ tool ]
+      |> Option.get
+    in
+    let module Cost = Keeper_hooks_agent_core_cost_events in
+    let module Prefix = Keeper_request_prefix in
+    let module Outcome = Keeper_cache_outcome in
+    let module Reading = Keeper_cache_outcome_reading in
+    let store = Cost_ledger.store_of_masc_root masc_root in
+    let previous id projection =
+      (Cost.assemble_cost_event_payload
+        ~agent_name:keeper ~task_id:None ~trace_id ~keeper_turn_id:6 ~agent_core_turn_ordinal:0
+        ~model:"fixture-model" ~input_tokens:180 ~output_tokens:5 ~cost_usd:None
+        ~usage_projection:projection ~request_capture:(lazy (Prefix.unpaired id))
+        ~runtime_attempt:("previous-route", runtime_id, 1) ()).payload
+    in
+    let previous_request id =
+      previous id (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
+    in
+    let settlement = previous previous_id Cost_ledger.Resolved_delta in
+    Dated_jsonl.append store (previous_request previous_id);
+    Dated_jsonl.append store settlement;
+    sent (Some [ message; Agent_core.Types.text_message User "first round only" ]);
+    let response : Agent_core.Types.api_response =
+      { id = "response"; model = "fixture-model"; unreadable_tool_uses = []
+      ; stop_reason = StopToolUse
+      ; content = [ ToolUse { id = "call"; name = "masc_status"; input = `Assoc [] } ]
+      ; telemetry = Some (Agent_core.Types.with_reported_cache_usage
+          ~cache_creation_input_tokens:(Some 0) ~cache_read_input_tokens:(Some 150) None)
+      ; usage = Some { input_tokens = 200; output_tokens = 7; cache_creation_input_tokens = 0
+                     ; cache_read_input_tokens = 150; cost_usd = None } }
+    in
+    let after_turn = Option.get hooks.Agent_core.Hooks.after_turn in
+    ignore (after_turn (Agent_core.Hooks.AfterTurn { turn = 0; response; tool_source_map = None }));
+    let latest_row () =
+      match Dated_jsonl.read_recent store 1 with
+      | [ row ] -> row
+      | rows -> failf "expected a raw observation, got %d" (List.length rows)
+    in
+    let first = latest_row () in
+    (* The next request removes the original history. Its archive would
+       yield a different answer if used for the first comparison. *)
+    let final_wire = { wire with body_sha256 = String.make 64 'b' } in
+    acc.current_turn <- 1;
+    Acc.record_assembly acc ~prompt_blocks:[] assembly;
+    Requests.note_sent requests ~runtime_id ~body_bytes:final_wire.body_bytes
+      ~serialized:(Some final_wire)
+      ~projected_messages:(Some [ Agent_core.Types.text_message User "final input" ]);
+    let final_response =
+      (* Same compatibility counts, no wire-reported cache fields. *)
+      { response with id = "final-response"; stop_reason = EndTurn
+                    ; content = [ Text "done" ]; telemetry = None }
+    in
+    ignore (after_turn (Agent_core.Hooks.AfterTurn
+      { turn = 1; response = final_response; tool_source_map = None }));
+    let row = latest_row () in
+    let fields = Result.get_ok (Keeper_hooks_agent_core_cost_events.request_cache_fields_of_json row) in
+    check (option int) "a compatibility count alone cannot attest a read" None fields.cache_read_tokens;
+    let reserved = match fields.request_capture with
+      | Some capture -> Keeper_request_prefix.id capture
+      | None -> fail "the response must name this serialization"
+    in
+    let lookup () =
+      Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref 7) ~id:reserved
+    in
+    check bool "a response alone cannot prove the archive exists" true (Result.is_error (lookup ()));
+    Requests.note_reply requests ~runtime_id ~attempt:1 ~node_id:"request" ~provider_turn:1 ~wire:final_wire;
+    let save () =
+      match Requests.save_input requests (Some { runtime_id; lane_attempt = Some 1; provider_turn = 1 }) with
+      | Captured id -> id
+      | Unobserved | Storage_failed -> fail "expected the committed archive"
+    in
+    check bool "the matching reply claims exactly the raw row's identity" true
+      (Keeper_reply_capture.equal_id reserved (save ()));
+    check bool "the named archive now exists" true (Result.is_ok (lookup ()));
+    let first_change (reading : Reading.reading) =
+      match reading.outcome with
+      | First_request { request; earlier = Earlier { prefix; _ }; _ } ->
+        check (option int) "independent first-response usage" (Some 150) request.cache_read_tokens;
+        prefix
+      | First_request { earlier = No_earlier_request _; _ } | Turn_not_in_ledger
+      | Ledger_row_unreadable _ | Not_per_request _ -> fail "expected the two requests"
+    in
+    let provider_default_s _ = Ok 300. in
+    let actual =
+      Outcome.read ~config ~keeper ~turn_ref:(turn_ref 7) ~born_at:(Time_compat.now () -. 86_400.)
+        ~provider_default_s |> Result.get_ok
+    in
+    let expected =
+      Reading.Compared { system_changed = false; tools_changed = true
+                       ; messages = Message_list_change.Appended { kept = 1; added = 1 } }
+    in
+    check bool "first input compared despite a different final archive" true
+      (first_change actual = expected);
+    let observe ~snapshot ~prior first =
+      let walked =
+        List.fold_left (fun acc entry -> Outcome.visit acc (Dated_jsonl.Parsed entry))
+          (Outcome.start ~keeper ~turn_ref:(turn_ref 7) ~horizon_s:(fun _ -> 3600.))
+          [ row; first; settlement; previous_request prior ]
+      in
+      first_change (Outcome.reading_of_walk walked ~provider_default_s ~snapshot)
+    in
+    check bool "direct proof requires no further archive read" true
+      (observe ~snapshot:(fun _ -> fail "unexpected archive read") ~prior:previous_id first = expected);
+    let unbound label prior first =
+      match observe ~snapshot:(fun _ -> Error "no archive") ~prior first with
+      | Not_compared _ -> ()
+      | Compared _ -> fail label
+    in
+    unbound "an unrelated earlier request cannot inherit the comparison"
+      (Keeper_reply_capture.mint_id ()) first;
+    let replace key value = function
+      | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
+      | _ -> fail "expected a raw row"
+    in
+    unbound "another first response cannot borrow this comparison" previous_id
+      (replace "request_capture_id" (Keeper_reply_capture.id_to_json reserved) first);
+    let proof = Yojson.Safe.Util.member "request_prefix_change" first in
+    let mismatched key value =
+      unbound ("another " ^ key ^ " cannot inherit a comparison") previous_id
+        (replace "request_prefix_change" (replace key value proof) first)
+    in
+    mismatched "runtime_id" (`String "another-runtime");
+    mismatched "earlier_turn" (Ids.Turn_ref.to_yojson (turn_ref 5));
+    mismatched "current_turn" (Ids.Turn_ref.to_yojson (turn_ref 8));
+    let bad_change = `Assoc [ "kind", `String "appended"; "kept", `Int 1; "kept", `Int 2; "added", `Int 1 ] in
+    unbound "a duplicate message count is not a measured change" previous_id
+      (replace "request_prefix_change" (replace "messages" bad_change proof) first);
+    check bool "an append cannot reuse a committed identity" false
+      (Keeper_reply_capture.equal_id reserved (save ()));
+    acc.current_turn <- 0;
     prepare ();
     absent "another provider round cannot claim the request" (reserve 1);
     absent "a mismatch consumes the pending observation" (reserve 0);
@@ -635,50 +778,7 @@ let test_native_response_capture () =
     absent "unavailable input cannot leave the prior capture behind" (reserve 0);
     prepare ();
     Acc.record_assembly acc ~prompt_blocks:[] assembly;
-    absent "a new assembly clears the previous serialization" (reserve 0);
-    let masc_root = Workspace.masc_dir config in
-    let hooks =
-      Keeper_hooks_agent_core.make_hooks ~config ~meta_ref:(ref meta)
-        ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
-        ~trace_id ~keeper_turn_id:7 ~current_runtime_attempt:(fun () -> runtime_attempt)
-        ~current_attempt_usage:(fun () -> Some Keeper_hooks_agent_core_response.Agent_core_attempt)
-        ~reserve_response_capture:(Acc.reserve_response_capture acc)
-        ~trajectory_acc:(Trajectory.create_accumulator ~masc_root ~keeper_name:keeper ~trace_id ())
-        ()
-    in
-    prepare ();
-    let response : Agent_core.Types.api_response =
-      { id = "response"; model = "fixture-model"; unreadable_tool_uses = []
-      ; stop_reason = EndTurn; content = [ Text "done" ]; telemetry = None
-      ; usage = Some { input_tokens = 200; output_tokens = 7; cache_creation_input_tokens = 0
-                     ; cache_read_input_tokens = 150; cost_usd = None } }
-    in
-    let after_turn = Option.get hooks.Agent_core.Hooks.after_turn in
-    ignore (after_turn (Agent_core.Hooks.AfterTurn { turn = 0; response; tool_source_map = None }));
-    let row = match Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 2 with
-      | [ row ] -> row
-      | rows -> failf "expected one raw observation, got %d" (List.length rows)
-    in
-    let fields = Result.get_ok (Keeper_hooks_agent_core_cost_events.request_cache_fields_of_json row) in
-    let reserved = match fields.request_capture_id with
-      | Some id -> id
-      | None -> fail "the response must name this serialization"
-    in
-    let lookup () =
-      Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref 7) ~id:reserved
-    in
-    check bool "a response alone cannot prove the archive exists" true (Result.is_error (lookup ()));
-    Requests.note_reply requests ~runtime_id ~attempt:1 ~node_id:"request" ~provider_turn:0 ~wire;
-    let save () =
-      match Requests.save_input requests (Some { runtime_id; lane_attempt = Some 1; provider_turn = 0 }) with
-      | Captured id -> id
-      | Unobserved | Storage_failed -> fail "expected the committed archive"
-    in
-    check bool "the matching reply claims exactly the raw row's identity" true
-      (Keeper_reply_capture.equal_id reserved (save ()));
-    check bool "the named archive now exists" true (Result.is_ok (lookup ()));
-    check bool "an append cannot reuse a committed identity" false
-      (Keeper_reply_capture.equal_id reserved (save ())))
+    absent "a new assembly clears the previous serialization" (reserve 0))
 ;;
 
 let test_reply_capture_selects_the_original_append () =

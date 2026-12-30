@@ -1,6 +1,6 @@
 (** How the message list of one provider request relates to the message list
     of an earlier request. [Keeper_projection_change] classifies two requests
-    of one Keeper turn, or the last requests of two turns, into this type.
+    of one Keeper turn, or a pair across two turns, into this type.
 
     The type and its JSON live here, beside {!Turn_record}, so the server and
     the TUI read one definition. *)

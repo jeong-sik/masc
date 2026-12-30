@@ -184,6 +184,12 @@ val write_best_effort : writer
     Cancellation propagates; storage failures are logged and do not fail the
     Keeper turn. Accepted work is never retried inline. *)
 
+val latest_manifest :
+  config:Workspace.config -> keeper:string -> (manifest option, read_error) result
+(** Only the newest archive row. Its turn and capture identity must be
+    checked against the selected ledger row before reporting a change.
+    No blob is opened. *)
+
 val read_manifest :
   config:Workspace.config ->
   keeper:string ->

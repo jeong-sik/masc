@@ -699,17 +699,22 @@ let snapshot_of_recent_entry = function
    message and tool schema of that request, and each is decoded and checked.
    Finding the row lists the store's directories and reads a file, so it is a
    job of the other kind. *)
-let latest_reusable_artifacts store =
+let with_latest_snapshot store ~empty f =
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Dated_jsonl.find_latest_entry_result store Option.some)
   with
   | Error error -> Error (Store_read_failed error)
-  | Ok None -> Ok (reusable [])
+  | Ok None -> Ok empty
   | Ok (Some entry) ->
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      let+ latest = snapshot_of_recent_entry entry in
-      reusable (artifacts_of_snapshot latest))
+      let* latest = snapshot_of_recent_entry entry in
+      f latest)
+;;
+
+let latest_reusable_artifacts store =
+  with_latest_snapshot store ~empty:(reusable [])
+    (fun latest -> Ok (reusable (artifacts_of_snapshot latest)))
 ;;
 
 (* What the pool computes for one artifact: the bytes and their digest. The
@@ -1024,6 +1029,17 @@ let rec parts_of reversed = function
 let manifest_of_snapshot snapshot =
   let* parts = parts_of [] (part_artifacts snapshot) in
   Ok { mf_snapshot = snapshot; mf_parts = parts }
+;;
+
+let latest_manifest ~config ~keeper =
+  if not (Keeper_config.validate_name keeper)
+  then Error (Unknown_keeper keeper)
+  else
+    let store = Keeper_types_support.keeper_provider_input_store config keeper in
+    with_latest_snapshot store ~empty:None (fun latest ->
+      if not (String.equal keeper latest.keeper)
+      then Error (Malformed_snapshot "keeper does not own the input archive")
+      else Result.map Option.some (manifest_of_snapshot latest))
 ;;
 
 let read_manifest ~config ~keeper ~turn_ref =

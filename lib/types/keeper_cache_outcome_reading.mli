@@ -89,7 +89,7 @@ type prefix =
       ; tools_changed : bool
       ; messages : Message_list_change.t
       }
-      (** Both snapshots belong to the specific requests being compared.
+      (** The input evidence belongs to the specific requests being compared.
           Only an [Appended] pair with neither flag set says the prefix stayed. *)
   | Not_compared of not_compared
 

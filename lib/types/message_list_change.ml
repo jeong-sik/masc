@@ -144,12 +144,12 @@ let of_json (json : Yojson.Safe.t) =
       Error (Printf.sprintf "message change field %s must be %s" key expected)
     in
     let count key =
-      match List.assoc_opt key fields with
+      match String_assoc.unique key fields with
       | Some (`Int value) when value >= 0 -> Ok value
       | Some _ | None -> invalid key "a non-negative integer"
     in
     let role key =
-      match List.assoc_opt key fields with
+      match String_assoc.unique key fields with
       | Some (`String label) ->
         (match Llm_provider.Types.role_of_string label with
          | Some role -> Ok role
@@ -157,7 +157,7 @@ let of_json (json : Yojson.Safe.t) =
       | Some _ | None -> invalid key "a message role"
     in
     let* kind =
-      match List.assoc_opt kind_key fields with
+      match String_assoc.unique kind_key fields with
       | Some (`String label) ->
         (match
            List.find_opt

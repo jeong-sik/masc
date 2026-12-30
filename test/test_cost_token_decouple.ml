@@ -644,7 +644,7 @@ let test_request_cache_fields_read_back_as_written () =
   let row usage_projection =
     (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
-      ~usage_projection ~request_capture_id:reserved ~runtime_attempt:("routing-run", "runtime-a", 0)
+      ~usage_projection ~request_capture:(lazy (Masc.Keeper_request_prefix.unpaired reserved)) ~runtime_attempt:("routing-run", "runtime-a", 0)
       ~input_tokens:100 ~output_tokens:1 ~cost_usd:None
       ~cache_creation_input_tokens:30 ~cache_read_input_tokens:60 ~telemetry ()).Cost_events.payload
   in
@@ -666,11 +666,13 @@ let test_request_cache_fields_read_back_as_written () =
   in
   let request = read (request_row ()) in
   check bool "only a request count can carry an archive reservation" true
-    (Option.exists (Masc.Keeper_reply_capture.equal_id reserved) request.E.request_capture_id);
+    (Option.exists (fun observed ->
+       Masc.Keeper_reply_capture.equal_id reserved (Masc.Keeper_request_prefix.id observed))
+       request.E.request_capture);
   List.iter
     (fun projection ->
        check bool "an aggregate cannot name a request" true
-         (Option.is_none (read (row projection)).E.request_capture_id))
+         (Option.is_none (read (row projection)).E.request_capture))
     [ Cost_ledger.Resolved_delta; Raw_observation Turn_total; Raw_observation Conversation_cumulative
     ; Raw_observation Usage_scope_unavailable ];
   let altered ?(duplicate = false) key value =

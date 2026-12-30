@@ -283,7 +283,7 @@ function outcomeRows(
   expanded: boolean,
   toggle: () => void,
 ) {
-  if (outcomes === undefined || confirmed === 0) return null
+  if (outcomes === undefined || (confirmed === 0 && Array.isArray(outcomes) && outcomes.length === 0)) return null
   const rows = decodeOutcomes(outcomes)
   const unavailable = html`<div><dt>누적 내역</dt><dd>분류별 건수를 확인할 수 없습니다.</dd></div>`
   if (!rows.ok || !Number.isSafeInteger(confirmed)) return unavailable
@@ -563,7 +563,7 @@ export function CuratorStatus() {
   // Turning off model classification leaves the inventory check running.
   const retryRead = off && owner.observation_retry
   const title = off ? '공유 기억 분류가 꺼져 있습니다.' : doing(owner)
-  if (!gaps && off && !previousProgress && !retryRead && !history) return line(title)
+  if (!gaps && off && !previousProgress && !retryRead && !history.ok) return line(title)
   const end = last && ending(last)
   const walk = owner.activity.kind === 'walking_lane' ? owner.activity : null
   const active = owner.activity.kind === 'waiting' ? null : owner.activity

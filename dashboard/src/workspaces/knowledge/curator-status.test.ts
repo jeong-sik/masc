@@ -52,12 +52,32 @@ it('drops the previous diagnostic when the new read only permits the current pha
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
 })
 
-it('does not report a job that was never turned on as a failure', async () => {
-  answer = ended({ kind: 'not_asked', reason: 'off', detail: 'the lane is off' })
+it.each([
+  { label: 'missing history', fields: {} },
+  { label: 'invalid history', fields: { assignment_history: { ...history, batches: 0 } } },
+])('shows only the off status with $label', async ({ fields }) => {
+  const { owner } = ended({ kind: 'not_asked', reason: 'off', detail: 'the lane is off' })
+  answer = { owner: { ...owner, ...fields } }
   const view = render(html`<${CuratorStatus} />`)
   await waitFor(() => expect(view.container.querySelector('[aria-busy="false"]')).not.toBeNull())
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
+  expect(view.getByText('공유 기억 분류가 꺼져 있습니다.')).toBeTruthy()
+  expect(view.container.querySelector('dl')).toBeNull()
   expect(view.container.textContent).not.toContain('the lane is off')
+})
+
+it.each([
+  { label: 'empty counts', outcomes: [], showsError: false },
+  { label: 'an outcome', outcomes: [{ kind: 'fact_excluded', confirmed: 1 }], showsError: true },
+  { label: 'malformed counts', outcomes: 'unknown', showsError: true },
+])('validates $label when the confirmed total is zero', async ({ outcomes, showsError }) => {
+  const { owner } = ended({ kind: 'drained' })
+  const started = { since: history.since, confirmed: 0, batches: 0, latest: null, outcomes }
+  answer = { owner: { ...owner, assignment_history: started } }
+  const view = render(html`<${CuratorStatus} />`)
+  await view.findByText('누적 분류')
+  expect(view.queryByText('분류별 건수를 확인할 수 없습니다.') !== null).toBe(showsError)
+  expect(view.queryByText('누적 내역') !== null).toBe(showsError)
 })
 
 it('keeps confirmed assignments with their own read across withdrawal, retry and failure', async () => {

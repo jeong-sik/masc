@@ -24,6 +24,7 @@ export function gmailThreadLabel(tool: string) {
   switch (tool) {
     case 'gmail_label_thread': return { operation: '대화에 라벨 추가', request: '라벨 추가 요청' }
     case 'gmail_unlabel_thread': return { operation: '대화에서 라벨 제거', request: '라벨 제거 요청' }
+    default: return undefined
   }
 }
 

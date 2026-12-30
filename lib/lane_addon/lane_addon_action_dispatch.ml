@@ -436,8 +436,8 @@ let admit_action_unlocked ?caller ~origin m args =
           let* () = authorize e in
           if not e.Lane_addon_instance.running || e.Lane_addon_instance.stopping then Error (Lane_addon_operation.Request_rejected "action worker is stopped or detaching")
           else (match e.Lane_addon_instance.connection with
-            | Some connection -> commit e connection
-            | None -> Error (Lane_addon_operation.Request_rejected "action worker initialization pending"))
+            | Some connection when e.Lane_addon_instance.started -> commit e connection
+            | Some _ | None -> Error (Lane_addon_operation.Request_rejected "action worker initialization pending"))
       | Scheduled_action _, Some e ->
           let* () = authorize e in
           (match scheduled_connection e with

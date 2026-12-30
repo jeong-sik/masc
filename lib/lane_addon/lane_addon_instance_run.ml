@@ -134,7 +134,7 @@ let observing m e =
    was left by a process that died, which is the only server on this base path. *)
 let is_live_instance m id = Hashtbl.mem m.Lane_addon_instance.entries id || Hashtbl.mem m.Lane_addon_instance.recovering id
 
-let run ~sw ~read_browser_document backend m e =
+let run ~sw ~has_record_grants ~read_browser_document backend m e =
   Lane_addon_instance_record.fork_isolated ~sw (fun () ->
     let work () = try
       Eio.Switch.run (fun worker_sw ->
@@ -185,11 +185,21 @@ let run ~sw ~read_browser_document backend m e =
                     ~run_id:e.Lane_addon_instance.run_id ~source_path:owner.Lane_addon_retained_binding.source_path ~package:e.Lane_addon_instance.package ~binding:e.Lane_addon_instance.binding
               | None, _, _ | Some _, (Lane_addon_visibility.Operator_only | Lane_addon_visibility.Keeper_only _), _
               | Some _, Lane_addon_visibility.Shared, (Lane_addon_sources.Keeper _ | Unauthenticated) -> export_owner in
-            e.Lane_addon_instance.connection <- Some {export_owner;Lane_addon_instance.worker=c}; e.Lane_addon_instance.started <- true;
-            Eio.Condition.broadcast e.Lane_addon_instance.changed;
-            Lane_addon_instance.notify_exports m e;
-            if not e.Lane_addon_instance.stopping then
-              Lane_addon_instance.log_event e Log.Info ~event:"start" ~outcome:"started" "worker started";
+            e.Lane_addon_instance.connection <- Some {export_owner;Lane_addon_instance.worker=c};
+            let mark_started () =
+              e.Lane_addon_instance.started <- true;
+              Eio.Condition.broadcast e.Lane_addon_instance.changed;
+              Lane_addon_instance.notify_exports m e;
+              if not e.Lane_addon_instance.stopping then
+                Lane_addon_instance.log_event e Log.Info ~event:"start" ~outcome:"started" "worker started"
+            in
+            (* A replacement can have pending work on disk, but only lane_observe
+               supplies this incarnation's record grants. Sampling workers keep
+               their single observation after the batch. *)
+            let bind_first = has_record_grants && Option.is_some c.Lane_addon_instance.host &&
+              match e.Lane_addon_instance.package.model_access with
+              | Model_disabled -> true | Host_sampling -> false in
+            if not bind_first then mark_started ();
             (* Every stop this runtime asks for marks the entry stopping before
                the worker is told. A process that ends without that request
                cannot serve again, so the entry turns failed and stopping. Its
@@ -225,7 +235,7 @@ let run ~sw ~read_browser_document backend m e =
                        None) e.Lane_addon_instance.package.exact_outputs in
                  Eio.Switch.on_release worker_sw (fun () -> List.iter (fun unsubscribe -> unsubscribe ()) unsubscribes)
              | Some _, None | None, (Some _ | None) -> ());
-            (* A worker that finished initializing is the first host event. *)
+            (* Keep the initial walk owed even while the binding is pending. *)
             if Option.is_some c.Lane_addon_instance.host then Lane_addon_instance.wake_host e;
             let observe ~refresh_dependents request =
               let previous_state = e.Lane_addon_instance.state in
@@ -269,6 +279,10 @@ let run ~sw ~read_browser_document backend m e =
                          Lane_addon_instance.log_event e Log.Info ~event:"observe" ~outcome:"recovered"
                            "observations resumed"
                    | Error message ->
+                       (* A failed binding leaves the initial walk pending, so
+                          there is no later publication to wake its readers. *)
+                       let refresh_dependents =
+                         refresh_dependents || not e.Lane_addon_instance.started in
                        Lane_addon_instance_record.failed ~refresh_dependents m e (Lifecycle.Worker_failed message);
                        e.Lane_addon_instance.observation_failed <- true;
                        if not (was_failed || e.Lane_addon_instance.stopping) then
@@ -288,7 +302,19 @@ let run ~sw ~read_browser_document backend m e =
                 let request = e.Lane_addon_instance.pending in
                 Lane_addon_instance.clear_wake e;
                 if e.Lane_addon_instance.stopping then loop () else (
-                  (match Lane_addon_instance.host_decision e with
+                  let request =
+                    if e.Lane_addon_instance.started then request
+                    else (
+                      (* Consume the initial observation before forking the walk.
+                         On failure wait for a new wake without losing the walk,
+                         admitting actions, or retrying on a timer. *)
+                      publish Lane_addon_instance.Observe_now;
+                      if not (e.Lane_addon_instance.observation_failed || e.Lane_addon_instance.stopping) then
+                        mark_started ();
+                      Lane_addon_instance.Idle)
+                  in
+                  if e.Lane_addon_instance.started && not e.Lane_addon_instance.stopping then (
+                  match Lane_addon_instance.host_decision e with
                   | Host_progress.Act ->
                     let queued = Queue.take e.Lane_addon_instance.action_queue in
                     Lane_addon_action_dispatch.perform_action m e c queued;

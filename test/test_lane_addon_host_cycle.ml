@@ -125,7 +125,7 @@ let port ?deliver_reply ?(during_delivery=fun _ -> ()) ?(before_listing = fun _ 
     | Some reply -> reply arguments));
 }
 
-let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Lane_addon_runtime.For_testing.backend = {
+let backend ?(before_observe = fun () -> ()) ?action ?deliver_reply ?during_delivery ?before_listing ?page ?exported_tool ?reader_observed ?(before_stop = fun () -> ()) worker : Lane_addon_runtime.For_testing.backend = {
   start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id ~package:_ ~binding:_ ~on_authority ~is_live_instance:_ ~on_created ->
     let connection : Lane_addon_runtime.For_testing.connection = {browser=None;
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
@@ -133,6 +133,7 @@ let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?expor
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
       observe = (fun ~binding:_ ~sources:_ ->
         incr worker.observations;
+        before_observe ();
         match !(worker.observe_error) with
         | Some detail -> Error detail
         | None -> Ok { rows = !(worker.observe_rows) (); coverage = [] });
@@ -158,14 +159,14 @@ let backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?expor
       host = Some (port ?deliver_reply ?during_delivery ?before_listing ?page worker) } in
     let connection = match reader_observed with
       | Some observed when installation_id <> "quiz" ->
-          { connection with host = None; observe = (fun ~binding:_ ~sources:_ ->
-              observed installation_id; Ok { rows = []; coverage = [] }) }
+          { connection with host = None; observe = (fun ~binding:_ ~sources ->
+              observed installation_id sources; Ok { rows = []; coverage = [] }) }
       | Some _ | None -> connection in
     ignore (on_authority (Lane_addon_lifecycle.Container_authority
       { runtime = Lane_addon_types.Docker; engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" }));
     on_created connection; Ok connection);
   package_ready = (fun ~package:_ -> Ok ());
-  acquire = (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_ ~read_browser_document:_ ~binding:_ -> Ok (`List []));
+  acquire = Lane_addon_sources.acquire;
   recover_stop = (fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
     match authority, resource with
     | Lane_addon_lifecycle.Container_authority { engine; _ }, None ->
@@ -206,7 +207,7 @@ let cycles config = match member "cycles" (host_requests config) with `Int n -> 
 let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
-let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
+let with_installation ?before_observe ?observe_error ?action ?deliver_reply ?during_delivery ?owner_setup ?before_listing ?page ?before_stop ?exported_tool ?reader_observed ?(make_runner = runner) ?(manifest = manifest) ?(declaration = declaration) ?(listing = []) ?(mode = Answer (`Assoc [ "question", `String "Q?" ])) ?(consume = true) f =
   let root = Filename.temp_dir "lane-host-cycle-" "" |> Unix.realpath in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
@@ -223,7 +224,7 @@ let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?befo
               ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
                 Lane_addon_runtime.For_testing.reset ();
                 let worker = { listing = ref listing; delivered = ref []; consume = ref consume; observations = ref 0
-                             ; observe_rows = ref (fun () -> []); observe_error = ref None; on_deliver = ref ignore } in
+                             ; observe_rows = ref (fun () -> []); observe_error = ref observe_error; on_deliver = ref ignore } in
                 Board.reset_global_for_test ();
                 Board_dispatch.reset_for_test ();
                 Result.get_ok (Board_dispatch.init_jsonl
@@ -232,7 +233,7 @@ let with_installation ?action ?deliver_reply ?during_delivery ?owner_setup ?befo
                 let state = { mode = ref mode; resolutions = ref 0 } in
                 Lane_addon_host_cycle.register_exact_runner (make_runner state);
                 let config = Workspace.default_config root in
-                Lane_addon_runtime.For_testing.with_backend (backend ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
+                Lane_addon_runtime.For_testing.with_backend (backend ?before_observe ?action ?deliver_reply ?during_delivery ?before_listing ?page ?before_stop ?exported_tool ?reader_observed worker) (fun () ->
                   let unsubscribe=match owner_setup with None -> (fun () -> ()) | Some setup -> setup clock config in
                   Fun.protect ~finally:unsubscribe (fun () ->
                   ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap);
@@ -251,6 +252,7 @@ let publish_lane_change () =
   let snapshot = F.resolver_snapshot ~source:"host-cycle" [ { F.id = slot; base_url = "http://127.0.0.1:9" } ] in
   ignore (F.publish_registry ~lane_id:"quiz/author" ~slot_ids:[ slot ] snapshot : Runtime_exact_output_registry.t)
 
+let delivered id worker = List.exists (fun arguments -> text "request_id" arguments = id) !(worker.delivered)
 let delivered_status arguments = text "status" (member "result" arguments)
 
 (* Review 5612102961: a submit that lands between the retirement of one
@@ -1143,6 +1145,12 @@ let test_acceptance_during_a_read_remains_due () =
       await clock (fun () -> published_requests config = ["a"; "b"; "c"]);
       check int "no duplicate invocation" 3 !(state.resolutions))
 
+let board_granted = "operator_authority=true\n" ^ declaration ^ {|[[binding.records]]
+source_id="board"
+kind="board"
+visibilities=["public"]
+|}
+
 let sampling_interface = "[interface]\nmodel_access=\"host_sampling\"\n"
 let sampling_owner _clock _config =
   Lane_addon_worker_backend.register_sampling_factory (fun ~store ~instance_id ~package ~binding:_ ->
@@ -1150,19 +1158,20 @@ let sampling_owner _clock _config =
       ~invoke:(fun ~route:_ ~request:_ _ -> Error "unexpected model call") ());
   fun () -> ()
 
-(* Exercise the queue boundary in LaneHostProgress.Composition with an
-   installed package. Queue an action while two requests are open and
-   ask for another walk. The first result can be published only in the
-   ordinary case. Neither walk may dispatch the action twice. *)
-let test_action_before_repeat_walk ~sampling () =
-  let schema = Yojson.Safe.from_string {|
+let step_schema = Yojson.Safe.from_string {|
     {"type":"object","required":["context","request_id","action"],"additionalProperties":false,
      "properties":{
        "context":{"type":"object","required":["instance_id","incarnation"],"additionalProperties":false,
          "properties":{"instance_id":{"type":"string"},"incarnation":{"type":"string"}}},
        "request_id":{"type":"string"},
        "action":{"type":"object","properties":{"step":{"type":"integer"}},
-         "required":["step"],"additionalProperties":false}}}|} in
+         "required":["step"],"additionalProperties":false}}}|}
+
+(* Exercise the queue boundary in LaneHostProgress.Composition with an
+   installed package. Queue an action while two requests are open and
+   ask for another walk. The first result can be published only in the
+   ordinary case. Neither walk may dispatch the action twice. *)
+let test_action_before_repeat_walk ~sampling () =
   let manifest =
     manifest_with_world ~acting:true "[world.actions]\ntool=\"lane_act\"\n"
     ^ (if sampling then sampling_interface else "") in
@@ -1178,7 +1187,7 @@ let test_action_before_repeat_walk ~sampling () =
     Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
        ; output = Some {rows = []; coverage = []} }
   in
-  with_installation ~manifest ~before_listing ~action:(schema, perform)
+  with_installation ~manifest ~before_listing ~action:(step_schema, perform)
     ~make_runner ~declaration:side_by_side_declaration ~listing:[exact "a"; exact "b"]
     ?owner_setup:(if sampling then Some sampling_owner else None)
     (fun clock config worker state _root ->
@@ -1229,7 +1238,7 @@ let test_action_before_repeat_walk ~sampling () =
 let test_sampling_preserves_one_read_across_walks () =
   let make_runner, ready, release_first, release_second = held_pair () in
   with_installation ~make_runner ~manifest:(paged_manifest ^ sampling_interface)
-    ~owner_setup:sampling_owner ~page:(pages_of 1) ~declaration:side_by_side_declaration
+    ~owner_setup:sampling_owner ~page:(pages_of 1) ~declaration:("max_exact_in_flight=2\n" ^ board_granted)
     ~listing:[exact "a"; exact "b"] (fun clock config worker state _root ->
       Eio.Promise.await ready;
       publish_lane_change ();
@@ -1244,14 +1253,6 @@ let test_sampling_preserves_one_read_across_walks () =
       check int "each request ran once" 2 !(state.resolutions))
 
 let test_host_cycle_bounds_passes_and_services_queued_action () =
-  let schema = Yojson.Safe.from_string {|
-    {"type":"object","required":["context","request_id","action"],"additionalProperties":false,
-     "properties":{
-       "context":{"type":"object","required":["instance_id","incarnation"],"additionalProperties":false,
-         "properties":{"instance_id":{"type":"string"},"incarnation":{"type":"string"}}},
-       "request_id":{"type":"string"},
-       "action":{"type":"object","properties":{"step":{"type":"integer"}},
-         "required":["step"],"additionalProperties":false}}}|} in
   let manifest =
     manifest_with_world ~acting:true "[world.actions]\ntool=\"lane_act\"\n"
     ^ sampling_interface in
@@ -1261,7 +1262,7 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
     delivered_at_action := Some !delivered_count;
     Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
        ; output = Some {rows = []; coverage = []} } in
-  with_installation ~manifest ~action:(schema, perform) ~owner_setup:sampling_owner
+  with_installation ~manifest ~action:(step_schema, perform) ~owner_setup:sampling_owner
     (fun clock config worker _state _root ->
       await clock (fun () -> cycles config >= 1);
       let base_cycles = cycles config in
@@ -1463,7 +1464,7 @@ let test_host_cycle_bounds_endless_pages () =
 let test_sampling_reader ~join () =
   let make_runner, ready, release_first, release_second = held_pair () in
   let readers = ref [] in
-  let reader_observed id = readers := id :: !readers in
+  let reader_observed id _sources = readers := id :: !readers in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
     ~owner_setup:sampling_owner ~reader_observed ~declaration:side_by_side_declaration
     (fun clock config worker state root ->
@@ -1594,16 +1595,109 @@ let test_a_listing_with_an_unknown_kind_is_refused_whole () =
     | `Assoc _ as issue -> check string "the instance shows it" "listing_refused" (text "kind" issue)
     | _ -> fail "an unknown request kind must refuse the listing")
 
-let granted = "operator_authority=true\n" ^ declaration ^ {|[[binding.records]]
-source_id="board"
-kind="board"
-visibilities=["public"]
-|}
+let test_failed_binding_holds_the_first_walk () =
+  let manifest = manifest_with_world ~acting:true "[world.actions]\ntool=\"lane_act\"\n" in
+  let actions = ref 0 in
+  let perform _ =
+    incr actions;
+    Ok { Lane_addon_action.status = Package_confirmed; result = `Assoc []
+       ; output = Some { rows = []; coverage = [] } } in
+  with_installation ~manifest ~declaration:board_granted ~listing:[exact "pending"]
+    ~observe_error:"binding refused" ~action:(step_schema, perform)
+    (fun clock config worker state _root ->
+      let entry = List.hd (Lane_addon_instance.entries (Lane_addon_instance.manager config)) in
+      let id = `String entry.instance_id in
+      let call operation fields =
+        Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+          ~caller:"operator" ~access:Lane_addon_sources.Operator_configuration
+          ~config ~operation (`Assoc (("instance_id", id) :: fields)) in
+      let request = ["request_id", `String "after-binding"] in
+      let act () = call Lane_addon_operation.Act
+        (("expected_incarnation", id) :: ("action", `Assoc ["step", `Int 1]) :: request) in
+      let accepted result = result |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
+      await clock (fun () -> entry.observation_failed);
+      check int "no request before binding" 0 !(state.resolutions);
+      check int "no premature walk" 0 (cycles config);
+      check bool "empty is not a complete listing" true
+        (member "waiting_complete" (host_requests config) = `Bool false);
+      (match act () with
+       | Error (Lane_addon_operation.Request_rejected _) -> ()
+       | Error error -> fail (Lane_addon_operation.error_to_string error)
+       | Ok _ -> fail "an unbound worker admitted an action");
+      check int "no automatic observation retry" 1 !(worker.observations);
+      worker.observe_error := None;
+      ignore (accepted (call Lane_addon_operation.Observe []));
+      await clock (fun () -> cycles config > 0);
+      check bool "the pending result was delivered" true (delivered "pending" worker);
+      check bool "the walk completed" true
+        (member "waiting_complete" (host_requests config) = `Bool true);
+      ignore (accepted (act ()));
+      await clock (fun () -> cycles config > 1);
+      check string "same action now completes" "confirmed"
+        (text "state" (accepted (call Lane_addon_operation.Action_status request)));
+      check int "one admitted action" 1 !actions;
+      check int "the original request ran once" 1 !(state.resolutions))
 
-let test_an_operator_declaration_attaches_with_its_grants () =
-  with_installation ~declaration:granted (fun clock config _ _ _root ->
-    await clock (fun () -> cycles config >= 1);
-    check bool "the declared installation runs" true (host_requests config <> `Null))
+let test_first_binding_failure_wakes_a_reader () =
+  let released, release = Eio.Promise.create () in
+  let reads = ref [] in
+  let reader_observed _ = function
+    | `List [source] -> reads := source :: !reads
+    | _ -> fail "expected the reader's single lane_output" in
+  with_installation ~observe_error:"binding refused" ~before_observe:(fun () -> Eio.Promise.await released)
+    ~reader_observed ~declaration:board_granted
+    (fun clock config worker _state root ->
+      let producer = List.hd (Lane_addon_instance.entries (Lane_addon_instance.manager config)) in
+      await clock (fun () -> !(worker.observations) = 1);
+      write (Filename.concat root ".masc/reader.toml") {|id="reader-package"
+revision="1"
+title="Read the quiz output"
+contributions=["observe"]
+image="fixture/image"
+command=["fixture"]
+[resources]
+cpus=0.5
+memory_bytes=67108864
+pids=16
+max_reply_bytes=4096
+|};
+      let directory = Filename.concat root ".masc/config/lane-addons" in
+      let reader = Filename.concat directory "reader.toml" in
+      write reader {|id="reader"
+operator_authority=true
+run_id="quiz-world"
+manifest_path="../../reader.toml"
+[binding]
+sources=[{source_id="upstream",kind="lane_output",installation_id="quiz",selection="latest_completed"}]
+|};
+      let reconcile () =
+        ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
+      reconcile ();
+      let check_unavailable reason =
+        let source = List.hd !reads in
+        check bool "the source is incomplete" true (member "complete" source = `Bool false);
+        check bool "no producer data yet" true (member "observations" source = `List []);
+        check string "the reader received the producer's current status"
+          (Lane_addon_instance.unready_message producer reason) (text "detail" source) in
+      await clock (fun () -> !reads <> []);
+      check_unavailable Lane_addon_unready.Starting;
+      Eio.Promise.resolve release ();
+      await clock (fun () -> producer.observation_failed && List.length !reads > 1);
+      (match producer.state with
+       | Failed failure -> check_unavailable (Lane_addon_unready.Failed failure)
+       | Attached | Observing | Detaching _ | Detached _ -> fail "expected the binding failure");
+      check bool "still waiting for grants" false producer.started;
+      check int "no premature walk on the producer" 0 producer.host_status.cycles;
+      worker.observe_error := None;
+      Lane_addon_instance.wake producer;
+      await clock (fun () -> member "complete" (List.hd !reads) = `Bool true);
+      check int "only the final post-walk publication wakes the reader on recovery" 3 (List.length !reads);
+      let source = List.hd !reads in
+      check bool "reader has the producer's committed observation" true
+        (member "cursor" source = `String (string_of_int producer.seq)
+         && member "observations" source <> `List []);
+      Sys.remove reader;
+      reconcile ())
 
 let test_a_manual_attach_with_grants_is_refused () =
   with_installation (fun clock config _ _ root ->
@@ -1619,12 +1713,6 @@ let test_a_manual_attach_with_grants_is_refused () =
     with
     | Error _ -> ()
     | Ok _ -> fail "a manual Attach must not hold record grants")
-
-let board_granted = "operator_authority=true\n" ^ declaration ^ {|[[binding.records]]
-source_id="board"
-kind="board"
-visibilities=["public"]
-|}
 
 let read ?after ?since id source_id =
   `Assoc ([ "kind", `String "read_records"; "request_id", `String id; "source_id", `String source_id ]
@@ -1780,7 +1868,6 @@ let read_file id ~commit ~path =
   `Assoc [ "kind", `String "read_file"; "request_id", `String id; "source_id", `String "masc-repo"
          ; "commit", `String commit; "path", `String path ]
 
-let delivered id worker = List.exists (fun arguments -> text "request_id" arguments = id) !(worker.delivered)
 
 (* The package asks for each bounded continuation through the same host listing
    that supplied the original request, then reassembles the original JSON. *)
@@ -3239,8 +3326,10 @@ let () =
             (test_only_accepted_exact_results_wake_owner Non_exact)
         ] )
     ; ( "grants"
-      , [ test_case "an operator declaration attaches with its grants" `Quick
-            test_an_operator_declaration_attaches_with_its_grants
+      , [ test_case "a failed binding holds the walk and actions until observation recovers" `Quick
+            test_failed_binding_holds_the_first_walk
+        ; test_case "a failed first binding wakes an already attached reader" `Quick
+            test_first_binding_failure_wakes_a_reader
         ; test_case "a manual attach with grants is refused" `Quick test_a_manual_attach_with_grants_is_refused ] )
     ; ( "board reads"
       , [ test_case "a granted board is read oldest first and retained" `Quick

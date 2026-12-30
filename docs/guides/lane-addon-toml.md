@@ -671,6 +671,12 @@ max_output_tokens = 8192
 프로토콜을 쓰며, 두 도구는 export할 수 없다. 선택이 꺼진 상태에서는 도구를 광고해도
 host가 호출하지 않는다.
 
+`binding.records`에 읽기 권한이 있고 관측에 모델을 쓰지 않는 패키지는 첫
+`lane_observe`로 현재 권한을 받은 뒤에 호스트 요청을 나열한다. 첫 관측이 실패하면
+액션 접수와 목록 조회를 보류한다. 다음 관측이 성공하면 보류한 첫 조회를 진행한다.
+첫 조회가 끝나기 전에는 `host_requests.waiting_complete`가 `false`이므로 빈 목록만
+보고 대기 중인 요청이 없다고 판단할 수 없다.
+
 - `lane_host_requests`: 패키지가 기다리는 요청 전부를 `{"requests": [...]}` 로 돌려준다. 첫 호출에는 인자가 없다.
   - manifest의 `[world]` 테이블에 `host_request_pages = true`가 있는 패키지는 여러 장으로 답한다. 한 장은 기다리는 요청을 request id가 커지는 바이트 순서로, 답 하나의 frame에 들어가는 만큼 싣는다. 출력 형식은 같은 `{"requests": [...]}`다.
   - host 는 장의 마지막 request id 를 `{"after": "id"}` 인자로 넘겨 다음 장을 받고, 빈 장을 받으면 멈춘다. id 가 `after` 보다 크지 않거나 앞 id 보다 크지 않은 장이 오면 그 목록을 거절한다.

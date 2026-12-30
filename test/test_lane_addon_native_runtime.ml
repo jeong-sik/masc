@@ -95,6 +95,8 @@ let native_installation_with_slot seed_slot () = with_fixture (fun clock root co
   let captured = inspect id in
   check string "durable admission is native" "host_process"
     (captured |> member "execution_authority" |> text "kind");
+  check bool "an installation without a host port has no requests to check" true
+    (member "waiting_complete" (member "host_requests" captured) = `Bool true);
   let pid = captured |> member "resource" |> member "pid" |> Yojson.Safe.Util.to_int in
   check int "resource identifies actual payload" pid
     (In_channel.with_open_bin (Filename.concat root "spawned") In_channel.input_all |> int_of_string);
@@ -248,6 +250,83 @@ sources = []
   check bool "the second attach is a fresh incarnation" true (first<>second);
   check string "the second incarnation was handed the same directory" "start\nstart\n" (starts ());
   configure false; reconcile (); wait clock (fun () -> detached second))
+
+(* A missing checkout leaves a real quiz read pending without a provider.
+   The next process has the log, but receives its grants only on observation. *)
+let shipped_quiz_resumes_a_read () = with_fixture (fun clock root config ->
+  ignore (Workspace.init config ~agent_name:None);
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:root in
+  let directory = Lane_addon_config.directory ~config_root in
+  let packages = Config_dir_resolver.packages_dir ~base_path:root in
+  let quiz = Lane_addon_carried.Operator_quiz in
+  (match Lane_addon_carried.install ~packages quiz with
+   | Ok _ -> ()
+   | Error error -> fail (Lane_addon_carried.install_error_to_string quiz error));
+  Fs_compat.mkdir_p directory;
+  let configure enabled =
+    write (Filename.concat directory "quiz.toml") (Printf.sprintf {|id="quiz"
+enabled=%b
+run_id="quiz-test"
+package="operator-quiz"
+operator_authority=true
+[binding]
+sources=[]
+language="ko"
+timezone="UTC"
+[[binding.records]]
+source_id="changes"
+kind="repository"
+repository_id="missing-checkout"
+paths=["changelog.d/"]
+|} enabled);
+    ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> require)
+  in
+  let stop () =
+    configure false;
+    wait clock (fun () -> Lane_addon_inventory.live_instances ~config = []) in
+  let inspect id =
+    let instance = dispatch config Lane_addon_operation.Inspect ["instance_id", `String id]
+      |> member "instances" |> Yojson.Safe.Util.to_list |> List.hd in
+    (match require (Lane_addon_lifecycle.state_of_json (member "lifecycle" instance)) with
+     | Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
+     | Detaching _ | Detached _ -> fail "quiz retired before listing"
+     | Attached | Observing -> ());
+    let host = member "host_requests" instance in
+    (match member "issue" host with
+     | `Null -> ()
+     | issue -> failf "quiz host issue: %s" (Yojson.Safe.to_string issue));
+    host
+  in
+  let start () =
+    configure true;
+    let id = match Lane_addon_inventory.live_instances ~config with
+      | [entry] -> entry.instance_id
+      | _ -> fail "expected one quiz installation" in
+    wait clock (fun () -> Yojson.Safe.Util.to_int (member "cycles" (inspect id)) > 0);
+    id
+  in
+  let pending id =
+    let host = inspect id in
+    check bool "completed the listing" true (member "waiting_complete" host = `Bool true);
+    match member "waiting" host with
+    | `List [request] ->
+        check string "waiting on the checkout" "source_unavailable" (text "reason" (member "reason" request));
+        text "request_id" request
+    | _ -> fail "expected one outstanding read"
+  in
+  let first = start () in
+  ignore (dispatch config Lane_addon_operation.Act [
+    "instance_id", `String first; "expected_incarnation", `String first;
+    "request_id", `String "compose-once";
+    "action", `Assoc ["kind", `String "compose"; "questions", `Int 1]]);
+  wait clock (fun () -> member "waiting" (inspect first) <> `List []);
+  let read_id = pending first in
+  stop ();
+  let second = start () in
+  check bool "fresh quiz process" true (second <> first);
+  check string "first walk resumes the original read without composing again" read_id (pending second);
+  stop ())
+
 (* The operator takes over an instance whose cleanup was not confirmed. Only
    the operator may, only for that failure, and a refusal leaves the record as
    it was. A browser allocation that holds an unknown resource stays where it
@@ -654,6 +733,8 @@ let () =
     test_case "a storage worker copies bytes only after an operator grant" `Quick
       (storage_connection ~worker:(Unix.realpath Sys.argv.(2)));
     test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;
+    test_case "a replacement quiz worker resumes the pending read on its first walk" `Quick
+      shipped_quiz_resumes_a_read;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
     test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;
     test_case "configuration resumes after interrupted slot namespace" `Quick interrupted_namespace;

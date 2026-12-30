@@ -18,6 +18,7 @@ val is_live_instance : Lane_addon_instance.manager -> string -> bool
 
 val run :
   sw:Eio.Switch.t ->
+  has_record_grants:bool ->
   read_browser_document:(access:Lane_addon_sources.access -> visibility:Lane_addon_visibility.visibility -> shared_storage:bool -> installation_id:string -> route:Browser_lane.route -> tab_id:int -> (Browser_lane.answer, string) result) ->
   Lane_addon_instance.backend -> Lane_addon_instance.manager -> Lane_addon_instance.entry ->
   unit

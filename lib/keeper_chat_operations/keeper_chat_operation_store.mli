@@ -136,12 +136,27 @@ val operations_beginning_with
   -> counted:(source:Yojson.Safe.t -> bool)
   -> (id_prefix_match, error) result
 
-val undelivered_replies : t -> (Operation.t list, error) result
-(** The operations whose turn ended and whose reply the store records as
-    [Delivery_failed], oldest first, unless an operation that began after that
-    settled a delivery of its own, made or failed: its input could name the
-    failure. An operation that waited and then went on from its checkpoint
-    began at its first run. One that failed before delivery is passed over. *)
+type 'source delivery_scope =
+  { current_input : 'source
+  ; read_source : Yojson.Safe.t -> ('source, string) result
+  ; hears_failure : input:'source -> failed:'source -> bool
+  }
+
+type delivery_notices =
+  { replies : Operation.t list
+  ; unreadable_sources : int
+  }
+
+val undelivered_replies
+  :  t
+  -> scope:'source delivery_scope
+  -> (delivery_notices, error) result
+(** Replies recorded as [Delivery_failed] after a turn ended, oldest first.
+    [hears_failure] selects which notices an input receives. Only a later
+    settled input that could hear a notice retires it. An operation resumed
+    from a checkpoint began at its first run.
+    [read_source] receives only the recorded source. A source it cannot
+    decode is counted, never shown and never used to retire a notice. *)
 
 val list_failed : t -> (Operation.t list, error) result
 (** Every durable [Failed] record, including settled batch members, in queue

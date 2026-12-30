@@ -436,6 +436,19 @@ let same_conversation a b =
     , (Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _) )
     -> false
 
+let receives_delivery_notice ~failed ~incoming ~external_message_id =
+  match failed, incoming with
+  | Slack original, Slack reply when Option.is_some reply.direct_messages_team_id ->
+    (* Ingress gives a top-level message its own timestamp as the reply root.
+       Keep the DM identity, installation and author when crossing roots. *)
+    (match reply.thread_ts, external_message_id with
+     | Some root, Some id when String.equal root id ->
+       same_route (Slack { original with thread_ts = reply.thread_ts }) incoming
+     | None, _ | Some _, _ -> same_conversation failed incoming)
+  | (Dashboard _ | Discord _ | Slack _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _), _ ->
+    same_conversation failed incoming
+;;
+
 let option_string_fields fields =
   List.filter_map
     (fun (name, value) -> Option.map (fun value -> name, `String value) value)

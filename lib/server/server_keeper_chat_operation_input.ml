@@ -292,9 +292,24 @@ let operation_succeeded ~base_path ~keeper_name request_id =
 (* The history can hold a reply as if it had been sent. Say so when its
    delivery is recorded as failed and no later input could. A read that fails
    leaves the lines out: the turn still answers its own input. *)
-let undelivered_replies ~base_path ~keeper_name =
-  match Keeper_owner_registry.undelivered_replies ~base_path ~keeper_name with
-  | Ok replies -> List.filter_map Keeper_input_entry.undelivered_reply replies
+let undelivered_replies ~base_path ~keeper_name ~current_input =
+  let hears_failure ~(input : Keeper_chat_operation_payload.decoded_source)
+      ~(failed : Keeper_chat_operation_payload.decoded_source) =
+    Keeper_continuation_channel.receives_delivery_notice ~failed:failed.continuation_channel
+      ~incoming:input.continuation_channel ~external_message_id:input.external_message_id
+  in
+  let scope =
+    { Keeper_chat_operation_store.current_input
+    ; read_source = Keeper_chat_operation_payload.source_of_json
+    ; hears_failure
+    }
+  in
+  match Keeper_owner_registry.undelivered_replies ~base_path ~keeper_name ~scope with
+  | Ok { replies; unreadable_sources } ->
+    if unreadable_sources > 0 then
+      Log.Server.warn "skipped unreadable delivery sources (keeper=%s, count=%d)"
+        keeper_name unreadable_sources;
+    List.filter_map Keeper_input_entry.undelivered_reply replies
   | Error error ->
     Log.Server.warn "the undelivered replies were not read (keeper=%s): %s" keeper_name
       (Keeper_owner_registry.command_error_to_string error);
@@ -442,7 +457,8 @@ let assemble_payload ~resolved_base_path ?connector_source ?batch ~recorded
   in
   let undelivered_replies =
     match connector_source with
-    | Some (base_path, _) -> undelivered_replies ~base_path ~keeper_name
+    | Some (base_path, _) ->
+      undelivered_replies ~base_path ~keeper_name ~current_input:source
     | None -> []
   in
   let turn_instructions =

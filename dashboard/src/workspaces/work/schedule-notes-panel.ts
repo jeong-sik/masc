@@ -119,7 +119,9 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
   function submit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault()
     const body = draft.trim()
-    if (!body || busy || !isEpochCurrent(epoch) || !canWrite || !canWriteWorkspaceContent(authSession.peek())) return
+    const author = authSession.peek()
+    if (!body || busy || !isEpochCurrent(epoch) || !canWrite || author.kind !== 'signed_in'
+      || !canWriteWorkspaceContent(author)) return
     if (!current || !targetStillCurrent()) {
       setError('예약 정보를 다시 확인한 뒤 메모를 남겨 주세요.')
       return
@@ -130,13 +132,14 @@ export function ScheduleNotesPanel({ epoch, scheduleId, instance, current, canWr
       outstanding.value = retry
         ? outstanding.peek().map(entry => entry === retry ? send : entry)
         : [...outstanding.peek(), send]
-      const result = await addScheduleNote({ ...target, body, submission_id: send.id })
+      const input = { ...target, body, submission_id: send.id }
+      const result = await addScheduleNote(input)
       let outcome: SaveNotice
       if (!result.ok) {
         // A refusal on a retry says nothing about the first write.
         const refused = !retry && refusedScheduleNote(result.error)
         outcome = { kind: refused ? 'refused' : 'unconfirmed', message: failureMessage(result.error) }
-      } else if (confirmsScheduleNote(result.value, scheduleId, body)) {
+      } else if (confirmsScheduleNote(result.value, input, author)) {
         outcome = { kind: 'saved' }
       } else {
         outcome = { kind: 'unconfirmed', message: '메모 저장을 확인할 수 없습니다.' }

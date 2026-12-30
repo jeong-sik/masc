@@ -357,16 +357,25 @@ let test_schedule_note_keeps_the_http_author () =
   let open Yojson.Safe.Util in
   let stale_status, stale = post admin_post "another-definition" in
   check int "different definition refused" 400 stale_status;
+  check bool "refusal does not acknowledge a submission" true (member "submission_id" stale = `Null);
   check string "no write began" "proven_pre_effect"
     (stale |> member "result" |> member "effect_disposition" |> to_string);
   let save headers =
     let status, reply = post headers schedule.schedule_instance_id in
     check int "read the note receipt" 200 status;
     check bool "note confirmed" true (reply |> member "ok" |> to_bool);
+    check string "private receipt for this submission" submission_id
+      (reply |> member "submission_id" |> to_string);
     let result = member "result" reply in
     check string "the completed operation" "completed" (member "disposition" result |> to_string);
     check string "the note tool" "masc_schedule_note_add" (member "tool_name" result |> to_string);
-    result |> member "data" |> member "note"
+    let data = member "data" result in
+    check string "the definition the store checked" schedule.schedule_instance_id
+      (data |> member "schedule_instance_id" |> to_string);
+    check bool "the shared tool result has no retry key" true (member "submission_id" data = `Null);
+    let note = member "note" data in
+    check bool "the note does not disclose a retry key" true (member "submission_id" note = `Null);
+    note
   in
   let original = save admin_post in
   check bool "retry returns the original record" true (original = save admin_post);

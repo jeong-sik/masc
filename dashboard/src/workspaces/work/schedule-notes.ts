@@ -1,3 +1,5 @@
+import type { AuthSession } from '../../core/auth'
+import { completedToolData } from '../../lib/completed-tool'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { unixSecondsToDate } from '../../lib/format-time'
 import { isCount, isNonBlank, isRecord } from '../../lib/type-guards'
@@ -60,32 +62,42 @@ const noteTool = 'masc_schedule_note_add'
 
 // The schedule HTTP routes resolve the person writing in the dashboard.
 // A named MCP caller leaves an agent record even for the same account.
-export function addScheduleNote(input: {
+interface Submission {
   readonly schedule_id: string
   readonly expected_schedule_instance_id: string
   readonly submission_id: string
   readonly body: string
-}) {
+}
+
+export function addScheduleNote(input: Submission) {
   return apiMutate<unknown>('POST', '/api/v1/tools/' + noteTool, input)
 }
 
-function noteResult(reply: unknown, ok: boolean) {
-  if (!isRecord(reply) || reply.ok !== ok || !isRecord(reply.result)) return null
-  return reply.result.tool_name === noteTool ? reply.result : null
-}
-
-export function confirmsScheduleNote(value: unknown, scheduleId: string, body: string): boolean {
-  const result = noteResult(value, true)
-  if (result?.disposition !== 'completed' || !isRecord(result.data)) return false
-  const data = result.data
-  return data.status === 'ok' && isCount(data.note_count)
-    && data.note_count > 0 && readNote(data.note, scheduleId)?.body === body
+export function confirmsScheduleNote(
+  value: unknown,
+  input: Submission,
+  author: Extract<AuthSession, { kind: 'signed_in' }>,
+): boolean {
+  if (!isRecord(value) || value.submission_id !== input.submission_id) return false
+  const data = completedToolData(value, noteTool)
+  if (!data || data.status !== 'ok' || data.error != null || data.error_code != null
+    || ('ok' in data && data.ok !== true) || !isCount(data.note_count) || data.note_count < 1
+    || data.schedule_instance_id !== input.expected_schedule_instance_id) return false
+  const note = readNote(data.note, input.schedule_id)
+  return note?.body === input.body && note.author === author.accountId
+    && ((author.role === 'admin' && note.kind === 'human_operator')
+      || (author.role === 'worker' && note.kind === 'automated_actor'))
 }
 
 // The same HTTP status can describe either a refusal or an uncertain append.
 export function refusedScheduleNote(error: ApiError): boolean {
   if (error.kind === 'forbidden' || error.kind === 'unauthorized' || error.kind === 'csrf_rejected') return true
   if (error.kind !== 'validation' || error.status !== 400) return false
-  const result = noteResult(error.body, false)
-  return result?.disposition === 'failed' && result.effect_disposition === 'proven_pre_effect'
+  const reply = error.body
+  if (!isRecord(reply) || reply.ok !== false || 'submission_id' in reply
+    || ('success' in reply && reply.success !== false)) return false
+  const result = reply.result
+  return isRecord(result) && result.tool_name === noteTool && result.disposition === 'failed'
+    && result.effect_disposition === 'proven_pre_effect'
+    && !(isRecord(result.data) && (result.data.status === 'ok' || 'note' in result.data))
 }

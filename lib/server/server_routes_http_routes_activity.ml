@@ -38,12 +38,16 @@ let activity_result_json_with_data ~ok ~message ~data =
     ]
 ;;
 
-let activity_result_json_with_tool_result result =
-  `Assoc
+let activity_result_json_with_tool_result ?submission_id result =
+  let fields =
     [ "ok", `Bool (Tool_result.is_success result)
     ; "message", `String (Tool_result.message result)
     ; "result", Tool_result.to_json result
     ]
+  in
+  match submission_id with
+  | Some id -> `Assoc (("submission_id", `String id) :: fields)
+  | None -> `Assoc fields
 ;;
 
 type schedule_write_tool =
@@ -196,8 +200,15 @@ let handle_schedule_write_request
     let body =
       match schedule_tool with
       | Schedule_note_add ->
-        (* A refusal and a lost receipt need different retry decisions. *)
-        activity_result_json_with_tool_result result
+        (* Only the submitting client needs the private retry key. The
+           note tool validates it and the store checks it under the writer
+           lock. Do not add it to the shared note or to MCP tool output. *)
+        let submission_id =
+          match ok, Json_util.assoc_member_opt "submission_id" args with
+          | true, Some (`String id) -> Some id
+          | false, _ | true, (None | Some _) -> None
+        in
+        activity_result_json_with_tool_result ?submission_id result
       | Schedule_create | Schedule_update | Schedule_lane_act_create | Schedule_lane_act_update ->
         activity_result_json_with_data ~ok ~message:(Tool_result.message result)
           ~data:(Tool_result.data result)

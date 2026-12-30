@@ -167,17 +167,7 @@ _AIR = """
                      AND json_type(r.copy_json, '$.panel_reply') IS NULL
                      AND json_type(r.copy_json, '$.newsroom') IS NULL THEN r.revision END AS presenter_revision,
            r.submitted_at, s.created_at AS queued_at,
-           -- A redelivery can replace the invitation without changing the revision.
-           -- Match the accepted receipt, never the first or last signal by time.
-           (SELECT CASE WHEN count(*)=1 THEN max(g.delivered_at) END FROM signals g
-             WHERE g.receipt_id=r.review_event_id AND g.receipt_id!='superseded'
-               AND g.binding='script_review' AND g.kind='radio_script_review' AND g.terminal_error IS NULL
-               AND g.coalesce_key='script:'||r.script_id AND g.created_at BETWEEN r.submitted_at AND g.delivered_at
-               AND g.delivered_at<=r.reviewed_at
-               AND CASE WHEN json_valid(g.payload_json) THEN
-                   json_extract(g.payload_json,'$.script_id')=r.script_id
-                   AND json_extract(g.payload_json,'$.revision')=r.revision
-                   AND json_extract(g.payload_json,'$.channel')=s.channel END) AS review_delivered_at,
+           notice.created_at AS review_notified_at, notice.delivered_at AS review_delivered_at,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
                 THEN json_extract(r.copy_json, '$.self_review.observation') END observation,
            CASE WHEN s.is_panel=0 AND json_extract(r.copy_json, '$.request_id') IS NULL
@@ -200,6 +190,18 @@ _AIR = """
                      ELSE q.ends_at<=s.started_at END)
       LEFT JOIN radio_scripts d ON d.voice_segment_id=s.id AND d.channel=s.channel
       LEFT JOIN radio_script_versions r ON r.script_id=d.script_id AND r.revision=d.revision AND r.decision='approve'
+      -- Redispatch replaces the invitation without changing the revision.
+      -- Require one matching receipt so duplicates cannot multiply an aired line.
+      LEFT JOIN signals notice ON notice.rowid=(
+          SELECT CASE WHEN count(*)=1 THEN max(g.rowid) END FROM signals g
+           WHERE g.receipt_id=r.review_event_id AND g.receipt_id!='superseded'
+             AND g.binding='script_review' AND g.kind='radio_script_review' AND g.terminal_error IS NULL
+             AND g.coalesce_key='script:'||r.script_id AND g.created_at BETWEEN r.submitted_at AND g.delivered_at
+             AND g.delivered_at<=r.reviewed_at
+             AND CASE WHEN json_valid(g.payload_json) THEN
+                 json_extract(g.payload_json,'$.script_id')=r.script_id
+                 AND json_extract(g.payload_json,'$.revision')=r.revision
+                 AND json_extract(g.payload_json,'$.channel')=s.channel END)
      WHERE s.started_at>=:day AND s.started_at<:end AND s.started_at<=:cut
        AND s.status IN ('finished','playing','skipped')
      ORDER BY s.start_seq DESC, s.started_at DESC, s.rowid DESC

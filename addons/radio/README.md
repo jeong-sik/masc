@@ -802,9 +802,10 @@ aired copy, song starts and credited introductions. A gap in the station log
 cannot establish what a listener heard through the independent receiver.
 
 For a completed scripted presenter line, **방송 원고** and `spoken.csv`
-show the aired revision and seconds from its submission to confirmed
-delivery of the review invitation, from delivery to the recording entering
-the queue, and from queue entry to the start of playout. Delivery confirms
+show the aired revision and seconds from its submission to creation of
+the final review invitation, from creation to confirmed delivery, from
+delivery to the recording entering the queue, and from queue entry to
+the start of playout. A replacement invitation restarts the delivery clock. Delivery confirms
 receipt by Patchbay. The time to queue can include waiting for an editor,
 checking the draft and rendering speech. **제작 검수** shows when the
 decision was recorded, which can be after synthesis. The station never

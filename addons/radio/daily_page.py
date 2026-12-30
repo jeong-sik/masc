@@ -128,22 +128,25 @@ def _gaps(timeline, channel, start, end):
 
 
 def _presenter_timing(row):
-    """Split the final approved draft at the receipt and queue entry, without inferring a read time."""
+    """Split time at invitation creation, confirmed delivery and queue entry."""
     revision = row["presenter_revision"]
     if revision is None:
-        return "", (None, None, None, None)
+        return "", (None, None, None, None, None)
+    notified = row["review_notified_at"]
     delivered = row["review_delivered_at"]
     queued = row["queued_at"]
     wait = round(row["started_at"] - queued, 3)
     if delivered is None:
         note = "검수 전달 시각 미확인"
-        delivery = recording = None
+        dispatch = delivery = recording = None
     else:
-        delivery = round(delivered - row["submitted_at"], 3)
+        dispatch = round(notified - row["submitted_at"], 3)
+        delivery = round(delivered - notified, 3)
         recording = round(queued - delivered, 3)
-        note = f"제출부터 검수 전달까지 {delivery:g}초 · 전달부터 녹음 등록까지 {recording:g}초"
-    return (paragraph(f"방송까지 · {revision}판", f"{note} · 등록부터 방송까지 {wait:g}초"),
-            (revision, delivery, recording, wait))
+        note = (f"제출 후 최종 검수 알림 생성까지 {dispatch}초 · 알림 전달 {delivery}초 · "
+                f"전달 후 녹음 등록까지 {recording}초")
+    return (paragraph(f"방송까지 · {revision}판", f"{note} · 등록 후 방송까지 {wait}초"),
+            (revision, dispatch, delivery, recording, wait))
 
 
 class Book:
@@ -298,7 +301,8 @@ class Book:
         self.section("spoken", "방송 원고", "끝까지 나간 멘트입니다. 진행 원고의 검수 전달은 알림 수신이 확인된 시각입니다. "
                      "녹음 등록까지 검수 대기와 음성 제작이 포함됩니다. 방송 시작은 방송국의 기록입니다.",
                      voices, ("채널", "시작", "종료", "길이(초)", "출연자", "송출한 말", "회고", "바꾼 점",
-                              "판본", "제출부터 검수 전달(초)", "검수 전달부터 녹음 등록(초)", "녹음 등록부터 방송(초)"), spoken)
+                              "판본", "제출부터 최종 검수 알림 생성(초)", "알림 전달(초)",
+                              "검수 전달부터 녹음 등록(초)", "녹음 등록부터 방송(초)"), spoken)
         return len(pairs), len(tracks)
 
     def review(self, reviews):

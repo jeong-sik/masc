@@ -151,19 +151,19 @@ class DailyTests(NewsDeskCase):
         await self.air.tick()
         await self.refresh()
         current, earlier = self.csv("spoken")[1:]
-        self.assertEqual(current[8:], ["1", "0.375", "2.625", "5.0"])
-        self.assertEqual(earlier[8:], ["", "", "", ""])
+        self.assertEqual(current[8:], ["1", "0.125", "0.25", "2.625", "5.0"])
+        self.assertEqual(earlier[8:], ["", "", "", "", ""])
         self.assertNotIn(grant, (self.output / "index.html").read_text())
 
-        # A withdrawn or unrelated review cannot supply the first two intervals.
+        # A withdrawn or unrelated review cannot supply the invitation times.
         db = self.store.db
         db.execute("UPDATE signals SET receipt_id='superseded' WHERE id=?", (delivery,))
         await self.refresh()
-        self.assertEqual(self.csv("spoken")[1][8:], ["1", "", "", "5.0"])
+        self.assertEqual(self.csv("spoken")[1][8:], ["1", "", "", "", "5.0"])
         db.execute("UPDATE segments SET created_at=started_at+1 WHERE id="
                    "(SELECT voice_segment_id FROM radio_scripts WHERE script_id=?)", (script,))
         await self.refresh()
-        self.assertEqual(self.csv("spoken")[1][8:], ["", "", "", ""])
+        self.assertEqual(self.csv("spoken")[1][8:], ["", "", "", "", ""])
 
     async def test_clock_correction_keeps_completed_dialogue_and_credited_intro(self):
         self.enable()

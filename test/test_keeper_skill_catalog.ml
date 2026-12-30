@@ -110,16 +110,6 @@ description: Walk the release checklist before shipping.
 |}
 ;;
 
-let lane_document =
-  {|---
-name: lane-status
-description: Read the lane status before a report.
----
-
-Read keeper_lane_status before reporting.
-|}
-;;
-
 let parsed ~directory document =
   match Skill_catalog.parse_skill ~directory document with
   | Ok skill -> skill

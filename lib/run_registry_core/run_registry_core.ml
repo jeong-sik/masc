@@ -683,17 +683,6 @@ module Make (Payload : Payload) = struct
     ignore (register_with_delta t ~id ~started_at ~registration)
   ;;
 
-  let register_if_absent_with_delta t ~id ~started_at ~registration =
-    let entry, payload_shed = prepare_registration t ~id ~started_at ~registration in
-    Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
-      let current = Atomic.get t.state in
-      if Id_map.mem id current.by_id
-      then `Already_exists
-      else (
-        append_event_exn t (Register { id; started_at; registration });
-        `Registered (replace_entry_locked t ~payload_shed entry)))
-  ;;
-
   let complete_with_delta_internal t ~id ~make_completion =
     Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
       let current = Atomic.get t.state in

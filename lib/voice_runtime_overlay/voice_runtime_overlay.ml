@@ -206,16 +206,6 @@ let url_below address path = url_at address (fun base -> base ^ path)
 
 let default_session_url ~path = Env_config_runtime.Transport.local_base_url () ^ path
 
-let session_endpoint_result (config : Voice_config.t) =
-  match Voice_config.select_endpoint config.session.endpoints with
-  | Some endpoint ->
-    let adapter = adapter_for_endpoint endpoint in
-    if adapter.transport = Voice_mcp
-    then Ok endpoint
-    else Error (Printf.sprintf "session endpoint %s must use kind=voice_mcp" endpoint.id)
-  | None -> Error "no configured session endpoint"
-;;
-
 let session_mcp_url_of_endpoint (endpoint : Voice_config.endpoint) =
   let adapter = adapter_for_endpoint endpoint in
   if adapter.transport <> Voice_mcp

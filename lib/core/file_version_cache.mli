@@ -82,7 +82,6 @@ module Strict : sig
       settled version. *)
 
   type 'a t
-  type read_stamp
 
   val create : ?max_entries:int -> unit -> 'a t
   (** Bounded versioned cache. [max_entries] defaults to [256] and is clamped
@@ -113,29 +112,12 @@ module Strict : sig
       version; writing to a file inside it does not. A symbolic link and
       anything else that is not a directory is decoded on each call. *)
 
-  val find_regular : 'a t -> string -> 'a option
-  (** Fast-path lookup for a regular file via [Unix.stat]: returns [Some value]
-      only when [path] is currently [Unix.S_REG] and its full {!version}
-      matches a published entry. Does not run a decoder or mutate the table. *)
-
-  val stamp_regular : 'a t -> string -> read_stamp option
-  (** Capture the current invalidation epoch and regular-file {!version} before
-      reading [path] manually. Pair with {!remember_regular} after a successful
-      decode. [None] when what this read finds must not be kept: [path] is not
-      a regular file, or its version is not {!settled}. *)
-
-  val remember_regular : 'a t -> string -> read_stamp -> 'a -> unit
-  (** Publish [value] for [path] only when [stat_regular path] still matches
-      [stamp] and no {!forget} or {!clear} occurred since [stamp] was captured.
-      Detaches any older in-flight slot for [path]. *)
-
   val forget : 'a t -> string -> unit
-  (** Drop any cached entry for [path], advance the invalidation epoch, and
-      prevent older in-flight decodes from publishing. *)
+  (** Drop any cached entry for [path] and prevent older in-flight decodes from
+      publishing. *)
 
   val clear : 'a t -> unit
-  (** Drop all cached entries, advance the invalidation epoch, and detach all
-      in-flight slots. *)
+  (** Drop all cached entries and detach all in-flight slots. *)
 
   (** A value read from several files and directories. *)
   module Paths : sig

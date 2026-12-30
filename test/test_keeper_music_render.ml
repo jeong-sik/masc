@@ -8,6 +8,7 @@
 
 open Alcotest
 module MR = Masc.Keeper_music_render
+module Digests = Set.Make (Agent_core_sha256)
 
 (* Headers the attachment store sniffs by their magic bytes. *)
 let tiny_png =
@@ -264,8 +265,8 @@ let contains ~sub text =
   from 0
 
 let stored_for_alice ~base_path =
-  match Attachment_store.list_ephemeral (Attachment_store.create ~base_path) ~keeper:"alice" with
-  | Ok metas -> List.length metas
+  match Attachment_store.list_all_ephemeral_pins (Attachment_store.create ~base_path) with
+  | Ok pinned -> Digests.cardinal pinned
   | Error detail -> fail detail
 
 (* Without the size check the store takes the PNG, then refuses the WAV or

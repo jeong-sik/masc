@@ -573,9 +573,7 @@ let test_strict_keeps_no_unsettled_file () =
   in
   check string "the first read answers" "one" (read ());
   check string "and so does the second" "one" (read ());
-  check int "each decodes" 2 !runs;
-  check bool "a manual read may not keep it either" true
-    (Option.is_none (File_version_cache.Strict.stamp_regular cache path))
+  check int "each decodes" 2 !runs
 ;;
 
 (* The writer's value stands for the file it just put there, settled or not. *)
@@ -716,42 +714,6 @@ let test_strict_paths_keep_no_error () =
   check value "until it is forgotten" (Ok "again") (load ~paths:(Some [ path ]) (Ok "again"))
 ;;
 
-let test_strict_stamp_remember_and_bound () =
-  with_file
-  @@ fun p1 ->
-  with_file
-  @@ fun p2 ->
-  with_file
-  @@ fun p3 ->
-  write p1 "a";
-  write p2 "b";
-  write p3 "c";
-  let_files_settle ();
-  let cache = File_version_cache.Strict.create ~max_entries:2 () in
-  let require_stamp path =
-    match File_version_cache.Strict.stamp_regular cache path with
-    | Some s -> s
-    | None -> fail ("expected stamp for regular file: " ^ path)
-  in
-  let stamp = require_stamp p1 in
-  File_version_cache.Strict.forget cache p1;
-  File_version_cache.Strict.remember_regular cache p1 stamp "stale";
-  check (option string) "forget prevents stale remember" None
-    (File_version_cache.Strict.find_regular cache p1);
-  let stamp1 = require_stamp p1 in
-  File_version_cache.Strict.remember_regular cache p1 stamp1 "fresh-a";
-  check (option string) "fresh remember is visible" (Some "fresh-a")
-    (File_version_cache.Strict.find_regular cache p1);
-  let stamp2 = require_stamp p2 in
-  File_version_cache.Strict.remember_regular cache p2 stamp2 "fresh-b";
-  let stamp3 = require_stamp p3 in
-  File_version_cache.Strict.remember_regular cache p3 stamp3 "fresh-c";
-  check (option string) "newest entry kept within bound" (Some "fresh-c")
-    (File_version_cache.Strict.find_regular cache p3);
-  check (option string) "older entry evicted when max_entries exceeded" None
-    (File_version_cache.Strict.find_regular cache p1)
-;;
-
 let () =
   run
     "file version cache"
@@ -814,8 +776,6 @@ let () =
             test_strict_keeps_what_the_writer_wrote
         ; test_case "a directory is kept until an entry comes or goes" `Quick
             test_strict_directory
-        ; test_case "stamp/remember respects forget and max_entries bound" `Quick
-            test_strict_stamp_remember_and_bound
         ] )
     ]
 ;;

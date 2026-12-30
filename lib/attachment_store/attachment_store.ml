@@ -1798,48 +1798,6 @@ let promote_to_durable t ~readers digests =
       Masc_result_list.iter keep found)
 ;;
 
-let list_ephemeral t ~keeper =
-  if not (is_valid_keeper_name keeper)
-  then Error (Printf.sprintf "invalid keeper name: %S" keeper)
-  else (
-    let dir = ephemeral_keeper_dir t keeper in
-    if not (Sys.file_exists dir)
-    then Ok []
-    else (
-      try
-        let entries = Sys.readdir dir |> Array.to_list in
-        let items =
-          List.filter_map
-            (fun name ->
-               match Agent_core_sha256.of_hex name with
-               | Error _ -> None
-               | Ok sha256 ->
-                 let path = Filename.concat dir name in
-                 let pinned_at =
-                   match read_pin_info t path with
-                   | Some (_, ts) -> ts
-                   | None -> 0.0
-                 in
-                 (match get_meta_by_sha256 t ~sha256 with
-                  | Ok (Some m) -> Some (pinned_at, m)
-                  | Ok None | Error _ -> None))
-            entries
-        in
-        let sorted =
-          List.sort
-            (fun (ts_a, (a : meta)) (ts_b, (b : meta)) ->
-               match Float.compare ts_b ts_a with
-               | 0 -> Agent_core_sha256.compare a.sha256 b.sha256
-               | c -> c)
-            items
-        in
-        Ok (List.map snd sorted)
-      with
-      | Sys_error msg -> Error msg
-      | Unix.Unix_error (code, fn, arg) ->
-        Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))))
-;;
-
 let list_all_ephemeral_pins t =
   let open Result.Syntax in
   let root = ephemeral_root t in

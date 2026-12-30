@@ -1,9 +1,11 @@
 // Room between a menu and the edge of the Studio.
 const besideEdge = 8
 
-// With an input focused, WebKit can focus the surrounding main on mouse
-// down. Closing the menu then removes the button before mouse up and click.
+// A button press in WebKit can focus the closest focusable ancestor. If
+// that's the page's main, focusout removes the button before the click.
 export function closeOnFocusExit(host, close) {
+  // A press on a label or empty space also stays in the panel.
+  for (const panel of host.querySelectorAll('.ms-popover > div')) panel.tabIndex = -1
   host.addEventListener('mousedown', event => {
     if (event.button !== 0 || event.defaultPrevented) return
     const button = event.target.closest('.ms-popover[open] button:not(:disabled)')

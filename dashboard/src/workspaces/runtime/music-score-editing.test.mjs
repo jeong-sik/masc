@@ -154,6 +154,9 @@ it('can submit bar and meter edits when the browser would focus main on mouse do
   expect(field('save').disabled).toBe(true)
   jump.open = true
   from.focus()
+  // A press between the fields takes focus to the closest focusable ancestor.
+  tool('chooseBars').closest('[tabindex]').focus()
+  expect(jump.open).toBe(true)
   host.focus()
   expect(jump.open).toBe(false)
 })

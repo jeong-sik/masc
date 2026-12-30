@@ -46,28 +46,50 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # known not to be read.
 #
 # Some rules do take files of these folders by pattern, and use nothing but
-# their bytes: lib/server/dune hashes the music programs, and ocaml-crunch
-# writes the files of an add-on as escaped strings. No contents of such a file
-# can stop the build. The hash also stops when one of its patterns matches
-# nothing; the tests of tools/alphatex take it on every change there. Of 171
-# type-check jobs sampled from 2026-12-28 to 2026-12-29T05:00Z, 29 had nothing
-# else to compile. All 29 passed, after a median of 453 s.
+# their bytes: lib/server/dune hashes the music programs, ocaml-crunch writes
+# the files of an add-on or a Skill as escaped strings, and
+# lib/embedded_config/dune zips the Firecracker worker. No contents of such a
+# file can stop the build. The hash also stops when one of its patterns matches
+# nothing, and the zip when a worker module is gone; the tests of
+# tools/alphatex and scripts/tests/test_firecracker_compute.py take them on
+# every change there. Of the 461 type-checks that passed from 2026-12-28 to
+# 2026-12-30, 57 had nothing else to compile and took a median of 407 s. Of the
+# 62 that failed, none did.
 NOT_BUILD_INPUTS = (
-    "addons/design-studio/", "addons/music-studio/", "addons/radio/", "addons/tests/",
-    "changelog.d/", "dashboard/", "docs/", "knowledge/", "proofs/",
-    "tools/alphatex/", "tools/design/",
+    ".agents/", ".github/", "addons/", "changelog.d/", "dashboard/", "docs/", "knowledge/",
+    "proofs/", "scripts/", "skills/", "tools/alphatex/", "tools/design/", "tools/firecracker/",
+)
+# What the `type-check` job itself runs. No rule reads these, and only a run of
+# the job shows that a change to them works.
+TYPE_CHECK_STEPS = (
+    ".github/workflows/pr-type-check.yml", ".github/actions/", "scripts/ci/", "scripts/opam-",
 )
 # The files in those folders that a rule names one by one. The build stops
-# without them, and two are read for more than their bytes (site_routes.py
-# runs, diagram-fence-tags.json is parsed). The merge worker has no Dune
+# without them, and it runs or parses some (site_routes.py, embed-setup.py,
+# diagram-fence-tags.json). The merge worker has no Dune
 # checkout, so they are listed; `type-check` compares the list with the Dune
 # files before it compiles.
 NAMED_BUILD_INPUTS = frozenset({
+    "addons/camera/lane.toml",
+    "addons/candle-appraiser/lane.toml",
     "addons/design-studio/guide.md",
     "addons/design-studio/lane.toml",
+    "addons/dos-machine/lane.host.toml",
+    "addons/msx-machine/lane.host.toml",
     "addons/music-studio/lane.toml",
+    "addons/operator-quiz/lane.toml",
     "addons/radio/clock-material.toml",
     "addons/radio/site_routes.py",
+    "addons/signal-triggers/lane.toml",
+    "addons/theme-studio/bases.json",
+    "addons/theme-studio/lane.toml",
+    "addons/theme-studio/prompts/palette.md",
+    "addons/theme-studio/schemas/palette.json",
+    "addons/trpg-table/lane.toml",
+    "addons/trpg-table/schemas/narrate.json",
+    "addons/trpg-table/screen/themes.json",
+    "addons/vst-phrase/lane.toml",
+    "addons/webhook/lane.toml",
     "dashboard/src/lib/artifact-foundation/components.css",
     "dashboard/src/lib/artifact-foundation/elements.css",
     "dashboard/src/lib/artifact-foundation/fonts.css",
@@ -76,6 +98,23 @@ NAMED_BUILD_INPUTS = frozenset({
     "dashboard/src/lib/artifact-masc-charts.ts",
     "dashboard/src/lib/diagram-fence-tags.json",
     "dashboard/src/lib/sse-wire.mjs",
+    "scripts/account-login-transport.py",
+    "scripts/check-runtime-deployment-preflight.sh",
+    "scripts/diagram-fence-tags-ml.py",
+    "scripts/embed-setup.py",
+    "scripts/firecracker/build-rootfs.sh",
+    "scripts/firecracker/masc-init",
+    "scripts/firecracker/package-workspace.py",
+    "scripts/firecracker/workspace-host.py",
+    "scripts/firecracker/workspace-image.py",
+    "scripts/firecracker/workspace-linux.py",
+    "scripts/firecracker/workspace-usage.py",
+    "scripts/firecracker/workspace_monitor.py",
+    "scripts/gen-sandbox-opam-lock-sha256-ml.sh",
+    "scripts/gen_tui_graphql_query.py",
+    "scripts/install-alphatex.sh",
+    "scripts/install-runtime-setup.py",
+    "scripts/lib/radio-source-id.sh",
     "tools/alphatex/alphatab-studio.patch",
     "tools/alphatex/native/ICU-LICENSE.txt",
     "tools/alphatex/native/Info.plist",
@@ -96,8 +135,9 @@ DUNE_FILES = ("dune", "dune-project")
 # that `(generate_opam_files true)` writes is a `write-file` action with no
 # file dependency (`dune rules` prints `(deps ())`). The compile receipt of
 # main-minimal-build.yml leaves the file out for the same reason. A rule that
-# starts reading the file has to take it off this list.
-NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
+# starts reading the file has to take it off this list, and `type-check` finds
+# a file here that a Dune file names.
+NOT_BUILD_INPUT_FILES = ("CHANGELOG.md", "README.ko.md", "README.md", "pyrightconfig.json")
 # A change to the shared action should exercise it on the PR checkout too.
 DASHBOARD_INPUTS = ("dashboard/", ".github/actions/check-dashboard/", "docs/examples/patches/")
 DESIGN_ENGINE_DIRS = (
@@ -133,7 +173,7 @@ CHECK_DEFINITIONS = (
 # Its OCaml inputs are the generated queries, not every module in the tree.
 BINARY_FREE_DIRS = (
     "scripts/", "test/fixtures/", "config/", "addons/", ROCQ_PROOFS,
-    "sandbox-images/ocaml/", "lib/masc_tui/protocol/",
+    "sandbox-images/ocaml/", "lib/masc_tui/protocol/", "tools/firecracker/",
 )
 BINARY_FREE_FILES = (*CHECK_DEFINITIONS, ".github/workflows/pr-python-bin-free.yml", "masc.opam", "dune-project")
 # Radio test registrations belong to the radio jobs. Changing the manifest
@@ -173,17 +213,10 @@ type Plan = Alone | Lower | Top
 
 
 def is_source(path: str) -> bool:
-    """True when a change to `path` can change the result of `dune build @check`.
-
-    The review worker's Python modules have their own tests and no compiled
-    consumer. Other scripts, including generators and embedded programs, still
-    compile.
-    """
-    directory, _, name = path.rpartition("/")
-    if path in NAMED_BUILD_INPUTS or name in DUNE_FILES:
+    """True when a change to `path` can change the result of the `type-check` job."""
+    name = path.rpartition("/")[2]
+    if path in NAMED_BUILD_INPUTS or name in DUNE_FILES or path.startswith(TYPE_CHECK_STEPS):
         return True
-    if directory == "scripts/review" and name.endswith(".py"):
-        return False
     return not path.startswith(NOT_BUILD_INPUTS) and path not in NOT_BUILD_INPUT_FILES
 
 

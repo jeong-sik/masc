@@ -861,13 +861,19 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
        | Ok None -> Error (Preparing, "the request named no pending fact")
        | Ok (Some (batch, step)) ->
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
+         let withdraw = function
+           | Input_committed ->
+             let+ _ended = decide (fun memory -> Narrowing.input_changed memory pass ~sent) in
+             Withdrawn Input_committed
+           | (Read_scope_changed | Lane_changed | Pass_retired) as why -> Ok (Withdrawn why)
+         in
          let stores = inputs batch in
          let check = request_check ~owner ~pass ~stores ~scope in
          let* result =
            run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
          in
          match result with
-         | Retired why -> Ok (Withdrawn why)
+         | Retired why -> withdraw why
          | Planned added ->
            let plans = Ledger.Fact_map.union (fun _ _ fresh -> Some fresh) plans added in
            ask ledger plans pass
@@ -876,7 +882,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
              (Recording_answer { since = Time_compat.now (); facts = List.length sent });
            let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
            (match result with
-            | Either.Left why -> Ok (Withdrawn why)
+            | Either.Left why -> withdraw why
             | Either.Right (ledger, continuation) ->
               Mcp_server_eio_resource.notify_world_memory_updated ();
               World_memory.fold_shared_claims ~base_path;

@@ -750,6 +750,74 @@ let test_search_loses_its_subject () =
         (List.length report.committed_changes)))
 ;;
 
+let seed_peer ~base_path claim =
+  let fact = Ledger.Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex claim } in
+  commit_facts ~base_path ~keeper_id:"peer" [claim];
+  let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim }]
+      [{ fact; decision = Create_claim claim }] |> Result.map_error Ledger.apply_error_to_string |> get in
+  get (Ledger.save ~base_path ledger)
+;;
+
+(* All first_seen values coincide, so the new alpha fact sorts before
+   the surviving zulu fact. Search can still select it as a neighbour. *)
+let test_replaced_subject phase () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let stable = "prism" and first = "copper" and second = "amber" and last = "silver" in
+  let replace claim = commit_facts ~base_path ~keeper_id:"alpha" [claim] in
+  let peer = "anchor" in
+  seed_peer ~base_path peer;
+  replace first;
+  commit_facts ~base_path ~keeper_id:"zulu" [stable];
+  let searches = ref [] in
+  let search subjects =
+    let statements = List.map Yojson.Safe.Util.(fun row -> member "statement" row |> to_string) subjects in
+    let previous = !searches in
+    searches := statements :: previous;
+    let probes =
+      match previous with
+      | [] ->
+        if phase <> `Classification then replace second;
+        [peer]
+      | [_] ->
+        check_withdrawal base_path Curator.Input_committed "input_committed";
+        (match phase with
+         | `Search -> replace last; [peer]
+         | `Classification -> [peer]
+         | `Neighbor -> [second])
+      | _ -> [peer]
+    in
+    search_answer (fun _ -> probes) subjects
+  in
+  let classify claims body =
+    if phase = `Classification && List.mem first claims then replace second;
+    if phase = `Neighbor && claims = [stable] then (
+      let input = classification_input (user_content body) in
+      let sources = Yojson.Safe.Util.(member "facts" input |> to_list |> filter_member "claim" |> filter_string) in
+      check bool "the new source is eligible as ranked evidence" true (List.mem second sources);
+      replace last);
+    answered body
+  in
+  let server, classified = scene_server ~search ~sw ~net ~clock classify in
+  publish_lane base_path [server.base_url];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let next, assignments = match phase with
+      | `Search -> [last], [[stable]; [last]]
+      | `Classification -> [second], [[first; stable]; [stable]; [second]]
+      | `Neighbor -> [last; stable], [[stable]; [stable; last]]
+    in
+    check (list (list string)) "re-read survivors before admitting replacement subjects"
+      [[first; stable]; [stable]; next] (List.rev !searches);
+    check (list (list string)) "a newer revision only interrupts a request that uses it"
+      assignments (classified ());
+    let final = if phase = `Classification then second else last in
+    let claims = Ledger.claims (get (Ledger.load ~base_path)) |> List.map snd in
+    check (list string) "only current claims" (List.sort String.compare [peer; stable; final])
+      (List.sort String.compare claims);
+    let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+        |> Result.map_error Log_store.error_to_string |> get in
+    check int "no withdrawn decision was ever published" 2 (List.length report.committed_changes)
+;;
+
 (* Hold the only HTTP seat until the owner really joins this provider's
    queue. A new pass would send a different first search after release. *)
 let start_queued ~clock ~base_url ~while_waiting start =
@@ -797,11 +865,7 @@ let test_ordinary_commits scenario () =
     let keeper_id = "harbor" in
     let initial = "Harbor entrance" and fresh = "Harbor hours" and later = "Harbor tide" in
     let queued = "Harbor map" and peer = "Harbor schedule" in
-    commit_facts ~base_path ~keeper_id:"peer" [peer];
-    let fact = Ledger.Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex peer } in
-    let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim = peer }]
-        [{ fact; decision = Create_claim peer }] |> Result.map_error Ledger.apply_error_to_string |> get in
-    get (Ledger.save ~base_path ledger);
+    seed_peer ~base_path peer;
     Masc_test_deps.ensure_memory_writer ~sw ~config keeper_id;
     let table = Option.get (Keeper_memory_writers.find ~base_path) in
     let write action =
@@ -2113,6 +2177,12 @@ let () =
             test_search_reset_and_retry
         ; test_case "a source committed during search replaces the old subject before assignment" `Quick
             test_search_loses_its_subject
+        ; test_case "another replacement leaves the surviving search alone" `Quick
+            (test_replaced_subject `Search)
+        ; test_case "a withdrawn assignment gives surviving subjects a fresh search" `Quick
+            (test_replaced_subject `Classification)
+        ; test_case "a replacement retrieved as evidence still guards the answer" `Quick
+            (test_replaced_subject `Neighbor)
         ; test_case "append and touch preserve pending inputs and queue a fresh read" `Quick
             (test_ordinary_commits `Append)
         ; test_case "a removed then restored fact still withdraws the search" `Quick

@@ -78,6 +78,8 @@ shim_sources=(
   lib/exec_shim/shim_policy_relay.mli
   lib/exec_shim/shim_agent.ml
   lib/exec_shim/shim_agent.mli
+  lib/exec_shim/shim_live_paths.ml
+  lib/exec_shim/shim_live_paths.mli
   lib/exec_shim/shim_libraries.inc
   bin/masc_exec_shim.ml
 )

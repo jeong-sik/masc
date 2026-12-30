@@ -1,17 +1,18 @@
-"""Remote_ssh Keeper workspace cleanup keeps every commit and stash.
+"""Remote_ssh Keeper workspace cleanup keeps the work git knows about.
 
-RFC-remote-keeper-workspace-entries-are-swept-on-their-endpoint section 4.
+RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result, 2.7.
 Run: python3 test/test_keeper_remote_workspace_cleanup.py -v
 """
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -21,12 +22,20 @@ PAYLOAD = (
 SPEC = importlib.util.spec_from_file_location("keeper_remote_workspace_cleanup", PAYLOAD)
 assert SPEC is not None and SPEC.loader is not None
 cleaner = importlib.util.module_from_spec(SPEC)
+# A dataclass looks its module up by name.
+sys.modules[SPEC.name] = cleaner
 SPEC.loader.exec_module(cleaner)
 
 RETENTION_SEC = 48 * 3600
 # Every fixture file is younger than the retention unless the sweep looks
 # from this far ahead.
 LATER = 3 * 24 * 3600
+
+
+def lost_tip(repo: Path) -> str | None:
+    return cleaner.unpushed_tip(
+        repo, linked=cleaner.is_linked_worktree(repo), origins=cleaner.Origins()
+    )
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -55,8 +64,7 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         self.root = base / "keeper"
         self.root.mkdir(mode=0o700)
         self.root.chmod(0o700)
-        self.proc = base / "proc"
-        self.proc.mkdir()
+        self.live: str | None = self.in_use()
         self.origin = base / "origin.git"
         git(base, "init", "-q", "--bare", "-b", "main", str(self.origin))
         seed = base / "seed"
@@ -69,6 +77,11 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         git(seed, "commit", "-q", "-am", "pull request head")
         git(seed, "push", "-q", "origin", "HEAD:refs/pull/1/head")
 
+    def in_use(self, *paths: Path) -> str:
+        """What the endpoint's shim answers when processes use [paths]. The
+        kernel names them without links."""
+        return json.dumps({"paths": [str(path.resolve()) for path in paths]})
+
     def clone(self, name: str) -> Path:
         path = self.root / name
         git(self.root, "clone", "-q", str(self.origin), str(path))
@@ -76,7 +89,7 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
 
     def sweep(self, apply: bool = True, *, later: bool = True) -> dict[str, dict]:
         now = time.time() + (LATER if later else 0)
-        report = cleaner.sweep(self.root, RETENTION_SEC, apply, proc=self.proc, now=now)
+        report = cleaner.run(self.root, RETENTION_SEC, apply, live=self.live, now=now)
         self.report = report
         return {entry["name"]: entry for entry in report["entries"]}
 
@@ -91,9 +104,10 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
 
     def test_old_entries_without_lost_commits_are_removed(self) -> None:
         self.clone("clean")
-        dirty = self.clone("dirty")
-        (dirty / "README").write_text("uncommitted\n")
-        (dirty / "notes.md").write_text("review memo\n")
+        built = self.clone("built")
+        (built / ".git/info/exclude").write_text("_build/\n")
+        (built / "_build").mkdir()
+        (built / "_build" / "log").write_text("ignored output\n")
         pull = self.clone("pull")
         git(pull, "fetch", "-q", "origin", "refs/pull/1/head")
         git(pull, "checkout", "-q", "--detach", "FETCH_HEAD")
@@ -101,9 +115,28 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         (self.root / "plain" / "diff.txt").write_text("diff\n")
         (self.root / "49051-review.md").write_text("verdict\n")
         entries = self.sweep()
-        for name in ("clean", "dirty", "pull", "plain", "49051-review.md"):
+        for name in ("clean", "built", "pull", "plain", "49051-review.md"):
             self.assert_removed(entries, name)
         self.assertIn("free_kib_after", self.report)
+
+    def test_work_that_was_not_committed_is_kept(self) -> None:
+        edited = self.clone("edited")
+        (edited / "README").write_text("uncommitted\n")
+        staged = self.clone("staged")
+        (staged / "README").write_text("staged\n")
+        git(staged, "add", "README")
+        noted = self.clone("noted")
+        (noted / "docs").mkdir()
+        (noted / "docs" / "notes.md").write_text("never added\n")
+        box = self.root / "box"
+        box.mkdir()
+        nested = box / "inner"
+        git(self.root, "clone", "-q", str(self.origin), str(nested))
+        (nested / "notes.md").write_text("never added\n")
+        entries = self.sweep()
+        for name in ("edited", "staged", "noted"):
+            self.assert_kept(entries, name, f"uncommitted changes in {name}")
+        self.assert_kept(entries, "box", "uncommitted changes in box/inner")
 
     def young(self, path: Path) -> None:
         """Make [path] newer than the retention as the sweep sees it."""
@@ -175,10 +208,7 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         git(local, "add", "change")
         git(local, "commit", "-q", "-m", "local only")
         busy = self.old_tree(container / "busy")
-        process = self.proc / "4242"
-        (process / "fd").mkdir(parents=True)
-        (process / "cwd").symlink_to(busy)
-        (process / "exe").symlink_to("/usr/bin/true")
+        self.live = self.in_use(busy / "src")
         self.old_tree(container / ".cache")
         (container / "link").symlink_to(self.old_tree(self.root.parent / "outside"))
         (container / "fresh.md").write_text("note\n")
@@ -214,7 +244,7 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
             exclude.write("\n/linked/\n")
         for repo in (main, linked):
             self.assertEqual(git(repo, "status", "--porcelain"), "")
-            self.assertIsNone(cleaner.unpushed_tip(repo))
+            self.assertIsNone(lost_tip(repo))
 
         # Administrative files still contribute to retention, even though
         # they must not be treated as independent repository candidates.
@@ -237,7 +267,7 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         git(main, "push", "-q", "origin", "HEAD:main")
         for repo in (main, main / "sub"):
             self.assertEqual(git(repo, "status", "--porcelain"), "")
-            self.assertIsNone(cleaner.unpushed_tip(repo))
+            self.assertIsNone(lost_tip(repo))
         self.assert_removed(self.sweep(), "with-submodule")
 
     def test_deinitialized_submodule_with_local_commit_is_kept(self) -> None:
@@ -252,8 +282,8 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         commit = git(sub, "rev-parse", "HEAD").strip()
         git(main, "submodule", "deinit", "-q", "-f", "sub")
         administrative = main / ".git/modules/sub"
-        self.assertIsNone(cleaner.unpushed_tip(main))
-        self.assertEqual(cleaner.unpushed_tip(administrative), commit)
+        self.assertIsNone(lost_tip(main))
+        self.assertEqual(lost_tip(administrative), commit)
         self.assert_kept(self.sweep(), "with-deinitialized-submodule", "Git directory")
         self.assertEqual(git(administrative, "rev-parse", "HEAD").strip(), commit)
 
@@ -266,8 +296,8 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         commit = git(linked, "rev-parse", "HEAD").strip()
         administrative = Path(git(linked, "rev-parse", "--absolute-git-dir").strip())
         shutil.rmtree(linked)
-        self.assertIsNone(cleaner.unpushed_tip(main))
-        self.assertEqual(cleaner.unpushed_tip(administrative), commit)
+        self.assertIsNone(lost_tip(main))
+        self.assertEqual(lost_tip(administrative), commit)
         self.assert_kept(self.sweep(), "with-missing-worktree", "Git directory")
         self.assertEqual(git(administrative, "rev-parse", "HEAD").strip(), commit)
 
@@ -303,7 +333,7 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
             git(self.root, "clone", "-q", "--bare", str(self.origin), str(bare))
             commit = git(bare, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "local only").strip()
             git(bare, "update-ref", "refs/heads/main", commit)
-            self.assertEqual(cleaner.unpushed_tip(bare), commit)
+            self.assertEqual(lost_tip(bare), commit)
         entries = self.sweep()
         self.assert_kept(entries, "local.git", "Git directory")
         self.assert_kept(entries, "box", "Git directory")
@@ -351,124 +381,49 @@ class RemoteWorkspaceCleanup(unittest.TestCase):
         self.assert_kept(entries, "a-main", "lives outside")
         self.assert_removed(entries, "b-linked")
 
+    def test_a_linked_worktree_answers_only_for_its_own_head(self) -> None:
+        main = self.clone("a-main")
+        (main / "README").write_text("stashed\n")
+        git(main, "stash", "-q")
+        # The branch and its commit stay in the main repository.
+        branch = self.root / "b-branch"
+        git(main, "worktree", "add", "-q", "-b", "topic", str(branch))
+        (branch / "README").write_text("on a branch\n")
+        git(branch, "commit", "-q", "-am", "on a branch")
+        # Nothing but this worktree's HEAD names this commit.
+        detached = self.root / "c-detached"
+        git(main, "worktree", "add", "-q", "--detach", str(detached))
+        (detached / "README").write_text("detached\n")
+        git(detached, "commit", "-q", "-am", "detached only")
+        edited = self.root / "d-edited"
+        git(main, "worktree", "add", "-q", "--detach", str(edited))
+        (edited / "README").write_text("uncommitted\n")
+        entries = self.sweep()
+        self.assert_kept(entries, "a-main", "stash in a-main")
+        self.assert_removed(entries, "b-branch")
+        self.assert_kept(entries, "c-detached", "only in c-detached")
+        self.assert_kept(entries, "d-edited", "uncommitted changes in d-edited")
+        self.assertIn("on a branch", git(main, "log", "-1", "--format=%s", "topic"))
+
     def test_live_process_inside_an_entry_keeps_it(self) -> None:
         busy = self.clone("busy")
-        process = self.proc / "4242"
-        (process / "fd").mkdir(parents=True)
-        (process / "cwd").symlink_to(busy)
-        (process / "exe").symlink_to("/usr/bin/true")
-        self.assert_kept(self.sweep(), "busy", "live process uses it")
+        self.clone("busy-not")
+        self.live = self.in_use(busy / "README")
+        entries = self.sweep()
+        self.assert_kept(entries, "busy", "live process uses it")
+        self.assert_removed(entries, "busy-not")
 
-    def test_missing_proc_removes_nothing(self) -> None:
+    def test_nothing_goes_while_the_paths_in_use_are_not_known(self) -> None:
         self.clone("clean")
-        self.proc.rmdir()
-        self.sweep()
-        self.assertEqual(self.report["skip"], "/proc unavailable")
-        self.assertTrue((self.root / "clean").is_dir())
-
-    def unreadable_process(self, owner: int, session: int, leader: int | None):
-        """Patches under which process 4242 of user [owner] refuses its links,
-        as the kernel does for a process that turned inspection off or belongs
-        to another user. It is in [session]; [leader] is the user of the
-        process that leads that session, None when no such process is left."""
-        process = self.proc / "4242"
-        (process / "fd").mkdir(parents=True, exist_ok=True)
-        # The command name is written to read as a session of PID 1.
-        (process / "stat").write_text(f"4242 (x) S 1 1 1 (y) S 4000 4242 {session} 0 -1\n")
-        owners = {process: owner}
-        leader_entry = self.proc / str(session)
-        if leader is None:
-            shutil.rmtree(leader_entry, ignore_errors=True)
-        else:
-            leader_entry.mkdir(exist_ok=True)
-            owners[leader_entry] = leader
-        readlink, stat_of = os.readlink, Path.stat
-
-        def denied(path, *args, **kwargs):
-            if Path(path).parent == process:
-                raise PermissionError(13, "Permission denied", str(path))
-            return readlink(path, *args, **kwargs)
-
-        def owned(path, *args, **kwargs):
-            if path in owners:
-                return SimpleNamespace(st_uid=owners[path])
-            return stat_of(path, *args, **kwargs)
-
-        return (
-            patch.object(cleaner.os, "readlink", side_effect=denied),
-            patch.object(Path, "stat", owned),
-        )
-
-    def test_unreadable_process_is_passed_over_only_when_it_cannot_be_inside(self) -> None:
-        me = os.getuid()
-        other = me + 1
-        root_user = 0
-        sshd_session, command_session = 4000, 4242
-        # (root mode, process owner, its session, that session's leader, removed?)
-        cases = [
-            (0o700, other, command_session, other, True),  # another user cannot enter a private root
-            (0o755, other, command_session, other, False),  # a shared root lets it in
-            (0o700, me, sshd_session, root_user, True),  # the sshd side that dropped to our user
-            # A command of ours that turned inspection off (ssh-agent): its
-            # session was opened by our own user.
-            (0o700, me, command_session, me, False),
-            (0o700, me, sshd_session, me, False),  # the same, started by another command of ours
-            (0o700, me, sshd_session, None, False),  # the leader exited
-            (0o700, me, 0, None, False),  # the leader is in another PID namespace
-            (0o755, me, command_session, me, False),  # the root's mode is not why
-        ]
-        for mode, owner, session, leader, removed in cases:
-            with self.subTest(mode=oct(mode), owner=owner, session=session, leader=leader):
-                self.clone("clean")
-                self.root.chmod(mode)
-                links, owners = self.unreadable_process(owner, session, leader)
-                with links, owners:
-                    entries = self.sweep()
-                if removed:
-                    self.assert_removed(entries, "clean")
-                else:
-                    skip = self.report["skip"]
-                    self.assertIn("process 4242", skip)
-                    # Only a root that let another user in names the fix.
-                    shared = owner != me
-                    self.assertEqual("mode 0755" in skip, shared)
-                    self.assertEqual("chmod go-rwx" in skip, shared)
-                    shutil.rmtree(self.root / "clean")
-
-    def test_process_that_exits_while_it_is_read_is_passed_over(self) -> None:
-        me = os.getuid()
-        self.clone("clean")
-        process = self.proc / "4242"
-        read_text = Path.read_text
-
-        def reaped(path, *args, **kwargs):
-            if path == process / "stat":
-                raise ProcessLookupError(3, "No such process", str(path))
-            return read_text(path, *args, **kwargs)
-
-        links, owners = self.unreadable_process(me, 4242, me)
-        with links, owners, patch.object(Path, "read_text", reaped):
-            self.assert_removed(self.sweep(), "clean")
-
-    def test_unreadable_process_whose_session_leader_is_gone_is_passed_over_once_it_exits(
-        self,
-    ) -> None:
-        me = os.getuid()
-        self.clone("clean")
-        process = self.proc / "4242"
-        links, owners = self.unreadable_process(me, 4000, None)
-        stat_of = Path.stat
-        seen: list[Path] = []
-
-        def gone_on_second_look(path, *args, **kwargs):
-            if path == process:
-                seen.append(path)
-                if len(seen) > 1:
-                    raise FileNotFoundError(2, "No such file or directory", str(path))
-            return stat_of(path, *args, **kwargs)
-
-        with links, patch.object(Path, "stat", gone_on_second_look):
-            self.assert_removed(self.sweep(), "clean")
+        for live, reason in (
+            (None, "did not say which paths are in use"),
+            ('{"unreadable": "process 4242: Permission denied"}', "process 4242"),
+        ):
+            with self.subTest(live=live):
+                self.live = live
+                self.sweep()
+                self.assertIn(reason, self.report["skip"])
+                self.assertTrue((self.root / "clean").is_dir())
 
 
 if __name__ == "__main__":

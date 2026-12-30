@@ -35,7 +35,7 @@ let steps_for (meta : Keeper_meta_contract.keeper_meta) =
    stored meta sent every Remote_ssh Keeper to [Guest_builds], whose
    Remote_ssh arm returns [Ok None]: the 2026-11-09 09:09Z pass logged
    owners=34 builds=34 workspaces=0. *)
-let select ~config ~enabled ~keeper_name =
+let steps_of_declaration ~config ~enabled ~keeper_name =
   match read_meta ~config ~keeper_name with
   | Error detail -> Error (Keeper_cleanup_status.Unreadable detail)
   | Ok None -> Error Keeper_cleanup_status.Without_meta
@@ -46,6 +46,18 @@ let select ~config ~enabled ~keeper_name =
        (match List.filter enabled applicable with
         | [] -> Error Keeper_cleanup_status.Switched_off
         | _ :: _ as steps -> Ok steps))
+;;
+
+let select ~config ~enabled ~admission ~keeper_name =
+  match admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper ->
+    steps_of_declaration ~config ~enabled ~keeper_name
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper ->
+    Error Keeper_cleanup_status.Not_the_operators
+  | Runtime_account_access.Authz_uncertain ->
+    Error (Keeper_cleanup_status.Unreadable "whose Keeper it is could not be read")
 ;;
 
 (* [Ok None] is a payload that found no running guest to attach to. *)

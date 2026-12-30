@@ -7,7 +7,8 @@
     Operator guide: [docs/guides/KEEPER-VM-BUILD-CLEANUP.md]. *)
 
 type running
-(** The Keepers whose attempt has not returned. *)
+(** The Keepers whose attempt has not returned, and the turn a workspace sweep
+    waits for: one runs at a time. *)
 
 val create_running : unit -> running
 
@@ -24,14 +25,20 @@ val schedule :
     unwinds. [ended] runs after a callback that returned, with the Keeper
     already free. *)
 
+val in_turn : running -> Keeper_cleanup_step.t -> (unit -> 'a) -> 'a
+(** Runs one step's attempt, a workspace sweep after the one before it has
+    ended. *)
+
 val attempt_steps :
+  running:running ->
   config:Workspace.config ->
   keeper_name:string ->
   Keeper_cleanup_step.t list ->
   unit ->
   unit
 (** Runs the Keeper's steps in the given order. Each attempt is logged and
-    recorded; a step does not wait on the one before it. *)
+    recorded; a step does not wait on the one before it. A workspace sweep
+    waits for another Keeper's to end. *)
 
 val run_passes : clock:_ Eio.Time.clock -> first_delay_sec:float -> (unit -> float) -> 'a
 (** When passes run: waits [first_delay_sec], runs the pass, waits the
@@ -39,4 +46,4 @@ val run_passes : clock:_ Eio.Time.clock -> first_delay_sec:float -> (unit -> flo
 
 val start : sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> config:Workspace.config -> unit
 (** Forks the loop under [sw]. The first pass runs one maintenance pulse
-    after the start. *)
+    after the start. A pass cleans the operator's Keepers only. *)

@@ -176,6 +176,7 @@ let marker_request ~stdin dir =
       ; stdin
       ; mode = Effect
       ; acceptance_frame = false
+      ; live_paths = false
       }
   in
   let frame =

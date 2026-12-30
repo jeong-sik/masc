@@ -2,20 +2,26 @@
 """Remote_ssh Keeper workspace cleanup payload, embedded in the MASC binary.
 
 Removes the immediate entries of one Keeper's workspace root that nobody
-has touched for the retention period, unless removing one could lose a
-commit or a stash. Inside an entry that was touched, it does the same for
-old subdirectories, without entering a git tree or a Dune project.
-Uncommitted changes and untracked files are not kept
-(RFC-remote-keeper-workspace-entries-are-swept-on-their-endpoint, section 2).
+has touched for the retention period, unless removing one could lose work
+git knows about: a commit, a stash, a change that was not committed or an
+untracked file. Inside an entry that was touched, it does the same for old
+subdirectories, without entering a git tree or a Dune project. A file
+outside every repository has only its age to go by
+(RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result, 2.7).
 Any fact the decision needs that cannot be read keeps the entry.
 
-Without --apply it only reports. An operator can run the same file by hand:
-  ssh <endpoint> python3 - --root <keeper root> --retention-sec 172800 < this
+The shim that starts it says which paths live processes use, in
+MASC_LIVE_PATHS: inside the box this runs in, the kernel shows no process
+but its own. Without --apply it only reports. An operator who knows that
+nothing uses the root can report by hand on the endpoint:
+  MASC_LIVE_PATHS='{"paths":[]}' python3 - --root <keeper root> \\
+    --retention-sec 172800 < this
 """
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -25,13 +31,19 @@ import subprocess
 import time
 from typing import Any
 
-GIT_TIMEOUT_SEC = 5.0
-LS_REMOTE_TIMEOUT_SEC = 20.0
+# For one git command that hangs. The server bounds the whole run.
+GIT_TIMEOUT_SEC = 60.0
+# Exec_ssh_protocol.live_paths_env_name.
+LIVE_PATHS_ENV = "MASC_LIVE_PATHS"
 ERROR_TAIL_CHARS = 300
 
 
 class Unreadable(Exception):
     """A fact the decision needs could not be read; the entry stays."""
+
+
+class Touched(Exception):
+    """Something in the entry changed within the retention; the entry stays."""
 
 
 def git_env() -> dict[str, str]:
@@ -42,13 +54,13 @@ def git_env() -> dict[str, str]:
     return env
 
 
-def git(repo: Path, *args: str, timeout: float = GIT_TIMEOUT_SEC) -> str:
+def git(repo: Path, *args: str) -> str:
     try:
         result = subprocess.run(
             ["git", "-C", str(repo), *args],
             text=True,
             capture_output=True,
-            timeout=timeout,
+            timeout=GIT_TIMEOUT_SEC,
             check=False,
             env=git_env(),
         )
@@ -60,27 +72,36 @@ def git(repo: Path, *args: str, timeout: float = GIT_TIMEOUT_SEC) -> str:
     return result.stdout
 
 
-def tree_facts(entry: Path) -> tuple[int, float, list[Path]]:
-    """Allocated bytes, newest max(mtime, ctime), and the git repositories.
+def tree_facts(entry: Path, cutoff: float) -> tuple[int, list[Path]]:
+    """Allocated bytes and the git repositories of an entry nobody touched.
 
-    Symlinks are measured, never followed. ctime counts because an archive
-    extracted a minute ago carries its commit's old mtimes.
+    Raises Touched at the first file or directory whose mtime or ctime is
+    past [cutoff], so a tree in use is not read to its end. ctime counts
+    because an archive extracted a minute ago carries its commit's old
+    mtimes. Symlinks are measured, never followed.
     """
-    top = entry.lstat()
-    size = top.st_blocks * 512
-    newest = max(top.st_mtime, top.st_ctime)
+
+    def allocated(info: os.stat_result) -> int:
+        if max(info.st_mtime, info.st_ctime) > cutoff:
+            raise Touched
+        return info.st_blocks * 512
+
     repos: list[Path] = []
     administrative_dirs: list[Path] = []
     owned_git_dirs: set[Path] = set()
-    if not stat.S_ISDIR(top.st_mode):
-        return size, newest, repos
 
     def fail(error: OSError) -> None:
         raise Unreadable(f"walk {entry.name}: {error}")
 
     try:
+        top = entry.lstat()
+        size = allocated(top)
+        if not stat.S_ISDIR(top.st_mode):
+            return size, repos
         for directory, dirs, files in os.walk(entry, followlinks=False, onerror=fail):
             here = Path(directory)
+            for name in dirs + files:
+                size += allocated((here / name).lstat())
             if ".git" in dirs or ".git" in files:
                 repos.append(here)
                 if ".git" in dirs:
@@ -92,10 +113,6 @@ def tree_facts(entry: Path) -> tuple[int, float, list[Path]]:
                     owned_git_dirs.add(Path(git_dir).resolve(strict=True))
             elif "HEAD" in files and ("objects" in dirs or "commondir" in files):
                 administrative_dirs.append(here.resolve(strict=True))
-            for name in dirs + files:
-                info = (here / name).lstat()
-                size += info.st_blocks * 512
-                newest = max(newest, info.st_mtime, info.st_ctime)
     except OSError as error:
         # A file that vanished or turned unreadable mid-walk: someone is here.
         raise Unreadable(f"walk {entry.name}: {error}") from error
@@ -105,123 +122,84 @@ def tree_facts(entry: Path) -> tuple[int, float, list[Path]]:
     repos.extend(
         here for here in administrative_dirs if here not in owned_git_dirs
     )
-    return size, newest, repos
+    return size, repos
 
 
-# /proc/<pid>/stat after the command name: state, parent, process group, session.
-SESSION = 3
-ROOT_UID = 0
+def live_paths(answer: str | None) -> list[Path]:
+    """The paths below the root that live processes use, as the shim read them.
 
-
-def led_by_root(proc: Path, process: Path) -> bool:
-    """Whether a root process leads the session [process] is in.
-
-    A session's id is the PID of its leader, and the kernel does not hand
-    that PID to another process while the session has a member. So
-    /proc/<session id> is the leader or nothing. Without a leader (it
-    exited, or the id is 0 because it lives in another PID namespace) the
-    answer is no.
+    No answer is not an empty one: a shim that does not know the question
+    leaves the variable out, and then nothing may go.
     """
-    # A process chooses its command name, parentheses included. The kernel's
-    # own fields start after the last ")".
-    fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
-    try:
-        return (proc / fields[SESSION]).stat().st_uid == ROOT_UID
-    except FileNotFoundError:
-        # Raises instead when [process] is the one that is gone.
-        process.stat()
-        return False
+    if answer is None:
+        raise Unreadable("the endpoint's shim did not say which paths are in use")
+    fields = json.loads(answer)
+    if "unreadable" in fields:
+        raise Unreadable(fields["unreadable"])
+    return [Path(path) for path in fields["paths"]]
 
 
-def live_paths(proc: Path, root: Path) -> list[Path]:
-    """cwd, exe and open files of the processes that can be inside [root].
+class Origins:
+    """What each origin advertises, asked once per sweep.
 
-    [root] is the Keeper's own directory. When it grants no search permission
-    to group or others, only our own user's processes can be inside it, so
-    other users' processes are passed over. That includes root: the Keeper
-    user cannot read root's processes, and a root shell in a Keeper's
-    directory is the operator's own act.
-
-    A process of our own user that cannot be read is passed over only in a
-    session a root process leads. That is the sshd pair of a connection, the
-    one this payload runs under included: the root side opens the session,
-    and the side that dropped to the Keeper user stays in it, closed to
-    inspection by the kernel. sshd starts every command in a session of its
-    own, and a process can leave its session but never enter another, so
-    nothing a Keeper runs is in a session root leads. A Keeper command that
-    turned inspection off itself (prctl PR_SET_DUMPABLE, as ssh-agent does)
-    is in a session the Keeper user leads.
-
-    Any other unreadable process keeps every entry. When that process
-    belongs to another user, the root let it in, so the reason names the
-    root's mode and how to close it.
+    A Keeper keeps many worktrees of one repository, and one answer names
+    every branch and pull request of it. An origin that did not answer is
+    not asked again either.
     """
-    if not proc.is_dir():
-        raise Unreadable("/proc unavailable")
-    mode = stat.S_IMODE(root.stat().st_mode)
-    private = mode & (stat.S_IXGRP | stat.S_IXOTH) == 0
-    me = os.getuid()
-    paths: list[Path] = []
-    for process in proc.iterdir():
-        if not process.name.isdecimal() or int(process.name) == os.getpid():
-            continue
-        try:
-            owner = process.stat().st_uid
-            if private and owner != me:
-                continue
+
+    def __init__(self) -> None:
+        self.answers: dict[str, frozenset[str] | Unreadable] = {}
+
+    def advertised(self, repo: Path) -> frozenset[str]:
+        url = git(repo, "remote", "get-url", "origin").strip()
+        if url not in self.answers:
             try:
-                targets = [os.readlink(process / name) for name in ("cwd", "exe")]
-                for descriptor in (process / "fd").iterdir():
-                    try:
-                        targets.append(os.readlink(descriptor))
-                    except (FileNotFoundError, ProcessLookupError):
-                        continue
-                # Compare real paths: the root was resolved the same way.
-                paths.extend(
-                    Path(os.path.realpath(target)) for target in targets if target.startswith("/")
-                )
-            except PermissionError as error:
-                if owner != me:
-                    raise Unreadable(
-                        f"process {process.name}: {error}; {root} has mode {mode:04o},"
-                        " so another user's process can be inside it; rerun"
-                        " masc-exec-ssh-bootstrap for this Keeper or chmod go-rwx it"
-                    ) from error
-                if led_by_root(proc, process):
-                    continue
-                raise Unreadable(f"process {process.name}: {error}") from error
-        except (FileNotFoundError, ProcessLookupError):
-            # The process exited while it was being read. A read of
-            # /proc/<pid>/stat that began before it was reaped ends in ESRCH.
-            continue
-    return paths
+                lines = git(repo, "ls-remote", "origin").splitlines()
+                self.answers[url] = frozenset(line.split()[0] for line in lines if line.strip())
+            except Unreadable as error:
+                self.answers[url] = error
+        answer = self.answers[url]
+        if isinstance(answer, Unreadable):
+            raise answer
+        return answer
 
 
-def unpushed_tip(repo: Path) -> str | None:
-    """The first HEAD or local branch tip no remote is known to hold.
+def is_linked_worktree(repo: Path) -> bool:
+    """Whether the refs and the stash of [repo] live in a main repository.
 
-    A tip is held when a remote-tracking ref reaches it, or when origin
-    advertises that exact commit (a PR head fetched without a tracking ref).
+    A submodule also has a .git file, but its Git directory is its own.
     """
-    tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
+    own, shared = git(
+        repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"
+    ).splitlines()
+    return own != shared
+
+
+def unpushed_tip(repo: Path, *, linked: bool, origins: Origins) -> str | None:
+    """The first commit that would be lost with [repo].
+
+    In a repository of its own that is a HEAD or a branch no remote is known
+    to hold. The branches a linked worktree sees stay in its main
+    repository, so only a HEAD that no branch and no remote reaches is at
+    stake. A tip is also held when origin advertises that exact commit (a
+    PR head fetched without a tracking ref).
+    """
+    tips = [] if linked else git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
     try:
         tips.append(git(repo, "rev-parse", "--verify", "HEAD").strip())
     except Unreadable:
         # A repository with no commit yet has no HEAD to lose.
         if git(repo, "rev-list", "--all", "--max-count=1").strip():
             raise
+    held = ("--branches", "--remotes") if linked else ("--remotes",)
     pending = [
         tip
         for tip in dict.fromkeys(tips)
-        if git(repo, "rev-list", "--count", tip, "--not", "--remotes").strip() != "0"
+        if git(repo, "rev-list", "--max-count=1", tip, "--not", *held).strip()
     ]
     if not pending:
         return None
-    advertised = {
-        line.split()[0]
-        for line in git(repo, "ls-remote", "origin", timeout=LS_REMOTE_TIMEOUT_SEC).splitlines()
-        if line.strip()
-    }
+    advertised = origins.advertised(repo)
     return next((tip for tip in pending if tip not in advertised), None)
 
 
@@ -241,20 +219,24 @@ def foreign_worktree(repo: Path, entry: Path) -> Path | None:
     return None
 
 
-def keep_reason(repo: Path, entry: Path) -> str | None:
+def keep_reason(repo: Path, entry: Path, origins: Origins) -> str | None:
+    name = repo.relative_to(entry.parent)
     if git(repo, "rev-parse", "--is-inside-git-dir").strip() == "true":
         # A standalone administrative directory may own an external worktree;
         # a bare repository may be the only copy of its commits. Neither has
         # the worktree contract required by the checks below.
-        return f"Git directory in {repo.relative_to(entry.parent)}"
-    if git(repo, "stash", "list").strip():
-        return f"stash in {repo.relative_to(entry.parent)}"
-    tip = unpushed_tip(repo)
+        return f"Git directory in {name}"
+    linked = is_linked_worktree(repo)
+    if not linked and git(repo, "stash", "list").strip():
+        return f"stash in {name}"
+    if git(repo, "status", "--porcelain", "--untracked-files=normal").strip():
+        return f"uncommitted changes in {name}"
+    tip = unpushed_tip(repo, linked=linked, origins=origins)
     if tip is not None:
-        return f"commit {tip[:12]} only in {repo.relative_to(entry.parent)}"
+        return f"commit {tip[:12]} only in {name}"
     outside = foreign_worktree(repo, entry)
     if outside is not None:
-        return f"worktree {outside} of {repo.relative_to(entry.parent)} lives outside"
+        return f"worktree {outside} of {name} lives outside"
     return None
 
 
@@ -280,26 +262,34 @@ def is_unit(directory: Path) -> bool:
     )
 
 
-def judge(
-    entry: Path, record: dict[str, Any], *, cutoff: float, in_use: list[Path], apply: bool
-) -> bool:
+@dataclass(frozen=True)
+class Sweep:
+    """What every entry of one run is judged by."""
+
+    root: Path
+    cutoff: float
+    in_use: list[Path]
+    apply: bool
+    origins: Origins
+
+
+def judge(entry: Path, record: dict[str, Any], sweep: Sweep) -> bool:
     """Decide one entry and fill [record]. True when it was touched within
     the retention, the only case where something inside it can still be old."""
     try:
-        size, newest, repos = tree_facts(entry)
-        record["allocated_bytes"] = size
-        if newest > cutoff:
-            record["result"] = "skipped"
-            record["reason"] = "touched within retention"
-            return True
-        if any(path == entry or path.is_relative_to(entry) for path in in_use):
+        record["allocated_bytes"], repos = tree_facts(entry, sweep.cutoff)
+        if any(path == entry or path.is_relative_to(entry) for path in sweep.in_use):
             record["result"] = "skipped"
             record["reason"] = "live process uses it"
             return False
         reason = next(
-            (found for repo in repos if (found := keep_reason(repo, entry)) is not None),
+            (found for repo in repos if (found := keep_reason(repo, entry, sweep.origins)) is not None),
             None,
         )
+    except Touched:
+        record["result"] = "skipped"
+        record["reason"] = "touched within retention"
+        return True
     except Unreadable as error:
         record["result"] = "skipped"
         record["reason"] = str(error)
@@ -308,7 +298,7 @@ def judge(
         record["result"] = "skipped"
         record["reason"] = reason
         return False
-    if not apply:
+    if not sweep.apply:
         record["result"] = "would remove"
         return False
     try:
@@ -323,15 +313,7 @@ def judge(
     return False
 
 
-def sweep_inside(
-    container: Path,
-    records: list[dict[str, Any]],
-    *,
-    root: Path,
-    cutoff: float,
-    in_use: list[Path],
-    apply: bool,
-) -> None:
+def sweep_inside(container: Path, records: list[dict[str, Any]], sweep: Sweep) -> None:
     """The old subdirectories of a container touched within the retention.
 
     A Keeper that keeps writing notes into one directory keeps that whole
@@ -346,7 +328,7 @@ def sweep_inside(
     except OSError as error:
         records.append(
             {
-                "name": str(container.relative_to(root)),
+                "name": str(container.relative_to(sweep.root)),
                 "result": "skipped",
                 "reason": f"list: {error}"[-ERROR_TAIL_CHARS:],
             }
@@ -355,16 +337,16 @@ def sweep_inside(
     for child in children:
         if child.name.startswith(".") or child.is_symlink() or not child.is_dir():
             continue
-        record: dict[str, Any] = {"name": str(child.relative_to(root))}
-        if judge(child, record, cutoff=cutoff, in_use=in_use, apply=apply):
+        record: dict[str, Any] = {"name": str(child.relative_to(sweep.root))}
+        if judge(child, record, sweep):
             if not is_unit(child):
-                sweep_inside(child, records, root=root, cutoff=cutoff, in_use=in_use, apply=apply)
+                sweep_inside(child, records, sweep)
             continue
         records.append(record)
 
 
-def sweep(
-    root: Path, retention_sec: float, apply: bool, *, proc: Path = Path("/proc"), now: float | None = None
+def run(
+    root: Path, retention_sec: float, apply: bool, *, live: str | None, now: float | None = None
 ) -> dict[str, Any]:
     if not root.is_dir() or root.is_symlink():
         raise ValueError(f"not a real Keeper workspace root: {root}")
@@ -377,11 +359,12 @@ def sweep(
         "entries": [],
     }
     try:
-        in_use = live_paths(proc, root)
+        in_use = live_paths(live)
     except Unreadable as error:
         report["skip"] = str(error)
         report["free_kib_after"] = report["free_kib_before"]
         return report
+    sweep = Sweep(root, cutoff, in_use, apply, Origins())
     records: list[dict[str, Any]] = report["entries"]
     for entry in sorted(root.iterdir(), key=lambda path: path.name):
         record: dict[str, Any] = {"name": entry.name}
@@ -396,9 +379,9 @@ def sweep(
             record["result"] = "skipped"
             record["reason"] = "symlink"
             continue
-        young = judge(entry, record, cutoff=cutoff, in_use=in_use, apply=apply)
+        young = judge(entry, record, sweep)
         if young and entry.is_dir() and not is_unit(entry):
-            sweep_inside(entry, records, root=root, cutoff=cutoff, in_use=in_use, apply=apply)
+            sweep_inside(entry, records, sweep)
     report["free_kib_after"] = free_kib(root)
     return report
 
@@ -409,4 +392,5 @@ if __name__ == "__main__":
     parser.add_argument("--retention-sec", type=float, required=True)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(sweep(args.root, args.retention_sec, args.apply)))
+    live = os.environ.pop(LIVE_PATHS_ENV, None)
+    print(json.dumps(run(args.root, args.retention_sec, args.apply, live=live)))

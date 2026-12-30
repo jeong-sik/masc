@@ -34,6 +34,7 @@ type row =
   }
 
 type exclusion =
+  | Not_the_operators
   | Without_meta
   | Unreadable of string
   | No_step
@@ -62,6 +63,7 @@ type unreadable =
 type pass =
   { started_at : float
   ; owners : int
+  ; not_the_operators : int
   ; without_meta : int
   ; unreadable : unreadable list
   ; no_step : int
@@ -85,7 +87,10 @@ let same_row ~keeper ~step:wanted (row : row) =
 let chosen_steps = function
   | Named (keeper, (Scheduled steps | Still_running steps)) ->
     List.map (fun chosen -> keeper, chosen) steps
-  | Unnamed | Named (_, Excluded (Without_meta | Unreadable _ | No_step | Switched_off)) -> []
+  | Unnamed
+  | Named
+      (_, Excluded (Not_the_operators | Without_meta | Unreadable _ | No_step | Switched_off)) ->
+    []
 ;;
 
 (* Every count comes from the one list of Owners, so an Owner the pass looked
@@ -106,6 +111,8 @@ let conclude_pass ~started_at ~enabled owners =
       Keeper_cleanup_step.all
   in
   let count (pass : pass) = function
+    | Named (_, Excluded Not_the_operators) ->
+      { pass with not_the_operators = pass.not_the_operators + 1 }
     | Unnamed | Named (_, Excluded Without_meta) ->
       { pass with without_meta = pass.without_meta + 1 }
     | Named (keeper, Excluded (Unreadable reason)) ->
@@ -123,6 +130,7 @@ let conclude_pass ~started_at ~enabled owners =
       owners
       { started_at
       ; owners = List.length owners
+      ; not_the_operators = 0
       ; without_meta = 0
       ; unreadable = []
       ; no_step = 0

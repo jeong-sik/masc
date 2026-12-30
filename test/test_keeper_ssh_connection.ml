@@ -188,6 +188,7 @@ let request ?(stdin = "") machine script =
     ; stdin = Framed (Int64.of_int (String.length stdin))
     ; mode = Effect
     ; acceptance_frame = false
+    ; live_paths = false
     }
   in
   match Exec_ssh_protocol.encode_request request ~stdin with

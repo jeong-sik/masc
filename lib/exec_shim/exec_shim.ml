@@ -1784,6 +1784,15 @@ let run () =
                with
                | Ok env -> env
                | Error e -> shim_fail_error e in
+             let env =
+               if req.Exec_ssh_protocol.live_paths
+               then (
+                 let name, value =
+                   Shim_live_paths.environment ~root:req.Exec_ssh_protocol.remote_root
+                 in
+                 (name, value) :: List.remove_assoc name env)
+               else env
+             in
              (* task-1575: whether this run's socket(2) will be observed via
                 the SECCOMP_FILTER_FLAG_NEW_LISTENER filter installed below.
                 Two seccomp filters on the same syscall do not layer: the

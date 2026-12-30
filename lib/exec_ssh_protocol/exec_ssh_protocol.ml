@@ -27,6 +27,7 @@ type request =
   ; stdin : stdin
   ; mode : mode
   ; acceptance_frame : bool
+  ; live_paths : bool
   }
 
 type trailer =
@@ -99,6 +100,7 @@ let effect_box_capability = "effect_box"
 let user_notif_capability = "user_notif"
 let request_acceptance_capability = "request_acceptance_frame"
 let interactive_stdin_capability = "interactive_stdin"
+let live_paths_env_name = "MASC_LIVE_PATHS"
 
 let supports_interactive_stdin probe =
   match major_of_probe probe with
@@ -190,7 +192,8 @@ let json_of_request (r : request) : Yojson.Safe.t =
      @ (match r.v with
         | V2 -> []
         | V3 -> [ "mode", `String (mode_to_string r.mode) ])
-     @ (if r.acceptance_frame then [ "acceptance_frame", `Bool true ] else []))
+     @ (if r.acceptance_frame then [ "acceptance_frame", `Bool true ] else [])
+     @ (if r.live_paths then [ "live_paths", `Bool true ] else []))
 
 (* A v2 shim has no box to build, so a v2 frame has no box to ask for. *)
 let asks_a_box_of_v2 (r : request) =
@@ -423,12 +426,17 @@ let request_of_json (json : Yojson.Safe.t) : (request, string) result =
     | None -> Ok false
     | Some json -> expect_bool ~what "acceptance_frame" json
   in
+  let* live_paths =
+    match List.assoc_opt "live_paths" fields with
+    | None -> Ok false
+    | Some json -> expect_bool ~what "live_paths" json
+  in
   (match classify_float timeout_sec with
    | FP_nan | FP_infinite ->
      transport_error "request timeout_sec is not finite (%F)" timeout_sec
    | FP_normal | FP_subnormal | FP_zero ->
        Ok { v; argv; env; cwd; remote_root; timeout_sec; stdin; mode
-          ; acceptance_frame })
+          ; acceptance_frame; live_paths })
 
 let decode_request (frame : string) : (request * string, string) result =
   let n = String.length frame in

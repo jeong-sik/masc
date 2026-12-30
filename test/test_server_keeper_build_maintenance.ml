@@ -52,6 +52,8 @@ let test_cleanup_reads_toml_owned_backend () =
 let remote_ssh_profile =
   "[keeper]\ninstructions = \"fixture instructions for keeper build maintenance\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"fixture-endpoint\"\n"
 
+let operators _ = Runtime_account_access.Registered_operator_keeper
+
 let test_step_follows_the_declared_profile () =
   with_fixture (fun config profile seed ->
     profile "remote-owner" remote_ssh_profile;
@@ -64,7 +66,8 @@ let test_step_follows_the_declared_profile () =
          (raw.sandbox_profile = Keeper_types_profile_sandbox.Docker)
      | _ -> Alcotest.fail "fixture disk meta missing");
     let selected keeper_name =
-      Keeper_cleanup_attempt.select ~config ~enabled:(fun _ -> true) ~keeper_name in
+      Keeper_cleanup_attempt.select ~config ~enabled:(fun _ -> true) ~admission:operators
+        ~keeper_name in
     Alcotest.(check bool) "remote_ssh TOML selects the workspace step" true
       (selected "remote-owner" = Ok [ Keeper_cleanup_step.Remote_workspace ]);
     Alcotest.(check bool) "microvm TOML selects the build step" true
@@ -151,6 +154,7 @@ let test_each_step_takes_its_own_switch () =
     let module Status = Keeper_cleanup_status in
     let selection = Alcotest.testable
         (fun ppf selection -> Format.pp_print_string ppf (match selection with
+           | Error Status.Not_the_operators -> "not the operator's"
            | Error (Status.Unreadable detail) -> "unreadable: " ^ detail
            | Error Status.Without_meta -> "without meta"
            | Error Status.No_step -> "no step"
@@ -161,7 +165,7 @@ let test_each_step_takes_its_own_switch () =
     let every _ = true in
     List.iter (fun (label, keeper_name, enabled, expected) ->
       Alcotest.check selection label expected
-        (Keeper_cleanup_attempt.select ~config ~enabled ~keeper_name))
+        (Keeper_cleanup_attempt.select ~config ~enabled ~admission:operators ~keeper_name))
       [ "guest step on", "guest-owner", only Step.Guest_builds, Ok [ Step.Guest_builds ];
         "guest step off", "guest-owner", only Step.Remote_workspace,
         Error Status.Switched_off;
@@ -171,6 +175,29 @@ let test_each_step_takes_its_own_switch () =
         Error Status.Switched_off;
         "no step cleans a docker sandbox", "docker-owner", every, Error Status.No_step;
         "a Keeper with no stored meta", "absent-owner", every, Error Status.Without_meta ])
+
+(* The first Keeper's steps would run if it were the operator's. *)
+let test_only_the_operators_keepers_are_cleaned () =
+  with_fixture (fun config profile seed ->
+    profile "remote-owner" remote_ssh_profile;
+    seed ~owner:"remote-owner" ~payload_name:"remote-owner";
+    let selected admission =
+      Keeper_cleanup_attempt.select ~config ~enabled:(fun _ -> true)
+        ~admission:(fun _ -> admission) ~keeper_name:"remote-owner" in
+    let module Access = Runtime_account_access in
+    let owner, keeper_id =
+      match Authz_types.User_id.of_string "alice", Authz_types.Keeper_id.of_string "helper" with
+      | Ok owner, Ok keeper_id -> owner, keeper_id
+      | Error _, _ | _, Error _ -> Alcotest.fail "fixture ids" in
+    List.iter (fun (label, admission) ->
+      Alcotest.(check bool) label true
+        (selected admission = Error Keeper_cleanup_status.Not_the_operators))
+      [ "a person's", Access.Active_person_keeper { owner; keeper_id; runtime_assigned = None };
+        "a disabled person's", Access.Owner_disabled { owner; keeper_id };
+        "nobody's on record", Access.Unregistered_keeper ];
+    match selected Access.Authz_uncertain with
+    | Error (Keeper_cleanup_status.Unreadable _) -> ()
+    | Error _ | Ok _ -> Alcotest.fail "records that could not be read were taken as an answer")
 
 let test_admission_result_becomes_an_outcome () =
   let module M = Keeper_cleanup_attempt in
@@ -205,7 +232,8 @@ let test_refused_attempt_leaves_a_failed_row () =
     let module M = Server_keeper_build_maintenance in
     let module Status = Keeper_cleanup_status in
     let module Step = Keeper_cleanup_step in
-    M.attempt_steps ~config ~keeper_name:"absent-owner" Step.all ();
+    M.attempt_steps ~running:(M.create_running ()) ~config ~keeper_name:"absent-owner" Step.all
+      ();
     let rows = List.filter
         (fun (row : Status.row) -> String.equal row.keeper "absent-owner")
         (Status.Published.current ()).rows in
@@ -255,6 +283,38 @@ let test_slow_keeper_does_not_block_another_cleanup () =
   Alcotest.(check bool) "in-flight Keeper is not duplicated" false !duplicate;
   Alcotest.(check (list string)) "only the attempt that returned has ended" [ "other" ] !ended;
   Eio.Promise.resolve allow_release ()
+
+let test_workspaces_are_swept_one_at_a_time () =
+  Eio_main.run @@ fun _env ->
+  let module M = Server_keeper_build_maintenance in
+  let module Step = Keeper_cleanup_step in
+  let running = M.create_running () in
+  let order = ref [] in
+  let note event = order := event :: !order in
+  let first_started, mark_first = Eio.Promise.create () in
+  let first_may_end, let_first_end = Eio.Promise.create () in
+  Eio.Fiber.all
+    [ (fun () ->
+        M.in_turn running Step.Remote_workspace (fun () ->
+          note "first starts";
+          Eio.Promise.resolve mark_first ();
+          Eio.Promise.await first_may_end;
+          note "first ends"));
+      (fun () ->
+        Eio.Promise.await first_started;
+        M.in_turn running Step.Remote_workspace (fun () -> note "second runs"));
+      (fun () ->
+        Eio.Promise.await first_started;
+        Eio.Fiber.yield ();
+        M.in_turn running Step.Guest_builds (fun () -> note "a guest runs");
+        Eio.Promise.resolve let_first_end ()) ];
+  Alcotest.(check (list string)) "a sweep waits for the one before it, a guest does not"
+    [ "first starts"; "a guest runs"; "first ends"; "second runs" ] (List.rev !order);
+  (match M.in_turn running Step.Remote_workspace (fun () -> failwith "sweep") with
+   | () -> Alcotest.fail "the failure was swallowed"
+   | exception Failure _ -> ());
+  Alcotest.(check bool) "a sweep that failed gives its turn back" true
+    (M.in_turn running Step.Remote_workspace (fun () -> true))
 
 exception Stop_cleanup_fixture
 
@@ -318,6 +378,8 @@ let () =
       Alcotest.test_case "Guest skip reason is not empty success" `Quick test_cleanup_report_keeps_guest_skip_reason;
       Alcotest.test_case "Workspace report counts entries" `Quick test_workspace_report_counts_entries_and_keeps_skip_reason;
       Alcotest.test_case "Each step takes its own switch" `Quick test_each_step_takes_its_own_switch;
+      Alcotest.test_case "Only the operator's Keepers are cleaned" `Quick test_only_the_operators_keepers_are_cleaned;
+      Alcotest.test_case "Workspaces are swept one at a time" `Quick test_workspaces_are_swept_one_at_a_time;
       Alcotest.test_case "An admission result becomes an outcome" `Quick test_admission_result_becomes_an_outcome;
       Alcotest.test_case "A refused attempt leaves a failed row" `Quick test_refused_attempt_leaves_a_failed_row;
       Alcotest.test_case "Server applies the workspace payload" `Quick test_server_always_applies_the_workspace_payload;

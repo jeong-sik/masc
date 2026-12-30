@@ -55,6 +55,9 @@ type row =
 
 (** Why a pass chose no step for a Keeper. *)
 type exclusion =
+  | Not_the_operators
+  (** It is a person's, or no record says whose it is. The operator's server
+      deletes nothing in it and does not read its declaration. *)
   | Without_meta  (** No meta is stored for it yet. *)
   | Unreadable of string
   (** Its declaration could not be read. The text says why. *)
@@ -92,6 +95,7 @@ type unreadable =
 type pass =
   { started_at : float
   ; owners : int  (** Keepers the pass looked at. *)
+  ; not_the_operators : int
   ; without_meta : int
   ; unreadable : unreadable list
   ; no_step : int

@@ -68,7 +68,7 @@ let run_payload ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keepe
   let* endpoint =
     Keeper_sandbox_ssh.create ~base_path ~keeper_name:meta.name ~endpoint:declaration ()
   in
-  let run = Keeper_sandbox_remote.runner ~timeout_sec endpoint in
+  let run = Keeper_sandbox_remote.runner ~live_paths:true ~timeout_sec endpoint in
   let argv =
     payload_argv ~root:(Keeper_sandbox_remote.workspace_root endpoint) ~retention_sec
   in

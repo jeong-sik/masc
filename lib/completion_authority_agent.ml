@@ -14,8 +14,8 @@ let authority_actor = Masc_domain.completion_authority_actor Verifier_review_pub
 
 (* The installation and package the verifier review records of this lane are
    filed under. *)
-let host_installation_id = "masc.completion-authority"
-let host_package_id = "masc.completion-authority.review"
+let host_installation_id = Verifier_review_publication.host_installation_id
+let host_package_id = Verifier_review_publication.host_package_id
 
 (* How many operator-disagreement examples ride along in the judge's prompt.
    Few-shot selection puts false positives first, so the examples that cost
@@ -843,6 +843,9 @@ let observe_original_change ~config ~original ~judgment ~authority change =
         | AR.Reject { reason; flaws = _ },Masc_domain.InProgress work ->
           if not (work.assignee=producer && work.started_at=started_at) then Ok false
           else
+            (* commit_verdict_r stores the sanitized text in both the ledger
+               and the rejection relation. Compare that exact payload. *)
+            let reason = Safe_ops.sanitize_text_utf8 reason in
             (match Workspace_task_rejection_outbox.standing config ~task_id ~verification_id
                      ~producer ~reason ~authority with
              | Ok Workspace_task_rejection_outbox.Current -> Ok true

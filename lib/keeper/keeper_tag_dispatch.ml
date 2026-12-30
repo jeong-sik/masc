@@ -185,6 +185,7 @@ let dispatch
     (* ── Tier B: Eio-dependent ─────────────────────────────────── *)
     | Mod_task ->
       Task.Tool.dispatch_for_keeper
+        ~read_review:Verifier_review_publication.read_confirmed
         ~created_by:keeper_name
         { Task.Tool.config; agent_name; sw = Eio_context.get_switch_opt () }
         ~name

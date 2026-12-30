@@ -71,16 +71,25 @@ and request no change bodies.
 {"task_id":"task-123","verification_id":"vrf-example","limit":0}
 ```
 
-Read `verification.state`. The lookup describes the retained ledger at read
-time. A later decision can arrive after the turn closes.
+Read `verification.state`. A submission can wake a Keeper before review
+finishes. Pass the same two IDs to the next Keeper so it can check again
+when a decision arrives. Reading history never starts or retries a review.
 
 | State | What the records establish |
 | --- | --- |
 | `submission_only` | A submission is visible without its decision. Check the current Task if you need to know whether review is still active. |
-| `approved` or `rejected` | This verification has a decision. Read `decided_at`, `authority_kind` and `authority_actor`. |
+| `approved` or `rejected` | This verification has a decision. Read `authority_kind` and `authority_actor`. A ledger decision also supplies `decided_at`. |
 | `superseded` | A replacement explicitly names this pending submission. Use `superseded_by_verification_id` to inspect the replacement separately. |
 | `not_observed` | No matching submission, decision or successor link was found. The pair may be wrong or the original may be unavailable. |
-| `indeterminate` | Related records disagree, cannot be interpreted or consist only of a correction link. Inspect the history before relying on the result. |
+| `indeterminate` | Records conflict, cannot be verified, lack completion confirmation or contain only a correction link. Inspect the history before relying on the result. |
+
+The Task ledger answers first. When a decision is missing, the system
+verifier can still establish it for a live or archived Task. The original
+request, linked attempts, Task commit and acknowledged completion must
+agree. In that case `verification.source` is `verifier_commit`. The receipt
+has its own clock, so the decision time stays absent. A reviewer response
+alone cannot settle a submission. If a human decision has left the ledger,
+this lookup cannot recover it from a verifier's earlier opinion.
 
 When a submission is visible, `submitted_at` records its time. A correction
 links back with `follows_rejected_verification_id` and the rejection points
@@ -94,6 +103,9 @@ revision from the next timestamp or copy its verdict to the earlier version.
 `changes` is empty. `older_changes` counts the selected version's retained
 rows, excluding the successor. `unreadable_rows` reports damage across the
 ledger. When it is nonzero, missing history may include this Task.
-For the reason or notes, use the same IDs and `limit=1` after a decision.
-Request both rows when you also need the handoff and evidence references.
-Check the event type and verification ID in each row.
+For a rejection reason, use the same IDs and `limit=1` after a decision.
+Read the verdict row in `changes`, or `verification.reason` when the source
+is `verifier_commit`. The latter leaves the ledger counts unchanged and
+can appear with an empty `changes` list. Request both rows when you also
+need the handoff and evidence references. Only the retained submission
+row can supply them. Check the event type and verification ID in each row.

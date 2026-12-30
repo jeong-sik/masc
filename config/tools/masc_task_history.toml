@@ -32,5 +32,7 @@ default = 50
 when_to_use = """
 Use task_id and verification_id together. For just the decision, use limit=0 \
 and inspect verification.state. submission_only leaves the verdict unknown. \
-For the reason after a decision, use limit=1. For the handoff, request both rows."""
+After rejection, use limit=1 for the verdict row or verification.reason \
+when verification.source is verifier_commit. A confirmed verifier decision \
+can survive with no ledger rows or decision time. Request both rows for the handoff."""
 doc_refs = ["docs/guides/KEEPER-TASK-QUERIES.md#follow-one-submission-across-turns"]

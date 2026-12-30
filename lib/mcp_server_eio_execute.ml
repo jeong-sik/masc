@@ -388,6 +388,7 @@ let execute_tool_eio
                      ~args:coerced_args
                  | Mod_task ->
                    Task.Tool.dispatch
+                     ~read_review:Verifier_review_publication.read_confirmed
                      { Task.Tool.config; agent_name; sw = Some sw }
                      ~name
                      ~args:coerced_args

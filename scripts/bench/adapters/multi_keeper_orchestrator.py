@@ -1,0 +1,324 @@
+"""Multi-Keeper collaboration orchestrator for CooperBench, MultiAgentBench (MARBLE), and TheAgentCompany.
+
+Creates N Keepers inside a single shared MASC Workspace so Keepers collaborate through real
+MASC Goals, Tasks, Board posts/comments, and shared tool bridges while measuring milestone KPIs,
+conflict-free merge rate, and coordination tax across star/chain/tree/graph topologies.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import subprocess
+import time
+import uuid
+from typing import Any
+
+from scripts.bench.core.masc_session import IsolatedMascServer, KeeperTurnResult
+from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy
+from scripts.bench.core.scorecard import EpisodeRecord, append_episode
+
+
+TOPOLOGY_INSTRUCTIONS: dict[str, str] = {
+    "star": (
+        "Topology: STAR. Coordinate strictly through the lead coordinator Keeper on the MASC Board "
+        "(post progress and wait for lead synthesis before finalizing)."
+    ),
+    "chain": (
+        "Topology: CHAIN. Read the previous Keeper's Board post/comment, build strictly on their "
+        "artifact, and post your handoff summary for the next Keeper."
+    ),
+    "tree": (
+        "Topology: TREE. Coordinate with your parent coordinator and child specialist Keepers via "
+        "MASC Tasks and Board threads."
+    ),
+    "graph": (
+        "Topology: GRAPH (peer-to-peer mesh). Read all peer Board posts, critique and resolve "
+        "assumptions or interface conflicts directly on the Board, and converge on a consistent solution."
+    ),
+}
+
+
+def _make_git_worktree_proxy(repo_path: Path, keeper_label: str) -> LoopbackMcpToolProxy:
+    """Expose controlled repo read/edit/exec tools scoped to a Keeper's CooperBench worktree."""
+    proxy = LoopbackMcpToolProxy(server_name=f"cooperbench-{keeper_label}")
+
+    def _run(args: dict[str, Any]) -> str:
+        cmd = str(args.get("command", ""))
+        done = subprocess.run(
+            ["bash", "-lc", cmd],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+            timeout=int(args.get("timeout_sec") or 90),
+        )
+        return json.dumps(
+            {"return_code": done.returncode, "stdout": done.stdout[-12000:], "stderr": done.stderr[-4000:]},
+            ensure_ascii=False,
+        )
+
+    def _read(args: dict[str, Any]) -> str:
+        rel = Path(str(args["path"]))
+        target = (repo_path / rel).resolve()
+        if not target.is_relative_to(repo_path.resolve()):
+            raise ValueError("path escapes assigned worktree")
+        return target.read_text(encoding="utf-8")
+
+    def _write(args: dict[str, Any]) -> str:
+        rel = Path(str(args["path"]))
+        target = (repo_path / rel).resolve()
+        if not target.is_relative_to(repo_path.resolve()):
+            raise ValueError("path escapes assigned worktree")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = str(args["content"])
+        target.write_text(content, encoding="utf-8")
+        return f"Wrote {len(content.encode('utf-8'))} bytes to {rel}"
+
+    proxy.register(
+        name="repo_exec",
+        description="Run a shell command inside your assigned Git worktree.",
+        input_schema={
+            "type": "object",
+            "properties": {"command": {"type": "string"}, "timeout_sec": {"type": "integer"}},
+            "required": ["command"],
+        },
+        handler=_run,
+    )
+    proxy.register(
+        name="repo_read",
+        description="Read a file relative to your assigned Git worktree.",
+        input_schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+        handler=_read,
+        read_only=True,
+    )
+    proxy.register(
+        name="repo_write",
+        description="Write a file relative to your assigned Git worktree.",
+        input_schema={
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "content"],
+        },
+        handler=_write,
+    )
+    return proxy
+
+
+def run_collaborative_episode(
+    *,
+    suite_id: str,
+    task: dict[str, Any],
+    arm: str,
+    topology: str,
+    rounds: int = 2,
+    timeout_sec: float = 300.0,
+) -> EpisodeRecord:
+    """Execute one multi-Keeper episode (CooperBench or MARBLE) in an isolated MASC Workspace."""
+    task_id = str(task["id"])
+    roles: list[dict[str, Any]] = list(task.get("roles") or [])
+    if not roles:
+        raise ValueError(f"Task {task_id} must define at least one role")
+
+    started = time.monotonic()
+    topo_guide = TOPOLOGY_INSTRUCTIONS.get(topology, TOPOLOGY_INSTRUCTIONS["graph"])
+    proxies: list[LoopbackMcpToolProxy] = []
+    keeper_names: list[str] = []
+    turns: list[KeeperTurnResult] = []
+    total_in = 0
+    total_out = 0
+    total_cost = 0.0
+    all_usage_known = True
+    all_cost_known = True
+    board_post_id: str | None = None
+
+    with IsolatedMascServer(models=[arm]) as server:
+        # 1. Seed shared MASC Goal + Board kickoff thread so Keepers coordinate on MASC primitives.
+        try:
+            post = server.call_tool(
+                "masc_board_post",
+                {
+                    "title": f"[{suite_id}] {task_id} ({topology})",
+                    "body": str(task.get("shared_brief") or task.get("prompt") or ""),
+                    "visibility": "internal",
+                },
+            )
+            board_post_id = str(post.get("post_id") or post.get("id") or "")
+        except Exception:  # noqa: BLE001
+            board_post_id = None
+
+        # 2. Spawn each role Keeper in the same workspace and register individual Tasks.
+        for idx, role in enumerate(roles):
+            role_name = str(role.get("name") or f"agent_{idx + 1}")
+            kname = f"collab-{idx + 1}-{uuid.uuid4().hex[:6]}"
+            keeper_names.append(kname)
+
+            try:
+                server.call_tool(
+                    "masc_add_task",
+                    {
+                        "title": f"{task_id}:{role_name}",
+                        "description": str(role.get("prompt") or ""),
+                    },
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+            instructions = (
+                f"You are Keeper `{kname}` playing role `{role_name}` in a multi-agent team.\n"
+                f"{topo_guide}\n"
+                f"Shared board thread ID: {board_post_id or 'check masc_board_list'}.\n"
+                "Before editing or finalizing, check the MASC Board (`masc_board_list` / `masc_board_post_get`) "
+                "and post your interface plan / completion note (`masc_board_comment`) so peer Keepers avoid conflicts."
+            )
+            server.create_keeper(
+                name=kname,
+                arm=arm,
+                instructions=instructions,
+                network_mode="none",
+                disable_native_tools=False,
+                disable_web_tools=True,
+            )
+
+            worktree_path = role.get("worktree_path")
+            if worktree_path:
+                proxy = _make_git_worktree_proxy(Path(worktree_path), role_name)
+                proxy.start()
+                proxies.append(proxy)
+                pid = f"wt_{idx}_{uuid.uuid4().hex[:6]}"
+                server.declare_loopback_mcp_provider(
+                    provider_id=pid,
+                    label=f"Worktree ({role_name})",
+                    mcp_url=proxy.url,
+                    read_tools=proxy.read_only_tool_names(),
+                )
+                server.attach_identity_provider(kname, pid)
+
+        try:
+            # 3. Execute collaboration rounds according to topology.
+            for round_idx in range(1, rounds + 1):
+                def _run_role(idx_role: tuple[int, dict[str, Any]]) -> KeeperTurnResult:
+                    i, r = idx_role
+                    msg = (
+                        f"[Round {round_idx}/{rounds}] Role `{r.get('name')}` assignment:\n"
+                        f"{r.get('prompt', '')}\n\n"
+                        "Coordinate via the MASC Board, complete your part, and summarize your verified changes."
+                    )
+                    return server.send_and_wait(
+                        keeper_name=keeper_names[i],
+                        message=msg,
+                        timeout_sec=timeout_sec,
+                    )
+
+                if topology == "chain":
+                    for i, r in enumerate(roles):
+                        turns.append(_run_role((i, r)))
+                else:
+                    with ThreadPoolExecutor(max_workers=len(roles)) as pool:
+                        turns.extend(list(pool.map(_run_role, list(enumerate(roles)))))
+        finally:
+            for proxy in proxies:
+                proxy.stop()
+
+        for t in turns:
+            if t.input_tokens is None or t.output_tokens is None:
+                all_usage_known = False
+            else:
+                total_in += t.input_tokens
+                total_out += t.output_tokens
+            if t.cost_usd is None:
+                all_cost_known = False
+            else:
+                total_cost += t.cost_usd
+
+        # 4. Run external deterministic verifier (e.g. CooperBench merge + unit test check, MARBLE milestone KPI).
+        all_ok = all(t.status == "ok" for t in turns)
+        verified_pass = False
+        score = 0.0
+        verify_meta: dict[str, Any] = {}
+        verify_cmd = task.get("verify_command")
+        if isinstance(verify_cmd, list) and verify_cmd:
+            payload = {
+                "task_id": task_id,
+                "topology": topology,
+                "replies": [{"keeper": t.keeper_name, "reply_text": t.reply_text, "status": t.status} for t in turns],
+            }
+            done = subprocess.run(
+                verify_cmd,
+                input=json.dumps(payload, ensure_ascii=False),
+                text=True,
+                capture_output=True,
+                timeout=120,
+            )
+            verified_pass = done.returncode == 0
+            score = 1.0 if verified_pass else 0.0
+            verify_meta = {"verify_exit": done.returncode, "verify_stdout": done.stdout[-2000:], "verify_stderr": done.stderr[-2000:]}
+        else:
+            # Milestone keyword / artifact check fallback if no script supplied.
+            milestones = list(task.get("expected_milestones") or [])
+            combined = "\n".join(t.reply_text for t in turns)
+            if milestones:
+                hit = sum(1 for m in milestones if str(m) in combined)
+                score = hit / len(milestones)
+                verified_pass = hit == len(milestones)
+                verify_meta = {"milestones_hit": hit, "milestones_total": len(milestones)}
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        errors = [f"{t.keeper_name}: {t.error}" for t in turns if t.error]
+        return EpisodeRecord(
+            suite_id=suite_id,
+            task_id=f"{task_id}:{topology}",
+            run_index=1,
+            harness="masc-multi-keeper",
+            arm=arm,
+            passed=all_ok and verified_pass,
+            score=score if all_ok else 0.0,
+            status="ok" if all_ok else "provider_error",
+            duration_ms=duration_ms,
+            input_tokens=total_in if all_usage_known else None,
+            output_tokens=total_out if all_usage_known else None,
+            cost_usd=round(total_cost, 6) if all_cost_known else None,
+            tool_calls=[ev["name"] for p in proxies for ev in p.recorded_events()],
+            masc_commit_sha=server.masc_commit_sha,
+            dataset_revision=task.get("dataset_revision"),
+            error="; ".join(errors) if errors else None,
+            metadata={
+                "topology": topology,
+                "keeper_count": len(keeper_names),
+                "rounds": rounds,
+                "board_post_id": board_post_id,
+                **verify_meta,
+            },
+        )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", required=True, choices=["cooperbench", "multiagentbench-marble", "theagentcompany"])
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--arm", required=True)
+    parser.add_argument("--topology", default="graph", choices=["star", "chain", "tree", "graph"])
+    parser.add_argument("--rounds", type=int, default=2)
+    parser.add_argument("--episodes", type=Path, required=True)
+    parser.add_argument("--limit", type=int, default=None)
+    args = parser.parse_args()
+
+    manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    tasks = list(manifest.get("tasks") or [])
+    if args.limit is not None:
+        tasks = tasks[: args.limit]
+    for task in tasks:
+        ep = run_collaborative_episode(
+            suite_id=args.suite,
+            task=task,
+            arm=args.arm,
+            topology=args.topology,
+            rounds=args.rounds,
+        )
+        append_episode(args.episodes, ep)
+        print(f"[{args.suite}] {ep.task_id}: passed={ep.passed} score={ep.score:.2f} duration_ms={ep.duration_ms}")
+
+
+if __name__ == "__main__":
+    main()

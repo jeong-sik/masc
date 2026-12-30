@@ -1,0 +1,21 @@
+{
+  "dataset_revision": "masc-collab-smoke-v1",
+  "split_total": 1,
+  "tasks": [
+    {
+      "id": "collab-api-contract-sync",
+      "shared_brief": "Two Keepers must design a consistent pagination contract: Backend proposes exact JSON field names (`next_cursor`, `items`, `has_more`) on the Board; Frontend reads the Board and writes matching TypeScript interface using those exact field names.",
+      "roles": [
+        {
+          "name": "backend_architect",
+          "prompt": "Post the canonical pagination JSON schema with fields `next_cursor`, `items`, and `has_more` as a comment on the shared Board thread and confirm the contract."
+        },
+        {
+          "name": "frontend_engineer",
+          "prompt": "Read the shared Board thread and produce the matching TypeScript interface `PaginatedResponse<T>` using the exact field names posted by backend_architect."
+        }
+      ],
+      "expected_milestones": ["next_cursor", "items", "has_more", "PaginatedResponse"]
+    }
+  ]
+}

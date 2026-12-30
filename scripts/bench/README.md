@@ -1,0 +1,63 @@
+# MASC External Benchmark Adapters & Unified Scorecard
+
+Implements the 5-adapter architecture mapping all 63 recognized agent/harness benchmarks onto
+the real MASC OCaml server & Keeper runtime, writing all outputs into git-ignored `artifacts/benchmarks/`.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `scripts/bench/core/masc_session.py` | Isolated MASC server (`port >= 9400`), Keeper lifecycle, official `no_credential` loopback MCP attachment, usage & reply capture |
+| `scripts/bench/core/mcp_tool_proxy.py` | Streamable-HTTP MCP server (`2025-11-25`) + stdio-to-HTTP MCP bridge |
+| `scripts/bench/core/scorecard.py` | Unified `episodes.jsonl` → `SCORECARD.md` / `scorecard.json`, `pass@k`, `pass^k`, Princeton 4-dimension reliability, ATIF-v1.2 & LangSmith/Braintrust JSONL export |
+| `scripts/bench/core/catalog.py` | Authoritative 63-suite benchmark catalog (Phases 0–7) |
+| `scripts/bench/adapters/harbor_masc_agent.py` | **Adapter 1**: Harbor `BaseAgent` (Terminal-Bench 2.0, SWE-bench Verified/Pro/Multilingual/Live, Commit0, AppWorld, Aider Polyglot, HarnessBench A/B) |
+| `scripts/bench/adapters/inspect_masc_solver.py` | **Adapter 2**: UK AISI Inspect AI `@solver` (GAIA, CORE-Bench, BigCodeBench, LiveCodeBench, SWT-bench, HLE, BrowseComp, AgentHarm, AgentDojo, Cybench, METR RE-Bench/HCAST, Anthropic Petri, OSWorld) |
+| `scripts/bench/adapters/openai_compat_proxy.py` | **Adapter 3a**: OpenAI Chat Completions + Tool Calling proxy (BFCL v4, τ²-bench, HELM, AILuminate, Anthropic Bloom, Promptfoo, DeepEval, ToolSandbox) |
+| `scripts/bench/adapters/mcp_benchmark_driver.py` | **Adapter 3b**: External MCP suite runner (MCP-Bench, MCPMark, MCP-Universe, LiveMCPBench, MCP-AgentBench, MCPSecBench, PinchBench, ClawBench) |
+| `scripts/bench/adapters/agentbeats_purple_agent.py` | **Adapter 3c**: UC Berkeley RDI AgentBeats A2A/MCP Purple Agent |
+| `scripts/bench/adapters/multi_keeper_orchestrator.py` | **Adapter 4**: Shared-Workspace Multi-Keeper runner (CooperBench, MultiAgentBench/MARBLE, TheAgentCompany) |
+| `scripts/bench/adapters/memory_long_horizon_driver.py` | **Adapter 5a**: MemoryAgentBench, LongMemEval-V2, AMA-Bench, AMemGym, LoCoMo, MultiChallenge, Vending-Bench, YC-Bench |
+| `scripts/bench/adapters/toxiproxy_failover_suite.py` | **Adapter 5b**: Deterministic LLM fault-injection chaos suite (429/529/500/SSE-drop/TCP-reset) |
+| `scripts/bench/suites/run_campaign.py` | Campaign CLI (`catalog`, `harbor-ab`, `ingest-harbor`, `ingest-inspect`, `ingest-coding-eval`, `render`) |
+| `scripts/bench/suites/phase7_remote_bundles.py` | Remote execution bundle generator for Linux/KVM/GPU/K8s/SaaS suites |
+
+## Quickstart
+
+```bash
+# 1. Run offline boundary & protocol unit tests (zero API cost, zero Docker load)
+PYTHONPATH=. python3 -m unittest scripts/bench/tests/test_bench_core.py -v
+
+# 2. List all 63 cataloged suites
+PYTHONPATH=. python3 -m scripts.bench.suites.run_campaign catalog
+
+# 3. Harbor A/B comparison (MASC vs Claude Code / Codex / Hermes / OpenClaw)
+PYTHONPATH=. python3 -m scripts.bench.suites.run_campaign harbor-ab \
+  --dataset terminal-bench@2.0 \
+  --suite-id terminal-bench-2 \
+  --harbor-model anthropic/claude-sonnet-4-5 \
+  --masc-arm claude:claude-sonnet-4-5 \
+  --harnesses masc,claude-code,codex,hermes,openclaw \
+  --limit 3 --n-concurrent 1 \
+  --jobs-dir artifacts/benchmarks/campaign-01/harbor-jobs \
+  --episodes artifacts/benchmarks/campaign-01/episodes.jsonl
+
+# 4. Generate unified SCORECARD.md & Phase 7 remote bundles
+PYTHONPATH=. python3 -m scripts.bench.suites.run_campaign render \
+  --episodes artifacts/benchmarks/campaign-01/episodes.jsonl \
+  --out-dir artifacts/benchmarks/campaign-01 \
+  --campaign-id campaign-01
+
+PYTHONPATH=. python3 -m scripts.bench.suites.phase7_remote_bundles \
+  --out-dir artifacts/benchmarks/phase7-bundles
+```
+
+## Isolated `uv` Venv for External Frameworks (Inspect AI, DeepEval, Phoenix)
+
+Keep external Python evaluation packages out of the system Python and repository:
+
+```bash
+uv venv artifacts/benchmarks/.venv --python 3.12
+uv pip install --python artifacts/benchmarks/.venv/bin/python \
+  inspect-ai inspect-evals deepeval arize-phoenix pytest
+```

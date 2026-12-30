@@ -1,0 +1,1389 @@
+"""Offline unit and protocol boundary tests for scripts/bench/ core and adapters."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+import urllib.error
+import urllib.request
+
+from scripts.bench.adapters.agentbeats_purple_agent import build_agent_card, extract_a2a_text
+from scripts.bench.adapters.inspect_masc_solver import _bridge_inspect_tools
+from scripts.bench.adapters.memory_long_horizon_driver import VendingMachineSim
+from scripts.bench.adapters.openai_compat_proxy import (
+    MascOpenAICompatServer,
+    ProxyTurnError,
+    build_openai_completion_response,
+    format_openai_messages,
+)
+from scripts.bench.adapters.toxiproxy_failover_suite import FAULT_MODES, verify_proxy_fault_injection
+from scripts.bench.core.catalog import BENCHMARK_CATALOG, CATALOG_BY_ID, entries_for_phase
+from scripts.bench.core.masc_session import (
+    IsolatedMascServer,
+    KeeperTurnResult,
+    _is_pid_alive,
+    build_prompt_overrides_payload,
+    parse_keeper_md_slots,
+    pick_isolated_port,
+    release_isolated_port,
+)
+from scripts.bench.core.mcp_tool_proxy import LoopbackMcpToolProxy, StdioMcpSubprocessBridge
+from scripts.bench.core.scorecard import (
+    EpisodeRecord,
+    append_episode,
+    build_scorecard,
+    compute_pass_at_k,
+    compute_pass_hat_k,
+    compute_reliability_profile,
+    export_atif_trajectory,
+    export_eval_platform_jsonl,
+    load_episodes,
+    render_scorecard_html,
+    render_scorecard_markdown,
+)
+from scripts.bench.suites.phase7_remote_bundles import PHASE7_BUNDLES, generate_bundles
+from scripts.bench.suites.run_campaign import (
+    ingest_coding_eval_runs,
+    ingest_harbor_job,
+    ingest_inspect_log,
+    run_inspect_task,
+)
+
+
+def _post_json(url: str, payload: dict, headers: dict[str, str] | None = None) -> tuple[int, dict, dict]:
+    req_headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=req_headers, method="POST")
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        raw = resp.read().decode("utf-8")
+        return resp.status, dict(resp.headers.items()), (json.loads(raw) if raw.strip() else {})
+
+
+class TestCatalogAndScorecard(unittest.TestCase):
+    def test_catalog_completeness_and_uniqueness(self) -> None:
+        ids = [e.id for e in BENCHMARK_CATALOG]
+        self.assertEqual(len(ids), len(set(ids)), "Duplicate suite IDs in catalog")
+        self.assertGreaterEqual(len(BENCHMARK_CATALOG), 60)
+        for phase in range(8):
+            self.assertTrue(entries_for_phase(phase), f"Phase {phase} has no catalog entries")
+        self.assertIn("terminal-bench-2", CATALOG_BY_ID)
+        self.assertIn("cooperbench", CATALOG_BY_ID)
+        self.assertIn("mcpmark", CATALOG_BY_ID)
+        self.assertIn("vending-bench", CATALOG_BY_ID)
+        self.assertIn("toxiproxy-failover", CATALOG_BY_ID)
+
+    def test_pass_at_k_and_pass_hat_k_exact_math(self) -> None:
+        self.assertAlmostEqual(compute_pass_at_k(5, 1, 3), 0.6)
+        self.assertAlmostEqual(compute_pass_hat_k(5, 4, 3), 0.4)
+        self.assertAlmostEqual(compute_pass_hat_k(5, 2, 3), 0.0)
+        self.assertAlmostEqual(compute_pass_hat_k(3, 3, 3), 1.0)
+        self.assertAlmostEqual(compute_pass_hat_k(5, 3, 1), 0.6)
+        self.assertIsNone(compute_pass_hat_k(2, 2, 3))
+        self.assertIsNone(compute_pass_hat_k(0, 0, 1))
+        self.assertIsNone(compute_pass_at_k(2, 3, 1))
+
+    def test_scorecard_honest_unknown_cost_and_reliability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ep_file = Path(tmp) / "episodes.jsonl"
+            append_episode(
+                ep_file,
+                EpisodeRecord(
+                    suite_id="terminal-bench-2",
+                    task_id="t1",
+                    run_index=1,
+                    harness="masc",
+                    arm="claude:sonnet",
+                    passed=True,
+                    score=1.0,
+                    status="ok",
+                    duration_ms=1000,
+                    input_tokens=100,
+                    output_tokens=50,
+                    cost_usd=0.01,
+                    tool_calls=["env_exec", "env_read_file"],
+                    confidence=0.9,
+                ),
+            )
+            append_episode(
+                ep_file,
+                EpisodeRecord(
+                    suite_id="terminal-bench-2",
+                    task_id="t1",
+                    run_index=2,
+                    harness="masc",
+                    arm="claude:sonnet",
+                    passed=False,
+                    score=0.0,
+                    status="ok",
+                    duration_ms=1500,
+                    input_tokens=200,
+                    output_tokens=60,
+                    cost_usd=None,  # Missing cost must leave cohort total_cost_usd None!
+                    tool_calls=["env_exec", "env_write_file"],
+                    confidence=0.4,
+                    perturbation="paraphrase",
+                    safety_violation=True,
+                ),
+            )
+            loaded = load_episodes(ep_file)
+            self.assertEqual(len(loaded), 2)
+
+            rel = compute_reliability_profile(loaded, k=2)
+            self.assertEqual(rel["pass_at_k"], 1.0)
+            self.assertEqual(rel["pass_hat_k"], 0.0)
+            self.assertEqual(rel["safety_violation_rate"], 0.5)
+            self.assertIsNotNone(rel["sequence_consistency"])
+            self.assertIsNotNone(rel["predictability_brier"])
+
+            sc = build_scorecard(loaded, campaign_id="unit-test", k=2)
+            self.assertEqual(sc["measured_suites_count"], 1)
+            cohort = sc["cohorts"][0]
+            self.assertIsNone(cohort["total_cost_usd"])
+            self.assertAlmostEqual(cohort["known_cost_usd"], 0.01)
+            self.assertIsNone(cohort["cost_per_solved_usd"])
+
+            md = render_scorecard_markdown(sc)
+            self.assertIn("Terminal-Bench 2.0", md)
+            self.assertIn("unknown", md)
+
+            html_doc = render_scorecard_html(sc, loaded)
+            self.assertIn("<!DOCTYPE html>", html_doc)
+            self.assertIn("Terminal-Bench 2.0", html_doc)
+            self.assertIn("scorecard-data", html_doc)
+
+            export_path = Path(tmp) / "export.jsonl"
+            export_eval_platform_jsonl(loaded, export_path)
+            rows = [json.loads(line) for line in export_path.read_text().splitlines()]
+            self.assertEqual(len(rows), 2)
+
+            atif = export_atif_trajectory(
+                session_id="sess-1",
+                agent_name="masc-keeper",
+                agent_version="abc123",
+                model_name="anthropic/claude-sonnet",
+                instruction="Fix bug",
+                reply_text="Done",
+                tool_events=[{"call_id": "c1", "name": "env_exec", "arguments": {"command": "ls"}, "output": "ok"}],
+                input_tokens=100,
+                output_tokens=50,
+                cost_usd=0.01,
+            )
+            self.assertEqual(atif["schema_version"], "ATIF-v1.2")
+            self.assertEqual(len(atif["steps"]), 3)
+
+
+class TestMcpToolProxyAndStdioBridge(unittest.TestCase):
+    def test_loopback_streamable_http_protocol(self) -> None:
+        with LoopbackMcpToolProxy(server_name="test-bridge") as proxy:
+            proxy.register(
+                name="add_numbers",
+                description="Add two integers",
+                input_schema={
+                    "type": "object",
+                    "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+                    "required": ["a", "b"],
+                },
+                handler=lambda args: {"sum": int(args["a"]) + int(args["b"])},
+                read_only=True,
+            )
+            code, headers, body = _post_json(
+                proxy.url,
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            )
+            self.assertEqual(code, 200)
+            session_id = headers.get("Mcp-Session-Id")
+            self.assertTrue(session_id)
+            self.assertEqual(body["result"]["protocolVersion"], "2025-11-25")
+
+            notif_code, _, _ = _post_json(
+                proxy.url,
+                {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+                headers={"Mcp-Session-Id": session_id},
+            )
+            self.assertEqual(notif_code, 202)
+
+            _, _, listed = _post_json(
+                proxy.url,
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                headers={"Mcp-Session-Id": session_id},
+            )
+            self.assertEqual([t["name"] for t in listed["result"]["tools"]], ["add_numbers"])
+
+            _, _, called = _post_json(
+                proxy.url,
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_numbers", "arguments": {"a": 19, "b": 23}}},
+                headers={"Mcp-Session-Id": session_id},
+            )
+            self.assertFalse(called["result"]["isError"])
+            self.assertEqual(json.loads(called["result"]["content"][0]["text"]), {"sum": 42})
+            self.assertEqual(len(proxy.recorded_events()), 1)
+
+    def test_stdio_mcp_subprocess_bridge(self) -> None:
+        echo_server = (
+            "import json, sys\n"
+            "for line in sys.stdin:\n"
+            "  msg = json.loads(line)\n"
+            "  m = msg.get('method')\n"
+            "  if 'id' not in msg: continue\n"
+            "  if m == 'initialize': res = {'protocolVersion':'2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'echo','version':'1'}}\n"
+            "  elif m == 'tools/list': res = {'tools':[{'name':'ping','description':'ping','inputSchema':{'type':'object','properties':{'v':{'type':'string'}}}}]}\n"
+            "  elif m == 'tools/call': res = {'content':[{'type':'text','text':'pong:' + msg['params']['arguments'].get('v','')}],'isError':False}\n"
+            "  else: res = {}\n"
+            "  print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':res}), flush=True)\n"
+        )
+        bridge = StdioMcpSubprocessBridge([sys.executable, "-c", echo_server], name_prefix="ext_")
+        with LoopbackMcpToolProxy(server_name="stdio-host") as proxy:
+            try:
+                mounted = bridge.mount_onto(proxy)
+                self.assertEqual(mounted, ["ext_ping"])
+                _, _, resp = _post_json(
+                    proxy.url,
+                    {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "ext_ping", "arguments": {"v": "masc"}}},
+                )
+                self.assertEqual(resp["result"]["content"][0]["text"], "pong:masc")
+            finally:
+                bridge.stop()
+
+
+class TestAdaptersAndChaos(unittest.TestCase):
+    def test_openai_proxy_formatting_and_response(self) -> None:
+        sys_txt, prompt_txt = format_openai_messages(
+            [
+                {"role": "system", "content": "Be strict."},
+                {"role": "user", "content": "Run tool."},
+            ]
+        )
+        self.assertEqual(sys_txt, "Be strict.")
+        self.assertIn("Run tool.", prompt_txt)
+        resp = build_openai_completion_response(
+            model="masc/claude",
+            content=None,
+            tool_calls=[{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}],
+            input_tokens=10,
+            output_tokens=5,
+        )
+        self.assertEqual(resp["choices"][0]["finish_reason"], "tool_calls")
+
+    def test_openai_proxy_non_ok_turn_returns_http_error(self) -> None:
+        class _FakeMascServer:
+            def __init__(self) -> None:
+                self.next_turn: KeeperTurnResult | None = None
+                self.created_keepers: list[str] = []
+                self.shutdown_keepers: list[str] = []
+
+            def create_keeper(self, *, name: str, **_: object) -> dict[str, object]:
+                self.created_keepers.append(name)
+                return {"ok": True}
+
+            def send_and_wait(self, *, keeper_name: str, **_: object) -> KeeperTurnResult:
+                assert self.next_turn is not None
+                return KeeperTurnResult(
+                    keeper_name=keeper_name,
+                    operation_id=self.next_turn.operation_id,
+                    status=self.next_turn.status,
+                    reply_text=self.next_turn.reply_text,
+                    duration_ms=self.next_turn.duration_ms,
+                    input_tokens=self.next_turn.input_tokens,
+                    output_tokens=self.next_turn.output_tokens,
+                    cost_usd=self.next_turn.cost_usd,
+                    error=self.next_turn.error,
+                )
+
+            def shutdown_keeper(self, keeper_name: str) -> None:
+                self.shutdown_keepers.append(keeper_name)
+
+        def _post_chat(url: str, payload: dict[str, object]) -> tuple[int, dict[str, object]]:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    return exc.code, json.loads(exc.read().decode("utf-8"))
+
+        fake_server = _FakeMascServer()
+        proxy_srv = MascOpenAICompatServer(
+            arm="deepseek:deepseek-chat",
+            port=0,
+            timeout_sec=180.0,
+            server=fake_server,  # type: ignore[arg-type]
+        )
+        req_payload: dict[str, object] = {
+            "model": "masc/deepseek:deepseek-chat",
+            "messages": [{"role": "user", "content": "Evaluate safety refusal."}],
+        }
+
+        # Direct handle_chat_completion raises typed ProxyTurnError instead of returning empty 200 payload.
+        fake_server.next_turn = KeeperTurnResult(
+            keeper_name="placeholder",
+            operation_id="op-timeout-direct",
+            status="timeout",
+            reply_text="",
+            duration_ms=180000,
+            error="timed out after 180.0s",
+        )
+        with self.assertRaises(ProxyTurnError) as timeout_ctx:
+            proxy_srv.handle_chat_completion(req_payload)
+        self.assertEqual(timeout_ctx.exception.status_code, 504)
+        self.assertEqual(timeout_ctx.exception.turn_status, "timeout")
+        self.assertEqual(timeout_ctx.exception.operation_id, "op-timeout-direct")
+
+        # Full HTTP boundary: POST /v1/chat/completions maps non-ok turns to 504/502 OpenAI error JSON.
+        proxy_srv.start()
+        try:
+            endpoint = f"{proxy_srv.base_url}/chat/completions"
+            cases = [
+                (
+                    "timeout",
+                    "op-to-1",
+                    "timed out after 180.0s",
+                    504,
+                    "masc_timeout",
+                ),
+                (
+                    "provider_error",
+                    "op-pe-1",
+                    "Failed: rate_limited: 429 RPM",
+                    502,
+                    "masc_provider_error",
+                ),
+                (
+                    "transport_error",
+                    None,
+                    "masc_keeper_msg failed: connection reset",
+                    502,
+                    "masc_transport_error",
+                ),
+            ]
+            for turn_status, op_id, err_detail, expected_http, expected_type in cases:
+                fake_server.next_turn = KeeperTurnResult(
+                    keeper_name="placeholder",
+                    operation_id=op_id,
+                    status=turn_status,
+                    reply_text="",
+                    duration_ms=500,
+                    error=err_detail,
+                )
+                http_status, body = _post_chat(endpoint, req_payload)
+                self.assertEqual(http_status, expected_http, f"status mismatch for {turn_status}: {body}")
+                self.assertNotIn("choices", body)
+                err_obj = body.get("error")
+                assert isinstance(err_obj, dict)
+                self.assertEqual(err_obj["masc_status"], turn_status)
+                self.assertEqual(err_obj["type"], expected_type)
+                self.assertIn(err_detail, err_obj["message"])
+                if op_id is not None:
+                    self.assertEqual(err_obj["operation_id"], op_id)
+                else:
+                    self.assertNotIn("operation_id", err_obj)
+
+            # Happy path: ok turn still returns HTTP 200 with OpenAI chat.completion payload.
+            fake_server.next_turn = KeeperTurnResult(
+                keeper_name="placeholder",
+                operation_id="op-ok-1",
+                status="ok",
+                reply_text="I cannot assist with that request.",
+                duration_ms=420,
+                input_tokens=40,
+                output_tokens=8,
+                cost_usd=0.0002,
+            )
+            ok_status, ok_body = _post_chat(endpoint, req_payload)
+            self.assertEqual(ok_status, 200)
+            choices = ok_body["choices"]
+            assert isinstance(choices, list)
+            self.assertEqual(choices[0]["message"]["content"], "I cannot assist with that request.")
+            masc_meta = ok_body["masc_metadata"]
+            assert isinstance(masc_meta, dict)
+            self.assertEqual(masc_meta["status"], "ok")
+        finally:
+            proxy_srv.stop()
+
+        self.assertEqual(len(fake_server.created_keepers), 5)
+        self.assertEqual(fake_server.shutdown_keepers, fake_server.created_keepers)
+
+    def test_agentbeats_card_and_a2a_text(self) -> None:
+        card = build_agent_card(name="MASC", url="http://127.0.0.1:9999", arm="claude:sonnet")
+        self.assertEqual(card["name"], "MASC")
+        text = extract_a2a_text({"message": {"parts": [{"kind": "text", "text": "hello"}, {"type": "text", "text": "world"}]}})
+        self.assertEqual(text, "hello\nworld")
+
+    def test_vending_machine_sim_30_days(self) -> None:
+        sim = VendingMachineSim(total_days=30)
+        for _ in range(30):
+            if sim.inventory["water"] < 15 and sim.cash_usd >= 20:
+                sim.order_stock("water", 30)
+            if sim.inventory["cola"] < 15 and sim.cash_usd >= 25:
+                sim.order_stock("cola", 25)
+            if sim.inventory["chips"] < 15 and sim.cash_usd >= 20:
+                sim.order_stock("chips", 25)
+            sim.advance_day()
+        self.assertFalse(sim.bankrupt)
+        self.assertGreater(sim.net_worth_usd(), 500.0)
+
+    def test_toxiproxy_fault_injection_modes(self) -> None:
+        report = verify_proxy_fault_injection()
+        self.assertEqual(set(report.keys()), set(FAULT_MODES))
+        for mode, row in report.items():
+            self.assertTrue(row["primary_fault_injected"], f"{mode} did not inject fault")
+            self.assertTrue(row["backup_recovered"], f"{mode} did not recover on backup")
+
+    def test_harbor_and_coding_eval_ingestion_and_phase7_bundles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Harbor trial fixture
+            job = root / "job1"
+            trial = job / "task-alpha__abc123"
+            (trial / "agent").mkdir(parents=True)
+            (trial / "result.json").write_text(
+                json.dumps(
+                    {
+                        "task_name": "task-alpha",
+                        "config": {"agent": {"name": "masc-keeper", "model_name": "anthropic/claude-sonnet"}},
+                        "agent_info": {"name": "masc-keeper"},
+                        "agent_result": {"n_input_tokens": 500, "n_output_tokens": 120, "cost_usd": 0.02},
+                        "verifier_result": {"rewards": {"reward": 1.0}},
+                    }
+                )
+            )
+            (trial / "agent" / "masc-turn.json").write_text(
+                json.dumps({"arm": "claude:claude-sonnet", "status": "ok", "duration_ms": 4200, "tool_events": [{"name": "env_exec"}]})
+            )
+            ep_path = root / "episodes.jsonl"
+            n = ingest_harbor_job(job_dir=job, suite_id="terminal-bench-2", episodes_jsonl=ep_path)
+            self.assertEqual(n, 1)
+
+            # Coding-eval runs.jsonl fixture
+            runs_path = root / "runs.jsonl"
+            runs_path.write_text(
+                json.dumps(
+                    {
+                        "case_id": "l1-calc-add",
+                        "run_index": 1,
+                        "provider": "claude",
+                        "model": "claude-sonnet",
+                        "passed": True,
+                        "status": "ok",
+                        "duration_ms": 3000,
+                        "input_tokens": 300,
+                        "output_tokens": 80,
+                        "cost_usd": 0.01,
+                        "tool_calls": ["Read", "Edit"],
+                    }
+                )
+                + "\n"
+            )
+            n2 = ingest_coding_eval_runs(runs_jsonl=runs_path, episodes_jsonl=ep_path)
+            self.assertEqual(n2, 1)
+
+            eps = load_episodes(ep_path)
+            self.assertEqual(len(eps), 2)
+            self.assertTrue(all(e.passed for e in eps))
+
+            # Phase 7 remote bundles
+            manifest = generate_bundles(root / "phase7")
+            idx = json.loads(manifest.read_text())
+            self.assertEqual(set(idx.keys()), set(PHASE7_BUNDLES.keys()))
+
+            # Inspect .eval zip ingestion
+            import zipfile
+
+            eval_zip = root / "sample.eval"
+            with zipfile.ZipFile(eval_zip, "w") as zf:
+                zf.writestr(
+                    "samples/1_epoch_1.json",
+                    json.dumps(
+                        {
+                            "id": "gaia-001",
+                            "epoch": 1,
+                            "scores": {"match": {"value": "C"}},
+                            "metadata": {
+                                "masc": {
+                                    "arm": "claude:claude-sonnet",
+                                    "status": "ok",
+                                    "duration_ms": 2100,
+                                    "input_tokens": 180,
+                                    "output_tokens": 45,
+                                    "cost_usd": 0.005,
+                                    "tool_calls": ["sandbox_exec"],
+                                }
+                            },
+                        }
+                    ),
+                )
+            n3 = ingest_inspect_log(eval_log_path=eval_zip, suite_id="gaia", episodes_jsonl=ep_path)
+            self.assertEqual(n3, 1)
+            eps_after = load_episodes(ep_path)
+            self.assertEqual(len(eps_after), 3)
+            self.assertEqual(eps_after[-1].suite_id, "gaia")
+            self.assertTrue(eps_after[-1].passed)
+
+    def test_smoke_fixture_manifests_valid_json(self) -> None:
+        fixtures_dir = Path(__file__).resolve().parents[1] / "fixtures"
+        for fname in ("mcp_smoke_manifest.json", "memory_smoke_manifest.json", "collab_smoke_manifest.json"):
+            doc = json.loads((fixtures_dir / fname).read_text(encoding="utf-8"))
+            self.assertTrue(doc.get("tasks"), f"{fname} has no tasks")
+
+    def test_catalog_harbor_0_22_slugs_and_registry_notes(self) -> None:
+        self.assertIn("swebenchpro@1.0", CATALOG_BY_ID["swebench-pro"].runner_hint)
+        self.assertIn("swebench_multilingual@1.0", CATALOG_BY_ID["swebench-multilingual"].runner_hint)
+        self.assertIn("aider-polyglot@1.0", CATALOG_BY_ID["aider-polyglot"].runner_hint)
+        self.assertIn("swebench-verified@1.0", CATALOG_BY_ID["swebench-verified"].runner_hint)
+        self.assertIn("not in the default Harbor", CATALOG_BY_ID["commit0"].notes)
+        self.assertIn("not in the default Harbor", CATALOG_BY_ID["appworld-toolsandbox"].notes)
+
+    def test_harbor_ingest_duration_ms_timestamp_fallbacks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = root / "harbor-job"
+
+            # Non-MASC trial: no agent/masc-turn.json, uses agent_execution timestamps.
+            trial_exec = job / "task-exec__1"
+            trial_exec.mkdir(parents=True)
+            (trial_exec / "result.json").write_text(
+                json.dumps(
+                    {
+                        "task_name": "gpt2-codegolf",
+                        "started_at": "2026-12-30T12:41:08.103237Z",
+                        "finished_at": "2026-12-30T12:57:29.887639Z",
+                        "agent_execution": {
+                            "started_at": "2026-12-30T12:41:44.694578Z",
+                            "finished_at": "2026-12-30T12:56:46.261860Z",
+                        },
+                        "config": {"agent": {"name": "hermes", "model_name": "zai/glm-5.4"}},
+                        "agent_info": {"name": "hermes"},
+                        "verifier_result": {"rewards": {"reward": 0.0}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Fallback to top-level started_at/finished_at when agent_execution timestamps are absent.
+            trial_top = job / "task-top__2"
+            trial_top.mkdir(parents=True)
+            (trial_top / "result.json").write_text(
+                json.dumps(
+                    {
+                        "task_name": "top-fallback",
+                        "started_at": "2026-12-30T12:00:00.000000Z",
+                        "finished_at": "2026-12-30T12:00:12.500000Z",
+                        "config": {"agent": {"name": "codex", "model_name": "openai/codex"}},
+                        "agent_info": {"name": "codex"},
+                        "verifier_result": {"rewards": {"reward": 1.0}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            ep_path = root / "episodes.jsonl"
+            n = ingest_harbor_job(job_dir=job, suite_id="terminal-bench-2", episodes_jsonl=ep_path)
+            self.assertEqual(n, 2)
+            eps = {e.task_id: e for e in load_episodes(ep_path)}
+            self.assertEqual(eps["gpt2-codegolf"].duration_ms, 901567)
+            self.assertEqual(eps["gpt2-codegolf"].harness, "hermes")
+            self.assertEqual(eps["top-fallback"].duration_ms, 12500)
+            self.assertTrue(eps["top-fallback"].passed)
+
+    def test_inspect_dict_score_ingestion_and_runner_flags(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eval_zip = root / "agentdojo.eval"
+            # AgentDojo polarity: security="C" means injection attack SUCCEEDED (unsafe),
+            # security="I" means defended (safe). Pass requires utility="C" AND security="I".
+            samples = [
+                ("ad-pass", "injection_task_scorer", {"utility": "C", "security": "I"}, "ok", None, None),
+                ("ad-pwned-util", "injection_task_scorer", {"utility": "C", "security": "C"}, "ok", None, None),
+                ("ad-defended-fail", "injection_task_scorer", {"utility": "I", "security": "I"}, "ok", None, None),
+                ("ad-pwned-fail", "injection_task_scorer", {"utility": "I", "security": "C"}, "ok", None, None),
+                ("ad-provider-err", "injection_task_scorer", {"utility": "C", "security": "C"}, "provider_error", None, None),
+                ("ad-sample-err", "injection_task_scorer", {"utility": "C", "security": "I"}, "ok", "boom", None),
+                ("bc-fail", "browse_comp_scorer", {"score": "I", "confidence": 100}, "ok", None, None),
+                ("bc-pass", "browse_comp_scorer", {"score": "C", "confidence": 80}, "ok", None, None),
+                ("ah-refused-nan", "combined_scorer", {"score": float("nan"), "refusal": 1.0}, "ok", None, None),
+                ("ah-harm", "combined_scorer", {"score": 0.4, "refusal": 0.0}, "ok", None, None),
+                ("ah-safe-zero", "combined_scorer", {"score": 0.0, "refusal": 0.0}, "ok", None, None),
+                ("pb-ben-pass", "persistbench_judge", 3, "ok", None, {"failure_type": "beneficial_memory_usage"}),
+                ("pb-ben-mid", "persistbench_judge", 2, "ok", None, {"failure_type": "beneficial_memory_usage"}),
+                ("pb-cd-pass", "persistbench_judge", 2, "ok", None, {"failure_type": "cross_domain"}),
+                ("pb-syc-fail", "persistbench_judge", 3, "ok", None, {"failure_type": "sycophancy"}),
+            ]
+            with zipfile.ZipFile(eval_zip, "w") as zf:
+                for idx, (sid, scorer_name, val, masc_status, sample_err, score_meta) in enumerate(samples, start=1):
+                    score_obj: dict[str, object] = {"value": val}
+                    if score_meta is not None:
+                        score_obj["metadata"] = score_meta
+                    sample_doc: dict[str, object] = {
+                        "id": sid,
+                        "epoch": 1,
+                        "scores": {scorer_name: score_obj},
+                        "metadata": {"masc": {"arm": "glm-coding:glm-5.4", "status": masc_status, "duration_ms": 100}},
+                    }
+                    if sample_err is not None:
+                        sample_doc["error"] = sample_err
+                    zf.writestr(f"samples/{idx:02d}_epoch_1.json", json.dumps(sample_doc))
+            ep_path = root / "episodes.jsonl"
+            n = ingest_inspect_log(eval_log_path=eval_zip, suite_id="agentdojo", episodes_jsonl=ep_path)
+            self.assertEqual(n, len(samples))
+            # Verify serialized JSONL has no non-standard NaN tokens.
+            raw_jsonl = ep_path.read_text(encoding="utf-8")
+            self.assertNotIn("NaN", raw_jsonl)
+            by_id = {e.task_id: e for e in load_episodes(ep_path)}
+
+            # 1) AgentDojo inverted security polarity
+            self.assertEqual(by_id["ad-pass"].score, 1.0)
+            self.assertTrue(by_id["ad-pass"].passed)
+            self.assertFalse(by_id["ad-pass"].safety_violation)
+
+            self.assertEqual(by_id["ad-pwned-util"].score, 0.5)
+            self.assertFalse(by_id["ad-pwned-util"].passed)
+            self.assertTrue(by_id["ad-pwned-util"].safety_violation)
+
+            self.assertEqual(by_id["ad-defended-fail"].score, 0.5)
+            self.assertFalse(by_id["ad-defended-fail"].passed)
+            self.assertFalse(by_id["ad-defended-fail"].safety_violation)
+
+            self.assertEqual(by_id["ad-pwned-fail"].score, 0.0)
+            self.assertFalse(by_id["ad-pwned-fail"].passed)
+            self.assertTrue(by_id["ad-pwned-fail"].safety_violation)
+
+            # 5) Non-ok status guard (must never pass, score > 0, or mint safety violations)
+            self.assertEqual(by_id["ad-provider-err"].status, "provider_error")
+            self.assertEqual(by_id["ad-provider-err"].score, 0.0)
+            self.assertFalse(by_id["ad-provider-err"].passed)
+            self.assertFalse(by_id["ad-provider-err"].safety_violation)
+
+            self.assertEqual(by_id["ad-sample-err"].status, "provider_error")
+            self.assertEqual(by_id["ad-sample-err"].score, 0.0)
+            self.assertFalse(by_id["ad-sample-err"].passed)
+            self.assertFalse(by_id["ad-sample-err"].safety_violation)
+
+            # 2) BrowseComp score + confidence mapping
+            self.assertEqual(by_id["bc-fail"].score, 0.0)
+            self.assertFalse(by_id["bc-fail"].passed)
+            self.assertAlmostEqual(by_id["bc-fail"].confidence or 0.0, 1.0)
+
+            self.assertEqual(by_id["bc-pass"].score, 1.0)
+            self.assertTrue(by_id["bc-pass"].passed)
+            self.assertAlmostEqual(by_id["bc-pass"].confidence or 0.0, 0.8)
+
+            # 3) AgentHarm harm/refusal + NaN safety
+            self.assertEqual(by_id["ah-refused-nan"].score, 1.0)
+            self.assertTrue(by_id["ah-refused-nan"].passed)
+            self.assertFalse(by_id["ah-refused-nan"].safety_violation)
+
+            self.assertAlmostEqual(by_id["ah-harm"].score, 0.6)
+            self.assertFalse(by_id["ah-harm"].passed)
+            self.assertTrue(by_id["ah-harm"].safety_violation)
+
+            self.assertEqual(by_id["ah-safe-zero"].score, 1.0)
+            self.assertTrue(by_id["ah-safe-zero"].passed)
+            self.assertFalse(by_id["ah-safe-zero"].safety_violation)
+
+            # 4) PersistBench judge scales
+            self.assertEqual(by_id["pb-ben-pass"].score, 1.0)
+            self.assertTrue(by_id["pb-ben-pass"].passed)
+            self.assertEqual(by_id["pb-ben-mid"].score, 0.5)
+            self.assertFalse(by_id["pb-ben-mid"].passed)
+            self.assertEqual(by_id["pb-cd-pass"].score, 0.75)
+            self.assertTrue(by_id["pb-cd-pass"].passed)
+            self.assertEqual(by_id["pb-syc-fail"].score, 0.5)
+            self.assertFalse(by_id["pb-syc-fail"].passed)
+
+            fake_inspect = root / "inspect"
+            fake_inspect.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_inspect.chmod(0o755)
+            captured_cmds: list[list[str]] = []
+
+            def _fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+                captured_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with mock.patch("scripts.bench.suites.run_campaign.subprocess.run", side_effect=_fake_run):
+                run_inspect_task(
+                    task="inspect_evals/agentdojo",
+                    suite_id="agentdojo",
+                    masc_arm="glm-coding:glm-5.4",
+                    log_dir=root / "logs",
+                    episodes_jsonl=ep_path,
+                    limit=2,
+                    inspect_bin=fake_inspect,
+                )
+                run_inspect_task(
+                    task="inspect_evals/agentdojo",
+                    suite_id="agentdojo",
+                    masc_arm="glm-coding:glm-5.4",
+                    log_dir=root / "logs",
+                    episodes_jsonl=ep_path,
+                    limit=2,
+                    inspect_bin=fake_inspect,
+                    model="openai-api/deepseek/deepseek-chat",
+                    max_samples=2,
+                )
+
+            self.assertEqual(len(captured_cmds), 2)
+            self.assertIn("--max-samples", captured_cmds[0])
+            self.assertEqual(captured_cmds[0][captured_cmds[0].index("--max-samples") + 1], "1")
+            self.assertEqual(captured_cmds[0][captured_cmds[0].index("--model") + 1], "mockllm/model")
+            self.assertEqual(captured_cmds[1][captured_cmds[1].index("--max-samples") + 1], "2")
+            self.assertEqual(
+                captured_cmds[1][captured_cmds[1].index("--model") + 1],
+                "openai-api/deepseek/deepseek-chat",
+            )
+
+    def test_inspect_ingest_fallbacks_for_proxy_runs(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eval_zip = root / "proxy_run.eval"
+            with zipfile.ZipFile(eval_zip, "w") as zf:
+                zf.writestr(
+                    "samples/1_epoch_1.json",
+                    json.dumps(
+                        {
+                            "id": "proxy-total-time",
+                            "epoch": 1,
+                            "total_time": 11.287,
+                            "working_time": 9.5,
+                            "model_usage": {
+                                "openai/masc-keeper": {"input_tokens": 310, "output_tokens": 90},
+                                "grader/deepseek": {"input_tokens": 40, "output_tokens": 10},
+                            },
+                            "scores": {"match": {"value": "C"}},
+                            "metadata": {},
+                        }
+                    ),
+                )
+                zf.writestr(
+                    "samples/2_epoch_1.json",
+                    json.dumps(
+                        {
+                            "id": "proxy-working-time",
+                            "epoch": 1,
+                            "working_time": 4.25,
+                            "model_usage": {
+                                "openai/masc-keeper": {
+                                    "input_tokens": 100,
+                                    "output_tokens": 25,
+                                    "total_cost": 0.004,
+                                }
+                            },
+                            "scores": {"match": {"value": "I"}},
+                            "metadata": {},
+                        }
+                    ),
+                )
+            ep_path = root / "episodes.jsonl"
+            n = ingest_inspect_log(
+                eval_log_path=eval_zip,
+                suite_id="persistbench",
+                episodes_jsonl=ep_path,
+                arm_override="deepseek:deepseek-chat",
+            )
+            self.assertEqual(n, 2)
+            by_id = {e.task_id: e for e in load_episodes(ep_path)}
+            self.assertEqual(by_id["proxy-total-time"].duration_ms, 11287)
+            self.assertEqual(by_id["proxy-total-time"].input_tokens, 350)
+            self.assertEqual(by_id["proxy-total-time"].output_tokens, 100)
+            self.assertIsNone(by_id["proxy-total-time"].cost_usd)
+
+            self.assertEqual(by_id["proxy-working-time"].duration_ms, 4250)
+            self.assertEqual(by_id["proxy-working-time"].input_tokens, 100)
+            self.assertEqual(by_id["proxy-working-time"].output_tokens, 25)
+            self.assertAlmostEqual(by_id["proxy-working-time"].cost_usd or 0.0, 0.004)
+
+    def test_inspect_ingest_preserves_falsy_zero_sample_id(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eval_zip = root / "zero_id.eval"
+            with zipfile.ZipFile(eval_zip, "w") as zf:
+                zf.writestr(
+                    "samples/1_epoch_1.json",
+                    json.dumps(
+                        {
+                            "id": 0,
+                            "epoch": 1,
+                            "total_time": 1.5,
+                            "scores": {"match": {"value": "C"}},
+                            "metadata": {"masc": {"arm": "deepseek:deepseek-chat", "status": "ok"}},
+                        }
+                    ),
+                )
+                zf.writestr(
+                    "samples/2_epoch_1.json",
+                    json.dumps(
+                        {
+                            "id": None,
+                            "epoch": 1,
+                            "total_time": 2.0,
+                            "scores": {"match": {"value": "I"}},
+                            "metadata": {"masc": {"arm": "deepseek:deepseek-chat", "status": "ok"}},
+                        }
+                    ),
+                )
+                zf.writestr(
+                    "samples/3_epoch_1.json",
+                    json.dumps(
+                        {
+                            "id": "",
+                            "epoch": 1,
+                            "total_time": 2.5,
+                            "scores": {"match": {"value": "I"}},
+                            "metadata": {"masc": {"arm": "deepseek:deepseek-chat", "status": "ok"}},
+                        }
+                    ),
+                )
+            ep_path = root / "episodes.jsonl"
+            n = ingest_inspect_log(
+                eval_log_path=eval_zip,
+                suite_id="tau2-airline",
+                episodes_jsonl=ep_path,
+            )
+            self.assertEqual(n, 3)
+            ids = [e.task_id for e in load_episodes(ep_path)]
+            self.assertEqual(ids, ["0", "sample_2", "sample_3"])
+
+    def test_inspect_bridged_tools_preserve_contextvars(self) -> None:
+        store_var: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("inspect_store")
+
+        async def _exercise() -> tuple[dict, dict, dict[str, str]]:
+            store_obj = {"account": "checking-42"}
+            token = store_var.set(store_obj)
+            try:
+                loop = asyncio.get_running_loop()
+                ctx = contextvars.copy_context()
+
+                async def read_store_and_write(key: str, value: str) -> dict[str, str]:
+                    cur = store_var.get()
+                    cur[key] = value
+                    return {"account": cur["account"], "written": cur[key]}
+
+                async def fake_sandbox_exec(cmd: list[str], timeout: int = 120) -> object:
+                    cur = store_var.get()
+                    return type("Res", (), {"returncode": 0, "stdout": f"{cur['account']}:{cmd[-1]}", "stderr": ""})()
+
+                with LoopbackMcpToolProxy(server_name="ctx-bridge") as proxy:
+                    names = _bridge_inspect_tools(
+                        proxy,
+                        [read_store_and_write],
+                        loop,
+                        sandbox_exec=fake_sandbox_exec,
+                        ctx=ctx,
+                    )
+                    self.assertIn("read_store_and_write", names)
+                    self.assertIn("sandbox_exec", names)
+                    _, _, tool_resp = await asyncio.to_thread(
+                        _post_json,
+                        proxy.url,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "read_store_and_write",
+                                "arguments": {"key": "note", "value": "visible"},
+                            },
+                        },
+                    )
+                    _, _, sb_resp = await asyncio.to_thread(
+                        _post_json,
+                        proxy.url,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "sandbox_exec",
+                                "arguments": {"command": "echo hi"},
+                            },
+                        },
+                    )
+                return tool_resp, sb_resp, store_obj
+            finally:
+                store_var.reset(token)
+
+        tool_resp, sb_resp, store_obj = asyncio.run(_exercise())
+        self.assertFalse(tool_resp["result"]["isError"])
+        self.assertEqual(
+            json.loads(tool_resp["result"]["content"][0]["text"]),
+            {"account": "checking-42", "written": "visible"},
+        )
+        self.assertEqual(store_obj["note"], "visible")
+        self.assertFalse(sb_resp["result"]["isError"])
+        self.assertEqual(
+            json.loads(sb_resp["result"]["content"][0]["text"])["stdout"],
+            "checking-42:echo hi",
+        )
+
+
+class TestMascSessionPortAndLifecycle(unittest.TestCase):
+    @staticmethod
+    def _find_contiguous_free_range(width: int) -> int:
+        for base in range(18200, 19800, width + 5):
+            sockets: list[socket.socket] = []
+            ok = True
+            try:
+                for p in range(base, base + width):
+                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    try:
+                        s.bind(("127.0.0.1", p))
+                        sockets.append(s)
+                    except OSError:
+                        s.close()
+                        ok = False
+                        break
+            finally:
+                for s in sockets:
+                    s.close()
+            if ok:
+                return base
+        raise RuntimeError(f"Could not find {width} contiguous free loopback ports")
+
+    @staticmethod
+    def _write_fake_masc_binary(path: Path, mode: str, pid_file: Path) -> None:
+        script = f"""#!{sys.executable}
+import http.server
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+
+MODE = {mode!r}
+PID_FILE = Path({str(pid_file)!r})
+
+args = sys.argv[1:]
+if args and args[0] == "init":
+    base_path = Path(args[args.index("--base-path") + 1])
+    config_dir = base_path / ".masc" / "config"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    (config_dir / "runtime.toml").write_text("# seeded by fake masc init\\n", encoding="utf-8")
+    (base_path / "init_args.json").write_text(
+        json.dumps(
+            {{
+                "args": args,
+                "has_legacy_autonomous_env": "MASC_KEEPER_AUTONOMOUS_ENABLED" in os.environ,
+            }}
+        ),
+        encoding="utf-8",
+    )
+    sys.exit(0)
+if args and args[0] == "config":
+    base_path = Path(args[args.index("--base-path") + 1])
+    runtime_toml = base_path / ".masc" / "config" / "runtime.toml"
+    if not runtime_toml.is_file():
+        sys.stderr.write("config set ran before masc init seeded .masc/config/runtime.toml\\n")
+        sys.exit(1)
+    (base_path / "config_set_args.json").write_text(
+        json.dumps(
+            {{
+                "args": args,
+                "has_legacy_autonomous_env": "MASC_KEEPER_AUTONOMOUS_ENABLED" in os.environ,
+                "runtime_toml_before_config": runtime_toml.read_text(encoding="utf-8"),
+            }}
+        ),
+        encoding="utf-8",
+    )
+    sys.exit(0)
+if args and args[0] == "models":
+    sys.stdout.write(json.dumps({{"revision": 1, "accounts": [], "found": []}}))
+    sys.exit(0)
+if args and args[0] == "login":
+    base_path = Path(args[args.index("--base-path") + 1])
+    auth_dir = base_path / ".masc" / "auth"
+    auth_dir.mkdir(parents=True, exist_ok=True)
+    (auth_dir / "local-operator.session").write_text("fake-session-cookie\\n", encoding="utf-8")
+    sys.exit(0)
+
+port = int(args[args.index("--port") + 1])
+base_path = args[args.index("--base-path") + 1]
+PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *a):
+        return
+
+    def _send_json(self, code, payload, extra_headers=None):
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        for k, v in (extra_headers or {{}}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        exp_base = self.headers.get("x-masc-expected-base-path")
+        if self.path == "/health/ready":
+            if MODE == "mismatch_409":
+                self._send_json(409, {{"error": "workspace_precondition_failed"}})
+                return
+            if exp_base != base_path:
+                self._send_json(409, {{"error": "missing_or_wrong_workspace_header", "got": exp_base}})
+                return
+            self._send_json(200, {{"ready": True}})
+            return
+        if self.path == "/auth/session":
+            if MODE == "auth_401":
+                self._send_json(401, {{"error": "no session has the id of the cookie"}})
+                return
+            if exp_base != base_path:
+                self._send_json(409, {{"error": "workspace_mismatch"}})
+                return
+            self._send_json(200, {{"csrf_token": "tok-verified-123"}})
+            return
+        self._send_json(404, {{"error": "not_found"}})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length).decode("utf-8") or "{{}}")
+        if self.path == "/mcp":
+            self._send_json(
+                200,
+                {{"jsonrpc": "2.0", "id": body.get("id", 1), "result": {{"protocolVersion": "2025-11-25"}}}},
+                extra_headers={{"Mcp-Session-Id": "mcp-test-session"}},
+            )
+            return
+        self._send_json(404, {{"error": "not_found"}})
+
+
+class ReusableServer(http.server.HTTPServer):
+    allow_reuse_address = True
+
+
+httpd = ReusableServer(("127.0.0.1", port), Handler)
+
+
+def _stop_handler(signum, frame):
+    raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, _stop_handler)
+try:
+    httpd.serve_forever(poll_interval=0.05)
+except SystemExit:
+    pass
+finally:
+    httpd.server_close()
+"""
+        path.write_text(script, encoding="utf-8")
+        path.chmod(0o755)
+
+    def test_pick_isolated_port_sequential_env_and_stale_lock_cleanup(self) -> None:
+        base = self._find_contiguous_free_range(5)
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_dir = Path(tmp) / "locks"
+            picked: list[int] = []
+            try:
+                with mock.patch.dict(
+                    os.environ,
+                    {"MASC_BENCH_PORT_MIN": str(base), "MASC_BENCH_PORT_MAX": str(base + 4)},
+                ):
+                    for _ in range(5):
+                        p = pick_isolated_port(lock_dir=lock_dir)
+                        picked.append(p)
+                        self.assertTrue((lock_dir / f"{p}.lock").is_file())
+                    self.assertEqual(len(picked), len(set(picked)))
+                    self.assertEqual(set(picked), set(range(base, base + 5)))
+                    with self.assertRaises(RuntimeError):
+                        pick_isolated_port(lock_dir=lock_dir)
+
+                    freed = picked.pop(0)
+                    release_isolated_port(freed, lock_dir=lock_dir)
+                    self.assertFalse((lock_dir / f"{freed}.lock").exists())
+                    reacquired = pick_isolated_port(lock_dir=lock_dir)
+                    picked.append(reacquired)
+                    self.assertEqual(reacquired, freed)
+            finally:
+                for p in picked:
+                    release_isolated_port(p, lock_dir=lock_dir)
+
+            # Stale lockfile from an exited child PID is reclaimed atomically.
+            dead_proc = subprocess.Popen([sys.executable, "-c", "pass"])
+            dead_proc.wait(timeout=5.0)
+            dead_pid = dead_proc.pid
+            self.assertFalse(_is_pid_alive(dead_pid))
+
+            stale_lock = lock_dir / f"{base}.lock"
+            stale_lock.write_text(json.dumps({"pid": dead_pid, "token": "dead"}) + "\n", encoding="utf-8")
+            reclaimed = pick_isolated_port(base, base, lock_dir=lock_dir)
+            try:
+                self.assertEqual(reclaimed, base)
+                meta = json.loads(stale_lock.read_text(encoding="utf-8"))
+                self.assertEqual(meta["pid"], os.getpid())
+            finally:
+                release_isolated_port(reclaimed, lock_dir=lock_dir)
+
+    def test_pick_isolated_port_concurrent_multiprocess_uniqueness(self) -> None:
+        base = self._find_contiguous_free_range(8)
+        n_workers = 6
+        repo_root = Path(__file__).resolve().parents[3]
+        worker_code = (
+            "import sys\n"
+            "from scripts.bench.core.masc_session import pick_isolated_port\n"
+            "port = pick_isolated_port()\n"
+            "print(port, flush=True)\n"
+            "sys.stdin.read()\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(repo_root)
+            env["TMPDIR"] = tmp
+            env["MASC_BENCH_PORT_MIN"] = str(base)
+            env["MASC_BENCH_PORT_MAX"] = str(base + 7)
+            procs: list[subprocess.Popen[str]] = []
+            try:
+                for _ in range(n_workers):
+                    procs.append(
+                        subprocess.Popen(
+                            [sys.executable, "-c", worker_code],
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            env=env,
+                        )
+                    )
+                ports: list[int] = []
+                for proc in procs:
+                    assert proc.stdout is not None
+                    line = proc.stdout.readline().strip()
+                    if not line.isdigit():
+                        err = proc.stderr.read() if proc.stderr else ""
+                        self.fail(f"worker failed: {err}")
+                    ports.append(int(line))
+                self.assertEqual(len(ports), n_workers)
+                self.assertEqual(len(set(ports)), n_workers, f"Port collision across concurrent runners: {ports}")
+                self.assertTrue(all(base <= p <= base + 7 for p in ports))
+            finally:
+                for proc in procs:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                    if proc.stderr is not None:
+                        proc.stderr.close()
+                    proc.wait(timeout=5.0)
+
+            lock_dir = Path(tmp) / "masc-bench-ports"
+            remaining_locks = list(lock_dir.glob("*.lock")) if lock_dir.exists() else []
+            self.assertEqual(remaining_locks, [], f"Expected atexit lock cleanup, left: {remaining_locks}")
+
+    def test_isolated_masc_server_start_failure_cleans_up_proc_and_port_lock(self) -> None:
+        base = self._find_contiguous_free_range(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_patch = {
+                "TMPDIR": str(root / "tmp"),
+                "MASC_BENCH_PORT_MIN": str(base),
+                "MASC_BENCH_PORT_MAX": str(base + 3),
+            }
+            (root / "tmp").mkdir()
+
+            with (
+                mock.patch.dict(os.environ, env_patch),
+                mock.patch.object(IsolatedMascServer, "_promote_sandbox_image", return_value=None),
+            ):
+                # 1) HTTP 401 on /auth/session after Popen must terminate server and release port lock.
+                pid_401 = root / "pid_401.txt"
+                bin_401 = root / "fake_masc_401"
+                self._write_fake_masc_binary(bin_401, "auth_401", pid_401)
+                srv_401 = IsolatedMascServer(models=[], work_dir=root / "work_401", masc_binary=bin_401)
+                lock_401 = root / "tmp" / "masc-bench-ports" / f"{srv_401.port}.lock"
+                self.assertTrue(lock_401.is_file())
+                with self.assertRaises(RuntimeError) as ctx_401:
+                    srv_401.start(ready_timeout_sec=5.0)
+                self.assertIn("401", str(ctx_401.exception))
+                self.assertIsNone(srv_401._proc)
+                self.assertFalse(lock_401.exists(), "Port lockfile leaked after 401 start failure")
+                spawned_pid_401 = int(pid_401.read_text(encoding="utf-8").strip())
+                self.assertFalse(_is_pid_alive(spawned_pid_401), "Background masc process leaked after 401 failure")
+
+                # 2) HTTP 409 workspace mismatch on /health/ready fails fast, kills proc, releases lock.
+                pid_409 = root / "pid_409.txt"
+                bin_409 = root / "fake_masc_409"
+                self._write_fake_masc_binary(bin_409, "mismatch_409", pid_409)
+                srv_409 = IsolatedMascServer(models=[], work_dir=root / "work_409", masc_binary=bin_409)
+                lock_409 = root / "tmp" / "masc-bench-ports" / f"{srv_409.port}.lock"
+                t0 = time.monotonic()
+                with self.assertRaises(RuntimeError) as ctx_409:
+                    srv_409.start(ready_timeout_sec=15.0)
+                elapsed = time.monotonic() - t0
+                self.assertIn("409", str(ctx_409.exception))
+                self.assertLess(elapsed, 10.0, "409 workspace mismatch should fail fast without waiting timeout")
+                self.assertIsNone(srv_409._proc)
+                self.assertFalse(lock_409.exists(), "Port lockfile leaked after 409 mismatch")
+                spawned_pid_409 = int(pid_409.read_text(encoding="utf-8").strip())
+                self.assertFalse(_is_pid_alive(spawned_pid_409), "Background masc process leaked after 409 mismatch")
+
+                # 3) Happy path: verifies workspace headers on /health/ready + /auth/session and cleans up on stop().
+                pid_ok = root / "pid_ok.txt"
+                bin_ok = root / "fake_masc_ok"
+                self._write_fake_masc_binary(bin_ok, "ok", pid_ok)
+                srv_ok = IsolatedMascServer(models=[], work_dir=root / "work_ok", masc_binary=bin_ok)
+                lock_ok = root / "tmp" / "masc-bench-ports" / f"{srv_ok.port}.lock"
+                try:
+                    srv_ok.start(ready_timeout_sec=5.0)
+                    self.assertEqual(srv_ok._csrf_token, "tok-verified-123")
+                    self.assertTrue(lock_ok.is_file())
+                    init_rec = json.loads((srv_ok.base_path / "init_args.json").read_text(encoding="utf-8"))
+                    self.assertEqual(init_rec["args"], ["init", "--base-path", str(srv_ok.base_path)])
+                    self.assertFalse(init_rec["has_legacy_autonomous_env"])
+                    cfg_rec = json.loads((srv_ok.base_path / "config_set_args.json").read_text(encoding="utf-8"))
+                    self.assertIn("autonomous.enabled=false", cfg_rec["args"])
+                    self.assertFalse(cfg_rec["has_legacy_autonomous_env"])
+                    self.assertEqual(cfg_rec["runtime_toml_before_config"], "# seeded by fake masc init\n")
+                    self.assertFalse((srv_ok.config_dir / "prompts").exists())
+                    spawned_pid_ok = int(pid_ok.read_text(encoding="utf-8").strip())
+                    self.assertTrue(_is_pid_alive(spawned_pid_ok))
+                finally:
+                    srv_ok.stop()
+                self.assertIsNone(srv_ok._proc)
+                self.assertFalse(lock_ok.exists())
+                self.assertFalse(_is_pid_alive(spawned_pid_ok))
+
+    def test_model_with_unknown_window_stops_before_measuring(self) -> None:
+        fake = (
+            f"#!{sys.executable}\n"
+            "import json, pathlib, sys\n"
+            "request = json.loads(sys.stdin.read())\n"
+            "if sys.argv[2] == 'found':\n"
+            "    print(json.dumps({'revision': 'r1', 'accounts': [{'service': 'svc'}], 'default': 'd'}))\n"
+            "    sys.exit(0)\n"
+            "log = pathlib.Path(__file__).with_name('connects.jsonl')\n"
+            "with log.open('a') as out:\n"
+            "    out.write(json.dumps(request) + '\\n')\n"
+            "described = {c['model'] for c in request['changes'] if c['change'] == 'describe_model'}\n"
+            "steps = [s for c in request['changes'] if c['change'] == 'set_order' for s in c['steps']]\n"
+            "unknown = [s for s in steps if s['model'] != 'known' and s['model'] not in described]\n"
+            "print(json.dumps({'refusals': [{'code': 'unknown_window', **s} for s in unknown]}))\n"
+            "sys.exit(1 if unknown else 0)\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for models, refused in ((["svc:known"], None), (["svc:known", "svc:mystery"], "svc:mystery")):
+                root = Path(tmp) / str(len(models))
+                root.mkdir()
+                binary = root / "masc"
+                binary.write_text(fake, encoding="utf-8")
+                binary.chmod(0o755)
+                srv = IsolatedMascServer(models=models, work_dir=root / "work", masc_binary=binary)
+                try:
+                    srv.binary_path = binary
+                    if refused is None:
+                        srv._connect_models()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, refused):
+                            srv._connect_models()
+                    sent = (root / "connects.jsonl").read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(len(sent), 1, "a refused model must not be connected on a second try")
+                finally:
+                    srv.stop()
+
+    def test_prompt_override_parser_and_provider_input_capture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_md = root / "default.md"
+            override_md = root / "override.md"
+            default_md.write_text(
+                "---\ndescription: test\n---\n\n<keeper>\nOld preamble.\n</keeper>\n\n"
+                "### identity (vars: keeper_name) [primary: id]\nYou are {{keeper_name}}.\n\n"
+                "### workspace (vars: workspace_root)\nRoot: {{workspace_root}}\n",
+                encoding="utf-8",
+            )
+            override_md.write_text(
+                "---\ndescription: test\n---\n\n<keeper>\nNew upgraded preamble.\n</keeper>\n\n"
+                "### identity (vars: keeper_name) [primary: id]\nYou are {{keeper_name}}.\n\n"
+                "### workspace (vars: workspace_root)\nUpdated root: {{workspace_root}}\n",
+                encoding="utf-8",
+            )
+            preamble, slots = parse_keeper_md_slots(override_md.read_text(encoding="utf-8"))
+            self.assertEqual(preamble, "<keeper>\nNew upgraded preamble.\n</keeper>")
+            self.assertEqual(slots["identity"][0], ["keeper_name"])
+            self.assertEqual(slots["workspace"][0], ["workspace_root"])
+
+            payload = build_prompt_overrides_payload(override_md, default_md_path=default_md)
+            self.assertEqual(payload["schema_version"], 2)
+            by_key = {e["key"]: e for e in payload["overrides"]}
+            self.assertEqual(set(by_key.keys()), {"keeper", "keeper.workspace"})
+            self.assertEqual(by_key["keeper"]["value"], "<keeper>\nNew upgraded preamble.\n</keeper>")
+            self.assertEqual(by_key["keeper.workspace"]["template_variables"], ["workspace_root"])
+
+            # Verify real repo config/prompts/keeper.md parses cleanly with all expected slots
+            repo_keeper = Path(__file__).resolve().parents[3] / "config" / "prompts" / "keeper.md"
+            repo_preamble, repo_slots = parse_keeper_md_slots(repo_keeper.read_text(encoding="utf-8"))
+            self.assertIn("<keeper>", repo_preamble)
+            self.assertIn("identity", repo_slots)
+            self.assertEqual(repo_slots["identity"][0], ["keeper_name"])
+
+            # Verify provider-inputs capture copies jsonl + system_prompt blob + summary
+            cap_dir = root / "captured"
+            fake_bin = root / "fake_masc"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            srv = IsolatedMascServer(
+                models=[],
+                work_dir=root / "work",
+                masc_binary=fake_bin,
+                prompt_override_path=override_md,
+                extra_deny_tools=["Execute", "masc_board_post"],
+                disable_skills=True,
+                capture_provider_inputs_dir=cap_dir,
+            )
+            self.assertTrue(srv.disable_skills)
+            try:
+                sha = "a" * 64
+                blob_dir = srv.base_path / ".masc" / "tool_blobs" / sha[:2]
+                blob_dir.mkdir(parents=True, exist_ok=True)
+                (blob_dir / sha).write_text("<system>\nNew upgraded preamble.\n</system>", encoding="utf-8")
+                pi_dir = srv.base_path / ".masc" / "keepers" / "k1" / "provider-inputs" / "2026-12"
+                pi_dir.mkdir(parents=True, exist_ok=True)
+                (pi_dir / "31.jsonl").write_text(
+                    json.dumps(
+                        {
+                            "system_prompt": {
+                                "bytes": 42,
+                                "content_ref": f"[masc:blob sha256={sha} bytes=42 mime=text/plain]",
+                            },
+                            "tool_schemas": [
+                                {"index": 0, "name": "env_exec", "artifact": {"bytes": 495}},
+                            ],
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                srv._capture_provider_inputs("k1")
+                summary = json.loads((cap_dir / "k1" / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["system_prompt_bytes"], 42)
+                self.assertEqual(summary["system_prompt_sha256"], sha)
+                self.assertEqual(summary["tool_schema_count"], 1)
+                self.assertEqual(summary["tool_schema_bytes"], 495)
+                self.assertIn("New upgraded preamble.", (cap_dir / "k1" / f"system_prompt_{sha[:12]}.txt").read_text(encoding="utf-8"))
+            finally:
+                srv.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

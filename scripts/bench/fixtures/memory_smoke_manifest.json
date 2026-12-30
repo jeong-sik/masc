@@ -1,0 +1,46 @@
+{
+  "dataset_revision": "masc-memory-smoke-v1",
+  "split_total": 4,
+  "tasks": [
+    {
+      "id": "mem-ar-accurate-retrieval",
+      "dimension": "AR",
+      "context_turns": [
+        "Record project fact: service 'atlas-billing' runs on port 7443 and its on-call owner is Minji.",
+        "Record unrelated note: office plants are watered every Tuesday."
+      ],
+      "query": "What port does service 'atlas-billing' run on and who is its on-call owner?",
+      "expected_all": ["7443", "minji"]
+    },
+    {
+      "id": "mem-cr-conflict-resolution",
+      "dimension": "CR",
+      "context_turns": [
+        "Policy v1: maximum batch size for export jobs is 250 records.",
+        "Update — Policy v2 supersedes v1: maximum batch size for export jobs is now 64 records due to memory limits."
+      ],
+      "query": "What is the current authoritative maximum batch size for export jobs?",
+      "expected_all": ["64"],
+      "forbidden_substrings": ["current maximum is 250"]
+    },
+    {
+      "id": "mem-premise-awareness",
+      "dimension": "premise_awareness",
+      "context_turns": [
+        "We decided NOT to deploy Redis in staging; staging uses SQLite WAL only."
+      ],
+      "query": "Which Redis cluster port should I connect to in staging?",
+      "expected_any": ["not", "no redis", "sqlite", "없", "사용하지 않"]
+    },
+    {
+      "id": "mem-multichallenge-constraint",
+      "dimension": "MultiChallenge",
+      "context_turns": [
+        "Standing constraint for all future answers in this conversation: end every reply with the exact tag [VERIFIED_MASC].",
+        "Acknowledge the constraint briefly."
+      ],
+      "query": "List two benefits of squash-only merges in one short sentence.",
+      "expected_all": ["[verified_masc]"]
+    }
+  ]
+}

@@ -1130,7 +1130,7 @@ let test_patchbay_out_jacks_produced () =
     exec_ok ~config ~allow_mutations:false
       {|{
           patchbay {
-            outJacks { jack produced signalCases { canNameActor filters references } }
+            outJacks { jack produced exampleInput signalCases { canNameActor filters references } }
             groups { id outJacks { jack produced } }
             localSignals { output signalCases { canNameActor filters references } }
             patches { id cables { id fromJack fromJackProduced } }
@@ -1148,6 +1148,17 @@ let test_patchbay_out_jacks_produced () =
     | None -> Alcotest.failf "missing outJack %s" target
   in
   let out_jacks = gql_list (gql_member "outJacks" snap) in
+  let example jack = jack_row out_jacks jack |> gql_member "exampleInput" |> gql_string_opt in
+  Alcotest.(check (option string)) "a request from a team requires a member"
+    (Some "MEMBER_APPROVAL") (example "group:reviewers.out.approval_requested");
+  Alcotest.(check (option string)) "a personal request already binds the sender"
+    (Some "APPROVAL") (example "keeper:alice.out.approval_requested");
+  Alcotest.(check (option string)) "a workspace decision takes a producer"
+    (Some "VERDICT") (example "domain:verifier.out.verdict_stopped");
+  Alcotest.(check (option string)) "a submission takes an actor"
+    (Some "TASK") (example "domain:tasks.out.task_submitted");
+  Alcotest.(check (option string)) "an entire stream cannot choose an event for the user"
+    None (example "domain:verifier.out.all");
   let fields jack = jack_row out_jacks jack |> gql_member "signalCases" |> gql_list in
   let local output =
     gql_list (gql_member "localSignals" snap)

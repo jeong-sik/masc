@@ -84,18 +84,9 @@ let example scene (source : F.out_jack) =
   | Some (For_task make) -> make ~actor:(Some member) ~goal
   | Some (For_verdict make) -> make ~producer:(Some member) ~goal
   | Some (For_work make | For_check make) -> make ~keeper_name:sender ~goal
-  | Some (For_member make) -> (
-      match make ~keeper_name:sender with
-      | P.Approval_moved approval ->
-          (* A tool request made while processing the contract. The unlinked
-             and unread controls below keep this same Task and request. *)
-          P.Approval_moved
-            { approval with task = Some ("contract-review", P.Goals_linked [scene.goal_id]) }
-      | Keeper_turn_closed _ as turn -> turn
-      | Task_moved _ | Verdict_given _ | Tool_settled _ | Schedule_due _
-      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
-      | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _
-      | Check_finished _ -> failwith "Unexpected group member event")
+  | Some (For_member make) -> make ~keeper_name:sender
+  | Some (For_approval make) -> make ~tool_name:None ~goal
+  | Some (For_member_approval make) -> make ~keeper_name:sender ~tool_name:None ~goal
   | Some (For_schedule _) | None ->
       failwith ("No independent example for " ^ F.out_jack_to_string source)
 
@@ -129,17 +120,27 @@ let observation (decision : Engine.dispatched_effect) =
   let cables = List.map (fun id -> `String id) (Engine.effect_cables decision) in
   `Assoc (("kind", `String kind) :: ("cables", `List cables) :: receiver)
 
-let decide ~owner {rosters; pending; eval_gate; goal_id = _} patch event =
-  let decisions = Engine.step_trigger ~patches:[patch] ~rosters
-    ~owner_of_subject:(fun ~subject_key:_ -> owner)
-    ~eval_gate ~group_scan:(scan rosters pending)
-    ~goal_links:(P.goal_links event) (P.envelope event)
+let decide ~source ~owner {rosters; pending; eval_gate; goal_id = _} (patch : T.patch_doc) event =
+  let run (type answer) (step : answer Engine.routing_step) : answer =
+    step ~patches:[patch] ~rosters ~owner_of_subject:(fun ~subject_key:_ -> owner)
+      ~eval_gate ~group_scan:(scan rosters pending)
+      ~goal_links:(P.goal_links event) (P.envelope event)
   in
-  `List (List.map observation decisions)
+  let decisions = run Engine.step_trigger in
+  let preview = run (Engine.preview_step ~source) in
+  let observed = List.map observation decisions in
+  if not (List.equal Yojson.Safe.equal observed (List.map observation preview.effects)) then
+    failwith ("Explaining the trial changed delivery in " ^ patch.id);
+  let affected = List.concat_map Engine.effect_cables decisions in
+  List.iter (fun (id, (_ : Engine.skip_reason)) ->
+    if not patch.enabled || List.mem id affected
+       || not (List.exists (fun (c : Patchbay_signal.cable) -> String.equal id c.id) patch.cables)
+    then failwith ("Invalid skip in " ^ patch.id ^ " on " ^ id)) preview.skipped;
+  `List observed
 
 let trial ~owner scene (draft : T.patch_doc) address =
-  let decide = decide ~owner scene in
   let source = or_fail address (F.parse_out_jack address) in
+  let decide = decide ~source:source.owner ~owner scene in
   let event = example scene source in
   let envelope = P.envelope event in
   if not (Patchbay_signal.out_port_matches_fact source.port envelope.fact

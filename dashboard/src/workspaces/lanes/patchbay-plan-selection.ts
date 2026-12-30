@@ -10,8 +10,9 @@ import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { GoalItem } from '../work/types'
 import { readCheckedSelection, selectedDraft, type CheckedPlan, type CheckedSelection } from './patchbay-plan'
 import { ConnectionChanges } from './patchbay-plan-diff'
-import { trialInput } from './patchbay-trial-input'
-import { outcomes } from './patchbay-trial-outcomes'
+import { trialInput, type TrialCatalog } from './patchbay-trial-input'
+import { Endpoint } from './recipes/endpoint'
+import { outcomes, stopReasons, trialFilter } from './patchbay-trial-outcomes'
 
 interface SelectionProps {
   readonly plan: CheckedPlan
@@ -19,7 +20,7 @@ interface SelectionProps {
   readonly runtimeId: string
   readonly revision: string | null
   readonly groups: ReadonlyMap<string, string>
-  readonly keepers: readonly string[]
+  readonly catalog: TrialCatalog
   readonly goals: readonly GoalItem[]
   readonly planner: PatchPlanner
   readonly view: NonNullable<PatchbayTransport['viewDraft']>
@@ -38,13 +39,15 @@ function TrialResult({ checked, groups }: {
   const { patch, sample } = checked
   if (!sample) return null
   const utilities = new Map(patch.utilities.map(u => [u.id, u]))
-  const paths = new Map(patch.cables.map(c => [c.id, describeCableFlow(c, groups, utilities)]))
+  const paths = new Map(patch.cables.map(c => [
+    c.id, [describeCableFlow(c, groups, utilities), trialFilter(c)].filter(Boolean).join(' · '),
+  ] as const))
   return html`
     <section className="pb-plan-trial" aria-label="가상 사건 결과">
       <strong>${shortJackLabel(sample.from, groups)} · 시험 결과</strong>
-      ${(sample.actor || sample.producer || sample.goalId) && html`
+      ${(sample.actor || sample.producer || sample.toolName || sample.goalId) && html`
         <p>${[sample.actor && 'Keeper ' + sample.actor, sample.producer && '작업한 Keeper ' + sample.producer,
-          sample.goalId && 'Goal ' + sample.goalId].filter(Boolean).join(' · ')}</p>
+          sample.toolName && '도구 ' + sample.toolName, sample.goalId && 'Goal ' + sample.goalId].filter(Boolean).join(' · ')}</p>
       `}
       ${sample.effects.length === 0 ? html`<p>이 조건에서 전달될 연결이 없습니다.</p>` : html`
         <ul>
@@ -54,6 +57,13 @@ function TrialResult({ checked, groups }: {
               ${effect.cables.map(id => html`<p key=${id}>${paths.get(id)}</p>`)}
               ${effect.kind === 'wake' && effect.cables.length > 1 && html`<p>같은 수신자에게 한 번만 보냅니다.</p>`}
             </li>
+          `)}
+        </ul>
+      `}
+      ${!!sample.skipped?.length && html`
+        <ul>
+          ${sample.skipped.map(({ cable, reason }) => html`
+            <li key=${cable} data-skip=${reason}><b>${stopReasons[reason]}</b><p>${paths.get(cable)}</p></li>
           `)}
         </ul>
       `}
@@ -68,11 +78,12 @@ type Step =
   | { page: 'result'; checked: CheckedSelection; requested: PlanSample | null }
 
 export function PlanSelection(props: SelectionProps) {
-  const { plan, keepers, goals, groups, problem } = props
+  const { plan, catalog, goals, groups, problem } = props
   const [selected, select] = useState(() => new Set(plan.sources.keys()))
   const [from, pick] = useState('')
   const [keeper, setKeeper] = useState('')
   const [goal, setGoal] = useState('')
+  const [tool, setTool] = useState('')
   const [step, move] = useState<Step>({ page: 'choose' })
   const checked = step.page === 'result' ? step.checked : null
   const trial = step.page === 'trial'
@@ -95,13 +106,11 @@ export function PlanSelection(props: SelectionProps) {
   const direct = new Set<string>(step.page === 'trial' ? step.selection.patch.cables.map(c => c.fromJack) : [])
   const chosen = trial ? plan.examples.find(choice => choice.from === from) : undefined
   const context = chosen?.context
-  const { owner, workspaceVerdict, note, sampleFor } = trialInput(from)
-  const worker = context === 'work' ? owner : null
-  const fixed = worker?.kind === 'keeper' ? worker.name : null
-  const performer = fixed ?? keeper
-  const requiredActor = context === 'check' || context === 'member' || context === 'work'
-  const complete = !trial || (!!chosen && (performer ? keepers.includes(performer) : !requiredActor)
-    && (goal ? goals.some(g => g.id === goal) : context !== 'goal'))
+  const { approval, requiredActor, chooseActor, fixedWorker, choices, keeperLabel, canScope, note, sampleFor } =
+    trialInput(from, context, catalog)
+  const performer = fixedWorker ?? keeper
+  const complete = !trial || (!!chosen && (performer ? choices.includes(performer) : !requiredActor)
+    && (!tool || catalog.tools.includes(tool)) && (goal ? goals.some(g => g.id === goal) : context !== 'goal'))
   const all = selected.size === plan.sources.size
   const used = new Set<string>()
   const cited = new Set<string>()
@@ -137,7 +146,7 @@ export function PlanSelection(props: SelectionProps) {
   const check = () => {
     if (locked || !selected.size || !complete || step.page === 'result') return
     const selection = (step.page === 'trial' ? step.selection : selectedDraft(plan, selected)).patch
-    const sample = chosen ? sampleFor(performer, goal) : null
+    const sample = chosen ? sampleFor(performer, goal, tool) : null
     report(null)
     const fail = (cause: ApiError | string) => {
       if (typeof cause === 'string') report(cause)
@@ -198,7 +207,7 @@ export function PlanSelection(props: SelectionProps) {
         <section className="pb-plan-trial" aria-label="가상 사건">
           <label>시험할 사건
             <select disabled=${locked} value=${from} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
-              report(null); pick(e.currentTarget.value); setKeeper(''); setGoal('')
+              report(null); pick(e.currentTarget.value); setKeeper(''); setGoal(''); setTool('')
             }}>
               <option value="">사건을 선택하세요</option>
               ${plan.examples.map(example => html`<option key=${example.from} value=${example.from}>
@@ -206,23 +215,27 @@ export function PlanSelection(props: SelectionProps) {
               </option>`)}
             </select>
           </label>
-          ${(context === 'task' || requiredActor || context === 'goal') && html`
+          ${(chooseActor || canScope || context === 'goal') && html`
             <div className="pb-plan-trial-fields">
-              ${fixed ? html`<p>작업한 Keeper · ${fixed}</p>` : (context === 'task' || requiredActor) && html`
-                <label>${context === 'check' ? '검사를 시작한 Keeper' : context === 'member' ? '사건을 보낸 그룹 멤버'
-                  : context === 'work' || workspaceVerdict ? '작업한 Keeper' : '행위자'}
+              ${fixedWorker ? html`<p>작업한 Keeper · ${fixedWorker}</p>` : chooseActor && html`
+                <label>${keeperLabel}
                   <select disabled=${locked} value=${keeper}
                     onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setKeeper(e.currentTarget.value) }}>
                     <option value="">${requiredActor ? 'Keeper 선택' : 'Keeper 지정 안 함'}</option>
-                    ${keepers.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
+                    ${choices.map(name => html`<option key=${name} value=${name}>${name}</option>`)}
                   </select>
                 </label>
               `}
-              ${(context === 'task' || context === 'check' || context === 'work' || context === 'goal') && html`
+              ${approval && html`
+                <${Endpoint} label="승인 요청 도구" id="pb-plan-trial-tool" disabled=${locked}
+                  choices=${catalog.tools.map(value => ({ value, label: value }))} value=${tool} empty="가상 도구"
+                  onPick=${(value: string) => { report(null); setTool(value) }} />
+              `}
+              ${(canScope || context === 'goal') && html`
                 <label>${context === 'goal' ? '사건이 생긴 Goal' : '연결된 Goal'}
                   <select disabled=${locked} value=${goal}
                     onChange=${(e: ChangeEvent<HTMLSelectElement>) => { report(null); setGoal(e.currentTarget.value) }}>
-                    <option value="">${context === 'goal' ? 'Goal 선택' : '연결 없음'}</option>
+                    <option value="">${context === 'goal' ? 'Goal 선택' : approval ? '작업 연결 없음' : '연결 없음'}</option>
                     ${goals.map(item => html`<option key=${item.id} value=${item.id}>${item.title} · ${item.id}</option>`)}
                   </select>
                 </label>
@@ -262,7 +275,7 @@ export function PlanSelection(props: SelectionProps) {
             : '검사한 변경만 초안으로 옮깁니다. 저장은 랙에서 따로 합니다.'}</p>`
           : html`<p>${!selected.size ? '검사할 변경을 선택하세요.'
             : trial && !chosen ? '시험할 사건을 선택하세요. 실제 신호는 보내지 않습니다.'
-            : !complete ? '사건에 필요한 Keeper나 Goal을 선택하세요.'
+            : !complete ? '사건에 필요한 Keeper와 목표, 도구 선택을 확인하세요.'
             : '모델을 호출하거나 실제 신호를 보내지 않습니다.'}</p>`}
       </div>
       ${checked ? html`

@@ -43,7 +43,7 @@
   border-radius: var(--radius-sm);
   background: var(--pb-chassis-bg);
 }
-.pb-version-results [data-effect] {
+.pb-version-results :is([data-effect], [data-skip]) {
   padding-top: var(--sp-2);
   margin-top: var(--sp-2);
   border-top: 1px solid var(--pb-hairline);

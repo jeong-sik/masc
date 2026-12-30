@@ -490,8 +490,8 @@ let of_task_work ~event_id ~task_id ~(work : Patchbay_task_input.work)
   | Rejected_with_flaws { producer; progress } ->
       decided producer S.Verdict_rejected (Some progress)
 
-let task_moves =
-  Created :: Submitted None
+let task_moves verification_id =
+  Created :: Submitted verification_id
   :: List.map
        (fun transition -> Transitioned transition)
        [
@@ -567,7 +567,44 @@ type example =
   | For_goal of (goal_id:string -> t)
   | For_check of (keeper_name:string -> goal:string option -> t)
   | For_member of (keeper_name:string -> t)
+  | For_approval of (tool_name:string option -> goal:string option -> t)
+  | For_member_approval of
+      (keeper_name:string -> tool_name:string option -> goal:string option -> t)
   | For_schedule of (keeper_name:string -> t)
+
+type example_input =
+  | Fixed_input
+  | Task_input
+  | Verdict_input
+  | Work_input
+  | Goal_input
+  | Check_input
+  | Member_input
+  | Approval_input
+  | Member_approval_input
+[@@deriving enumerate]
+
+let example_input = function
+  | Fixed _ | For_schedule _ -> Fixed_input
+  | For_task _ -> Task_input
+  | For_verdict _ -> Verdict_input
+  | For_work _ -> Work_input
+  | For_goal _ -> Goal_input
+  | For_check _ -> Check_input
+  | For_member _ -> Member_input
+  | For_approval _ -> Approval_input
+  | For_member_approval _ -> Member_approval_input
+
+let example_input_name = function
+  | Fixed_input -> "fixed"
+  | Task_input -> "task"
+  | Verdict_input -> "verdict"
+  | Work_input -> "work"
+  | Goal_input -> "goal"
+  | Check_input -> "check"
+  | Member_input -> "member"
+  | Approval_input -> "approval"
+  | Member_approval_input -> "member_approval"
 
 (* Choose by the same facts and ports as [produces], never by parsing a
    printable address. Multi-event outputs need a concrete event instead. *)
@@ -582,6 +619,8 @@ let example (jack : FC.out_jack) =
       | For_verdict make -> make ~producer:None ~goal:None
       | For_goal make -> make ~goal_id:event_id
       | For_check make | For_work make -> make ~keeper_name:event_id ~goal:None
+      | For_approval make -> make ~tool_name:None ~goal:None
+      | For_member_approval make -> make ~keeper_name:event_id ~tool_name:None ~goal:None
       | For_member make | For_schedule make -> make ~keeper_name:event_id
     in
     S.out_port_matches_fact jack.port (envelope event).fact
@@ -593,8 +632,10 @@ let example (jack : FC.out_jack) =
     | [] | _ :: _ :: _ -> None
   in
   let port = FC.equal_out_port jack.port in
-  let approval moment ~keeper_name =
-    Approval_moved {approval_id = event_id; keeper_name; tool_name = event_id; moment; task = None}
+  let approval moment ~keeper_name ~tool_name ~goal =
+    let tool_name = Option.value tool_name ~default:event_id in
+    let task = Option.map (fun id -> (task_id, Goals_linked [ id ])) goal in
+    Approval_moved {approval_id = event_id; keeper_name; tool_name; moment; task}
   in
   let work move ~actor ~goal =
     Task_moved {event_id; task_id; move; goals = goals goal; revision_digest; actor}
@@ -613,7 +654,7 @@ let example (jack : FC.out_jack) =
   if port FC.Out_all || port FC.Out_goal_phase_changed then None
   else match jack.owner with
   | FC.Mod_tasks ->
-      one (fun move -> For_task (work move)) task_moves
+      one (fun move -> For_task (work move)) (task_moves (Some event_id))
   | Mod_verifier ->
       one (fun decision -> For_verdict (verdict decision)) decisions
   | Mod_goal scope ->
@@ -623,7 +664,8 @@ let example (jack : FC.out_jack) =
           | FC.All_goals -> For_goal make
           | Specific_goal goal_id -> Fixed (make ~goal_id)) goal_moves
   | (Mod_keeper _ | Mod_group _) when port FC.Out_task_created || port FC.Out_task_submitted ->
-      one (fun move -> For_work (fun ~keeper_name -> work move ~actor:(Some keeper_name))) task_moves
+      one (fun move -> For_work (fun ~keeper_name -> work move ~actor:(Some keeper_name)))
+        (task_moves (Some event_id))
   | (Mod_keeper _ | Mod_group _) when port FC.Out_verdict_approved || port FC.Out_verdict_rejected
                                     || port FC.Out_verdict_stopped ->
       one (fun decision -> For_work (fun ~keeper_name ->
@@ -631,14 +673,14 @@ let example (jack : FC.out_jack) =
   | Mod_keeper keeper_name when port FC.Out_turn_closed ->
       single (Fixed (Keeper_turn_closed {event_id; keeper_name}))
   | Mod_keeper keeper_name ->
-      one (fun moment -> Fixed (approval moment ~keeper_name)) S.all_of_approval_moment
+      one (fun moment -> For_approval (approval moment ~keeper_name)) S.all_of_approval_moment
   | Mod_group group when port FC.Out_group_all_idle ->
       Some (Fixed (Group_all_idle {event_id; group_id = group}))
   | Mod_group _ when port FC.Out_turn_closed ->
       single (For_member (fun ~keeper_name -> Keeper_turn_closed {event_id; keeper_name}))
   | Mod_group _ when port FC.Out_approval_requested || port FC.Out_approval_approved
                      || port FC.Out_approval_rejected ->
-      one (fun moment -> For_member (approval moment)) S.all_of_approval_moment
+      one (fun moment -> For_member_approval (approval moment)) S.all_of_approval_moment
   | Mod_group group ->
       one (fun ending -> For_check (fun ~keeper_name ~goal ->
           Check_finished {
@@ -731,7 +773,7 @@ let witness_events slug =
                  revision_digest = witness;
                  actor = Some witness;
                })
-           (Submitted (Some witness) :: task_moves);
+           (Submitted None :: task_moves (Some witness));
          List.map
            (fun (verdict, flaw_progress) ->
              Verdict_given

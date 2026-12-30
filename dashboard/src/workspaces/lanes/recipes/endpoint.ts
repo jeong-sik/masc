@@ -42,7 +42,8 @@ export function audiences(recipients: readonly Target[], { scope, now }: Guidanc
 
 /** Filters only narrow the menu. They never assign a jack, clear a selection
  * or turn a selection that disappeared on a reread into the first match. */
-export function Endpoint({ label, id, choices, value, onPick, empty, filters }: {
+export function Endpoint({ label, id, choices, value, onPick, empty, filters, disabled = false }: {
+  readonly disabled?: boolean
   readonly label: string
   readonly empty?: string
   readonly id: string
@@ -66,7 +67,7 @@ export function Endpoint({ label, id, choices, value, onPick, empty, filters }: 
     || [item.label, item.value].some(text => text.normalize().toLowerCase().includes(term)))
   const lost = !!value && !picked
   const tab = ({ key, name, items }: Filter) => html`
-    <button type="button" key=${key} className="pb-btn" aria-pressed=${(current?.key ?? 'any') === key}
+    <button type="button" disabled=${disabled} key=${key} className="pb-btn" aria-pressed=${(current?.key ?? 'any') === key}
       data-testid=${`setup-${filters?.prefix}-${key}`} onClick=${() => { narrow(key); setQuery('') }}>
       ${name} ${items.length}
     </button>
@@ -87,7 +88,7 @@ export function Endpoint({ label, id, choices, value, onPick, empty, filters }: 
       `}
       <label>
         <span>${label}</span>
-        <select value=${value} name=${id} data-testid=${id} disabled=${!candidates.length && !empty}
+        <select value=${value} name=${id} data-testid=${id} disabled=${disabled || (!candidates.length && !empty)}
           aria-invalid=${lost} onChange=${(e: Change) => { onPick(e.currentTarget.value); setQuery('') }}>
           <option value="">${empty ?? (candidates.length ? '선택하세요' : '사용 가능한 항목 없음')}</option>
           ${lost && html`<option value=${value} disabled>목록에서 사라짐 · 다시 선택</option>`}
@@ -95,7 +96,7 @@ export function Endpoint({ label, id, choices, value, onPick, empty, filters }: 
         </select>
       </label>
       ${(candidates.length > 8 || query !== '') && html`
-        <input type="search" aria-label=${`${label} 목록 좁히기`} placeholder="이름이나 ID로 목록 좁히기"
+        <input type="search" disabled=${disabled} aria-label=${`${label} 목록 좁히기`} placeholder="이름이나 ID로 목록 좁히기"
           value=${query} onChange=${(e: Input) => setQuery(e.currentTarget.value)} />
         ${term && !visible.some(item => item.value !== value) && html`<small role="status">다른 일치 항목 없음</small>`}
       `}

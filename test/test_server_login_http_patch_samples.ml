@@ -60,6 +60,9 @@ let exercise_example (case : Cases.case) (cable : Patchbay_signal.cable) =
     | Some (For_check make) -> make ~keeper_name:"checker" ~goal:None
     | Some (For_work make) -> make ~keeper_name:worker ~goal:None
     | Some (For_member make) -> make ~keeper_name:worker
+    | Some (For_approval make) -> make ~tool_name:None ~goal:None
+    | Some (For_member_approval make) ->
+        make ~keeper_name:worker ~tool_name:None ~goal:None
     | Some (For_schedule make) ->
         let id = Option.get (F.schedule_id_of_module_addr jack.owner) in
         make ~keeper_name:(List.assoc id case.schedule_targets)

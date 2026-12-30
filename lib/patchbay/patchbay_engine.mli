@@ -272,7 +272,20 @@ val heard_at :
   Patchbay_first_class.module_addr list
 (** Ordered deduplicated module addresses where [trigger_envelope] is heard. *)
 
-type step =
+type skip_reason =
+  | Actor_excluded
+  | Goal_mismatch
+  | Tool_mismatch
+  | Reference_missing
+  | Filter_mismatch
+  | Branch_mismatch
+
+type preview = {
+  effects : dispatched_effect list;
+  skipped : (string * skip_reason) list;
+}
+
+type 'result routing_step =
   patches:Patchbay_toml.patch_doc list ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
@@ -288,7 +301,15 @@ type step =
   ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
-  dispatched_effect list
+  'result
+
+type step = dispatched_effect list routing_step
+
+val preview_step : source:Patchbay_first_class.module_addr -> preview routing_step
+(** Run [step_trigger] on one draft, also reporting cable ids skipped by
+    actor exclusion, a filter or a Switch. Only report a path heard at the
+    requested source. Probes of possible deliveries and unrelated sources
+    never produce evidence. A skip is not a dispatch or a receipt. *)
 
 val step_trigger : step
 (** Deterministically route an incoming [trigger_envelope] across all enabled

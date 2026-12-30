@@ -282,7 +282,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (m : Graphql_patchbay_groups.group_member_view) -> m.Graphql_patchbay_groups.member_status)
         ]
   in
-  let signal_cases, local_signals = Graphql_patchbay_signals.fields () in
+  let signal_cases, example_input, local_signals = Graphql_patchbay_signals.fields () in
   let out_jack_typ =
     Schema.obj "PatchbayOutJack"
       ~fields:
@@ -296,6 +296,7 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (j : Offered_jacks.out_jack_view) -> j.produced)
         ; signal_cases
+        ; example_input
         ]
   in
   let out_jack_list_typ =

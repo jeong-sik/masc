@@ -2,10 +2,10 @@ import { html } from '../../../lib/html'
 import type { PlanEffect, Rehearsal, TrialResult } from '../../../api/patchbay-plan-wire'
 import { parseGate, gateText, type Gate } from '../../../patchbay/patchbay-gate'
 import {
-  humanGateLabel, parseFilterExpr, parseInJack, parseOutJack, receiverLabel, shortJackLabel,
+  humanGateLabel, parseOutJack, receiverLabel, shortJackLabel,
   type PatchbayCable,
 } from '../../../patchbay/patchbay-model'
-import { outcomes } from '../patchbay-trial-outcomes'
+import { outcomes, stopReasons, trialFilter } from '../patchbay-trial-outcomes'
 import { sampleBranch, type Ports } from './ports'
 import type { Composition, RecipientField } from './wiring'
 
@@ -22,13 +22,13 @@ export function TrialRoute({ cable, composition, ports, repair }: {
   const names = ports.names
   const utilities = new Map(composition.patch.utilities.map(u => [u.id, u]))
   const guard = cable.gate && parseGate(cable.gate)
-  const scope = parseFilterExpr(cable.whenFilter)
+  const filter = trialFilter(cable)
   const role = composition.labels.get(cable.id) ?? '기존 연결'
   return html`
     <span className="pb-trial-route">
       <strong>${role} → ${receiverLabel(cable, names, utilities)}</strong>
       <small>${shortJackLabel(cable.fromJack, names, utilities)}
-        ${scope.kind === 'goal' && ` · 목표 ${scope.value} 범위`}
+        ${filter && ` · ${filter}`}
         ${guard && ` · ${gateLabel(guard, ports)}`}
       </small>
       ${repair && html`<button type="button" className="pb-btn" aria-label=${role + ' ' + repair.label}
@@ -50,36 +50,30 @@ function column(sample: TrialResult) {
       byCable.set(id, list)
     }
   }
-  return { sample, byCable }
+  const skipped = new Map(sample.skipped?.map(row => [row.cable, row.reason] as const))
+  return { byCable, skipped }
 }
 
-function Decision({ result, cable, title, ports, split }: {
-  readonly result: ReturnType<typeof column>; readonly cable: PatchbayCable; readonly title: string; readonly ports: Ports
+function Decision({ result, cable, title, split }: {
+  readonly result: ReturnType<typeof column>; readonly cable: PatchbayCable; readonly title: string
   readonly split: Composition['verdictSplit']
 }) {
   const effects = result.byCable.get(cable.id)
   const counts = new Map<PlanEffect['kind'], number>()
   for (const effect of effects ?? []) counts.set(effect.kind, (counts.get(effect.kind) ?? 0) + 1)
   const output = parseOutJack(cable.fromJack)
-  const arm = split && output?.owner.kind === 'utility' && output.owner.id === split.id
-    && output.port.kind === 'switch_branch' ? output.port.branch : null
-  const input = arm && split ? split.input : cable
-  const filter = parseFilterExpr(input.whenFilter)
-  const { sample } = result
-  const target = parseInJack(cable.toJack)?.target
-  const source = parseOutJack(sample.from)
-  const branch = sampleBranch(sample.from, ports)
-  const direct = input.fromJack === sample.from || (input.fromJack === ports.verdictSource && branch !== null)
-  const excluded = direct && ports.readSignal(sample.from, undefined, input.whenFilter)?.canNameActor
-    && cable.excludeActor && target?.kind === 'keeper' && target.name === sample.actor
-  const scope = direct && source?.port.kind !== 'goal_event' && filter.kind === 'goal' && filter.value !== sample.goalId
-  const otherBranch = arm && branch && arm !== branch && result.byCable.get(input.id)?.some(e => e.kind === 'forward')
+  // A stopped input never evaluates the Switch. Distinguish that upstream
+  // stop from a branch that the engine actually evaluated and did not take.
+  const input = split && output?.owner.kind === 'utility' && output.owner.id === split.id
+    && output.port.kind === 'switch_branch' ? split.input : null
+  const own = result.skipped.get(cable.id)
+  const upstream = input ? result.skipped.get(input.id) : undefined
+  const reason = own ?? upstream
   return html`
     <div className="pb-trial-decision">
       <small>${title}</small>
-      ${!effects && html`<span data-effect=${scope ? 'outside' : otherBranch ? 'other' : excluded ? 'excluded' : 'none'}>
-        ${scope ? '목표 범위 밖' : otherBranch ? '다른 판정 분기' : excluded ? '작성자 제외' : '전달 결정 없음'}
-      </span>`}
+      ${!effects && (reason ? html`<span data-skip=${reason}>${!own && '입력 연결에서 멈춤 · '}${stopReasons[reason]}</span>`
+        : html`<span data-effect="none">전달 결정 없음</span>`)}
       ${[...counts].map(([kind, count]) => html`
         <b key=${kind} data-effect=${kind} className=${held.has(kind) ? 'pb-recipe-warn' : 'pb-trial-next'}>
           ${outcomes[kind]}${count > 1 ? ` · ${count}건` : ''}
@@ -106,6 +100,7 @@ export function TrialReport({ answer, composition, ports, revise }: {
   const visible = composition.patch.cables.filter(c => {
     const owner = parseOutJack(c.fromJack)?.owner
     return selected(c) || primary.byCable.has(c.id) || other?.byCable.has(c.id)
+      || primary.skipped.has(c.id) || other?.skipped.has(c.id)
       || (owner?.kind === 'utility' && owner.id === split?.id)
   })
   const title = answer.sample.goalId ? `목표 ${answer.sample.goalId}` : '선택한 사건'
@@ -126,6 +121,7 @@ export function TrialReport({ answer, composition, ports, revise }: {
   return html`
     <section className="pb-trial-results" aria-label="서버의 경로 판정" data-testid="recipe-trial-results">
       <h4>${shortJackLabel(answer.sample.from, ports.names)} · ${other ? '연결된 목표만 바꾼 결과' : '서버의 경로 판정'}</h4>
+      ${answer.sample.toolName && html`<p>승인 요청 도구 · ${answer.sample.toolName}</p>`}
       ${visible.some(c => !selected(c) && parseOutJack(c.fromJack)?.owner.kind !== 'utility') && html`
         <p className="pb-recipe-warn">같은 사건을 듣는 다른 출력의 연결도 있습니다.</p>
       `}
@@ -133,8 +129,8 @@ export function TrialReport({ answer, composition, ports, revise }: {
         <div className="pb-trial-row" key=${cable.id} data-cable=${cable.id}>
           <${TrialRoute} cable=${cable} composition=${composition} ports=${ports} repair=${repair(cable.id)} />
           <div className="pb-trial-pair">
-            <${Decision} title=${title} result=${primary} cable=${cable} ports=${ports} split=${split} />
-            ${other && html`<${Decision} title="목표 연결 없음" result=${other} cable=${cable} ports=${ports} split=${split} />`}
+            <${Decision} title=${title} result=${primary} cable=${cable} split=${split} />
+            ${other && html`<${Decision} title="목표 연결 없음" result=${other} cable=${cable} split=${split} />`}
           </div>
         </div>
       `)}

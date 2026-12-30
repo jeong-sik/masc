@@ -1193,7 +1193,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       key=${JSON.stringify([epoch, session.accountId, draftId])}
       account=${session.accountId} epoch=${epoch}
       draft=${draft} isNew=${desk.isNew} stored=${wiring.savedPatch} groups=${groupNameById}
-      goals=${goals} keepers=${workspaceKeeperNames} taken=${takenPatchIds}
+      goals=${goals} taken=${takenPatchIds}
+      catalog=${{ keepers: workspaceKeeperNames, groups: liveGroups, tools: snapshot?.availableTools.map(t => t.toolName) ?? [] }}
       planner=${transport.planner} view=${transport.viewDraft}
       disabled=${paused}
       onOpen=${() => { menu.close(); desk.dropDelete() }}

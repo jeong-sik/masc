@@ -12,12 +12,11 @@ import {
   reconcileSessionWhoami,
   registerWorkspaceTargets,
   sameOriginBasePath,
-  selectWorkspace,
   sessionEpoch,
   workspaceTargets,
   type AuthSession,
 } from '../../core/auth'
-import { startObserverStream } from '../../core/observer'
+import { switchWorkspace } from '../../shell/switch-workspace'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import { ROLE_WORDS } from './words'
@@ -169,7 +168,9 @@ export function ProfileSessionsTab({
   const handleRemoveWorkspace = (id: string) => {
     if (targets.length <= 1) return
     const label = targets.find((t) => t.id === id)?.label ?? id
-    registerWorkspaceTargets(targets.filter((t) => t.id !== id))
+    const remaining = targets.filter((t) => t.id !== id)
+    if (id === activeWs && remaining[0]) switchWorkspace(remaining[0])
+    registerWorkspaceTargets(remaining)
     pushShellToast(`작업 공간 제거됨: ${label}`, 'info')
   }
 
@@ -230,12 +231,7 @@ export function ProfileSessionsTab({
                       <button
                         type="button"
                         className="btn-ghost"
-                        onClick=${() => {
-                          if (selectWorkspace(target.id)) {
-                            pushShellToast(`작업 공간 전환: ${target.label}`, 'info')
-                            void startObserverStream()
-                          }
-                        }}
+                        onClick=${() => switchWorkspace(target)}
                       >
                         전환
                       </button>

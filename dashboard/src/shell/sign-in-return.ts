@@ -1,5 +1,6 @@
 /** The screen that somebody signed in from comes back once they have signed in. */
 
+import { workspaceStorageKey } from '../core/auth'
 import { currentRoute, navigate, routeAddress } from '../routes/router'
 
 /** Signing in with Google or GitHub leaves the page, so the tab keeps the address and not the page. */
@@ -13,8 +14,9 @@ export function keepScreenForSignIn(): void {
   const route = currentRoute.peek()
   try {
     // The account screen is where people sign in: the screen that led there stays the one to come back to.
-    if (route.workspace === 'account' && window.sessionStorage.getItem(RETURN_ADDRESS_KEY) !== null) return
-    window.sessionStorage.setItem(RETURN_ADDRESS_KEY, routeAddress(route))
+    const key = workspaceStorageKey(RETURN_ADDRESS_KEY)
+    if (route.workspace === 'account' && window.sessionStorage.getItem(key) !== null) return
+    window.sessionStorage.setItem(key, routeAddress(route))
   } catch {
     // Without storage, signing in ends on the account screen.
   }
@@ -24,10 +26,12 @@ export function keepScreenForSignIn(): void {
 export function returnAfterSignIn(accountId: string): void {
   let address: string | null = null
   try {
-    const lastAccount = window.sessionStorage.getItem(LAST_ACCOUNT_KEY)
-    if (lastAccount === null || lastAccount === accountId) address = window.sessionStorage.getItem(RETURN_ADDRESS_KEY)
-    window.sessionStorage.removeItem(RETURN_ADDRESS_KEY)
-    window.sessionStorage.setItem(LAST_ACCOUNT_KEY, accountId)
+    const owner = workspaceStorageKey(LAST_ACCOUNT_KEY)
+    const key = workspaceStorageKey(RETURN_ADDRESS_KEY)
+    const lastAccount = window.sessionStorage.getItem(owner)
+    if (lastAccount === null || lastAccount === accountId) address = window.sessionStorage.getItem(key)
+    window.sessionStorage.removeItem(key)
+    window.sessionStorage.setItem(owner, accountId)
   } catch {
     return
   }

@@ -607,6 +607,41 @@ describe('core/auth', () => {
     }
   })
 
+  it('receives cross-tab changes for its mount and sends an explicit denied logout only there', async () => {
+    const first = makeSignedInSession()
+    registerWorkspaceTargets([{ id: 'quay', label: 'Dock', baseUrl: '/dock/' }])
+    const requested: [string, string | null][] = []
+    const serve: typeof fetch = async (input, init) => {
+      const path = String(input)
+      requested.push([path, new Headers(init?.headers).get('x-masc-csrf-token')])
+      switch (path) {
+        case '/dock/health': return jsonResponse({ account_mode: 'Multi_account' })
+        case '/dock/auth/session': return jsonResponse({ user_id: first.accountId, csrf_token: 'quay-key' })
+        case '/dock/api/v1/auth/whoami': return new Response(null, { status: 403 })
+        case '/dock/auth/logout': return new Response(null, { status: 204 })
+        default: throw new Error('wrong mount')
+      }
+    }
+    const dispose = installAuthLifecycleGuards(serve)
+    try {
+      const blocked = await bootstrapAuthSession({ fetchImpl: serve })
+      expect(blocked.kind).toBe('access_denied')
+      const marker = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+        .find(key => key !== null && key !== 'masc.core.account_marker' && localStorage.getItem(key) === first.accountId)
+      if (marker == null) throw new Error('The signed-in mount did not record its account')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'masc.core.account_marker', newValue: null }))
+      expect(authSession.peek()).toBe(blocked)
+      expect(await signOutDeniedSession(serve)).toBe(true)
+      expect(requested.slice(-2)).toEqual([['/dock/auth/session', null], ['/dock/auth/logout', 'quay-key']])
+      expect(getActiveCsrfToken()).toBeNull()
+      await bootstrapAuthSession({ fetchImpl: serve })
+      window.dispatchEvent(new StorageEvent('storage', { key: marker, newValue: null }))
+      expect(authSession.peek().kind).toBe('signed_out')
+    } finally {
+      dispose()
+    }
+  })
+
   it('bumps sessionEpoch and exits signed-in state on visibilitychange when session expires or workspace_id drifts', async () => {
     let sessionAlive = true
     const serverWorkspace = 'ws-initial'
@@ -732,6 +767,121 @@ describe('core/auth', () => {
       expect(getActiveCsrfToken()).toBe('fresh')
     } finally {
       stalled.finish()
+      vi.useRealTimers()
+    }
+  })
+
+  it('commits workspace, role and token together and never returns a changed session token to the old caller', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const before = currentSessionEpoch()
+    const seen: unknown[] = []
+    const dispose = sessionEpoch.subscribe(epoch => {
+      if (epoch !== before) seen.push([activeWorkspaceId.peek(), authSession.peek(), getActiveCsrfToken()])
+    })
+    try {
+      const token = await refreshSessionCsrf(async input => String(input) === '/auth/session'
+        ? jsonResponse({ user_id: session.accountId, csrf_token: 'new-space' })
+        : jsonResponse({ principal: { kind: 'human', id: session.accountId }, role: 'worker', workspace_id: 'new' }))
+      expect(token).toBeNull()
+      expect(seen).toEqual([['new', expect.objectContaining({ role: 'worker', workspaceId: 'new' }), 'new-space']])
+      wipeTransientSecrets()
+      expect(getActiveCsrfToken()).toBeNull()
+    } finally {
+      dispose()
+    }
+  })
+
+  it('ignores a late credential refresh across a workspace switch even when the new login succeeds', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    registerWorkspaceTargets([{ id: 'default', label: 'Home' }, { id: 'dock', label: 'Dock', baseUrl: '/quay/' }])
+    const stalled = unfinishedJson({ principal: { kind: 'human', id: session.accountId }, role: 'admin' })
+    const pending = refreshSessionCsrf(async input => String(input) === '/auth/session'
+      ? jsonResponse({ user_id: session.accountId, csrf_token: 'old' }) : stalled.response)
+    await vi.waitFor(() => expect(stalled.response.bodyUsed).toBe(true))
+    selectWorkspace('dock')
+    const read: typeof fetch = async input => {
+      switch (String(input)) {
+        case '/quay/health': return jsonResponse({ account_mode: 'Multi_account' })
+        case '/quay/auth/session': return jsonResponse({ user_id: session.accountId, csrf_token: 'dock-token' })
+        case '/quay/api/v1/auth/whoami': return jsonResponse({
+          principal: { kind: 'human', id: session.accountId }, role: 'worker', workspace_id: 'server-side-id',
+        })
+        default: throw new Error('wrong workspace')
+      }
+    }
+    await bootstrapAuthSession({ fetchImpl: read })
+    const epoch = currentSessionEpoch()
+    stalled.finish()
+    expect(await pending).toBeNull()
+    expect(currentSessionEpoch()).toBe(epoch)
+    expect(authSession.peek()).toMatchObject({ kind: 'signed_in', role: 'worker', workspaceId: 'dock' })
+    expect(getActiveCsrfToken()).toBe('dock-token')
+    expect(resolveWorkspaceUrl('/graphql')).toBe('/quay/graphql')
+  })
+
+  it('keeps server identities separate from the local addresses, including colliding names', async () => {
+    let server = 'dock'
+    const read: typeof fetch = async input => {
+      switch (String(input)) {
+        case '/health':
+        case '/quay/health': return jsonResponse({ account_mode: 'Multi_account' })
+        case '/auth/session':
+        case '/quay/auth/session': return jsonResponse({ user_id: 'reader', csrf_token: server })
+        case '/api/v1/auth/whoami':
+        case '/quay/api/v1/auth/whoami': return jsonResponse({
+          principal: { kind: 'human', id: 'reader' }, role: 'worker', workspace_id: server,
+        })
+        default: throw new Error('wrong address')
+      }
+    }
+    await bootstrapAuthSession({ fetchImpl: read })
+    expect(activeWorkspaceId.peek()).toBe('dock')
+    registerWorkspaceTargets([{ id: 'default', label: 'Home' }, { id: 'dock', label: 'Dock', baseUrl: '/quay' }])
+    expect(resolveWorkspaceUrl('/graphql')).toBe('/graphql')
+    const registered = currentSessionEpoch()
+    expect(await refreshSessionCsrf(read)).toBe('dock')
+    expect(currentSessionEpoch()).toBe(registered)
+    expect(resolveWorkspaceUrl('/graphql')).toBe('/graphql')
+    selectWorkspace('dock')
+    server = 'default'
+    await bootstrapAuthSession({ fetchImpl: read })
+    const epoch = currentSessionEpoch()
+    expect(await refreshSessionCsrf(read)).toBe('default')
+    expect(currentSessionEpoch()).toBe(epoch)
+    server = 'replacement'
+    expect(await refreshSessionCsrf(read)).toBeNull()
+    expect(currentSessionEpoch()).toBe(epoch + 1)
+    expect(getActiveCsrfToken()).toBe('replacement')
+    expect(resolveWorkspaceUrl('/graphql')).toBe('/quay/graphql')
+  })
+
+  it.each(['pending', 'completed'] as const)('checks the active mount after a %s check of the previous one', async state => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const stalled = unfinishedJson({ principal: { kind: 'human', id: 'other' }, role: 'admin' })
+    vi.useFakeTimers()
+    try {
+      recheckSession(async () => state === 'pending' ? stalled.response : jsonResponse({
+        principal: { kind: 'human', id: session.accountId }, role: session.role,
+      }))
+      await vi.advanceTimersByTimeAsync(0)
+      registerWorkspaceTargets([{ id: 'default', label: 'Dock', baseUrl: '/quay' }])
+      const checked: string[] = []
+      const checking: typeof fetch = async input => {
+        checked.push(String(input))
+        return new Response(null, { status: 403 })
+      }
+      recheckSession(checking)
+      recheckSession(checking)
+      await vi.advanceTimersByTimeAsync(0)
+      stalled.finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(checked).toEqual(['/quay/api/v1/auth/whoami'])
+      expect(authSession.peek()).toMatchObject({ kind: 'access_denied', lastAccountId: session.accountId })
+      expect(getActiveCsrfToken()).toBeNull()
+    } finally {
       vi.useRealTimers()
     }
   })

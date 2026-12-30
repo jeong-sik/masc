@@ -218,7 +218,7 @@ describe('Proposal A+ Shell components', () => {
     vi.restoreAllMocks()
   })
 
-  it('withdraws an open inspector when the selected workspace changes', () => {
+  it('withdraws an open inspector and its notices and actions when the selected workspace changes', () => {
     registerWorkspaceTargets([
       { id: 'default', label: 'Current' },
       { id: 'other', label: 'Other', baseUrl: '/ws/other' },
@@ -226,10 +226,13 @@ describe('Proposal A+ Shell components', () => {
     const stopObserving = installShellObservers()
     try {
       openInspectDrawer({ title: 'Workspace log', kind: 'log', data: { source: 'previous workspace' } })
+      const old = pushShellToast('Workspace log', 'info', 0, { label: 'Open log', run: vi.fn() })
+      expect(shellToasts.peek().some(item => item.id === old)).toBe(true)
       expect(currentShellOverlay.value?.kind).toBe('inspect')
       selectWorkspace('other')
       expect(currentShellOverlay.value).toBeNull()
       expect(activeOverlay.value).toBeNull()
+      expect(shellToasts.peek().some(item => item.id === old)).toBe(false)
     } finally { stopObserving() }
   })
 

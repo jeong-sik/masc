@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeSignedInSession, withWorkspaceRead } from '../../test-support/auth-session'
 import { WorldMemoryDirectRequestComparison, WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
 
 function json(value: unknown, status = 200) {
@@ -228,11 +228,12 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
 
   it('clears an open receipt and stops polling when access changes to forbidden', async () => {
     vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
-    const fetchMock = vi.fn<typeof fetch>()
+    const readRequests = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response('bert', 'atlas', [request('revoked', 'Running', '2026-12-02T00:00:00Z')]))
       .mockResolvedValueOnce(indexing())
       .mockResolvedValue(json({ error: 'Forbidden' }, 403))
-    vi.stubGlobal('fetch', fetchMock)
+    const session = authSession.peek()
+    vi.stubGlobal('fetch', withWorkspaceRead(session, readRequests))
     const view = render(history())
     const receipt = (await view.findByRole('listitem')).querySelector('details')!
     const summary = receipt.querySelector('summary')!
@@ -246,7 +247,8 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     expect(receipt.isConnected).toBe(false)
     expect(view.queryByText('직접 요청 기록을 준비하고 있습니다.')).toBeNull()
     await vi.advanceTimersByTimeAsync(6_000)
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(authSession.peek()).toBe(session)
+    expect(readRequests).toHaveBeenCalledTimes(3)
   })
 
   it('cancels an indexing retry when the private view becomes unavailable', async () => {

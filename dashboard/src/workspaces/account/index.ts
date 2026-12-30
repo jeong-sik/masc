@@ -24,6 +24,7 @@ import {
   canAccessMemberWorkspace,
   localOperatorLogin,
   sessionEpoch,
+  workspacePrefix,
   type AuthSession,
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
@@ -103,9 +104,10 @@ function SignInGate({
   const { google, github, local_operator: localOperator } = session.authMethods
   const hasOAuth = google || github
   const noneAvailable = !hasOAuth && !localOperator
+  const mount = workspacePrefix()
   const [operatorKey, setOperatorKey] = useState('')
   const [loginError, setLoginError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
+  const [submitting, setSubmitting] = useState<'login' | 'recheck' | null>(null)
   const submittingRef = useRef(false)
   const mountedRef = useRef(true)
 
@@ -116,12 +118,26 @@ function SignInGate({
     }
   }, [])
 
+  const recheckLogin = async () => {
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setSubmitting('recheck')
+    setLoginError(null)
+    try {
+      const next = await bootstrapAuthSession()
+      if (mountedRef.current && next.kind === 'signed_out') setLoginError('아직 이 작업 공간의 로그인을 확인할 수 없습니다.')
+    } finally {
+      submittingRef.current = false
+      if (mountedRef.current) setSubmitting(null)
+    }
+  }
+
   const handleLocalLogin = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (submittingRef.current) return
     submittingRef.current = true
     setLoginError(null)
-    setSubmitting(true)
+    setSubmitting('login')
     try {
       const result = await localOperatorLogin(operatorKey)
       if (!mountedRef.current) return
@@ -135,7 +151,7 @@ function SignInGate({
       }
     } finally {
       submittingRef.current = false
-      if (mountedRef.current) setSubmitting(false)
+      if (mountedRef.current) setSubmitting(null)
     }
   }
 
@@ -152,7 +168,15 @@ function SignInGate({
       </header>
 
       <div className="ap-signin-actions">
-        ${hasOAuth && html`
+        ${hasOAuth && mount && html`
+          <p className="ap-muted">
+            <code>${mount}</code> 작업 공간에 로그인하려면 운영자가 안내한 주소를 새 탭에서 여세요.
+            로그인한 뒤 여기에서 다시 확인하세요.
+          </p>
+          <button type="button" className="btn-primary" disabled=${submitting !== null}
+            onClick=${() => { void recheckLogin() }}>${submitting === 'recheck' ? '확인 중…' : '로그인 다시 확인'}</button>
+        `}
+        ${hasOAuth && !mount && html`
           <a
             href="/?return_to=%2Fdashboard%23%2Faccount"
             className="btn-primary ap-signin-btn"
@@ -187,22 +211,22 @@ function SignInGate({
                 autoComplete="current-password"
                 placeholder=".masc/auth/local-operator.key 파일 내용"
                 value=${operatorKey}
-                disabled=${submitting}
+                disabled=${submitting !== null}
                 onInput=${(e: SyntheticEvent) => {
                   setOperatorKey((e.currentTarget as HTMLInputElement).value)
                   if (loginError) setLoginError(null)
                 }}
               />
             </label>
-            <button type="submit" className="btn-primary" disabled=${submitting}>
-              ${submitting ? '로그인하는 중…' : '로컬 운영자로 로그인'}
+            <button type="submit" className="btn-primary" disabled=${submitting !== null}>
+              ${submitting === 'login' ? '로그인하는 중…' : '로컬 운영자로 로그인'}
             </button>
           </form>
-          ${loginError && html`
-            <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="local-operator-login-error">
-              ${loginError}
-            </div>
-          `}
+        `}
+        ${loginError && html`
+          <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="local-operator-login-error">
+            ${loginError}
+          </div>
         `}
 
         ${noneAvailable && html`

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { ROUTE, WORLD_LIVE_PATH } from '../src/routes/paths.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { keeperToolApprovalsData } from '../src/test-support/keeper-tool-approvals.ts'
 
 // Visit both ends of an invitation without issuing one. The same set
 // changes while the form is open. Its name and id stay the same.
@@ -122,6 +125,119 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const account = page.locator('[data-member-id="example"]')
   await account.locator('[data-action="toggle-access"]').click()
   await describe(account, admin, 'member')
+
+  // Both pickers must ask the selected server. Hold the new identity
+  // check open while making sure no reader inherits the first role.
+  const mount = '/other-dock'
+  let dockLogin = true
+  const probes = []
+  const unexpected = []
+  const release = Promise.withResolvers()
+  await page.route(url => url.origin === origin && url.pathname.startsWith(mount + '/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname.slice(mount.length)
+    if (request.method() !== 'GET' || request.headers()['x-masc-csrf-token']) unexpected.push(path)
+    switch (path) {
+      case '/health/ready': return route.fulfill({ json: { ready: true } })
+      case '/health':
+        probes.push(path)
+        return route.fulfill({ json: { account_mode: 'Multi_account', auth_methods: { github: true } } })
+      case '/auth/session':
+        probes.push(path)
+        if (!dockLogin) return route.fulfill({ status: 401, body: '' })
+        return route.fulfill({ json: { user_id: 'other', csrf_token: 'other-only' } })
+      case '/api/v1/auth/whoami':
+        probes.push(path)
+        await release.promise
+        return route.fulfill({ status: 403, body: '' })
+      default:
+        unexpected.push(path)
+        return route.fulfill({ status: 403, body: '' })
+    }
+  })
+  await visit(ROUTE.accountProfile)
+  const profile = page.getByTestId('account-profile-tab')
+  await profile.getByPlaceholder('예: 스테이징 MASC').fill('Dock')
+  await profile.getByPlaceholder('/workspace-b').fill(mount)
+  await profile.getByRole('button', { name: '작업 공간 추가' }).click()
+  const dock = profile.locator('[data-ws-row="dock"]')
+  const switcher = page.getByTestId('account-workspace-switcher')
+  const address = page.locator('[data-workspace-target="dock"] .mono')
+  const checkAddress = async () => {
+    await address.scrollIntoViewIfNeeded()
+    assert(await address.evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+      return box.right <= innerWidth && el.closest('button').contains(hit)
+    }), 'A workspace address must remain readable and clickable')
+  }
+  await switcher.click()
+  await checkAddress()
+  await page.keyboard.press('Escape')
+  await address.waitFor({ state: 'detached' })
+  try {
+    await Promise.all([
+      page.waitForRequest(request => on(mount + '/api/v1/auth/whoami')(new URL(request.url()))),
+      dock.getByRole('button', { name: '전환', exact: true }).click(),
+    ])
+    await profile.waitFor({ state: 'detached' })
+    assert.deepEqual(unexpected, [])
+  } finally {
+    release.resolve()
+  }
+  await gate.waitFor()
+  assert.deepEqual(new Set(probes), new Set(['/api/v1/auth/whoami', '/auth/session', '/health']))
+  await switcher.click()
+  const home = page.locator('[data-workspace-target="default"]')
+  await home.waitFor()
+  await checkAddress()
+  assert.equal(await page.locator('.ap-switcher-menu .ap-popover-foot-action').count(), 0)
+  await capture(page, size + '-world-access-switch')
+  // A previously waiting approval needs to be on screen even when the
+  // stream resumes without a single new event to prompt a read.
+  const waiting = { approvalId: 'on-return', tool: 'read-tide-table', keeperName: 'dawn',
+    toolCallId: 'read-7', askedAt: Math.floor(Date.now() / 1000) - 30 }
+  await page.route(on('/graphql'), route => {
+    const req = route.request()
+    if (graphqlOperation(req.url(), { body: req.postData() }) !== 'KeeperToolApprovalsQuery') return route.fallback()
+    return route.fulfill({ json: { data: keeperToolApprovalsData([waiting]) } })
+  })
+  const instance = observerHeaders['x-masc-sse-instance-id']
+  await page.route(on('/api/v1/auth/whoami'), async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: {
+      ...response.headers(), 'x-masc-sse-instance-id': instance, 'last-event-id': '37',
+    } })
+  })
+  const [stream] = await Promise.all([
+    page.waitForResponse(res => on('/api/v1/auth/events')(new URL(res.url()))),
+    home.click(),
+  ])
+  assert.equal(stream.request().headers()['last-event-id'], '37')
+  assert.equal(stream.headers()['x-masc-sse-replay'], 'resumed')
+  const approval = page.getByTestId('fast-approval-strip').locator('.ap-fast-tool').filter({ hasText: waiting.tool })
+  await approval.waitFor()
+  await dock.getByRole('button', { name: '전환', exact: true }).waitFor()
+  assert.equal(new URL(page.url()).hash, '#' + ROUTE.accountProfile)
+  await capture(page, size + '-world-access-return')
+
+  dockLogin = false
+  await dock.getByRole('button', { name: '전환', exact: true }).click()
+  const login = page.getByTestId('account-signin-gate')
+  const again = login.getByRole('button', { name: '로그인 다시 확인' })
+  await again.waitFor()
+  await approval.waitFor({ state: 'detached' })
+  assert.equal(await login.getByTestId('account-oauth-signin-link').count(), 0)
+  await switcher.click()
+  await address.waitFor()
+  assert.equal(await page.getByTestId('switcher-signin-link').count(), 0)
+  await page.keyboard.press('Escape')
+  await again.click()
+  await login.getByRole('alert').waitFor()
+  dockLogin = true
+  await again.click()
+  await gate.waitFor()
+  assert.deepEqual(unexpected, [])
   assert.deepEqual(writes, [])
-  console.info(size, 'World access', { visits, catalog, writes, settingsOpenedSeparately: true })
+  console.info(size, 'World access', { visits, catalog, probes, writes, resumed: waiting.approvalId, settingsOpenedSeparately: true })
 }

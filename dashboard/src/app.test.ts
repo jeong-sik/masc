@@ -14,6 +14,7 @@ import {
 } from './core/auth'
 import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
+import { switchWorkspace } from './shell/switch-workspace'
 import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from './test-support/keeper-tool-approvals'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from './test-support/lane-addons-graphql'
@@ -43,6 +44,7 @@ import {
   historicalIncidents,
   inboxPendingCount,
   openInspectDrawer,
+  pendingAsks,
   pushShellToast,
   railExpanded,
   refreshPendingHitl,
@@ -1215,7 +1217,7 @@ describe('the gate while the server cannot be reached', () => {
     answerReadiness = down
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/health') {
+      if (url === '/health' || url === '/ws/beta/health') {
         healthReads += 1
         return answerHealth()
       }
@@ -1267,6 +1269,45 @@ describe('the gate while the server cannot be reached', () => {
     await passTime(0)
     expect(serverBoot.peek()).toEqual({ kind: 'serving' })
     expect(healthReads).toBe(2)
+  })
+
+  it('loads existing questions after switching to a workspace with a resumed stream', async () => {
+    const beta = { id: 'beta', label: 'Beta', baseUrl: '/ws/beta' }
+    const resumeIds: (string | null)[] = []
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (!url.startsWith('/ws/beta/')) return jsonResponse({}, 503)
+      const path = url.slice(beta.baseUrl.length)
+      if (path === '/health') return signedOut()
+      if (path === '/health/ready') return jsonResponse({ ready: true })
+      if (path === '/auth/session' || path === '/api/v1/auth/session') {
+        return jsonResponse({ user_id: 'u-beta', csrf_token: 'csrf-beta', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (path === '/api/v1/auth/whoami') {
+        const response = jsonResponse({ principal: { kind: 'human', id: 'u-beta' }, role: 'admin' })
+        response.headers.set('x-masc-sse-instance-id', 'test-observer')
+        response.headers.set('last-event-id', '12')
+        return response
+      }
+      if (path === '/api/v1/auth/events') {
+        resumeIds.push(new Headers(init?.headers).get('last-event-id'))
+        return new Response(new ReadableStream<Uint8Array>(), {
+          status: 200,
+          headers: { ...observerHeaders, 'x-masc-sse-replay': 'resumed' },
+        })
+      }
+      if (isKeeperAsksOpenRead(path)) return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAsk()]) })
+      return jsonResponse({}, 404)
+    })
+    await act(async () => {
+      registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }, beta])
+    })
+    expect(pendingAsks.peek()).toHaveLength(0)
+
+    await act(async () => { switchWorkspace(beta) })
+    await passTime(0)
+    expect(resumeIds).toContain('12')
+    expect(pendingAsks.peek()).toHaveLength(1)
   })
 
   it('keeps reconnect available for a responding account server and rechecks auth when ready', async () => {

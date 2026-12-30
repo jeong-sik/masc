@@ -604,7 +604,19 @@
   overscroll-behavior: contain;
 }
 
+/* The menu opens over the stage. Keep its address and target clickable
+   even beside the confirmation that the workspace was just added. */
+.ap-shell:has(.ap-switcher-menu) .ap-toast-host {
+  z-index: var(--z-dropdown);
+}
+
+.ap-switcher-menu [data-workspace-target] > span {
+  overflow-wrap: anywhere;
+}
+
 .ap-shell[data-mobile="true"] .ap-switcher-menu {
+  width: calc(100vw - 2 * var(--sp-4));
+  min-width: 0;
   max-height: calc(100dvh - var(--topbar-h) - var(--mobile-touch-target-min) - var(--sp-4) - env(safe-area-inset-bottom, 0px));
 }
 

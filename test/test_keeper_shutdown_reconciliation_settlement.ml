@@ -107,10 +107,12 @@ let persist_exn ~config operation =
     failf "persist_new failed: %s" (Keeper_shutdown_store.error_to_string error)
 ;;
 
-let recover_exn ~config operation =
-  match Keeper_shutdown_runtime.recover_operation ~config operation with
-  | Ok recovered -> recovered
-  | Error detail ->
+let recover_exn ~config (operation : Keeper_shutdown_types.t) =
+  match Masc_test_deps.recover_shutdowns_at_boot ~config with
+  | [ Ok recovered ] -> recovered
+  | ([] | _ :: _ :: _) as outcomes ->
+    failf "expected one recovery outcome, got %d" (List.length outcomes)
+  | [ Error detail ] ->
     let blocked_detail =
       match
         Keeper_shutdown_store.load
@@ -121,7 +123,7 @@ let recover_exn ~config operation =
       | Ok { phase = Blocked { detail = blocked; _ }; _ } -> blocked
       | Ok _ | Error _ -> "(no blocked detail on durable record)"
     in
-    failf "recover_operation failed: %s — blocked: %s" detail blocked_detail
+    failf "boot recovery failed: %s — blocked: %s" detail blocked_detail
 ;;
 
 let phase_label operation =

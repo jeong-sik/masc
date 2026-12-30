@@ -132,7 +132,7 @@ let persist_exn ~config operation =
 let recover_fence ~config operation =
   Keeper_shutdown_runtime.recover_operation_with_corrupt_owner_fence
     ~config
-    ~corrupt_owner_fence:None
+    ~corrupt_owner_fences:[]
     operation
 ;;
 
@@ -730,7 +730,7 @@ let test_predicate_answers_every_cleanup_reason () =
 ;;
 
 (* The cases above enter through [recover_operation_with_corrupt_owner_fence].
-   Boot does not start there: [recover_at_boot] runs [restore_inventory_admission]
+   Boot does not start there: the server runs [restore_inventory_admission]
    first, and only operations that still want a fence go through it. Every
    fixture above finalizes with [Completion_not_requested], which
    [requires_admission_fence] answers false for — so none of them ever reached
@@ -755,7 +755,7 @@ let test_boot_recovery_keeps_blocked_ownerless_cleanup_fenced () =
           { reason = Operator_stop_remove_meta; remove_session = true }
     in
     persist_exn ~config operation;
-    (match Keeper_shutdown_runtime.recover_at_boot ~config with
+    (match Masc_test_deps.recover_shutdowns_at_boot ~config with
      | [ Ok recovered ] ->
        check
          bool
@@ -779,7 +779,7 @@ let check_boot_recovery_rejects_ownerless_retain_intent label reason =
         ~cleanup_intent:{ reason; remove_session = false }
     in
     persist_exn ~config operation;
-    (match Keeper_shutdown_runtime.recover_at_boot ~config with
+    (match Masc_test_deps.recover_shutdowns_at_boot ~config with
      | [ Error _ ] -> ()
      | [ Ok _ ] -> fail "ownerless retain-meta operation was reported as recovered"
      | outcomes ->
@@ -828,7 +828,7 @@ let check_corrupt_sibling_does_not_hide_ownerless_retain label reason =
     (match Fs_compat.save_file_atomic corrupt_path "{not-json" with
      | Ok () -> ()
      | Error detail -> fail detail);
-    (match Keeper_shutdown_runtime.recover_at_boot ~config with
+    (match Masc_test_deps.recover_shutdowns_at_boot ~config with
      | [ Error _ ] -> ()
      | [ Ok _ ] ->
        fail "corrupt sibling hid the ownerless retain-meta inconsistency"
@@ -872,7 +872,7 @@ let test_boot_recovery_keeps_failed_pending_completion_fenced () =
     Keeper_shutdown_finalize.register_completion_handler
       (fun _config _operation _action -> Error "completion unavailable");
     persist_exn ~config operation;
-    (match Keeper_shutdown_runtime.recover_at_boot ~config with
+    (match Masc_test_deps.recover_shutdowns_at_boot ~config with
      | [ Error detail ] ->
        check
          bool
@@ -915,7 +915,7 @@ let test_boot_recovery_settles_pending_completion_after_removal () =
          delivered := (delivered_operation.keeper_name, action) :: !delivered;
          Ok ());
     persist_exn ~config operation;
-    match Keeper_shutdown_runtime.recover_at_boot ~config with
+    match Masc_test_deps.recover_shutdowns_at_boot ~config with
     | [] -> failf "boot recovery returned no outcome for %s" name
     | outcomes ->
       List.iter
@@ -945,7 +945,7 @@ let test_boot_recovery_settles_pending_completion_after_removal () =
        | Ok _ -> fail "retained purge receipt is not delivered"
        | Error error -> fail (Keeper_shutdown_store.error_to_string error));
       List.iter (function Ok _ -> () | Error detail -> fail detail)
-        (Keeper_shutdown_runtime.recover_at_boot ~config);
+        (Masc_test_deps.recover_shutdowns_at_boot ~config);
       check int "another boot does not replay completed deletion" 1 (List.length !delivered))
 ;;
 
@@ -1076,7 +1076,7 @@ let test_absence_acknowledgement_retains_evidence_and_recovery () =
     check int "one CAS increment" (observed.revision + 1) acknowledged.revision;
     let reread = load_operation_exn ~config operation in
     check bool "durable codec round trip" true (reread = acknowledged);
-    (match Keeper_shutdown_runtime.recover_at_boot ~config with
+    (match Masc_test_deps.recover_shutdowns_at_boot ~config with
      | [Ok recovered] -> check bool "boot keeps acknowledged record" true (recovered = acknowledged)
      | _ -> fail "acknowledged owner returned to finalization");
     (match Keeper_shutdown_store.delete_terminal ~config ~keeper_name:operation.keeper_name
@@ -1339,7 +1339,7 @@ let test_ownerless_operator_retain_records_absence_once () =
      | Error detail -> failf "second recovery fails: %s" detail);
     check int "second recovery logs nothing about the operation" 0
       (List.length (keeper_log_entries_naming ~since_seq:before_second operation));
-    (match Keeper_shutdown_runtime.recover_at_boot ~config with
+    (match Masc_test_deps.recover_shutdowns_at_boot ~config with
      | [ Ok recovered ] -> check bool "boot keeps the recorded absence" true (recovered = observed)
      | [ Error detail ] -> failf "boot recovery fails: %s" detail
      | outcomes -> failf "unexpected boot outcome count: %d" (List.length outcomes));

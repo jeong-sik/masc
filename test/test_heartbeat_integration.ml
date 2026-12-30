@@ -3662,7 +3662,12 @@ let test_keeper_shutdown_store_isolates_corrupt_owner () =
               operation_id)
        | None ->
          fail "corrupt owner admission was reopened");
-      match Shutdown_runtime.recover_operation ~config recoverable_operation with
+      match
+        Shutdown_runtime.recover_operation_with_corrupt_owner_fence
+          ~config
+          ~corrupt_owner_fences:restored.corrupt_owner_fences
+          recoverable_operation
+      with
       | Ok recovered ->
         check bool
           "unrelated blocked operation remains explicitly recoverable"
@@ -3719,7 +3724,7 @@ let test_terminal_shutdown_recovery_releases_admission () =
       (match
          Shutdown_runtime.recover_operation_with_corrupt_owner_fence
            ~config
-           ~corrupt_owner_fence:None
+           ~corrupt_owner_fences:[]
            terminal
        with
        | Ok recovered ->

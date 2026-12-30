@@ -817,6 +817,9 @@ let replayed_blocked_state
             }))
 ;;
 
+(* [successor_operation_id] hands the admission fence to that operation in the
+   same transition instead of releasing it: a Keeper whose shutdown is
+   immediately superseded never has an unfenced moment between the two. *)
 let recover_operation
     ~config
     ?successor_operation_id
@@ -1070,9 +1073,15 @@ let recover_claimed
    worker, from finalizing one operation twice at once. *)
 let recover_operation_with_corrupt_owner_fence
     ~config
-    ~corrupt_owner_fence
+    ~corrupt_owner_fences
     (operation : Keeper_shutdown_types.t)
   =
+  let corrupt_owner_fence =
+    List.find_opt
+      (fun (fence : corrupt_owner_fence) ->
+         String.equal fence.keeper_name operation.keeper_name)
+      corrupt_owner_fences
+  in
   if not (claim_worker operation)
   then
     Error
@@ -1285,40 +1294,6 @@ let rec redrive_finalization ~config ~keeper_name ~operation_id =
        | Worker_started -> Ok Redrive_started
        | Worker_already_active -> Ok Redrive_already_active
        | Worker_start_rejected error -> Error (Redrive_start_rejected error))
-;;
-
-let recover_at_boot ~config =
-  match Keeper_shutdown_store.scan_inventory ~config with
-  | Error error -> [ Error (Keeper_shutdown_store.error_to_string error) ]
-  | Ok inventory ->
-    (match restore_inventory_admission ~config inventory with
-     | Error detail -> [ Error detail ]
-     | Ok restored ->
-       let corrupt_results =
-         List.map
-           (fun (corrupt : Keeper_shutdown_store.corrupt_record) ->
-              Error
-                (Printf.sprintf
-                   "corrupt shutdown operation fenced: keeper=%s operation=%s path=%s error=%s"
-                   corrupt.Keeper_shutdown_store.keeper_name
-                   (Operation_id.to_string corrupt.operation_id)
-                   corrupt.path
-                   (Keeper_shutdown_store.error_to_string corrupt.error)))
-           restored.corrupt_records
-       in
-       let recover (operation : Keeper_shutdown_types.t) =
-         let corrupt_owner_fence =
-           List.find_opt
-             (fun (fence : corrupt_owner_fence) ->
-                String.equal fence.keeper_name operation.keeper_name)
-             restored.corrupt_owner_fences
-         in
-         recover_operation_with_corrupt_owner_fence
-           ~config
-           ~corrupt_owner_fence
-           operation
-       in
-       List.map recover restored.operations @ corrupt_results)
 ;;
 
 module For_testing = struct

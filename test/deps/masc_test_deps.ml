@@ -1896,6 +1896,24 @@ module Audit_rows = struct
   ;;
 end
 
+(** The shutdown work of one server boot, in the server's order: read the
+    inventory, take the admission fences back, then recover each operation the
+    restore gave back. The server recovers them in fibers; this does one after
+    another and returns their results in that order. *)
+let recover_shutdowns_at_boot ~config =
+  match Masc.Keeper_shutdown_store.scan_inventory ~config with
+  | Error error -> [ Error (Masc.Keeper_shutdown_store.error_to_string error) ]
+  | Ok inventory ->
+    (match Masc.Keeper_shutdown_runtime.restore_inventory_admission ~config inventory with
+     | Error detail -> [ Error detail ]
+     | Ok restored ->
+       List.map
+         (Masc.Keeper_shutdown_runtime.recover_operation_with_corrupt_owner_fence
+            ~config
+            ~corrupt_owner_fences:restored.corrupt_owner_fences)
+         restored.operations)
+;;
+
 (** One target's vote, out of the read that answers many. *)
 let current_vote store ~reader ~voter target =
   match Masc.Board.current_votes store ~reader ~voter ~targets:[ target ] with

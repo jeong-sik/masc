@@ -28,7 +28,7 @@ def run(root,fps,channels,side,candidate=True,error="",seconds=8):
     source=dict(simulcast="available",programme={"channel":"main"},transmission={"output":output})
     order={k:[] for k in first}
     lists={k:[] for k in first}
-    joins=[]
+    both_waiting=threading.Event(); stopped=[]
     class Service(http.server.BaseHTTPRequestHandler):
         def log_message(self,*a):pass
         def respond(self,data,mime="video/mp4"):
@@ -42,7 +42,7 @@ def run(root,fps,channels,side,candidate=True,error="",seconds=8):
             key="tv" if "tv" in item else "radio"
             if item.endswith(".m3u8"):
                 offset=first[key]
-                if lists[key] and seconds>8:offset=min(17,offset+len(lists[key]))
+                if lists[key] and seconds>8 and error!='stalled':offset=min(17,offset+len(lists[key]))
                 if error=="disjoint" and key=="tv":offset=5
                 if error=="expired" and lists[key] and key=="tv":offset=18
                 count=2 if error=="expired" else 6
@@ -51,6 +51,7 @@ def run(root,fps,channels,side,candidate=True,error="",seconds=8):
                     "#EXTINF:"+p for p in tags[1+offset:1+offset+count])
                 if error=="gap" and key=="radio":chunk=chunk.replace("radio-000000015.m4s","radio-000000017.m4s")
                 lists[key].append([offset,count,hashlib.sha256(chunk.encode()).hexdigest()])
+                if error=="stalled" and all(len(a)>=2 for a in lists.values()):both_waiting.set()
                 return self.respond(chunk.encode(),"application/vnd.apple.mpegurl")
             if not (root/item).is_file():return self.send_error(404)
             if item.endswith(".m4s"):
@@ -68,12 +69,39 @@ def run(root,fps,channels,side,candidate=True,error="",seconds=8):
             if not candidate:script=Path("previous")/script
             args=[sys.executable,"-B",str(script),"--port",str(server.server_port),"--channel","main","--seconds",str(seconds),"--out",str(files)]
             start=time.monotonic()
-            job=subprocess.run(args,capture_output=True,text=True,timeout=seconds+45)
+            if error=="stalled":
+                # Only the two real FFmpeg instances spawned by this probe
+                # can be addressed. The CLI is waiting on a frozen playlist.
+                import signal
+                with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as parent:
+                    try:
+                        assert both_waiting.wait(15),"neither fragment feeder may advance"
+                        children=Path(f"/proc/{parent.pid}/task/{parent.pid}/children").read_text().split()
+                        owned={}
+                        for child in children:
+                            argv=Path(f"/proc/{child}/cmdline").read_bytes().decode().split("\0")
+                            if Path(argv[0]).name!="ffmpeg":continue
+                            for dest in ("radio.m4a","tv.mp4"):
+                                if str(files/dest) in argv:owned[dest]=int(child)
+                        assert len(owned)==2 and len(set(owned.values()))==2
+                        stamp=time.monotonic()
+                        os.kill(owned["tv.mp4"],signal.SIGKILL)
+                        stdout,stderr=parent.communicate(timeout=7)
+                        job=subprocess.CompletedProcess(args,parent.returncode,stdout,stderr)
+                        stopped.append(dict(terminated_after_ms=round(1000*(time.monotonic()-stamp),2),
+                            living=sum(Path(f"/proc/{pid}").exists() for pid in owned.values()),source="frozen"))
+                        assert not stopped[0]["living"]
+                    finally:
+                        if parent.poll() is None:
+                            parent.kill()
+                            parent.communicate(timeout=10)
+            else:
+                job=subprocess.run(args,capture_output=True,text=True,timeout=seconds+45)
             wall=round(time.monotonic()-start,3)
         finally:server.shutdown();t.join()
     bad=error not in ("","slow")
     should=candidate and not bad or side=="neither" and not bad
-    row=dict(case=case,fps=fps,channels=channels,side=side,error=error,seconds=seconds,candidate=candidate,exit=job.returncode,
+    row=dict(case=case,fps=fps,channels=channels,side=side,error=error,seconds=seconds,candidate=candidate,stopped=stopped,exit=job.returncode,
         should=should,order=order,lists=lists,elapsed=wall,message=job.stderr[:512],receipt=(files/"capture.json").exists())
     report=read(files/"measurement.json") if (files/"measurement.json").exists() else None
     if report:
@@ -112,10 +140,12 @@ for fps,channels in [(30,2),(24,1),(12,1)]:
     for fault in ("withdrawn","wrong","expired","disjoint","gap","slow"):
         try:run(folder,fps,channels,"radio",error=fault,seconds=15 if fault=="slow" else 8)
         except Exception:errors.append(traceback.format_exc())
+    try:run(folder,fps,channels,"radio",error="stalled",seconds=120)
+    except Exception:errors.append(traceback.format_exc())
     for seconds in (1,3,12,15):
         try:run(folder,fps,channels,"tv",seconds=seconds)
         except Exception:errors.append(traceback.format_exc())
     write("errors.json",errors)
 print("comparisons",len(results),"incorrect",len(errors),flush=True)
 if errors:print(errors[:5],flush=True)
-assert len(results)==48 and not errors
+assert len(results)==51 and not errors

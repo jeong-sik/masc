@@ -36,7 +36,7 @@
 #   --out DIR          where to place the built binaries
 #                      (default: <repo>/artifacts/linux-<arch>)
 #   --floor VERSION    glibc floor to enforce (default: 2.35)
-#   --image IMAGE      builder image (default: ocaml/opam:ubuntu-22.04-ocaml-5.5)
+#   --image IMAGE      builder image (default: ocaml/opam:ubuntu-22.04-ocaml-5.5, by digest)
 #   --jobs N           dune -j (default: container default)
 #   --keep             leave the build container running for inspection
 #   --run-contract-test  also run test/test_tool_contract_truth.exe in the
@@ -97,7 +97,7 @@ contract_test=test/test_tool_contract_truth.exe
 
 out_dir=""
 floor=2.35
-image="ocaml/opam:ubuntu-22.04-ocaml-5.5"
+image="ocaml/opam:ubuntu-22.04-ocaml-5.5@sha256:fea33a2f873e031afd46761012c665a74d4791f6b9dc1e8dc2a702b6adcdbeed"
 jobs=""
 keep=0
 run_contract_test=0
@@ -287,12 +287,11 @@ docker exec "$container" bash -lc '
   opam repository set-url default git+https://github.com/ocaml/opam-repository.git \
     || opam repository add default git+https://github.com/ocaml/opam-repository.git
   #
-  # --repositories only: a bare `opam update` also advances the branch pins
-  # taken just above (compact-protocol#main, bisect_ppx#5.2), which would move a
-  # release build to whatever those branches hold at build time. The lock file
-  # already fixes every version this step needs; only "that version exists" is
-  # missing. Retried for the same reason the install below is: one transient
-  # fetch failure should not end the job.
+  # --repositories only: the pins taken just above name commits, so there is
+  # nothing to update in them. The lock file already fixes every version this
+  # step needs; only "that version exists" is missing. Retried for the same
+  # reason the install below is: one transient fetch failure should not end the
+  # job.
   for attempt in 1 2 3; do
     opam update --repositories -y && break
     if [ "$attempt" -eq 3 ]; then echo "opam update failed after 3 attempts" >&2; exit 1; fi

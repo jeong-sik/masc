@@ -93,7 +93,7 @@ if [ "${1:-}" = "--print-sources" ]; then
 fi
 
 out_path="${1:-"$repo_root/artifacts/masc-exec-shim"}"
-image="${SHIM_BUILD_IMAGE:-ocaml/opam:alpine-3.24-ocaml-5.5}"
+image="${SHIM_BUILD_IMAGE:-ocaml/opam:alpine-3.24-ocaml-5.5@sha256:26fd4d0f59645826da3865d6546f71c5c7ceb6f340223bbc3391a24648e0decf}"
 
 # Dep versions pinned to the repo opam switch.
 dune_version=3.24.1

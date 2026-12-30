@@ -494,7 +494,7 @@ for the page and show it, step after step:
 ```json
 [
   {"method":"mouse.click","x":246,"y":148},
-  {"method":"waitForQuiet","milliseconds":5000},
+  {"method":"waitForQuiet"},
   {"method":"screenshot"},
   {"method":"screenshot","region":{"x":0,"y":120,"width":768,"height":400},"zoom":2}
 ]
@@ -534,8 +534,9 @@ it changed, scrolled or ran an animation that ends, every stylesheet, script,
 image and font had finished, and every document, XHR and fetch had its response
 headers. It looks at the document, the open shadow roots in it and its
 same-origin frames, which must have loaded. It does not see canvas, video, or
-inside a frame of another origin. `milliseconds` is the longest wait, at least
-500. When it runs out the run goes on, and the receipt is
+inside a frame of another origin. `milliseconds` is the longest wait, 5000
+without it. One below 500 also asks for only so much stillness. When it runs out
+the run goes on, and the receipt is
 `{"quiet":false,"waitedMs":…,"still":[…]}` with what was moving. While a new
 document is on its way the page is not asked anything, because the SDK
 [stops a navigation](https://github.com/citrolabs/ego-lite/blob/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f/package/ego-browser/src/page-model.ts)

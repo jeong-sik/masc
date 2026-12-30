@@ -100,7 +100,7 @@ let prune_domain_tabs tab t =
       in
       if artifact_doc_tabs == t.Knowledge_state.artifact_doc_tabs then t
       else { t with Knowledge_state.artifact_doc_tabs }
-  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
 
 let wiki_page_for ~slug t =
   match Knowledge_state.String_map.find_opt slug t.Knowledge_state.wiki_pages with
@@ -754,7 +754,7 @@ let sync_active_doc_tab_to_selection t =
             Knowledge_state.artifact_doc_tabs =
               { t.Knowledge_state.artifact_doc_tabs with Knowledge_state.active = next_active };
           }
-  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
 
 let select_wiki_slug ~slug t =
   let base0 = Knowledge_state.set_tab_raw Nav.Knowledge_wiki t in
@@ -1051,8 +1051,8 @@ let sync_selection_to_doc_tab ~allow_clear_filter (key : Knowledge_state.doc_tab
       sync_wiki_selection_to_slug ~allow_clear_filter slug t
   | Knowledge_state.Tab_artifact id, Nav.Knowledge_artifacts ->
       sync_artifact_selection_to_id ~allow_clear_filter id t
-  | Knowledge_state.Tab_wiki _, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory | Nav.Knowledge_studio)
-  | Knowledge_state.Tab_artifact _, (Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory | Nav.Knowledge_studio) ->
+  | Knowledge_state.Tab_wiki _, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory)
+  | Knowledge_state.Tab_artifact _, (Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory) ->
       t
 
 let open_doc_tab (key : Knowledge_state.doc_tab_key) t =
@@ -1142,7 +1142,7 @@ let cycle_doc_tab dir t =
         match List.nth_opt tabs.Knowledge_state.open_tabs next_idx with
         | Some target -> activate_doc_tab target t0
         | None -> t0)
-  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
 
 let close_active_doc_tab t =
   match t.Knowledge_state.active_tab with
@@ -1150,7 +1150,7 @@ let close_active_doc_tab t =
       match active_doc_tab_for t.Knowledge_state.active_tab t with
       | Some key -> close_doc_tab key t
       | None -> t)
-  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
 
 let artifact_observation_for_entry (a : Wire_artifacts.artifact_entry) t =
   let slot = t.Knowledge_state.active_artifact_detail in

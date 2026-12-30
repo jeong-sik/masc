@@ -320,7 +320,6 @@ let active_focus_label m =
                     else if m.Model.nav.Model.pane_index = 1 then
                       pane_prefix ~ko:"산출물 상세" ~en:"Artifact"
                     else pane_prefix ~ko:"산출물 목록" ~en:"Artifacts"
-                | Nav.Knowledge_studio -> Nav.knowledge_tab_label Nav.Knowledge_studio
                 | Nav.Knowledge_memory ->
                     if zoomed then Say.make ~ko:"확대 · 기억 탐색" ~en:"ZOOM · Explorer"
                     else if m.Model.nav.Model.pane_index = 1 then

@@ -99,4 +99,3 @@ let in_focus_order ~bp rect (m : Model.t) =
       [ frame.aside; frame.preview ]
   | Nav.Knowledge_artifacts -> both (artifacts ~bp rect m).panes
   | Nav.Knowledge_memory -> both (memory ~bp rect m)
-  | Nav.Knowledge_studio -> [ rect ]

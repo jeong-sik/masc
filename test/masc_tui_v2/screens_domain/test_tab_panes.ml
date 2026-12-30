@@ -100,7 +100,6 @@ let test_knowledge () =
         Knowledge_wiki;
         Knowledge_artifacts;
         Knowledge_memory;
-        Knowledge_studio;
       ]
 
 let test_runtime () =

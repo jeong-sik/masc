@@ -193,7 +193,7 @@ let can_operate_knowledge_doc_tabs (m : Model.t) =
   &&
   match m.knowledge.active_tab with
   | Nav.Knowledge_wiki | Nav.Knowledge_artifacts -> true
-  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> false
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> false
 
 let finish_knowledge_doc_tab_change ~(prev : Model.t)
     (knowledge : Knowledge_state.t) =
@@ -240,7 +240,7 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
               |> Rbac_policy.filter_cmds next.auth_session
             else []
         | None -> [])
-    | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> []
+    | Nav.Knowledge_board | Nav.Knowledge_memory -> []
   in
   (next, cmds)
 

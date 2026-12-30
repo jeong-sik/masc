@@ -121,7 +121,6 @@ let reads_for_selection ~eff_pane ~(knowledge : Knowledge_state.t) ~(next0 : Mod
   | Nav.Knowledge_wiki, _
   | Nav.Knowledge_artifacts, _
   | Nav.Knowledge_board, _
-  | Nav.Knowledge_studio, _
   | Nav.Knowledge_memory, _ ->
       (next0, [])
 

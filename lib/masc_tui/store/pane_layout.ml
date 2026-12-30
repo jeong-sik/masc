@@ -320,14 +320,7 @@ let focusable_pane_count m =
                       else 1)
               | Nav.Work_candle_scorecard -> 2
               | Nav.Work_harness -> 2)
-          | Nav.Knowledge -> (
-              match m.Model.knowledge.active_tab with
-              | Nav.Knowledge_board
-              | Nav.Knowledge_wiki
-              | Nav.Knowledge_artifacts
-              | Nav.Knowledge_memory ->
-                  2
-              | Nav.Knowledge_studio -> 1)
+          | Nav.Knowledge -> 2
           | Nav.Keepers ->
               if Model.is_personal_keepers_mode m then
                 if inner_body_width m >= 88 then 2 else 1

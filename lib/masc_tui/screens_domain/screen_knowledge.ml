@@ -28,6 +28,4 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | Nav.Knowledge_artifacts ->
             Knowledge_artifact_view.render_artifacts ~model ~cache ~rect:body ~theme ~bp grid
         | Nav.Knowledge_memory ->
-            Knowledge_memory_view.render_memory ~model ~cache ~rect:body ~theme ~bp grid
-        | Nav.Knowledge_studio ->
-            Screen_studio.render ~studio:model.studio ~model ~cache ~rect grid)
+            Knowledge_memory_view.render_memory ~model ~cache ~rect:body ~theme ~bp grid)

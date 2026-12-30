@@ -339,7 +339,7 @@ let doc_tabs_for tab t =
   match tab with
   | Nav.Knowledge_wiki -> t.wiki_doc_tabs
   | Nav.Knowledge_artifacts -> t.artifact_doc_tabs
-  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> empty_doc_tabs
+  | Nav.Knowledge_board | Nav.Knowledge_memory -> empty_doc_tabs
 
 let empty =
   {

@@ -14,5 +14,4 @@
   masc.masc_types
   masc.secret_patterns
   masc.time_codec
-  masc.tui_studio
   yojson))

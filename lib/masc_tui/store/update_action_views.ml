@@ -215,7 +215,6 @@ let toggle_expand ~now (m : Model.t) =
                   | None -> (m, []))
               | Nav.Knowledge_wiki
               | Nav.Knowledge_artifacts
-              | Nav.Knowledge_studio
               | Nav.Knowledge_memory ->
                   (m, []))
           | Nav.Runtime -> (

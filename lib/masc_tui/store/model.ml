@@ -325,7 +325,6 @@ type t = {
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
   knowledge : Knowledge_state.t;
-  studio : Tui_studio.state;
   runtime : Runtime_state.t;
   infra : Infra_store.t;
   config : Config_store.t;
@@ -536,7 +535,6 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     keeper_context = Keeper_context_store.empty;
     work = Work_store.empty;
     knowledge = Knowledge_state.empty;
-    studio = Tui_studio.init_default ~bpm:120 ();
     runtime = Runtime_state.empty;
     infra = Infra_store.empty;
     config = Config_store.empty;
@@ -662,14 +660,7 @@ let can_zoom_current_view m =
         | Nav.Keepers ->
             (not (is_personal_keepers_mode m))
             && Option.is_some (selected_keeper_name m)
-        | Nav.Knowledge -> (
-            match m.knowledge.active_tab with
-            | Nav.Knowledge_board
-            | Nav.Knowledge_wiki
-            | Nav.Knowledge_artifacts
-            | Nav.Knowledge_memory ->
-                true
-            | Nav.Knowledge_studio -> false)
+        | Nav.Knowledge -> true
         | Nav.Work -> (
             match m.work.active_tab with
             | Nav.Work_pipeline

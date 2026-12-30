@@ -169,7 +169,6 @@ let knowledge_detail_max_scroll (m : Model.t) =
   | Nav.Knowledge_artifacts ->
       Knowledge_documents_store.shown_artifact k
       |> Option.fold ~none:0 ~some:(artifact_max_scroll ~bp ~theme ~zoomed m)
-  | Nav.Knowledge_studio -> 0
   | Nav.Knowledge_memory -> (
       let right_rect = (Knowledge_panes.memory ~bp br m).detail in
       match k.memory_subview with

@@ -995,8 +995,7 @@ let artifact_detail_req (a : Wire_artifacts.artifact_entry) (m : Model.t) =
 let selected_wiki_page_reqs ~force (m : Model.t) =
   match (Model.active_inspector m, m.knowledge.active_tab) with
   | Some _, _
-  | None, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory | Nav.Knowledge_studio)
-    ->
+  | None, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory) ->
       []
   | None, Nav.Knowledge_wiki -> (
       match Knowledge_documents_store.selected_wiki_slug m.knowledge with
@@ -1301,7 +1300,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.knowledge.artifact_checks)
                Cmd.Get_artifact_checks)
           @ selected_artifact_req
-      | Nav.Knowledge_studio -> []
       | Nav.Knowledge_memory ->
           let keeper_scoped_reqs =
             match m.knowledge.memory_diff_keeper with

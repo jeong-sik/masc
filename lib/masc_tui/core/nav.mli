@@ -25,7 +25,6 @@ type knowledge_tab =
   | Knowledge_wiki
   | Knowledge_artifacts
   | Knowledge_memory
-  | Knowledge_studio
 
 type keepers_fleet_mode =
   | Fleet_companies

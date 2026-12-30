@@ -22,7 +22,6 @@ let active_list_len t =
   | Nav.Knowledge_wiki -> List.length (Knowledge_documents_store.wiki_display_pages t)
   | Nav.Knowledge_artifacts -> List.length (Knowledge_documents_store.artifacts_filtered t)
   | Nav.Knowledge_memory -> List.length (Knowledge_memory_store.memory_left_rows t)
-  | Nav.Knowledge_studio -> 0
 
 let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t =
   match t.Knowledge_state.active_tab with
@@ -42,7 +41,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
           match t.active_tab with
           | Nav.Knowledge_board -> Knowledge_board_store.board_row t ~selected_index
           | Nav.Knowledge_wiki -> Knowledge_documents_store.wiki_row t ~selected_index
-          | Nav.Knowledge_artifacts | Nav.Knowledge_memory | Nav.Knowledge_studio ->
+          | Nav.Knowledge_artifacts | Nav.Knowledge_memory ->
               (selected_index, selected_index)
         in
         let scroll_offset =
@@ -100,8 +99,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t 
               match Knowledge_documents_store.selected_artifact updated with
               | Some a -> Knowledge_documents_store.record_doc_tab (Knowledge_state.Tab_artifact a.id) updated
               | None -> updated)
-          | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> updated)
-  | Nav.Knowledge_studio -> t
+          | Nav.Knowledge_board | Nav.Knowledge_memory -> updated)
   | Nav.Knowledge_memory ->
       if pane_index = 1 then
         match t.Knowledge_state.memory_diagram with

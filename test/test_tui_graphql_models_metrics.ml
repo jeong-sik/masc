@@ -106,6 +106,7 @@ let busy : M.model_stats =
         ; b_entry_count = 4
         ; b_success_count = 3
         ; b_error_count = 1
+        ; b_unobserved_outcome_count = 0
         ; b_p50_latency_ms = Some 105.0
         ; b_p95_latency_ms = Some 320.0
         ; b_error_rate = 0.25
@@ -209,9 +210,9 @@ let test_live_roundtrip_via_atdgen () =
        in
        Alcotest.(check string) "a model is named by its public lane label"
          expected_label row.model_id;
-       Alcotest.(check (list int)) "the row's counts" [ 4; 3; 1; 7 ]
+       Alcotest.(check (list int)) "the row's counts" [ 4; 3; 1; 0; 7 ]
          [ row.entry_count; row.success_count; row.error_count
-         ; row.total_tool_calls ];
+         ; row.unobserved_outcome_count; row.total_tool_calls ];
        Alcotest.(check (list (option (float 0.0))))
          "the rate, latencies and cost"
          [ Some 42.5; Some 110.0; Some 330.0; Some 1.25 ]
@@ -230,8 +231,8 @@ let test_live_roundtrip_via_atdgen () =
         | [ b ] ->
             Alcotest.(check (float 0.0)) "the bucket starts where it did"
               1_790_000_000.0 b.ts_start;
-            Alcotest.(check (list int)) "the bucket's counts" [ 4; 3; 1 ]
-              [ b.entry_count; b.success_count; b.error_count ];
+            Alcotest.(check (list int)) "the bucket's counts" [ 4; 3; 1; 0 ]
+              [ b.entry_count; b.success_count; b.error_count; b.unobserved_outcome_count ];
             Alcotest.(check (list (option (float 0.0))))
               "the bucket's latencies, cost and hit ratio"
               [ Some 105.0; Some 320.0; Some 1.5; Some 0.625 ]
@@ -283,13 +284,13 @@ let model ?(model_id = {|"runtime_lane_aaaaaaaaaaaa"|}) ?(entry_count = "4")
     ?(p95 = "330.0") ?(input_tokens = "1000") ?(cached = "null")
     ?(buckets = "[]") () =
   Printf.sprintf
-    {|{"modelId":%s,"entryCount":%s,"successCount":3,"errorCount":1,"avgTokPerSec":42.5,"p50LatencyMs":110.0,"p95LatencyMs":%s,"totalInputTokens":%s,"totalOutputTokens":200,"totalCacheReadTokens":500,"totalCacheCreationTokens":50,"cachedInput":%s,"totalCostUsd":1.25,"totalToolCalls":7,"buckets":%s}|}
+    {|{"modelId":%s,"entryCount":%s,"successCount":3,"errorCount":1,"unobservedOutcomeCount":0,"avgTokPerSec":42.5,"p50LatencyMs":110.0,"p95LatencyMs":%s,"totalInputTokens":%s,"totalOutputTokens":200,"totalCacheReadTokens":500,"totalCacheCreationTokens":50,"cachedInput":%s,"totalCostUsd":1.25,"totalToolCalls":7,"buckets":%s}|}
     model_id entry_count p95 input_tokens cached buckets
 
 let bucket ?(ts_start = "1790000000.0") ?(entry_count = "4") ?(cached = "null")
     ?(input_tokens = "900") () =
   Printf.sprintf
-    {|{"tsStart":%s,"entryCount":%s,"successCount":3,"errorCount":1,"p50LatencyMs":105.0,"p95LatencyMs":320.0,"errorRate":0.25,"totalCostUsd":1.5,"cacheHitRatio":0.625,"cachedInput":%s,"inputTokens":%s,"outputTokens":190,"cacheReadTokens":450}|}
+    {|{"tsStart":%s,"entryCount":%s,"successCount":3,"errorCount":1,"unobservedOutcomeCount":0,"p50LatencyMs":105.0,"p95LatencyMs":320.0,"errorRate":0.25,"totalCostUsd":1.5,"cacheHitRatio":0.625,"cachedInput":%s,"inputTokens":%s,"outputTokens":190,"cacheReadTokens":450}|}
     ts_start entry_count cached input_tokens
 
 let answer ?(window_minutes = "60") models =
@@ -361,7 +362,7 @@ let test_unreadable_answers_are_errors () =
           ()));
   is_error "a model missing its success count"
     (answer
-       {|{"modelId":"runtime_lane_aaaaaaaaaaaa","entryCount":4,"errorCount":1,"avgTokPerSec":null,"p50LatencyMs":null,"p95LatencyMs":null,"totalInputTokens":null,"totalOutputTokens":null,"totalCacheReadTokens":null,"totalCacheCreationTokens":null,"cachedInput":null,"totalCostUsd":null,"totalToolCalls":0,"buckets":[]}|})
+       {|{"modelId":"runtime_lane_aaaaaaaaaaaa","entryCount":4,"errorCount":1,"unobservedOutcomeCount":0,"avgTokPerSec":null,"p50LatencyMs":null,"p95LatencyMs":null,"totalInputTokens":null,"totalOutputTokens":null,"totalCacheReadTokens":null,"totalCacheCreationTokens":null,"cachedInput":null,"totalCostUsd":null,"totalToolCalls":0,"buckets":[]}|})
 
 let () =
   Alcotest.run "TUI GraphQL models metrics"

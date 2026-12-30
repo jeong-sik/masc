@@ -93,7 +93,7 @@ let group_counted (counted : counted list) : counted list StringMap.t =
 
 (* The cost of a set of turns. A failed call can still incur a reported
    charge. Failed calls without reported cost did not contribute to the
-   model total before; successful calls still need complete cost coverage.
+   model total before; successes and ledger-only entries require prices.
    Readings do not add cost yet, also where their row reports one, so a
    runtime's cost leaves out the earlier requests of its turns.
    A row and each of its buckets read cost the same way, so the hours of a
@@ -372,8 +372,11 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
            Float.of_int paired.ci_cache_read_tokens /. Float.of_int paired.ci_input_tokens)
            cached_input
        in
+       let unobserved_outcome_count =
+         count_if (fun e -> Option.is_none e.outcome) bucket_entries
+       in
        let error_rate =
-         let decided = count_if (fun e -> Option.is_some e.outcome) bucket_entries in
+         let decided = n - unobserved_outcome_count in
          if decided = 0 then 0.0 else Float.of_int error_count /. Float.of_int decided
        in
        let b_p50_latency_ms, b_p95_latency_ms = median_and_p95 lat_vals in
@@ -382,6 +385,7 @@ let bucket_counted (counted : counted list) ~(bucket_sec : int) : bucket_metric 
          ; b_entry_count = n
          ; b_success_count = success_count
          ; b_error_count = error_count
+         ; b_unobserved_outcome_count = unobserved_outcome_count
          ; b_p50_latency_ms
          ; b_p95_latency_ms
          ; b_error_rate = error_rate

@@ -726,6 +726,7 @@ let test_models_metrics_query () =
           ; b_entry_count = 4
           ; b_success_count = 3
           ; b_error_count = 1
+          ; b_unobserved_outcome_count = 0
           ; b_p50_latency_ms = Some 105.0
           ; b_p95_latency_ms = Some 320.0
           ; b_error_rate = 0.25
@@ -759,11 +760,11 @@ let test_models_metrics_query () =
   in
   let selection =
     "windowMinutes bucketMinutes totalEntries totalErrorEntries models { \
-     modelId entryCount successCount errorCount avgTokPerSec p50LatencyMs \
+     modelId entryCount successCount errorCount unobservedOutcomeCount avgTokPerSec p50LatencyMs \
      p95LatencyMs totalInputTokens totalOutputTokens totalCacheReadTokens \
      totalCacheCreationTokens cachedInput { inputTokens cacheReadTokens \
      sampleCount } totalCostUsd totalToolCalls buckets { tsStart entryCount \
-     successCount errorCount p50LatencyMs p95LatencyMs errorRate totalCostUsd \
+     successCount errorCount unobservedOutcomeCount p50LatencyMs p95LatencyMs errorRate totalCostUsd \
      cacheHitRatio cachedInput { inputTokens cacheReadTokens sampleCount } \
      inputTokens outputTokens cacheReadTokens } }"
   in
@@ -810,8 +811,8 @@ let test_models_metrics_query () =
     (mentions "secret-model" || mentions "openrouter");
   let ints r keys = List.map (fun k -> r |> member k |> to_int) keys in
   Alcotest.(check (list int)) "the row's counts"
-    [ 4; 3; 1; 7 ]
-    (ints row [ "entryCount"; "successCount"; "errorCount"; "totalToolCalls" ]);
+    [ 4; 3; 1; 0; 7 ]
+    (ints row [ "entryCount"; "successCount"; "errorCount"; "unobservedOutcomeCount"; "totalToolCalls" ]);
   Alcotest.(check (list (option int))) "the row's token totals"
     [ Some 1000; Some 200; Some 500; Some 50 ]
     (List.map
@@ -829,8 +830,8 @@ let test_models_metrics_query () =
   let bucket = row |> member "buckets" |> to_list |> List.hd in
   Alcotest.(check (float 0.0)) "the bucket's start" 1_790_000_000.0
     (bucket |> member "tsStart" |> to_float);
-  Alcotest.(check (list int)) "the bucket's counts" [ 4; 3; 1 ]
-    (ints bucket [ "entryCount"; "successCount"; "errorCount" ]);
+  Alcotest.(check (list int)) "the bucket's counts" [ 4; 3; 1; 0 ]
+    (ints bucket [ "entryCount"; "successCount"; "errorCount"; "unobservedOutcomeCount" ]);
   Alcotest.(check (list (option (float 0.0)))) "the bucket's latencies, rate, cost and ratio"
     [ Some 105.0; Some 320.0; Some 0.25; Some 1.5; Some 0.625 ]
     (List.map

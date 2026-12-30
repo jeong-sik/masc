@@ -492,7 +492,7 @@ let parse_decoded_cost_entry
       ; usage_trust
       ; usage_anomaly_reasons
       ; coverage_reason = None
-      ; coverage_stage = Some "cost_ledger"
+      ; coverage_stage = None
       ; streaming_ttfrc_ms = None
       ; streaming_inter_chunk_count = None
       ; streaming_inter_chunk_avg_ms = None

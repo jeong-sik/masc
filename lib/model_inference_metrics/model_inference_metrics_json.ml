@@ -38,6 +38,7 @@ let bucket_metric_to_json (b : bucket_metric) : Yojson.Safe.t =
     ; "entry_count", `Int b.b_entry_count
     ; "success_count", `Int b.b_success_count
     ; "error_count", `Int b.b_error_count
+    ; "unobserved_outcome_count", `Int b.b_unobserved_outcome_count
     ; "p50_latency_ms", Json_encode.float_opt b.b_p50_latency_ms
     ; "p95_latency_ms", Json_encode.float_opt b.b_p95_latency_ms
     ; "error_rate", `Float b.b_error_rate

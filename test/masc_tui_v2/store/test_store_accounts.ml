@@ -1327,6 +1327,7 @@ let test_runtime_ids_separate_accounts_sharing_a_provider () =
       model_id;
       entry_count;
       success_count = entry_count - error_count;
+      unobserved_outcome_count = 0;
       error_count;
       avg_tok_per_sec = None;
       p50_latency_ms = None;

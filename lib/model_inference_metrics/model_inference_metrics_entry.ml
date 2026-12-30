@@ -58,6 +58,7 @@ type bucket_metric =
   ; b_entry_count : int
   ; b_success_count : int
   ; b_error_count : int
+  ; b_unobserved_outcome_count : int
   ; b_p50_latency_ms : float option
   ; b_p95_latency_ms : float option
   ; b_error_rate : float

@@ -1064,11 +1064,16 @@ let test_control_stops_and_unobserved_outcomes () =
     in
     write_decisions path [old_checkpoint; pause; pause_before_request];
     write_costs base (List.map (fun n -> cost_entry ~model ~ts:(at n) ()) [1; 2; 4]);
-    let stats = List.hd (compute ~base_path:base ~window_minutes:60).models in
+    let stats =
+      List.hd (compute_with_buckets ~base_path:base ~window_minutes:60 ~bucket_minutes:5).models
+    in
     check int "only decisions with real ordinals join" 4 stats.entry_count;
     check int "a ledger reading cannot turn into a fourth decision" 3 stats.success_count;
     check int "no implicit rest" 0 stats.rested_count;
     check int "unjoined ledger reading remains visible" 1 stats.unobserved_outcome_count;
+    check int "the bucket counts the same unjoined reading" 1
+      (List.fold_left (fun n (b : M.bucket_metric) -> n + b.b_unobserved_outcome_count)
+         0 stats.buckets);
     check (option int) "two controls and one ledger reading count once each"
       (Some 300) stats.total_input_tokens;
     check (list (option string)) "controls and the unknown ledger outcome"

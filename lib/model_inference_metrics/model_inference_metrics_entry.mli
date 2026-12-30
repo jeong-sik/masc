@@ -46,13 +46,13 @@ type bucket_metric =
   ; b_entry_count : int
   ; b_success_count : int
   ; b_error_count : int
+  ; b_unobserved_outcome_count : int
   ; b_p50_latency_ms : float option
   ; b_p95_latency_ms : float option
   ; b_error_rate : float
   ; b_total_cost_usd : float option
-    (** Complete sum across every entry in this bucket; [None] when the
-        bucket is empty or any entry has no reported cost. Explicit zeros
-        count as reported values. *)
+    (** Reported charges, including failures. [None] when there are no
+        charges or an eligible measurement lacks a price. *)
   ; b_cache_hit_ratio : float option
     (** Sum of cache reads divided by inclusive input tokens from the same
         eligible entries reporting both fields, with positive input and
@@ -77,10 +77,10 @@ type model_bucketed =
 (** Reported usage and telemetry on eligible measurements. An absent flag
     contributes neither a reported nor a missing sample. *)
 type coverage_status =
-  | Coverage_error_only  (** No successful turn, at least one error turn. *)
+  | Coverage_error_only  (** Only errors, with no eligible measurements. *)
   | Coverage_full  (** Every eligible row reported both. *)
   | Coverage_none  (** No eligible row reported either. *)
-  | Coverage_partial  (** Some successful turns are missing one or both. *)
+  | Coverage_partial  (** Some eligible measurements are missing one or both. *)
 
 val coverage_status_to_string : coverage_status -> string
 (** ["error_only"], ["full"], ["none"], ["partial"] — the JSON and text value. *)
@@ -121,9 +121,8 @@ type model_stats =
   ; rested_count : int
   ; unobserved_outcome_count : int
   ; total_cost_usd : float option
-    (** Complete sum across successful entries for this model; [None] when
-        there are no successful entries or any successful entry has no
-        reported cost. Explicit zeros count as reported values. *)
+    (** Reported charges, including failures. [None] when there are no
+        charges or an eligible measurement lacks a price. *)
   ; avg_tool_calls_per_turn : float
   ; total_tool_calls : int
   ; top_tools : (string * int) list

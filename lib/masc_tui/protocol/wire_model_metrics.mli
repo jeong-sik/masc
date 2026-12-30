@@ -20,7 +20,7 @@ val models_metrics_stream_path : string
 val compute_cache_hit_pct :
   input_tokens:int -> cache_read_tokens:int -> float option
 (** Compute prompt cache hit percentage as [cache_read_tokens / input_tokens * 100],
-    clamped to [[0.0, 100.0]]. Cache reads are a subset of inclusive
+    when the input is positive and reads are a valid subset of inclusive
     [input_tokens] per [Model_inference_metrics_entry]. *)
 
 type paired_cached_input = {
@@ -34,6 +34,7 @@ type model_metrics_bucket = {
   entry_count : int;
   success_count : int;
   error_count : int;
+  unobserved_outcome_count : int;
   p50_latency_ms : float option;
   p95_latency_ms : float option;
   error_rate : float;
@@ -50,6 +51,7 @@ type model_metrics_row = {
   entry_count : int;
   success_count : int;
   error_count : int;
+  unobserved_outcome_count : int;
   avg_tok_per_sec : float option;
   p50_latency_ms : float option;
   p95_latency_ms : float option;
@@ -108,6 +110,12 @@ val decode_models_metrics_query :
     cached-input pair that does not fit its input tokens are errors, as in the
     REST body. *)
 
+val validate_outcomes :
+  entry_count:int -> success_count:int -> error_count:int ->
+  unobserved_outcome_count:int -> (unit, string) result
+(** A decision and a ledger-only reading cannot occupy the same entry.
+    Rested entries contribute to none of these three counts. *)
+
 val paired_cached_input_of :
   input_tokens:int -> cache_read_tokens:int -> sample_count:int ->
   (paired_cached_input, string) result
@@ -116,5 +124,4 @@ val aggregate_model_buckets : model_metrics_row list -> aggregated_metrics_bucke
 
 val summarize_metrics_rows :
   observed_at:Masc_tui_core.Clock.Mono.t -> model_metrics_row list ->
-  aggregated_metrics_bucket list ->
   Float.t Masc_tui_core.Observed.t * float Masc_tui_core.Observed.t * int * int * int * int * int * float option

@@ -32,7 +32,7 @@ interface UsageAnswer {
 }
 
 function modelOf(buckets: NonNullable<UsageAnswer['buckets']>) {
-  const answered = { entryCount: 1, successCount: 1, errorCount: 0, p50LatencyMs: 900, p95LatencyMs: 900 }
+  const answered = { entryCount: 1, successCount: 1, errorCount: 0, unobservedOutcomeCount: 0, p50LatencyMs: 900, p95LatencyMs: 900 }
   return {
     ...answered,
     modelId: 'model-a',

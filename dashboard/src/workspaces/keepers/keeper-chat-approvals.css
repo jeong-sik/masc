@@ -119,7 +119,43 @@
   cursor: pointer;
 }
 
+.kp-approvals > .kp-pill {
+  flex: none;
+}
+
+.ap-shell[data-mobile="true"] .kp-approvals {
+  max-height: 24dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ap-shell[data-mobile="true"] .kp-approval-list {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+}
+
 .ap-shell[data-mobile="true"] .kp-approval button {
+  min-width: var(--mobile-touch-target-min, 44px);
   min-height: var(--mobile-touch-target-min, 44px);
   touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] .kp-approval-request summary {
+  box-sizing: border-box;
+  min-height: var(--mobile-touch-target-min, 44px);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min, 44px) - 1lh) / 2));
+  touch-action: manipulation;
+}
+
+@media (max-height: 480px) {
+  .ap-shell[data-mobile="true"] .kp-approvals {
+    gap: var(--sp-1);
+    padding: var(--sp-0) var(--sp-2);
+    max-height: min(23dvh, 5.6rem);
+  }
+
+  .ap-shell[data-mobile="true"] .kp-approval {
+    padding: var(--sp-1) var(--sp-2);
+  }
 }

@@ -337,6 +337,11 @@
   min-height: var(--mobile-touch-target-min);
 }
 
+:root[data-mobile="true"] .pb-seg-item {
+  min-width: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
 :root[data-mobile="true"] .pb-header-tools {
   gap: var(--sp-1);
 }

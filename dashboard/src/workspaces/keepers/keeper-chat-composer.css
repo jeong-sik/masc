@@ -133,6 +133,10 @@
   scroll-padding-bottom: 0;
 }
 
+.ap-shell[data-mobile="true"] .kp-chat-stage {
+  min-height: 0;
+}
+
 /* The history's first row, the toolbar, brings its own space, so the history starts at its top
    edge and a section bar that sticks there hides everything scrolled under it. */
 .ap-shell[data-mobile="true"] .kp-chat-list {
@@ -298,10 +302,25 @@
 .ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
   flex: 1 1 12em;
   min-height: var(--mobile-touch-target-min);
-  max-height: 40dvh;
+  max-height: min(32dvh, 11rem);
   padding: var(--sp-2) var(--sp-3);
   resize: none;
   field-sizing: content;
+}
+
+@media (max-height: 480px) {
+  .ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar {
+    padding-block: var(--sp-0);
+  }
+
+  .ap-shell[data-mobile="true"] .kp-composer {
+    padding-block: var(--sp-1);
+    gap: var(--sp-1);
+  }
+
+  .ap-shell[data-mobile="true"] .kp-composer .kp-textarea {
+    max-height: min(18dvh, 4.5rem);
+  }
 }
 
 .ap-shell[data-mobile="true"] .kp-composer-actions {

@@ -250,8 +250,16 @@
 
 :root[data-mobile="true"] .kp-files {
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
 }
 
 :root[data-mobile="true"] .kp-files-pane {
   max-height: none;
+  overflow: visible;
+}
+
+:root[data-mobile="true"] .kp-files-tree-pane {
+  max-height: 36dvh;
+  overflow: auto;
 }

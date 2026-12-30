@@ -668,6 +668,29 @@
   .ct-options button { white-space: nowrap; }
 }
 
+:root[data-mobile="true"] .ct-controls button.ct-more-filters {
+  min-width: var(--mobile-touch-target-min, 44px);
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
+:root[data-mobile="true"] .ct-controls .ct-search {
+  min-height: var(--mobile-touch-target-min, 44px);
+  padding-block: 0;
+}
+
+:root[data-mobile="true"] .ct-controls .ct-search input {
+  min-height: var(--mobile-touch-target-min, 44px);
+}
+
+:root[data-mobile="true"] .ct-decision-coverage summary {
+  box-sizing: border-box;
+  min-width: var(--mobile-touch-target-min, 44px);
+  min-height: var(--mobile-touch-target-min, 44px);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min, 44px) - 1lh) / 2));
+  touch-action: manipulation;
+}
+
 @container connector-feed (max-width: 20rem) {
   .ct-flows small { font-size: var(--fs-11); }
   .ct-display .ct-layout label { padding-left: var(--sp-1); }

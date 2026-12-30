@@ -701,7 +701,9 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     expect(verifyBodies).toHaveLength(1)
   })
 
-  it.each(['verified', 'failed'] as const)('keeps the next login’s warning after an earlier automatic check is %s', async outcome => {
+  it.each([
+    ['automatic', 'verified'], ['automatic', 'failed'], ['manual', 'verified'], ['manual', 'failed'],
+  ] as const)('keeps the next login’s warning after an earlier %s check is %s', async (start, outcome) => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const first = { login_id: 'login-a', integration_id: 'openai_codex', invocation_verified: false }
     const checks: unknown[] = []
@@ -711,7 +713,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
-        if (++logins > 1) return jsonResponse({ error: 'second login refused' }, 409)
+        if (++logins > 1 || start === 'manual') return jsonResponse({ error: 'second login refused' }, 409)
         return new Response(
           `event: started\ndata: ${JSON.stringify({ ...first, status: 'running' })}\n\n`
           + `event: complete\ndata: ${JSON.stringify({ ...first, account: 'linked', status: 'complete', authentication: 'authenticated' })}\n\n`,
@@ -734,9 +736,10 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${ProviderAccountsTab} />`, { container })
-    const row = (id: string) => container.querySelector(`[data-provider-account-ref="${id}"]`)!
+    const row = (id: string) => container.querySelector<HTMLElement>(`[data-provider-account-ref="${id}"]`)!
     await vi.waitFor(() => expect(row('login-b')).toBeTruthy())
-    buttonNamed(row('login-a'), '다시 로그인')!.click()
+    if (start === 'manual') await runCheck(row('login-a'))
+    else buttonNamed(row('login-a'), '다시 로그인')!.click()
     await vi.waitFor(() => expect(row('login-a').getAttribute('aria-busy')).toBe('true'))
     expect(checks).toEqual([{ provider_account_id: 'login-a', model: 'gpt-5-codex', effort: null, thinking: null }])
     buttonNamed(row('login-b'), '다시 로그인')!.click()
@@ -749,7 +752,7 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     expect(banner()).toBe(warning)
     expect(shellToasts.peek()).toEqual(previousToasts)
     expect(checks).toHaveLength(1)
-    expect(logins).toBe(2)
+    expect(logins).toBe(start === 'manual' ? 1 : 2)
   })
 
   it.each(['verified', 'failed'] as const)('keeps the newer manual check warning when the earlier check is %s', async outcome => {

@@ -16,7 +16,7 @@
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { matchesEveryWord } from '../../lib/match-words'
-import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
   apiMutate,
   authSession,
@@ -74,11 +74,17 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const [keyForm, setKeyForm] = useState<KeyForm | null>(null)
   const [busyRefs, setBusyRefs] = useState<ReadonlySet<string>>(() => new Set())
   const busyRefsRef = useRef<Set<string>>(new Set())
-  const latestCheck = useRef(0)
+  const latestNotice = useRef(0)
   /* Apart from `busyRefs`: a check or a removal can end while a key is still being saved. */
   const [savingKey, setSavingKey] = useState(false)
   const savingKeyRef = useRef(false)
-  const [banner, setBanner] = useState<string | null>(null)
+  const [banner, displayBanner] = useState<string | null>(null)
+  // A new login or a different action can take the shared notice away
+  // from a manual check, which has no login signal of its own.
+  const setBanner = useCallback((message: string | null) => {
+    latestNotice.current += 1
+    displayBanner(message)
+  }, [])
   const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
   const sectionRef = useRef<HTMLElement | null>(null)
@@ -98,7 +104,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     setBusyRefs(new Set())
     savingKeyRef.current = false
     setSavingKey(false)
-  }, [epoch, session.kind])
+  }, [epoch, session.kind, setBanner])
 
   const beginBusyRef = (ref: string): boolean => {
     if (busyRefsRef.current.has(ref)) return false
@@ -145,14 +151,13 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
     if (!acctId) {
-      latestCheck.current += 1
       setBanner(resolveCopy({ ko: `${account}을 찾지 못해 검증하지 않았습니다.`, en: `${account} was not found, so it was not checked.` }))
       return
     }
     if (!beginBusyRef(acctId)) return
-    const check = ++latestCheck.current
     const startEpoch = currentSessionEpoch()
     setBanner(null)
+    const notice = latestNotice.current
     const model = askedName(choice)
     const request: CheckRequest = { provider_account_id: acctId, ...choice }
     try {
@@ -170,7 +175,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         },
       )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (latestCheck.current !== check || loginOwner?.aborted) {
+      if (latestNotice.current !== notice || loginOwner?.aborted) {
         // The account still needs a fresh observation. The banner and
         // completion notification belong to the current check or login.
         void loadProviderAccounts('manual')

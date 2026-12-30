@@ -377,23 +377,40 @@ def public_output(evidence: dict, *, port: str) -> dict:
             raise ValueError("Failed call cannot supply an answer for " + name)
         return name, answer
 
+    def blocked_reason(cause: object, *, input_id: str | None = None) -> str:
+        match cause:
+            case ["Failed_input", reference]:
+                failed, group, answer = lookup(reference)
+                require(answer is None, "The designated call succeeded")
+                require(input_id not in observed or input_id == failed, "Input failed for a different reason")
+                return "model_call_failed" if group == "panel" else "judge_failed_terminal"
+            case ["Too_few_inputs", {"collector": collector, "shortage": shortage, **extra}] if not extra:
+                require(utility_id(collector) not in observed, "Collector ID also identifies a call")
+                require(input_id not in observed and input_id != collector, "Invalid blocked input")
+                check_shortage(shortage)
+                return "panel_quorum_skipped"
+            case _:
+                raise ValueError("Invalid cause of a missing response")
+
     match port, evidence.get("output"):
         case "settled", ["Returned", reference]:
             _, response = select(reference)
             return response
-        case "settled", ["Collected", list() as references] if references:
+        case "settled", ["Collected", {"responses": list() as references,
+                                      "missing": list() as missing, **extra}] if references and not extra:
             responses = [{"id": name, **response} for name, response in map(select, references)]
-            require(len({r["id"] for r in responses}) == len(responses), "Repeated panel output")
-            return {"responses": responses}
-        case "degraded", ["Blocked", ["Failed_input", reference]]:
-            _, group, answer = lookup(reference)
-            require(answer is None, "The designated call succeeded")
-            return {"reason": "model_call_failed" if group == "panel" else "judge_failed_terminal"}
-        case "degraded", ["Blocked", ["Too_few_inputs", {"collector": collector,
-                                                         "shortage": shortage, **extra}]] if not extra:
-            require(utility_id(collector) not in observed, "Collector ID also identifies a call")
-            check_shortage(shortage)
-            return {"reason": "panel_quorum_skipped"}
+            seen = {r["id"] for r in responses}
+            require(len(seen) == len(responses), "Repeated panel output")
+            for item in missing:
+                require(isinstance(item, dict) and item.keys() == {"input_id", "blocked_by"},
+                        "Missing input has no identified cause")
+                name = utility_id(item["input_id"])
+                require(name not in seen, "Repeated collection input")
+                blocked_reason(item["blocked_by"], input_id=name)
+                seen.add(name)
+            return {"responses": responses, "missing_count": len(missing)}
+        case "degraded", ["Blocked", cause]:
+            return {"reason": blocked_reason(cause)}
         case _:
             raise ValueError("Missing panel output or inconsistent delivery port")
 

@@ -49,6 +49,10 @@ def compared(usage: dict | None, *, name: str = "analysis", text: str = "hold",
                             **({"usage": usage} if usage is not None else {})}]
 
 
+def collected(*references: list, missing: tuple[dict, ...] = ()) -> list:
+    return ["Collected", {"responses": list(references), "missing": list(missing)}]
+
+
 def brief() -> dict:
     return {
         "case_id": "C-1", "group": "team", "board": "review", "patch": "team", "preset": "debate",
@@ -940,8 +944,8 @@ class CouncilTest(unittest.TestCase):
         for output, expected in (
             (["Returned", writer], {"answer": "Final answer"}),
             (["Returned", analysis], finding),
-            (["Collected", [writer]], {"responses": [{"id": "writer", "answer": "Final answer"}]}),
-            (["Collected", [analysis, writer]], {"responses": [
+            (collected(writer), {"missing_count": 0, "responses": [{"id": "writer", "answer": "Final answer"}]}),
+            (collected(analysis, writer), {"missing_count": 0, "responses": [
                 {"id": "analysis", **finding}, {"id": "writer", "answer": "Final answer"}]}),
         ):
             with self.subTest(output=output):
@@ -949,19 +953,46 @@ class CouncilTest(unittest.TestCase):
                 fixture(path, self.handoff())
                 for report in (case.status(), case.receipt()):
                     panel = report["panel"]
-                    self.assertEqual({k: panel[k] for k in ("answer", "decision", "responses") if k in panel},
+                    self.assertEqual({k: panel[k] for k in ("answer", "decision", "responses", "missing_count") if k in panel},
                                      expected)
         result = case.close(verdict())
         self.assertEqual(result["panel"]["responses"], expected["responses"])
         self.assertIsNone(result["measurement"]["reported_tokens"])
+
+    def test_partial_collection_counts_direct_inputs_even_when_their_cause_is_shared(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        path = self.server.base / ".masc/patchbay-passages/2026-03/02.jsonl"
+        failed = ["Failed", {"failed_model": "blocked", "reason": ["Provider_error", "private"]}]
+        cause = ["Failed_input", ["Panel_seat", "blocked"]]
+        model = ["Panel_seat", "reader"]
+        left = {"input_id": "left", "blocked_by": cause}
+        right = {"input_id": "right", "blocked_by": cause}
+
+        def finish(*missing: dict) -> None:
+            self.server.finish(observations={"output": collected(model, missing=missing),
+                                             "panel": [answered(None), failed]})
+            fixture(path, self.handoff())
+
+        finish(left, right)
+        for report in (case.status(), case.receipt()):
+            self.assertEqual(report["panel"]["missing_count"], 2)
+            self.assertEqual(report["panel"]["responses"], [{"id": "reader", "answer": "first assessment"}])
+            self.assertNotIn("missing", report["panel"])
+        for missing in ((left, left), (dict(left, input_id="reader"),), (dict(left, input_id="analysis"),),
+                        (dict(left, blocked_by=["Failed_input", model]),), ({"input_id": "left"},)):
+            with self.subTest(missing=missing):
+                finish(*missing)
+                with self.assertRaises(ValueError):
+                    case.receipt()
 
     def test_insufficient_evidence_can_have_an_empty_resolved_answer(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
         decision = ["Insufficient", {"missing_for_decision": ["a fresh read"]}]
         graph = {"judges": [compared(reported(9, 2), text="", decision=decision)]}
-        self.server.finish(observations={**graph, "output": ["Collected", [
-            ["Judge_seat", ["Comparison", "analysis"]]]]})
+        self.server.finish(observations={**graph, "output": collected(
+            ["Judge_seat", ["Comparison", "analysis"]])})
         self.assertEqual(case.status()["panel"]["responses"], [
             {"id": "analysis", "answer": "", "decision": decision}])
         self.server.finish(observations=graph)
@@ -982,9 +1013,12 @@ class CouncilTest(unittest.TestCase):
             {"output": None},
             {"output": ["Blocked", ["Failed_input", model]]},
             {"output": ["Returned", model, analysis]},
-            {"output": ["Collected", []]},
-            {"output": ["Collected", [analysis, analysis]]},
-            {"output": ["Collected", [analysis, ["Panel_seat", "absent"]]]},
+            {"output": ["Collected", [model]]},
+            {"output": ["Collected", {"responses": [model]}]},
+            {"output": collected()},
+            {"output": collected(analysis, analysis)},
+            {"output": collected(analysis, ["Panel_seat", "absent"])},
+            {"output": collected(analysis, missing=({"input_id": "draft", "blocked_by": ["Failed_input", model]},))},
             {"output": ["Returned", ["Judge_seat", "analysis"]]},
             {"output": ["Returned", ["Panel_seat", "analysis"]]},
             {"output": ["Returned", ["Panel_seat", 1]]},

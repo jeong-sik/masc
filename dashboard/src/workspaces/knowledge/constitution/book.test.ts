@@ -341,8 +341,9 @@ it('copies the full ledger coordinates on demand, finds a source by ID and expan
   const ask = 'ask0123456789abcdef'
   const row = { ...amendment, reason: `승인 ${ask}을 받았습니다.`,
     article: { ...amendment.article, text: `${articleId}에서 온 조항과 #25를 함께 읽는다.` } }
+  const following = { ...reintroduced, article: { ...reintroduced.article, text: `${articleId}을 다시 심의한다.` } }
   state.book = () => Response.json({ data: { worldConstitution: { ...ledger,
-    records: [first, repeal, second, row, reintroduced] } } })
+    records: [first, repeal, second, row, following] } } })
   read()
   await screen.findByRole('link', { name: /dew/ })
   const law = within(screen.getByRole('region', { name: '조문' }))
@@ -362,7 +363,15 @@ it('copies the full ledger coordinates on demand, finds a source by ID and expan
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(nextId))
   fireEvent.click(law.getByRole('button', { name: /원장 근거 복사/ }))
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(citation.reference))
+  // Both pages cite the same ID. Keep the reading surface, but never
+  // carry the previous page's open disclosures into the new article.
+  fireEvent.click(token)
   fireEvent.click(screen.getByRole('button', { name: '다음 조항' }))
+  const folded = law.getByRole('button', { name: '조항 원문 표시' })
+  expect(folded.isConnected).toBe(true)
+  expect(law.getByText('원장 정보').closest('details')?.open).toBe(false)
+  fireEvent.click(folded)
+  expect(folded.parentElement?.textContent).toBe(following.article.text)
   fireEvent.click(screen.getByRole('button', { name: '목차' }))
   const input = screen.getByRole('searchbox')
   fireEvent.change(input, { target: { value: commentId } })

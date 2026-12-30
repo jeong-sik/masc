@@ -1,6 +1,7 @@
 /* A book on a desk. The page text always uses the reader's own palette. */
 .cb-root {
   container-type: inline-size;
+  scrollbar-gutter: stable;
   width: min(100%, 78rem);
   margin-inline: auto;
   padding: var(--sp-1) var(--sp-2) var(--sp-5);
@@ -121,7 +122,7 @@
   border: 1px solid var(--cb-gilt);
   box-shadow: 0 .75rem 1.25rem -.6rem oklch(7% .02 270 / .6);
 }
-.cb-paper, .cb-leaf {
+.cb-paper {
   min-width: 0; position: relative;
   background-color: var(--bg-1);
   background-image: linear-gradient(var(--cb-flow, to right), var(--cb-gutter), transparent 8%, transparent 97%, var(--line-1)), var(--cb-grain);
@@ -129,7 +130,7 @@
   padding: var(--cb-pad);
   box-shadow: 0 2px 0 var(--line-2), 0 3px 0 var(--bg-2), 0 4px 0 var(--line-3);
 }
-.cb-paper::after, .cb-leaf::after {
+.cb-paper::after, .cb-leaf[data-turn="open"]::after {
   content: "";
   position: absolute;
   inset: .75rem;
@@ -159,13 +160,14 @@
 .cb-left .cb-imprint { margin-block: .5rem; }
 .cb-left h2 { font-size: var(--fs-14); letter-spacing: .1em; color: var(--fg-2); }
 .cb-article {
-  margin-block: auto; padding-block: 1.6rem;
+  /* The facing page can grow when its Board discussion arrives. */
+  padding-block: 1.6rem;
   font: 600 clamp(1.1rem, 1.9cqi, 1.42rem) / 1.85 var(--cb-face);
   word-break: keep-all;
   text-wrap: pretty;
   white-space: pre-wrap;
 }
-.cb-left footer { max-width: 100%; min-width: min(100%, 16rem); border-top: 1px solid var(--cb-gilt); padding-block-start: .7rem; }
+.cb-left footer { margin-block-start: auto; max-width: 100%; min-width: min(100%, 16rem); border-top: 1px solid var(--cb-gilt); padding-block-start: .7rem; }
 .cb-left footer .cb-line { justify-content: center; margin-block-start: .25rem; }
 .cb-left code { font-size: var(--fs-12); white-space: normal; overflow-wrap: anywhere; }
 .cb-right { grid-area: 1 / 2; }
@@ -338,17 +340,21 @@
 }
 .cb-root[data-illustration="dusk"] .cb-landscape { border-radius: 50%; }
 
-/* A leaf moves about the gutter. Text and controls stay still and usable. */
+/* On an open spread only the crease catches the light. An opaque leaf
+   would hide the new text a second time as it landed across the gutter. */
 @keyframes cb-turn {
-  0% { transform: rotateY(0); opacity: 1; }
-  46% { box-shadow: -.8rem 1rem 2rem oklch(8% 0 0 / .32); }
-  90% { opacity: 1; }
+  0% { transform: rotateY(0); opacity: 0; }
+  25%, 65% { opacity: 1; }
   100% { transform: rotateY(var(--cb-angle)); opacity: 0; }
 }
-@media (prefers-reduced-motion: no-preference) {
+@keyframes cb-open {
+  from { transform: rotateY(0); }
+  to { transform: rotateY(-90deg); }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @container (min-width: 48rem) {
-    .cb-root[data-motion="true"] .cb-leaf {
-      --cb-angle: -179deg;
+    :where(.cb-root[data-motion="true"]) .cb-leaf[data-turn] {
+      --cb-angle: -180deg;
       display: grid;
       /* An absolutely positioned leaf needs both ends. An auto edge
          would reach the benches below the book or the opposite page. */
@@ -359,16 +365,22 @@
       place-items: center;
       transform-origin: left center;
       pointer-events: none;
-      animation: cb-turn .48s cubic-bezier(.3,.1,.26,1) both;
+      background: linear-gradient(var(--cb-flow, to right), transparent 78%,
+        oklch(8% 0 0 / .1) 93%, oklch(100% 0 0 / .16) 98%, transparent);
+      border-radius: var(--cb-curve);
+      animation: cb-turn .4s ease-in-out both;
     }
-    .cb-spread[data-turn="back"] .cb-leaf {
-      --cb-angle: 179deg;
+    .cb-leaf:not([data-turn="open"]) .cb-imprint { display: none; }
+    .cb-leaf[data-turn="back"] {
+      --cb-flow: to left;
+      --cb-angle: 180deg;
       grid-area: 1 / 1 / 2 / 2;
       transform-origin: right center;
     }
-    .cb-spread[data-turn="open"] .cb-leaf {
+    .cb-leaf[data-turn="open"] {
       background: var(--look-vignette, none) center / cover, var(--cb-binding);
-      animation-duration: .75s;
+      backface-visibility: hidden;
+      animation: cb-open .55s cubic-bezier(.25,.64,.35,1) both;
     }
   }
 }

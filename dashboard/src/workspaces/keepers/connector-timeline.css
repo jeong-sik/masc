@@ -422,6 +422,11 @@
 .ct-notice summary, .ct-notice .ct-partial { color: var(--warn-fg); }
 .ct-notice summary { cursor: pointer; }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
+.ct-mention-checks[open] { flex-basis: 100%; max-height: 32dvh; overflow-y: auto; }
+.ct-mention-checks[data-recovered="true"] summary { color: var(--ct-muted); }
+.ct-mention-checks > div { padding-block: var(--sp-1); line-height: 1.6; }
+.ct-mention-checks strong { color: var(--ct-ink); }
+.ct-mention-checks a { color: var(--info-fg); text-decoration: underline; }
 .ct-decision-coverage, .ct-question-window {
   display: flex;
   align-items: center;

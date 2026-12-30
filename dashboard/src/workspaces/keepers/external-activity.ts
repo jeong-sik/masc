@@ -204,9 +204,12 @@ function decodeReceiptId(value: unknown): string | null {
 
 const ACTIVITY_PAGE_SIZE = 100
 
+function isSeconds(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(new Date(value * 1000).getTime())
+}
+
 function seconds(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(new Date(value * 1000).getTime())) return invalid()
-  return value
+  return isSeconds(value) ? value : invalid()
 }
 
 function eventLabel(value: unknown) {
@@ -427,9 +430,40 @@ export async function fetchWebhookReceipt(
   return result.value
 }
 
+export const mentionFailures = {
+  deadline: '채널 확인 시간이 초과됐습니다.',
+  lookup_unavailable: 'Slack에서 채널 정보를 일시적으로 가져올 수 없었습니다.',
+  lookup_refused: '채널 조회에 실패했습니다. Slack 앱의 채널 접근 권한과 참여 여부를 확인하세요.',
+  unconfirmed: 'Slack 응답에서 멘션이 올라온 곳을 일반 채널이나 비공개 채널로 확인할 수 없었습니다.',
+}
+
+export interface SlackMentionCheck {
+  readonly keeper: string
+  readonly reason: keyof typeof mentionFailures
+  readonly failedAt: number
+  readonly receivedAt: number | null
+}
+
+// Optional live observations are not receipts. An unknown reason from a
+// newer server must not hide the actual history or render raw error text.
+function mentionChecks(raw: unknown[]): SlackMentionCheck[] {
+  const checks: SlackMentionCheck[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const { keeper, reason, failed_at: failedAt, received_at: receivedAt } = item
+    if (typeof keeper !== 'string' || !keeper.trim()
+      || typeof reason !== 'string' || !Object.prototype.hasOwnProperty.call(mentionFailures, reason)
+      || !isSeconds(failedAt) || failedAt <= 0
+      || (receivedAt !== null && (!isSeconds(receivedAt) || receivedAt <= 0))) continue
+    checks.push({ keeper, reason: reason as keyof typeof mentionFailures, failedAt, receivedAt })
+  }
+  return checks
+}
+
 export interface ActivityPage {
   readonly entries: readonly Receipt[]
   readonly next: string | null
+  readonly slackMentionChecks?: readonly SlackMentionCheck[]
 }
 
 const historySchema = 'masc.external_activity.v1'
@@ -446,7 +480,9 @@ function decodePage(raw: unknown, schema: string, presentation: Presentation = '
 }
 
 export function decodeActivity(raw: unknown): ActivityPage {
-  return decodePage(raw, historySchema)
+  const page = decodePage(raw, historySchema)
+  return isRecord(raw) && Array.isArray(raw.slack_mention_checks)
+    ? { ...page, slackMentionChecks: mentionChecks(raw.slack_mention_checks) } : page
 }
 
 type ChatReceipt = Exclude<Receipt, { service: 'webhook' }>

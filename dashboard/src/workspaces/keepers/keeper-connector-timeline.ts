@@ -323,6 +323,9 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')
   const [channelSelection, setChannelSelection] = useState<ChannelSelection>('none')
   const external = useTimelineActivity(direct ? 'all' : preferences.view.webhooks, personal, channelSelection)
+  const slackMentionChecks = useMemo(() => personal ? undefined
+    : external.slackMentionChecks?.filter(check => props.accounts.operators.has(check.keeper)),
+  [personal, external.slackMentionChecks, props.accounts.operators])
   const patches = useConnectorPatchActivity(!personal)
   const [rejections, setRejections] = useState(!target && preferences.view.filters?.outcome === 'rejected')
   const decisions = useTimelineDecisions(readers, personal, rejections ? 'reject' : 'all', target?.kind === 'task')
@@ -486,6 +489,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   `
   return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
+    slackMentionChecks=${slackMentionChecks}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || clockReversed || props.unavailable || (failureLookup ? partialCalls
       : decisions.incomplete || issues.length > 0 || !!external.failed || !!patchIssue)} notice=${notice}

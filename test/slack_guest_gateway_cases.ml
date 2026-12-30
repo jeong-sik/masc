@@ -733,6 +733,10 @@ let listed_bot_uses_the_apps_channel_facts () =
     (judged_at_turn_start rig)
 ;;
 
+let last_mention_check () =
+  Keeper_slack_channel_names.last_check ~base_path:(Env_config_core.base_path ()) ~keeper_name:Rig.keeper
+;;
+
 let late_channel_lookup_serves_redelivery () =
   let pending, answer = Eio.Promise.create () and calls = ref 0 in
   let read_mention_channel ~channel_id =
@@ -762,11 +766,18 @@ let late_channel_lookup_serves_redelivery () =
   check int "overlapping waiters share the unfinished request" 1 !calls;
   check (list string) "no premature ACK" [] !acks;
   check (pair int int) "nothing accepted" (0, 0) (rig.kept ());
+  let failed = Option.get (last_mention_check ()) in
+  check bool "the failure was the channel deadline" true
+    (failed.reason = Keeper_slack_channel_names.Deadline && Option.is_none failed.received_at);
   Eio.Promise.resolve answer ();
   rig.drain ();
   check (pair int int) "the lookup cannot admit an expired event" (0, 0) (rig.kept ());
+  check bool "the late channel fact alone is not a recovery" true (last_mention_check () = Some failed);
   check string "a redelivery can use the late answer" "durable" (receive "retry");
   rig.drain ();
+  let recovered = Option.get (last_mention_check ()) in
+  check bool "the same original was durably accepted" true
+    (recovered.failed_at = failed.failed_at && Option.is_some recovered.received_at);
   check int "one request across deliveries" 1 !calls;
   check (list string) "only the retry is acknowledged" ["retry"] !acks;
   check (list string) "one guest turn" ["guest"] (judged_at_turn_start rig);
@@ -791,8 +802,11 @@ let channel_lookup_stays_with_its_opening () =
     Rig.receipt_label (rig.with_bot (bot_mention ~channel_type:None "1710000000.000865"))
   in
   check string "temporary error" "retryable" (send ());
+  check bool "a lookup error differs from a deadline" true
+    ((Option.get (last_mention_check ())).reason = Channels.Lookup_unavailable);
   check string "replaced mid-read in the same workspace" "sender_not_allowed" (send ());
   check string "the old socket cannot reuse its result" "sender_not_allowed" (send ());
+  check bool "the replacement has no stale observation" true (Option.is_none (last_mention_check ()));
   check int "one fresh call after the error" 2 !calls;
   check bool "no evidence transferred" false
     (Channels.confirmed_channel (Option.get !replacement) ~channel_id:Rig.channel);
@@ -836,11 +850,16 @@ let channels_are_not_group_messages () =
   check string "the event says group DM" "sender_not_allowed"
     (ask ~channel_type:"mpim" "GGROUP" "1710000000.000741");
   check (list string) "neither case asks Slack" [] !reads;
+  check bool "no channel check for other senders or explicit DMs" true
+    (Option.is_none (last_mention_check ()));
   check string "group DM" "sender_not_allowed" (ask "GGROUP" "1710000000.000742");
   check string "not enough evidence" "sender_not_allowed" (ask "GUNKNOWN" "1710000000.000743");
+  check bool "incomplete facts are not a timeout" true
+    ((Option.get (last_mention_check ())).reason = Keeper_slack_channel_names.Unconfirmed);
   check string "the answer must identify the same channel" "sender_not_allowed"
     (ask "GOTHER" "1710000000.000744");
   check string "a temporary failure can recover" "retryable" (ask "GLATE" "1710000000.000745");
+  let outstanding = last_mention_check () in
   on_read := (fun () -> mention_patch rig ~enabled:true ~selection:"writer:guest");
   check string "revoked during the lookup" "sender_not_allowed"
     (ask "GPRIVATE" "1710000000.000746");
@@ -849,6 +868,8 @@ let channels_are_not_group_messages () =
   enable ();
   check string "old private channel with the same prefix" "durable"
     (ask "GPRIVATE" "1710000000.000746");
+  check bool "another accepted mention cannot resolve a different message" true
+    (Option.is_some outstanding && outstanding = last_mention_check ());
   let person channel_id ts =
     Rig.receipt_label (rig.with_bot
       (Rig.message ~user_id:"U0NEW" ~channel_id ~conversation:None ~thread_ts:None

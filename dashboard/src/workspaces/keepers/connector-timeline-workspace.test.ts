@@ -17,7 +17,7 @@ import * as observer from '../../core/observer'
 import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
-import { connectorTimelinePath } from '../../routes/paths'
+import { connectorTimelinePath, keeperSlackBotPath } from '../../routes/paths'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { chatFrame, chatResponse, runFinished, runStarted } from '../../test-support/keeper-run-frames'
@@ -2205,6 +2205,57 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(mixed)
     expect(within(mixed.closest('details')!).getByText('전송 미확인 1건 · 전송 확인 1건')).toBeTruthy()
     expect(view.getAllByText(/^스레드 첫 봇 요청 접수/)).toHaveLength(4)
+  })
+
+  it('keeps pre-admission checks apart from receipts and refreshes only the visible operator app', async () => {
+    let stage: 'waiting' | 'received' | 'reopened' = 'waiting'
+    const failure = { keeper: 'unattached', reason: 'deadline', failed_at: 348, received_at: null }
+    network({ activity: () => stage === 'reopened' ? activityPage([incoming]) : Response.json({
+      schema: 'masc.external_activity.v1', next: null, entries: stage === 'waiting' ? [] : [incoming],
+      slack_mention_checks: [
+        { ...failure, received_at: stage === 'waiting' ? null : incoming.ts },
+        { ...failure, keeper: 'studio', reason: 'lookup_refused' },
+        { ...failure, keeper: 'private' }, { ...failure, keeper: 'unknown' },
+        { ...failure, reason: 'untrusted detail' }, { ...failure, failed_at: -1 },
+      ],
+    }) })
+    resetRouterForTests(connectorTimelinePath({ kind: 'service', service: 'slack', keeper: 'unattached' }))
+    const view = render(html`<${route} />`)
+    const open = await view.findByText('Slack 멘션 · 채널 확인 실패')
+    fireEvent.click(open)
+    const check = within(open.closest('details')!)
+    const link = check.getByRole('link', { name: 'Slack 봇 설정' })
+    expect(link.getAttribute('href')).toBe('#' + keeperSlackBotPath('unattached'))
+    expect(check.getByText(/채널 확인 시간이 초과/)).toBeTruthy()
+    expect(check.queryByText('studio')).toBeNull()
+    expect(view.container.querySelectorAll('article[data-flow="in"]')).toHaveLength(0)
+    const refresh = async () => {
+      const button = view.getByRole('button', { name: '새로고침' }) as HTMLButtonElement
+      await waitFor(() => expect(button.disabled).toBe(false))
+      fireEvent.click(button)
+    }
+    stage = 'received'
+    await refresh()
+    const recovered = await view.findByText('Slack 멘션 · 재접수 확인')
+    fireEvent.click(recovered)
+    expect(within(recovered.closest('details')!).getByText(/같은 멘션 접수/)).toBeTruthy()
+    expect(view.getAllByText('#product-reviews')).toHaveLength(1)
+    stage = 'reopened'
+    await refresh()
+    await view.findByText('#product-reviews')
+    expect(view.queryByText(/^Slack 멘션 ·/)).toBeNull()
+  })
+
+  it('ignores out-of-roster and private observations even in the unfiltered workspace', async () => {
+    network({ activity: () => Response.json({
+      schema: 'masc.external_activity.v1', entries: [incoming], next: null,
+      slack_mention_checks: ['private', 'unknown', 'removed'].map(keeper =>
+        ({ keeper, reason: 'deadline', failed_at: 348, received_at: null })),
+    }) })
+    resetRouterForTests(records)
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    expect(view.queryByText(/^Slack 멘션 ·/)).toBeNull()
   })
 
   it('explains a skipped bot mention even when the first request is on another page', async () => {

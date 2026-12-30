@@ -17,6 +17,28 @@ val close : directory -> unit
 val for_app : keeper_name:string -> team_id:string -> directory option
 (** Capture the current opening in the receiving workspace before a lookup. *)
 
+type check_failure = Deadline | Lookup_unavailable | Lookup_refused | Unconfirmed
+
+val failure_code : check_failure -> string
+
+type mention_check = private
+  { failed_at : float
+  ; reason : check_failure
+  ; received_at : float option
+  }
+
+val note_failure :
+  directory -> base_path:string -> event_id:string -> at:float -> check_failure -> unit
+(** The last failed channel check after a Patchbay list match, in memory for
+    this opening only. The opaque message key is private to correlation. *)
+
+val note_receipt : directory -> base_path:string -> event_id:string -> unit
+(** Only durable acceptance of the same original marks recovery. A channel
+    lookup completing in the background is not a receipt. *)
+
+val last_check : base_path:string -> keeper_name:string -> mention_check option
+(** Current app opening only. Do not infer the status of other messages. *)
+
 val learn :
   directory ->
   conversation_types:Slack_rest_client.conversation_type list ->

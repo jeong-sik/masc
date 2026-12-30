@@ -139,6 +139,8 @@ type mention_channels =
   ; read : channel_id:string -> (bool, Slack_rest_client.error) result
   }
 
+let mention_directory channels = channels.directory
+
 (* A Slack retry can arrive while conversations.info is still on the wire.
    The app owns the request and the channel fact. A socket event only owns
    its wait. Neither a cancelled waiter nor a late response can start a turn. *)

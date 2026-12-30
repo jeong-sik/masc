@@ -67,6 +67,9 @@ val user_directory :
 
 type mention_channels
 
+val mention_directory : mention_channels -> Masc.Keeper_slack_channel_names.directory
+(** The directory captured by this socket, including after an app replacement. *)
+
 val mention_channels :
   sw:Eio.Switch.t -> directory:Masc.Keeper_slack_channel_names.directory ->
   fetch:(channel_id:string ->

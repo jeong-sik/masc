@@ -99,6 +99,27 @@ type traffic_selection =
   | From_receipt of string
   | Full_message of string
 
+(* No receipt exists at a channel check. Project only the current app's
+   observation alongside the feed, after applying the private reader set. *)
+let with_mention_checks ~base_path ~keepers ~readers page =
+  let module Channels = Keeper_slack_channel_names in
+  let observation = function
+    | External_activity.Installation -> None
+    | Keeper { name; _ } ->
+      match Authz_keeper_state.engine_owner keepers name with
+      | None | Some (Person _) -> None
+      | Some Operator ->
+        Channels.last_check ~base_path ~keeper_name:name
+        |> Option.map (fun (check : Channels.mention_check) ->
+          `Assoc [ "keeper", `String name
+                 ; "failed_at", `Float check.failed_at
+                 ; "reason", `String (Channels.failure_code check.reason)
+                 ; "received_at", (match check.received_at with None -> `Null | Some at -> `Float at) ])
+  in
+  match List.filter_map observation readers, page with
+  | (_ :: _ as checks), `Assoc fields -> `Assoc (("slack_mention_checks", `List checks) :: fields)
+  | _ -> page
+
 let activity scope kind state _actor request reqd =
   let module A = External_activity in
   let module Access = Server_auth_context in
@@ -119,7 +140,12 @@ let activity scope kind state _actor request reqd =
           | Traffic ->
               let feed = Result.map (External_activity_message.enrich_page ~base_path) in
               (match selection with
-               | Visibility webhooks -> feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before)
+               | Visibility webhooks ->
+                 let page = feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before) in
+                 (match scope, before with
+                  | Workspace, None ->
+                    Result.map (with_mention_checks ~base_path ~keepers:authz.keepers ~readers) page
+                  | Personal, _ | Workspace, Some _ -> page)
                | From_receipt id -> feed (A.from_receipt ~id ~base_path ~readers ~before)
                | Full_message id -> External_activity_message.full_message ~id ~base_path ~readers)
           | Latest_traffic -> A.latest ~base_path ~readers

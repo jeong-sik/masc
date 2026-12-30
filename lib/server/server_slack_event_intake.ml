@@ -4,33 +4,39 @@ open Result.Syntax
 (* Only a list match reaches this check. Prefer the event's own kind.
    Correlate a failed check to the eventual receipt without writing the
    sender, channel, message timestamp or text to the log. *)
-let mention_in_channel ~clock ~(app : Server_slack_gateway_app.gateway_app)
+let mention_in_channel ~clock ~base_path ~(app : Server_slack_gateway_app.gateway_app)
     ~channel_id ~ts ~mention_channels = function
   | Some (Gw.Public_channel | Gw.Private_channel) -> Ok true
   | Some (Gw.Direct_message | Gw.Group_direct_message | Gw.App_home_messages) -> Ok false
   | None ->
-    let diagnostic reason =
-      let event_id = Keeper_external_attention.slack_message_event_id ~channel_id ~ts in
+    let diagnostic event_id reason =
       Printf.sprintf "Slack mention channel keeper=%s event_id=%s reason=%s"
         app.keeper_name event_id reason
     in
-    let retry reason = Server_slack_gateway_app.ingress_refusal (diagnostic reason) in
-    let reject reason =
-      Log.Server.warn "%s" (diagnostic reason);
-      Ok false
-    in
+    let event_id () = Keeper_external_attention.slack_message_event_id ~channel_id ~ts in
     match mention_channels with
-    | None -> retry "directory_unavailable"
+    | None -> Server_slack_gateway_app.ingress_refusal (diagnostic (event_id ()) "directory_unavailable")
     | Some channels ->
+      let module Channels = Keeper_slack_channel_names in
+      let failed reason =
+        let event_id = event_id () in
+        let at = Unix.gettimeofday () (* NDT-OK: failed check observation only *) in
+        Channels.note_failure (Server_slack_names.mention_directory channels) ~base_path ~event_id ~at reason;
+        let detail = diagnostic event_id (Channels.failure_code reason) in
+        match reason with
+        | Deadline | Lookup_unavailable -> Server_slack_gateway_app.ingress_refusal detail
+        | Lookup_refused | Unconfirmed ->
+          Log.Server.warn "%s" detail;
+          Ok false
+      in
       match Server_slack_names.verify_mention_channel ~clock ~keeper_name:app.keeper_name
               ~team_id:app.team_id ~channel_id channels with
       | Some (Ok true) -> Ok true
-      | Some (Ok false) -> reject "unconfirmed"
-      | None -> retry "deadline"
+      | Some (Ok false) -> failed Unconfirmed
+      | None -> failed Deadline
       | Some (Error error) ->
         let why = Slack_app.call_error_of_rest error in
-        if Slack_app.retryable why then retry "lookup_unavailable"
-        else reject "lookup_refused"
+        failed (if Slack_app.retryable why then Lookup_unavailable else Lookup_refused)
 ;;
 
 let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deliver ?user_directory ?bot_user_id
@@ -94,9 +100,17 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
       | Ignored reason -> Ok (Gw.Intentionally_ignored reason)
       | Recording_failed detail -> Server_slack_gateway_app.ingress_refusal detail
       | Original original ->
-        Server_slack_original_dispatch.finish_original ~app ~writer ~registration ~bot_user_id ~deliver ~ingress ~dispatch_for_delivery ~clock
-          ~base_dir ~event_team_id ~channel_id ~thread_ts ~ts:event_id ~user_id
-          ~sender_team_id original
+        let+ receipt =
+          Server_slack_original_dispatch.finish_original ~app ~writer ~registration ~bot_user_id ~deliver ~ingress ~dispatch_for_delivery ~clock
+            ~base_dir ~event_team_id ~channel_id ~thread_ts ~ts:event_id ~user_id
+            ~sender_team_id original
+        in
+        (match receipt, mention_channels with
+         | Gw.Durable_accepted, Some channels ->
+           Keeper_slack_channel_names.note_receipt (Server_slack_names.mention_directory channels)
+             ~base_path:base_dir ~event_id:original.event_id
+         | Gw.Intentionally_ignored _, _ | Gw.Durable_accepted, None -> ());
+        receipt
     in
     let tell notice =
       let authorize =
@@ -133,7 +147,8 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
       let refuse () = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) in
       if not (Server_slack_gateway_app.installation_current app ()) then refuse ()
       else
-        let* channel = mention_in_channel ~clock ~app ~channel_id ~ts:event_id ~mention_channels conversation in
+        let* channel = mention_in_channel ~clock ~base_path:base_dir ~app ~channel_id ~ts:event_id
+            ~mention_channels conversation in
         let writer = Server_slack_keeper_queue_entry.Guest_message in
         let* current =
           if not channel then Ok false

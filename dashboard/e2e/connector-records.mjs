@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { connectorTimelinePath } from '../src/routes/paths.ts'
+import { connectorTimelinePath, keeperSlackBotPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
@@ -39,7 +39,8 @@ async function withRecords(page, origin) {
     summary_status: 'not_requested', exact_attempt: { state: 'unbound' },
   }))
   const responses = new Map([
-    ['/api/v1/external-activity', { schema: 'masc.external_activity.v1', entries, next: null }],
+    ['/api/v1/external-activity', { schema: 'masc.external_activity.v1', entries, next: null,
+      slack_mention_checks: [{ keeper: 'dawn', failed_at: at - 60, reason: 'deadline', received_at: null }] }],
     ['/api/v1/external-activity/decisions', { schema: 'masc.tool_decisions.v1', entries: [], next: null }],
     ['/api/v1/external-activity/gate', {
       identity_operations: [], approval_queue: [], recent_resolved: resolved,
@@ -140,6 +141,14 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await capture(page, size + '-connector-records')
 
   const press = target => size === 'phone' ? target.tap() : target.click()
+  const mention = page.locator('.ct-mention-checks')
+  await press(mention.locator('summary'))
+  const settings = mention.getByRole('link', { name: 'Slack 봇 설정' })
+  await settings.waitFor()
+  assert.equal(await settings.getAttribute('href'), '#' + keeperSlackBotPath('dawn'))
+  assert(await mention.evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+  await capture(page, size + '-connector-mention-check')
+  await press(mention.locator('summary'))
   const messages = page.getByRole('button', { name: '대화만', exact: true })
   console.info('Connector message button', size, await messages.boundingBox())
   await press(messages)
@@ -190,6 +199,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   if (foldedMessages) await press(page.getByRole('button', { name: '필터 펼치기' }))
   await press(outgoing)
   await thread.waitFor({ state: 'detached' })
+  await mention.waitFor({ state: 'detached' })
   const sent = list.locator('article[data-flow="out"]')
   await sent.waitFor()
   assert(await sent.getByRole('checkbox').isChecked(), 'The selected reply must remain visible on its own')

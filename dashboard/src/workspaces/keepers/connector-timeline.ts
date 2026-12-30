@@ -29,7 +29,8 @@ import { decisionStates } from './connector-decision-model'
 import { DecisionCoverage } from './connector-decision-coverage'
 import type { DecisionControls } from './connector-decision-read'
 import type { ChannelSelection } from './connector-activity-read'
-import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
+import { channels, isChannel, isTenantChannel, providerAliases, providers, type SlackMentionCheck, type WebhookVisibility } from './external-activity'
+import { SlackMentionChecks } from './connector-slack-mention-checks'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { isChannelReceipt, onEventClock, receiptRow, rowKeeper, timelineOptions, toolServiceLabel, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
@@ -72,6 +73,7 @@ interface TimelineProps {
   readonly moreReceipts?: boolean
   readonly sourcesReady?: boolean
   readonly notice?: ReactNode
+  readonly slackMentionChecks?: readonly SlackMentionCheck[]
   readonly actions?: ReactNode
   readonly onResetTarget?: () => void
   readonly onKeeper?: (name: string) => void
@@ -157,7 +159,7 @@ interface TimelineViewProps extends TimelineProps {
   readonly setCompact: (compact: boolean) => void
 }
 
-function TimelineView({ target, sources, rows: initialRows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+function TimelineView({ target, sources, rows: initialRows, renderResult, notice, slackMentionChecks, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook, personal, summaries, decisions, changes, scopeSwitch, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
@@ -356,6 +358,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       for (const c of source.connections) list.set(c.providerId, c.providerLabel)
     }
     const names = new Set(switches.keys())
+    if (slackMentionChecks?.length) {
+      list.set('slack', providers.slack)
+      for (const check of slackMentionChecks) names.add(check.keeper)
+    }
     // Labels also cover hidden patch rows, so a selected Patchbay chip keeps its name.
     for (const row of received) {
       if (row.flow === 'tool') continue
@@ -365,7 +371,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       if (!list.has(providerId)) list.set(providerId, providerLabel)
     }
     return { services: list, switches, keeperNames: [...names] }
-  }, [sources, received])
+  }, [sources, received, slackMentionChecks])
   // A detached tool can also be a channel. Keep its filter when there is
   // still a visible receipt, and while either source is loading or failed.
   const previousSources = useRef(sources)
@@ -1125,6 +1131,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               returnToStart()
             }}
             onReject=${() => patch({ outcome: filters.outcome === 'rejected' ? undefined : 'rejected' })} />`}
+        ${slackMentionChecks?.length && !linked && !directWebhook
+          ? html`<${SlackMentionChecks} checks=${slackMentionChecks} filters=${filters} />` : null}
         ${notice}
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>

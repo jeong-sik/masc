@@ -392,12 +392,18 @@ it('refreshes the subject count and only shows retrieved sources during classifi
   })
   answer = walking(5, { kind: 'search' })
   const view = render(html`<${CuratorStatus} />`)
-  const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
-  await waitFor(() => expect(counts()).toEqual([5]))
+  const counts = (element: Element | null | undefined) =>
+    element ? Array.from(element.querySelectorAll('data'), n => Number(n.value)) : []
+  const observations = () => ({
+    subjects: counts(view.container.querySelector('.kn-curator-status > strong')),
+    current: counts(view.queryByText('비교 자료')?.nextElementSibling),
+    previous: counts(view.queryByText('직전 정리')?.nextElementSibling),
+  })
+  await waitFor(() => expect(observations()).toEqual({ subjects: [5], current: [], previous: [] }))
   const coverage = { original_only: 1, omitted_neighbors: 3 }
   answer = walking(2, { kind: 'classify', other_sources: 7, coverage })
   act(() => { rereadMountedViews() })
-  await waitFor(() => expect(counts()).toEqual([2, 7, 1, 3]))
+  await waitFor(() => expect(observations()).toEqual({ subjects: [2], current: [7, 1, 3], previous: [] }))
   expect(view.queryByRole('list')).toBeNull()
   const { owner } = ended({ kind: 'drained' })
   const previous = { ...owner.last_pass, coverage: { ...coverage, search_problems: ['busy'] } }
@@ -406,7 +412,9 @@ it('refreshes the subject count and only shows retrieved sources during classifi
       coverage: { ...coverage, original_only, search_problems } })
     answer = { owner: { ...active, last_pass: previous } }
     act(() => { rereadMountedViews() })
-    await waitFor(() => expect(counts()).toEqual([2, 7, ...(original_only ? [original_only] : []), 3, 1, 3]))
+    await waitFor(() => expect(observations()).toEqual({
+      subjects: [2], current: [7, ...(original_only ? [original_only] : []), 3], previous: [1, 3],
+    }))
   }
   const activeList = () => view.queryByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
   const priorList = () => view.getByRole('list', { name: '직전 정리에서 원문만 검색한 이유' })
@@ -426,10 +434,10 @@ it('refreshes the subject count and only shows retrieved sources during classifi
   expect(activeList()).toBeNull()
   answer = { owner: { ...owner, last_pass: previous } }
   act(() => { rereadMountedViews() })
-  await waitFor(() => expect(counts()).toEqual([1, 3]))
+  await waitFor(() => expect(observations()).toEqual({ subjects: [], current: [], previous: [1, 3] }))
   expect(priorList().querySelectorAll('li')).toHaveLength(1)
   answer = walking(1, { kind: 'search' })
   act(() => { rereadMountedViews() })
-  await waitFor(() => expect(counts()).toEqual([1]))
+  await waitFor(() => expect(observations()).toEqual({ subjects: [1], current: [], previous: [] }))
   expect(view.queryByRole('list')).toBeNull()
 })

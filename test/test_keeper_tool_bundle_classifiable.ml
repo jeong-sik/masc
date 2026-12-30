@@ -1351,6 +1351,8 @@ let test_the_skill_tool_serves_the_body () =
         (`Assoc [ "identity", `Assoc [ "name", `String "absent-skill" ] ])
     in
     no_inventory typo;
+    check bool "an unknown name points back to the resident search tool" true
+      (contains ~needle:search.schema.name typo);
     let found =
       run_tool ~tool_use_id:"find-skill-by-purpose" search
         (`Assoc [ "query", `String "what the gate reads" ])
@@ -1405,6 +1407,7 @@ let test_the_skill_tool_serves_the_body () =
    bundle that stops passing them fails here. *)
 let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
   with_bundle_tools
+    ~skills_lines:"available-list = \"names\"\n"
     ~skill_names:(Some [ "gate-other" ])
     (fun _config _meta _snapshot () _surface tools ->
        match
@@ -1415,8 +1418,8 @@ let test_the_bundle_reads_a_skill_outside_the_selection_by_name () =
        with
        | None -> fail "the selected Skills put no keeper_skill tool on the surface"
        | Some tool ->
-         check bool "the Available list leaves the unselected Skill out" false
-           (List.mem "gate-instruction" (available_rows tool.schema.description));
+         check (list string) "only the selection is listed" [ "gate-other" ]
+           (available_rows tool.schema.description);
          let served =
            run_tool tool (`Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ])
          in

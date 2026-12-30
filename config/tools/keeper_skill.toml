@@ -1,8 +1,8 @@
 name = "keeper_skill"
 domain = "knowledge"
 description = """
-Read one instruction Skill for the current task. If the name is unknown, search \
-by task or description with keeper_capability_search. Choose an active Skill \
+Read one instruction Skill for the current task. To find a Skill by task or \
+description, use keeper_capability_search if available. Choose an active Skill \
 and pass its candidate.capability.reference.identity as identity. If you know \
 the exact name, pass identity.name directly. An optional list below shows \
 the Skills selected for this Keeper. A workspace Skill outside that selection \

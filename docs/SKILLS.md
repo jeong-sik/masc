@@ -114,7 +114,8 @@ description: Walk the release checklist before shipping.
 
 ## 3. Keeper별 Skill 표면과 지시 스킬
 
-각 Keeper가 검색으로 찾을 수 있는 스킬은 프로필의 `[keeper.skills]`가 정한다.
+각 Keeper의 검색 결과에서 활성 상태로 표시할 스킬은 프로필의 `[keeper.skills]`가 정한다.
+선택에서 빠진 스킬이 검색 결과에 나오면 `outside_skill_surface`로 표시되고 `invocation_name`은 비어 있다.
 
 ```toml
 [keeper.skills]

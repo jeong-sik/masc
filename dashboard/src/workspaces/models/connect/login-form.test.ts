@@ -10,6 +10,10 @@ import { LoginForm } from './login-form'
 import { signIn, type LoginInput } from './sign-in'
 
 const ROW = 'service/made-up'
+const account = 'a'
+const started = {
+  login_id: 'l1', integration_id: account, status: 'running', invocation_verified: false, account_ref: 'host-account',
+}
 const unused = () => { throw new Error('a login that goes on asks nothing else of the server') }
 
 /** A login whose server sends the events of `server_setup_account_login.ml`, one at a time. */
@@ -28,7 +32,7 @@ function begin() {
     const phase = flow.rows.value.get(ROW)?.phase
     return html`<${ModelsContext.Provider} value=${makeView(makeSettings())}><${LoginForm}
       press="Sign in" login=${phase?.kind === 'signing_in' ? phase.login : null} outcome=${null}
-      onStart=${() => { void flow.signInAgain(ROW, 'a') }} onSay=${(input: LoginInput) => { void flow.say(ROW, input) }} onStop=${() => {}}
+      onStart=${() => { void flow.signInAgain(ROW, account) }} onSay=${(input: LoginInput) => { void flow.say(ROW, input) }} onStop=${() => {}}
     /><//>`
   }
   render(html`<${Scene} />`)
@@ -58,7 +62,7 @@ it('takes a line once the program has written something, the next one once that 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
   expect(field()).toBeNull()
 
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
+  await sends('started', started)
   // It has asked for nothing yet.
   expect(field()).toBeNull()
   // The pipe of the program is cut anywhere, not at the end of a line.
@@ -83,7 +87,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   const { say, sends, close } = begin()
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
+  await sends('started', started)
   await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
 
   await write('made-up-code')
@@ -111,7 +115,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
 it('sends the keys of a menu to the login one after the other, as they were pressed', async () => {
   const { say, sends, close } = begin()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
+  await sends('started', started)
   await sends('screen', { text: 'A made-up menu' })
 
   await press('ArrowDown')
@@ -129,7 +133,7 @@ it('keeps an unconfirmed line, blocks another submission and resumes on delivery
   const { say, sends, close } = begin()
   say.mockResolvedValueOnce({ kind: 'unconfirmed' })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
+  await sends('started', started)
   await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
   await write('first')
   expect(field()?.value).toBe('first')
@@ -149,7 +153,7 @@ it('lets go of the keys that wait once one was turned down', async () => {
   const { say, sends, close } = begin()
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
-  await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-account' })
+  await sends('started', started)
   await sends('screen', { text: 'A made-up menu' })
 
   await press('ArrowDown')

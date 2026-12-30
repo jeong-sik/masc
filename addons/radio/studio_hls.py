@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 from studio_output import STUDIO, Output, Permit, Picture
-from studio_sound import RATE, Soundtrack, StereoMeter, pcm_samples, peak_dbfs, reap
+from studio_sound import RATE, PanelReply, Soundtrack, StereoMeter, pcm_samples, peak_dbfs, reap
 
 if TYPE_CHECKING:
     from studio_sound import Cue
@@ -118,6 +118,9 @@ class Simulcast:
         self.held_frames = 0
         self.max_cut_wait = 0.0
         self._audio_timing: tuple[str, float] | None = None
+        # At most one ID per approved answer. An older fragment can
+        # outlive its playlist entry and still contain the guest's voice.
+        self._included: set[str] = set()
         self._advance = 0.0
         self.encoder_late = 0.0
         self.max_encoder_late = 0.0
@@ -242,6 +245,11 @@ class Simulcast:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
 
+    def check_replies(self, current: Callable[[str], bool]) -> bool:
+        if self.state in (State.STARTING, State.LIVE) and not all(current(seg) for seg in self._included):
+            self.state = State.REVOKED
+        return self.state != State.REVOKED
+
     async def read(self, name: str) -> tuple[bytes, str] | None:
         folder = self.folder
         if self.state != State.LIVE or not folder:
@@ -357,6 +365,8 @@ class Simulcast:
                     lead = round((start - (at + self._advance)) * RATE)
                     if lead >= RATE // self.picture.fps or start > self.clock():
                         return None, self.sound.silence
+                if cue and isinstance(cue.source, PanelReply) and block != self.sound.silence:
+                    self._included.add(cue.segment)
                 return current, block
             if (not frame and not current) or loop.time() >= cut_deadline:
                 # The new picture has not been checked against this slot.

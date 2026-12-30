@@ -125,21 +125,22 @@ export function outputMonitor(t) {
       selection.cut = cut;
     }
     $("hls-choice").hidden = !available;
-    $("hls-help").hidden = available;
+    $("hls-help").hidden = false;
+    $("hls-disabled").hidden = available;
     if (available) return;
     enable.checked = false;
     switch (mode) {
       case "off":
         $("hls-disabled").textContent = t(
-          "Approve this channel and station MP3 hashes in studio-output.toml in the radio data directory.",
-          "방송국 데이터 폴더의 studio-output.toml에 이 채널과 송출할 MP3의 SHA-256을 등록하세요.");
+          "Add this channel to studio-output.toml in the radio data directory.",
+          "방송국 데이터 폴더의 studio-output.toml에 이 채널을 등록하세요.");
         break;
       case "no_encoder":
         $("hls-disabled").textContent = t("Configure FFmpeg with libx264 and AAC.", "libx264와 AAC를 지원하는 FFmpeg를 설정하세요.");
         break;
       default:
-        $("hls-disabled").textContent = t("Check studio-output.toml and file permissions (0600).",
-          "studio-output.toml 형식과 파일 권한(0600)을 확인하세요.");
+        $("hls-disabled").textContent = t("Check studio-output.toml (0600). An invalid entry disables HLS on every channel.",
+          "studio-output.toml 형식과 파일 권한(0600)을 확인하세요. 한 항목이라도 잘못되면 모든 채널의 HLS가 정지합니다.");
     }
   }
 

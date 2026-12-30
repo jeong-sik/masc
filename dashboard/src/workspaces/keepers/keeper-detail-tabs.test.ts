@@ -60,7 +60,7 @@ describe('Keeper detail navigation', () => {
     expect(compact.getAttribute('aria-controls')).toBe(view.getByRole('tab', { selected: true }).getAttribute('aria-controls'))
 
     const l2Bar = view.getByTestId('keeper-l2-bar')
-    expect(within(l2Bar).getAllByRole('radio').map((option) => option.getAttribute('data-testid'))).toEqual(['keeper-l2-config', 'keeper-l2-connections'])
+    expect(within(l2Bar).getAllByRole('radio').map((option) => option.getAttribute('data-testid'))).toEqual(['keeper-l2-config', 'keeper-l2-connections', 'keeper-l2-services', 'keeper-l2-secrets'])
 
     fireEvent.change(compact, { target: { value: 'workspace' } })
     expect(select).toHaveBeenCalledWith('work-sandbox')

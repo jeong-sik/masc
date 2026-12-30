@@ -60,6 +60,7 @@ type t =
   ; lock : lock
   ; bound_keeper_turn : int
   ; current_task_id : unit -> (Keeper_id.Task_id.t option, string) result
+  ; current_compaction_epoch : unit -> compaction_epoch
   ; mutable snapshot : snapshot
   }
 
@@ -315,7 +316,7 @@ let create
       ~trace_id
       ~task_id
       ~keeper_turn
-      ~compaction_epoch
+      ~current_compaction_epoch
       ~current_task_id
       ~surface
   =
@@ -325,6 +326,7 @@ let create
     Domain_pool_ref.submit_cpu_or_inline ~name:"Keeper_tool_load_receipts.surface_digest"
       (fun () -> surface_digest surface)
   in
+  let compaction_epoch = current_compaction_epoch () in
   let scope = { trace_id; task_id; surface_sha256; compaction_epoch } in
   let snapshot =
     match restored.snapshot with
@@ -342,6 +344,7 @@ let create
   ; lock
   ; bound_keeper_turn = keeper_turn
   ; current_task_id
+  ; current_compaction_epoch
   ; snapshot
   }
 ;;
@@ -368,17 +371,31 @@ let publish t snapshot =
   t.snapshot <- snapshot
 ;;
 
+(* Whether earlier loads stand beside one made now. Loads of a turn whose
+   store cannot be read accumulate inside it; the next bind drops them all. *)
+let stands_beside ~held ~now =
+  match held, now with
+  | Unreadable, Unreadable -> true
+  | (No_epoch | Epoch _ | Unreadable), (No_epoch | Epoch _ | Unreadable) ->
+    equal_compaction_epoch held now
+;;
+
 let loaded t ~invocation ~names ~apply =
+  (* A turn commits its compaction while it composes a request, after this
+     state was bound, so the epoch of a load is the one read now. Read before
+     the lock: the store read yields, and a synchronous Context locks a
+     [Mutex]. *)
+  let compaction_epoch = t.current_compaction_epoch () in
   with_lock t (fun () ->
     let* task_id =
       t.current_task_id ()
       |> Result.map_error (fun detail -> Work_scope_unavailable detail)
     in
-    let scope = { t.snapshot.scope with task_id } in
-    (* Only the Task can differ from the bound scope here; the epoch is the
-       bound one, so an [Unreadable] bind keeps its own loads of this turn. *)
+    let held = t.snapshot.scope in
+    let scope = { held with task_id; compaction_epoch } in
     let previous =
-      if Option.equal Keeper_id.Task_id.equal t.snapshot.scope.task_id task_id
+      if Option.equal Keeper_id.Task_id.equal held.task_id task_id
+         && stands_beside ~held:held.compaction_epoch ~now:compaction_epoch
       then t.snapshot.pending
       else Names.empty
     in

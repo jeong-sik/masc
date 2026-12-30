@@ -106,6 +106,7 @@ let make_receipts
       ?task
       ?(keeper_turn = 1)
       ?(compaction_epoch = Load_receipts.No_epoch)
+      ?current_compaction_epoch
       ?current_task_id
       ~context
       offering
@@ -113,12 +114,15 @@ let make_receipts
   let current_task_id =
     match current_task_id with Some read -> read | None -> fun () -> Ok task
   in
+  let current_compaction_epoch =
+    Option.value current_compaction_epoch ~default:(fun () -> compaction_epoch)
+  in
   Load_receipts.create
     ~restored:(restored_receipts ~source:context ~target:context)
     ~trace_id:(trace_id trace)
     ~task_id:task
     ~keeper_turn
-    ~compaction_epoch
+    ~current_compaction_epoch
     ~current_task_id
     ~surface:(receipt_surface offering)
 ;;
@@ -131,7 +135,7 @@ let bind_digest_surface context surface =
     ~trace_id:(trace_id "digest-compat")
     ~task_id:None
     ~keeper_turn:2
-    ~compaction_epoch:Load_receipts.No_epoch
+    ~current_compaction_epoch:(fun () -> Load_receipts.No_epoch)
     ~current_task_id:(fun () -> Ok None)
     ~surface
 ;;
@@ -1357,7 +1361,7 @@ let test_load_survives_purge_checkpoint_and_resume () =
         ~task_id:(Some (task_id "task-901"))
         (* A later turn of the epoch the load was made in. *)
         ~keeper_turn:2
-        ~compaction_epoch:Load_receipts.No_epoch
+        ~current_compaction_epoch:(fun () -> Load_receipts.No_epoch)
         ~current_task_id:(fun () -> Ok (Some (task_id "task-901")))
         ~surface:(receipt_surface offering)
     in
@@ -1448,7 +1452,7 @@ let test_work_and_surface_changes_retire_loads () =
           ~trace_id:(trace_id trace)
           ~task_id:task
           ~keeper_turn:1
-          ~compaction_epoch:Load_receipts.No_epoch
+          ~current_compaction_epoch:(fun () -> Load_receipts.No_epoch)
           ~current_task_id:(fun () -> Ok task)
           ~surface
       in
@@ -1459,7 +1463,7 @@ let test_work_and_surface_changes_retire_loads () =
           ~trace_id:(trace_id "search-test")
           ~task_id:(Some (task_id "task-901"))
           ~keeper_turn:1
-          ~compaction_epoch:Load_receipts.No_epoch
+          ~current_compaction_epoch:(fun () -> Load_receipts.No_epoch)
           ~current_task_id:(fun () -> Ok (Some (task_id "task-901")))
           ~surface:(receipt_surface offering)
       in
@@ -1521,6 +1525,35 @@ let test_an_uncalled_load_stays_for_its_compaction_epoch () =
       [] (Load_receipts.pending_names (bind ~compaction_epoch:(Load_receipts.Epoch 1) 5));
     check (list string) "the old epoch does not revive it"
       [] (Load_receipts.pending_names (bind 5)))
+;;
+
+(* A turn that opens past the input limit commits its compaction with its first
+   request, after its receipts were bound. The load it makes next is in the
+   window the next turn opens with, as "now callable", so the next turn has to
+   offer the tool. *)
+let test_a_load_after_this_turns_compaction_reaches_the_next_turn () =
+  let offering = offered two_offered in
+  let context = Agent_core.Context.create_sync () in
+  let epoch = ref (Load_receipts.Epoch 6) in
+  let bind keeper_turn =
+    make_receipts ~task:(task_id "task-901") ~keeper_turn
+      ~current_compaction_epoch:(fun () -> !epoch) ~context offering
+  in
+  let load receipts name =
+    Load_receipts.loaded receipts ~invocation:(invocation ("load-" ^ name)) ~names:[ name ]
+      ~apply:(fun () -> ())
+    |> function Ok () -> () | Error error -> fail (Load_receipts.error_to_string error)
+  in
+  load (bind 7) "atlassian_confluence_search";
+  let turn_8 = bind 8 in
+  epoch := Load_receipts.Epoch 7;
+  load turn_8 "atlassian_jira_search";
+  check (list string) "the next turn offers what was loaded after the commit, and only that"
+    [ "atlassian_jira_search" ]
+    (placed_names (placement ~receipts:(bind 9) offering |> require_placement));
+  epoch := Load_receipts.Epoch 8;
+  check (list string) "the next commit retires it uncalled"
+    [] (Load_receipts.pending_names (bind 10))
 ;;
 
 (* A load made while the compaction store could not be read cannot show that
@@ -1891,6 +1924,8 @@ let () =
             test_work_and_surface_changes_retire_loads
         ; test_case "an uncalled load stays for its compaction epoch" `Quick
             test_an_uncalled_load_stays_for_its_compaction_epoch
+        ; test_case "a load after this turn's compaction reaches the next turn" `Quick
+            test_a_load_after_this_turns_compaction_reaches_the_next_turn
         ; test_case "an unreadable epoch carries no load" `Quick
             test_an_unreadable_epoch_carries_no_load
         ; test_case "invalid restore preserves live state" `Quick

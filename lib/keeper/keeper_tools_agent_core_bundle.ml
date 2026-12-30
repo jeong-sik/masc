@@ -896,7 +896,7 @@ let make_tool_bundle_for_capability_surface
       (* Without a base path there is no compaction store to read, so the
          epoch never moves and a load lives until its Task, trace or surface
          changes. A workspace Keeper always runs with its base path. *)
-      let compaction_epoch =
+      let current_compaction_epoch () =
         if String.equal (String.trim config.base_path) ""
         then Keeper_tool_load_receipts.No_epoch
         else
@@ -921,7 +921,7 @@ let make_tool_bundle_for_capability_surface
           ~trace_id:meta.runtime.trace_id
           ~task_id:meta.current_task_id
           ~keeper_turn:surface.keeper_turn_id
-          ~compaction_epoch
+          ~current_compaction_epoch
           ~current_task_id:(fun () ->
             match
               Keeper_owner_registry.get

@@ -15,6 +15,7 @@ import './addon-workshop.css'
 import { OriginalPreview, WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
 import type { LaneAddonAskRow, LaneAddonInstanceRow } from './types'
 import { addonAskKey } from './addon-asks-read'
+import { askCardId, focusAskCard } from './addon-ask-focus'
 import { configurationOf } from './addon-rack'
 import { Connections, type ConnectionTarget } from './addon-setup'
 
@@ -86,7 +87,6 @@ export function workshopDecisions(
         || !['recommended', 'alternative'].every(id => q.choices.some(c => c.choiceId === id))) continue
     }
     if (run && ask.declaration_id === installation) {
-      const askKey = addonAskKey(ask)
       // A shared title is insufficient to link two private pages. Both
       // observations must identify one another, on this installation.
       const originalId = run.progress.original?.run
@@ -95,7 +95,7 @@ export function workshopDecisions(
           && (item.progress.preview || (item.progress.opinionSaved && item.progress.journal))
           && !item.progress.deliveryConflict && !item.progress.deliveryUnreadable)
         : undefined
-      decisions.set(ask.ask_id, { run, original, reply: workshopReply(ask, run), anchor: 'lw-ask-' + encodeURIComponent(askKey) })
+      decisions.set(ask.ask_id, { run, original, reply: workshopReply(ask, run), anchor: askCardId(ask) })
     }
   }
   return decisions
@@ -186,11 +186,6 @@ function ProgressCard({ progress, target, run, subject, receiptId = run }: {
 }) {
   const { discord, delivery } = progress
   const decision = progress.askId ? target.decisions?.get(progress.askId) : undefined
-  const showDecision = (anchor: string) => {
-    const card = document.getElementById(anchor)
-    card?.focus({ preventScroll: true })
-    card?.scrollIntoView({ block: 'center' })
-  }
   return html`
     <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.modelWait?.atRisk ? 'blocked' : progress.kind} aria-label="진행 상황">
       <div className="lw-row" role="status" aria-live="polite" aria-atomic="true">
@@ -212,7 +207,7 @@ function ProgressCard({ progress, target, run, subject, receiptId = run }: {
         : html`<p>${progress.detail}</p>`}
       ${decision && decision.run.id === run && html`
         <button type="button" className="btn-primary lw-choose" aria-controls=${decision.anchor}
-          onClick=${() => showDecision(decision.anchor)}>답변 선택하기 ↑</button>`}
+          onClick=${() => focusAskCard(decision.anchor)}>답변 선택하기 ↑</button>`}
       ${receiptId && (progress.deliveryUnreadable || progress.deliveryConflict) && html`
         <details><summary>서버 기록과 대조할 작업 번호</summary><code>${receiptId}</code></details>`}
       ${delivery?.service === 'disabled' && progress.kind !== 'closed' && html`

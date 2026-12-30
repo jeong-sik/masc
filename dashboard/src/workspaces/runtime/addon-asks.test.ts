@@ -8,11 +8,61 @@ import { effectiveHitlSourceStatus, inboxPendingCount, pendingAddonAsks } from '
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyHost } from '../../shell/study-host'
 import { currentQuestion, studyWindow } from './study-session'
+import { address } from './study.test-fixture'
 import { readLaneAddonAsks } from './addon-asks-read'
 import { AddonAskCard } from './addon-asks'
 import { ask, choice, json, openTab, question, setupAskServer } from './addon-asks.test-fixture'
 
 const server = setupAskServer()
+
+it.each(['card', 'quiz'])('preserves focus through refresh but never jumps to a stale %s', async kind => {
+  const worker = address.instance_id
+  const addon = kind === 'quiz' ? 'operator-quiz' : 'reading'
+  const current = ask('reading', 'Reading invitation', [question('read')])
+  const target = kind === 'quiz' ? { study: address } : { addon_id: addon, answer_instance_id: worker }
+  server.asks = [{ ...current, declaration_id: 'elsewhere' }, { ...current, ...target }]
+  server.rack = {
+    configuration: { directory: 'addons', complete: true, issues: [], declarations: [{
+      id: 'reading', source_path: 'reading.toml', enabled: true, instance_id: worker, title: 'Reading',
+      desired_revision: 'first', applied_revision: 'first', application: { kind: 'applied', instance_id: worker },
+    }] },
+    instances: [{
+      instance_id: worker, addon_id: addon, title: 'Reading', revision: 'first', incarnation: 'current',
+      configuration: { id: 'reading', revision: 'first' }, runtime_presence: 'live', phase: { kind: 'attached' },
+      stopping: false, run_id: 'desk', observation_seq: 1, rows_count: 0, action_schema: null,
+      host_requests: { waiting_complete: true, waiting: [{ request_id: current.ask_id, reason: { reason: 'awaiting_operator' } }] },
+    }],
+  }
+  const view = openTab('admin', 'reading')
+  const queue = await view.findByRole('region', { name: 'Add-on 요청' })
+  fireEvent.click(queue.querySelector('summary')!)
+  const jump = await within(queue).findByRole('button', { name: /질문으로 이동/ })
+  const panel = within(view.getByTestId('lane-addon-asks-panel'))
+  const card = kind === 'quiz' ? panel.getByRole('heading', { name: /Reading invitation/ }) : panel.getByTestId('lane-addon-ask')
+  const refresh = async (focused: HTMLElement) => {
+    let finish!: (response: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    let read!: ReturnType<typeof readLaneAddonAsks>
+    await act(async () => { read = readLaneAddonAsks('manual', { fetchImpl: () => pending }) })
+    expect(jump.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(focused)
+    if (focused === jump) fireEvent.click(jump)
+    expect(document.activeElement).toBe(focused)
+    await act(async () => { finish(json({ asks: server.asks })); await read })
+    expect(document.activeElement).toBe(focused)
+    expect(jump.getAttribute('aria-disabled')).toBe('false')
+  }
+  jump.focus()
+  await refresh(jump)
+  fireEvent.click(jump)
+  expect(document.activeElement).toBe(card)
+  expect(jump.getAttribute('aria-controls')).toBe(card.id)
+  await refresh(card)
+  expect(studyWindow.peek()).toBeNull()
+  await act(async () => { await readLaneAddonAsks('manual', { fetchImpl: async () => json({}, 503) }) })
+  expect(view.queryByRole('button', { name: /질문으로 이동/, hidden: true })).toBeNull()
+  expect(server.answered).toHaveLength(0)
+})
 
 it('asks for planning consent only for the explicit option and preserves a written reply as text', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })

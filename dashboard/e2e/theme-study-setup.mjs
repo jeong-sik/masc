@@ -15,7 +15,7 @@ const manual = '/api/v1/lane-addons/actions'
 const declaration = '/api/v1/lane-addons/declaration'
 const impact = '/api/v1/lane-addons/impact'
 
-function studyRack(id, { instance_id, ...study }) {
+function studyRack(id, { instance_id, ...study }, askId) {
   const binding = { sources: [], timezone: 'Asia/Seoul', language: 'ko', records: [
     { kind: 'wiki', source_id: 'Wiki' }, { kind: 'artifacts', source_id: 'Artifact', visibilities: ['shared'] },
     { kind: 'tasks', source_id: 'work' }, { kind: 'world_memory', source_id: 'recent' },
@@ -24,6 +24,7 @@ function studyRack(id, { instance_id, ...study }) {
     instance_id, incarnation: 'gallery', configuration: { id, revision: 'first' },
     addon_id: 'operator-quiz', run_id: 'practice', title: '아침 퀴즈', revision: 'first',
     runtime_presence: 'live', stopping: false, observation_seq: 1, rows_count: 0,
+    host_requests: { waiting_complete: true, waiting: askId ? [{ request_id: askId, reason: { reason: 'awaiting_operator' } }] : [] },
     action_schema: null, phase: { kind: 'attached' }, visibility: { kind: 'operator' }, binding,
     package: {
       ui_category: 'memory_judgment', outputs: {}, exported_tools: [], contributions: ['derive', 'act'],
@@ -45,6 +46,7 @@ function studyRack(id, { instance_id, ...study }) {
 
 function sample(installation, address) {
   const { row, data } = studyRack(installation, address)
+  let snapshot = data
   const jobs = ['author', 'grade'].map(key => installation + '/' + key)
   const order = makeOrder('study', [makeStep('example', 'morning')])
   const requests = []
@@ -61,7 +63,7 @@ function sample(installation, address) {
     const reply = json => route.fulfill({ json })
     if (url.pathname === '/graphql') {
       const read = parseGraphqlRequest(request.url(), { body: request.postData() })
-      if (read?.op === 'LaneAddonsRelayQuery') return reply(data)
+      if (read?.op === 'LaneAddonsRelayQuery') return reply(snapshot)
       if (read?.op === 'modelsScreenQuery') return reply({ data: { modelSettings: settings } })
       if (read?.op === 'ScheduledAutomationPageQuery' && read.vars.payloadTarget === 'lane:' + installation) {
         return reply({ data: gqlScheduledAutomationPageData(schedules, {
@@ -105,7 +107,8 @@ function sample(installation, address) {
     }
     return route.fulfill({ status: 400, json: { error: 'Unexpected manual round' } })
   }
-  return { names, handle, jobs, requests, revision: models.revision }
+  return { names, handle, jobs, requests, revision: models.revision,
+    waitForAnswer(askId) { snapshot = studyRack(installation, address, askId).data } }
 }
 
 async function inspectFields(fields, size) {
@@ -132,8 +135,8 @@ const center = locator => locator.evaluate(el => el.scrollIntoView({ block: 'cen
 
 // The Keeper header and the quiz settings share the same Relay read. Give
 // them one set of model orders from the first visit through the save.
-export async function withStudyAccount({ page, size, installation, address, capture, notify }, answerAndReview) {
-  const { names, handle, jobs, requests, revision } = sample(installation, address)
+export async function withStudyAccount({ page, size, installation, address, capture, notify, invite }, answerAndReview) {
+  const { names, handle, jobs, requests, revision, waitForAnswer } = sample(installation, address)
   const origin = new URL(page.url()).origin
   const local = url => url.origin === origin && names.includes(url.pathname)
   await page.route(local, handle)
@@ -218,8 +221,43 @@ export async function withStudyAccount({ page, size, installation, address, capt
     await center(context)
     await capture(page, size + '-study-grants')
     assert.equal(await saved.count(), 1)
+    // A new round arrives while the operator is reading the installation.
+    const questions = url => url.origin === origin && url.pathname === '/api/v1/lane-addons/asks'
+    const answers = url => url.origin === origin && url.pathname === '/api/v1/lane-addons/ask-answer'
+    const posted = []
+    await page.route(questions, route => route.fulfill({ json: { asks: [invite] } }))
+    await page.route(answers, route => {
+      posted.push(route.request().method())
+      return route.fulfill({ status: 409, json: {} })
+    })
+    try {
+      waitForAnswer(invite.ask_id)
+      notify({ dataset: 'lane_addons', instance_id: address.instance_id })
+      notify({ dataset: 'dashboard_observation', topic: 'installation_asks' })
+      const queue = page.getByRole('region', { name: 'Add-on 요청', exact: true })
+      await queue.locator('summary').click()
+      await queue.getByRole('button', { name: '질문으로 이동 · ' + invite.ask_id }).click()
+      const invitation = page.getByTestId('lane-addon-asks-panel').locator('.study-invite')
+      const title = invitation.getByRole('heading')
+      assert(await title.evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        const x = rect.left + rect.width / 2
+        return document.activeElement === el && [rect.top + 1, rect.bottom - 1].every(y =>
+          el.contains(document.elementFromPoint(x, y)))
+      }), 'Keep the focused heading clear of the schedule notification')
+      assert(await invitation.getByRole('button').evaluate(el => {
+        const rect = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+      }), 'The operator can reach the start button without scrolling again')
+      assert.equal(await page.locator('.study-overlay[data-state="open"]').count(), 0)
+      await capture(page, size + '-study-invite-focus')
+      assert.deepEqual(posted, [])
+    } finally {
+      await page.unroute(answers)
+      await page.unroute(questions)
+    }
     assert.equal(requests.length, 2, 'Opening installation details must not submit a change')
-    console.info(size, 'quiz setup', { models: jobs.length, saves: requests.length, scheduled: await saved.count() })
+    console.info(size, 'quiz setup', { models: jobs.length, saves: requests.length, scheduled: await saved.count(), inviteFocused: true })
   } finally {
     await page.unroute(local, handle)
   }

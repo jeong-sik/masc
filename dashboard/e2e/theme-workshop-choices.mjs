@@ -44,7 +44,9 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
       delivery: { ...pending.delivery, page: false, gate: 'pending', review: 'pending' },
     }),
   ]
-  const rack = installations({ ...studio, worker: { ...studio.worker, rows_count: rows.length, host_requests: { waiting: [] } }, rows })
+  const waiting = ['release', 'pick'].map(request_id => ({ request_id, reason: { reason: 'awaiting_operator' } }))
+  const rack = installations({ ...studio, worker: { ...studio.worker, rows_count: rows.length,
+    host_requests: { waiting_complete: true, waiting } }, rows })
   const asks = [
     request('release', '깃털에 빗방울이 맺히는 까닭은?', 'visibility', '이 페이지를 어떻게 할까요?', [
       ['public', '공개', '완성본과 검수 기록을 보냅니다.'],
@@ -94,8 +96,30 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   await changed.waitFor()
   assert(await changed.getByRole('textbox').isDisabled())
   assert.equal(await visibility.count(), 0)
+  const queue = page.getByRole('region', { name: 'Add-on 요청', exact: true })
+  const jump = id => byName(queue, '질문으로 이동 · ' + id)
+  await queue.locator('summary').click()
+  await jump('pick').waitFor()
+  assert.equal(await jump('release').count(), 0, 'A replacement cannot receive focus through the old queue')
   asks[0].answer_instance_id = instance.instance_id
   await byName(changed, '다시 확인').click()
+  const choose = page.locator('.lw-answer[data-reply="choose"]')
+  const focus = async (id, card) => {
+    const button = jump(id)
+    assert.equal(await button.getAttribute('aria-controls'), await card.getAttribute('id'))
+    if (size === 'phone') await button.click()
+    else await button.press('Enter')
+    assert(await card.evaluate(el => document.activeElement === el))
+    assert.deepEqual(actions, [])
+    assert.deepEqual(privateReads, [])
+    assert.deepEqual(posted, [])
+  }
+  await jump('release').waitFor()
+  await jump('release').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await capture(page, size + '-workshop-waiting')
+  await focus('pick', choose)
+  await focus('release', visibility)
+  await capture(page, size + '-workshop-question')
   await byName(visibility, '다른 방향 보기').click()
   await byName(visibility, '기획 비용에 동의하고 두 안 받기').waitFor()
   assert.deepEqual(posted, [])
@@ -105,6 +129,9 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   await byName(visibility, '공개 요청 보내기').waitFor()
   assert.deepEqual(posted, [])
   await visibility.getByRole('textbox').fill(note)
+  await focus('pick', choose)
+  await focus('release', visibility)
+  assert.equal(await visibility.getByRole('textbox').inputValue(), note)
   assert.equal(await byName(visibility, '공개').getAttribute('aria-pressed'), 'false')
   assert.equal(await byName(visibility, '다른 방향 보기').getAttribute('aria-pressed'), 'false')
   const save = byName(visibility, '의견만 저장하고 닫기')
@@ -115,7 +142,8 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   await save.click()
   await visibility.waitFor({ state: 'detached' })
   assert.deepEqual(posted.map(b => [b.ask_id, b.answers]), [['release', [{ question_id: 'visibility', response: { kind: 'wrote', text: note } }]]])
-  const choose = page.locator('.lw-answer[data-reply="choose"]')
+  assert.equal(await jump('release').count(), 0)
+  await jump('pick').waitFor()
   const baseline = byName(choose, '원안 미리보기')
   await baseline.waitFor()
   assert.deepEqual(privateReads, [])
@@ -145,5 +173,5 @@ export async function checkWorkshopChoices({ page, capture, size, origin }) {
   assert.deepEqual(posted[1].answers, [{ question_id: 'approach', response: { kind: 'chose', choice_ids: ['alternative'] } }])
   assert.deepEqual(actions, [])
   assert.equal(posted.length, 2)
-  console.info('workshop decisions', size, 'replacement blocked, compare, private, public, written opinion only, saved feedback, stale original refused, explicit plan selected, no direct action')
+  console.info('workshop decisions', size, 'replacement blocked, waiting links focused both cards and kept draft without posting, compare, private, public, written opinion only, saved feedback, stale original refused, explicit plan selected, no direct action')
 }

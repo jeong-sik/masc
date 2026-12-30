@@ -4,6 +4,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { AddonHostStatus } from './addon-host-status'
+import { waitingAskCards } from './addon-ask-focus'
 import type { LaneAddonInstanceRow, LaneAddonModelAttempt } from './types'
 
 afterEach(() => {
@@ -16,6 +17,25 @@ const worker: LaneAddonInstanceRow = {
   run_id: 'desk', runtime_presence: 'live', phase: { kind: 'attached' }, stopping: false,
   observation_seq: 2, rows_count: 0, action_schema: null,
 }
+
+it('withholds the jump when the waiting request or its answering worker is ambiguous', () => {
+  const ask = { declaration_id: 'guide', ask_id: 'choice', addon_id: worker.addon_id, answer_instance_id: worker.instance_id,
+    title: 'Guide', context: null, asked_at: 1, keeper: null, questions: [] }
+  const wait = { request_id: ask.ask_id, reason: { reason: 'awaiting_operator' } }
+  const model = { ...wait, reason: { reason: 'provider_unavailable' } }
+  const host = { waiting_complete: true, waiting: [wait] }
+  const live = { ...worker, configuration: { id: 'guide', revision: 'first' }, host_requests: host }
+  expect(waitingAskCards(live, [ask]).has(ask.ask_id)).toBe(true)
+  for (const cards of [[ask, ask], [{ ...ask, declaration_id: 'another' }], [{ ...ask, answer_instance_id: 'other' }],
+    [{ ...ask, addon_id: 'other' }], [{ ...ask, answer_instance_id: undefined }]]) {
+    expect(waitingAskCards(live, cards).size).toBe(0)
+  }
+  for (const reading of [{ ...host, waiting: [model] }, { ...host, waiting: [wait, model] },
+    { ...host, waiting: [model, wait] }, { ...host, waiting_complete: false }, { ...host, issue: { kind: 'listing_failed' } }]) {
+    expect(waitingAskCards({ ...live, host_requests: reading }, [ask]).size).toBe(0)
+  }
+  expect(waitingAskCards({ ...live, stopping: true }, [ask]).size).toBe(0)
+})
 
 it('surfaces a refused request list even without a queue, and only refreshes on demand', () => {
   const refresh = vi.fn()

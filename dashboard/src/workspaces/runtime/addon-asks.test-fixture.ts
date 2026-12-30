@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData, type LaneAddonFixturePayload } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
 
 /** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
@@ -22,6 +22,7 @@ export const json = (body: unknown, status = 200) =>
 
 interface Submission { declaration_id: string; ask_id: string; answers: readonly unknown[] }
 interface AskServer {
+  rack?: LaneAddonFixturePayload
   asks: readonly unknown[]
   answered: Submission[]
   record: (reply: Submission) => Promise<Response>
@@ -37,6 +38,7 @@ export function setupAskServer(): AskServer {
 
   beforeEach(() => {
     bumpSessionEpoch()
+    server.rack = undefined
     server.asks = []
     server.answered = []
     server.record = record
@@ -48,7 +50,7 @@ export function setupAskServer(): AskServer {
         return server.record(reply)
       }
       if (url === '/api/v1/lane-addons/asks') return json({ asks: server.asks })
-      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
+      if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData(server.rack ?? {}))
       if (url === '/api/v1/lane-addons/subscriptions') return json({ revision: 'e'.repeat(64), subscriptions: [] })
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return json({ ok: false, error: 'not attached' }, 503)
       return json({})

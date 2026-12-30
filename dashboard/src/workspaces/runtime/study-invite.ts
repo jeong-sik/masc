@@ -5,13 +5,13 @@ import { StudyGuide } from './study-guide'
 import { openQuestion, progressOf, studyButton, studySteps } from './study-session'
 import type { LaneAddonAskRow } from './types'
 
-export function StudyInvite({ ask, disabled, headingRef }: {
-  ask: LaneAddonAskRow; disabled: boolean; headingRef?: RefObject<HTMLHeadingElement | null>
+export function StudyInvite({ ask, disabled, headingRef, anchor }: {
+  ask: LaneAddonAskRow; disabled: boolean; headingRef?: RefObject<HTMLHeadingElement | null>; anchor?: string
 }) {
   const { draft, sending } = progressOf(ask)
   return html`
     <section className="study-invite">
-      <h2 ref=${headingRef} tabIndex=${-1} className="ap-card-title">
+      <h2 ref=${headingRef} id=${anchor} tabIndex=${-1} className="ap-card-title">
         ${ask.study && html`<${StudyGuide} pose="invite" />`}${ask.title}
       </h2>
       <div className="study-line">

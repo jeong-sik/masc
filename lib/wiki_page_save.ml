@@ -143,7 +143,7 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256
          ]
          @ before_fields))
     ~outcome:Audit_log.Success ();
-  Tool_wiki.announce_page_saved ~page:slug ~revision;
+  Tool_wiki.announce_page_saved ~base_path ~page:slug ~revision;
   let (_ : Agent_core_sha256.t list), missing_media_refs =
     Wiki_link.page_media_references body
     |> Workspace_media.check_references ~base_path

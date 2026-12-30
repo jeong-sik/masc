@@ -37,9 +37,9 @@ let render ~facts ~entries =
   let kinds = World_memory_digest.kinds entries in
   let header =
     Printf.sprintf
-      "MASC World Memory Index (digest_revision=%d; %d canonical world facts; wiki=%d artifacts=%d resources=%d):"
+      "MASC World Memory Index (digest_revision=%d; %d canonical world facts; wiki=%d resources=%d):"
       (World_memory_digest.newest_seq ~facts ~entries)
-      (List.length facts) kinds.wiki kinds.artifacts kinds.resources
+      (List.length facts) kinds.wiki kinds.resources
   in
   let assemble shown = String.concat "\n" (header :: untrusted_notice :: shown) in
   let around = String.length (line (assemble [])) in

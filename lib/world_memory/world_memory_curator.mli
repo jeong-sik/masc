@@ -3,7 +3,7 @@
     Consumes {!Librarian_lifecycle.world_promotion} proposals from per-Keeper
     Librarians via an async Eio mailbox, joins promotions whose sources the
     shared ledger classified into one claim (zero wall-clock TTL, zero numeric
-    importance scores), synchronizes unified Wiki/Artifact/Resource index
+    importance scores), synchronizes the Wiki and MCP resource index
     entries, commits immutable {!World_memory_types.world_digest} revisions,
     and triggers MCP resource update notifications. *)
 
@@ -29,13 +29,12 @@ val fold_shared_claims_sync
   -> now:float
   -> (world_edge list * bool, World_memory_db.error) result
 
-(** Scan workspace Wiki pages, published workspace artifacts, and built-in MCP
-    resources into the unified [world_index] table and commit an updated
-    world digest. Returns the number of indexed entries and the latest digest.
-    A page or artifact that is there and did not open keeps the entry it has.
-    [Error] carries the reason and leaves the index as it was: a Wiki or
-    artifact folder that does not list is not an empty one. *)
-val sync_wiki_and_artifacts_sync
+(** Scan workspace Wiki pages and built-in MCP resources into the
+    [world_index] table and commit an updated world digest. Returns the number
+    of indexed entries and the latest digest. A page that is there and did not open keeps the entry it has. [Error]
+    carries the reason and leaves the index as it was: a Wiki folder that does
+    not list is not an empty one. *)
+val sync_wiki_sync
   :  base_path:string
   -> now:float
   -> unit
@@ -62,7 +61,8 @@ val enqueue_promotions
   -> Librarian_lifecycle.world_promotion list
   -> unit
 
-(** Non-blocking enqueue of a Wiki/Artifact/Resource index refresh. *)
+(** Enqueue a Wiki and MCP resource index refresh. While one waits, another is
+    not queued: the one that waits reads every page saved before it starts. *)
 val enqueue_index_sync : t -> unit
 
 (** Enqueue one shared-claim fold after the shared ledger changed. While a fold

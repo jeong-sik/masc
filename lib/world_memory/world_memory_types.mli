@@ -4,8 +4,7 @@
     to proposing Keepers and local Memory OS fact IDs, typed relational edges
     ([Supersedes | Refines | Contradicts]), closed algebraic
     lifecycle states ([Working | Consolidated | Canonical | Superseded | Molted]),
-    and a unified typed index spanning Wiki pages, durable Artifacts, and MCP
-    Resources.
+    and a typed index of Wiki pages and MCP Resources.
 
     No wall-clock TTL expiry and no numeric importance scoring exist here:
     every lifecycle transition is strictly declarative. *)
@@ -204,7 +203,6 @@ val world_edge_to_json : world_edge -> Yojson.Safe.t
 
 type index_entry_kind =
   | Wiki_page
-  | Artifact
   | Mcp_resource
 
 val index_entry_kind_to_string : index_entry_kind -> string
@@ -233,8 +231,8 @@ val index_entry_readable
   -> facts:world_fact list
   -> index_entry
   -> bool
-(** Whether a reader gets [entry]. Workspace-wide entries (Wiki pages,
-    published artifacts, and workspace MCP resources) stay visible; entries
+(** Whether a reader gets [entry]. Workspace-wide entries (Wiki pages
+    and workspace MCP resources) stay visible; entries
     whose URI targets a Keeper ([masc://keepers/<keeper>/...]) or a World fact
     ([masc://world-memory/facts/<fact_id>]), or whose [entry_id] or [facets]
     name a private Keeper scope, require the corresponding reader access.
@@ -248,7 +246,6 @@ type world_digest =
   ; fact_count : int
   ; canonical_count : int
   ; wiki_count : int
-  ; artifact_count : int
   ; resource_count : int
   ; rendered : string
   }

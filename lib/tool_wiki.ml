@@ -483,7 +483,15 @@ let with_wiki_lock ~tool_name ~start_time ctx f : Tool_result.result =
        runtime_err ~tool_name ~start_time
          (sprintf "Wiki lock error: %s" (File_lock_eio.durable_lock_error_to_string error)))
 
-let announce_page_saved ~page ~revision =
+let page_saves : (string -> unit) Subscriber_list.t = Subscriber_list.create ()
+
+let subscribe_page_saves ~base_path saved =
+  let followed = wiki_root ~base_path in
+  Subscriber_list.add page_saves (fun root -> if String.equal root followed then saved ())
+
+let announce_page_saved ~base_path ~page ~revision =
+  let root = wiki_root ~base_path in
+  Subscriber_list.notify page_saves ~name:"wiki page save" (fun tell -> tell root);
   Tui_dataset_event.announce ~dataset:"wiki"
     ~fields:[ "slug", `String page; "revision", `Int revision ]
     ()
@@ -508,7 +516,7 @@ let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) 
     (match failure.Fs_compat.stage with
      | Fs_compat.After_rename ->
        invalidate_frontmatter_cache path;
-       announce_page_saved ~page ~revision
+       announce_page_saved ~base_path:ctx.base_path ~page ~revision
      | Fs_compat.Before_rename -> ());
     runtime_err ~tool_name ~start_time
       (sprintf "Write error: %s" (Fs_compat.atomic_replace_failure_to_string failure))
@@ -564,7 +572,7 @@ let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) 
                    ])
                 result))
     in
-    announce_page_saved ~page ~revision;
+    announce_page_saved ~base_path:ctx.base_path ~page ~revision;
     result
 
 (* A field the schema does not offer but a caller sent anyway. *)

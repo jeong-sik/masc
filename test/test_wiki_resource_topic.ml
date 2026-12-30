@@ -521,7 +521,7 @@ let test_symlinks_are_no_pages_and_an_oversized_page_does_not_open () =
     check bool "symlinked log not listed" true
       (Option.is_none (find_listed "masc://wiki/log" resources));
     (* 5. World_memory_curator wiki indexing never indexes symlinks or oversized files. *)
-    (match Lib.World_memory_curator.sync_wiki_and_artifacts_sync ~base_path ~now:10.0 () with
+    (match Lib.World_memory_curator.sync_wiki_sync ~base_path ~now:10.0 () with
      | Error detail -> fail detail
      | Ok _ ->
        (match Lib.World_memory_snapshot.read ~base_path () with
@@ -552,7 +552,7 @@ let test_unreadable_pages_keep_their_index_entries () =
     let base_path = (Lib.Mcp_server.workspace_config state).Lib.Workspace.base_path in
     let wiki_dir = Lib.Tool_wiki.wiki_root ~base_path in
     let sync () =
-      Lib.World_memory_curator.sync_wiki_and_artifacts_sync ~base_path ~now:10.0 ()
+      Lib.World_memory_curator.sync_wiki_sync ~base_path ~now:10.0 ()
       |> Result.map (fun _ -> ())
     in
     let indexed () =
@@ -579,6 +579,63 @@ let test_unreadable_pages_keep_their_index_entries () =
     check bool "a folder that does not list is an error" true (Result.is_error (sync ()));
     check (list string) "and no entry is lost"
       [ "wiki:alpha"; "wiki:beta" ] (indexed ()))
+;;
+
+(* A search of shared memory names a page as it is now, without a restart. *)
+let test_a_saved_page_is_in_the_world_index () =
+  let dir = test_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir)
+  @@ fun () ->
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs
+  @@ fun () ->
+  Eio.Switch.run
+  @@ fun sw ->
+  let updated = Eio.Condition.create () in
+  let (_ : Lib.World_memory_curator.t) =
+    Lib.World_memory.start_workspace_curator ~sw ~base_path:dir ~now:(fun () -> 10.0)
+      ~on_updated:(fun (_ : Lib.World_memory_promotion.update) -> Eio.Condition.broadcast updated)
+  in
+  let ctx : Lib.Tool_wiki.context = { base_path = dir; agent_name = "alice" } in
+  let call name args =
+    match Lib.Tool_wiki.dispatch ctx ~name ~args:(`Assoc args) with
+    | Some result when Tool_result.is_success result -> ()
+    | Some result -> fail (Tool_result.message result)
+    | None -> failf "%s not dispatched" name
+  in
+  let summary () =
+    match Lib.World_memory_snapshot.read ~base_path:dir () with
+    | Error error -> fail (Lib.World_memory_db.error_to_string error)
+    | Ok { entries; _ } ->
+      List.find_opt
+        (fun (entry : Lib.World_memory_types.index_entry) ->
+           String.equal entry.entry_id "wiki:tides")
+        entries
+      |> Option.map (fun (entry : Lib.World_memory_types.index_entry) -> entry.summary)
+  in
+  let indexed_as expected =
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
+      Eio.Condition.loop_no_mutex updated (fun () ->
+        if summary () = Some expected then Some () else None))
+  in
+  call "masc_wiki_create"
+    [ "page", `String "tides"
+    ; "title", `String "Tides"
+    ; "summary", `String "When the pier floods"
+    ; "source", `String "research"
+    ; "body", `String ("Twice a day." ^ page_sources)
+    ];
+  indexed_as "When the pier floods";
+  call "masc_wiki_update"
+    [ "page", `String "tides"
+    ; "base_revision", `Int 1
+    ; "summary", `String "When the pier is dry"
+    ; "note", `String "the other way round"
+    ; "body", `String ("Twice a day." ^ page_sources)
+    ];
+  indexed_as "When the pier is dry"
 ;;
 
 let test_symlinked_wiki_root_and_log_append_are_rejected () =
@@ -1230,6 +1287,10 @@ let () =
             "a new page names what can be read again"
             `Quick
             test_a_new_page_names_what_can_be_read_again
+        ; test_case
+            "a saved page is in the world index"
+            `Quick
+            test_a_saved_page_is_in_the_world_index
         ; test_case
             "markdown index follows the tool contract"
             `Quick

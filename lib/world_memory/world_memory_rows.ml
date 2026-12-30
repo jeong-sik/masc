@@ -132,7 +132,7 @@ let index_inventory db =
 let latest_digest db =
   Sql.first db ~operation:"read the latest digest"
     "SELECT digest_revision, digest_sha256, fact_count, canonical_count, wiki_count, \
-     artifact_count, resource_count, rendered \
+     resource_count, rendered \
      FROM world_digests ORDER BY digest_revision DESC LIMIT 1"
     []
     (fun stmt ->
@@ -143,9 +143,8 @@ let latest_digest db =
          ; fact_count = int 2
          ; canonical_count = int 3
          ; wiki_count = int 4
-         ; artifact_count = int 5
-         ; resource_count = int 6
-         ; rendered = text 7
+         ; resource_count = int 5
+         ; rendered = text 6
          })
 ;;
 

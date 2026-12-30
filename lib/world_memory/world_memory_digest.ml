@@ -21,7 +21,6 @@ let facts_by_rank (facts : world_fact list) =
 
 type kinds =
   { wiki : int
-  ; artifacts : int
   ; resources : int
   }
 
@@ -30,9 +29,8 @@ let kinds (entries : index_entry list) =
     (fun kinds (entry : index_entry) ->
        match entry.kind with
        | Wiki_page -> { kinds with wiki = kinds.wiki + 1 }
-       | Artifact -> { kinds with artifacts = kinds.artifacts + 1 }
        | Mcp_resource -> { kinds with resources = kinds.resources + 1 })
-    { wiki = 0; artifacts = 0; resources = 0 }
+    { wiki = 0; resources = 0 }
     entries
 ;;
 
@@ -105,8 +103,8 @@ let index_line kinds (entries : index_entry list) =
     |> List.take max_topics
   in
   Printf.sprintf
-    "- [index_summary] wiki=%d published_artifacts=%d mcp_resources=%d%s (query masc://world-memory/index)"
-    kinds.wiki kinds.artifacts kinds.resources
+    "- [index_summary] wiki=%d mcp_resources=%d%s (query masc://world-memory/index)"
+    kinds.wiki kinds.resources
     (match topics with
      | [] -> ""
      | _ :: _ -> " topics=[" ^ String.concat ", " topics ^ "]")
@@ -127,8 +125,8 @@ let digest ~revision ~facts ~entries =
   in
   let header =
     Printf.sprintf
-      "MASC World Memory Digest (rev=%d; sha256=%s; facts=%d canonical=%d; wiki=%d artifacts=%d resources=%d):"
-      revision (String.sub sha256 0 12) fact_count canonical_count kinds.wiki kinds.artifacts
+      "MASC World Memory Digest (rev=%d; sha256=%s; facts=%d canonical=%d; wiki=%d resources=%d):"
+      revision (String.sub sha256 0 12) fact_count canonical_count kinds.wiki
       kinds.resources
   in
   let body =
@@ -149,7 +147,6 @@ let digest ~revision ~facts ~entries =
     ; fact_count
     ; canonical_count
     ; wiki_count = kinds.wiki
-    ; artifact_count = kinds.artifacts
     ; resource_count = kinds.resources
     ; rendered = String.concat "\n" (header :: body)
     } )
@@ -170,17 +167,18 @@ let for_reader ~reads_keeper (snapshot : World_memory_snapshot.t) =
 
 let store db ~now ~actor ~header (digest : world_digest) =
   let int = World_memory_db.int in
+  (* The table has an [artifact_count] that nothing reads. Dropping the column
+     would refuse every stored fact beside it. *)
   let* () =
     Sql.run db ~operation:"write a digest"
       "INSERT INTO world_digests(digest_revision, digest_sha256, fact_count, canonical_count, \
        wiki_count, artifact_count, resource_count, rendered) \
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+       VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)"
       [ int digest.digest_revision
       ; Sqlite3.Data.TEXT digest.digest_sha256
       ; int digest.fact_count
       ; int digest.canonical_count
       ; int digest.wiki_count
-      ; int digest.artifact_count
       ; int digest.resource_count
       ; Sqlite3.Data.TEXT digest.rendered
       ]

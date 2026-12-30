@@ -193,6 +193,9 @@ it.each([
   ['old or missing reading', BEFORE],
   ['newer revision', { ...AFTER, revision: 'r3' }],
   ['settings that did not load', { ...AFTER, running: false }],
+  ['a refused first account', { ...AFTER, running: false, orders: [], defaultOrder: null, refusal: 'refused' }],
+  ['an unread first account', { ...AFTER, running: false, orders: [], defaultOrder: null, changedRevision: 'r3' }],
+  ['a name also used on another service', { ...AFTER, services: [...AFTER.services, makeService('other', [makeAccount('glm-2', 0)])] }],
   ['unrelated account', having('r2', ['glm-1', 'another'], [glm('glm-1', 'another')])],
   ['different service', { ...AFTER, services: [makeService('other', [makeAccount('glm-2', 0)])] }],
   ['different callers', having('r2', ['glm-1', 'glm-2'], [glm('glm-1')])],
@@ -230,6 +233,24 @@ it('asks again only on the settings where the person recognized the candidate', 
     if (changed) expect(row()?.outcome).toEqual({ kind: 'unheard', act: 'connect' })
     else expect(row()?.account?.connected).toEqual({ kind: 'confirmed_by_user' })
   }
+})
+
+it('matches an unplaced server by label even when its account ID differs', async () => {
+  const blank = makeSettings({ running: false, defaultOrder: null })
+  const local = makeAccount('own-server', 0, { label: 'Local', billing: 'LOCAL' })
+  const saved = { ...blank, revision: 'r2', services: [makeService('own-server', [local], { kind: 'API' })] }
+  const { settings, server, flow, row, onFailed } = start(blank, [async () => {
+    settings.now = saved
+    return { kind: 'done', value: { ...DONE.value, account: local.name, orders: [] } }
+  }])
+  const result = await flow.connect(ROW, {
+    connecting: { label: local.label, with: { address: 'http://localhost:8080/v1', key: null } },
+    plan: { kind: 'left_out' }, first: null,
+  })
+  expect(result).toBe('accepted')
+  expect(onFailed).not.toHaveBeenCalled()
+  expect(row()?.account).toMatchObject({ name: local.name, put: null, check: { kind: 'nothing', revision: 'r2' } })
+  expect(server.check).not.toHaveBeenCalled()
 })
 
 it('makes the first order in the save that connects the first account, and not once somebody made one', async () => {

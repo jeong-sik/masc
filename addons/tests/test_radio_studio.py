@@ -109,6 +109,60 @@ class RecordedInput(unittest.TestCase):
                 api["validate"](bad, 210)
 
 
+class ProgrammeLimits(unittest.TestCase):
+    def test_last_picture_and_reported_frame_numbers_set_the_edges(self) -> None:
+        folder = Path(__file__).resolve().parents[2] / "scripts"
+        intervals = runpy.run_path(str(folder / "radio-aircheck.py"))["intervals"]
+        tracks = {"video": {"avg_frame_rate": "30/1", "nb_read_frames": "120", "start_time": "0.021029"}}
+        log = """
+        frame:0 pts:323 pts_time:0.0210286
+        lavfi.black_start=0.0210286
+        frame:30 pts:15683 pts_time:1.02103
+        lavfi.black_end=1.02103
+        frame:89 pts:45891 pts_time:2.9877
+        lavfi.freezedetect.freeze_start=1.02103
+        frame:90 pts:46403 pts_time:3.02103
+        lavfi.freezedetect.freeze_end=3.02103
+        lavfi.black_start=3.02103
+        """
+        result = intervals(log, tracks)
+        self.assertEqual(result["black"], [[.021029, 1.021029], [3.021029, 4.021029]])
+        self.assertEqual(result["freeze"], [[1.021029, 3.021029]])
+
+    def test_programme_results_are_separate_from_the_delivery_verdict(self) -> None:
+        folder = Path(__file__).resolve().parents[2] / "scripts"
+        api = runpy.run_path(str(folder / "lib" / "radio_programme_limits.py"))
+        limits, check = api["Limits"], api["check"]
+        quiet = [[2.8, 3.1], [7.1, 7.7], [8.2, 8.7]]
+        track = {"integrated_lufs": -24., "true_peak_dbtp": -2., "intervals_s": {"silence": quiet}}
+        report: dict = {
+            "radio": track, "capture_verified": False,
+            "tv": {**track, "integrated_lufs": -22., "streams": [{"codec_type": "video", "avg_frame_rate": "30/1"}],
+                   "intervals_s": {"silence": quiet, "black": [], "freeze": [[1.5, 3.5]]}},
+        }
+        chosen = limits((-24., -22.), -2., {"silence": .6, "black": 1., "freeze": 2.})
+        verdict = check(chosen, report)
+        self.assertTrue(verdict["within_limits"])
+        self.assertFalse(report["capture_verified"])
+        self.assertEqual(len(verdict["measurements"]), 8)
+        for row in verdict["measurements"]:
+            if row["metric"] == "silence":
+                self.assertEqual(row["interval_s"], [7.1, 7.7])
+                self.assertEqual(row["value"], .6)
+
+        report["radio"] = {**track, "integrated_lufs": None, "true_peak_dbtp": -1.99}
+        failed = check(chosen, report)
+        self.assertFalse(failed["within_limits"])
+        self.assertEqual({(row["stream"], row["metric"], row["outcome"]) for row in failed["measurements"]
+                          if row["outcome"] != "within"},
+                         {("radio", "true_peak_dbtp", "outside"), ("radio", "integrated_lufs", "unavailable")})
+        self.assertTrue(check(limits(None, None, {"black": 1.}), report)["within_limits"])
+        report["radio"]["true_peak_dbtp"] = float("nan")
+        peak = check(limits(None, -2., {}), report)
+        self.assertFalse(peak["within_limits"])
+        self.assertIsNone(peak["measurements"][1]["value"])
+
+
 class RelayEnd(unittest.IsolatedAsyncioTestCase):
     def test_the_srt_receiver_never_reuses_the_station_port(self) -> None:
         # Force the OS choice that stopped a live comparison before SRT

@@ -256,6 +256,70 @@ async def check_offline(script: Path, directory: Path, capture: dict) -> dict:
         return report
 
 
+def check_black_at_eof(script: Path) -> None:
+    """Measure an exact-limit tail and a tail that exceeds it by one frame."""
+    measure = runpy.run_path(str(script))["measure"]
+    api = runpy.run_path(str(script.parent / "lib" / "radio_programme_limits.py"))
+    limits = api["Limits"](None, None, {"black": 1.})
+    with TemporaryDirectory() as work:
+        for black_frames in (30, 31):
+            file = Path(work) / f"tail-{black_frames}.mp4"
+            first_black = 60 - black_frames
+            subprocess.run([
+                *ANALYSIS, "ffmpeg", "-nostdin", "-v", "error",
+                "-f", "lavfi", "-i", "color=white:s=64x64:r=30",
+                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                "-vf", f"drawbox=c=black:t=fill:enable='gte(n,{first_black})'",
+                "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-t", "2", str(file),
+            ], check=True, timeout=20)
+            # The HLS picture often starts after the audio. Rounding its
+            # timestamps can hide an interval exactly on the boundary.
+            shifted = Path(work) / f"offset-{black_frames}.mp4"
+            subprocess.run([
+                *ANALYSIS, "ffmpeg", "-nostdin", "-v", "error", "-itsoffset", "0.021",
+                "-i", str(file), "-i", str(file), "-map", "0:v", "-map", "1:a", "-c", "copy", str(shifted),
+            ], check=True, timeout=20)
+            tv = measure(shifted, 2, {"width": 64, "height": 64, "fps": 30, "channels": 1}, video=True)
+            start = float(tv["streams"][0]["start_time"])
+            assert start > 0
+            black = tv["intervals_s"]["black"]
+            assert len(black) == 1 and abs(black[0][1] - start - 2.) < 1e-6, (black_frames, black)
+            verdict = api["check"](limits, {"tv": tv, "radio": {}})
+            assert verdict["within_limits"] == (black_frames == 30), (black_frames, verdict)
+    print("Aircheck: 30 black frames pass the one-second limit, 31 exceed it", flush=True)
+
+
+async def check_programme_limits(script: Path, recording: Path, limits: Path) -> None:
+    """Use the same capture in both analyses. Neither file may be changed."""
+    limits.mkdir()
+    for name in ("capture.json", "tv.mp4", "radio.m4a"):
+        shutil.copyfile(recording / name, limits / name)
+
+    async def analyze(*options: str) -> dict:
+        job = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--analyze", limits, *options,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        data, errors = await job.communicate()
+        assert job.returncode == 1 and b"Traceback" not in errors, errors
+        return json.loads(data)
+
+    original = json.loads((recording / "measurement.json").read_bytes())
+    assert original["programme_check"]["within_limits"] and original["capture_verified"]
+    report = await analyze("--max-silence-seconds", "1")
+    assert report == json.loads((limits / "measurement.json").read_bytes())
+    assert report["capture_verified"] and not report["programme_check"]["within_limits"]
+    assert report["capture_sha256"] == original["capture_sha256"]
+    rows = report["programme_check"]["measurements"]
+    assert len(rows) == 2 and {row["stream"] for row in rows} == {"tv", "radio"}
+    for row in rows:
+        stream = row["stream"]
+        assert report[stream]["sha256"] == original[stream]["sha256"]
+        assert row["metric"] == "silence" and row["outcome"] == "outside"
+        assert row["interval_s"] == report[stream]["intervals_s"]["silence"][0]
+        assert row["value"] > 3.5
+
+
 async def check_rolling(script: Path, port: int, folder: Path) -> None:
     """Start again after the live playlists have evicted their opening segments."""
     target = folder / "rolling"
@@ -548,10 +612,13 @@ class OutputExercise:
     async def capture(self) -> dict:
         station = self.station
         path = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
+        await asyncio.to_thread(check_black_at_eof, path)
         recording = self.folder / "recording"
         self.recorder = await asyncio.create_subprocess_exec(
             sys.executable, "-B", path, "--port", str(station.port), "--channel", "main",
-            "--seconds", "24", "--out", recording, stdout=asyncio.subprocess.PIPE,
+            "--seconds", "24", "--out", recording, "--integrated-lufs", "-40", "-10",
+            "--max-true-peak-dbtp", "0", "--max-silence-seconds", "5",
+            "--max-black-seconds", "1", "--max-freeze-seconds", "2", stdout=asyncio.subprocess.PIPE,
         )
         # Durations of the calibration programme, independent of browser timers.
         for duration, name in ((3, "refused"), (4, "master"), (3, "replace"), (2, "announcer")):
@@ -569,6 +636,7 @@ class OutputExercise:
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
         await check_rolling(path, station.port, self.folder)
+        await check_programme_limits(path, recording, self.folder / "limits")
         if self.links:
             # Point this recorder alone at an empty executable search path.
             # Both rendition jobs fail. Neither may publish a success report.

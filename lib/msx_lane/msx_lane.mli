@@ -46,10 +46,10 @@ type sprite = {
   color : int;  (** raw color byte: low nibble color, bit 7 = EC (x-32) *)
 }
 
-(** A sound cartridge in slot 1, beside the image: the cartridge and the
-    disk interface ROM both sit in slot 2, so slot 1 takes it with either.
-    An SCC sound cartridge is not offered: the core keeps it in slot 2's
-    buffer, the one the cartridge and the disk interface use. *)
+(** A sound cartridge in slot 1, beside the image: the cartridge sits in
+    slot 2 and the disk interface in slot 3-3, so slot 1 takes it with either.
+    An SCC sound cartridge is not offered: the core keeps it in slot 2, where
+    a game cartridge goes. *)
 type sound_cartridge =
   | Fm_pac
       (** Panasoft's FM-PAC: a YM2413 at 0x7FF4/0x7FF5 (and at ports

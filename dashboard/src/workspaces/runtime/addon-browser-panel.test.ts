@@ -157,6 +157,11 @@ describe('Add-ons browser connections', () => {
       readTabs = () => Response.json({ ok: false, error: 'connection unavailable', data }, { status: 503 })
       await act(async () => { fireEvent.click(button()) })
     }
+    readTabs = () => Response.json({
+      ok: false, error: 'connection unavailable', data: { clientId: blue.clientId, inventoryComplete: false },
+    }, { status: 503 })
+    await act(async () => { fireEvent.click(button()) })
+    expect(panel().getByText(tab.title)).toBeTruthy()
     await refuse(green.clientId)
     expect(panel().getByText(tab.title)).toBeTruthy()
     expect(panel().getByRole('button', { name: '탭 상세 보기' })).toBeTruthy()
@@ -164,7 +169,7 @@ describe('Add-ons browser connections', () => {
     expect(panel().queryByText(tab.title)).toBeNull()
     expect(panel().queryByRole('button', { name: '탭 상세 보기' })).toBeNull()
     expect(panel().getByRole('button', { name: '연결 새로고침' }).hasAttribute('disabled')).toBe(false)
-    expect(reads).toEqual(Array(3).fill({ lane: 'live', clientId: blue.clientId }))
+    expect(reads).toEqual(Array(4).fill({ lane: 'live', clientId: blue.clientId }))
     expect(count(clientsPath)).toBe(1)
   })
 

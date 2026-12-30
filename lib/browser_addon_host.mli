@@ -132,7 +132,9 @@ val issue : ?selection_message:(Browser_lane.selection_error -> string) ->
     of one browser does not hold back another. Incomplete observations of a
     browser never authorize a route to it (including an exact or Goal-bound
     route), because an unreadable live publisher may still control the same
-    native Space. Explicit non-Ego
+    native Space. A missing client ID only proves a disconnect when every
+    publisher could be observed. Otherwise the refusal carries the requested
+    ID and [inventoryComplete=false]. Explicit non-Ego
     clients remain usable; unrelated owned backend failures do not block Ego.
     An explicit owned
     route without [required_actions] needs no snapshot. The receipt names the

@@ -90,6 +90,23 @@ let mascs_own_browser_stands_in_for_ego () =
       ego_worker.F.set_snapshot (F.Snapshot_clients []);
       unnamed "masc's own browser is chosen when ego lite has no connection" own_worker own;
       ego_worker.F.set_snapshot F.Snapshot_unavailable;
+      (* The other worker is still live. Its inventory cannot establish
+         that the connection on the unread worker has gone away. *)
+      let before = ledger attached in
+      (match Browser_addon_view.read host
+          (`Assoc ["lane", `String "live"; "clientId", `String (B.client_id_to_string ego.client_id)]) with
+       | Tool_result.Failed failure as result ->
+         check bool "the exact route is unconfirmed before dispatch" true
+           (failure.class_ = Tool_result.Dependency_unavailable
+            && failure.effect_disposition = Tool_result.Proven_pre_effect);
+         let data = Tool_result.data result in
+         let open Yojson.Safe.Util in
+         check bool "a partial snapshot cannot retire this client" true
+           (member "inventoryComplete" data = `Bool false
+            && member "clientId" data = `String (B.client_id_to_string ego.client_id)
+            && Result.is_error (Browser_addon_wire.selection_error_of_json data))
+       | Completed _ | Deferred _ -> fail "a missing observation must not authorize a command");
+      check bool "no command reached either service" true (ledger attached = before);
       unnamed "masc's own browser is chosen when ego lite cannot be read" own_worker own;
       reaches "and is reached by its name" ~issue (live own) B.Backend.Masc)
 

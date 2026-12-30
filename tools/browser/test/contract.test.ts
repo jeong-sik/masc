@@ -1,14 +1,26 @@
 // What masc relies on when it drives a browser. See program.ts for running the
 // same checks against ego.
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { setTimeout as pause } from 'node:timers/promises'
+import { findChromium } from '../src/place.ts'
 import { type Program, type Site, program, site } from './program.ts'
+import type { Page } from './sdk.ts'
 
 let browser: Program, pages: Site
 const SPACE = `masc contract ${process.pid}`
+/** What the page /look saw of the browser it was in, by the word after its question mark. */
+const looks = new Map<string, unknown>()
 const button = (id: string, script = '', more = '') => `<button id="${id}" onclick="${script}" ${more}>${id}</button>`
+
+/** The same pages as another site, which another process draws. */
+const abroad = () => pages.at.replace('127.0.0.1', 'localhost')
+/** Longer than a snapshot waits for a frame. */
+const BUSY_MS = 9_000
 
 before(async () => {
   browser = await program()
@@ -18,6 +30,13 @@ before(async () => {
       <p class="row">first row ${button('one', "document.title = 'one'")}</p><p class="row">second row ${button('two', "document.title = 'two'")}</p>
       <a href="/next">Go on</a><iframe src="/inside" width="300" height="80"></iframe><div style="height:3000px"></div>${button('far')}`,
     '/inside': button('inner', "parent.document.title = 'inner'"),
+    '/frames': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>frames</title><iframe title="abroad" src="${abroad()}/told" width="300" height="80"></iframe>
+      <script>addEventListener('message', event => { document.title = event.data })</script>`) },
+    '/told': button('told', "parent.postMessage('told by the frame', '*')"),
+    '/parts': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>parts</title><iframe src="${abroad()}/crowd" width="300" height="80"></iframe><p>beside</p>${button('mine')}<button role="unheard">odd</button>`) },
+    '/crowd': Array.from({ length: 400 }, (_, place) => button(`theirs${place}`)).join(''),
+    '/hung': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>hung</title><p>around it</p>${button('outer')}<iframe src="${abroad()}/busy" width="300" height="80"></iframe>`) },
+    '/busy': `<p>busy</p><script>addEventListener('load', () => { setTimeout(() => { for (const until = Date.now() + ${BUSY_MS}; Date.now() < until;); }, 50) })</script>`,
     '/next': '<title>Next</title><h1>Next page</h1>',
     '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
@@ -29,9 +48,19 @@ before(async () => {
     '/keys': `<title></title><input id="box" autofocus><div id="rich" contenteditable></div><script>
       window.seen = []; for (const kind of ['keydown', 'paste']) addEventListener(kind, event => seen.push(kind === 'paste' ? 'paste ' + event.clipboardData.getData('text/plain') : event.key + ' ' + event.isTrusted), true)</script>`,
     '/seen': `<title>seen</title><script>
-      let read = false; const trap = new Error(''); Object.defineProperty(trap, 'stack', { get() { read = true; return '' } }); console.debug(trap)
-      setTimeout(() => { window.seen = { webdriver: navigator.webdriver, own: Object.getOwnPropertyNames(navigator), consoleRead: read,
-        left: Object.getOwnPropertyNames(window).filter(name => /playwright|puppeteer|webdriver|^__pw|^cdc_/i.test(name)) } }, 300)</script>`,
+      window.seen = { webdriver: navigator.webdriver, own: Object.getOwnPropertyNames(navigator),
+        left: Object.getOwnPropertyNames(window).filter(name => /playwright|puppeteer|webdriver|^__pw|^cdc_/i.test(name)) }</script>`,
+    '/look': `<title>look</title><script type="module">
+      const gl = document.createElement('canvas').getContext('webgl'), info = gl?.getExtension('WEBGL_debug_renderer_info')
+      await fetch('/looked' + location.search, { method: 'POST', body: JSON.stringify({ webdriver: navigator.webdriver, userAgent: navigator.userAgent,
+        brands: navigator.userAgentData.brands, platform: navigator.userAgentData.platform, languages: navigator.languages, plugins: [...navigator.plugins].map(plugin => plugin.name),
+        chrome: Object.keys(window.chrome ?? {}), navigator: Object.getOwnPropertyNames(navigator), window: Object.getOwnPropertyNames(window).sort(),
+        console: console.debug.toString(), notifications: (await navigator.permissions.query({ name: 'notifications' })).state, renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null }) })
+      document.title = 'looked'</script>`,
+    '/looked': (request, response) => {
+      let body = ''
+      request.setEncoding('utf8').on('data', (chunk: string) => { body += chunk }).on('end', () => { looks.set((request.url ?? '').split('?')[1] ?? '', JSON.parse(body)); response.end() })
+    },
     '/cookie': (request, response) => { response.setHeader('content-type', 'text/html'); response.setHeader('set-cookie', 'session=kept; Max-Age=3600; Path=/'); response.end(`<title>${request.headers.cookie ?? 'signed out'}</title>`) },
   })
 })
@@ -45,7 +74,7 @@ after(async () => {
 })
 
 /** Opens the path in the space's first page, and leaves nothing else open there. */
-const visit = <A, T>(path: string, body: (page: Awaited<ReturnType<Awaited<ReturnType<import('../src/sdk.ts').Sdk['taskSpace']>>['newPage']>>, argument: A) => Promise<T>, argument: A) =>
+const visit = <A, T>(path: string, body: (page: Page, argument: A) => Promise<T>, argument: A) =>
   browser.script(new Function('sdk', '{name, url, argument}', `return (async () => {
     const task = await sdk.taskSpace(name)
     const open = (await task.tabs()).filter(tab => tab.label)
@@ -60,10 +89,12 @@ test('a space, its pages and their labels are there for the next script', async 
   const first = await browser.script(async ({ taskSpace }, { name, at }) => {
     const task = await taskSpace(name), page = await task.newPage(), second = await task.newPage()
     await page.goto(`${at}/form`); await second.goto(`${at}/next`)
-    return { id: task.spaceId, ownership: task.ownership, labels: [page.label, second.label], target: second.targetId, openedBy: page.openedBy }
+    const title = (await task.tabs()).find(tab => tab.label === second.label)?.title
+    return { id: task.spaceId, ownership: task.ownership, labels: [page.label, second.label], target: second.targetId, openedBy: page.openedBy, title }
   }, { name: SPACE, at: pages.at })
   assert.equal(first.ownership, 'agent')
   assert.equal(first.openedBy, 'agent')
+  assert.equal(first.title, 'Next')
   assert.notEqual(first.labels[0], first.labels[1])
   const later = await browser.script(async ({ taskSpace }, { id, label }) => {
     const task = await taskSpace(id), page = task.page(label), rows = await task.tabs() as unknown as { label: string; title: string; targetId: string }[]
@@ -71,7 +102,8 @@ test('a space, its pages and their labels are there for the next script', async 
     await page.close()
     return { name: task.name, title: await task.tabs().then(() => mine?.title), target: mine?.targetId, left: (await task.tabs()).length, before: rows.length }
   }, { id: first.id, label: first.labels[1] ?? '' })
-  assert.deepEqual(later, { name: SPACE, title: 'Next', target: first.target, left: later.before - 1, before: later.before })
+  // The empty page that a space starts with is a window here, and makes way for the first that is used.
+  assert.deepEqual(later, { name: SPACE, title: 'Next', target: first.target, left: later.before - 1, before: browser.own ? 2 : 3 })
 })
 
 test('a snapshot shows what is in sight and its refs can be pressed', async () => {
@@ -91,10 +123,42 @@ test('a snapshot shows what is in sight and its refs can be pressed', async () =
   assert.doesNotMatch(seen.view, /name="far"/)
 })
 
+test('a frame of another site is read and pressed as well', async () => {
+  const seen = await visit('/frames', async page => {
+    const view = String(await page.snapshot())
+    await page.click(/@\d+(?= role:button\[name="told"\])/.exec(view)?.[0] ?? '')
+    await page.waitForFunction("document.title !== 'frames'")
+    return { view, title: await page.title() }
+  }, null)
+  assert.match(seen.view, /iframe "abroad" @\d+/)
+  assert.equal(seen.title, 'told by the frame')
+})
+
+test('a part of a page is read from the page itself, whatever a frame of another site numbers the same', async () => {
+  const { whole, part } = await visit('/parts', async page => {
+    const whole = String(await page.snapshot({ scope: 'full_page' })), ref = /@\d+(?= role:button\[name="mine"\])/.exec(whole)?.[0]
+    return { whole, part: ref === undefined ? 'no ref' : String(await page.snapshot({ scope: 'subtree', root: ref })) }
+  }, null)
+  assert.match(whole, /theirs399/)
+  assert.match(part, /mine/)
+  assert.doesNotMatch(part, /theirs/)
+  // A role that no browser knows leaves the element what it is.
+  assert.match(whole, /@\d+ role:button\[name="odd"\]/)
+})
+
+test('a frame that does not answer is left out of the page', async () => {
+  const read = await visit('/hung', async page => {
+    await new Promise(done => setTimeout(done, 300))
+    return String(await page.snapshot({ scope: 'full_page' }))
+  }, null)
+  assert.match(read, /around it/)
+  assert.match(read, /outer/)
+})
+
 test('every form of target finds its element, also in a frame', async () => {
   const titles = await visit('/form', async page => {
     const seen: unknown[] = []
-    for (const target of ['role:button[name="two"]', '.row:has-text("first") button', 'xpath=//button[@id="two"]', 'loc=css:#one', 'text=two', '.row button >> nth=0', 'role:button[name="inner"]']) {
+    for (const target of ['role:button[name="two"]', 'button:has-text("one")', 'xpath=//button[@id="two"]', 'loc=css:#one', 'text=two', '.row button >> nth=0', 'role:button[name="inner"]']) {
       await page.click(target)
       seen.push(await page.title())
     }
@@ -116,33 +180,59 @@ test('a target that cannot be pressed is refused, and says whether trying again 
     many: 'ElementResolutionError permanent', stale: 'ElementResolutionError permanent' })
 })
 
-test('a press names the popup that it opened, and a download from a new tab reaches the page', async () => {
+test('a press names the popup that it opened', async () => {
   const seen = await visit('/popup', async page => {
     const [popup, receipt] = await Promise.all([page.waitForEvent('popup', { timeout: 10_000 }), page.click('#open')])
+    return { receipt, label: (popup as { label?: string }).label }
+  }, null) as { receipt: { popups: { label: string; targetId: string }[] }; label?: string }
+  const [popup, ...more] = seen.receipt.popups
+  assert.deepEqual([popup?.label, typeof popup?.targetId, more], [seen.label, 'string', []])
+})
+
+test('a download that opens a tab of its own reaches the page that was pressed', async t => {
+  if (!browser.own) { t.skip('ego lite does not tell the page of it'); return }
+  assert.equal(await visit('/popup', async page => {
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), page.click('#blank')])
-    return { receipt, popup: { label: (popup as { label?: string }).label, targetId: (popup as { targetId?: string }).targetId }, file: (download as { suggestedFilename(): string }).suggestedFilename() }
-  }, null) as unknown as { receipt: { popups: unknown[] }; popup: { label?: string }; file: string }
-  assert.ok(seen.popup.label)
-  assert.deepEqual(seen.receipt, { popups: [seen.popup] })
-  assert.equal(seen.file, 'report.bin')
+    return (download as { suggestedFilename(): string }).suggestedFilename()
+  }, null), 'report.bin')
 })
 
 test('a dialog cuts a press short, stops the page and is answered', async () => {
   const seen = await visit('/dialog', async page => {
-    const receipt = await page.click('#ask'), info = await page.info()
+    const receipt = await page.click('#ask'), info = await page.info(), hover = await page.hover('#ask')
     const blocked = await page.evaluate('1').then(() => null, (error: { code?: string; dialog?: { type?: string } }) => ({ code: error.code, type: error.dialog?.type }))
-    const input: unknown[] = []
-    for (const work of [() => page.click('#ask'), () => page.hover('#ask'), () => page.press('#ask', 'a'), () => page.mouse.click(5, 5), () => page.keyboard.press('a')]) {
-      input.push(await work().then(() => null, (error: { code?: string }) => error.code))
-    }
-    return { receipt, info, blocked, input, answered: await page.acceptDialog('Kim'), title: await page.title(), again: await page.acceptDialog() }
-  }, null) as { receipt: { dialog: { type: string; message: string } }; info: { dialog: { defaultPrompt: string } }; blocked: unknown; input: unknown[]; answered: boolean; title: string; again: boolean }
-  assert.equal(seen.receipt.dialog.type, 'prompt')
-  assert.equal(seen.receipt.dialog.message, 'Your name?')
-  assert.equal(seen.info.dialog.defaultPrompt, 'nobody')
+    return { receipt, info, hover, blocked, answered: await page.acceptDialog('Kim'), title: await page.title(), again: await page.acceptDialog() }
+  }, null) as { receipt: { dialog: { type: string; message: string; defaultPrompt: string } }; info: unknown; hover: unknown; blocked: unknown; answered: boolean; title: string; again: boolean }
+  const { type, message, defaultPrompt } = seen.receipt.dialog
+  assert.deepEqual({ type, message, defaultPrompt }, { type: 'prompt', message: 'Your name?', defaultPrompt: 'nobody' })
+  assert.deepEqual([seen.info, seen.hover], [seen.receipt, seen.receipt])
   assert.deepEqual(seen.blocked, { code: 'EGO_PAGE_DIALOG_OPENED', type: 'prompt' })
-  assert.deepEqual(seen.input, Array(5).fill('EGO_PAGE_DIALOG_OPENED'))
   assert.deepEqual([seen.answered, seen.title, seen.again], [true, 'Kim', false])
+})
+
+test('a dialog that a script left open is there for the next one', async t => {
+  const name = `${SPACE} left`
+  const opened = await browser.script(async ({ taskSpace }, { name, url }) => {
+    const page = await (await taskSpace(name)).newPage()
+    await page.goto(url)
+    return { label: page.label, receipt: await page.click('#ask') }
+  }, { name, url: `${pages.at}/dialog` }) as { label: string; receipt: { dialog: { message: string } } }
+  assert.equal(opened.receipt.dialog.message, 'Your name?')
+  const next = await browser.script(async ({ taskSpace }, { name, label, own }) => {
+    const task = await taskSpace(name), page = task.page(label), at = performance.now()
+    const told = async (work: Promise<unknown>) => (await work as { dialog?: { message?: string } } | undefined)?.dialog?.message
+    // ego lite waits here for a page that does not answer, and refuses the press after 15 seconds.
+    const steps = own ? [await told(page.info()), await told(page.click('#ask')), await told(page.press('#ask', 'a')), await told(page.mouse.click(5, 5)), await told(page.keyboard.press('a'))] : []
+    const took = performance.now() - at
+    const answered = await page.acceptDialog('Lee'), title = await page.title(), after = await told(page.click('#ask'))
+    await page.dismissDialog()
+    await task.finish({ keep: [] })
+    return { steps, took, answered, title, after }
+  }, { name, label: opened.label, own: browser.own })
+  assert.deepEqual([next.answered, next.title, next.after], [true, 'Lee', 'Your name?'])
+  if (!browser.own) { t.diagnostic('only the answer: ego lite does not tell the next script of the dialog'); return }
+  assert.deepEqual(next.steps, Array(5).fill('Your name?'))
+  assert.ok(next.took < 2_000, `a page with a dialog kept the script for ${Math.round(next.took)}ms`)
 })
 
 test('files go into a page and come out of it', async () => {
@@ -179,16 +269,67 @@ test('keys are real, text comes in and a paste carries its content', async () =>
 
 test('a site is not told that a program drives the browser', async () => {
   // The page looks by itself, before a script asks it for anything.
-  const seen = await visit('/seen', async page => {
-    await page.waitForFunction('window.seen')
-    return page.evaluate('window.seen')
+  assert.deepEqual(await visit('/seen', async page => page.evaluate('window.seen'), null), { webdriver: false, own: [], left: [] })
+})
+
+test('a site cannot tell by its console that a program listens', async t => {
+  // A program that listens to the console has every value of it written out, which a page sees by the clock.
+  const seen = await visit('/next', async page => {
+    const time = () => page.evaluate(`(() => {
+      const big = Array.from({ length: 60 }, (_, row) => Object.fromEntries(Array.from({ length: 40 }, (_, cell) => ['cell' + cell, 'value ' + row + ' ' + cell]))), times = []
+      for (let turn = 0; turn < 20; turn++) { const start = performance.now(); for (let line = 0; line < 20; line++) console.table(big); times.push(performance.now() - start) }
+      return Math.min(...times)
+    })()`)
+    const quiet = await time()
+    await page.cdp('Runtime.enable')
+    const hidden = await time()
+    await page.cdp('egoAutomated.disable')
+    const heard = await time()
+    await page.cdp('egoAutomated.enable')
+    const again = await time()
+    return { quiet, hidden, heard, again }
   }, null)
-  assert.deepEqual(seen, { webdriver: false, own: [], consoleRead: false, left: [] })
+  const said = JSON.stringify(seen)
+  t.diagnostic(`ms as a Keeper leaves the page, with Runtime on, with nothing hidden, and hidden again: ${said}`)
+  for (const time of [seen.quiet, seen.hidden, seen.again] as number[]) assert.ok(Number(seen.heard) > 1 && Number(seen.heard) > 5 * time, said)
+})
+
+test('scripts at work at the same time keep to their own pages', async () => {
+  const work = (name: string, path: string) => browser.script(async ({ taskSpace }, { name, at, path }) => {
+    const task = await taskSpace(name), page = await task.newPage()
+    await page.goto(`${at}/form`)
+    await page.events()
+    const seen: unknown[] = []
+    for (const id of ['one', 'two', 'one', 'two']) { await page.click(`#${id}`); seen.push(await page.title()) }
+    await page.evaluate(`fetch('${path}').then(answer => answer.status)`)
+    const asked = (await page.events() as { method: string; params: { request?: { url: string } } }[]).flatMap(event => event.method === 'Network.requestWillBeSent' ? [new URL(event.params.request?.url ?? '').pathname] : [])
+    await task.finish({ keep: [] })
+    return { seen, asked }
+  }, { name, at: pages.at, path })
+  const seen = ['one', 'two', 'one', 'two']
+  assert.deepEqual(await Promise.all([work(`${SPACE} left`, '/left'), work(`${SPACE} right`, '/right')]), [{ seen, asked: ['/left'] }, { seen, asked: ['/right'] }])
+})
+
+test('a site sees the browser that the person signed in with', async t => {
+  if (!browser.own || !browser.shown) { t.skip('compares the window of a Keeper with an ordinary one'); return }
+  await visit('/look?keeper', async page => { await page.waitForFunction("document.title === 'looked'") }, null)
+  // As `masc-browser login` starts it, on a profile of its own.
+  const person = spawn(await findChromium(), [`--user-data-dir=${join(browser.folder, 'person')}`, '--no-first-run', '--no-default-browser-check', `${pages.at}/look?person`], { stdio: 'ignore' })
+  const ended = new Promise(resolve => { person.once('exit', resolve) })
+  try {
+    for (let tries = 0; !looks.has('person') && tries < 300; tries++) await pause(100)
+  } finally { person.kill(); await ended }
+  assert.ok(looks.has('person'), 'the ordinary window did not open the page')
+  assert.deepEqual(looks.get('keeper'), looks.get('person'))
 })
 
 test('a page that does not finish says that it was reached', async () => {
-  const error = await visit('/next', async (page, at) => page.goto(`${at}/stuck`, { timeout: 1500 }).then(() => null, (error: Record<string, unknown>) => ({ code: error['code'], timeoutMs: error['timeoutMs'], committed: error['committed'], waitUntil: error['waitUntil'], url: error['url'] })), pages.at)
-  assert.deepEqual(error, { code: 'EGO_NAVIGATION_TIMEOUT', timeoutMs: 1500, committed: true, waitUntil: 'load', url: `${pages.at}/stuck` })
+  const seen = await visit('/next', async (page, at) => {
+    const error = await page.goto(`${at}/stuck`, { timeout: 1500 }).then(() => ({}), (error: Record<string, unknown>) => error) as Record<string, unknown>
+    // The error has the address only if the page answers at once, so the page is asked itself.
+    return { code: error['code'], timeoutMs: error['timeoutMs'], committed: error['committed'], waitUntil: error['waitUntil'], there: (await page.info() as { url?: string }).url }
+  }, pages.at)
+  assert.deepEqual(seen, { code: 'EGO_NAVIGATION_TIMEOUT', timeoutMs: 1500, committed: true, waitUntil: 'load', there: `${pages.at}/stuck` })
 })
 
 test('requests of the page are among its events, once', async () => {
@@ -219,39 +360,67 @@ test('a finished space goes to the person with what it keeps, and can be claimed
 })
 
 test('a space that a person has is theirs until it is taken back', async t => {
-  await visit('/next', async () => null, null)
-  const seen = await browser.script(async ({ taskSpace, takeOverTaskSpace, listTaskSpaces }, name) => {
-    const failure = (work: Promise<unknown>) => work.then(() => null, (error: { code?: string; name?: string }) => error.code ?? error.name ?? 'failed')
-    const owner = async () => (await listTaskSpaces() as { name: string; ownership: string }[]).find(space => space.name === name)?.ownership
-    const task = await taskSpace(name), page = (await task.tabs())[0]?.page
-    const handed = await failure(task.handOff()), theirs = await owner()
-    if (handed !== null) return { handed: false, theirs }
-    const kept = await failure(task.waitForControl({ timeout: 300, interval: 100 })), pressed = await failure(page?.click('h1') ?? Promise.resolve())
-    const shown = await failure(task.cdp('Target.activateTarget', { targetId: page?.targetId ?? '' }))
-    const back = await takeOverTaskSpace(name)
-    await back.waitForControl({ timeout: 300 })
-    return { handed: true, theirs, kept: kept !== null, pressed, shown, back: await owner(), again: await failure(page?.click('h1') ?? Promise.resolve()) }
+  await visit('/form', async () => null, null)
+  const owner = () => browser.script(async ({ listTaskSpaces }, name) => (await listTaskSpaces() as { name: string; ownership: string }[]).find(space => space.name === name)?.ownership, SPACE)
+  const press = () => browser.command('nodejs', '-e', `const [first] = await (await taskSpace(${JSON.stringify(SPACE)})).tabs(); await first.page.click('#one')`)
+  const title = () => browser.script(async ({ taskSpace }, name) => await (await (await taskSpace(name)).tabs())[0]?.page.title(), SPACE)
+  const { handed, kept } = await browser.script(async ({ taskSpace }, name) => {
+    const task = await taskSpace(name), handed = await task.handOff().then(() => true, () => false)
+    return { handed, kept: handed && await task.waitForControl({ timeout: 300, interval: 100 }).then(() => false, () => true) }
   }, SPACE)
   t.diagnostic(browser.shown ? 'in a window' : 'without a window there is nothing to hand over')
-  assert.deepEqual(seen, browser.shown ? { handed: true, theirs: 'agentDelegatedToUser', kept: true, pressed: 'EGO_TASK_SPACE_USER_IN_CONTROL', shown: 'EGO_TASK_SPACE_USER_IN_CONTROL', back: 'agent', again: null } : { handed: false, theirs: 'agent' })
+  assert.deepEqual([handed, kept], [browser.shown, browser.shown])
+  if (!handed) { assert.equal(await owner(), 'agent'); return }
+  assert.equal(await owner(), 'agentDelegatedToUser')
+  // Such a script ends there, with what is to be said to the person.
+  const { output } = await press()
+  assert.notEqual(output.trim(), '')
+  assert.equal(await owner(), 'agentDelegatedToUser')
+  await browser.script(async ({ takeOverTaskSpace }, name) => { await (await takeOverTaskSpace(name)).waitForControl({ timeout: 300 }); return null }, SPACE)
+  assert.deepEqual([await owner(), await title()], ['agent', 'Form'])
+  await press()
+  assert.equal(await title(), 'one')
 })
 
 test('sign-ins and spaces outlive the browser, and no port is open to drive it', async t => {
   if (!browser.own) { t.skip('ends only the browser of this test'); return }
   assert.equal(await visit('/cookie', async page => { await page.reload(); return page.title() }, null), 'session=kept')
   assert.ok(!(await readdir(join(browser.folder, 'home/profile'))).includes('DevToolsActivePort'))
-  await browser.script(async ({ taskSpace }, { name, url }) => {
-    const page = await (await taskSpace(name)).newPage()
+  const label = await browser.script(async ({ taskSpace }, { name, url }) => {
+    const task = await taskSpace(name), page = await task.newPage()
     await page.goto(url)
     await page.close()
+    return (await task.tabs())[0]?.label
   }, { name: SPACE, url: `${pages.at}/next` })
+  const empty = `${SPACE} empty`
+  await browser.script(async ({ taskSpace }, name) => { await taskSpace(name) }, empty)
   await browser.command('quit')
   const again = await browser.script(async ({ taskSpace }, name) => {
     const task = await taskSpace(name), tabs = await task.tabs(), [tab] = tabs
     await tab?.page.waitForLoadState()
-    return { tabs: tabs.length, url: tab?.url, title: await tab?.page.title(), label: tab?.label !== undefined }
+    return { tabs: tabs.length, url: tab?.url, title: await tab?.page.title(), label: tab?.label }
   }, SPACE)
-  assert.deepEqual(again, { tabs: 1, url: `${pages.at}/cookie`, title: 'session=kept', label: true })
+  assert.deepEqual(again, { tabs: 1, url: `${pages.at}/cookie`, title: 'session=kept', label })
+  // A space whose page was never used has nothing to open again, and goes on.
+  assert.equal(await browser.script(async ({ taskSpace }, { name, url }) => {
+    const task = await taskSpace(name), page = await task.newPage()
+    await page.goto(url)
+    const title = await page.title()
+    await task.finish({ keep: [] })
+    return title
+  }, { name: empty, url: `${pages.at}/next` }), 'Next')
+})
+
+test('a process that does not take `quit` is told of, and not waited for', async t => {
+  if (!browser.own) { t.skip('ego lite has no command to end it'); return }
+  await browser.command('quit')
+  const refuses = createServer(socket => { socket.on('data', () => { socket.write(`${JSON.stringify({ id: 1, ok: false, error: { message: 'what is quit?', code: 'EGO_OPERATION_FAILED' } })}\n`) }).on('error', () => undefined) })
+  await new Promise<void>(resolve => { refuses.listen(join(browser.folder, 'home', 's'), resolve) })
+  try {
+    const { code, output } = await browser.command('quit')
+    assert.equal(code, 1)
+    assert.match(output, /what is quit\?/)
+  } finally { await new Promise(resolve => { refuses.close(resolve) }) }
 })
 
 test('a browser goes on starting when the script that started it is stopped', async t => {
@@ -268,7 +437,7 @@ test('a browser that is stopped as it starts leaves nothing that holds the profi
 })
 
 test('an update reaches the browser that runs, and not while someone is at work in it', async t => {
-  if (!browser.upgrade) { t.skip('the sources are not installed'); return }
+  if (!browser.upgrade) { t.skip('replaces only the program of this test'); return }
   // A page that was opened again no longer has what a script left in it.
   const mark = (value: string) => visit('/next', (page, value) => page.evaluate(`window.mark = ${JSON.stringify(value)}`), value)
   const look = () => browser.script(async ({ taskSpace }, name) => {
@@ -340,4 +509,26 @@ test('what masc sends a workflow runs as it is', async () => {
   assert.equal(done(8)?.receipt, `${pages.at}/next`)
   // One point of the picture is one CSS pixel, so a place in it can be pressed.
   assert.equal((await readFile(join(pictures, '0.png'))).readUInt32BE(16), done(5)?.receipt)
+})
+
+test('masc types with real keys and reads the console, and the page does not see it listen', async () => {
+  const root = new URL('../../../', import.meta.url), asset = (name: string) => readFile(new URL(`assets/browser/${name}`, root), 'utf8')
+  // What lib/browser_ego_native_window.ml and lib/browser_ego_console.ml write before the scripts.
+  const contract = { markerMembers: ['commandId', 'nonce', 'bound'], pageMembers: ['spaceId', 'label', 'targetId', 'openedBy'],
+    eventPolicies: [['Runtime.bindingCalled', 'binding'], ['Runtime.executionContextCreated', 'context_created'], ['Runtime.executionContextsCleared', 'contexts_cleared'], ['Page.frameNavigated', 'nested_frame']].map(([method, kind]) => ({ method, kind })) }
+  const parts = [`const mascNetworkRules = ${JSON.stringify({ requests: 200, pathBytes: 500, headerNames: 64, egoBuffer: 10_000, redacted: 'REDACTED' })}, mascConsoleRules = ${JSON.stringify({ entries: 50, textBytes: 2000, answerUnits: 20_000 })};`,
+    await asset('ego-page-events.js'), await asset('ego-type-window.js'), await asset('ego-console.js')]
+  const run = new Function('page', 'contract', `return (async () => { ${parts.join('\n')}
+    const task = await taskSpace(${JSON.stringify(SPACE)}), self = { spaceId: task.spaceId, label: page.label, targetId: page.targetId, openedBy: page.openedBy }
+    await page.click('#name')
+    // A value that counts how often somebody looks into it.
+    await page.evaluate("document.querySelector('#name').addEventListener('input', event => { console.log('typed ' + event.target.value); console.log({ get seen() { globalThis.looked = (globalThis.looked ?? 0) + 1; return 1 } }) })")
+    const slot = { index: 0, nonce: 'n', worldName: 'masc.native.window.n', bindingName: '__mascNativeWindow_n' }
+    const typed = await nativeTypeWindow(task, page, { contract, commandId: 'c', generation: 'g', sourcePage: self, slots: [slot] }, 0, 'Lee', undefined, self, self)
+    const looked = await page.evaluate('globalThis.looked ?? 0')
+    const read = await mascConsoleRead(page, error => error.message)
+    return { status: typed.status, error: typed.error?.message, phase: typed.capture.phase, cleanup: typed.capture.cleanup.kind, looked, value: await page.evaluate("document.querySelector('#name').value"),
+      lines: read.value?.entries.map(entry => entry.text).filter(text => text.startsWith('typed')), failure: read.error, restored: read.value?.hiding.restored }
+  })()`)
+  assert.deepEqual(await visit('/form', run as never, contract), { status: 'completed', phase: 'captured', cleanup: 'returned', looked: 0, value: 'Lee', lines: ['typed L', 'typed Le', 'typed Lee'], restored: true })
 })

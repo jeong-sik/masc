@@ -685,13 +685,19 @@ below; run it after setup, once a Keeper needs the tool.
   `[browser.live.masc]` with a Space of its own, so nothing else is to be declared.
   The browser has its own profile. Sign in to a site once with
   `masc-browser login <url>`, which opens that profile in an ordinary window, and
-  close the window afterwards. A profile is open in one browser at a time: while
+  close the window afterwards. What a Keeper does there is done by your account, and
+  the site sees an ordinary Chrome. A site whose terms forbid automation can restrict
+  the account. A profile is open in one browser at a time: while
   the Keepers' browser runs, close it with `masc-browser quit` first. The next
   browser command starts it again with its pages. A Keeper is given ego lite while
   that has a connection, and this browser otherwise. The browser goes on when the
   MASC server ends. An installed update reaches it at the next browser command, once
   no script runs in it and no person has one of its windows. A page that a Keeper
   left open for a person counts as one; `masc-browser quit` makes it so at once.
+  A paste goes through the clipboard when the browser has a window. On macOS that is
+  your clipboard, and what was in it is put back afterwards, unless you copied
+  something meanwhile. On Linux it is the clipboard of that screen, and what was
+  pasted stays in it.
 
 ```bash
 # ego lite: a task space in your ego lite

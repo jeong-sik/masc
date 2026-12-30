@@ -8,11 +8,11 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "node scripts/bundle.ts && node --test 'test/**/*.test.ts'",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "playwright-core": "1.66.1"
+    "ego-browser-v2": "github:citrolabs/ego-lite#98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f&path:/package/ego-browser"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

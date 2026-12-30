@@ -6,8 +6,20 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { type Json, SdkError, fromWire } from './errors.ts'
 import type { Home } from './place.ts'
-import type { Call } from './sdk.ts'
-import { type Answer, type Request, lines } from './wire.ts'
+import type { Message } from './protocol.ts'
+import { type Asked, type Told, lines } from './wire.ts'
+
+/** A script's connection to the process that holds the browser. */
+export interface Line {
+  call: (method: string, args: Json[]) => Promise<Json | undefined>
+  /** Sends a message of the DevTools protocol, which is JSON already. */
+  speak: (message: string) => void
+  /** What comes without being asked for: the browser's messages, and why one was not sent. */
+  hear: (listener: (told: Exclude<Told, { id: number }>) => void) => void
+  close: () => void
+  /** Waits for that process to end. Nothing else but an open call keeps a script alive for this connection. */
+  ended: () => Promise<void>
+}
 
 /** The socket at the path, or nothing when no process listens there. */
 export const reach = (path: string) => new Promise<Socket | undefined>((resolve, reject) => {
@@ -69,31 +81,47 @@ async function socketOf(place: Home, host: string[]): Promise<Socket> {
 }
 
 /** The running browser. One whose program was replaced since it started ends first, so that an update reaches it. */
-export async function connect(place: Home, host: string[]) {
+export async function connect(place: Home, host: string[]): Promise<Line> {
   const running = over(await socketOf(place, host))
-  if (!await running.call({ on: 'browser' }, 'stepAside', [])) return running
-  await running.ended
+  if (!await running.call('stepAside', [])) return running
+  await running.ended()
   return over(await socketOf(place, host))
 }
-export function over(socket: Socket): { call: Call; close: () => void; ended: Promise<void> } {
+export function over(socket: Socket): Line {
   const waiting = new Map<number, { resolve: (value: Json | undefined) => void; reject: (error: Error) => void }>()
-  let next = 1, gone = false
+  let next = 1, gone = false, listener: Parameters<Line['hear']>[0] | undefined
+  const write = (asked: Asked) => { socket.write(JSON.stringify(asked) + '\n') }
   lines(socket, line => {
-    const answer = JSON.parse(line) as Answer, asked = waiting.get(answer.id)
+    const answer = JSON.parse(line) as Told
+    if (!('id' in answer)) { listener?.(answer); return }
+    const asked = waiting.get(answer.id)
     waiting.delete(answer.id)
+    if (waiting.size === 0) socket.unref()
     if (answer.ok) asked?.resolve(answer.value); else asked?.reject(fromWire(answer.error))
   })
   socket.on('error', () => undefined)
   const ended = new Promise<void>(resolve => { socket.once('close', () => { resolve() }) })
-  socket.once('close', () => { gone = true; for (const { reject } of waiting.values()) reject(new SdkError('the browser ended before it answered')); waiting.clear() })
+  socket.once('close', () => {
+    gone = true
+    const message = 'the browser ended before it answered', code = 'EGO_BROWSER_UNAVAILABLE'
+    for (const { reject } of waiting.values()) reject(new SdkError(message, code))
+    waiting.clear()
+    listener?.({ refused: { message, code } })
+  })
   return {
-    call: (place, method, args) => new Promise((resolve, reject) => {
-      if (gone) { reject(new SdkError('the browser has ended')); return }
+    call: (method, args) => new Promise((resolve, reject) => {
+      if (gone) { reject(new SdkError('the browser has ended', 'EGO_BROWSER_UNAVAILABLE')); return }
       const id = next++
       waiting.set(id, { resolve, reject })
-      socket.write(JSON.stringify({ id, place, method, args: args as Json[] } satisfies Request) + '\n')
+      socket.ref()
+      write({ id, method, args })
     }),
-    ended,
+    speak: message => {
+      if (gone) throw new SdkError('the browser has ended', 'EGO_BROWSER_UNAVAILABLE')
+      write({ cdp: JSON.parse(message) as Message })
+    },
+    hear: heard => { listener = heard },
+    ended: () => { socket.ref(); return ended },
     close: () => { socket.end() },
   }
 }

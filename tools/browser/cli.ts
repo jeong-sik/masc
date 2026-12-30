@@ -6,12 +6,12 @@ import { mkdir } from 'node:fs/promises'
 import { homedir, platform } from 'node:os'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
-import { parseArgs } from 'node:util'
+import { inspect, parseArgs } from 'node:util'
 import manifest from './package.json' with { type: 'json' }
 import { connect, over, reach } from './src/client.ts'
 import { SdkError, reason } from './src/errors.ts'
 import { chromiumVersion, findChromium, home } from './src/place.ts'
-import { sdk } from './src/sdk.ts'
+import { native } from './src/native.ts'
 
 const USAGE = `masc-browser [--home DIR] [--browser PROGRAM] [--headless] COMMAND
 
@@ -31,10 +31,20 @@ const [, self = ''] = process.argv
 const host = [self, ...shared, 'host']
 
 async function run(script: string): Promise<void> {
-  const { call, close } = await connect(place, host)
-  Object.assign(globalThis, sdk(call))
+  const line = await connect(place, host)
+  // Its own folder, away from an ego lite on this machine.
+  Object.assign(process.env, { EGO_BROWSER_STATE_DIR: place.ledger, EGO_BROWSER_AGENT_WORKSPACE: place.ledger })
+  // The SDK tells one browser from another by its parent process, which is ego
+  // lite there. Here a space has the same number in every browser on this profile.
+  Object.defineProperty(process, 'ppid', { value: 1 })
+  Object.assign(globalThis, { ego: native(line) })
+  await import('ego-sdk')
   // A module of its own, so that a script can await and import at its top.
-  try { await import(`data:text/javascript,${encodeURIComponent(script)}`) } finally { close() }
+  await import(`data:text/javascript,${encodeURIComponent(script)}`).catch((error: unknown) => {
+    process.stderr.write(`${inspect(error)}\n`)
+    // The SDK prints what the script logged as the process ends, and leaves that to the error when it was told to stop.
+    process.exit(1)
+  })
 }
 
 /** Signing in by hand, in a browser that no program drives. */
@@ -52,8 +62,9 @@ async function quit(): Promise<void> {
   const running = await reach(place.socket)
   if (running === undefined) { console.log('no browser runs'); return }
   const { call, ended } = over(running)
-  void call({ on: 'browser' }, 'quit', []).catch(() => undefined)
-  await ended
+  // It ends without an answer.
+  await call('quit', []).catch((error: unknown) => { if (!(error instanceof SdkError) || error.code !== 'EGO_BROWSER_UNAVAILABLE') throw new SdkError(`the browser did not end: ${reason(error)}`) })
+  await ended()
 }
 
 async function main(): Promise<void> {
@@ -75,9 +86,8 @@ async function main(): Promise<void> {
 }
 
 main().then(() => {
-  // Playwright leaves handles open in the process that held the browser.
   if (positionals[0] === 'host') process.exit(0)
 }, (error: unknown) => {
-  console.error(error instanceof SdkError ? error.message : error)
+  process.stderr.write(`${error instanceof SdkError ? error.message : inspect(error)}\n`)
   if (process.send) process.send({ error: reason(error) }, () => { process.exit(1) }); else process.exitCode = 1
 })

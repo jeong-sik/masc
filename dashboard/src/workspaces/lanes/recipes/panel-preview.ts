@@ -23,9 +23,9 @@ export function PanelPreview({ panel, choice, row, ports }: {
       <strong>${panel.label} · ${panel.preset}</strong>
       ${panel.label !== panel.templateId && html`<small>예제 ID · ${panel.templateId}</small>`}
       <span>응답 자리 ${total}개 중 ${connected}개 연결 · 종합에 필요한 답 ${minimum}개</span>
-      ${connected < minimum && html`<strong role="alert">
-        연결된 응답 자리가 부족합니다. 꺼진 초안에서 배선이나 최소 응답 수를 조정하세요.
-      </strong>`}
+      ${connected < minimum
+        ? html`<strong role="alert">연결된 응답 자리가 부족합니다. 꺼진 초안에서 배선이나 최소 응답 수를 조정하세요.</strong>`
+        : html`<small>여기서는 연결된 자리만 셉니다. 패치를 켜기 전에 서버가 순환 배선이 없는지, 출력에 심판 한 자리만 연결됐는지도 확인합니다.</small>`}
       <dl>
         <dt>${shortPortLabel(panelPorts.input)}</dt>
         <dd>${source?.label ?? (row.source ? '출력 다시 선택' : '출력 선택')}</dd>

@@ -138,7 +138,7 @@ export function ModulePlan({ selected, select, open, selection }: {
         <p>설계상의 개수입니다. 실제 설치, 외부 연동, 운영 권한, 실행 결과는 따로 확인하세요.</p>
         <div className="pc-actions">
           <button type="button" className="pb-btn pb-btn--primary" onClick=${() => open()}>업무를 골라 비교하기 →</button>
-          <button type="button" className="pb-btn" disabled=${!selected.size} onClick=${() => select(new Set())}>선택 초기화</button>
+          <button type="button" className="pb-btn" disabled=${!selected.size} onClick=${() => select(new Set<Part>())}>선택 초기화</button>
         </div>
         ${added.length > 0 && html`<details>
           <summary>새로 포함된 업무</summary>

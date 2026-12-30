@@ -140,7 +140,7 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
   const [section, select] = useState<Section>(() =>
     id && byId.has(id) && !lessons.some(item => item.id === id) ? 'practice' : 'lessons')
   const [filter, update] = useState(empty)
-  const [selected, plan] = useState<ReadonlySet<Part>>(() => new Set())
+  const [selected, plan] = useState<ReadonlySet<Part>>(() => new Set<Part>())
   const [chosen, choose] = useState<ReadonlySet<string>>(() => new Set())
   const [confirming, confirm] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)

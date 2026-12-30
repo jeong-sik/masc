@@ -98,6 +98,13 @@ let write_raw_file path contents =
 
 (* --- 1. Panel_evidence_store tests --- *)
 
+let read_selected render ~masc_dir ~run_id ~expected_digest =
+  Result.bind (ES.read_terminal ~masc_dir ~run_id ~expected_digest ())
+    (fun (stored:ES.stored_evidence) -> render stored.record.body)
+
+let read_delivery_text = read_selected ES.selected_text
+let read_delivery_result = read_selected ES.selected_json
+
 let test_settled_evidence_roundtrip () =
   with_temp_masc_dir (fun masc_dir ->
     let record : ES.terminal_record =
@@ -138,20 +145,20 @@ let test_settled_evidence_roundtrip () =
       "loaded digest equals"
       stored.ES.revision_digest
       loaded.ES.revision_digest;
-    let delivered = ES.read_delivery_result ~masc_dir ~run_id:record.run_id
+    let delivered = read_delivery_result ~masc_dir ~run_id:record.run_id
         ~expected_digest:stored.revision_digest |> expect_ok "read the published judgement" in
     let answer = "adopt RFC 2.4" in
     Alcotest.(check bool) "only the final answer and decision are published" true
       (delivered = `Assoc ["outcome", `String "settled";
                            "decision", `Assoc ["kind", `String "answer"; "answer", `String answer];
                            "resolved_answer", `String answer]);
-    ignore (ES.read_delivery_result ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
+    ignore (read_delivery_result ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
             |> expect_error "different evidence cannot be substituted");
     Alcotest.(check string) "a Keeper is told the same answer and nothing else of the evidence"
       answer
-      (ES.read_delivery_text ~masc_dir ~run_id:record.run_id
+      (read_delivery_text ~masc_dir ~run_id:record.run_id
          ~expected_digest:stored.revision_digest |> expect_ok "read the answer as text");
-    ignore (ES.read_delivery_text ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
+    ignore (read_delivery_text ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
             |> expect_error "the text is read at the pointer's digest too"))
 
 let test_explicit_outputs () =
@@ -164,8 +171,8 @@ let test_explicit_outputs () =
     let deliver run_id evidence =
       let stored = ES.write_terminal ~masc_dir (record run_id evidence) |> expect_ok "write" in
       let expected_digest = stored.revision_digest in
-      ES.read_delivery_result ~masc_dir ~run_id ~expected_digest |> expect_ok "JSON",
-      ES.read_delivery_text ~masc_dir ~run_id ~expected_digest |> expect_ok "Keeper text" in
+      read_delivery_result ~masc_dir ~run_id ~expected_digest |> expect_ok "JSON",
+      read_delivery_text ~masc_dir ~run_id ~expected_digest |> expect_ok "Keeper text" in
     let model = T.Panel_seat "model-b" and comparison = T.Judge_seat (T.Comparison "summary") in
     let raw, text = deliver "model" {example with output=T.Returned model} in
     Alcotest.(check bool) "a comparison elsewhere cannot add a decision" true
@@ -234,7 +241,7 @@ let test_all_degrade_reasons_roundtrip () =
          let stored =
            expect_ok ("write " ^ tag) (ES.write_terminal ~masc_dir record)
          in
-         let published = ES.read_delivery_result ~masc_dir ~run_id ~expected_digest:stored.revision_digest
+         let published = read_delivery_result ~masc_dir ~run_id ~expected_digest:stored.revision_digest
              |> expect_ok ("read recipient result " ^ tag) in
          Alcotest.(check bool) ("delivered a typed failure " ^ tag) true
            (Yojson.Safe.Util.member "outcome" published = `String "degraded");
@@ -296,10 +303,10 @@ let test_blocked_output_recovery () =
         |> expect_ok "read blocked execution" in
       Alcotest.(check bool) "all prior observations remain available for audit" true
         (actual.record.body = body);
-      let text = ES.read_delivery_text ~masc_dir ~run_id:request_id ~expected_digest
+      let text = read_delivery_text ~masc_dir ~run_id:request_id ~expected_digest
           |> expect_ok "blocked delivery" in
       Alcotest.(check string) "only the public cause is sent" ("Degraded: " ^ public) text;
-      let json = ES.read_delivery_result ~masc_dir ~run_id:request_id ~expected_digest
+      let json = read_delivery_result ~masc_dir ~run_id:request_id ~expected_digest
           |> expect_ok "blocked receiver" in
       Alcotest.(check bool) "no earlier answer is sent" true
         (match json with
@@ -743,7 +750,7 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
     let again = expect_ok "recover pending" (FR.recover_all ~masc_dir ~now:test_now) in
     Alcotest.(check int) "pending signal remains deliverable" 1 (List.length again.owed);
     let digest = (List.hd again.owed).FR.evidence_revision_digest in
-    let delivery = expect_ok "consume the original" (ES.read_delivery_result
+    let delivery = expect_ok "consume the original" (read_delivery_result
         ~masc_dir ~run_id:r.request_id ~expected_digest:digest) in
     let answer = "computed before crash" in
     Alcotest.(check bool) "original answer and decision" true
@@ -751,7 +758,7 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
                           "decision", `Assoc ["kind",`String "answer"; "answer",`String answer];
                           "resolved_answer", `String answer]);
     Alcotest.(check bool) "a different digest cannot deliver" true
-      (Result.is_error (ES.read_delivery_result ~masc_dir ~run_id:r.request_id ~expected_digest:"other"));
+      (Result.is_error (read_delivery_result ~masc_dir ~run_id:r.request_id ~expected_digest:"other"));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
     let done_pending = (expect_ok "recover_all post-emit" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in

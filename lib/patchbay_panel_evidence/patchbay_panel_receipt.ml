@@ -306,6 +306,25 @@ let verify_receipt_evidence ~masc_dir ~(receipt : receipt) ~port ~expected_diges
            receipt.request_id)
     else Ok stored
 
+(* Check the receipt, signal and immutable run before any recipient reads
+   the selected value. A retry may legitimately find either terminal phase. *)
+let delivery_body ~masc_dir ~(receipt:receipt) ~event_id ~preset_slug ~subject_key
+    ~port ~expected_digest =
+  let* expected_id = finished_event_id ~request_id:receipt.request_id in
+  if not (String.equal expected_id event_id
+          && String.equal receipt.preset_slug preset_slug
+          && String.equal receipt.subject_key subject_key)
+  then Error "the producing panel receipt names a different event or subject"
+  else match receipt.phase with
+    | Dispatched -> Error "the producing panel run has no terminal result"
+    | Terminal_pending_emit {port=recorded; evidence_revision_digest; ended_at=_}
+    | Emitted {port=recorded; evidence_revision_digest} ->
+        if not (equal_emit_port recorded port && String.equal expected_digest evidence_revision_digest)
+        then Error "the producing panel receipt names a different result"
+        else
+          let+ stored = verify_receipt_evidence ~masc_dir ~receipt ~port ~expected_digest in
+          stored.record.body
+
 type dispatch_admission =
   | Admit_new_dispatch of receipt
   | Skip_already_emitted of receipt

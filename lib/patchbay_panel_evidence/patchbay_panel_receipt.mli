@@ -126,6 +126,13 @@ val receipt_path :
 val read_receipt :
   masc_dir:string -> request_id:string -> (receipt option, string) result
 
+(** Verify the exact event, source, subject, port and revision before
+    publishing or consuming a result. A dispatched run has no result yet. *)
+val delivery_body :
+  masc_dir:string -> receipt:receipt -> event_id:string -> preset_slug:string ->
+  subject_key:string -> port:emit_port -> expected_digest:string ->
+  (Panel_evidence_store.terminal_body, string) result
+
 (** Outcome of attempting to acquire a dispatch slot before invoking models. *)
 type dispatch_admission =
   | Admit_new_dispatch of receipt

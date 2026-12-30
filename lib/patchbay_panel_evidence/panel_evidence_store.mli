@@ -121,12 +121,4 @@ val selected_text : terminal_body -> (string, string) result
 
 (** A settled delivery contains either [resolved_answer] (with a [decision]
     for a comparison), or a [responses] array in cable order. *)
-val read_delivery_result :
-  masc_dir:string -> run_id:string -> expected_digest:string -> (Yojson.Safe.t, string) result
-
-(** The same outcome as {!read_delivery_result}, as the text a Keeper is told
-    with the event: one answer, an ordered array of responses, or ["Degraded: <kind>"] with
-    its cause. It is written from the fields {!read_delivery_result} selects
-    and from no other part of the evidence. *)
-val read_delivery_text :
-  masc_dir:string -> run_id:string -> expected_digest:string -> (string, string) result
+val selected_json : terminal_body -> (Yojson.Safe.t, string) result

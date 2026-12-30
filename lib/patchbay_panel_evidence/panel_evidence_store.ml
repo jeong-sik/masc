@@ -396,10 +396,6 @@ let delivery_of_body = function
           let kind, fields = blocked_fields cause in
           Delivery_degraded (kind, fields)
 
-let read_delivery ~masc_dir ~run_id ~expected_digest =
-  let* stored = read_terminal ~masc_dir ~run_id ~expected_digest () in
-  delivery_of_body stored.record.body
-
 let delivery_to_json = function
   | Delivery_degraded (kind, fields) ->
       let value = function
@@ -443,8 +439,4 @@ let delivery_to_text = function
 
 let selected_text body = Result.map delivery_to_text (delivery_of_body body)
 
-let read_delivery_result ~masc_dir ~run_id ~expected_digest =
-  Result.map delivery_to_json (read_delivery ~masc_dir ~run_id ~expected_digest)
-
-let read_delivery_text ~masc_dir ~run_id ~expected_digest =
-  Result.map delivery_to_text (read_delivery ~masc_dir ~run_id ~expected_digest)
+let selected_json body = Result.map delivery_to_json (delivery_of_body body)

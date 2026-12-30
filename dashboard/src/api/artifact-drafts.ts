@@ -22,7 +22,7 @@ import {
 } from './attachments'
 import { isRecord } from '../lib/type-guards'
 import { asCount, asSafeInt } from '../lib/json-coerce'
-import { isCanonicalUuidV7, uuidV7 } from '../lib/uuid'
+import { isCanonicalUuidV7, tryUuidV7 } from '../lib/uuid'
 import { isValidPublishedArtifactId, isWorkspaceAttachmentId, isWorkspaceMediaSha256 } from '../lib/keeper-media'
 
 export interface DraftTarget {
@@ -318,30 +318,6 @@ export type DraftDiscussionCommand =
   | { readonly kind: 'reopen'; readonly thread_id: string }
   | { readonly kind: 'accept'; readonly thread_id: string }
   | { readonly kind: 'reject'; readonly thread_id: string }
-
-// ── UUIDv7 generator (RFC 9562 lowercase) ─────────────────────────────────
-
-export function generateUuidV7(): string {
-  const bytes = new Uint8Array(16)
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes)
-  } else {
-    for (let i = 0; i < 16; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256)
-    }
-  }
-  const now = BigInt(Date.now())
-  bytes[0] = Number((now >> 40n) & 0xffn)
-  bytes[1] = Number((now >> 32n) & 0xffn)
-  bytes[2] = Number((now >> 24n) & 0xffn)
-  bytes[3] = Number((now >> 16n) & 0xffn)
-  bytes[4] = Number((now >> 8n) & 0xffn)
-  bytes[5] = Number(now & 0xffn)
-  bytes[6] = (bytes[6]! & 0x0f) | 0x70
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
 
 // ── Inline & Block Markdown helpers ───────────────────────────────────────
 
@@ -1577,10 +1553,8 @@ export async function exportArtifactDraft(
   },
   opts?: { readonly signal?: AbortSignal; readonly fetchImpl?: typeof fetch },
 ): Promise<Result<DraftExportResult, ApiError>> {
-  let exportId: string
-  try {
-    exportId = uuidV7()
-  } catch {
+  const exportId = tryUuidV7()
+  if (exportId === null) {
     return err({ kind: 'validation', status: null, code: 'export_id_unavailable',
       message: '내보내기 요청을 식별할 수 없어 전송하지 않았습니다.', retryable: false })
   }
@@ -1689,12 +1663,12 @@ export async function importDocumentToArtifactDraft(
     return err({ kind: 'validation', status: null, code: 'invalid_attachment_id',
       message: '원본 파일의 첨부 ID를 확인하세요.', retryable: false })
   }
-  try {
-    body.import_id = uuidV7()
-  } catch {
+  const importId = tryUuidV7()
+  if (importId === null) {
     return err({ kind: 'validation', status: null, code: 'import_id_unavailable',
       message: '가져오기 요청을 식별할 수 없어 전송하지 않았습니다.', retryable: false })
   }
+  body.import_id = importId
   const matches = (artifact: PublishedArtifactSummary) =>
     artifact.format === 'markdown'
     && (body.title === undefined || body.title === artifact.title)

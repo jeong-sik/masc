@@ -43,13 +43,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type SyntheticEvent,
 } from 'react'
+import { tryUuidV7 } from '../../lib/uuid'
 import {
   DRAFT_EXPORT_FORMATS,
   applyDraftDelta,
   blockKindLabel,
   exportArtifactDraft,
   fetchArtifactDraft,
-  generateUuidV7,
   isArtifactDraftInvalidation,
   openArtifactDraft,
   publishArtifactDraft,
@@ -523,6 +523,11 @@ export function ArtifactDraftEditor({
   const [awaitingView, setAwaitingView, awaitingRef] = useEagerState<SavedRefresh | null>(null)
   const saving = artifactSaveInFlight(artifactId) || awaitingView !== null
   const [saveError, setSaveError] = useState<string | null>(null)
+  const draftId = useCallback(() => {
+    const id = tryUuidV7()
+    if (id === null) setSaveError('편집 요청 ID를 만들 수 없어 문서 변경을 전송하지 않았습니다. 입력한 내용은 유지됩니다.')
+    return id
+  }, [])
   const [syncError, setSyncError] = useState<string | null>(null)
   const [conflictState, setConflictState] = useState<PendingConflictState | null>(null)
 
@@ -805,6 +810,8 @@ export function ArtifactDraftEditor({
     if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation
       || ops.length === 0 || awaitingRef.current || artifactSaveInFlight(artifactId)) return 'error'
     const sessionEpoch = currentSessionEpoch()
+    const request = draftId()
+    if (request === null) return 'error'
     const startedEdits = dirtyRef.current
     const saveAnswered = beginArtifactSave(artifactId)
     setSaveError(null)
@@ -812,7 +819,7 @@ export function ArtifactDraftEditor({
       const res = await saveArtifactDraft(artifactId, {
         target: cur.target,
         expected: expectedRev,
-        request: generateUuidV7(),
+        request,
         ops,
         answering: opts?.answering ?? null,
       })
@@ -987,7 +994,7 @@ export function ArtifactDraftEditor({
     } finally {
       saveAnswered()
     }
-  }, [artifactId, draft?.target.generation, applyDraftView, finishWhenVisible, loadOrOpen, syncFromServer, awaitingRef])
+  }, [artifactId, draft?.target.generation, applyDraftView, finishWhenVisible, loadOrOpen, syncFromServer, awaitingRef, draftId])
 
   // Keep the queue across saves, but never append the next file to a new generation.
   const mediaUpload = useWorkspaceMediaComposer({
@@ -1002,7 +1009,8 @@ export function ArtifactDraftEditor({
         return 'error'
       }
       const lastTopBlock = [...cur.blocks].reverse().find((b) => b.parent === null) ?? null
-      const newBlockId = generateUuidV7()
+      const newBlockId = draftId()
+      if (newBlockId === null) return 'error'
       const caption = file.name || att.filename || 'attachment'
       return submitOps(
         [
@@ -1094,11 +1102,13 @@ export function ArtifactDraftEditor({
       bodyPayload = built.value
     }
     const lastTop = [...cur.blocks].reverse().find((b) => b.parent === null) ?? null
+    const id = draftId()
+    if (id === null) return
     await submitOps(
       [
         {
           op: 'insert',
-          id: generateUuidV7(),
+          id,
           at: { parent: null, after: lastTop?.id ?? null },
           body: bodyPayload,
         },
@@ -1110,7 +1120,7 @@ export function ArtifactDraftEditor({
         },
       },
     )
-  }, [discardOrphanedDirtyBlock, submitOps])
+  }, [discardOrphanedDirtyBlock, submitOps, draftId])
 
   const applyConflictResolution = useCallback(async () => {
     const cur = draftRef.current
@@ -1227,19 +1237,21 @@ export function ArtifactDraftEditor({
   const insertBlockAfter = useCallback(async (afterBlock: DraftBlock | null, blockBody: Record<string, unknown>) => {
     const cur = draftRef.current
     if (!cur) return
+    const id = draftId()
+    if (id === null) return
     setSlashAfterBlockId(null)
     await submitOps(
       [
         {
           op: 'insert',
-          id: generateUuidV7(),
+          id,
           at: { parent: afterBlock?.parent ?? null, after: afterBlock?.id ?? null },
           body: blockBody,
         },
       ],
       cur.rev,
     )
-  }, [submitOps])
+  }, [submitOps, draftId])
 
   const moveBlock = useCallback(async (block: DraftBlock, direction: 'up' | 'down') => {
     const cur = draftRef.current
@@ -1272,13 +1284,18 @@ export function ArtifactDraftEditor({
     const cur = draftRef.current
     if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation
       || discussionInFlight.current) return false
+    const id = tryUuidV7()
+    if (id === null) {
+      pushShellToast('토론 요청 ID를 만들 수 없어 전송하지 않았습니다.', 'error')
+      return false
+    }
     discussionInFlight.current = true
     setLastMentionDeliveries([])
     setDiscussing(true)
     try {
       const res = await sendArtifactDiscussion(artifactId, {
         target: cur.target,
-        request: { id: generateUuidV7(), command },
+        request: { id, command },
       })
       const latest = draftRef.current
       if (!mountedRef.current || latest?.target.artifact_id !== artifactId

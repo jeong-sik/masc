@@ -7,7 +7,6 @@ import {
   decodeDraftReadView,
   decodeDraftSaveResult,
   exportArtifactDraft,
-  generateUuidV7,
   importDocumentToArtifactDraft,
   isArtifactDraftInvalidation,
   parseDraftExportFormat,
@@ -17,6 +16,7 @@ import {
   type DraftDeltaView,
   type DraftFullView,
 } from './artifact-drafts'
+import { uuidV7 as generateUuidV7 } from '../lib/uuid'
 import { resolveDiff3Hunks } from '../workspaces/knowledge/wiki-diff'
 
 const ART_ID = `artifact-${'a'.repeat(32)}`

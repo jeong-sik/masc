@@ -28,6 +28,15 @@ export function uuidV7(nowMs = Date.now()): string {
   return formatUuid(bytes)
 }
 
+/** A write that needs a fresh identifier must stop if the platform cannot provide one. */
+export function tryUuidV7(): string | null {
+  try {
+    return uuidV7()
+  } catch {
+    return null
+  }
+}
+
 export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
 }

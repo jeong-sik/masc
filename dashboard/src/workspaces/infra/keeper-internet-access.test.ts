@@ -153,6 +153,18 @@ describe('internet access changed from the list of sandboxes', () => {
     expect(shellToasts.value).toHaveLength(1)
   })
 
+  it('takes a change back to what the file said, not to what the row still showed', async () => {
+    const { choice } = open()
+    const row = await choice('dock')
+    expect(row.value).toBe('inherit')
+    files.dock = 'policy'
+    fireEvent.change(row, { target: { value: 'none' } })
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    expect(files.dock).toBe('none')
+    act(() => shellToasts.value[0]!.action!.run())
+    await vi.waitFor(() => expect(files.dock).toBe('policy'))
+  })
+
   it('does not take a change back over what someone else has chosen since', async () => {
     const { choice } = open()
     fireEvent.change(await choice('dock'), { target: { value: 'none' } })

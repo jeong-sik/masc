@@ -9,9 +9,10 @@ import {
 } from '../../api/config-schema'
 import { apiMutateV2, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
 import { configChoiceWord } from '../../lib/config-choice-words'
+import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
-import type { NetworkMode } from './sandboxes-model'
+import { NETWORK_MODES, type NetworkMode } from './sandboxes-model'
 
 /** A choice made here. The row shows it until a measurement that began after the save has arrived: one that was already
  *  running may still have read the file from before it. */
@@ -33,24 +34,27 @@ const UNTIL_CLOSED = 0
 export interface InternetAccess {
   /** The choices that the last measurement does not have yet, by Keeper. */
   readonly choices: Choices
-  readonly choose: (keeper: string, from: NetworkMode, to: NetworkMode) => void
+  readonly choose: (keeper: string, to: NetworkMode) => void
 }
 
-/** Null when it is written, or else what went wrong. `onlyFrom` is what the file has to say still, or null when any
- *  value may be replaced. */
-async function writeInternetAccess(keeper: string, to: NetworkMode, onlyFrom: NetworkMode | null): Promise<string | null> {
+/** What the file said before, null when that was no mode, or else what went wrong. `over` is the only value that may be
+ *  replaced, or null when any may. */
+async function writeInternetAccess(
+  keeper: string, to: NetworkMode, over: NetworkMode | null,
+): Promise<Result<NetworkMode | null, string>> {
   const target = `keeper:${keeper}`
   const file = await fetchConfigSchemaApi(target)
-  if (!file.ok) return file.error.message
+  if (!file.ok) return err(file.error.message)
   const field = file.value.categories.flatMap(({ fields }) => fields)
     .find(({ full_key }) => full_key === KEEPER_NETWORK_FIELD)
-  if (field && onlyFrom !== null && field.current_value !== onlyFrom) return '그사이 다른 값으로 바뀌었습니다.'
+  const was = NETWORK_MODES.find((mode) => mode === field?.current_value) ?? null
+  if (over !== null && was !== over) return err('그사이 다른 값으로 바뀌었습니다.')
   const change = field?.writable ? patchOpForField(field, to) : null
-  if (change === null) return '이 Keeper의 설정 파일에서는 바꿀 수 없습니다.'
+  if (change === null) return err('이 Keeper의 설정 파일에서는 바꿀 수 없습니다.')
   const written = await postConfigPatchApi({
     target, expectedSha256: file.value.file_sha256, dryRun: false, changes: [change],
   })
-  return written.ok ? null : written.error.message
+  return written.ok ? ok(was) : err(written.error.message)
 }
 
 export function useInternetAccess(measuredAt: number | null): InternetAccess {
@@ -100,28 +104,28 @@ export function useInternetAccess(measuredAt: number | null): InternetAccess {
     notices.current.set(keeper, pushShellToast(...notice))
   }, [])
 
-  // Taking a change back replaces that change only, and not what someone else has chosen since.
-  const choose = useCallback(function choose(
-    keeper: string, from: NetworkMode, to: NetworkMode, takingBack = false,
-  ): void {
+  const choose = useCallback(function choose(keeper: string, to: NetworkMode, over: NetworkMode | null = null): void {
     const before = latest.current.get(keeper)
     if (before?.stage === 'saving') return
     const mine = currentSessionEpoch()
     set(keeper, { to, stage: 'saving' })
     void (async () => {
-      const trouble = await writeInternetAccess(keeper, to, takingBack ? from : null)
+      const written = await writeInternetAccess(keeper, to, over)
       if (!isEpochCurrent(mine)) return
-      if (trouble !== null) {
+      if (!written.ok) {
         set(keeper, before)
-        tell(keeper, `${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${trouble}`, 'error', UNTIL_CLOSED)
+        tell(keeper, `${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${written.error}`, 'error', UNTIL_CLOSED)
         return
       }
       set(keeper, { to, stage: 'saved' })
       // Arrow keys change a closed picker in some browsers, and the row does not offer the allowed list once it is left.
+      // The way back is to what the file said, which the row may not have shown yet, and over this change only.
+      const was = written.value
       tell(
         keeper,
         `${keeper}의 인터넷 접근: ${configChoiceWord(KEEPER_NETWORK_FIELD, to)}. 다음 턴부터 적용됩니다.`,
-        'success', UNDO_MS, { label: '되돌리기', run: () => choose(keeper, to, from, true) },
+        'success', UNDO_MS,
+        was === null || was === to ? undefined : { label: '되돌리기', run: () => choose(keeper, was, to) },
       )
       await measure()
     })()

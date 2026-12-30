@@ -160,7 +160,7 @@ function InternetCell(props: {
       value=${now}
       onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
         const to = choices.find((mode) => mode === event.currentTarget.value)
-        if (to !== undefined) access.choose(keeper, now, to)
+        if (to !== undefined) access.choose(keeper, to)
       }}
     >
       ${choices.map((mode) => html`<option key=${mode} value=${mode}>${configChoiceWord(KEEPER_NETWORK_FIELD, mode)}</option>`)}

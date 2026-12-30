@@ -30,7 +30,7 @@ const GUEST_PRESENCES = ['running', 'stopped', 'present', 'absent', 'probe_pendi
 const SOCKET_STATUSES = ['socket_present', 'socket_absent', 'non_socket', 'unreadable'] as const
 /** `Keeper_microvm_backend.to_string`, or `unresolved` when the host has no default backend. */
 const MICROVM_BACKENDS = ['apple_container', 'microsandbox', 'nerdctl_kata', 'firecracker', 'unresolved'] as const
-const NETWORK_MODES = ['none', 'inherit', 'policy'] as const
+export const NETWORK_MODES = ['none', 'inherit', 'policy'] as const
 const REACHABILITIES = ['probe_pending', 'reachable', 'unreachable'] as const
 /** A catalog read error leaves the requested endpoint unresolved. */
 const BINDING_STATES = ['unbound', 'endpoint_unknown', 'catalog_unavailable'] as const

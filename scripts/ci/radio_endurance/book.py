@@ -519,6 +519,11 @@ if "edition" in sources:
     assert len(frames93)==108 and all((r["step"]>0)==(r["actual"]["outcome"]=="outside") for r in frames93)
     assert len(checks93)==18 and all(t["expected"]==t["exit"] for t in checks93)
     tests93["frames"]=len(frames93)
+    tests93["seconds"]={}
+    for item in ("black","freeze"):
+        threshold,={r["actual"]["maximum"] for r in frames93 if r["kind"]==item}
+        assert {r["step"] for r in frames93 if r["kind"]==item}=={-1,0,1}
+        tests93["seconds"][item]=threshold
     clocks=import_test("cut","clocks.json")
     assert len(clocks)==27 and all(t["near_miss_rejected"] and t["packet_hashes_match"] and t["expected"]==t["received"] for t in clocks)
     tests93["clocks"]=[sum(t["old_expected"]==t["received"] for t in clocks),len(clocks),sum(t["received"] for t in clocks)]

@@ -5,7 +5,8 @@ const lines=require("node:readline").createInterface({input:process.stdin})
 const it=lines[Symbol.asyncIterator]()
 const modules=["/air_screen.mjs","/frame.mjs","/layers.mjs","/art.js","/director.mjs","/booth.mjs"]
 const controller=process.env.COMPARE_PLAYER==="app.js"
-const report={controller,source:process.env.SOURCE,browsers:{},checks:[],failures:[]}
+const instrumented=process.env.RADIO_TIMING==="true"
+const report={instrumented,controller,source:process.env.SOURCE,browsers:{},checks:[],failures:[]}
 const persist=()=>fs.writeFile(path.join(out,"screens.json"),JSON.stringify(report,null,2)+"\n")
 async function run(browser,engine,mode,delay,trial,side){
  const ctx=await browser.newContext({locale:"ko-KR",viewport:{width:1440,height:940},serviceWorkers:"block"})
@@ -17,9 +18,16 @@ async function run(browser,engine,mode,delay,trial,side){
   let closing=false,stamp
   ctx.setDefaultTimeout(13000)
   await ctx.addInitScript(()=>{
+    window.points=[]
+    const now=(phase,context,extra={})=>window.points.push({phase,ms:performance.now(),time:context?.currentTime,state:context?.state,
+         sampleRate:context?.sampleRate,base:context?.baseLatency,output:context?.outputLatency,...extra})
     const connect=AudioNode.prototype.connect
       AudioNode.prototype.connect = function (...args) {
-        if (this instanceof AnalyserNode && args[0] === this.context.destination) window.bus = this;
+        if (this instanceof AnalyserNode && args[0] === this.context.destination) {
+          window.bus=this
+          now("connected",this.context)
+          this.context.addEventListener("statechange",()=>now("state",this.context))
+        }
         return connect.apply(this, args);
       };
       window.signal = (frequency, speech = false) => {
@@ -52,10 +60,15 @@ async function run(browser,engine,mode,delay,trial,side){
           rms: Math.sqrt(energy / samples.length), cycles, size: samples.length, rate: window.bus.context.sampleRate };
       };
 
+
     window.starts=0
     const start=AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start=function(){
-       window.starts++;if(this.buffer?.duration>1)window.lastSource=this;return start.apply(this,arguments)
+       window.starts++;if(this.buffer?.duration>1){
+          window.lastSource=this
+          now("buffer",this.context,{when:arguments[0],offset:arguments[1],rate:this.playbackRate.value})
+       }
+       return start.apply(this,arguments)
     }
     const play=HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play=function(){
@@ -63,6 +76,9 @@ async function run(browser,engine,mode,delay,trial,side){
     }
     window.addEventListener("click",ev=>{
       if(ev.target.closest("#air-screen"))window.chosen=performance.now()
+      for(const control of ["tune","hear"]){
+        if(ev.target.closest("#"+control))now(control,window.bus?.context)
+      }
     },true)
     function live(){
       if(document.querySelector("#live-pill.is-live")){
@@ -146,6 +162,11 @@ async function run(browser,engine,mode,delay,trial,side){
       return s&&s.speed>=1&&s.speed<1.061&&s.rms>.001&&s.fraction>.8&&Math.abs(s.hz-1000*s.speed)<10?{...s,ms:performance.now()}:undefined
     })
     sample.sound=await good.jsonValue()
+    sample.events=await page.evaluate(()=>window.points)
+    sample.entries=await page.evaluate(()=>performance.getEntriesByType("resource")
+        .filter(e=>/^\/(voice|station|on-air|buffer)(\/|\?|$)/.test(new URL(e.name).pathname))
+        .map(e=>[new URL(e.name).pathname,e.startTime,e.responseStart,e.responseEnd,e.transferSize]))
+    assert.equal(sample.events.filter(e=>e.phase==="tune").length,1)
     assert.equal(sample.files.length,0)
     assert.equal(await page.isVisible("#studio-screen"),false)
   }else if(["manual","auto"].includes(mode)){
@@ -204,6 +225,19 @@ async function main(){
     const browser=await api[engine].launch()
     report.browsers[engine]=browser.version()
     try{
+      if(instrumented){
+        assert(controller)
+        for(const delay of [750,0]){
+          for(let trial=0;trial<12;trial++){
+            const initial=([0,3].includes(trial%4)!==Boolean(delay))
+            for(const side of initial?["before","after"]:["after","before"]){
+              await run(browser,engine,"listen",delay,trial,side)
+              if(report.failures.length>=4)throw Error("Four failed visits")
+            }
+          }
+        }
+        continue
+      }
       for(const delay of [750,0])for(let trial=0;trial<3;trial++){
        for(const mode of controller?["auto","manual","listen"]:["auto","manual"])for(const side of ((trial+Number(!delay)+Number(mode==="auto"))%2?["before","after"]:["after","before"])){
          await run(browser,engine,mode,delay,trial,side)
@@ -213,7 +247,7 @@ async function main(){
       for(const mode of ["audio","mini","popup","denied"])for(const side of ["before","after"])await run(browser,engine,mode,0,0,side)
     }finally{await browser.close()}
   }
-  assert.equal(report.checks.length,controller?132:96)
+  assert.equal(report.checks.length,instrumented?144:controller?132:96)
   assert.deepEqual(report.failures,[])
  }finally{await persist();lines.close()}
 }

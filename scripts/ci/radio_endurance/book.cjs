@@ -103,6 +103,12 @@ async function exercise(browser,name,width,height) {
       }
       log.lab=await pg.locator("#audience-measures .measure").allTextContents()
       assert.equal(log.lab.length,9)
+      const thresholds=getJson("data/faults-frames.json")
+      for(const [type,label] of [["black","검은 화면"],["freeze","정지 화면"]]){
+        const bounds=new Set(thresholds.filter(o=>o.kind===type).map(o=>o.actual.maximum))
+        assert.equal(bounds.size,1)
+        assert(log.lab[2].includes(label+" "+Array.from(bounds)[0]+"초"))
+      }
       for(const k of ["late","fixed"]){
         const file=await pg.locator("#"+k+"-movie").getAttribute("href")
         assert.equal(file,paired[k].find(x=>x.rate===30).file)

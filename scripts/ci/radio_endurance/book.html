@@ -274,7 +274,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       </div>
       <div class="links"><a id="pause-movie" download>자막 MP4</a><a id="pause-audio" download>M4A</a>
         <a download id="pause-text">자막 파일</a><a id="pause-cues">자막과 패킷 기록</a></div>
-      <p class="listen-note">같은 대본을 인식기에 들려준 두 결과입니다. 숫자는 대본 473자를 복원하는 데 필요한 문자 삽입·삭제·교체 횟수입니다.</p>
+      <p class="listen-note">같은 방송을 두 음성 인식 모델로 받아썼습니다. 숫자는 대본 473자를 복원하는 데 필요한 문자 삽입·삭제·교체 횟수입니다.</p>
       <div role="group" class="recog" id="recog" aria-label="음성 인식 입력 선택">
         <button type="button" data-heard="hls">HLS</button>
         <button type="button" data-heard="listener">브라우저</button>
@@ -972,11 +972,11 @@ if (d.edition) {
   const [n,k,points]=checks.paired, [old,full,packets]=checks.clocks
   row("영상과 라디오 동시 녹화","pairing-points",n+"/6 → "+k+"/6","두 목록을 다른 시각에 갱신했습니다. 별도 오류 "+points+"건도 거부했습니다.")
   row("4초 송출 종료 시점","cut-clocks",old+"/"+full+" → "+full+"/"+full,"받은 AAC 패킷 "+fmt(packets)+"개와 패킷이 하나 모자란 경우를 대조했습니다.")
-  row("검은 화면과 화면 정지","faults-frames",checks.frames+"건 일치","1초 기준에서 한 프레임 적은 경우와 같은 경우, 한 프레임 많은 경우입니다.")
+  row("검은 화면과 화면 정지","faults-frames",checks.frames+"건 일치","검은 화면 "+checks.seconds.black+"초와 정지 화면 "+checks.seconds.freeze+"초에서 각각 한 프레임 짧게, 정확히, 한 프레임 길게 시험했습니다.")
   row("동시에 256명이 편성 조회","audience-burst",delta(checks.audience,"air")+" ms","같은 서버에서 세 번씩 측정한 95백분위 응답 시간의 중앙값입니다.")
   row("새 음원 24개 읽기","voice-burst",delta(checks.voice,"disks")+"회","전체 요청 "+fmt(checks.voice[0].requests)+"건씩 보냈습니다. 256명이 32 KiB씩 받은 시간은 "+delta(checks.voice,"excerpt")+" ms였습니다.")
   row("불필요한 외부 플레이어 요청","providers-providers",checks.loads.join(" → ")+"회","시험 서버로 돌려서 센 값입니다. 재생에 필요한 6건은 두 번 모두 요청했습니다.")
-  checks.first.forEach(([key,x,y])=>row(key+" 첫 화면","start-screens",fmt(x)+" → "+fmt(y)+" ms","스튜디오 모듈과 방송국 응답에 각각 750ms를 추가했습니다. 세 번의 중앙값입니다."))
+  checks.first.forEach(([key,x,y])=>row(key+" 첫 화면","start-screens",fmt(x)+" → "+fmt(y)+" ms","그림 모듈과 방송국·현재 방송 응답에 각각 750ms를 추가했습니다. 세 번의 중앙값입니다."))
   el("cuts-demo").hidden=false
 }
 const names={edition:"사라진 3초 수신 원본",captions:"자막과 전환",heard:"경로별 음성 인식",tail:"끝 무음과 발화별 파형",audience:"편성 동시 요청",voice:"파일 동시 열기",start:"보이는 라디오 첫 화면",pairing:"라디오와 영상 녹화",cut:"4초 중단 지점",providers:"외부 재생기 요청",faults:"검은 화면과 정지",late:"송출 지연 재현",fixed:"지연 시 화면 전환 수정",fine:"세 가지 신호 전환 분석",story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}

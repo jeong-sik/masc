@@ -19,7 +19,7 @@ async def main():
         url=await app.start()
         worker=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),out,url,
                stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
-        async with asyncio.timeout(710):
+        async with asyncio.timeout(1390):
             while cmd:=await worker.stdout.readline():
                 assert cmd.strip()==b"start",cmd[:100]
                 app.cut("approved")
@@ -31,7 +31,7 @@ async def main():
         summaries={}
         from statistics import median
         for engine in data["browsers"]:
-            for mode in ("auto","manual"):
+            for mode in ([] if data["instrumented"] else ["auto","manual"]):
                 for delay in (0,750):
                     notes={}
                     for side in ("before","after"):
@@ -47,7 +47,7 @@ async def main():
                         note={}
                         for side in ("before","after"):
                             rows=[x for x in data["checks"] if x["engine"]==engine and x["delay"]==delay and x["mode"]=="listen" and x["side"]==side]
-                            assert len(rows)==3
+                            assert len(rows)==(12 if data["instrumented"] else 3)
                             note[side]=[round(x["liveAt"] if metric=="title" else x["sound"]["ms"]-(x["click"] if metric=="after_click" else 0),2) for x in rows]
                         summaries[f"{engine}-{metric}-{delay}"]=note
         print(json.dumps(summaries,indent=2),flush=True)

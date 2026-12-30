@@ -3916,6 +3916,7 @@ jobs:
           set -euo pipefail
           umask 077
           git -C prior rev-parse HEAD > "$RUNNER_TEMP/proof/prior.txt"
+          export RADIO_TIMING="${{ inputs.radio_compare }}"
           export COMPARE_PLAYER=studio_watch.js
           if ! cmp -s prior/addons/radio/site/app.js addons/radio/site/app.js; then
             export COMPARE_PLAYER=app.js

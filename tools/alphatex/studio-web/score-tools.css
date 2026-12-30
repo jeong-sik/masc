@@ -131,6 +131,10 @@
   .ms-edit-row > * { flex: 1 1 100%; min-width: 0 }
   .ms-edit-bar { border-inline-start: 0; padding-inline-start: 0 }
 }
+@container (max-width: 1360px) {
+  .ms-edit-row.is-crowded > * { flex: 1 1 100%; min-width: 0 }
+  .ms-edit-row.is-crowded .ms-edit-bar { border-inline-start: 0; padding-inline-start: 0 }
+}
 @container (max-width: 840px) {
   .ms-document .ms-edit-row { position: relative }
   .ms-document .ms-edit-bar .ms-popover { position: static }

@@ -54,6 +54,8 @@ const groups = [
   ]],
 ]
 const tools = groups.flatMap(([, tools]) => tools)
+// Where the row for a picked bar has room for the first buttons, it has room for one of these.
+const besideBars = ['delete', 'every-track', 'before', 'duplicate']
 const everyTool = Object.fromEntries(tools.map(({ id }) => [id, true]))
 
 // `kept` reads and writes what was chosen, by the id of the button.
@@ -71,6 +73,8 @@ export function toolChoice(menu, root, kept) {
       boxes.get(id).checked = shown
       for (const el of root.querySelectorAll(at)) el.classList.toggle('is-away', !shown)
     }
+    const crowd = besideBars.filter(id => boxes.get(id).checked)
+    root.querySelector('.ms-edit-row').classList.toggle('is-crowded', crowd.length > 1)
   }
   function choose(next) {
     chosen = next

@@ -471,7 +471,8 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   })
   await page.reload()
   await list.locator('article[data-flow="tool"]').first().waitFor()
-  if (!await openReader.isVisible()) await press(expand)
+  // On narrow screens the layout switch stays visible when flow filters fold.
+  if (!await tools.isVisible()) await press(expand)
   if (await tools.getAttribute('aria-pressed') !== 'true') await press(tools)
   await thread.waitFor({ state: 'detached' })
   await press(openReader)

@@ -26,7 +26,8 @@ export function LogOutput({ items, pageSize }: { items: readonly ConnectorItem[]
   const visible = filtered ? errors : items
   return html`<section className="co-log" aria-label="조회한 로그">
     <header>
-      <span>조회한 로그 ${items.length.toLocaleString()}건</span>
+      <span>${filtered ? '전체 ' + items.length.toLocaleString() + '건 중 오류 ' + errors.length.toLocaleString() + '건'
+        : '조회한 로그 ' + items.length.toLocaleString() + '건'}</span>
       ${errors.length > 0 && html`<button type="button" aria-pressed=${filtered}
         onClick=${() => { setErrorsOnly(!filtered); setLimit(pageSize) }}>
         <${CircleX} size=${14} aria-hidden="true" /> 오류만 · ${errors.length.toLocaleString()}건

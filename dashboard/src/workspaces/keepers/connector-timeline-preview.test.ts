@@ -112,6 +112,8 @@ describe('Timeline output provenance', () => {
     expect(view.getByText('no error found')).toBeTruthy()
     fireEvent.click(view.getByRole('radio', { name: '표' }))
     expect(view.getByRole('table').textContent).toContain('12:10:04.5')
+    fireEvent.click(view.getByRole('radio', { name: '로그' }))
+    expect(view.getByRole('region', { name: '조회한 로그' }).textContent).toContain('no error found')
   })
 
   it('releases folded reads to the requested result and keeps other expanded results alive', async () => {

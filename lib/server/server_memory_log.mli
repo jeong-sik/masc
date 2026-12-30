@@ -6,9 +6,11 @@
     growth apart: the resident memory the OS counts, the memory macOS charges
     to the server, the OCaml major heap, and the Keeper turns running at that
     moment. A resident size well above the charged one is memory the system may
-    take back, such as pages the server has freed. A charged size that grows
-    while the heap stays flat is memory outside the OCaml heap; a growth that
-    only shows while turns run points at the turns. *)
+    take back, such as pages the server has freed. The charged size can also be
+    the larger one: it counts pages macOS has compressed, which are no longer
+    resident. A charged size that grows while the heap stays flat is memory
+    outside the OCaml heap; a growth that only shows while turns run points at
+    the turns. *)
 
 type keeper_turns =
   | Turn_ages of float list

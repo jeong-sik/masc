@@ -229,6 +229,8 @@ export interface ProvisionWebhookKeyRequest {
   readonly bindingId: string
   readonly expectedSourceRevision: string
   readonly key: WebhookKey
+  /** Recovery can create an absent credential, never replace an existing one. */
+  readonly createOnly?: boolean
 }
 
 export interface ProvisionWebhookKeyReceipt {
@@ -1113,17 +1115,20 @@ export function decodeKeeperWebhooksPayload(raw: unknown, context = 'GET /api/v1
   }
 }
 
-export function decodeProvisionReceipt(raw: unknown, context: string): ProvisionWebhookKeyReceipt {
+function decodeProvisionReceipt(
+  raw: unknown, context: string, request: ProvisionWebhookKeyRequest,
+): ProvisionWebhookKeyReceipt {
   const rec = expectWireRecord(raw, context)
   const state = expectRequiredStringField(rec, 'state', context)
   if (state !== 'provisioned') {
     throw new Error(`${context}: 예상치 못한 응답 상태 "${state}"입니다.`)
   }
-  return {
-    state,
-    installationId: expectRequiredStringField(rec, 'installation_id', context),
-    bindingId: expectRequiredStringField(rec, 'binding_id', context),
+  const installationId = expectRequiredStringField(rec, 'installation_id', context)
+  const bindingId = expectRequiredStringField(rec, 'binding_id', context)
+  if (installationId !== request.installationId || bindingId !== request.bindingId || 'error' in rec) {
+    throw new Error('키를 등록한 연결이 요청과 일치하지 않습니다.')
   }
+  return { state, installationId, bindingId }
 }
 
 export function fetchLaneAddonWebhooks(
@@ -1149,17 +1154,22 @@ export function fetchKeeperWebhooks(
   })
 }
 
-export function provisionInstallationWebhookKey(
-  req: ProvisionWebhookKeyRequest,
+function provisionKey(
+  path: string, req: ProvisionWebhookKeyRequest,
 ): Promise<Result<ProvisionWebhookKeyReceipt, ApiError>> {
-  return apiMutate<ProvisionWebhookKeyReceipt>('POST', INSTALLATION_WEBHOOK_CREDENTIAL_PATH, {
+  return apiMutate<ProvisionWebhookKeyReceipt>('POST', path, {
     installation_id: req.installationId,
     binding_id: req.bindingId,
     expected_source_revision: req.expectedSourceRevision,
     key: req.key,
+    ...(req.createOnly ? { create_only: true } : {}),
   }, {
-    decode: (raw) => decodeProvisionReceipt(raw, `POST ${INSTALLATION_WEBHOOK_CREDENTIAL_PATH}`),
+    decode: (raw) => decodeProvisionReceipt(raw, `POST ${path}`, req),
   })
+}
+
+export function provisionInstallationWebhookKey(req: ProvisionWebhookKeyRequest) {
+  return provisionKey(INSTALLATION_WEBHOOK_CREDENTIAL_PATH, req)
 }
 
 export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_PATH}`): PokeWebhookReceipt {
@@ -1430,14 +1440,7 @@ export function provisionKeeperWebhookKey(
   req: ProvisionWebhookKeyRequest,
 ): Promise<Result<ProvisionWebhookKeyReceipt, ApiError>> {
   const path = `/api/v1/keepers/${encodeURIComponent(keeperName)}/webhook-credentials`
-  return apiMutate<ProvisionWebhookKeyReceipt>('POST', path, {
-    installation_id: req.installationId,
-    binding_id: req.bindingId,
-    expected_source_revision: req.expectedSourceRevision,
-    key: req.key,
-  }, {
-    decode: (raw) => decodeProvisionReceipt(raw, `POST ${path}`),
-  })
+  return provisionKey(path, req)
 }
 
 /** Safe path component matching `Lane_webhook_config.component`. */

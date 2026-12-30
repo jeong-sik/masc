@@ -413,28 +413,6 @@ let list_webhooks state _actor request reqd =
           "declarations", `List declarations;
         ])
 
-let parse_credential_body body =
-  let open Result.Syntax in
-  let text fields name =
-    match List.assoc_opt name fields with
-    | Some (`String value) when value <> "" -> Ok value
-    | Some _ | None -> Error (name ^ " requires a nonempty string")
-  in
-  try
-    match Yojson.Safe.from_string body with
-    | `Assoc fields
-      when List.sort String.compare (List.map fst fields)
-           = ["binding_id"; "expected_source_revision"; "installation_id"; "key"] ->
-        let* installation_id = text fields "installation_id" in
-        let* binding_id = text fields "binding_id" in
-        let* expected_source_revision = text fields "expected_source_revision" in
-        let* expected_source_revision =
-          Lane_addon_declaration.source_revision_of_text expected_source_revision in
-        let+ key = text fields "key" in
-        installation_id, binding_id, expected_source_revision, key
-    | _ -> Error "expected installation_id, binding_id, expected_source_revision and key"
-  with Yojson.Json_error _ -> Error "invalid credential request JSON"
-
 let max_credential_body_bytes = 65_536
 
 let provision_installation_credential state _actor request reqd =
@@ -447,14 +425,14 @@ let provision_installation_credential state _actor request reqd =
           Server_no_store.json_with_cors ~status:`Bad_request request reqd
             (`Assoc ["error", `String "request body unavailable"]))
     ~on_body:(fun body ->
-      match parse_credential_body body with
+      match Server_keeper_webhook_credentials.parse body with
       | Error reason ->
           Server_no_store.json_with_cors ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
-      | Ok (installation_id, binding_id, expected_source_revision, key) ->
+      | Ok {installation_id; binding_id; expected_source_revision; key; mode} ->
           let config = Mcp_server.workspace_config state in
           match
             Lane_webhook_binding.provision_installation
-              ~config ~installation_id ~binding_id ~expected_source_revision ~key
+              ~mode ~config ~installation_id ~binding_id ~expected_source_revision ~key
           with
           | Ok () ->
               Lane_addon_configuration_pass.nudge_configuration ~config;
@@ -473,7 +451,7 @@ let provision_installation_credential state _actor request reqd =
                     `Forbidden,
                     "webhook connection is unavailable or requires operator_authority = true on an enabled installation webhook"
                 | Invalid_key reason -> `Bad_request, reason
-                | Declaration_changed -> `Conflict, Lane_webhook_grant.error_to_string error
+                | Declaration_changed | Credential_exists -> `Conflict, Lane_webhook_grant.error_to_string error
                 | Storage_unavailable -> `Service_unavailable, Lane_webhook_grant.error_to_string error
               in
               Server_no_store.json_with_cors ~status request reqd (`Assoc ["error", `String detail]))

@@ -1,10 +1,11 @@
 open Result.Syntax
 module C = Lane_webhook_config
 
-type error = Permission_denied | Declaration_changed | Connection_denied | Invalid_key of string | Storage_unavailable
+type error = Permission_denied | Declaration_changed | Credential_exists | Connection_denied | Invalid_key of string | Storage_unavailable
 let error_to_string = function
   | Permission_denied -> "only this Keeper's private owner may provision its webhook connection"
   | Declaration_changed -> "webhook declaration changed; read its current source revision"
+  | Credential_exists -> "a credential already exists for this connection"
   | Connection_denied -> "webhook connection does not belong to this Keeper"
   | Invalid_key detail -> detail
   | Storage_unavailable -> "webhook credential approval could not be retained"
@@ -97,7 +98,35 @@ let ensure_parent_directory path =
   ensure_directory_with ~strict_permissions:false ~create_mode:0o755 path
 let ensure_directory path =
   ensure_directory_with ~strict_permissions:true ~create_mode:0o700 path
-let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declaration) ~binding_id ~expected_source_revision ~key =
+type write_mode = Set_key | Create_only
+
+let publish_credential ~mode ~ownership_root ~file body =
+  let load () =
+    Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ())
+      ~single_link:true ~ownership_root file
+    |> Result.map_error (fun _ -> Storage_unavailable) in
+  let* _ = load () in
+  (* The create precondition belongs to the atomic publication. A prior
+     observation of a missing key cannot reserve its name. *)
+  let published = match mode with
+    | Create_only -> Fs_compat.create_file_atomic_staged file body
+    | Set_key ->
+        Fs_compat.write_file_atomic_strict_staged file ~write:(fun oc ->
+          Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+          output_string oc body) in
+  let* () = match published with
+    | Ok () -> Ok ()
+    | Error { stage=Fs_compat.Before_rename; exception_=Unix.Unix_error (Unix.EEXIST,_,_); _ }
+      when mode = Create_only -> Error Credential_exists
+    | Error { exception_=(Eio.Cancel.Cancelled _ as exn); backtrace; _ } ->
+        Printexc.raise_with_backtrace exn backtrace
+    | Error _ -> Error Storage_unavailable in
+  let* row = load () in
+  match row with
+  | Some row when String.equal row.content body -> Ok ()
+  | Some _ | None -> Error Storage_unavailable
+
+let provision ~mode ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declaration) ~binding_id ~expected_source_revision ~key =
   let* subject = Keeper_connection_subject.authorized_subject ~caller ~keeper
     |> Option.to_result ~none:Permission_denied in
   let* () = if Agent_core_sha256.equal expected_source_revision d.source_revision then Ok () else Error Declaration_changed in
@@ -114,16 +143,6 @@ let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declarat
   let* () = ensure_parent_directory masc in
   let directories = [ownership_root; root ~base_path; Filename.dirname directory; directory] in
   let* () = List.fold_left (fun prior dir -> let* () = prior in ensure_directory dir) (Ok ()) directories in
-  let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root file
-      |> Result.map_error (fun _ -> Storage_unavailable) in
   let body = Yojson.Safe.to_string (`Assoc ["version",`Int 1;"principal",`String subject;
       "approval_revision",`String (approval_revision d connection);"key",`String key]) in
-  let* () = Fs_compat.write_file_atomic_strict_staged file ~write:(fun oc ->
-      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
-      output_string oc body)
-      |> Result.map_error (fun _ -> Storage_unavailable) in
-  let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root file
-      |> Result.map_error (fun _ -> Storage_unavailable) in
-  match row with
-  | Some row when String.equal row.content body -> Ok ()
-  | Some _ | None -> Error Storage_unavailable
+  publish_credential ~mode ~ownership_root ~file body

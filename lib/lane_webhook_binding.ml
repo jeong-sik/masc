@@ -160,7 +160,7 @@ let find_outbound ~config ~run_id ~installation_id ~action_id =
     let+ value = make_outbound ~declaration ~owner:(owner ~config declaration)
         ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id:item.id in
     Lane_addon_action_dispatch.Host_webhook value
-let provision ~config ~caller ~keeper ~installation_id ~binding_id ~expected_source_revision ~key =
+let provision ~mode ~config ~caller ~keeper ~installation_id ~binding_id ~expected_source_revision ~key =
   let* declaration = load ~config ~installation_id |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
   let* existing = Lane_addon_installation_keeper.installation_keeper_owner_for_provision ~config ~installation_id
       |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
@@ -170,7 +170,7 @@ let provision ~config ~caller ~keeper ~installation_id ~binding_id ~expected_sou
     | None ->
         (match Lane_addon_sources.parse declaration.binding with
          | Ok [] -> Ok () | Ok (_::_) | Error _ -> Error Lane_webhook_grant.Connection_denied) in
-  Lane_webhook_grant.provision ~config ~caller ~keeper ~declaration ~binding_id ~expected_source_revision ~key
+  Lane_webhook_grant.provision ~mode ~config ~caller ~keeper ~declaration ~binding_id ~expected_source_revision ~key
 type credential_status =
   | Status_ready
   | Status_missing
@@ -212,7 +212,7 @@ let inspect_connection ~base_path ~(declaration : Lane_addon_config.declaration)
                 (match Lane_webhook_grant.decode_key item.protocol raw with
                  | Ok _ -> Status_ready
                  | Error _ -> Status_invalid_key)))
-let provision_installation ~config ~installation_id ~binding_id ~expected_source_revision ~key =
+let provision_installation ~mode ~config ~installation_id ~binding_id ~expected_source_revision ~key =
   let* declaration = load ~config ~installation_id |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
   let* existing = Lane_addon_installation_keeper.installation_keeper_owner_for_provision ~config ~installation_id
       |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
@@ -239,17 +239,7 @@ let provision_installation ~config ~installation_id ~binding_id ~expected_source
   let directories = [ ownership_root; webhooks_root; install_dir; binding_dir ] in
   let* () = List.fold_left (fun prior dir ->
     let* () = prior in Lane_webhook_grant.ensure_directory dir) (Ok ()) directories in
-  let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
-      ~ownership_root file |> Result.map_error (fun _ -> Lane_webhook_grant.Storage_unavailable) in
-  let* () = Fs_compat.write_file_atomic_strict_staged file ~write:(fun oc ->
-      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
-      output_string oc key)
-      |> Result.map_error (fun _ -> Lane_webhook_grant.Storage_unavailable) in
-  let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
-      ~ownership_root file |> Result.map_error (fun _ -> Lane_webhook_grant.Storage_unavailable) in
-  match row with
-  | Some row when String.equal row.content key -> Ok ()
-  | Some _ | None -> Error Lane_webhook_grant.Storage_unavailable
+  Lane_webhook_grant.publish_credential ~mode ~ownership_root ~file key
 let raw_mac ~key ~message = Digestif.SHA256.(to_raw_string (hmac_string ~key message))
 let hex_hmac ~key ~message = Digestif.SHA256.(to_hex (hmac_string ~key message))
 let is_hex_64 value =

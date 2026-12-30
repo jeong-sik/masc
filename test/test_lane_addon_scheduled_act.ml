@@ -637,7 +637,7 @@ let approve_connection ~config ~directory keeper =
   match List.find_opt (fun (d : Lane_addon_config.declaration) -> String.equal d.id "quiz") snapshot.declarations with
   | None -> fail "the private declaration was not read"
   | Some declaration ->
-    Lane_webhook_grant.provision ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper) ~keeper ~declaration
+    Lane_webhook_grant.provision ~mode:Lane_webhook_grant.Set_key ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper) ~keeper ~declaration
       ~binding_id:"send" ~expected_source_revision:declaration.source_revision ~key:"scheduled act fixture key"
     |> Result.map_error Lane_webhook_grant.error_to_string |> unwrap
 

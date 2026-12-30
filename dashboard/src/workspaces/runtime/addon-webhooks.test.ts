@@ -20,6 +20,8 @@ import {
   generateWebhookKey,
   isDynamicWebhookPackage,
   parseWebhookKey,
+  provisionInstallationWebhookKey,
+  provisionKeeperWebhookKey,
   SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
   signalTransportForBinding,
@@ -508,6 +510,30 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     cleanup()
     globalThis.fetch = originalFetch
     resetAuthStateForTests()
+  })
+
+  it.each(['installation', 'keeper'])('checks the %s key response against the requested connection', async owner => {
+    const key = parseWebhookKey('masc_v1', 'fixture-first-key')
+    if (!key.ok) throw new Error(key.error)
+    const request = { installationId: 'box', bindingId: 'incoming', expectedSourceRevision: 'a'.repeat(64), key: key.value }
+    const provision = (createOnly: boolean) => owner === 'keeper'
+      ? provisionKeeperWebhookKey('maker', { ...request, createOnly })
+      : provisionInstallationWebhookKey({ ...request, createOnly })
+    const sent: Record<string, unknown>[] = []
+    const receipt = { state: 'provisioned', installation_id: 'box', binding_id: 'incoming' }
+    const replies = [{ ...receipt, installation_id: 'peer' }, { ...receipt, binding_id: 'other' },
+      { ...receipt, error: 'uncertain' }, receipt, receipt]
+    globalThis.fetch = async (input, init) => {
+      expect(String(input)).toBe(owner === 'keeper' ? '/api/v1/keepers/maker/webhook-credentials'
+        : '/api/v1/lane-addons/webhook-credentials')
+      sent.push(JSON.parse(String(init?.body)))
+      return jsonResponse(replies.shift())
+    }
+    for (let i = 0; i < 3; i++) expect(await provision(true)).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    expect((await provision(true)).ok).toBe(true)
+    expect((await provision(false)).ok).toBe(true)
+    expect(sent.map(body => body.create_only)).toEqual([true, true, true, true, undefined])
+    expect(sent[4]).not.toHaveProperty('create_only')
   })
 
   it('shows operator_authority warning and triggers 1-click enable', async () => {

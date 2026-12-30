@@ -448,6 +448,7 @@ export function mapRelayKeeperTurnsSnapshot(
           if (!previewRes.ok) return previewRes
           active = {
             lane: laneRes.value,
+            interrupt_token: asNonEmptyString(row.turn.interruptToken),
             turn_ref: asNonEmptyString(row.turn.turnRef),
             owner_key: asNonEmptyString(row.turn.ownerKey),
             preview_observed_through: row.turn.previewObservedThrough,

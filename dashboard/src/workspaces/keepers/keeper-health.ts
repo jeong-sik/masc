@@ -46,7 +46,7 @@ export function keeperHealthTone(raw: string): 'ok' | 'bad' | 'default' {
 
 /** The phases a Keeper goes through, as the server names them. */
 const KEEPER_PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
-type KeeperPhase = (typeof KEEPER_PHASES)[number]
+export type KeeperPhase = (typeof KEEPER_PHASES)[number]
 
 /** The phase of a Keeper row, or `null` when it is outside the closed set. */
 export function parseKeeperPhase(raw: string): KeeperPhase | null {

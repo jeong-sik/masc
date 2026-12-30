@@ -112,6 +112,8 @@ export type KeeperTurnLane = 'autonomous' | 'chat_operation' | 'maintenance'
 
 export interface KeeperActiveTurn {
   readonly lane: KeeperTurnLane
+  /** Scoped to the slot occupant observed in this row. Never substitute a newer one. */
+  readonly interrupt_token?: string | null
   readonly turn_ref?: string | null
   readonly owner_key?: string | null
   readonly preview_observed_through?: number | null

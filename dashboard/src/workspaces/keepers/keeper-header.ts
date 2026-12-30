@@ -24,6 +24,9 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
+import { isUuid } from '../../lib/uuid'
+import { actionNotice, failedAction, type KeeperActionNotice } from './keeper-lifecycle-feedback'
+import type { KeeperReceipt } from './keeper-lifecycle-receipt'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
@@ -172,14 +175,6 @@ const PURGE_ARTIFACTS: readonly string[] = [
   '격리 작업 디렉터리 및 토큰',
 ]
 
-/** What the server took and did not do: it answers 200 also when no turn was stopped or a resume is half done. */
-function undoneText(answer: Readonly<Record<string, unknown>>): string | null {
-  if (answer.signalled !== false && answer.ok !== false) return null
-  if (answer.reason === 'no_in_flight_turn') return say('지금 도는 턴이 없습니다.', 'No turn is running.')
-  const why = answer.error ?? answer.detail
-  return typeof why === 'string' ? why : say('끝내지 못했습니다.', 'It was not done.')
-}
-
 const APPROVAL_RESTORE_WARNING = '승인 모드 복구 오류'
 
 /** How many slots the header gives the marks of the Keeper's attached services. */
@@ -219,7 +214,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const authenticatedPortraitSrc = useAuthenticatedPortrait(rawPortraitUrl)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [statusMessage, setStatusMessage] = useState<{ readonly tone: 'bad'; readonly text: string } | null>(null)
+  const [statusMessage, setStatusMessage] = useState<KeeperActionNotice | null>(null)
+  const changing = useRef(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [capturedDeletePhase, setCapturedDeletePhase] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
@@ -338,14 +334,24 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     <span className="kp-status-label">${statusLabel}${waitingParts.map(part => html`<span key=${part}>· ${part}</span>`)} ▾</span>
   `
   const metaName = waitingLabel ? `Keeper 런타임 상태 세부정보 · ${waitingLabel}` : 'Keeper 런타임 상태 세부정보'
+  const observed = keeper.active_turn
+  const interruptToken = observed?.lane !== 'maintenance' && isUuid(observed?.interrupt_token)
+    ? observed.interrupt_token : null
+  const unavailable = observed?.lane === 'maintenance'
+    ? say('유지보수 턴은 중단할 수 없습니다.', 'A maintenance turn cannot be interrupted.')
+    : say('대상 턴을 확인한 뒤 중단할 수 있습니다.', 'A confirmed running turn is required.')
+  const stopObserved = () => {
+    if (interruptToken === null) return
+    void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name, interruptToken), 'chat')
+  }
   const overflowActionItems: PopoverMenuItem[] = [
     ...(canInterruptTurn && booted && keeper.active_turn === null
       ? [{
           id: 'interrupt',
           label: resolveCopy(KEEPER_ACTION.interrupt),
-          description: say('지금 도는 턴이 보이지 않아도 멈추라고 보냅니다', 'Sends the stop even when no turn shows'),
-          disabled: busyAction !== null,
-          onSelect: () => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat'),
+          description: unavailable,
+          disabled: interruptToken === null || busyAction !== null,
+          onSelect: stopObserved,
         }]
       : []),
     ...(canEmergencyShutdown && operatorOwned
@@ -377,7 +383,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
   const runLifecycle = async (
     action: BilingualCopy,
-    fn: () => Promise<Result<Record<string, unknown>, ApiError>>,
+    fn: () => Promise<Result<KeeperReceipt, ApiError>>,
     tier: 'chat' | 'shutdown' | 'admin' = 'admin',
   ) => {
     const cur = authSession.peek()
@@ -388,26 +394,39 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     } else if (!canAdminOperatorKeeper(keeper.ownership, cur)) {
       return
     }
+    if (changing.current || deleting.current) return
     const label = resolveCopy(action)
     const startEpoch = currentSessionEpoch()
+    changing.current = true
     setBusyAction(label)
     setStatusMessage(null)
-    const res = await fn()
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusyAction(null)
-    if (!res.ok) {
-      setStatusMessage({ tone: 'bad', text: say(`「${label}」 요청이 실패했습니다: ${res.error.message}`, `${label} failed: ${res.error.message}`) })
-      return
+    let notice: KeeperActionNotice
+    let refresh = true
+    try {
+      const res = await fn()
+      if (res.ok) notice = actionNotice(label, res.value)
+      else {
+        notice = failedAction(label, res.error)
+        refresh = failureOutcome(res.error.kind) === 'unknown'
+      }
+    } catch {
+      notice = failedAction(label)
+    } finally {
+      changing.current = false
+      if (mountedRef.current && isEpochCurrent(startEpoch)) setBusyAction(null)
     }
-    const undone = undoneText(res.value)
-    setStatusMessage(undone === null ? null : { tone: 'bad', text: `「${label}」: ${undone}` })
-    if (undone === null) pushShellToast(say(`「${label}」 요청을 서버가 받았습니다.`, `The server took the request: ${label}.`), 'success')
-    props.onLifecycleMutated()
+    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+    if (notice.tone === 'success' || notice.tone === 'info') {
+      pushShellToast(notice.text, notice.tone)
+    } else {
+      setStatusMessage(notice)
+    }
+    if (refresh) props.onLifecycleMutated()
   }
 
   const handleConfirmDelete = async () => {
     const cur = authSession.peek()
-    if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || deleting.current) return
+    if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || deleting.current || changing.current) return
     const targetKeeper = keeper.name
     if (deleteConfirmName.trim() !== targetKeeper) return
     const startEpoch = currentSessionEpoch()
@@ -784,9 +803,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   <button
                     type="button"
                     className="btn-ghost"
-                    disabled=${busyAction !== null}
+                    disabled=${busyAction !== null || interruptToken === null}
+                    title=${interruptToken === null ? unavailable : undefined}
                     data-interrupt="true"
-                    onClick=${() => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                    onClick=${stopObserved}
                   >
                     ${resolveCopy(KEEPER_ACTION.interrupt)}
                   </button>
@@ -809,9 +829,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled=${busyAction !== null}
+                      disabled=${busyAction !== null || interruptToken === null}
+                      title=${interruptToken === null ? unavailable : undefined}
                       data-interrupt="true"
-                      onClick=${() => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                      onClick=${stopObserved}
                     >
                       ${resolveCopy(KEEPER_ACTION.interrupt)}
                     </button>
@@ -836,9 +857,10 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled=${busyAction !== null}
+                      disabled=${busyAction !== null || interruptToken === null}
+                      title=${interruptToken === null ? unavailable : undefined}
                       data-interrupt="true"
-                      onClick=${() => void runLifecycle(KEEPER_ACTION.interrupt, () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                      onClick=${stopObserved}
                     >
                       ${resolveCopy(KEEPER_ACTION.interrupt)}
                     </button>

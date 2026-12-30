@@ -53,7 +53,7 @@ describe('the header of a Keeper', () => {
     expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r1.unmount()
 
-    // Active turn keeps Interrupt Turn inline for immediate emergency stop
+    // A partial observation must never fall back to interrupting by name.
     const activeTurnKeeper = makeRosterKeeper({
       keepalive_running: true,
       status: 'running',
@@ -64,7 +64,7 @@ describe('the header of a Keeper', () => {
     const rActive = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(rActive.queryByRole('button', { name: '현재 턴 중단' })).not.toBeNull()
+    expect((rActive.getByRole('button', { name: '현재 턴 중단' }) as HTMLButtonElement).disabled).toBe(true)
     rActive.unmount()
 
     const pausedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'paused', phase: 'paused', paused: true })
@@ -108,7 +108,16 @@ describe('the header of a Keeper', () => {
         })
       }
       if (init?.method === 'POST') {
-        writes.push({ path: String(input), body: JSON.parse(String(init.body)) })
+        const body = JSON.parse(String(init.body))
+        writes.push({ path: String(input), body })
+        const name = keeper.name
+        if (action === 'start') return Response.json({ ok: true, action: 'boot', name, detail: 'started' })
+        if (action === 'pause') return Response.json({ ok: true, action, name, committed: true, projection: phase })
+        return Response.json({ ok: true, action, name, committed: true, projection: 'running',
+          operation: 'resume_owner', commit_status: 'committed',
+          receipt: { operation: 'resume_owner', keeper_name: name, operator_operation_id: body.operator_operation_id,
+            expected_trace_id: 'tr', requested_at: 10 },
+        })
       }
       return Response.json({})
     })
@@ -126,6 +135,8 @@ describe('the header of a Keeper', () => {
     if (action === null) return
     fireEvent.click(view.getByRole('button', { name: resolveCopy(KEEPER_ACTION[action]) }))
     await waitFor(() => expect(refreshed).toHaveBeenCalledTimes(1))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(shellToasts.peek().at(-1)?.tone).toBe(action === 'pause' ? 'info' : 'success')
     const path = `/api/v1/keepers/${encodeURIComponent(keeper.name)}`
     if (action === 'start') expect(writes).toEqual([{ path: `${path}/boot`, body: {} }])
     else {
@@ -134,23 +145,51 @@ describe('the header of a Keeper', () => {
     }
   })
 
-  it('says so when the server took a stop and stopped nothing', async () => {
+  it('only interrupts the observed turn and distinguishes a signal, a changed turn and an incident', async () => {
+    const token = '590a119d-e547-4d2a-b50a-1e6a0e1a3f05'
+    const received = { interrupt_token: token, chat_control_token: 'next' }
     const answers = [
-      { signalled: false, reason: 'no_in_flight_turn' },
-      { signalled: false, reason: 'cancel_failed', detail: '멈춤 신호를 보내지 못했습니다' },
+      { ...received, signalled: false, reason: 'observed_turn_changed' },
+      { ...received, signalled: false, reason: 'cancel_failed', detail: '중단 실패', error_code: 'interrupt_failed', incident_id: 'case-17' },
+      { ...received, signalled: true, interrupt_token: 'other' },
+      { ...received, signalled: true },
     ]
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
-      Response.json(String(input).includes('/turn/interrupt') ? answers.shift() : {})))
-    const r = render(
-      html`<${KeeperHeader} keeper=${makeRosterKeeper({ active_turn: { lane: 'chat_operation', started_at_unix: 10, preview: null } })} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
-    )
+    const stops: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/turn/interrupt')) return Response.json({})
+      stops.push(JSON.parse(String(init?.body)))
+      return Response.json(answers.shift())
+    }))
+    const keeper = makeRosterKeeper({ active_turn: { lane: 'chat_operation', started_at_unix: 10, interrupt_token: token } })
+    const refresh = vi.fn()
+    const r = render(html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${refresh} onDeleted=${vi.fn()} />`)
     const stop = r.getByRole('button', { name: '현재 턴 중단' })
+    for (const notice of ['턴이 바뀌어', 'case-17', '결과 미확인']) {
+      fireEvent.click(stop)
+      await waitFor(() => expect(r.getByRole('alert').textContent).toContain(notice))
+    }
     fireEvent.click(stop)
-    await waitFor(() => expect(r.getByRole('alert').textContent).toContain('지금 도는 턴이 없습니다'))
-    fireEvent.click(stop)
-    await waitFor(() => expect(r.getByRole('alert').textContent).toContain('멈춤 신호를 보내지 못했습니다'))
-    expect(shellToasts.value.some((toast) => toast.message.includes('서버가 받았습니다'))).toBe(false)
-    r.unmount()
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(4))
+    expect(stops).toEqual(Array.from({ length: 4 }, () => ({ name: keeper.name, interrupt_token: token })))
+    expect(r.queryByRole('alert')).toBeNull()
+    expect(shellToasts.peek().at(-1)?.tone).toBe('info')
+    expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
+  })
+
+  it('does not credit an empty response with a completed boot or repeat the POST', async () => {
+    const keeper = makeRosterKeeper({ phase: 'offline', paused: false, keepalive_running: false })
+    const writes = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/boot')) writes()
+      return Response.json({})
+    })
+    const refresh = vi.fn()
+    const view = render(html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${refresh} onDeleted=${vi.fn()} />`)
+    fireEvent.click(view.getByRole('button', { name: '켜기' }))
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('결과 미확인'))
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(writes).toHaveBeenCalledOnce()
+    expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
   })
 
   it('shows green only for a Keeper known to be well', () => {

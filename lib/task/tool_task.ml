@@ -380,35 +380,41 @@ let handle_tasks ~tool_name ~start_time ctx args =
                "task_ids",`List (List.map (fun id -> `String id) ids)]]) ())
 
 let handle_task_history ~read_review ~tool_name ~start_time ctx args =
-  let task_id = get_string args "task_id" "" in
-  let limit = Tool_defaults.read get_int args Tool_defaults.Masc_task_history.limit in
-  let verification_id =
-    match args with
-    | `Assoc fields -> List.assoc_opt "verification_id" fields
-    | _ -> None
-  in
-  let verification_id =
-    match verification_id with
-    | None -> Ok None
-    | Some (`String id) when String.trim id <> "" -> Ok (Some (String.trim id))
-    | Some _ -> Error "verification_id must be a non-empty string"
-  in
-  let current_for =
-    let selections = match args with
-      | `Assoc fields -> List.filter_map (function
-          | "include_current", flag -> Some flag | _ -> None) fields
+  let selection =
+    let open Result.Syntax in
+    (* Preserve transport metadata, but never choose the first of two
+       possible Task or verification identities. *)
+    let values key =
+      match args with
+      | `Assoc fields -> List.filter_map (fun (name, value) ->
+          if String.equal key name then Some value else None) fields
       | _ -> []
     in
-    match selections, verification_id with
-    | ([] | [`Bool false]), _ -> Ok None
-    | [`Bool true], Ok (Some _) -> Ok (Some ctx.agent_name)
-    | [`Bool true], _ -> Error "include_current requires verification_id"
-    | _ -> Error "include_current must be a single boolean"
+    let single_id key = function
+      | [`String id] when String.trim id <> "" -> Ok (String.trim id)
+      | _ -> Error (key ^ " must be a single non-empty string")
+    in
+    let* task_id = single_id "task_id" (values "task_id") in
+    let* verification_id =
+      match values "verification_id" with
+      | [] -> Ok None
+      | ids -> Result.map Option.some (single_id "verification_id" ids)
+    in
+    let+ current_for =
+      match values "include_current" with
+      | [] | [`Bool false] -> Ok None
+      | [`Bool true] ->
+          (match verification_id with
+           | Some _ -> Ok (Some ctx.agent_name)
+           | None -> Error "include_current requires verification_id")
+      | _ -> Error "include_current must be a single boolean"
+    in
+    task_id, verification_id, current_for
   in
-  match verification_id, current_for with
-  | Error message, _ | _, Error message ->
-      workflow_rejection_result ~tool_name ~start_time message
-  | Ok verification_id, Ok current_for ->
+  match selection with
+  | Error message -> workflow_rejection_result ~tool_name ~start_time message
+  | Ok (task_id, verification_id, current_for) ->
+    let limit = Tool_defaults.read get_int args Tool_defaults.Masc_task_history.limit in
     (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
        Task_history.page ~read_review ?verification_id ?current_for ctx.config ~task_id ~limit) with
      | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()

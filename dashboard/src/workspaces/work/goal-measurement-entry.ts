@@ -180,7 +180,7 @@ export function GoalMeasurementEntry({ revision, unit, draft, setDraft, current,
         </label>
       `}
       ${mode !== 'text' && html`
-        <p className="wk-muted-sm">목표 단위는 ${unit}입니다. 같은 출처와 범위에서 길이가 같고 연속된 기간끼리 비교합니다.</p>
+        <p className="wk-muted-sm">목표 단위는 ${unit}입니다. 이미 끝난 기간을 UTC로 입력하세요. 출처·집계 범위·길이가 같고 연속된 기간끼리 비교합니다.</p>
         <div className="wk-form-grid">
           <label className="wk-field">시작 시각 (UTC, 포함)
             <input type="datetime-local" step="1" className="wk-input" disabled=${disabled} value=${period.start}

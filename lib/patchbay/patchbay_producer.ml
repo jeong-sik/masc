@@ -782,7 +782,7 @@ let witness_events slug =
                  revision_digest = witness;
                  actor =
                    (match move with
-                   | Phase_moved _ -> Some witness
+                   | Phase_moved _ | Measured -> Some witness
                    | Criterion_reviewed -> None);
                })
            goal_moves;

@@ -742,7 +742,8 @@ let test_current_review_observation () =
   List.iter (fun invalid ->
       Alcotest.(check bool) "ambiguous or invalid current read" false
         (Tool_result.is_success (read (exact :: invalid))))
-    [[flag; flag]; ["include_current", `Null]; ["include_current", `String "true"]];
+    [[flag; flag]; ["include_current", `Null]; ["include_current", `String "true"];
+     [flag; "verification_id", `String "other"]; [flag; "task_id", `String "task-other"]];
   Alcotest.(check bool) "ordinary history does not load a live observation" true
     (verification_page ~config ~task_id first |> member "current_review" = `Null);
   check "independent recipient" ("submission_only", "pending", Some false) (observe first);
@@ -754,11 +755,19 @@ let test_current_review_observation () =
     ~verdict:(Masc_domain.Verdict_rejected { reason = "Capture is missing"; flaws = None });
   check "only this rejection is still with this producer" ("rejected", "returned", Some true)
     (observe ~reader:producer first);
-  let second = resubmit config ~producer ~task_id in
+  task_moved (Workspace_task.transition_task_r config ~task_id ~agent_name:producer
+                ~action:Masc_domain.Release ());
+  check "release ends the original assignment before a correction exists"
+    ("rejected", "inactive", None) (observe ~reader:producer first);
+  let successor = "builder-b" in
+  task_moved (Workspace_task.claim_task_r config ~agent_name:successor ~task_id ~auto_start:true ());
+  check "a new owner does not inherit a live rejection"
+    ("rejected", "inactive", None) (observe ~reader:successor first);
+  let second = resubmit config ~producer:successor ~task_id in
   check "a delayed rejection is history" ("rejected", "inactive", None) (observe first);
   check "the corrected report has its own review" ("submission_only", "pending", Some false)
     (observe second);
-  let final = resubmit ~reason:"Correct the capture" config ~producer ~task_id in
+  let final = resubmit ~reason:"Correct the capture" config ~producer:successor ~task_id in
   check "replaced while awaiting a verdict" ("superseded", "inactive", None) (observe second);
   decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
   check "completion leaves no active review" ("approved", "inactive", None) (observe final)

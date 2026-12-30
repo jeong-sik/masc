@@ -5,6 +5,7 @@ import {
   authSession, bumpSessionEpoch, canWriteWorkspaceContent, currentSessionEpoch, resetAuthStateForTests,
 } from '../../core/auth'
 import { rereadMountedViews } from '../../core/observer'
+import { isRecord } from '../../lib/type-guards'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ScheduleNotesPanel } from './schedule-notes-panel'
@@ -30,24 +31,29 @@ type Reply = {
   readonly error?: boolean
   readonly failureClass?: string
   readonly facts?: Readonly<Record<string, unknown>>
+  readonly envelope?: Readonly<Record<string, unknown>>
 }
 let calls: Call[]
 let respond: (call: Call) => Reply | Promise<Reply>
 
-function receipt({ data, error, failureClass, facts }: Reply) {
+function receipt({ data, error, failureClass, facts, envelope }: Reply, args: Record<string, unknown>) {
   return {
     ok: !error,
+    ...(!error ? { submission_id: args.submission_id } : {}),
     message: error ? 'No receipt' : 'Saved',
     result: {
       tool_name: 'masc_schedule_note_add', disposition: error ? 'failed' : 'completed',
-      failure_class: failureClass, data, ...facts,
+      ...(failureClass ? { failure_class: failureClass } : {}),
+      data: !error && isRecord(data) ? { schedule_instance_id: args.expected_schedule_instance_id, ...data } : data,
+      ...facts,
     },
+    ...envelope,
   }
 }
 
 beforeEach(() => {
   resetAuthStateForTests()
-  authSession.value = makeSignedInSession()
+  authSession.value = makeSignedInSession({ accountId: 'desk' })
   calls = []
   respond = () => ({ data: latest })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -55,7 +61,7 @@ beforeEach(() => {
       const call: Call = { name: 'masc_schedule_note_add', arguments: JSON.parse(String(init.body)) }
       calls.push(call)
       const reply = await respond(call)
-      return Response.json(receipt(reply), { status: reply.error ? 400 : 200 })
+      return Response.json(receipt(reply, call.arguments), { status: reply.error ? 400 : 200 })
     }
     if (!String(input).endsWith('/mcp')) return Response.json({})
     const rpc: { id: string; params: Call } = JSON.parse(String(init?.body))
@@ -134,7 +140,9 @@ it('keeps a blank note as the page boundary and shows the readable notes on both
   expect(rows[1]?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(recent.created_at * 1000).toISOString())
   expect(view.getByRole('note').closest('article')).toBe(rows[1])
   expect(view.getByText('전체 3건')).toBeTruthy()
-  expect(confirmsScheduleNote(receipt({ data: { ...saved, note: blank } }), 'meeting', blank.body)).toBe(false)
+  const input = { ...target, body: blank.body, submission_id: 'test' }
+  expect(confirmsScheduleNote(receipt({ data: { ...saved, note: blank } }, input), input,
+    makeSignedInSession({ accountId: blank.author_id, role: 'worker' }))).toBe(false)
   fireEvent.click(view.getByRole('button', { name: '이전 메모 보기' }))
   await view.findByText(earlier.body)
   expect(calls[1]?.arguments).toEqual({ ...target, before_note_id: '2' })
@@ -180,6 +188,8 @@ it.each([
   { failureClass: 'runtime_failure', refused: false },
   { failureClass: 'workflow_rejection', facts: { effect_disposition: 'effect_outcome_unknown' }, refused: false },
   { facts: { effect_disposition: 'proven_post_effect' }, refused: false },
+  { facts: { effect_disposition: 'proven_pre_effect' }, envelope: { submission_id: 'recorded' }, refused: false },
+  { facts: { effect_disposition: 'proven_pre_effect', data: saved }, refused: false },
   { facts: { effect_disposition: 'proven_pre_effect' }, refused: true },
 ])('distinguishes a refusal from an unknown outcome with identical error text %#', async ({ refused, ...metadata }) => {
   const view = openPanel()
@@ -213,6 +223,15 @@ it.each([
   { data: { error: 'Replaced' }, error: true },
   { data: saved, facts: { tool_name: 'masc_schedule_create' } },
   { data: saved, facts: { disposition: 'deferred' } },
+  { data: saved, facts: { effect_disposition: 'effect_outcome_unknown' } },
+  { data: saved, facts: { error: 'storage' } },
+  { data: saved, envelope: { error_code: 'failed' } },
+  { data: saved, envelope: { submission_id: undefined } },
+  { data: saved, envelope: { submission_id: 'another' } },
+  { data: { ...saved, schedule_instance_id: 'earlier' } },
+  { data: { ...saved, note: { ...added, author_id: 'someone else' } } },
+  { data: { ...saved, note: { ...added, author_kind: 'automated_actor' } } },
+  { data: { ...saved, error: 'rejected' } },
   { data: { ...saved, note: { ...added, schedule_id: 'another' } } },
   { data: { ...saved, note: earlier } },
   { data: { status: 'ok', blob: 'out of line' } },
@@ -386,6 +405,16 @@ it.each(['same', 'other', 'new session'])('refreshes only the still-open schedul
   }
   expect(calls.filter(call => call.name === 'masc_schedule_note_add')).toHaveLength(1)
   expect(next.value).toBe('Something else')
+})
+
+it('checks a worker note against the signed-in account and its server role', () => {
+  const input = { ...target, body: added.body, submission_id: 'mine' }
+  const worker = makeSignedInSession({ accountId: 'desk', role: 'worker' })
+  const workerNote = { ...added, author_kind: 'automated_actor' }
+  const value = receipt({ data: { ...saved, note: workerNote } }, input)
+  expect(confirmsScheduleNote(value, input, worker)).toBe(true)
+  expect(confirmsScheduleNote(value, { ...input, submission_id: 'next' }, worker)).toBe(false)
+  expect(confirmsScheduleNote(value, input, { ...worker, role: 'admin' })).toBe(false)
 })
 
 it('keeps a confirmed save distinct from a failed refresh', async () => {

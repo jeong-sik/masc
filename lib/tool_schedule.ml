@@ -2185,6 +2185,7 @@ let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
                 ok ~tool_name ~start_time
                   (`Assoc
                     [ "status", `String "ok"
+                    ; "schedule_instance_id", `String stored.schedule_instance_id
                     ; "note", Schedule_domain.schedule_note_to_yojson note
                     ; "note_count", `Int note_count
                     ])))))

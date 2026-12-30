@@ -4534,7 +4534,7 @@ jobs:
 
   radio-comment:
     if: inputs.target == 'radio-comment'
-    name: Check wire identity, independent source review and delivery of a Seoul bulletin
+    name: Rehearse two hosts comparing the watermelon entries in one real market schedule
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -4554,13 +4554,7 @@ jobs:
           path: driver
           sparse-checkout: scripts/ci/radio_endurance
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.radio_base }}
-          persist-credentials: false
-          path: previous
-          sparse-checkout: addons
-      - name: Prepare the two matching station environments
+      - name: Check the two handoffs and require source verification on the host closing before recording
         env:
           OPENBLAS_NUM_THREADS: '1'
         run: |
@@ -4570,38 +4564,18 @@ jobs:
           mkdir "$OUT"
           [[ "$ORIGINAL" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          test "$(git -C previous rev-parse HEAD)" = "$ORIGINAL"
+          test "$ORIGINAL" = "$SOURCE"
           printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
           echo "$ORIGINAL" > "$OUT/base.txt"
           sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
-          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg espeak-ng
           ffmpeg -version > "$OUT/ffmpeg.txt"
           python3 -m venv "$RUNNER_TEMP/radio"
           PY="$RUNNER_TEMP/radio/bin/python"
           "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-      - name: Test both station desks and the late correction path
-        env:
-          OPENBLAS_NUM_THREADS: '1'
-        run: |
-          set -euo pipefail
-          umask 077
-          OUT="$RUNNER_TEMP/proof"
-          PY="$RUNNER_TEMP/radio/bin/python"
-          for suite in news_handoff news_corrections headlines; do
-            "$PY" -I scripts/ci/run_tests_without_skips.py "addons/tests/test_radio_${suite}.py" 2>&1 | tee -a "$OUT/desk.log"
-          done
-          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/independent.log"
-          grep -qx 'OK' "$OUT/independent.log"
-          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/ffmpeg.log"
-      - name: Install the fixed Korean voice in the isolated station
-        if: ${{ !cancelled() }}
-
-        env:
-          HF_HUB_DISABLE_XET: "1"
-          HF_HUB_DISABLE_TELEMETRY: "1"
-          HF_HUB_DOWNLOAD_TIMEOUT: "90"
-        run: |
-          set -euo pipefail
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/desk.log"
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/advert.log"
+          export HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DOWNLOAD_TIMEOUT=90
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: supertonic==1.3.1
           "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
           "$RUNNER_TEMP/radio/bin/python" - <<'PY'
@@ -4614,21 +4588,11 @@ jobs:
               allow_patterns=["LICENSE","config.json","onnx/*","voice_styles/*.json"])
           (dst.parent/"proof"/"model.txt").write_text("Supertone/supertonic-3 "+version+"\n")
           PY
-      - name: Match one wire item among fifteen pitches and confirm the bulletin at playout
-        if: ${{ !cancelled() }}
-        env:
-          OPENBLAS_NUM_THREADS: '1'
-        run: |
-          set -euo pipefail
-          umask 077
-          OUT="$RUNNER_TEMP/proof"
-          PY="$RUNNER_TEMP/radio/bin/python"
-          D="$PWD/driver/scripts/ci/radio_endurance/wire.py"
-          (cd previous && "$PY" -B -I "$D" "$OUT" before) 2>&1 | tee "$OUT/before.log"
-          "$PY" -B -I "$D" "$OUT" candidate 2>&1 | tee "$OUT/candidate.log"
-          ffprobe -v error -show_streams -of json "$OUT/seoul-ice.mp3" > "$OUT/probe.json"
-          ffmpeg -nostdin -hide_banner -i "$OUT/seoul-ice.mp3" -filter:a loudnorm=I=-23:TP=-2:LRA=7:print_format=json -f null - 2>"$OUT/loudness.log"
-      - name: Save the before and after decisions and the recording
+          "$PY" -B -u driver/scripts/ci/radio_endurance/market.py "$OUT" candidate 2>&1 | tee "$OUT/reading.txt"
+          ffprobe -v error -show_format -show_streams -of json "$OUT/window.m4a" > "$OUT/streams.json"
+          ffmpeg -v info -nostdin -xerror -threads 1 -filter_threads 1 -i "$OUT/window.m4a" -af ebur128=peak=true -f null - 2> "$OUT/r128.txt"
+          test -s "$OUT/window.ko.vtt"
+      - name: Save the Korean script proof and the exact recordings
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

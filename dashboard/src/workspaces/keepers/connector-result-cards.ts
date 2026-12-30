@@ -24,7 +24,7 @@ import { ConnectorItemViews, useConnectorItemView } from './connector-item-views
 import { isScannableList } from './connector-scan-list'
 import { ConnectorSlackBody } from './connector-slack-body'
 import { slackEmoji } from './connector-slack-text'
-import { ActionSteps, OccurrenceChart, statusTone } from './connector-operation-views'
+import { ActionSteps, LogOutput, OccurrenceChart, statusTone } from './connector-operation-views'
 import { Artwork, FrameDiagram, RecordingRow } from './connector-studio-cards'
 import { ConnectorProperties } from './connector-properties'
 import { ConnectorLetter } from './connector-letter'
@@ -399,7 +399,9 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
           <${ConnectorItemViews} items=${result.items} service=${service} selection=${selection} inTimeline=${inTimeline}>
-            <${Cards} items=${result.items} service=${service} />
+            ${inTimeline && (service === 'railway' || service === 'datadog') && result.items.every(item => item.kind === 'log')
+              ? html`<${LogOutput} items=${result.items} pageSize=${PREVIEW_ROWS} />`
+              : html`<${Cards} items=${result.items} service=${service} />`}
           <//>
         `}
       `}

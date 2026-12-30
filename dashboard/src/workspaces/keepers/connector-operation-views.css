@@ -1,3 +1,51 @@
+.co-log {
+  min-width: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-13);
+}
+.co-log header, .co-log li > div, .co-log button {
+  display: flex;
+  gap: var(--sp-1) var(--sp-2);
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--fg-2);
+}
+.co-log header { justify-content: space-between; padding: var(--sp-2) var(--sp-3); }
+.co-log header button {
+  border-radius: var(--radius-sm);
+  color: var(--err-fg);
+  border: 1px solid var(--line-1);
+  padding-inline: var(--sp-2);
+  min-height: 32px;
+  cursor: pointer;
+}
+.co-log .connector-controls { padding: var(--sp-2) var(--sp-3); margin: 0; }
+.co-log button[aria-pressed="true"] { background: color-mix(in oklch, var(--err-fg) 12%, var(--bg-1)); border-color: currentColor; }
+.co-log ol {
+  max-height: min(24rem, 50dvh);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.co-log li { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line-1); overflow-wrap: anywhere; }
+.co-log li[data-tone="error"] { box-shadow: inset 3px 0 var(--err-fg); }
+.co-log li[data-tone="error"] strong { color: var(--err-fg); }
+.co-log li[data-tone="warn"] strong { color: var(--warn-fg); }
+.co-log li > div { font: var(--fs-12) var(--font-mono); }
+.co-log li pre {
+  margin: var(--sp-1) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg-1);
+  font: var(--fs-13) / 1.55 var(--font-mono);
+}
+.co-log :is(button, ol):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+:root[data-mobile="true"] .co-log button { min-height: var(--mobile-touch-target-min); }
+
 .co-steps, .co-chart {
   grid-column: 2 / -1;
   min-width: 0;

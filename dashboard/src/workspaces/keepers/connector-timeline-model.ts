@@ -221,6 +221,10 @@ export function matchedService(source: Pick<TimelineSource, 'connections'>, tool
 }
 
 function operationTitle(provider: string, remote: string) {
+  if (provider === 'gmail') {
+    if (remote === 'label_thread') return '대화에 라벨 추가'
+    if (remote === 'unlabel_thread') return '대화에서 라벨 제거'
+  }
   return isSlackPost(provider, remote) ? '메시지 보내기' : undefined
 }
 

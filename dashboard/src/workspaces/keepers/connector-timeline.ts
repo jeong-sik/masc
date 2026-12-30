@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
 } from 'react'
 import {
-  BellRing, ChartColumn, Columns3, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, MessagesSquare, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, ChartColumn, Columns3, PanelRightOpen, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, MessagesSquare, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
@@ -21,6 +21,7 @@ import { ConversationCard } from './connector-conversation-card'
 import { ActivityGroupRow, TurnRow } from './connector-timeline-turn'
 import { SelectionContext, useTimelineSelection } from './connector-timeline-selection'
 import { QuestionBar, TimelineQuestions } from './connector-timeline-questions'
+import { OutputLine, OutputPanel } from './connector-timeline-reader'
 import { ActivitySummaryPanel, periodLabel, type SummaryRange } from './activity-summary'
 import type { FailureRange, TimelinePeriod } from './connector-call-window'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
@@ -220,6 +221,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
   const [cursorRow, setCursorRow] = useState<string | null>(null)
+  // The panel follows a receipt even if an arriving message changes its
+  // group or rank. Closing the reader leaves the list available on phones.
+  const [reader, setReader] = useState<{ id: string | null } | null>(null)
   const [citation, setCitation] = useState<{ rowId: string } | null>(null)
   const origin = citation?.rowId ?? null
   const focusedCitation = useRef<typeof citation>(null)
@@ -455,11 +459,24 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // inserts and layout changes. Keep a neighbour for the return arrow key.
   const cursorIndex = useMemo(() => cursorRow === null ? -1 : itemForRow(ordered, cursorRow), [ordered, cursorRow])
   const sourceGroup = useMemo(() => origin === null ? -1 : itemForRow(ordered, origin), [ordered, origin])
-  const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1)
+  const browsing = reader !== null && origin === null
+  const readerIndex = useMemo(() => reader?.id ? itemForRow(ordered, reader.id) : -1, [ordered, reader?.id])
+  const extent = Math.max(limit, cursorIndex + 2, sourceGroup + 1, readerIndex + 1)
   const items = useMemo(() => ordered.slice(0, extent), [ordered, extent])
   const shown = useMemo(() => items.flatMap<TimelineRow>(item =>
     item.kind === 'row' ? [item.row] : item.rows), [items])
   const selection = useTimelineSelection(received, shown, accounts)
+  const reading = browsing && !selection.open ? ordered[readerIndex] : undefined
+  const readItem = (item: StreamItem) => {
+    selection.setOpen(false)
+    setReader({ id: leadingRow(item).id })
+  }
+  useLayoutEffect(() => {
+    if (reader?.id && readerIndex < 0) setReader({ id: null })
+  }, [reader, readerIndex])
+  useLayoutEffect(() => {
+    if (reading) start.current?.querySelector('.ct-output-line [aria-current]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [reading && reader?.id])
   const loadedIds = useMemo(() => new Set(received.map(row => row.id)), [received])
   const loadMore = useCallback(() => setLimit(n => Math.max(n, items.length) + batch), [items.length])
   const outsideSource = origin && sourceGroup < 0 ? received.find(row => row.id === origin) : undefined
@@ -577,13 +594,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       if ((event.key === ' ' || event.key === 'Enter') && item) {
         event.preventDefault()
         if (event.repeat) return
-        if (item.kind !== 'row') toggleGroup(item)
+        if (browsing) readItem(item)
+        else if (item.kind !== 'row') toggleGroup(item)
         else toggleDetail(item.row)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focused, navCount, remaining, cursorIndex, items, loadMore, origin, expanded, openReceipts])
+  }, [focused, navCount, remaining, cursorIndex, items, loadMore, origin, expanded, openReceipts, browsing])
   useLayoutEffect(() => {
     if (!openReceipts.size) return
     const kept = new Set<string>()
@@ -593,18 +611,21 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     }
     setOpenReceipts(kept)
   }, [results, openReceipts, setOpenReceipts])
-  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; expanded: ReadonlySet<string> } | null>(null)
+  const lastChoice = useRef<{ later: TimelineFilters; timeBasis: typeof timeBasis; compact: boolean; expanded: ReadonlySet<string>; reader: string | null | undefined } | null>(null)
+  const readTarget = browsing ? reading && reader ? reader.id : null : undefined
   useEffect(() => {
     const prior = lastChoice.current
-    if (!onFilter || (prior?.later === later && prior.timeBasis === timeBasis && prior.compact === compact && prior.expanded === expanded)) return
+    if (!onFilter || (prior?.later === later && prior.timeBasis === timeBasis && prior.compact === compact
+      && prior.expanded === expanded && prior.reader === readTarget)) return
     // A route change remounts this list but keeps the result reader. Hand it
     // the first matching rows once, without cancelling on each arriving page.
-    const visible = shown.filter((row): row is TimelineCall =>
-      row.flow === 'tool' && !row.summary && !folded.has(row.id) && (!compact || expanded.has(row.id)))
+    const candidates: readonly TimelineRow[] = reading ? (reading.kind === 'row' ? [reading.row] : reading.rows) : browsing ? [] : shown
+    const visible = candidates.filter((row): row is TimelineCall =>
+      row.flow === 'tool' && !row.summary && (browsing || (!folded.has(row.id) && (!compact || expanded.has(row.id)))))
     if (!prior && busy && !visible.length) return
-    lastChoice.current = { later, timeBasis, compact, expanded }
+    lastChoice.current = { later, timeBasis, compact, expanded, reader: readTarget }
     onFilter(visible)
-  }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy])
+  }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy, readTarget, reading, browsing])
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
     const observer = new IntersectionObserver(entries => {
@@ -715,11 +736,24 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
     cursor=${mode !== 'stream' && cursorRow === row.id}
     selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
-    names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
+    names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact && !browsing}
     state=${row.flow === 'tool' ? switches.get(row.source.name)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService} onTurn=${turnAction(row)}
     byOccurrence=${timeBasis === 'occurred'} remember=${remember} inKeeperColumn=${mode === 'keeper'}
     cited=${row.id === origin} open=${rowOpen(row)} toggle=${() => toggleDetail(row)} />`
+  const renderItem = (item: StreamItem, open: boolean) => {
+    if (item.kind === 'row') return renderEvent(item.row)
+    const toggle = () => browsing ? setReader({ id: null }) : toggleGroup(item)
+    if (item.kind === 'chat') return html`<${ConversationCard}
+      group=${item} services=${services} names=${accounts?.personal} personal=${personal}
+      compact=${compact && !browsing} byOccurrence=${timeBasis === 'occurred'} newestFirst=${!filters.oldest}
+      open=${open} toggle=${toggle} citedId=${origin} rowOpen=${rowOpen} onToggleRow=${toggleDetail}
+      patch=${patch} onKeeper=${onKeeper} />`
+    return html`<${item.kind === 'turn' ? TurnRow : ActivityGroupRow} group=${item} names=${accounts?.personal}
+      repeats=${repeats} open=${open} toggle=${toggle}>
+      ${open && item.rows.map(row => renderEvent(row))}
+    <//>`
+  }
   const more = remaining > 0 && html`<button type="button" className="ct-next" ref=${next} onClick=${loadMore}>
     더 보기 · ${remaining}${grouped ? '줄' : '건'} 남음
   </button>`
@@ -745,25 +779,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <div
                 data-ct-nav-index=${i}
                 data-kbd-cursor=${cursorIndex === i ? 'true' : undefined}>
-                ${item.kind === 'row' ? renderEvent(item.row) : item.kind === 'chat' ? html`
-                  <${ConversationCard}
-                    group=${item}
-                    services=${services}
-                    names=${accounts?.personal}
-                    personal=${personal}
-                    compact=${compact}
-                    byOccurrence=${timeBasis === 'occurred'}
-                    newestFirst=${!filters.oldest}
-                    open=${open}
-                    toggle=${() => toggleGroup(item)}
-                    citedId=${origin} rowOpen=${rowOpen} onToggleRow=${toggleDetail}
-                    patch=${patch}
-                    onKeeper=${onKeeper}
-                  />
-                ` : html`<${item.kind === 'turn' ? TurnRow : ActivityGroupRow} group=${item} names=${accounts?.personal}
-                  repeats=${repeats} open=${open} toggle=${() => toggleGroup(item)}>
-                  ${open && item.rows.map(row => renderEvent(row))}
-                <//>`}
+                ${browsing ? html`<${OutputLine} item=${item} current=${item === reading} names=${accounts?.personal} onOpen=${() => readItem(item)} />`
+                  : renderItem(item, open)}
               </div>
             </div>`
           })}
@@ -831,6 +848,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 const columns = input(e)
                 if (columns !== 'stream' && columns !== 'keeper' && columns !== 'account'
                   && columns !== 'service' && columns !== 'runtime') return
+                setReader(null)
                 setMode(columns)
                 preferences?.update({ columns })
               }}>
@@ -855,12 +873,18 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               </select>`}
           </div>
           ${!linked && html`<div className="ct-density" role="group" aria-label="타임라인 표시 방식">
-            <button type="button" aria-pressed=${!compact} onClick=${() => setCompact(false)}>
+            <button type="button" aria-pressed=${!browsing && !compact} onClick=${() => { setReader(null); setCompact(false) }}>
               <${PanelsTopLeft} size=${14} aria-hidden="true" /> 상세
             </button>
-            <button type="button" aria-pressed=${compact} onClick=${() => setCompact(true)}>
+            <button type="button" aria-pressed=${!browsing && compact} onClick=${() => { setReader(null); setCompact(true) }}>
               <${List} size=${15} aria-hidden="true" /> 목록
             </button>
+            ${mode === 'stream' && !origin && html`<button type="button" aria-pressed=${browsing}
+              onClick=${() => {
+                const item = items[cursorIndex] ?? items[0]
+                if (item) readItem(item)
+                else setReader({ id: null })
+              }}><${PanelRightOpen} size=${15} aria-hidden="true" /> 결과 패널</button>`}
           </div>`}
         </div>
         <div className="ct-options">
@@ -1125,6 +1149,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       } : undefined} />
     </div>
     <${TimelineQuestions} selection=${selection} view=${start} reveal=${reveal} loaded=${loadedIds} />
+    ${reading && html`<${OutputPanel} view=${start} item=${reading} selection=${selection}
+      previous=${readerIndex > 0 ? () => readItem(ordered[readerIndex - 1]!) : undefined}
+      next=${readerIndex + 1 < ordered.length ? () => readItem(ordered[readerIndex + 1]!) : undefined}
+      close=${() => setReader({ id: null })}>${renderItem(reading, true)}<//>`}
     <//>
   `
 }

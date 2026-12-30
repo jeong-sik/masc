@@ -192,6 +192,37 @@
   box-shadow: inset 3px 0 0 var(--err-fg);
 }
 
+/* A known Slack thread has a reply rail. Its first loaded message may
+   be a reply itself, so no row is promoted to the original. */
+.ct-conversation[data-service="slack"] .ct-chat-surface .ct-chat-avatar { border-radius: var(--radius-md); }
+.ct-conversation[data-service="slack"][data-context="thread"][data-open="true"] .ct-burst {
+  position: relative;
+}
+.ct-conversation[data-service="slack"][data-context="thread"][data-open="true"] .ct-burst:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(var(--sp-4) + 14px);
+  inset-block: calc(var(--sp-3) + 32px) calc(-1 * var(--sp-3) + 3px);
+  border-inline-start: 1px solid var(--line-2);
+  pointer-events: none;
+}
+.ct-conversation[data-service="discord"] .ct-burst + .ct-burst { border-block-start-color: transparent; }
+.ct-conversation[data-service="discord"] .ct-burst-speaker { color: var(--ct-svc-tint, var(--info-fg)); }
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst {
+  background: transparent;
+  border-top: 0;
+}
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst-lines {
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-xs);
+}
+.ct-conversation:is([data-service="telegram"], [data-service="imessage"]) .ct-burst[data-flow="out"] .ct-burst-lines {
+  background: var(--ct-active);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+}
+.ct-conversation[data-service="imessage"] .ct-burst[data-flow="out"] .ct-burst-head { justify-content: flex-end; }
+
 .ct-chat-avatar {
   grid-column: 1;
   grid-row: 1 / span 2;
@@ -393,6 +424,10 @@
   .ct-conv-head { gap: var(--sp-1) var(--sp-2); }
   .ct-burst { grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-0) var(--sp-2); padding: var(--sp-2) var(--sp-3); }
   .ct-chat-avatar { width: 24px; height: 24px; }
+  .ct-conversation[data-service="slack"][data-context="thread"][data-open="true"] .ct-burst:not(:last-child)::after {
+    inset-inline-start: calc(var(--sp-3) + 12px);
+    inset-block: calc(var(--sp-2) + 28px) calc(-1 * var(--sp-2) + 3px);
+  }
   .ct-conv-head .ct-conv-svc,
   .ct-conv-head .ct-keeper,
   .ct-conv-head .ct-ref,

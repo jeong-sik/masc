@@ -169,7 +169,8 @@ export function ConversationCard({
   const settingsHref = personal ? null : settingsConnectorsPath({ connector: receipt.service, keeper })
 
   return html`
-    <section className="ct-conversation" data-open=${open} aria-label=${scopeWord + ' ' + group.rows.length + '건'}>
+    <section className="ct-conversation" data-service=${receipt.service} data-context=${group.scope}
+      data-open=${open} aria-label=${scopeWord + ' ' + group.rows.length + '건'}>
       <header className="ct-conv-head">
         <${TimelineStamp} rows=${group.rows} />
         <button type="button" className="ct-conv-svc" data-provider=${service}

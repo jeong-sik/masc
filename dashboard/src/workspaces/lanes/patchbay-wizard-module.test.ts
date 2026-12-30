@@ -90,13 +90,26 @@ describe('the module that the wizard writes to', () => {
       const refresh = vi.fn()
       const wire = vi.fn()
       const select = vi.fn()
+      let published: { file_name: string; source_path: string; source_text: string; installation_id: string } | undefined
       globalThis.fetch = async (input, init) => {
         const url = String(input)
-        if (init?.method !== 'POST') return jsonResponse({}, 404)
+        if (init?.method !== 'POST') {
+          if (published && url.endsWith(`?source_path=${encodeURIComponent(published.source_path)}`)) {
+            return jsonResponse({
+              ...published, source_revision: 'b'.repeat(64), enabled: true, run_id: 'default',
+              binding: { sources: [] }, webhook_ports: edited.ports, validation: { valid: true, messages: [] },
+            })
+          }
+          return jsonResponse({}, 404)
+        }
         writes.push(url)
         if (url.endsWith('/declaration/edit')) return edited.edit(init)
         if (!url.endsWith('/declaration')) return jsonResponse({}, 400)
         const body = JSON.parse(String(init.body))
+        published = {
+          file_name: body.file_name, source_path: `/cfg/lane-addons/${body.file_name}`,
+          source_text: body.source_text, installation_id: body.file_name.slice(0, -5),
+        }
         return jsonResponse({
           document: issue === 'withheld' ? null : {
             file_name: body.file_name, source_path: `/cfg/lane-addons/${body.file_name}`,
@@ -114,8 +127,10 @@ describe('the module that the wizard writes to', () => {
           application: 'pending_reconciliation',
         })
       }
-      const view = render(html`<${PatchbayTriggerWizard} declarations=${[]} keepers=${['maker']} groups=${[]}
-        onSelectInstallation=${select} onRefreshAll=${refresh} onWireCable=${wire} />`)
+      const wizard = (declarations: readonly WebhookDeclarationInventory[]) =>
+        html`<${PatchbayTriggerWizard} declarations=${declarations} keepers=${['maker']} groups=${[]}
+          onSelectInstallation=${select} onRefreshAll=${refresh} onWireCable=${wire} />`
+      const view = render(wizard([]))
       await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp')) })
       await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
       expect(writes).toEqual(['/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration'])
@@ -123,6 +138,21 @@ describe('the module that the wizard writes to', () => {
       expect(select).not.toHaveBeenCalled()
       expect(refresh).toHaveBeenCalled()
       expect(view.queryByTestId('pb-trigger-wizard-step2')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-choice-sig-udp')).toBeNull()
+      const verify = () => act(async () => { fireEvent.click(view.getByRole('button', { name: '저장한 선언 확인' })) })
+      await verify()
+      expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+      if (!published) throw new Error('expected the first write to publish a declaration')
+      view.rerender(wizard([{
+        ...multiPortWebhookDecl,
+        installationId: published.installation_id, fileName: published.file_name, sourcePath: published.source_path,
+        sourceRevision: 'b'.repeat(64),
+      }]))
+      await verify()
+      expect(view.getByTestId('pb-wiz-observed').textContent).toContain(published.installation_id)
+      expect(select).toHaveBeenCalledWith(published.installation_id)
+      expect(wire).not.toHaveBeenCalled()
+      expect(writes).toEqual(['/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration'])
     },
   )
 

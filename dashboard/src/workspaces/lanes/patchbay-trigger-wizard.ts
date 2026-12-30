@@ -19,7 +19,10 @@ import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import {
   checkDraft,
   connectTrigger,
+  observePendingTrigger,
+  type CheckedDraft,
   type HeldKeys,
+  type PendingTrigger,
   type WizardCompletion,
   type WizardRefusal,
   type WizardSurroundings,
@@ -67,6 +70,8 @@ export interface PatchbayTriggerWizardProps {
 type Step =
   | { readonly at: 'pick'; readonly notice: string | null }
   | { readonly at: 'form'; readonly start: WizardDraft; readonly refusal: WizardRefusal | null }
+  | { readonly at: 'pending'; readonly pending: PendingTrigger; readonly checked: CheckedDraft; readonly notice: string }
+  | { readonly at: 'observed'; readonly installationId: string; readonly bindingId: string; readonly tab: 'webhooks' | 'signals' }
   | { readonly at: 'done'; readonly completion: WizardCompletion; readonly held: HeldKeys }
 
 export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
@@ -164,6 +169,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           startOver(result.notice)
           refresh()
           return
+        case 'pending':
+          setStep({ at: 'pending', pending: result, checked: checked.value, notice: result.notice })
+          refresh()
+          return
         case 'connected':
           finish(result.completion, result.held)
       }
@@ -250,6 +259,42 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           onBack=${() => backToCatalog()}
           onStartOver=${backToCatalog}
         />
+      `
+    case 'pending': {
+      const { pending, checked } = step
+      const check = () => connection.run(checked.draft.choice.id, async (wanted) => {
+        const epoch = currentSessionEpoch()
+        const observed = await observePendingTrigger(pending, checked, latest.current.inventory)
+        if (!wanted() || !isEpochCurrent(epoch)) return
+        if (!observed) {
+          refresh()
+          setStep({ ...step, notice: '요청한 선언을 아직 확인하지 못했습니다. 모듈 목록을 새로 읽는 중입니다.' })
+          return
+        }
+        latest.current.props.onSelectInstallation(pending.installationId)
+        setStep({
+          at: 'observed', installationId: pending.installationId, bindingId: checked.webhookId,
+          tab: checked.draft.choice.signalKind === undefined ? 'webhooks' : 'signals',
+        })
+      })
+      return html`
+        <section data-testid="pb-wiz-pending">
+          <p role="status">${step.notice}</p>
+          <p>${pending.installationId} / ${checked.webhookId}</p>
+          <button type="button" disabled=${busy} onClick=${() => void check()}>저장한 선언 확인</button>
+        </section>
+      `
+    }
+    case 'observed':
+      return html`
+        <section data-testid="pb-wiz-observed">
+          <p role="status">${step.installationId} / ${step.bindingId} 선언을 확인했습니다.</p>
+          <p>이 모듈에서 서명 키와 Patchbay 연결을 확인하세요.</p>
+          ${props.onOpenAdvancedTab && html`
+            <button type="button" onClick=${() => props.onOpenAdvancedTab?.(step.tab)}>기존 트리거 설정 열기</button>
+          `}
+          <button type="button" onClick=${() => backToCatalog()}>트리거 목록</button>
+        </section>
       `
     case 'done':
       return html`

@@ -91,7 +91,17 @@ export interface WizardRefusal {
   readonly advanced: boolean
 }
 
+type TriggerWrite = Exclude<DeclarationWrite, { readonly mode: 'remove' }>
+
+export interface PendingTrigger {
+  readonly change: TriggerWrite
+  readonly installationId: string
+  readonly runId: string
+  readonly notice: string
+}
+
 export type ConnectResult =
+  | ({ readonly kind: 'pending' } & PendingTrigger)
   | { readonly kind: 'connected'; readonly completion: WizardCompletion; readonly held: HeldKeys }
   /** Nothing was saved. `reread`: the inventory is out of date. */
   | { readonly kind: 'refused'; readonly refusal: WizardRefusal; readonly reread: boolean }
@@ -247,6 +257,7 @@ function newDeclarationToml(id: string, runId: string, choice: WizardTriggerChoi
 
 interface Saved {
   readonly kind: 'saved'
+  readonly change: TriggerWrite
   readonly document: DeclarationDocument
   readonly installationId: string
   readonly runId: string
@@ -265,7 +276,9 @@ async function edited(
   return result.error.stale ? dropped(false) : refused(`${what} 실패: ${result.error.message}`)
 }
 
-async function saveTrigger(change: DeclarationWrite, what: string, wanted: () => boolean) {
+async function saveTrigger(
+  change: TriggerWrite, installationId: string, runId: string, what: string, wanted: () => boolean,
+): Promise<Saved | Stopped> {
   const result = await writeDeclaration(change)
   if (!wanted() || result.kind === 'stale') return dropped(result.kind !== 'refused' && result.kind !== 'stale')
   if (result.kind === 'refused') {
@@ -273,8 +286,8 @@ async function saveTrigger(change: DeclarationWrite, what: string, wanted: () =>
   }
   // The server may already have published the change. Stop before installing
   // a key or attaching a cable to an unverified declaration.
-  if (result.kind !== 'confirmed') return { kind: 'start_over' as const, notice: result.message }
-  return { kind: 'written' as const, document: result.document }
+  if (result.kind !== 'confirmed') return { kind: 'pending', change, installationId, runId, notice: result.message }
+  return { kind: 'saved', change, document: result.document, installationId, runId }
 }
 
 /** One write makes the module with its trigger in it, so a failure leaves no empty module behind. */
@@ -294,11 +307,10 @@ async function createModule(
     '연결 구성', wanted,
   )
   if (text.kind !== 'text') return text
-  const written = await saveTrigger(
+  return saveTrigger(
     { mode: 'create', fileName: `${installationId}.toml`, sourceText: text.text },
-    '트리거 모듈 생성', wanted,
+    installationId, runId, '트리거 모듈 생성', wanted,
   )
-  return written.kind === 'written' ? { kind: 'saved', document: written.document, installationId, runId } : written
 }
 
 /** Adds the trigger to a module, switching the module on when it is off. */
@@ -331,10 +343,34 @@ async function addToModule(
     text, { kind: 'add_webhook', webhookId: checked.webhookId, webhook: checked.spec }, '연결 추가', wanted,
   )
   if (added.kind !== 'text') return added
-  const written = await saveTrigger({ mode: 'save', from: current, sourceText: added.text }, '선언 저장', wanted)
-  return written.kind === 'written'
-    ? { kind: 'saved', document: written.document, installationId: installation.installationId, runId: installation.runId }
-    : written
+  return saveTrigger(
+    { mode: 'save', from: current, sourceText: added.text },
+    installation.installationId, installation.runId, '선언 저장', wanted,
+  )
+}
+
+/** Reconciliation observes the original write without attempting another mutation. */
+export async function observePendingTrigger(
+  pending: PendingTrigger, checked: CheckedDraft, inventory: WizardInventory,
+): Promise<boolean> {
+  const { change, installationId, runId } = pending
+  const fileName = change.mode === 'create' ? change.fileName : change.from.fileName
+  const path = change.mode === 'save' ? change.from.sourcePath : inventory.declarations.find(
+    declaration => declaration.installationId === installationId && declaration.fileName === fileName,
+  )?.sourcePath
+  if (path === undefined) return false
+
+  const read = await readDeclaration(path)
+  if (!read.ok) return false
+  const document = read.value
+  const { spec, webhookId } = checked
+  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
+  return document.fileName === fileName && document.installationId === installationId
+    && document.sourceText === change.sourceText && document.runId === runId
+    && document.enabled === true && document.messages.length === 0
+    && document.webhookPorts?.some(binding =>
+      binding.id === webhookId && binding.direction === spec.direction && binding.port === port,
+    ) === true
 }
 
 /** The rack around the wizard. */
@@ -384,7 +420,9 @@ export async function connectTrigger(
     || (document.installationId !== undefined && document.installationId !== installationId)
     || (document.webhookPorts !== null && !document.webhookPorts.some(binding =>
       binding.id === webhookId && binding.direction === spec.direction && binding.port === port))
-    || (installation && document.sourcePath !== installation.sourcePath) || replaced()) return startOver()
+    || (installation && document.sourcePath !== installation.sourcePath) || replaced()) {
+    return { kind: 'pending', change: saved.change, installationId, runId, notice: BINDING_CHANGED }
+  }
 
   say('3/4 서명 키 등록 중...')
   const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key)

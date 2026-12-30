@@ -184,7 +184,7 @@ it('discards a private response after cancellation and revocation of administrat
 
 it('looks up the same receipt if a successful response never finishes sending its body', async () => {
   const stalled = Response.json({})
-  const reading = vi.spyOn(stalled, 'json').mockImplementation(() => new Promise<never>(() => {}))
+  const reading = vi.spyOn(stalled, 'text').mockImplementation(() => new Promise<never>(() => {}))
   server(({ args }) => args.operation === 'plan_opinion' ? opinion()
     : args.operation === 'request' ? stalled : confirmation(args))
   render(workshop())

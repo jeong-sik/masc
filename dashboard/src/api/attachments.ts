@@ -21,7 +21,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../core/auth'
-import { classifyHttpError, type ApiError } from '../core/transport'
+import { classifyHttpError, readWriteJson, type ApiError } from '../core/transport'
 import {
   appendAttachmentQuery,
   attachmentUrlForId,
@@ -500,7 +500,7 @@ export async function uploadAttachment(
     const ct = response.headers.get('content-type') ?? ''
     try {
       parsedBody = ct.includes('application/json') || ct === ''
-        ? await response.json()
+        ? await readWriteJson(response)
         : await response.text()
     } catch {
       parsedBody = null

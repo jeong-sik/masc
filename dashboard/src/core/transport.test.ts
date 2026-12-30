@@ -12,6 +12,7 @@ import {
   apiGet,
   apiGetV2,
   apiMutate,
+  streamRefusal,
   unwrapOkData,
   unwrapV2Envelope,
 } from './transport'
@@ -99,6 +100,31 @@ describe('core/transport', () => {
     if (res.ok) expect(res.value.applied).toBe(true)
     expect(seenAuthHeaders).toEqual([undefined, undefined])
     expect(seenCsrfHeaders).toEqual(['csrf-r1', 'csrf-r2'])
+  })
+
+  it('does not retry a mutation or a stream on competing refusal codes', async () => {
+    const conflict = () => new Response('{"error":{"code":"forbidden","c\\u006fde":"csrf_invalid"}}', {
+      status: 403, headers: { 'Content-Type': 'application/json' },
+    })
+    authSession.value = makeSignedInSession({ accountId: 'acct-1', csrfToken: 'old' })
+    let posts = 0
+    let tokenReads = 0
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (String(input).endsWith('/auth/session')) {
+        tokenReads++
+        return jsonResponse({ user_id: 'acct-1', csrf_token: 'fresh' })
+      }
+      if (String(input).endsWith('/api/v1/auth/whoami')) {
+        return jsonResponse({ principal: { kind: 'human', id: 'acct-1' }, role: 'admin' })
+      }
+      if (init?.method === 'POST') posts++
+      return conflict()
+    }
+    const answer = await apiMutate('POST', '/api/v1/operator/action', {}, { fetchImpl })
+    expect(answer).toMatchObject({ ok: false, error: { kind: 'forbidden', code: null } })
+    expect(await streamRefusal(conflict())).toMatchObject({ kind: 'forbidden', code: null })
+    expect(tokenReads).toBe(0)
+    expect(posts).toBe(1)
   })
 
   it('does NOT refresh CSRF or retry on ordinary RBAC 403 forbidden or unchanged CSRF token', async () => {
@@ -708,12 +734,18 @@ describe('core/transport', () => {
     ])
   })
 
-  it('does not coalesce post-mutation GET onto a pre-mutation flight or poison ETag cache', async () => {
+  it.each(['confirmed', 'duplicate', 'lost'] as const)('starts a fresh GET after a %s reply', async outcome => {
     let resolvePre!: (res: Response) => void
     let getCalls = 0
     const seenIfNoneMatch: Array<string | null> = []
     const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') {
+        if (outcome === 'lost') return Promise.reject(new TypeError('connection closed'))
+        if (outcome === 'duplicate') {
+          return Promise.resolve(new Response('{"ok":true,"data":[{"saved":false,"saved":true}]}', {
+            status: 201, headers: { 'Content-Type': 'application/json' },
+          }))
+        }
         return Promise.resolve(jsonResponse({ ok: true }))
       }
       getCalls += 1
@@ -739,13 +771,14 @@ describe('core/transport', () => {
     const mutRes = await apiMutate('POST', '/api/v1/dashboard/gate/mutate', {}, {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    expect(mutRes.ok).toBe(true)
+    if (outcome === 'confirmed') expect(mutRes.ok).toBe(true)
+    else expect(mutRes).toMatchObject({ ok: false, error: { kind: outcome === 'lost' ? 'network' : 'decode' } })
 
-    // Post-mutation GET must start a fresh flight (must NOT coalesce onto preGet)
-    const postGet = await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
+    const post = apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
     expect(getCalls).toBe(2)
+    const postGet = await post
     expect(postGet.ok).toBe(true)
     if (postGet.ok) expect(postGet.value.rev).toBe(2)
 

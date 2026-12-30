@@ -126,6 +126,10 @@
   opacity: 0.5;
 }
 
+:where(:root[data-mobile="true"]) .lk-unplug {
+  min-height: var(--mobile-touch-target-min);
+}
+
 @media (pointer: coarse) {
   .lk-unplug {
     min-height: 44px;

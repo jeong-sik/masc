@@ -101,7 +101,10 @@
   background: color-mix(in oklch, var(--pb-blue) 5%, transparent);
 }
 .pb-run-events li[data-follow-up] > span { color: var(--pb-blue); }
-.pb-run-events time { color: var(--pb-muted); }
+.pb-run-events time {
+  color: var(--pb-muted);
+  font-variant-numeric: tabular-nums;
+}
 .pb-run-events code { color: var(--pb-ink); font-size: inherit; white-space: normal; }
 .pb-run-events a { color: var(--pb-blue); text-decoration: underline; }
 

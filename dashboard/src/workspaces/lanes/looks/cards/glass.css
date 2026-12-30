@@ -174,7 +174,7 @@
 
 .lk-card[data-kind="ask"] .lk-press:not(:disabled) {
   border-radius: 21px 24px 20px 25px / 23px 20px 24px 21px;
-  background: radial-gradient(circle at 32% 24%, oklch(0.66 0.2 24), oklch(0.46 0.19 22) 46%, oklch(0.33 0.14 20));
+  background: radial-gradient(circle at 32% 24%, oklch(0.51 0.19 23), oklch(0.46 0.19 22) 46%, oklch(0.33 0.14 20));
   box-shadow: inset 0 0 0 3px oklch(0.36 0.15 20 / 0.55), inset 0 2px 3px oklch(0.85 0.12 30 / 0.6), 0 3px 7px oklch(0.2 0.08 25 / 0.5);
   color: oklch(0.96 0.04 70);
 }

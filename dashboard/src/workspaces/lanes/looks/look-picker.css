@@ -119,3 +119,11 @@
 .lk-look[aria-pressed="true"] > span {
   color: var(--lk-accent);
 }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .lk-looks {
+    background: var(--bg-0);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

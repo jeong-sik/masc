@@ -1076,6 +1076,31 @@ describe('MarkdownContent collapsible long code blocks', () => {
       }
     }
   })
+
+  it('wraps raw HTML tables in a keyboard-accessible markdown-table-scroll without double-wrapping nested tables', () => {
+    for (const documentMode of [false, true]) {
+      const container = window.document.createElement('div')
+      try {
+        render(h(MarkdownContent, {
+          document: documentMode,
+          text: '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td><table><tbody><tr><td>nested</td></tr></tbody></table></td></tr></tbody></table>',
+        }), { container })
+
+        const scrollBoxes = container.querySelectorAll('div.markdown-table-scroll')
+        expect(scrollBoxes).toHaveLength(1)
+        const scrollBox = scrollBoxes[0]!
+        expect(scrollBox.getAttribute('tabindex')).toBe('0')
+        expect(scrollBox.getAttribute('role')).toBe('region')
+        expect(scrollBox.getAttribute('aria-label')).toBe('표')
+        expect(scrollBox.firstElementChild?.tagName).toBe('TABLE')
+        const nestedTable = scrollBox.querySelector('td > table')
+        expect(nestedTable).not.toBeNull()
+        expect(nestedTable?.parentElement?.tagName).toBe('TD')
+      } finally {
+        render(null, { container })
+      }
+    }
+  })
 })
 
 describe('MarkdownContent Korean / CJK range tilde, backtick, and emphasis handling', () => {

@@ -320,6 +320,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: var(--fs-11);
   color: var(--fg-3);

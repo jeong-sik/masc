@@ -180,7 +180,7 @@ export function ConversationCard({
         </button>
         ${channelLabel && html`
           <span className="ct-conv-sep" aria-hidden="true">/</span>
-          <span className="ct-conv-channel"><bdi>#${channelLabel}</bdi></span>
+          <span className="ct-conv-channel" title=${`#${channelLabel}`}><bdi>#${channelLabel}</bdi></span>
         `}
         <span className="ct-conv-scope" data-scope=${group.scope}>${actionLabel}</span>
         <button type="button" className="ct-keeper" aria-label=${keeperLabel + ' Keeper만 보기'}

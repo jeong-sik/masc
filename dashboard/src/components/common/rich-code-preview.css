@@ -436,6 +436,7 @@
   background: var(--bg-1);
   border: 1px solid var(--line-1);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   color: var(--fg-1);
 }
 
@@ -861,6 +862,7 @@
   background: color-mix(in oklch, var(--brass-1) 12%, var(--bg-2));
 }
 
+.rich-code-card > .rich-code-pre,
 .rich-code-pre {
   margin: 0;
   padding: var(--sp-2) 0;

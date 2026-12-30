@@ -41,13 +41,14 @@
 /* Phones and study rounds use the whole card: the choice button covers the card
    (its ::after, so the card stays the button's), and its label reads as the
    card's title instead of a pill inside a box. A link in the description stays
-   above the cover and opens. */
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card {
+   above the cover and opens. Scoped away from .lk-ask so 14-Look Ask cards keep
+   their own polarity, padding, and selected styling on mobile. */
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card {
   position: relative;
   padding-block: 0 var(--sp-2);
 }
 
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card > .wk-chip {
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card > .wk-chip {
   position: static;
   align-self: stretch;
   justify-content: flex-start;
@@ -60,28 +61,28 @@
   touch-action: manipulation;
 }
 
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card > .wk-chip::after {
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card > .wk-chip::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
 }
 
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card a {
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card a {
   position: relative;
   z-index: 1;
 }
 
 /* A choice with no description is its label's row alone. */
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card:not(:has(> .wk-prose)) {
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card:not(:has(> .wk-prose)) {
   padding-bottom: 0;
 }
 
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card[data-selected="true"] {
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card[data-selected="true"] {
   border-color: var(--selection-border);
   background-color: var(--selection-bg);
 }
 
-:is(.ap-shell[data-mobile="true"], .study-question-body) .wk-ask-choice-card:has(> .wk-chip:active:not(:disabled)) {
+:where(:root[data-mobile="true"] :not(.lk-ask), .ap-shell[data-mobile="true"] :not(.lk-ask), .study-question-body) > :where(.wk-section) .wk-ask-choice-card:has(> .wk-chip:active:not(:disabled)) {
   background: color-mix(in oklch, var(--fg-1) 6%, var(--bg-1));
 }

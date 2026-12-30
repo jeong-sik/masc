@@ -13,6 +13,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 const enhanceRichCode = vi.hoisted(() => vi.fn(() => () => {}))
 vi.mock('./rich-code-preview', () => ({ enhanceRichCode }))
 
+import { clearLinkPreviewCache } from '../../api/link-previews'
 import { MarkdownContent, type LinkRewrite } from './markdown-renderer'
 
 /** Runs `read` in the layout phase of each commit. */
@@ -83,6 +84,8 @@ it('hydrates standalone external links through the member session and restores t
     act(() => { render(html`<${MarkdownContent} text=${text} document />`, { container }) })
     const card = () => container.querySelector('a.masc-link-preview')
     await vi.waitFor(() => expect(card()).not.toBeNull())
+    expect(container.querySelector('.markdown-content > p > a.masc-link-preview')).toBe(card())
+    expect(container.querySelector('.masc-link-preview-slot a.masc-link-preview')).toBeNull()
     expect(card()?.getAttribute('href')).toBe(`${source}#login`)
     expect(card()?.querySelector('strong')?.textContent).toBe(title)
     expect(card()?.querySelector('b')).toBeNull()
@@ -97,6 +100,41 @@ it('hydrates standalone external links through the member session and restores t
   } finally {
     act(() => { render(null, { container }) })
     resetAuthStateForTests()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('mounts chat link previews inside .masc-link-preview-slot so chat and document CSS selectors stay disjoint', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const source = 'https://example.org/chat-card'
+  vi.stubGlobal('fetch', vi.fn(async () =>
+    Response.json({
+      previews: {
+        [source]: {
+          url: source,
+          title: 'Chat Preview Title',
+          description: 'Chat summary',
+          site_name: 'example.org',
+          image_url: null,
+        },
+      },
+      errors: {},
+    }),
+  ))
+  try {
+    act(() => { render(html`<${MarkdownContent} text=${source} linkPreviews />`, { container }) })
+    await vi.waitFor(() => expect(container.querySelector('.masc-link-preview-slot a.masc-link-preview')).not.toBeNull())
+    const chatCard = container.querySelector('.masc-link-preview-slot a.masc-link-preview')
+    expect(chatCard?.getAttribute('href')).toBe(source)
+    expect(container.querySelector('.masc-link-preview-slot > a.masc-link-preview')).toBeNull()
+    expect(container.querySelector('.masc-link-preview-slot .masc-link-preview-text > .masc-link-preview-title')?.textContent)
+      .toBe('Chat Preview Title')
+    expect(container.querySelector('.markdown-content > p > a.masc-link-preview')).toBeNull()
+  } finally {
+    act(() => { render(null, { container }) })
+    container.remove()
+    clearLinkPreviewCache()
     vi.unstubAllGlobals()
   }
 })

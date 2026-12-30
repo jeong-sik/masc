@@ -114,13 +114,14 @@ function DelegateSummary({ info, tool, statusLabel, tone }: {
   const source = info.prompt
     ?? (info.operationCount > 1 ? `대상 ${info.operationCount}건` : null)
     ?? info.operationId
+  const preview = source ? summarizeCompact(source.slice(0, DELEGATE_SOURCE_CHARS), SUMMARY_CHARS) : null
   return html`
     <summary className="kp-block-summary">
       <span className="kp-pill" data-tone="brass">${delegateTitle(info)}</span>
       <span className="kp-pill" data-tone=${tone}>
         ${status}${tool.duration ? ` · ${tool.duration}` : ''}
       </span>
-      ${source && html`<span className="kp-block-preview">${summarizeCompact(source.slice(0, DELEGATE_SOURCE_CHARS), SUMMARY_CHARS)}</span>`}
+      ${preview && html`<span className="kp-block-preview" title=${preview}>${preview}</span>`}
     </summary>
   `
 }
@@ -308,6 +309,9 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
   const connector = isOpen ? connectors.get(tool) : undefined
   const original = sections(isPreview ? '결과 미리보기' : '결과 (Result)', reference)
   const hasOwnFiles = connector?.result?.kind !== 'attachments' && !!tool.attachments && tool.attachments.length > 0
+  const preview = template
+    ? tool.name
+    : summarizePayloadLine(args ?? result ?? tool.progressLabel ?? statusMeta.label, SUMMARY_CHARS)
   return html`
     <${KeptDetails}
       detailsKey=${cardKey} open=${isOpen} expansion=${expansion} onToggled=${onToggled}
@@ -321,8 +325,8 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
         <span className="kp-pill" data-tone=${statusMeta.tone}>
           ${tool.progressLabel ?? statusMeta.label}${tool.duration ? ` · ${tool.duration}` : ''}
         </span>
-        <span className="kp-block-preview">
-          ${template ? tool.name : summarizePayloadLine(args ?? result ?? tool.progressLabel ?? statusMeta.label, SUMMARY_CHARS)}
+        <span className="kp-block-preview" title=${preview}>
+          ${preview}
         </span>
       </summary>
       <div className="kp-block-content">
@@ -383,7 +387,7 @@ export function ToolActivityGroup({ item, cards, mark }: {
       >
         <summary className="kp-activity-group-summary">
           <span className="kp-pill" data-tone="info">도구 활동 · ${item.toolBlocks.length}건</span>
-          <span className="kp-block-preview">${item.toolSummary}</span>
+          <span className="kp-block-preview" title=${item.toolSummary}>${item.toolSummary}</span>
         </summary>
         <div className="kp-hierarchy-rail">
           ${item.entries.map(({ blocks, msg }) => html`

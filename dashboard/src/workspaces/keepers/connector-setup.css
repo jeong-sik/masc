@@ -101,6 +101,16 @@
 .cs-keeper a { color: var(--info-fg); background: var(--info-soft); border-color: var(--info-border); }
 .cs-keeper button:disabled { opacity: .6; cursor: default; }
 .cs-empty { flex-direction: column; padding-top: var(--sp-5); color: var(--fg-2); }
+:where(:root[data-mobile="true"]) {
+  .cs-title button,
+  .cs-groups button,
+  .cs-empty button {
+    min-height: var(--mobile-touch-target-min);
+  }
+  .cs-title button {
+    min-width: var(--mobile-touch-target-min);
+  }
+}
 @media (max-width: 36rem) {
   .cs-overlay { align-items: end; }
   .cs-panel { width: 100%; height: 94dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }

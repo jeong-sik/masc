@@ -136,6 +136,7 @@ export function useWizardWiring(input: {
         case 'already_exists':
           sync.readNow()
           return { ok: false, message: say.idTaken(res.value.id) }
+        case 'revision_conflict':
         case 'validation_failure':
         case 'authority_denied':
         case 'walk_refused':

@@ -393,17 +393,16 @@ describe('what stops a save', () => {
     expect(read().patches[0]?.revision).toBe('a@2')
   })
 
-  it('does not call an invalid flow a change elsewhere', async () => {
-    const { moves, said, savePatch, write, settled } = desk([flow('a', [line('one', DRAFT, inbox('lee'))])])
-    savePatch.mockResolvedValueOnce(ok({ kind: 'validation_failure', reason: 'loop' }))
+  it('keeps the actual refusal when another write lands before the reread', async () => {
+    const { moves, said, savePatch, write, lines, settled } = desk([flow('a', [line('one', DRAFT, inbox('lee'))])])
+    savePatch.mockImplementationOnce(async () => {
+      write(flow('a', [line('one', DRAFT, inbox('park'))]))
+      return ok({ kind: 'validation_failure', reason: 'loop' })
+    })
     moves.connect({ kind: 'flow', id: 'a' }, 'kim')
     await settled()
-    const invalid = said()?.text
-    moves.dismissWords(said()?.id ?? 0)
-    write(flow('a', []))
-    moves.connect({ kind: 'flow', id: 'a' }, 'kim')
-    await settled()
-    expect(said()?.text).not.toBe(invalid)
+    expect(lines('a')).toEqual([['one', DRAFT, inbox('park'), 'NOW']])
+    expect(said()).toMatchObject({ tone: 'refused', why: 'loop', undo: null })
   })
 
   it('counts a save whose answer was lost as done when the flow that is read holds it', async () => {
@@ -418,18 +417,18 @@ describe('what stops a save', () => {
     expect(said()?.undo).not.toBeNull()
   })
 
-  it('does not say a save failed when neither its answer nor the flows can be read', async () => {
+  it('keeps a transport error separate from an unreadable result', async () => {
     const { moves, said, savePatch, cutOff, settled } = desk([flow('a', [line('one', DRAFT, inbox('lee'))])])
     const lost = { ok: false, error: { kind: 'network', status: null, code: null, message: 'lost', retryable: true } } as const
     savePatch.mockResolvedValue(lost)
     moves.connect({ kind: 'flow', id: 'a' }, 'kim')
     await settled()
-    const known = said()?.text
+    expect(said()).toMatchObject({ tone: 'refused', why: lost.error.message, undo: null })
     moves.dismissWords(said()?.id ?? 0)
     cutOff()
     moves.connect({ kind: 'flow', id: 'a' }, 'kim')
     await settled()
-    expect(said()?.text).not.toBe(known)
+    expect(said()).toMatchObject({ tone: 'refused', why: null, undo: null })
   })
 
   it('says nothing to the person who signed in meanwhile', async () => {

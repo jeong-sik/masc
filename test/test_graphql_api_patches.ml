@@ -20,6 +20,7 @@ let test_patchbay_save_create_only () =
           __typename
           ... on SavePatchSuccess { patch { id name revision } }
           ... on PatchAlreadyExists { id }
+          ... on PatchRevisionConflict { id }
           ... on PatchValidationFailure { reason }
           ... on PatchAuthorityDenied { reason }
         }
@@ -84,11 +85,15 @@ let test_patchbay_save_create_only () =
   let refused label result =
     Alcotest.(check string) label "PatchValidationFailure" (typename result)
   in
+  let conflict ~id label result =
+    Alcotest.(check string) label "PatchRevisionConflict" (typename result);
+    Alcotest.(check string) "conflicting document" id (gql_string (gql_member "id" result))
+  in
   refused "create and replace are incompatible" (edit ~create_only:true first "Both");
   let concurrent = edit first "Concurrent" in
   Alcotest.(check string) "replace the revision read" "SavePatchSuccess" (typename concurrent);
   let revised = stored "patch-1" in
-  refused "a stale tab cannot replace the file" (edit first "Old");
+  conflict ~id:"patch-1" "a stale tab cannot replace the file" (edit first "Old");
   Alcotest.(check string) "the other edit survives" revised (stored "patch-1");
   let delete id expected_revision =
     exec_ok ~config ~caller:admin
@@ -99,18 +104,19 @@ let test_patchbay_save_create_only () =
             __typename
             ... on DeletePatchSuccess { id }
             ... on PatchNotFound { id }
+            ... on PatchRevisionConflict { id }
             ... on PatchValidationFailure { reason }
           }
         }|}
     |> gql_member "data" |> gql_member "deletePatch"
   in
-  refused "stale confirmation cannot delete" (delete "patch-1" (revision first));
+  conflict ~id:"patch-1" "stale confirmation cannot delete" (delete "patch-1" (revision first));
   Alcotest.(check string) "preserved for the other tab" revised (stored "patch-1");
   Alcotest.(check string) "delete the version shown" "DeletePatchSuccess"
     (typename (delete "patch-1" (revision concurrent)));
   Alcotest.(check string) "a repeated delete finds no file" "PatchNotFound"
     (typename (delete "patch-1" (revision concurrent)));
-  refused "a deleted file stays deleted" (edit concurrent "Recreated");
+  conflict ~id:"patch-1" "a deleted file stays deleted" (edit concurrent "Recreated");
   Alcotest.(check bool) "no resurrection" false (Sys.file_exists (patch_path "patch-1"));
   (* Without the flag, and with it false, the same id is replaced as before. *)
   let replaced = run_save ~id:"patch-1" ~toml:(toml_named "Replaced") () in
@@ -139,7 +145,7 @@ let test_patchbay_save_create_only () =
       write_raw (patch_path "patch-2") original;
       let repair toml = run_save ~id:"patch-2" ~toml () in
       let fixed = toml_named "Fixed" in
-      refused "unreadable file no longer matches" (delete "patch-2" (revision first));
+      conflict ~id:"patch-2" "unreadable file no longer matches" (delete "patch-2" (revision first));
       Alcotest.(check string) "no deletion without a match" original (stored "patch-2");
       refused "unknown rules cannot be discarded by omission" (repair fixed);
       Alcotest.(check string) "preserved for repair" original (stored "patch-2");
@@ -1578,7 +1584,7 @@ let test_patch_changes_name_who_made_them () =
   in
   Alcotest.(check (list string)) "what each caller is answered"
     [ "SavePatchSuccess"; "PatchAuthorityDenied"; "PatchValidationFailure"
-    ; "PatchValidationFailure"; "PatchAuthorityDenied"; "PatchValidationFailure"
+    ; "PatchValidationFailure"; "PatchAuthorityDenied"; "PatchRevisionConflict"
     ; "DeletePatchSuccess"; "PatchNotFound"
     ]
     answers;

@@ -38,6 +38,7 @@ val walk_refusal_view : Patchbay_wiring.refusal -> walk_refusal_view
 type save_patch_outcome =
   | Save_patch_ok of Graphql_patch_view.patch_view
   | Save_patch_validation_failure of string
+  | Save_patch_revision_conflict of string
   | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
@@ -48,6 +49,7 @@ type delete_patch_outcome =
   | Delete_patch_not_found of string
   | Delete_patch_authority_denied of string
   | Delete_patch_validation_failure of string
+  | Delete_patch_revision_conflict of string
   | Delete_patch_storage_failure of Patchbay_patch_store.storage_failure
 
 val save_answer : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> Patchbay_patch_store.save_outcome -> save_patch_outcome

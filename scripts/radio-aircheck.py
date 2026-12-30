@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from lib.radio_input_silence import Journal
     from lib.radio_programme_limits import Limits
+    from lib.radio_recording_window import Input
 
 
 def channel_id(name: str) -> bool:
@@ -318,22 +319,55 @@ async def monitor_relay(process: asyncio.subprocess.Process, port: int, channel:
     return out_us
 
 
-async def record(base: str, name: str, file: Path, seconds: int) -> tuple[float, str]:
+async def receive(process: asyncio.subprocess.Process, feed: Input, base: str, name: str, seconds: int) -> bytes:
+    """Either end can fail while its peer is waiting for the next fragment."""
+    assert process.stdin is not None and process.stdout is not None
+    sink = process.stdin
+    writer = asyncio.create_task(feed.send(base, name, sink, seconds))
+    reader = asyncio.create_task(process.stdout.read())
+    exited = asyncio.create_task(process.wait())
+    try:
+        done, _ = await asyncio.wait((writer, exited), return_when=asyncio.FIRST_COMPLETED)
+        if writer in done:
+            # FFmpeg can close the input once -t is satisfied. An HTTP
+            # error is a separate capture error, never an early pipe close.
+            with suppress(BrokenPipeError, ConnectionResetError):
+                await writer
+        sink.close()
+        await exited
+        return await reader
+    finally:
+        writer.cancel()
+        reader.cancel()
+        exited.cancel()
+        sink.close()
+        await asyncio.gather(writer, reader, exited, return_exceptions=True)
+
+
+async def record(base: str, name: str, file: Path, seconds: int, feed: Input | None) -> tuple[float, str]:
     started = time.monotonic()
+    if feed is not None:
+        options = ["-protocol_whitelist", "pipe", "-f", "mov"]
+        url = "pipe:0"
+    else:
+        options = ["-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "0"]
+        url = base + name + ".m3u8"
     # Limit the input by duration. Preserve the first audio PTS for the
     # framehash output only. The player's copy must still start at zero.
     process = await asyncio.create_subprocess_exec(
         "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-n", "-copyts",
-        "-protocol_whitelist", "http,tcp", "-f", "hls", "-live_start_index", "0",
-        "-t", str(seconds), "-i", base + name + ".m3u8", "-map", "0", "-c", "copy",
+        *options, "-t", str(seconds), "-i", url, "-map", "0", "-c", "copy",
         "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(file),
         "-map", "0:a:0", "-c:a", "copy", "-frames:a", "1", "-f", "framehash", "-hash", "sha256", "pipe:1",
-        stdout=asyncio.subprocess.PIPE,
+        stdin=asyncio.subprocess.PIPE if feed else None, stdout=asyncio.subprocess.PIPE,
     )
     try:
         # A missing segment must not leave a recorder blocked indefinitely.
         async with asyncio.timeout(seconds + 30):
-            first, _ = await process.communicate()
+            if feed is None:
+                first, _ = await process.communicate()
+            else:
+                first = await receive(process, feed, base, name, seconds)
             if process.returncode:
                 raise RuntimeError(f"Could not record {name}")
     except TimeoutError as exc:
@@ -646,6 +680,7 @@ def final_status(port: int, channel: str, base: str, before: dict, journal: Jour
 
 async def capture(port: int, channel: str, seconds: int, directory: Path) -> dict:
     from lib.radio_input_silence import Journal
+    from lib.radio_recording_window import pair
 
     if seconds < 1:
         raise ValueError("Choose a positive recording duration")
@@ -655,9 +690,10 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> dic
     start = datetime.now(UTC)
     journal = Journal()
     journal.observe(before)
+    feeds = await pair(base)
     try:
         async with asyncio.TaskGroup() as group:
-            jobs = {k: group.create_task(record(base, k, path, seconds)) for k, path in paths.items()}
+            jobs = {k: group.create_task(record(base, k, path, seconds, feeds[k])) for k, path in paths.items()}
             if journal.valid:
                 observer = group.create_task(follow_inputs(port, channel, base, journal))
                 await asyncio.wait(jobs.values())
@@ -677,6 +713,7 @@ async def capture(port: int, channel: str, seconds: int, directory: Path) -> dic
         },
         "observed": {
             "started": start.isoformat(), "channel": channel, "seconds_requested": seconds,
+            **({"first_segment": first.start} if (first := feeds["tv"]) else {}),
             # Wall observations can start later than the first live segment in the files.
             **final,
             "capture_seconds": {name: job.result()[0] for name, job in jobs.items()},
@@ -713,6 +750,8 @@ def read_capture(directory: Path) -> dict:
                 raise ValueError("Inconsistent station counters")
         elif meta["publisher_check"] not in ("changed", "unavailable") or end is not None or counts is not None:
             raise ValueError("Cannot attribute the final counters to this publisher")
+        if "first_segment" in meta and (type(meta["first_segment"]) is not int or meta["first_segment"] < 0):
+            raise ValueError("Invalid start segment")
         if "input_silence" in meta:
             from lib.radio_input_silence import validate
 

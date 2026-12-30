@@ -1040,6 +1040,21 @@ port on the station computer. Keep the sender running until capture ends.
 python3 -B scripts/radio-aircheck.py --port 19425 --channel main --seconds 30 --out artifacts/aircheck
 ```
 
+For live MASC playlists the recorder reads both windows first. Either
+rendition can advance while the other is being read. The recorder
+starts both at the earliest segment still listed on both sides, then
+reads the original initialization and media fragments in order from
+that publisher. The observed `first_segment` is in `capture.json` and
+`measurement.json`. A missing or expired fragment fails the recording.
+Do not concatenate files left by a failed capture.
+
+The studio numbers its two outputs together. This is specific to its
+own encoder. [HLS media sequence numbers](https://www.rfc-editor.org/rfc/rfc8216.html#section-6.3.2)
+alone cannot establish correspondence across arbitrary playlists.
+First AAC timestamps and content checks still decide whether these
+recordings match. A finished playlist has fixed boundaries. The recorder
+keeps those boundaries and checks for a mismatch.
+
 The command copies both live streams to `tv.mp4` and `radio.m4a` without
 re-encoding. After both transfers finish, it writes `capture.json`
 before starting the decoders. This file preserves

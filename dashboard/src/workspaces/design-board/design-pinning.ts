@@ -333,7 +333,7 @@ function About({ item, say, numbers, children }: {
 }) {
   return html`
     <div className="db-about">
-      <h2>${item ? html`「<span title=${nameOf(item)}>${nameOf(item)}</span>」` : '이 자리'}에 ${say}</h2>
+      <h2>${item ? html`「<span className="db-about-name" title=${nameOf(item)}>${nameOf(item)}</span>」` : '이 자리'}<span>에 ${say}</span></h2>
       ${item && numbers && html`
         <button type="button" aria-expanded=${numbers.value} onClick=${() => { numbers.value = !numbers.value }}>요소 속성</button>`}
       ${children}

@@ -88,7 +88,8 @@ it('opens the handbook from the table and comes back to it', async () => {
   openAt(designBoardPath(board))
   follow(await screen.findByRole('link', { name: '쓰는 법' }))
   const back = await screen.findByRole('link', { name: '볼 것으로 돌아가기' })
-  expect(document.querySelector('.db-guide table')).toBeTruthy()
+  // As plain text: DOMPurify fails its smoke test under happy-dom. A walk through the real board looks at the page.
+  expect(document.querySelector('.db-guide')?.textContent).toBeTruthy()
   expect(screen.queryByText(asked.question)).toBeNull()
   follow(back)
   await screen.findByText(asked.question)

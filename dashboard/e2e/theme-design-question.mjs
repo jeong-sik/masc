@@ -222,10 +222,9 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     const bigger = named('더 크게')
     await bigger.waitFor()
     await settled(board.locator('.db-pin-editor'))
-    for (const target of [bigger, board.locator('.db-clip').first()]) assert(await inSight(target), 'A place on a picture must leave its words and the answers in the window')
-    const stage = await board.locator('.db-stage').boundingBox(), whole = await board.boundingBox()
-    assert(stage.height >= whole.height / 2, 'The words about a place must leave half of the window for the pictures')
-    console.info(size, 'design question', what, 'words about a place', { stage: Math.round(stage.height), whole: Math.round(whole.height) })
+    for (const target of [bigger, board.locator('.db-clip').first(), board.locator('.db-pin[data-in-hand]')]) {
+      assert(await inSight(target), 'The place that was pressed, its words and the answers must be in the window together')
+    }
     await keep('place')
     await press(named('요소 속성'))
     await board.getByRole('region', { name: '요소 속성' }).waitFor()

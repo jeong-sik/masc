@@ -230,7 +230,7 @@
   white-space: nowrap;
 }
 
-.db-about > h2 > span {
+.db-about-name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -309,6 +309,11 @@
 
 /* On a phone they are one row that runs off the edge, so that more of the drafts stays in sight. */
 @container db-room (width < 720px) {
+  /* The name needs the room, and the words are right below it. */
+  .db-about-name ~ span {
+    display: none;
+  }
+
   .db-pin-editor .db-ready {
     flex-wrap: nowrap;
     overflow-x: auto;

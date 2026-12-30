@@ -569,7 +569,25 @@ let test_a_request_row_names_its_cache_lifetime () =
        check int "reads are independent" 3 (int_field payload "cache_read_tokens"))
     [ writes 1 5 0 []; writes 6 0 0 [ T.One_hour_bucket ]; writes 0 6 1 []
     ; writes 0 0 6 []; writes 0 3 0 []
-    ; writes ~source:T.default_inference_telemetry 6 0 0 [] ]
+    ; writes ~source:T.default_inference_telemetry 6 0 0 [] ];
+  let module Provider = Agent_core.Llm_provider in
+  let wire =
+    {|{"id":"c","model":"model","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":2,"prompt_tokens_details":{"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10}}}}|}
+  in
+  let response =
+    match Provider.Backend_openai_parse.parse_openai_response_result wire with
+    | Ok response -> response
+    | Error _ -> fail "expected OpenAI cache write response"
+  in
+  let config = Provider.Provider_config.make
+      ~kind:OpenAI_compat ~provider_id:"openai" ~model_id:"model"
+      ~base_url:"https://api.openai.com" ~request_path:"/v1/chat/completions"
+      ~max_tokens:128 () in
+  let response = Provider.Complete_common.patch_telemetry response ~config None in
+  let fixed = row ?telemetry:response.telemetry request in
+  check int "fixed-duration writes are still counted" 10 (int_field fixed "cache_creation_tokens");
+  check_null_field fixed "cache_write_lifetime";
+  check_absent_field fixed "cache_default_ttl"
 ;;
 
 let test_upstream_provider_lands_on_request_rows_only () =

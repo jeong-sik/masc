@@ -360,6 +360,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     const genA = '01950000-0000-7000-8000-0000000000f1'
     let openDraftCalls = 0
     const heldSave: { answer: (response: Response) => void } = { answer: () => undefined }
+    let savedRequest: string | undefined
 
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -431,6 +432,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
         })))
       }
       if (method === 'POST' && url.endsWith(`/api/v1/artifact-drafts/${artA}/saves`)) {
+        savedRequest = JSON.parse(String(init?.body)).request
         return new Promise<Response>((resolve) => { heldSave.answer = resolve })
       }
       if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
@@ -561,6 +563,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     expect(leaveSaving.defaultPrevented).toBe(true)
     heldSave.answer(jsonResponse({
       status: 'saved',
+      target: { artifact_id: artA, generation: genA }, expected: 0, request: savedRequest,
       rev: 1,
       blocks: [{
         id: blockA,
@@ -964,6 +967,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              target: makeServerDraft().target, expected: 0, request: JSON.parse(String(init?.body)).request,
               rev: 1,
               blocks: makeServerDraft().blocks,
               merged: [],

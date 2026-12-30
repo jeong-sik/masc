@@ -35,6 +35,10 @@ function emitTestObserverFrame(frame: ObserverFrame): void {
 
 const ART_ID = `artifact-${'9'.repeat(32)}`
 
+function savedCommand({ target, request, expected }: Record<string, unknown>) {
+  return { target, request, expected }
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -183,8 +187,9 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         return Promise.resolve(
           jsonResponse({
             status: 'saved',
+            ...savedCommand(body),
             rev: 3,
-            blocks: initialDraft.blocks,
+            blocks: initialDraft.blocks.map(block => ({ ...block, rev: 3 })),
             merged: [],
             next_request_id: generateUuidV7(),
           }),
@@ -248,7 +253,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     expect(mentionsText).toContain('전달 수락됨')
     expect(mentionsText).toContain('전달 기록 없음')
 
-    // Edit b2 and save -> triggers 409 partial Conflict with auto-merged b1
+    // Only submitted blocks can be auto-merged by the server.
+    fireEvent.input(view.getByTestId(`draft-block-input-${b1}`), { target: { value: 'Alpha ours' } })
     fireEvent.input(view.getByTestId(`draft-block-input-${b2}`), { target: { value: 'Beta ours' } })
     fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
 
@@ -357,6 +363,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         return Promise.resolve(
           jsonResponse({
             status: 'saved',
+            ...savedCommand(parsed),
             rev: 2,
             blocks: [
               {
@@ -562,6 +569,79 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     }
   })
 
+  it.each([
+    'wrong request', 'different artifact', 'different generation', 'different base', 'stale rev',
+    'no next request', 'same next request', 'no merged list', 'missing change', 'unrelated block',
+    'different block rev', 'duplicate change', 'unrelated merge', 'unrelated conflict merge',
+    'conflict with wrong HTTP status', 'duplicate request key',
+  ])('keeps the edited text and refuses to clear or expand the batch on %s', async (fault) => {
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    const id = generateUuidV7()
+    const other = generateUuidV7()
+    const block = (id: string, text: string, rev: number) => ({
+      id, parent: null, rev, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
+      body: { kind: 'paragraph', text: [{ kind: 'text', text }] },
+    })
+    const draft = {
+      target, mode: 'full', base_publication: 1, base_sha256: 'a'.repeat(64), rev: 2,
+      blocks: [block(id, 'old', 2), block(other, 'peer', 2)],
+      content: 'old\n\npeer', threads: [], next_request_id: generateUuidV7(),
+    }
+    const saves: { id: string }[][] = []
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      if (!String(input).endsWith('/saves')) return jsonResponse(draft)
+      const command = JSON.parse(String(init?.body))
+      saves.push(command.ops)
+      const changed = block(id, 'my edits', 4)
+      const receipt: Record<string, unknown> = {
+        status: 'saved', ...savedCommand(command), rev: 4, blocks: [changed],
+        merged: [], next_request_id: generateUuidV7(),
+      }
+      const unrelated = block(other, 'never submitted', 4)
+      switch (fault) {
+        case 'wrong request': receipt.request = generateUuidV7(); break
+        case 'different artifact': receipt.target = { ...target, artifact_id: `artifact-${'a'.repeat(32)}` }; break
+        case 'different generation': receipt.target = { ...target, generation: generateUuidV7() }; break
+        case 'different base': receipt.expected = 1; break
+        case 'stale rev': receipt.rev = 2; receipt.blocks = [{ ...changed, rev: 2 }]; break
+        case 'no next request': delete receipt.next_request_id; break
+        case 'same next request': receipt.next_request_id = command.request; break
+        case 'no merged list': delete receipt.merged; break
+        case 'missing change': receipt.blocks = []; break
+        case 'unrelated block': receipt.blocks = [unrelated]; break
+        case 'different block rev': receipt.blocks = [{ ...changed, rev: 3 }]; break
+        case 'duplicate change': receipt.blocks = [changed, changed]; break
+        case 'unrelated merge': receipt.merged = [other]; break
+        case 'unrelated conflict merge':
+        case 'conflict with wrong HTTP status':
+          return jsonResponse({
+            status: 'conflict', current_rev: 4,
+            conflicts: [{ block: id, reason: { kind: 'changed_meanwhile' } }],
+            merged: fault === 'unrelated conflict merge' ? [unrelated] : [],
+          }, fault === 'unrelated conflict merge' ? 409 : 503)
+        case 'duplicate request key':
+          return new Response(`{"request":"stale",${JSON.stringify(receipt).slice(1)}`, {
+            headers: { 'content-type': 'application/json' },
+          })
+      }
+      return jsonResponse(receipt)
+    }))
+    const view = render(html`<${ArtifactDraftEditor}
+      artifactId=${ART_ID} artifactTitle="Draft" artifactRevision=${1}
+      onClose=${vi.fn()} onNavigate=${vi.fn()}
+    />`)
+    const input = await view.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'my edits' } })
+    const save = view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement
+    fireEvent.click(save)
+    await view.findByTestId('artifact-draft-save-error')
+    await waitFor(() => expect(save.disabled).toBe(false))
+    expect(saves).toMatchObject([[{ id, op: 'update' }]])
+    expect(input.value).toBe('my edits')
+    expect((view.getByTestId(`draft-block-input-${other}`) as HTMLTextAreaElement).value).toBe('peer')
+    expect(view.queryByTestId('edit-conflict')).toBeNull()
+  })
+
   it('preserves keystrokes typed while a save is in flight and advances baseRev on completion', async () => {
     const b1 = generateUuidV7()
     const gen = generateUuidV7()
@@ -608,6 +688,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           currentRev += 1
           const resp = jsonResponse({
             status: 'saved',
+            ...savedCommand(parsed),
             rev: currentRev,
             blocks: makeFull().blocks,
             merged: [],
@@ -656,6 +737,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     resolveFirstSave!(
       jsonResponse({
         status: 'saved',
+        ...savedCommand(savePayloads[0]!),
         rev: 1,
         blocks: makeFull().blocks,
         merged: [],
@@ -857,6 +939,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: 2,
               blocks: makeFull(2, 'custom manual merge in textarea').blocks,
               merged: [],
@@ -963,14 +1046,13 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           const firstOp = (parsed.ops as Record<string, unknown>[])[0]!
           currentRev += 1
           if (firstOp.op === 'move') {
-            serverBlocks = [
-              { ...serverBlocks[1]!, rev: currentRev },
-              serverBlocks[0]!,
-            ]
+            serverBlocks = [...serverBlocks].reverse().map(block =>
+              block.id === firstOp.id ? { ...block, rev: currentRev } : block)
             const resp = jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: currentRev,
-              blocks: [serverBlocks[0]!],
+              blocks: serverBlocks.filter(block => block.id === firstOp.id),
               merged: [],
               next_request_id: generateUuidV7(),
             })
@@ -982,11 +1064,14 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
             return Promise.resolve(resp)
           }
           // Update save after moves
+          serverBlocks = serverBlocks.map(block =>
+            block.id === firstOp.id ? { ...block, rev: currentRev } : block)
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: currentRev,
-              blocks: serverBlocks,
+              blocks: serverBlocks.filter(block => block.id === firstOp.id),
               merged: [],
               next_request_id: generateUuidV7(),
             }),
@@ -1033,6 +1118,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     resolveMove!(
       jsonResponse({
         status: 'saved',
+        ...savedCommand(savePayloads[0]!),
         rev: 1,
         blocks: [serverBlocks[0]!],
         merged: [],
@@ -1126,6 +1212,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: currentRev,
               blocks: makeFull().blocks,
               merged: [b1],
@@ -1168,6 +1255,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     resolveFirstSave!(
       jsonResponse({
         status: 'saved',
+        ...savedCommand(savePayloads[0]!),
         rev: 3,
         blocks: makeFull().blocks,
         merged: [b1],
@@ -1250,8 +1338,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: currentRev,
-              blocks: makeFull(currentRev).blocks,
+              blocks: makeFull(currentRev).blocks.filter(block =>
+                (parsed.ops as { id: string }[]).some(op => op.id === block.id)),
               merged: [],
               next_request_id: generateUuidV7(),
             }),
@@ -1397,6 +1487,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: 3,
               blocks: makeFull(3, 'ours AND TYPED DURING SAVE').blocks,
               merged: [],
@@ -1549,11 +1640,13 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
             )
           }
           currentRev += 1
+          serverBlocks = serverBlocks.map(block => block.id === b2 ? { ...block, rev: currentRev } : block)
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: currentRev,
-              blocks: serverBlocks,
+              blocks: serverBlocks.filter(block => block.id === b2),
               merged: [],
               next_request_id: generateUuidV7(),
             }),
@@ -1690,11 +1783,16 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
           savePayloads.push(parsed)
           currentRev = 2
+          const [insert] = parsed.ops as [{ id: string; body: { kind: string; language: string; text: string } }]
+          const added = { id: insert.id, parent: null, body: insert.body, rev: currentRev,
+            edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z' }
+          serverBlocks.push(added)
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(parsed),
               rev: 2,
-              blocks: serverBlocks,
+              blocks: [added],
               merged: [],
               next_request_id: generateUuidV7(),
             }),
@@ -2242,6 +2340,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
+              ...savedCommand(JSON.parse(String(init?.body))),
               rev: serverRev,
               blocks: makeServerFull().blocks,
               merged: [],
@@ -2393,6 +2492,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     let serverRev = 0
     let serverText = 'Original saved text'
     let resolveSave: ((res: Response) => void) | null = null
+    let heldCommand: Record<string, unknown> = {}
     const exportPayloads: Array<Record<string, unknown>> = []
 
     const makeFull = () => ({
@@ -2426,6 +2526,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(jsonResponse(makeFull()))
         }
         if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
+          heldCommand = JSON.parse(String(init?.body))
           serverRev = 1
           serverText = 'Freshly typed edit'
           return new Promise<Response>((resolve) => {
@@ -2514,6 +2615,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     resolveSave!(
       jsonResponse({
         status: 'saved',
+        ...savedCommand(heldCommand),
         rev: 1,
         blocks: makeFull().blocks,
         merged: [],
@@ -2564,7 +2666,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           blocks = blocks.filter((block) => block.id !== id)
         }
         rev += 1
-        return jsonResponse({ status: 'saved', rev, blocks: [], merged: [], next_request_id: generateUuidV7() })
+        return jsonResponse({ status: 'saved', ...savedCommand(JSON.parse(String(init?.body))), rev, blocks: [], merged: [], next_request_id: generateUuidV7() })
       }
       if (!url.includes('/api/v1/artifact-drafts')) return new Response(null, { status: 404 })
       return jsonResponse({
@@ -2660,6 +2762,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           text = held && merged ? `${body.ops[0]!.body.text} and a peer` : body.ops[0]!.body.text
           const response = jsonResponse({
             status: 'saved',
+            ...savedCommand(body),
             rev,
             blocks: full().blocks,
             merged: held && merged ? [block] : [],

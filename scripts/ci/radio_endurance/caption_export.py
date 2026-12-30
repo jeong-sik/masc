@@ -41,7 +41,7 @@ def call(case,original,captions,folder,expected,*,name="사라진 3초",language
         item["pcm"][key]=decoded(folder/filename)
     for stream,selector in zip(streams[:2],["v:0","a:0"]):
         assert item["matched_packets"][selector]["count"]==int(stream["nb_read_packets"])
-    assert len(data["cues"])==item["cues"]
+    assert len(data["cues"])==item["captions"]
     write("checks.json",checks)
     return data
 

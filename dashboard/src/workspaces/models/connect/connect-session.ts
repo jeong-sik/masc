@@ -4,7 +4,7 @@ import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { sessionEpoch } from '../../../core/auth'
 import { createConnectFlow, type ConnectFlow, type FlowServer } from './connect-flow'
 import type { ConnectableService, Connections, Found, FoundWay, fetchConnections, OwnServer } from './connections-read'
-import { createLoginRemovalGuard, type LoginRemovalGuard } from './kept-logins'
+import { loginRemovalForSession, type LoginRemovalGuard } from './kept-logins'
 import { tellMissed } from './opening'
 import { plain } from '../model-groups'
 
@@ -68,7 +68,7 @@ export function inPlace(before: readonly Found[], after: readonly Found[], isHel
 export function openConnectSession(server: FlowServer, fetch: typeof fetchConnections, first: string | null = null, account: string | null = null): ConnectSession {
   const look = signal<Look>({ connections: null, isLooking: false, trouble: null })
   const unfolded = signal(first)
-  const loginRemoval = createLoginRemovalGuard()
+  const loginRemoval = loginRemovalForSession()
   let looking: AbortController | null = null
   let closed = false
   const epoch = sessionEpoch.peek()

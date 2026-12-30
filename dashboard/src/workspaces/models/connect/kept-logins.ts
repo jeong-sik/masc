@@ -2,6 +2,7 @@
 
 import { signal } from '@preact/signals-react'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../../config/constants'
+import { sessionEpoch } from '../../../core/auth'
 import { apiMutate } from '../../../core/transport'
 import { isRecord } from '../../../lib/type-guards'
 import { isUnheard } from './unheard'
@@ -19,7 +20,6 @@ type KeptFolder = { readonly service: string; readonly id: string }
 type PendingRemoval = { readonly state: 'removing' | 'needs_read' }
 const keyOf = (service: string, id: string) => JSON.stringify([service, id])
 
-/** Shared by both lists for the lifetime of the connect window. */
 export function createLoginRemovalGuard() {
   const pending = signal<ReadonlyMap<string, PendingRemoval>>(new Map())
   return {
@@ -56,6 +56,15 @@ export function createLoginRemovalGuard() {
 }
 
 export type LoginRemovalGuard = ReturnType<typeof createLoginRemovalGuard>
+
+let currentGuard: { readonly epoch: number; readonly guard: LoginRemovalGuard } | undefined
+
+/** Both lists and subsequent windows share the guard until the authentication epoch changes. */
+export function loginRemovalForSession(): LoginRemovalGuard {
+  const epoch = sessionEpoch.peek()
+  if (currentGuard?.epoch !== epoch) currentGuard = { epoch, guard: createLoginRemovalGuard() }
+  return currentGuard.guard
+}
 
 export async function removeKeptLogin(service: string, id: string): Promise<RemovedAnswer> {
   const answer = await apiMutate<boolean>(

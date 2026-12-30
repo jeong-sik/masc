@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
@@ -33,6 +34,7 @@ afterEach(() => {
 
 function Scene({ session, query }: { readonly session: ConnectSession; readonly query: string }) {
   const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+  useEffect(() => session.close, [session])
   const { connections } = session.look.value
   return connections && html`<${ModelsContext.Provider} value=${view}><${LeftLogins} session=${session} connections=${connections} query=${query} /><//>`
 }
@@ -74,6 +76,38 @@ it('lists the login folders the window does not offer on demand, and removes one
   fireEvent.click(within(row).getByRole('button', { name: /^삭제/ }))
   await waitFor(() => { expect(rows()).toHaveLength(1) })
   expect(removed).toEqual([{ service: 'codex', kept_login: 'k2' }])
+})
+
+it('does not send a second removal after closing and reopening the connect window', async () => {
+  let reply: ((response: Response) => void) | undefined
+  const remove = vi.fn(() => new Promise<Response>(resolve => { reply = resolve }))
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).includes('/logins/remove')) return remove()
+    return json({ accounts: [folder('codex', 'k2', UNREAD)] })
+  }))
+  const row = () => within(screen.getByTestId('connect-left'))
+  const openRemoval = () => fireEvent.click(row().getByRole('button', { name: /^로그인 삭제/ }))
+
+  const firstWindow = await open()
+  await unfold()
+  openRemoval()
+  fireEvent.click(row().getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(1))
+  firstWindow.unmount()
+
+  await open()
+  await unfold()
+  openRemoval()
+  const pending = row().getByRole('button', { name: '삭제하는 중' })
+  expect(pending.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(pending)
+  expect(remove).toHaveBeenCalledTimes(1)
+
+  await act(async () => { reply?.(json({ ok: true })) })
+  await row().findByText(/폴더가 삭제됐는지 확인할 수 없습니다/)
+  fireEvent.click(row().getByRole('button', { name: '목록 새로고침' }))
+  expect(await row().findByRole('button', { name: '삭제' })).toBeTruthy()
+  expect(remove).toHaveBeenCalledTimes(1)
 })
 
 it('keeps deletion blocked across confirmation close and reopen until a successful read', async () => {

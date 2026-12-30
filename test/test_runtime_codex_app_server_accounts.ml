@@ -748,6 +748,7 @@ let fixture_full_profile_overrides =
   ; "-c"
   ; {|permissions.masc-keeper-full.filesystem={"/fixture/refused"="deny",":workspace_roots"="write","/fixture/home"="write"}|}
   ; "-c"; {|shell_environment_policy.set.HOME="/fixture/home"|}
+  ; "-c"; "shell_environment_policy.ignore_default_excludes=false"
   ]
 ;;
 

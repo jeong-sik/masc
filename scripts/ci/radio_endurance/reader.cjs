@@ -13,6 +13,18 @@ const scenes=[]
 for(const [frame,state,item] of cases)if(!scenes.length||item.low!==scenes.at(-1).low)
     scenes.push({frame,state,...item})
 assert.deepEqual(scenes.map(x=>x.low),[null,"left",null,"right",null,"mono",null])
+// Exercise one approved pause within the right-channel loss. At 12 fps
+// windows end at 102, 108 and 114. Substitute the observed digital silence
+// in the middle without adding a fault to the history for that window.
+const index=scenes.findIndex(e=>e.low==="right"), first=scenes[index]
+const gap=read("silent/live-meter.json").observations.ws.find(([f,s,m])=>s==="live"&&m&&m.peak_dbfs.every(x=>x===null))[2]
+const quiet=first.end_frame+actual.fps/2,repeated=quiet+actual.fps/2
+const [frame,state,next]=cases.find(([f,s,m])=>m.end_frame===repeated&&m.low==="right")
+assert(next&&next.low_windows===first.low_windows+2)
+for(const scene of scenes.slice(index+1))scene.low_windows--
+scenes.splice(index+1,0,
+  {...first,frame:quiet,end_frame:quiet,peak_dbfs:gap.peak_dbfs,low:gap.low,pause:true},
+  {frame,state,...next,low_windows:next.low_windows-1,repeated:true})
 const checked=[]
 function save(){fs.writeFileSync(path.join(OUT,"reader.json"),JSON.stringify(checked,null,2)+"\n")}
 const delay=t=>new Promise(resolve=>setTimeout(resolve,t))
@@ -84,7 +96,7 @@ async function visit(browser,locale,base){
       const props=Object.fromEntries((status?.properties||[]).map(p=>[p.name,p.value.value]))
       const ax={exists:!!status,live:props.live,atomic:props.atomic,id:status?.backendDOMNodeId,
           spokenText:nodes.filter(n=>status&&n.parentId===status.nodeId&&n.role?.value==="StaticText").map(n=>n.name?.value).join("")}
-      const item={id,began,state,ax,low:ev.low,ending:ev.end_frame}
+      const item={id,began,state,ax,low:ev.low,ending:ev.end_frame,quiet:!!ev.pause,repeat:!!ev.repeated}
       log.steps.push(item)
       save()
       await delay(n===0?5000:ev.low?4800:2600)
@@ -106,7 +118,8 @@ async function visit(browser,locale,base){
       }
       item.ended=Date.now()
       console.log(id,item.low,state.banner,state.focus,ax.exists,item.sound)
-      assert.equal(!!ev.low,!!state.banner)
+      assert.equal(!!ev.low||!!ev.pause&&base==="head",!!state.banner)
+      if((ev.pause&&base==="head")||ev.repeated)assert.equal(state.banner,log.steps[index].state.banner)
       if(n)assert.equal(state.focus,"return-tv")
       if(base==="head"){
         assert(ax.exists&&ax.live==="polite"&&ax.atomic===true)

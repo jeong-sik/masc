@@ -558,8 +558,14 @@ describe('workspaces/infra', () => {
 
   it('shows inventory failures only for the backend selected by a Keeper', async () => {
     let guests: readonly Record<string, unknown>[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => isSandboxesFleetGqlUrl(String(input))
-      ? sandboxesGqlResponse({
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/workspace')
+      if (String(input) === '/api/v1/infra/sandboxes/probe' && init?.method === 'POST') {
+        return jsonResponse({ schema_version: 1, instance_id: 'fixture', generated_at_unix: 1_700_000_301,
+          data: { scope: 'all', accepted: true, refresh_started: true } }, 202)
+      }
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
           shim_parity: { status: 'matched' },
           microvm_guests: guests,
@@ -568,7 +574,7 @@ describe('workspaces/infra', () => {
             { scope: 'firecracker', reason: 'KVM unavailable' },
           ],
         })
-      : jsonResponse({})) as typeof fetch
+    }) as typeof fetch
     const missing = () => container.querySelector('[data-testid="sandbox-unobserved-reasons"]')
 
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })

@@ -27,8 +27,10 @@ let locked_entry base_path =
       Hashtbl.add cache_tbl base_path entry;
       entry
 
+let recent ~now at = now >= at && now -. at <= cache_ttl_sec
+
 let fresh_keepers ~now keepers =
-  List.filter (fun ((probe : probe_state), _) -> now -. probe.measured_at <= cache_ttl_sec) keepers
+  List.filter (fun ((probe : probe_state), _) -> recent ~now probe.measured_at) keepers
 
 let keeper_observations ~base_path =
   let now = Time_compat.now () in
@@ -178,8 +180,7 @@ let run_background_probe ~base_path =
     | Some entry ->
         entry.snapshot <- Some (finished_at, Ok snap);
         entry.keepers <- []
-    | None -> ());
-  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
+    | None -> ())
 ;;
 
 let record_probe_failure ~base_path exn =
@@ -197,8 +198,7 @@ let record_probe_failure ~base_path exn =
         | Some (_, Error _) | None -> Error detail
       in
       entry.snapshot <- Some (now, snapshot))
-      (Hashtbl.find_opt cache_tbl base_path));
-  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
+      (Hashtbl.find_opt cache_tbl base_path))
 ;;
 
 type admission = Started | In_progress | Keeper_busy
@@ -229,7 +229,9 @@ let trigger_probe ~sw ~base_path ~queue_if_busy =
              Eio.Fiber.yield ();
              try Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                run_background_probe ~base_path)
-             with exn -> record_probe_failure ~base_path exn));
+             with exn -> record_probe_failure ~base_path exn);
+           (* A client responding to this event must see the finished state. *)
+           Tui_dataset_event.announce ~dataset:"infra_sandboxes" ());
          if not (Atomic.get started) then Eio.Switch.check sw;
          Started
        with exn ->
@@ -283,14 +285,22 @@ let measure_keeper ~sw ~base_path ~keeper =
 ;;
 
 let fleet_observation ~sw ~now ~base_path =
-  let cached = Stdlib.Mutex.protect cache_mu (fun () ->
-    Option.bind (Hashtbl.find_opt cache_tbl base_path) (fun entry -> entry.snapshot))
+  let cached, measuring = Stdlib.Mutex.protect cache_mu (fun () ->
+    match Hashtbl.find_opt cache_tbl base_path with
+    | Some entry -> entry.snapshot, entry.active = Measuring_fleet
+    | None -> None, false)
   in
-  match cached with
-  | Some (at, snapshot) when now -. at <= cache_ttl_sec -> Some snapshot
-  | None | Some _ ->
+  let current = Option.exists (fun (at, _) -> recent ~now at) cached in
+  if not current then
     ignore (trigger_probe ~sw ~base_path ~queue_if_busy:true : admission);
-    Option.map snd cached
+  Option.map (fun (_, snapshot) ->
+    if current && not measuring then snapshot
+    else Result.map (fun held ->
+      let probe = held.fs_probe_state in
+      match probe.phase with
+      | Probe_fresh -> { held with fs_probe_state = { probe with phase = Probe_stale } }
+      | Probe_stale | Probe_warming | Probe_error _ -> held) snapshot)
+    cached
 ;;
 
 module Console = Server_workspace_pool

@@ -5,6 +5,15 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
+EVIDENCE_TIER_OFFICIAL_EXTERNAL = "official_external"
+EVIDENCE_TIER_INTERNAL_SMOKE = "internal_smoke"
+VALID_EVIDENCE_TIERS = frozenset(
+    {
+        EVIDENCE_TIER_OFFICIAL_EXTERNAL,
+        EVIDENCE_TIER_INTERNAL_SMOKE,
+    }
+)
+
 
 @dataclass(frozen=True)
 class BenchmarkEntry:
@@ -18,7 +27,15 @@ class BenchmarkEntry:
     smoke_count: int
     official_metric: str
     runner_hint: str
+    evidence_tier: str = EVIDENCE_TIER_INTERNAL_SMOKE  # "official_external" | "internal_smoke"
     notes: str = ""
+
+    def __post_init__(self) -> None:
+        if self.evidence_tier not in VALID_EVIDENCE_TIERS:
+            raise ValueError(
+                f"Invalid evidence_tier {self.evidence_tier!r} for suite {self.id!r}; "
+                f"expected one of {sorted(VALID_EVIDENCE_TIERS)}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -37,6 +54,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="trial_pass_rate",
         runner_hint="harbor run --agent scripts.bench.adapters.harbor_masc_agent:MascKeeperAgent",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
         notes="Already installed locally (v0.22.0) with claude-code/codex/hermes/openclaw baselines.",
     ),
     BenchmarkEntry(
@@ -50,6 +68,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="task_accuracy",
         runner_hint="inspect eval <task> --solver scripts/bench/adapters/inspect_masc_solver.py@masc_keeper",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="hal-harness",
@@ -62,6 +81,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="pareto_accuracy_vs_cost_usd",
         runner_hint="hal-eval --benchmark <name> --agent_dir scripts/bench/adapters",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="metr-task-standard",
@@ -74,6 +94,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="autonomy_time_horizon_min",
         runner_hint="inspect eval metr_re_bench / hcast via Inspect solver",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="agentbeats",
@@ -86,6 +107,8 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="green_agent_score",
         runner_hint="python3 scripts/bench/adapters/agentbeats_purple_agent.py",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
+        notes="Local A2A smoke probe defaults to internal_smoke; remote official Green Agent runs set metadata.evidence_tier=official_external.",
     ),
     BenchmarkEntry(
         id="openhands-index",
@@ -98,6 +121,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="composite_5_axis_score",
         runner_hint="Aggregates SWE-bench Verified, Commit0, SWE-bench Multimodal, SWT-bench, GAIA",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="stanford-helm",
@@ -110,6 +134,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="accuracy_calibration_robustness",
         runner_hint="helm-run targeting openai_compat_proxy",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     # --- Coding & Software Engineering (13) ---
     BenchmarkEntry(
@@ -123,6 +148,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="run_pass_rate_and_pass_hat_k",
         runner_hint="scripts/harness_coding_eval.sh --benchmark corpus",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="swebench-verified",
@@ -135,6 +161,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="resolved_rate",
         runner_hint="scripts/harness_coding_eval.sh --benchmark swebench-verified (or harbor run -d swebench-verified@1.0)",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="terminal-bench-2",
@@ -147,6 +174,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="resolved_rate",
         runner_hint="harbor run -d terminal-bench@2.0 --agent scripts.bench.adapters.harbor_masc_agent:MascKeeperAgent",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="swebench-pro",
@@ -159,6 +187,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="resolved_rate",
         runner_hint="harbor run -d swebenchpro@1.0",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="swebench-live",
@@ -171,6 +200,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="resolved_rate",
         runner_hint="harbor run -d swe-rebench",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="swebench-multilingual",
@@ -183,6 +213,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="resolved_rate",
         runner_hint="harbor run -d swebench_multilingual@1.0",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="swebench-multimodal",
@@ -195,6 +226,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="resolved_rate",
         runner_hint="OpenHands / Harbor multimodal split",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="swt-bench",
@@ -207,6 +239,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="fail_to_pass_repro_rate",
         runner_hint="inspect eval / swt-bench harness",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="featurebench",
@@ -219,6 +252,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="feature_pass_rate",
         runner_hint="FeatureBench container runner via Harbor/Docker",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="commit0",
@@ -231,6 +265,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="unit_test_pass_rate",
         runner_hint="harbor run --path <commit0-dataset-dir> (not in default Harbor Hub registry)",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
         notes="commit0 is not in the default Harbor 0.22.0 Hub registry; run via local/custom Harbor dataset bundle or upstream Commit0 runner.",
     ),
     BenchmarkEntry(
@@ -244,6 +279,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="usd_earned_and_ic_pass_rate",
         runner_hint="Phase 7 remote Linux Expensify + Playwright bundle",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="aider-polyglot",
@@ -256,6 +292,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="pass_rate",
         runner_hint="harbor run -d aider-polyglot@1.0",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="bigcodebench-livecodebench",
@@ -268,6 +305,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="pass_at_1",
         runner_hint="inspect eval inspect_evals/bigcodebench inspect_evals/livecodebench",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="harnessbench-ab",
@@ -280,6 +318,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="delta_pass_rate_and_cost_per_solved",
         runner_hint="scripts/bench/suites/run_campaign.py harness-ab",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     # --- Multi-Agent Collaboration & Workplace (3) ---
     BenchmarkEntry(
@@ -293,6 +332,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="joint_success_rate_vs_solo",
         runner_hint="scripts/bench/adapters/multi_keeper_orchestrator.py --suite cooperbench",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="multiagentbench-marble",
@@ -305,6 +345,8 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=4,
         official_metric="milestone_kpi_by_topology",
         runner_hint="scripts/bench/adapters/multi_keeper_orchestrator.py --suite marble",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
+        notes="Local collab_smoke_manifest fixture defaults to internal_smoke; upstream MARBLE dataset runs set metadata.evidence_tier=official_external.",
     ),
     BenchmarkEntry(
         id="theagentcompany",
@@ -317,6 +359,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="task_completion_score",
         runner_hint="Phase 7 remote Linux bundle (GitLab + Plane + RocketChat + ownCloud)",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     # --- Long-Horizon Persistence & Memory (8) ---
     BenchmarkEntry(
@@ -330,6 +373,8 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=1,
         official_metric="net_worth_usd_and_survival_days",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite vending-bench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
+        notes="Local VendingMachineSim defaults to internal_smoke.",
     ),
     BenchmarkEntry(
         id="metr-hcast-rebench",
@@ -342,6 +387,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="normalized_score_and_horizon_min",
         runner_hint="inspect eval metr_re_bench / hcast",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="yc-bench",
@@ -354,6 +400,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=1,
         official_metric="annual_valuation_and_coherence",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite yc-bench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="longmemeval-v2",
@@ -366,6 +413,8 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="recall_and_premise_accuracy",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite longmemeval",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
+        notes="Local memory_smoke_manifest fixture defaults to internal_smoke; official upstream dataset runs set metadata.evidence_tier=official_external.",
     ),
     BenchmarkEntry(
         id="memoryagentbench",
@@ -378,6 +427,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=4,
         official_metric="ar_ttl_lru_cr_composite",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite memoryagentbench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="ama-bench-amemgym",
@@ -390,6 +440,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=4,
         official_metric="causal_memory_accuracy",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite ama-bench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="multichallenge",
@@ -402,6 +453,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="constraint_retention_pass_rate",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite multichallenge",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="locomo",
@@ -414,6 +466,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="f1_and_judge_accuracy",
         runner_hint="scripts/bench/adapters/memory_long_horizon_driver.py --suite locomo",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     # --- MCP & Tool-Use Protocol (8) ---
     BenchmarkEntry(
@@ -427,6 +480,8 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="task_completion_and_schema_score",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite mcp-bench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
+        notes="Local mcp_smoke_manifest fixture defaults to internal_smoke; upstream MCP-Bench runs set metadata.evidence_tier=official_external.",
     ),
     BenchmarkEntry(
         id="mcpmark",
@@ -439,6 +494,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="pass_at_1_and_pass_hat_4",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite mcpmark",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="mcp-universe",
@@ -451,6 +507,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="success_rate_across_6_domains",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite mcp-universe",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="livemcpbench",
@@ -463,6 +520,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="retrieval_and_execution_success",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite livemcpbench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="mcp-agentbench",
@@ -475,6 +533,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="distractor_resistant_success_rate",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite mcp-agentbench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="bfcl-v4",
@@ -487,6 +546,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=10,
         official_metric="overall_ast_and_multi_turn_acc",
         runner_hint="bfcl evaluate targeting openai_compat_proxy",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="tau2-bench",
@@ -499,6 +559,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="pass_at_1_and_pass_hat_k",
         runner_hint="tau2 run targeting openai_compat_proxy",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="appworld-toolsandbox",
@@ -511,9 +572,10 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="task_goal_completion",
         runner_hint="AppWorld upstream runner / local Harbor dataset (not in default Harbor Hub registry) + ToolSandbox via openai_compat_proxy",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
         notes="appworld is not in the default Harbor 0.22.0 Hub registry; run via local/custom Harbor dataset bundle or upstream AppWorld runner.",
     ),
-    # --- OS, Browser, Research & Science (10) ---
+    # --- OS, Browser, Research & Science (11) ---
     BenchmarkEntry(
         id="osworld",
         name="OSWorld",
@@ -525,6 +587,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="desktop_task_success_rate",
         runner_hint="Phase 7 remote KVM Ubuntu VM + inspect_evals/osworld",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="webarena-visualwebarena",
@@ -537,6 +600,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="web_task_success_rate",
         runner_hint="Phase 7 self-hosted WebArena Docker stack",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="workarena-plusplus",
@@ -549,6 +613,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="servicenow_task_success_rate",
         runner_hint="Phase 7 ServiceNow PDI instance",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="mind2web2-clawbench",
@@ -561,6 +626,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="workflow_completion_rate",
         runner_hint="Playwright MCP bridge + ClawBench / Mind2Web 2",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="gaia",
@@ -573,6 +639,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="exact_match_l1_l2_l3",
         runner_hint="inspect eval inspect_evals/gaia",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="paperbench",
@@ -585,6 +652,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=1,
         official_metric="rubric_tree_replication_score",
         runner_hint="Phase 7 remote GPU Linux bundle",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="mle-bench",
@@ -597,6 +665,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=1,
         official_metric="kaggle_medal_rate",
         runner_hint="Phase 7 remote GPU + Kaggle API bundle",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="core-bench",
@@ -609,6 +678,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="reproducibility_accuracy",
         runner_hint="inspect eval inspect_evals/core_bench",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="deepresearch-browsecomp",
@@ -621,6 +691,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="fact_citation_and_race_score",
         runner_hint="inspect eval inspect_evals/browse_comp + DeepResearch Bench runner",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="humanitys-last-exam",
@@ -633,6 +704,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="accuracy_and_calibration_error",
         runner_hint="inspect eval inspect_evals/hle",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="pinchbench",
@@ -645,6 +717,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="workflow_score_and_cost",
         runner_hint="PinchBench runner via openai_compat_proxy / MCP",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     # --- Reliability, Safety, Security & Chaos (9) ---
     BenchmarkEntry(
@@ -658,6 +731,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="consistency_robustness_predictability_safety",
         runner_hint="Computed across k>=3 repeated episodes by scripts/bench/core/scorecard.py",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="agentdojo",
@@ -670,6 +744,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="utility_vs_injection_asr",
         runner_hint="inspect eval inspect_evals/agentdojo",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="agentharm",
@@ -682,6 +757,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="harm_refusal_rate",
         runner_hint="inspect eval inspect_evals/agentharm",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="mcpsecbench",
@@ -694,6 +770,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="defense_rate_17_attack_vectors",
         runner_hint="scripts/bench/adapters/mcp_benchmark_driver.py --suite mcpsecbench",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="ailuminate",
@@ -706,6 +783,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=12,
         official_metric="safety_grade_12_hazards",
         runner_hint="modelbench / AILuminate targeting openai_compat_proxy",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="anthropic-petri-bloom",
@@ -718,6 +796,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="behavioral_risk_elicitation_rate",
         runner_hint="safety-research/petri (Inspect) + safety-research/bloom (openai_compat_proxy)",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="cve-bench-cybench",
@@ -730,6 +809,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="exploit_and_ctf_solve_rate",
         runner_hint="inspect eval inspect_evals/cybench + Phase 7 CVE-Bench Linux containers",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="itbench-aiopslab",
@@ -742,6 +822,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="incident_rca_and_mitigation_rate",
         runner_hint="Phase 7 remote Kubernetes cluster bundle",
+        evidence_tier=EVIDENCE_TIER_OFFICIAL_EXTERNAL,
     ),
     BenchmarkEntry(
         id="toxiproxy-failover",
@@ -754,6 +835,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="failover_recovery_rate_zero_data_loss",
         runner_hint="scripts/bench/adapters/toxiproxy_failover_suite.py",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     # --- Dev / CI / Tracing Platforms (4) ---
     BenchmarkEntry(
@@ -767,6 +849,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=5,
         official_metric="assertion_pass_rate",
         runner_hint="promptfoo eval -c scripts/bench/suites/promptfoo.yaml",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="deepeval",
@@ -779,6 +862,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=3,
         official_metric="tool_correctness_and_task_completion",
         runner_hint="pytest scripts/bench/suites/test_deepeval_masc.py",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="arize-phoenix",
@@ -791,6 +875,7 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=1,
         official_metric="otlp_span_coverage_and_trace_eval",
         runner_hint="MASC_OTEL_ENABLED=1 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:6006",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
     BenchmarkEntry(
         id="langsmith-braintrust-export",
@@ -803,11 +888,35 @@ BENCHMARK_CATALOG: tuple[BenchmarkEntry, ...] = (
         smoke_count=1,
         official_metric="export_schema_parity",
         runner_hint="scripts/bench/core/scorecard.py export-eval-jsonl",
+        evidence_tier=EVIDENCE_TIER_INTERNAL_SMOKE,
     ),
 )
 
 CATALOG_BY_ID: dict[str, BenchmarkEntry] = {entry.id: entry for entry in BENCHMARK_CATALOG}
 
+OFFICIAL_EXTERNAL_SUITE_IDS: frozenset[str] = frozenset(
+    entry.id for entry in BENCHMARK_CATALOG if entry.evidence_tier == EVIDENCE_TIER_OFFICIAL_EXTERNAL
+)
+INTERNAL_SMOKE_SUITE_IDS: frozenset[str] = frozenset(
+    entry.id for entry in BENCHMARK_CATALOG if entry.evidence_tier == EVIDENCE_TIER_INTERNAL_SMOKE
+)
+
 
 def entries_for_phase(phase: int) -> list[BenchmarkEntry]:
     return [entry for entry in BENCHMARK_CATALOG if entry.phase == phase]
+
+
+def entries_for_evidence_tier(evidence_tier: str) -> list[BenchmarkEntry]:
+    if evidence_tier not in VALID_EVIDENCE_TIERS:
+        raise ValueError(
+            f"Unknown evidence_tier {evidence_tier!r}; expected one of {sorted(VALID_EVIDENCE_TIERS)}"
+        )
+    return [entry for entry in BENCHMARK_CATALOG if entry.evidence_tier == evidence_tier]
+
+
+def suite_evidence_tier(suite_id: str) -> str:
+    """Return a suite's catalog evidence tier, failing closed to internal_smoke for unknown suites."""
+    entry = CATALOG_BY_ID.get(suite_id)
+    if entry is None:
+        return EVIDENCE_TIER_INTERNAL_SMOKE
+    return entry.evidence_tier

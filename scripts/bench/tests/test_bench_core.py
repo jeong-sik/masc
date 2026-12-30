@@ -27,7 +27,18 @@ from scripts.bench.adapters.openai_compat_proxy import (
     format_openai_messages,
 )
 from scripts.bench.adapters.toxiproxy_failover_suite import FAULT_MODES, verify_proxy_fault_injection
-from scripts.bench.core.catalog import BENCHMARK_CATALOG, CATALOG_BY_ID, entries_for_phase
+from scripts.bench.core.catalog import (
+    BENCHMARK_CATALOG,
+    CATALOG_BY_ID,
+    EVIDENCE_TIER_INTERNAL_SMOKE,
+    EVIDENCE_TIER_OFFICIAL_EXTERNAL,
+    INTERNAL_SMOKE_SUITE_IDS,
+    OFFICIAL_EXTERNAL_SUITE_IDS,
+    BenchmarkEntry,
+    entries_for_evidence_tier,
+    entries_for_phase,
+    suite_evidence_tier,
+)
 from scripts.bench.core.masc_session import (
     IsolatedMascServer,
     KeeperTurnResult,
@@ -50,6 +61,9 @@ from scripts.bench.core.scorecard import (
     load_episodes,
     render_scorecard_html,
     render_scorecard_markdown,
+    resolve_episode_evidence_tier,
+    resolve_episode_profile_kind,
+    resolve_episode_split_kind,
 )
 from scripts.bench.suites.phase7_remote_bundles import PHASE7_BUNDLES, generate_bundles
 from scripts.bench.suites.run_campaign import (
@@ -181,6 +195,198 @@ class TestCatalogAndScorecard(unittest.TestCase):
             )
             self.assertEqual(atif["schema_version"], "ATIF-v1.2")
             self.assertEqual(len(atif["steps"]), 3)
+
+    def test_evidence_tier_separation_and_split_profile_breakdowns(self) -> None:
+        # Catalog evidence_tier invariants: exhaustive, disjoint, fail-closed on unknown.
+        self.assertEqual(
+            OFFICIAL_EXTERNAL_SUITE_IDS | INTERNAL_SMOKE_SUITE_IDS,
+            set(CATALOG_BY_ID.keys()),
+        )
+        self.assertEqual(OFFICIAL_EXTERNAL_SUITE_IDS & INTERNAL_SMOKE_SUITE_IDS, set())
+        self.assertEqual(len(entries_for_evidence_tier(EVIDENCE_TIER_OFFICIAL_EXTERNAL)), len(OFFICIAL_EXTERNAL_SUITE_IDS))
+        self.assertEqual(len(entries_for_evidence_tier(EVIDENCE_TIER_INTERNAL_SMOKE)), len(INTERNAL_SMOKE_SUITE_IDS))
+        self.assertEqual(suite_evidence_tier("terminal-bench-2"), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        self.assertEqual(suite_evidence_tier("agentdojo"), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        self.assertEqual(suite_evidence_tier("tau2-bench"), EVIDENCE_TIER_OFFICIAL_EXTERNAL)
+        for smoke_id in ("mcp-bench", "vending-bench", "deepeval", "agentbeats", "toxiproxy-failover", "unknown-custom-suite"):
+            self.assertEqual(suite_evidence_tier(smoke_id), EVIDENCE_TIER_INTERNAL_SMOKE, smoke_id)
+        with self.assertRaises(ValueError):
+            BenchmarkEntry(
+                id="bad",
+                name="Bad",
+                authority="Test",
+                category="test",
+                phase=0,
+                adapter="x",
+                execution_tier="local_mac",
+                smoke_count=1,
+                official_metric="m",
+                runner_hint="h",
+                evidence_tier="bogus_tier",
+            )
+
+        episodes = [
+            # Official external: TB2 default profile (1 anchor pass, 1 held_out fail)
+            EpisodeRecord(
+                suite_id="terminal-bench-2",
+                task_id="fix-git",
+                run_index=1,
+                harness="masc",
+                arm="deepseek:deepseek-flash",
+                passed=True,
+                score=1.0,
+                status="ok",
+                duration_ms=12000,
+                input_tokens=1000,
+                output_tokens=200,
+                cost_usd=0.02,
+                metadata={
+                    "evidence_tier": "official_external",
+                    "split_kind": "in_sample_anchor",
+                    "profile_kind": "default",
+                },
+            ),
+            EpisodeRecord(
+                suite_id="terminal-bench-2",
+                task_id="sqlite-db-truncate",
+                run_index=1,
+                harness="masc",
+                arm="deepseek:deepseek-flash",
+                passed=False,
+                score=0.0,
+                status="ok",
+                duration_ms=18000,
+                input_tokens=1500,
+                output_tokens=300,
+                cost_usd=0.03,
+                metadata={
+                    "evidence_tier": "official_external",
+                    "split_kind": "held_out",
+                    "profile_kind": "default",
+                },
+            ),
+            # Official external: TB2 focused profile (1 held_out pass)
+            EpisodeRecord(
+                suite_id="terminal-bench-2",
+                task_id="sqlite-db-truncate",
+                run_index=1,
+                harness="masc",
+                arm="deepseek:deepseek-flash",
+                passed=True,
+                score=1.0,
+                status="ok",
+                duration_ms=9000,
+                input_tokens=500,
+                output_tokens=100,
+                cost_usd=0.01,
+                metadata={
+                    "evidence_tier": "official_external",
+                    "split_kind": "held_out",
+                    "profile_kind": "focused",
+                },
+            ),
+            # Internal smoke: local mcp_smoke_manifest (must stay strictly in internal_smoke)
+            EpisodeRecord(
+                suite_id="mcp-bench",
+                task_id="mcp-smoke-01",
+                run_index=1,
+                harness="masc",
+                arm="deepseek:deepseek-flash",
+                passed=True,
+                score=1.0,
+                status="ok",
+                duration_ms=2000,
+                input_tokens=200,
+                output_tokens=50,
+                cost_usd=0.002,
+                metadata={"manifest": "scripts/bench/fixtures/mcp_smoke_manifest.json"},
+            ),
+            # Fail-closed check: local collab_smoke_manifest MUST stay internal_smoke even if spoofed
+            EpisodeRecord(
+                suite_id="cooperbench",
+                task_id="collab-smoke-01",
+                run_index=1,
+                harness="masc",
+                arm="deepseek:deepseek-flash",
+                passed=True,
+                score=1.0,
+                status="ok",
+                duration_ms=1500,
+                cost_usd=0.001,
+                metadata={
+                    "evidence_tier": "official_external",
+                    "manifest": "scripts/bench/fixtures/collab_smoke_manifest.json",
+                },
+            ),
+        ]
+
+        self.assertEqual(resolve_episode_evidence_tier(episodes[-1]), EVIDENCE_TIER_INTERNAL_SMOKE)
+        self.assertEqual(resolve_episode_split_kind(episodes[1]), "held_out")
+        self.assertEqual(resolve_episode_profile_kind(episodes[2]), "focused")
+        self.assertEqual(resolve_episode_split_kind(episodes[3]), "unspecified")
+
+        sc = build_scorecard(episodes, campaign_id="legitimacy-test", k=1)
+        self.assertEqual(len(sc["official_external_cohorts"]), 2)  # default vs focused kept separate!
+        self.assertEqual(len(sc["internal_smoke_cohorts"]), 2)
+
+        ext_summary = sc["tier_summaries"][EVIDENCE_TIER_OFFICIAL_EXTERNAL]
+        smk_summary = sc["tier_summaries"][EVIDENCE_TIER_INTERNAL_SMOKE]
+        # Official external totals MUST exclude the 2 passing internal smoke episodes.
+        self.assertEqual(ext_summary["episodes"], 3)
+        self.assertEqual(ext_summary["ok_passed"], 2)
+        self.assertAlmostEqual(ext_summary["ok_pass_rate"], round(2 / 3, 4))
+        self.assertEqual(smk_summary["episodes"], 2)
+        self.assertEqual(smk_summary["ok_passed"], 2)
+        self.assertAlmostEqual(smk_summary["ok_pass_rate"], 1.0)
+
+        ext_splits = sc["split_kind_breakdowns"][EVIDENCE_TIER_OFFICIAL_EXTERNAL]
+        self.assertEqual(ext_splits["held_out"]["episodes"], 2)
+        self.assertEqual(ext_splits["held_out"]["passed"], 1)
+        self.assertEqual(ext_splits["in_sample_anchor"]["episodes"], 1)
+        self.assertEqual(ext_splits["in_sample_anchor"]["passed"], 1)
+
+        ext_profiles = sc["profile_kind_breakdowns"][EVIDENCE_TIER_OFFICIAL_EXTERNAL]
+        self.assertEqual(ext_profiles["default"]["episodes"], 2)
+        self.assertEqual(ext_profiles["default"]["passed"], 1)
+        self.assertEqual(ext_profiles["focused"]["episodes"], 1)
+        self.assertEqual(ext_profiles["focused"]["passed"], 1)
+
+        md = render_scorecard_markdown(sc)
+        sec1_idx = md.index("## 1. Official External Benchmarks (`official_external`)")
+        sec2_idx = md.index("## 2. Internal Harness Smoke (`internal_smoke`)")
+        sec3_idx = md.index("## 3. Remaining Suites in Catalog")
+        sec1_body = md[sec1_idx:sec2_idx]
+        sec2_body = md[sec2_idx:sec3_idx]
+        self.assertIn("terminal-bench-2", sec1_body)
+        self.assertIn("Held-Out vs In-Sample Anchor Breakdown", sec1_body)
+        self.assertIn("Default vs Focused Profile Breakdown", sec1_body)
+        self.assertNotIn("mcp-bench", sec1_body)
+        self.assertNotIn("cooperbench", sec1_body)
+        self.assertIn("mcp-bench", sec2_body)
+        self.assertIn("cooperbench", sec2_body)
+        self.assertNotIn("terminal-bench-2", sec2_body)
+
+        html_doc = render_scorecard_html(sc, episodes)
+        self.assertIn('id="section-official-external"', html_doc)
+        self.assertIn('id="section-internal-smoke"', html_doc)
+        self.assertIn('id="official-cohorts-tbody"', html_doc)
+        self.assertIn('id="smoke-cohorts-tbody"', html_doc)
+        self.assertIn('id="official-split-tbody"', html_doc)
+        self.assertIn('id="official-profile-tbody"', html_doc)
+        self.assertNotIn("762,968", html_doc)
+        # Verify embedded scorecard-data JSON parses strictly and preserves separation.
+        start_tag = '<script id="scorecard-data" type="application/json">'
+        start_pos = html_doc.index(start_tag) + len(start_tag)
+        end_pos = html_doc.index("</script>", start_pos)
+        embedded = json.loads(html_doc[start_pos:end_pos])
+        self.assertEqual(len(embedded["scorecard"]["official_external_cohorts"]), 2)
+        self.assertEqual(len(embedded["scorecard"]["internal_smoke_cohorts"]), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            export_path = Path(tmp) / "export.jsonl"
+            export_eval_platform_jsonl(episodes, export_path)
+            exported = [json.loads(line) for line in export_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(exported[-1]["metadata"]["evidence_tier"], EVIDENCE_TIER_INTERNAL_SMOKE)
 
 
 class TestMcpToolProxyAndStdioBridge(unittest.TestCase):

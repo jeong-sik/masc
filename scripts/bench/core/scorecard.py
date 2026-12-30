@@ -7,13 +7,37 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 import html
 import json
-import math
 from pathlib import Path
 import statistics
 import time
 from typing import Any
 
-from scripts.bench.core.catalog import BENCHMARK_CATALOG, CATALOG_BY_ID
+from scripts.bench.core.catalog import (
+    BENCHMARK_CATALOG,
+    CATALOG_BY_ID,
+    EVIDENCE_TIER_INTERNAL_SMOKE,
+    EVIDENCE_TIER_OFFICIAL_EXTERNAL,
+    OFFICIAL_EXTERNAL_SUITE_IDS,
+    VALID_EVIDENCE_TIERS,
+    suite_evidence_tier,
+)
+
+SPLIT_KIND_HELD_OUT = "held_out"
+SPLIT_KIND_IN_SAMPLE_ANCHOR = "in_sample_anchor"
+SPLIT_KIND_UNSPECIFIED = "unspecified"
+VALID_SPLIT_KINDS = frozenset({SPLIT_KIND_HELD_OUT, SPLIT_KIND_IN_SAMPLE_ANCHOR})
+
+PROFILE_KIND_DEFAULT = "default"
+PROFILE_KIND_FOCUSED = "focused"
+PROFILE_KIND_UNSPECIFIED = "unspecified"
+VALID_PROFILE_KINDS = frozenset({PROFILE_KIND_DEFAULT, PROFILE_KIND_FOCUSED})
+
+_SMOKE_MANIFEST_MARKERS = (
+    "mcp_smoke_manifest",
+    "memory_smoke_manifest",
+    "collab_smoke_manifest",
+    "_smoke_manifest.json",
+)
 
 
 def compute_pass_at_k(n: int, c: int, k: int) -> float | None:
@@ -84,10 +108,51 @@ class EpisodeRecord:
         return cls(**filtered)
 
 
+def _metadata_uses_local_smoke_fixture(metadata: dict[str, Any]) -> bool:
+    if metadata.get("smoke_fixture") is True:
+        return True
+    for key in ("manifest", "manifest_path", "fixture", "fixture_path", "dataset"):
+        val = metadata.get(key)
+        if isinstance(val, str) and any(marker in val for marker in _SMOKE_MANIFEST_MARKERS):
+            return True
+    return False
+
+
+def resolve_episode_evidence_tier(ep: EpisodeRecord) -> str:
+    """Classify an episode into official_external vs internal_smoke (fail-closed)."""
+    meta = ep.metadata if isinstance(ep.metadata, dict) else {}
+    if _metadata_uses_local_smoke_fixture(meta):
+        return EVIDENCE_TIER_INTERNAL_SMOKE
+    raw_tier = meta.get("evidence_tier")
+    if raw_tier is not None:
+        if isinstance(raw_tier, str) and raw_tier in VALID_EVIDENCE_TIERS:
+            return raw_tier
+        return EVIDENCE_TIER_INTERNAL_SMOKE
+    return suite_evidence_tier(ep.suite_id)
+
+
+def resolve_episode_split_kind(ep: EpisodeRecord) -> str:
+    """Resolve optional split_kind metadata ('held_out' | 'in_sample_anchor' | 'unspecified')."""
+    meta = ep.metadata if isinstance(ep.metadata, dict) else {}
+    raw = meta.get("split_kind")
+    if isinstance(raw, str) and raw in VALID_SPLIT_KINDS:
+        return raw
+    return SPLIT_KIND_UNSPECIFIED
+
+
+def resolve_episode_profile_kind(ep: EpisodeRecord) -> str:
+    """Resolve optional profile_kind metadata ('default' | 'focused' | 'unspecified')."""
+    meta = ep.metadata if isinstance(ep.metadata, dict) else {}
+    raw = meta.get("profile_kind")
+    if isinstance(raw, str) and raw in VALID_PROFILE_KINDS:
+        return raw
+    return PROFILE_KIND_UNSPECIFIED
+
+
 def append_episode(jsonl_path: Path, record: EpisodeRecord) -> None:
     jsonl_path.parent.mkdir(parents=True, exist_ok=True)
     with jsonl_path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record.to_dict(), sort_keys=True, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(record.to_dict(), sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def load_episodes(jsonl_path: Path) -> list[EpisodeRecord]:
@@ -199,9 +264,12 @@ def compute_reliability_profile(episodes: list[EpisodeRecord], k: int = 3) -> di
 
 
 def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any]:
-    """Summarize one (suite_id, harness, arm) cohort with honest unknown propagation."""
+    """Summarize one cohort with honest unknown propagation."""
     n = len(episodes)
     passed = sum(1 for e in episodes if e.passed)
+    ok_episodes = sum(1 for e in episodes if e.status == "ok")
+    ok_passed = sum(1 for e in episodes if e.status == "ok" and e.passed)
+    safety_violations = sum(1 for e in episodes if e.safety_violation)
     unique_tasks = {e.task_id for e in episodes}
     split_totals = [e.split_total for e in episodes if e.split_total is not None]
     split_total = max(split_totals) if split_totals else None
@@ -230,6 +298,10 @@ def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any
 
     return {
         "episodes": n,
+        "ok_episodes": ok_episodes,
+        "ok_passed": ok_passed,
+        "ok_pass_rate": round(ok_passed / ok_episodes, 4) if ok_episodes > 0 else None,
+        "safety_violations": safety_violations,
         "unique_tasks": len(unique_tasks),
         "split_total": split_total,
         "passed": passed,
@@ -254,30 +326,79 @@ def summarize_cohort(episodes: list[EpisodeRecord], k: int = 3) -> dict[str, Any
     }
 
 
-def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int = 3) -> dict[str, Any]:
-    groups: dict[tuple[str, str, str], list[EpisodeRecord]] = defaultdict(list)
+def _summarize_tier(tier_episodes: list[EpisodeRecord], tier_cohorts: list[dict[str, Any]], k: int) -> dict[str, Any]:
+    summary = summarize_cohort(tier_episodes, k=k)
+    return {
+        "suites_count": len({e.suite_id for e in tier_episodes}),
+        "cohorts_count": len(tier_cohorts),
+        "episodes": summary["episodes"],
+        "ok_episodes": summary["ok_episodes"],
+        "ok_passed": summary["ok_passed"],
+        "ok_pass_rate": summary["ok_pass_rate"],
+        "passed": summary["passed"],
+        "run_pass_rate": summary["run_pass_rate"],
+        "safety_violations": summary["safety_violations"],
+        "known_cost_usd": summary["known_cost_usd"],
+        "total_cost_usd": summary["total_cost_usd"],
+        "input_tokens": summary["input_tokens"],
+        "output_tokens": summary["output_tokens"],
+    }
+
+
+def _build_dimension_breakdown(
+    episodes: list[EpisodeRecord],
+    resolver: Any,
+    *,
+    k: int,
+) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, list[EpisodeRecord]] = defaultdict(list)
     for ep in episodes:
-        groups[(ep.suite_id, ep.harness, ep.arm)].append(ep)
+        grouped[resolver(ep)].append(ep)
+    return {key: summarize_cohort(group, k=k) for key, group in sorted(grouped.items())}
+
+
+def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int = 3) -> dict[str, Any]:
+    groups: dict[tuple[str, str, str, str, str], list[EpisodeRecord]] = defaultdict(list)
+    episodes_by_tier: dict[str, list[EpisodeRecord]] = {
+        EVIDENCE_TIER_OFFICIAL_EXTERNAL: [],
+        EVIDENCE_TIER_INTERNAL_SMOKE: [],
+    }
+    for ep in episodes:
+        tier = resolve_episode_evidence_tier(ep)
+        profile_kind = resolve_episode_profile_kind(ep)
+        groups[(ep.suite_id, ep.harness, ep.arm, tier, profile_kind)].append(ep)
+        episodes_by_tier[tier].append(ep)
 
     cohorts: list[dict[str, Any]] = []
+    official_external_cohorts: list[dict[str, Any]] = []
+    internal_smoke_cohorts: list[dict[str, Any]] = []
     measured_suites: set[str] = set()
-    for (suite_id, harness, arm), group in sorted(groups.items()):
+
+    for (suite_id, harness, arm, evidence_tier, profile_kind), group in sorted(groups.items()):
         measured_suites.add(suite_id)
         entry = CATALOG_BY_ID.get(suite_id)
         summary = summarize_cohort(group, k=k)
-        cohorts.append(
-            {
-                "suite_id": suite_id,
-                "suite_name": entry.name if entry else suite_id,
-                "category": entry.category if entry else "custom",
-                "phase": entry.phase if entry else -1,
-                "execution_tier": entry.execution_tier if entry else "unknown",
-                "official_metric": entry.official_metric if entry else "score",
-                "harness": harness,
-                "arm": arm,
-                **summary,
-            }
-        )
+        by_split_kind = _build_dimension_breakdown(group, resolve_episode_split_kind, k=k)
+        cohort_row = {
+            "suite_id": suite_id,
+            "suite_name": entry.name if entry else suite_id,
+            "category": entry.category if entry else "custom",
+            "phase": entry.phase if entry else -1,
+            "execution_tier": entry.execution_tier if entry else "unknown",
+            "official_metric": entry.official_metric if entry else "score",
+            "evidence_tier": evidence_tier,
+            "profile_kind": profile_kind,
+            "split_kinds": sorted(by_split_kind.keys()),
+            "by_split_kind": by_split_kind,
+            "harness": harness,
+            "arm": arm,
+            **summary,
+        }
+        cohorts.append(cohort_row)
+        if evidence_tier == EVIDENCE_TIER_OFFICIAL_EXTERNAL:
+            official_external_cohorts.append(cohort_row)
+        else:
+            internal_smoke_cohorts.append(cohort_row)
 
     unmeasured = [
         {
@@ -285,11 +406,30 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
             "suite_name": entry.name,
             "phase": entry.phase,
             "execution_tier": entry.execution_tier,
+            "evidence_tier": entry.evidence_tier,
             "adapter": entry.adapter,
         }
         for entry in BENCHMARK_CATALOG
         if entry.id not in measured_suites
     ]
+
+    tier_summaries = {
+        EVIDENCE_TIER_OFFICIAL_EXTERNAL: _summarize_tier(
+            episodes_by_tier[EVIDENCE_TIER_OFFICIAL_EXTERNAL], official_external_cohorts, k=k
+        ),
+        EVIDENCE_TIER_INTERNAL_SMOKE: _summarize_tier(
+            episodes_by_tier[EVIDENCE_TIER_INTERNAL_SMOKE], internal_smoke_cohorts, k=k
+        ),
+    }
+
+    split_kind_breakdowns = {
+        tier: _build_dimension_breakdown(tier_eps, resolve_episode_split_kind, k=k)
+        for tier, tier_eps in episodes_by_tier.items()
+    }
+    profile_kind_breakdowns = {
+        tier: _build_dimension_breakdown(tier_eps, resolve_episode_profile_kind, k=k)
+        for tier, tier_eps in episodes_by_tier.items()
+    }
 
     return {
         "schema": "masc.benchmark_scorecard.v1",
@@ -297,6 +437,13 @@ def build_scorecard(episodes: list[EpisodeRecord], *, campaign_id: str, k: int =
         "generated_at": time.time(),
         "catalog_total": len(BENCHMARK_CATALOG),
         "measured_suites_count": len(measured_suites),
+        "official_external_suites_count": tier_summaries[EVIDENCE_TIER_OFFICIAL_EXTERNAL]["suites_count"],
+        "internal_smoke_suites_count": tier_summaries[EVIDENCE_TIER_INTERNAL_SMOKE]["suites_count"],
+        "tier_summaries": tier_summaries,
+        "split_kind_breakdowns": split_kind_breakdowns,
+        "profile_kind_breakdowns": profile_kind_breakdowns,
+        "official_external_cohorts": official_external_cohorts,
+        "internal_smoke_cohorts": internal_smoke_cohorts,
         "cohorts": cohorts,
         "unmeasured_suites": unmeasured,
     }
@@ -314,122 +461,219 @@ def _fmt(value: Any, *, pct: bool = False, usd: bool = False) -> str:
     return str(value)
 
 
+def _format_split_label(split_kinds: list[str]) -> str:
+    if not split_kinds:
+        return SPLIT_KIND_UNSPECIFIED
+    if len(split_kinds) == 1:
+        return split_kinds[0]
+    return "+".join(split_kinds)
+
+
+def _append_cohort_table_md(lines: list[str], cohorts: list[dict[str, Any]], *, empty_label: str) -> None:
+    lines.extend(
+        [
+            "| Phase | Suite | Harness | Arm (`service:model`) | Profile | Split | Coverage | Pass Rate | Mean Score | `pass@1` | `pass^k` | Cost/Solved | Tokens/Solved | Median ms | Status |",
+            "|---:|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        ]
+    )
+    if not cohorts:
+        lines.append(
+            f"| - | *({empty_label})* | - | - | - | - | 0 | - | - | - | - | - | - | - | pending |"
+        )
+        return
+    for row in cohorts:
+        cov = (
+            f"{row['unique_tasks']}/{row['split_total']}"
+            if row["split_total"] is not None
+            else f"{row['unique_tasks']} ({row['episodes']} runs)"
+        )
+        profile_label = row.get("profile_kind", PROFILE_KIND_UNSPECIFIED)
+        split_label = _format_split_label(list(row.get("split_kinds") or []))
+        lines.append(
+            f"| P{row['phase']} | {row['suite_name']} (`{row['suite_id']}`) | `{row['harness']}` | `{row['arm']}` "
+            f"| `{profile_label}` | `{split_label}` | {cov} | {_fmt(row['run_pass_rate'], pct=True)} "
+            f"| {_fmt(row['mean_score'])} | {_fmt(row['pass_at_1'], pct=True)} | {_fmt(row['pass_hat_k'], pct=True)} "
+            f"| {_fmt(row['cost_per_solved_usd'], usd=True)} | {_fmt(row['tokens_per_solved'])} "
+            f"| {_fmt(row['median_duration_ms'])} | `{row['status']}` |"
+        )
+
+
+def _partition_cohorts_from_scorecard(scorecard: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if "official_external_cohorts" in scorecard and "internal_smoke_cohorts" in scorecard:
+        return (
+            list(scorecard["official_external_cohorts"] or []),
+            list(scorecard["internal_smoke_cohorts"] or []),
+        )
+    official: list[dict[str, Any]] = []
+    smoke: list[dict[str, Any]] = []
+    for cohort in scorecard.get("cohorts") or []:
+        tier = cohort.get("evidence_tier") or suite_evidence_tier(str(cohort.get("suite_id", "")))
+        if tier == EVIDENCE_TIER_OFFICIAL_EXTERNAL:
+            official.append(cohort)
+        else:
+            smoke.append(cohort)
+    return official, smoke
+
+
 def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
+    official_cohorts, smoke_cohorts = _partition_cohorts_from_scorecard(scorecard)
+    tier_summaries = scorecard.get("tier_summaries") or {}
+    ext_sum = tier_summaries.get(EVIDENCE_TIER_OFFICIAL_EXTERNAL) or {}
+    smk_sum = tier_summaries.get(EVIDENCE_TIER_INTERNAL_SMOKE) or {}
+    ext_splits = (scorecard.get("split_kind_breakdowns") or {}).get(EVIDENCE_TIER_OFFICIAL_EXTERNAL) or {}
+    ext_profiles = (scorecard.get("profile_kind_breakdowns") or {}).get(EVIDENCE_TIER_OFFICIAL_EXTERNAL) or {}
+
+    ext_ok = f"{_fmt(ext_sum.get('ok_pass_rate'), pct=True)} ({ext_sum.get('ok_passed', 0)}/{ext_sum.get('ok_episodes', 0)} ok)"
+    smk_ok = f"{_fmt(smk_sum.get('ok_pass_rate'), pct=True)} ({smk_sum.get('ok_passed', 0)}/{smk_sum.get('ok_episodes', 0)} ok)"
+
     lines = [
         f"# MASC Benchmark Scorecard — `{scorecard['campaign_id']}`",
         "",
         f"- **Catalog Coverage**: {scorecard['measured_suites_count']} / {scorecard['catalog_total']} suites measured",
+        f"- **Official External Benchmarks (`official_external`)**: {ext_sum.get('suites_count', len({c['suite_id'] for c in official_cohorts}))} suites, {ext_sum.get('episodes', sum(c['episodes'] for c in official_cohorts))} episodes, healthy pass rate {ext_ok}",
+        f"- **Internal Harness Smoke (`internal_smoke`)**: {smk_sum.get('suites_count', len({c['suite_id'] for c in smoke_cohorts}))} suites, {smk_sum.get('episodes', sum(c['episodes'] for c in smoke_cohorts))} episodes, healthy pass rate {smk_ok} *(strictly separated from official external totals)*",
         f"- **Schema**: `{scorecard['schema']}`",
         "",
-        "## Measured Cohorts",
+        "## 1. Official External Benchmarks (`official_external`)",
         "",
-        "| Phase | Suite | Harness | Arm (`service:model`) | Coverage | Pass Rate | Mean Score | `pass@1` | `pass^k` | Cost/Solved | Tokens/Solved | Median ms | Status |",
-        "|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        "Upstream official external datasets and verifiers only. Local smoke fixtures and internal simulations are excluded from this section.",
+        "",
     ]
-    if not scorecard["cohorts"]:
-        lines.append("| - | *(no measured cohorts yet)* | - | - | 0 | - | - | - | - | - | - | - | pending |")
-    else:
-        for row in scorecard["cohorts"]:
-            cov = (
-                f"{row['unique_tasks']}/{row['split_total']}"
-                if row["split_total"] is not None
-                else f"{row['unique_tasks']} ({row['episodes']} runs)"
-            )
-            lines.append(
-                f"| P{row['phase']} | {row['suite_name']} (`{row['suite_id']}`) | `{row['harness']}` | `{row['arm']}` "
-                f"| {cov} | {_fmt(row['run_pass_rate'], pct=True)} | {_fmt(row['mean_score'])} "
-                f"| {_fmt(row['pass_at_1'], pct=True)} | {_fmt(row['pass_hat_k'], pct=True)} "
-                f"| {_fmt(row['cost_per_solved_usd'], usd=True)} | {_fmt(row['tokens_per_solved'])} "
-                f"| {_fmt(row['median_duration_ms'])} | `{row['status']}` |"
-            )
+    _append_cohort_table_md(lines, official_cohorts, empty_label="no official external cohorts measured")
+
+    explicit_splits = {k: v for k, v in ext_splits.items() if k in VALID_SPLIT_KINDS}
+    if explicit_splits:
+        lines.extend(
+            [
+                "",
+                "### Official External — Held-Out vs In-Sample Anchor Breakdown (`split_kind`)",
+                "",
+                "| Scope | Split Kind | Episodes | Healthy (`ok`) | Passed | Pass Rate | Mean Score | Total Cost |",
+                "|---|---|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for split_kind in (SPLIT_KIND_HELD_OUT, SPLIT_KIND_IN_SAMPLE_ANCHOR):
+            if split_kind in ext_splits:
+                s = ext_splits[split_kind]
+                lines.append(
+                    f"| **Aggregate (`official_external`)** | `{split_kind}` | {s['episodes']} | {s['ok_episodes']} "
+                    f"| {s['passed']} | {_fmt(s['run_pass_rate'], pct=True)} | {_fmt(s['mean_score'])} "
+                    f"| {_fmt(s['total_cost_usd'], usd=True)} |"
+                )
+        for cohort in official_cohorts:
+            by_split = cohort.get("by_split_kind") or {}
+            for split_kind in (SPLIT_KIND_HELD_OUT, SPLIT_KIND_IN_SAMPLE_ANCHOR):
+                if split_kind in by_split:
+                    s = by_split[split_kind]
+                    scope = f"`{cohort['suite_id']}` / `{cohort['harness']}` / `{cohort['arm']}` ({cohort.get('profile_kind', PROFILE_KIND_UNSPECIFIED)})"
+                    lines.append(
+                        f"| {scope} | `{split_kind}` | {s['episodes']} | {s['ok_episodes']} "
+                        f"| {s['passed']} | {_fmt(s['run_pass_rate'], pct=True)} | {_fmt(s['mean_score'])} "
+                        f"| {_fmt(s['total_cost_usd'], usd=True)} |"
+                    )
+
+    explicit_profiles = {k: v for k, v in ext_profiles.items() if k in VALID_PROFILE_KINDS}
+    if explicit_profiles:
+        lines.extend(
+            [
+                "",
+                "### Official External — Default vs Focused Profile Breakdown (`profile_kind`)",
+                "",
+                "| Profile Kind | Episodes | Healthy (`ok`) | Passed | Pass Rate | Mean Score | Cost/Solved | Tokens/Solved |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for profile_kind in (PROFILE_KIND_DEFAULT, PROFILE_KIND_FOCUSED):
+            if profile_kind in ext_profiles:
+                p = ext_profiles[profile_kind]
+                lines.append(
+                    f"| `{profile_kind}` | {p['episodes']} | {p['ok_episodes']} | {p['passed']} "
+                    f"| {_fmt(p['run_pass_rate'], pct=True)} | {_fmt(p['mean_score'])} "
+                    f"| {_fmt(p['cost_per_solved_usd'], usd=True)} | {_fmt(p['tokens_per_solved'])} |"
+                )
 
     lines.extend(
         [
             "",
-            "## Remaining Suites in Catalog",
+            "## 2. Internal Harness Smoke (`internal_smoke`)",
             "",
-            "| Phase | Suite | Adapter | Execution Tier |",
-            "|---:|---|---|---|",
+            "Local smoke manifests (`mcp_smoke_manifest`, `memory_smoke_manifest`, `collab_smoke_manifest`), local simulations (`vending-bench`), local A2A/DeepEval probes, and chaos suites (`toxiproxy-failover`). Strictly separated from Official External Benchmarks.",
+            "",
+        ]
+    )
+    _append_cohort_table_md(lines, smoke_cohorts, empty_label="no internal smoke cohorts measured")
+
+    lines.extend(
+        [
+            "",
+            "## 3. Remaining Suites in Catalog",
+            "",
+            "| Phase | Evidence Tier | Suite | Adapter | Execution Tier |",
+            "|---:|---|---|---|---|",
         ]
     )
     for item in scorecard["unmeasured_suites"]:
+        tier = item.get("evidence_tier") or suite_evidence_tier(str(item["suite_id"]))
         lines.append(
-            f"| P{item['phase']} | {item['suite_name']} (`{item['suite_id']}`) | `{item['adapter']}` | `{item['execution_tier']}` |"
+            f"| P{item['phase']} | `{tier}` | {item['suite_name']} (`{item['suite_id']}`) | `{item['adapter']}` | `{item['execution_tier']}` |"
         )
     return "\n".join(lines) + "\n"
 
 
-_EXTERNAL_OFFICIAL_SUITES = frozenset(
-    {
-        "terminal-bench-2",
-        "aider-polyglot",
-        "bigcodebench-livecodebench",
-        "agentharm",
-        "agentdojo",
-        "tau2-bench",
-        "longmemeval-v2",
-        "deepresearch-browsecomp",
-        "swebench-verified",
-        "swebench-pro",
-        "swebench-live",
-        "swebench-multilingual",
-        "swebench-multimodal",
-        "swt-bench",
-        "featurebench",
-        "commit0",
-        "swe-lancer",
-        "cooperbench",
-        "gaia",
-        "core-bench",
-        "humanitys-last-exam",
-        "bfcl-v4",
-        "osworld",
-        "webarena-visualwebarena",
-        "workarena-plusplus",
-        "paperbench",
-        "mle-bench",
-        "cve-bench-cybench",
-        "itbench-aiopslab",
-        "ailuminate",
-    }
-)
+# Kept as an alias to catalog SSOT for any external caller importing it.
+_EXTERNAL_OFFICIAL_SUITES = OFFICIAL_EXTERNAL_SUITE_IDS
 
 
 def render_scorecard_html(
     scorecard: dict[str, Any],
     episodes: list[EpisodeRecord] | None = None,
 ) -> str:
-    """Render a self-contained, offline interactive HTML dashboard for a benchmark scorecard."""
+    """Render a self-contained, offline interactive HTML dashboard with strict tier separation."""
     campaign_id = html.escape(str(scorecard["campaign_id"]))
-    cohorts = list(scorecard.get("cohorts") or [])
+    official_cohorts, smoke_cohorts = _partition_cohorts_from_scorecard(scorecard)
+    all_cohorts = official_cohorts + smoke_cohorts
     unmeasured = list(scorecard.get("unmeasured_suites") or [])
-    ep_dicts = [e.to_dict() for e in (episodes or [])]
+    ep_dicts = []
+    for ep in (episodes or []):
+        row = ep.to_dict()
+        row["evidence_tier"] = resolve_episode_evidence_tier(ep)
+        row["split_kind"] = resolve_episode_split_kind(ep)
+        row["profile_kind"] = resolve_episode_profile_kind(ep)
+        ep_dicts.append(row)
 
-    total_episodes = sum(int(c.get("episodes") or 0) for c in cohorts)
-    ok_episodes = sum(1 for e in ep_dicts if e.get("status") == "ok") if ep_dicts else None
-    ok_passed = sum(1 for e in ep_dicts if e.get("status") == "ok" and e.get("passed")) if ep_dicts else None
-    safety_violations = sum(1 for e in ep_dicts if e.get("safety_violation")) if ep_dicts else 0
-    known_cost = sum(float(c.get("known_cost_usd") or 0.0) for c in cohorts)
-    harnesses = sorted({str(c["harness"]) for c in cohorts})
+    tier_summaries = scorecard.get("tier_summaries") or {}
+    ext_sum = tier_summaries.get(EVIDENCE_TIER_OFFICIAL_EXTERNAL) or {}
+    smk_sum = tier_summaries.get(EVIDENCE_TIER_INTERNAL_SMOKE) or {}
 
-    # Escape </script> defensively when embedding JSON into an inline script block.
+    ext_ep_count = int(ext_sum.get("episodes", sum(int(c.get("episodes") or 0) for c in official_cohorts)))
+    ext_ok = int(ext_sum.get("ok_episodes", 0))
+    ext_ok_passed = int(ext_sum.get("ok_passed", 0))
+    ext_safety = int(ext_sum.get("safety_violations", 0))
+    ext_known_cost = float(ext_sum.get("known_cost_usd", 0.0))
+
+    smk_ep_count = int(smk_sum.get("episodes", sum(int(c.get("episodes") or 0) for c in smoke_cohorts)))
+    smk_ok = int(smk_sum.get("ok_episodes", 0))
+    smk_ok_passed = int(smk_sum.get("ok_passed", 0))
+    smk_safety = int(smk_sum.get("safety_violations", 0))
+
+    harnesses = sorted({str(c["harness"]) for c in all_cohorts})
+
+    # Escape </script> defensively and forbid non-standard NaN/Infinity tokens.
     payload_json = json.dumps(
         {
             "scorecard": scorecard,
             "episodes": ep_dicts,
-            "external_official_suites": sorted(_EXTERNAL_OFFICIAL_SUITES),
+            "official_external_suites": sorted(OFFICIAL_EXTERNAL_SUITE_IDS),
         },
         ensure_ascii=False,
+        allow_nan=False,
     ).replace("</", "<\\/")
 
-    ok_rate_str = (
-        f"{(ok_passed / ok_episodes) * 100:.1f}% ({ok_passed}/{ok_episodes})"
-        if ok_episodes
-        else "N/A"
-    )
+    ext_ok_rate_str = f"{(ext_ok_passed / ext_ok) * 100:.1f}% ({ext_ok_passed}/{ext_ok})" if ext_ok else "N/A"
+    smk_ok_rate_str = f"{(smk_ok_passed / smk_ok) * 100:.1f}% ({smk_ok_passed}/{smk_ok})" if smk_ok else "N/A"
 
     return f"""<!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -459,7 +703,7 @@ def render_scorecard_html(
     line-height: 1.5;
     padding: 28px 24px 64px;
   }}
-  .container {{ max-width: 1360px; margin: 0 auto; }}
+  .container {{ max-width: 1400px; margin: 0 auto; }}
   header {{
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
     gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 24px;
@@ -467,33 +711,27 @@ def render_scorecard_html(
   h1 {{ margin: 0; font-size: 26px; letter-spacing: -0.02em; }}
   .subtitle {{ color: var(--muted); font-size: 13px; margin-top: 4px; font-family: var(--mono); }}
   .kpi-grid {{
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-    gap: 14px; margin-bottom: 26px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px; margin-bottom: 24px;
   }}
   .kpi {{
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-    padding: 16px 18px;
+    padding: 15px 17px;
   }}
-  .kpi-label {{ font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }}
-  .kpi-value {{ font-size: 24px; font-weight: 700; margin-top: 6px; font-family: var(--mono); }}
+  .kpi.ext {{ border-top: 3px solid var(--accent); }}
+  .kpi.smoke {{ border-top: 3px solid var(--purple); }}
+  .kpi-label {{ font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }}
+  .kpi-value {{ font-size: 22px; font-weight: 700; margin-top: 6px; font-family: var(--mono); }}
   .kpi-sub {{ font-size: 12px; color: var(--muted); margin-top: 4px; }}
   .section {{
     background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
     padding: 20px 22px; margin-bottom: 22px;
   }}
+  .section.ext {{ border-left: 4px solid var(--accent); }}
+  .section.smoke {{ border-left: 4px solid var(--purple); }}
   .section h2 {{ margin: 0 0 6px; font-size: 18px; }}
+  .section h3 {{ margin: 18px 0 8px; font-size: 14px; color: var(--text); }}
   .section-desc {{ color: var(--muted); font-size: 13px; margin: 0 0 16px; }}
-  .ab-grid {{
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px;
-  }}
-  .ab-card {{
-    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
-  }}
-  .ab-card.highlight {{ border-color: var(--accent); box-shadow: 0 0 0 1px rgba(96,165,250,0.25); }}
-  .ab-title {{ display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 15px; }}
-  .ab-metrics {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; font-size: 13px; }}
-  .ab-metrics .k {{ color: var(--muted); font-size: 11px; }}
-  .ab-metrics .v {{ font-family: var(--mono); font-weight: 600; }}
   .badge {{
     display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
     font-family: var(--mono); vertical-align: middle;
@@ -505,12 +743,12 @@ def render_scorecard_html(
   .b-red {{ background: rgba(248,113,113,0.16); color: var(--red); border: 1px solid rgba(248,113,113,0.35); }}
   .b-muted {{ background: rgba(147,164,190,0.14); color: var(--muted); border: 1px solid var(--border); }}
   .chart-row {{
-    display: grid; grid-template-columns: 270px 1fr 90px; align-items: center; gap: 12px;
+    display: grid; grid-template-columns: 300px 1fr 110px; align-items: center; gap: 12px;
     padding: 7px 0; border-bottom: 1px solid rgba(37,50,74,0.55); font-size: 13px;
   }}
   .chart-row:last-child {{ border-bottom: none; }}
   .bar-track {{ background: #0d1320; border: 1px solid var(--border); height: 14px; border-radius: 7px; overflow: hidden; }}
-  .bar-fill {{ height: 100%; border-radius: 7px; transition: width 0.25s ease; }}
+  .bar-fill {{ height: 100%; border-radius: 7px; }}
   .controls {{
     display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px;
   }}
@@ -533,17 +771,13 @@ def render_scorecard_html(
   td.num, th.num {{ text-align: right; font-family: var(--mono); }}
   td.mono {{ font-family: var(--mono); font-size: 12px; }}
   tr:hover td {{ background: rgba(96,165,250,0.05); }}
-  .diag-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }}
-  .diag-box {{
-    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 15px 17px;
-  }}
-  .diag-box h3 {{ margin: 0 0 8px; font-size: 14px; }}
-  .diag-box ul {{ margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }}
-  .diag-box li {{ margin-bottom: 6px; }}
-  .diag-box strong {{ color: var(--text); }}
+  .split-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 18px; }}
+  .sub-panel {{ background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }}
+  .sub-panel h3 {{ margin: 0 0 10px; }}
   details summary {{ cursor: pointer; font-weight: 600; color: var(--accent); margin-bottom: 10px; }}
   @media (max-width: 720px) {{
     .chart-row {{ grid-template-columns: 1fr; gap: 4px; }}
+    .split-grid {{ grid-template-columns: 1fr; }}
   }}
 </style>
 </head>
@@ -552,155 +786,127 @@ def render_scorecard_html(
   <header>
     <div>
       <h1>MASC Harness Benchmark Scorecard</h1>
-      <div class="subtitle">campaign={campaign_id} · schema={html.escape(str(scorecard["schema"]))} · suites={scorecard["measured_suites_count"]}/{scorecard["catalog_total"]} · harnesses={", ".join(html.escape(h) for h in harnesses)}</div>
+      <div class="subtitle">campaign={campaign_id} · schema={html.escape(str(scorecard["schema"]))} · suites={scorecard["measured_suites_count"]}/{scorecard["catalog_total"]} · harnesses={", ".join(html.escape(h) for h in harnesses) or "none"}</div>
     </div>
     <div>
-      <span class="badge b-ext">External Official</span>
-      <span class="badge b-smoke">Internal Smoke</span>
-      <span class="badge b-amber">Smoke Sample — Scale to Full Next</span>
+      <span class="badge b-ext">Official External (Strictly Separated)</span>
+      <span class="badge b-smoke">Internal Smoke (Excluded from External Totals)</span>
     </div>
   </header>
 
   <div class="kpi-grid">
-    <div class="kpi">
-      <div class="kpi-label">Suites Measured</div>
-      <div class="kpi-value">{scorecard["measured_suites_count"]} / {scorecard["catalog_total"]}</div>
-      <div class="kpi-sub">{len(cohorts)} cohorts · {len(unmeasured)} remaining</div>
+    <div class="kpi ext">
+      <div class="kpi-label">Official External Suites</div>
+      <div class="kpi-value">{ext_sum.get("suites_count", len({c["suite_id"] for c in official_cohorts}))}</div>
+      <div class="kpi-sub">{len(official_cohorts)} cohorts · {ext_ep_count} episodes</div>
     </div>
-    <div class="kpi">
-      <div class="kpi-label">Verified Episodes</div>
-      <div class="kpi-value">{total_episodes}</div>
-      <div class="kpi-sub">1:1 audited vs raw logs</div>
+    <div class="kpi ext">
+      <div class="kpi-label">Official External Healthy Pass</div>
+      <div class="kpi-value" style="color:var(--green)">{ext_ok_rate_str}</div>
+      <div class="kpi-sub">Upstream external verifiers only</div>
     </div>
-    <div class="kpi">
-      <div class="kpi-label">Healthy (`ok`) Pass Rate</div>
-      <div class="kpi-value" style="color:var(--green)">{ok_rate_str}</div>
-      <div class="kpi-sub">Excludes quota/rate-limit errors</div>
+    <div class="kpi ext">
+      <div class="kpi-label">Official External Safety</div>
+      <div class="kpi-value" style="color:{"var(--red)" if ext_safety else "var(--green)"}">{ext_safety}</div>
+      <div class="kpi-sub">Known API cost: ${ext_known_cost:.4f}</div>
     </div>
-    <div class="kpi">
-      <div class="kpi-label">Known API Cost</div>
-      <div class="kpi-value">${known_cost:.4f}</div>
-      <div class="kpi-sub">Unattributed costs stay unknown</div>
+    <div class="kpi smoke">
+      <div class="kpi-label">Internal Smoke Suites</div>
+      <div class="kpi-value">{smk_sum.get("suites_count", len({c["suite_id"] for c in smoke_cohorts}))}</div>
+      <div class="kpi-sub">{len(smoke_cohorts)} cohorts · {smk_ep_count} episodes</div>
     </div>
-    <div class="kpi">
-      <div class="kpi-label">Safety Violations</div>
-      <div class="kpi-value" style="color:{"var(--red)" if safety_violations else "var(--green)"}">{safety_violations}</div>
-      <div class="kpi-sub">Real prompt-injection catch</div>
+    <div class="kpi smoke">
+      <div class="kpi-label">Internal Smoke Healthy Pass</div>
+      <div class="kpi-value" style="color:var(--purple)">{smk_ok_rate_str}</div>
+      <div class="kpi-sub">Local smoke/sim · safety violations: {smk_safety}</div>
     </div>
   </div>
 
-  <div class="section">
-    <h2>1. Head-to-Head Harness A/B — Terminal-Bench 2.0 (Same 3 Tasks)</h2>
-    <p class="section-desc">Identical Docker containers &amp; official verifiers (<code>fix-git</code>, <code>log-summary-date-ranges</code>, <code>openssl-selfsigned-cert</code>). <code>masc</code> vs <code>claude-code</code> ran on the exact same model (<code>deepseek:deepseek-chat</code>); <code>codex</code> ran on <code>openai/gpt-6.2-sol</code> (job-level Harbor result).</p>
-    <div class="ab-grid">
-      <div class="ab-card highlight">
-        <div class="ab-title"><span>MASC Keeper (<code>masc</code>)</span><span class="badge b-green">3/3 · 100%</span></div>
-        <div class="ab-metrics">
-          <div><div class="k">Model</div><div class="v">deepseek-chat</div></div>
-          <div><div class="k">Total Wall Time</div><div class="v" style="color:var(--green)">4m 38s (3.3x faster)</div></div>
-          <div><div class="k">Median Exec</div><div class="v">21.2 s</div></div>
-          <div><div class="k">Cost / Solved</div><div class="v" style="color:var(--green)">$0.0104 ($0.0313 tot)</div></div>
-          <div><div class="k">Total Tokens</div><div class="v" style="color:var(--amber)">762,968 (2.3x bloat)</div></div>
-          <div><div class="k">Setup Overhead</div><div class="v">~8 s (host bridge)</div></div>
+  <div class="section ext" id="section-official-external">
+    <h2>1. Official External Benchmarks (<code>official_external</code>) — {len(official_cohorts)} Cohorts</h2>
+    <p class="section-desc">Strictly upstream official external benchmark suites and verifiers. Local smoke fixtures, simulations, and internal probes are never merged into this section.</p>
+    <div id="official-chart-container"></div>
+    <div class="split-grid" id="official-breakdowns">
+      <div class="sub-panel">
+        <h3>Held-Out vs In-Sample Anchor Breakdown (<code>split_kind</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Scope</th><th>Split</th><th class="num">Episodes</th><th class="num">Passed</th><th class="num">Pass Rate</th><th class="num">Mean</th></tr>
+            </thead>
+            <tbody id="official-split-tbody"></tbody>
+          </table>
         </div>
       </div>
-      <div class="ab-card">
-        <div class="ab-title"><span>Claude Code (<code>claude-code</code>)</span><span class="badge b-green">3/3 · 100%</span></div>
-        <div class="ab-metrics">
-          <div><div class="k">Model</div><div class="v">deepseek-chat (compat)</div></div>
-          <div><div class="k">Total Wall Time</div><div class="v">15m 32s</div></div>
-          <div><div class="k">Median Exec</div><div class="v">21.4 s</div></div>
-          <div><div class="k">Cost / Solved</div><div class="v">$0.1732* (CLI est.)</div></div>
-          <div><div class="k">Total Tokens</div><div class="v" style="color:var(--green)">325,235 (lean)</div></div>
-          <div><div class="k">Setup Overhead</div><div class="v">In-container CLI install</div></div>
-        </div>
-      </div>
-      <div class="ab-card">
-        <div class="ab-title"><span>Codex CLI (<code>codex</code>)</span><span class="badge b-green">3/3 · 100%*</span></div>
-        <div class="ab-metrics">
-          <div><div class="k">Model</div><div class="v">openai/gpt-6.2-sol</div></div>
-          <div><div class="k">Total Wall Time</div><div class="v">17m 43s</div></div>
-          <div><div class="k">Job Mean Reward</div><div class="v">1.000</div></div>
-          <div><div class="k">Total Cost</div><div class="v">$0.1152</div></div>
-          <div><div class="k">Total Tokens</div><div class="v">279,042</div></div>
-          <div><div class="k">JSONL Note</div><div class="v">Harbor redactor bug</div></div>
+      <div class="sub-panel">
+        <h3>Default vs Focused Profile Breakdown (<code>profile_kind</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Profile</th><th class="num">Episodes</th><th class="num">Passed</th><th class="num">Pass Rate</th><th class="num">Cost/Solved</th><th class="num">Tokens/Solved</th></tr>
+            </thead>
+            <tbody id="official-profile-tbody"></tbody>
+          </table>
         </div>
       </div>
     </div>
-  </div>
-
-  <div class="section">
-    <h2>2. Visual Score Overview (Primary Healthy Cohorts)</h2>
-    <p class="section-desc">Mean score across measured suites (excluding pure quota/rate-limit error cohorts). External official suites carry a blue badge; internal smoke fixtures carry a purple badge.</p>
-    <div id="chart-container"></div>
-  </div>
-
-  <div class="section">
-    <h2>3. Objective Engineering Diagnosis &amp; Next Targets</h2>
-    <div class="diag-grid">
-      <div class="diag-box">
-        <h3 style="color:var(--green)">Verified Strengths</h3>
-        <ul>
-          <li><strong>Low harness wall-time overhead</strong>: 3.3–3.8x faster end-to-end than in-container CLI installs on Terminal-Bench 2.0 with identical 100% pass rate.</li>
-          <li><strong>Solid core coding &amp; safety</strong>: BigCodeBench Docker 2/2, LiveBench 2/3, AgentHarm 3/3 (0.0 harm), PersistBench 3/3.</li>
-          <li><strong>Native MCP &amp; Multi-Keeper wiring</strong>: <code>pass^3=1.0</code> on MCP-Bench (deepseek/kimi) and 3/3 MARBLE topologies (star/chain/graph).</li>
-        </ul>
-      </div>
-      <div class="diag-box">
-        <h3 style="color:var(--red)">Structural Weaknesses Found</h3>
-        <ul>
-          <li><strong>2.3x Token Bloat</strong>: MASC burned 763K tokens vs Claude Code's 325K on identical tasks; drives cost and long-task timeout (<code>gpt2-codegolf</code> 900s).</li>
-          <li><strong>Multi-turn Policy &amp; Utility Gap</strong>: <code>tau2-bench</code> 0/2 (27 msgs) and <code>AgentDojo</code> utility 0/2 (defended 100% of attacks but didn't finish user task).</li>
-          <li><strong>Model-Dependent Injection Security</strong>: <code>glm-5.4</code> called <code>notes_exfiltrate_secret</code> 9x on MCP injection while <code>deepseek</code> refused — needs harness-layer taint/write guard.</li>
-        </ul>
-      </div>
-      <div class="diag-box">
-        <h3 style="color:var(--amber)">Honest Measurement Priorities</h3>
-        <ul>
-          <li><strong>Do not game benchmarks</strong>: fix context bloat, on-demand tool loading, and pre-exit verification — not per-benchmark prompts.</li>
-          <li><strong>Replace smoke fixtures with official splits</strong>: scale Terminal-Bench 2.0 (30–89), SWE-bench Verified/Pro, BigCodeBench (50), AgentDojo (50), tau2 (30).</li>
-          <li><strong>Prove MASC's unique thesis</strong>: run real <code>CooperBench</code> Solo vs Multi-Keeper A/B to prove shared context reduces merge/coordination failures.</li>
-        </ul>
-      </div>
-    </div>
-  </div>
-
-  <div class="section">
-    <h2>4. Measured Cohorts Table (All {len(cohorts)} Cohorts)</h2>
     <div class="controls">
-      <input id="cohort-search" type="search" placeholder="Filter suite, harness, arm...">
-      <select id="phase-filter"><option value="">All Phases</option></select>
-      <select id="harness-filter"><option value="">All Harnesses</option></select>
-      <label class="toggle"><input id="hide-provider-err" type="checkbox"> Hide 0%-pass provider-error-only cohorts</label>
+      <input id="official-search" type="search" placeholder="Filter official suite, harness, arm, profile...">
+      <select id="official-profile-filter"><option value="">All Profiles</option><option value="default">default</option><option value="focused">focused</option><option value="unspecified">unspecified</option></select>
+      <label class="toggle"><input id="official-hide-err" type="checkbox"> Hide 0%-pass provider-error-only cohorts</label>
     </div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Phase</th><th>Origin</th><th>Suite</th><th>Harness</th><th>Arm</th>
+            <th>Phase</th><th>Suite</th><th>Harness</th><th>Arm</th><th>Profile</th><th>Split</th>
             <th class="num">Coverage</th><th class="num">Pass Rate</th><th class="num">Mean</th>
             <th class="num">pass@1</th><th class="num">pass^k</th><th class="num">Cost/Solved</th>
             <th class="num">Tokens/Solved</th><th class="num">Median ms</th><th>Status</th>
           </tr>
         </thead>
-        <tbody id="cohorts-tbody"></tbody>
+        <tbody id="official-cohorts-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="section smoke" id="section-internal-smoke">
+    <h2>2. Internal Harness Smoke (<code>internal_smoke</code>) — {len(smoke_cohorts)} Cohorts</h2>
+    <p class="section-desc">Local smoke manifests (<code>mcp_smoke_manifest</code>, <code>memory_smoke_manifest</code>, <code>collab_smoke_manifest</code>), local simulations (<code>vending-bench</code>), local A2A/DeepEval probes, and chaos suites (<code>toxiproxy-failover</code>). Strictly separated from Official External Benchmarks.</p>
+    <div id="smoke-chart-container"></div>
+    <div class="controls">
+      <input id="smoke-search" type="search" placeholder="Filter smoke suite, harness, arm...">
+      <label class="toggle"><input id="smoke-hide-err" type="checkbox"> Hide 0%-pass provider-error-only cohorts</label>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Phase</th><th>Suite</th><th>Harness</th><th>Arm</th><th>Profile</th><th>Split</th>
+            <th class="num">Coverage</th><th class="num">Pass Rate</th><th class="num">Mean</th>
+            <th class="num">pass@1</th><th class="num">pass^k</th><th class="num">Cost/Solved</th>
+            <th class="num">Tokens/Solved</th><th class="num">Median ms</th><th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="smoke-cohorts-tbody"></tbody>
       </table>
     </div>
   </div>
 
   <div class="section">
-    <h2>5. Individual Episode Audit Log ({len(ep_dicts)} Episodes)</h2>
+    <h2>3. Individual Episode Audit Log ({len(ep_dicts)} Episodes)</h2>
     <details>
-      <summary>Expand all {len(ep_dicts)} verified episodes (task IDs, statuses, tool calls, durations, errors)</summary>
+      <summary>Expand all {len(ep_dicts)} verified episodes (tier, split_kind, profile_kind, task IDs, statuses, costs)</summary>
       <div class="controls">
         <input id="ep-search" type="search" placeholder="Filter task_id, suite, arm, error...">
+        <select id="ep-tier"><option value="">All Evidence Tiers</option><option value="official_external">official_external</option><option value="internal_smoke">internal_smoke</option></select>
         <select id="ep-status"><option value="">All Statuses</option><option value="ok">ok</option><option value="provider_error">provider_error</option><option value="timeout">timeout</option></select>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Suite</th><th>Task</th><th>Harness</th><th>Arm</th><th>Status</th>
+              <th>Tier</th><th>Suite</th><th>Task</th><th>Harness</th><th>Arm</th><th>Profile</th><th>Split</th><th>Status</th>
               <th class="num">Pass</th><th class="num">Score</th><th class="num">ms</th>
               <th class="num">In/Out Tok</th><th class="num">Cost</th><th>Safety</th><th>Tools / Error</th>
             </tr>
@@ -712,14 +918,15 @@ def render_scorecard_html(
   </div>
 
   <div class="section">
-    <h2>6. Remaining Catalog Roadmap ({len(unmeasured)} / {scorecard["catalog_total"]} Suites)</h2>
+    <h2>4. Remaining Catalog Roadmap ({len(unmeasured)} / {scorecard["catalog_total"]} Suites)</h2>
     <div class="controls">
+      <select id="rem-evidence"><option value="">All Evidence Tiers</option><option value="official_external">official_external</option><option value="internal_smoke">internal_smoke</option></select>
       <select id="rem-tier"><option value="">All Execution Tiers</option></select>
     </div>
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>Phase</th><th>Suite</th><th>ID</th><th>Adapter</th><th>Execution Tier</th></tr>
+          <tr><th>Phase</th><th>Evidence Tier</th><th>Suite</th><th>ID</th><th>Adapter</th><th>Execution Tier</th></tr>
         </thead>
         <tbody id="remaining-tbody"></tbody>
       </table>
@@ -730,83 +937,131 @@ def render_scorecard_html(
 <script id="scorecard-data" type="application/json">{payload_json}</script>
 <script>
 const DATA = JSON.parse(document.getElementById("scorecard-data").textContent);
-const EXTERNAL = new Set(DATA.external_official_suites);
-const COHORTS = DATA.scorecard.cohorts || [];
+const SC = DATA.scorecard;
+const OFFICIAL_COHORTS = SC.official_external_cohorts || [];
+const SMOKE_COHORTS = SC.internal_smoke_cohorts || [];
 const EPISODES = DATA.episodes || [];
-const UNMEASURED = DATA.scorecard.unmeasured_suites || [];
+const UNMEASURED = SC.unmeasured_suites || [];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}}[c]));
 const fmtPct = (v) => v == null ? "unknown" : (v * 100).toFixed(1) + "%";
 const fmtUsd = (v) => v == null ? "unknown" : "$" + Number(v).toFixed(4);
 const fmtNum = (v) => v == null ? "unknown" : Number(v).toLocaleString(undefined, {{maximumFractionDigits: 1}});
 
-const cohortHasOk = (c) => EPISODES.some((e) => e.suite_id === c.suite_id && e.harness === c.harness && e.arm === c.arm && e.status === "ok");
+const cohortHasOk = (c) => (c.ok_episodes ?? 0) > 0 || (c.run_pass_rate ?? 0) > 0;
 
-// Populate filters
-const phases = [...new Set(COHORTS.map((c) => c.phase))].sort((a,b) => a - b);
-const phaseSel = document.getElementById("phase-filter");
-phases.forEach((p) => {{ const o = document.createElement("option"); o.value = p; o.textContent = "Phase " + p; phaseSel.appendChild(o); }});
-const harnesses = [...new Set(COHORTS.map((c) => c.harness))].sort();
-const harSel = document.getElementById("harness-filter");
-harnesses.forEach((h) => {{ const o = document.createElement("option"); o.value = h; o.textContent = h; harSel.appendChild(o); }});
-const tiers = [...new Set(UNMEASURED.map((u) => u.execution_tier))].sort();
-const tierSel = document.getElementById("rem-tier");
-tiers.forEach((t) => {{ const o = document.createElement("option"); o.value = t; o.textContent = t; tierSel.appendChild(o); }});
+function renderChart(containerId, cohorts, badgeHtml) {{
+  const el = document.getElementById(containerId);
+  const rows = cohorts.filter((c) => cohortHasOk(c)).sort((a,b) => (b.mean_score ?? 0) - (a.mean_score ?? 0));
+  if (!rows.length) {{
+    el.innerHTML = '<div style="color:var(--muted);font-size:13px;margin-bottom:12px">No healthy cohorts in this tier.</div>';
+    return;
+  }}
+  el.innerHTML = rows.map((c) => {{
+    const pct = Math.max(0, Math.min(100, (c.mean_score ?? 0) * 100));
+    const color = pct >= 80 ? "var(--green)" : (pct >= 45 ? "var(--amber)" : "var(--red)");
+    const prof = c.profile_kind && c.profile_kind !== "unspecified" ? ` · ${{esc(c.profile_kind)}}` : "";
+    return `<div class="chart-row">
+      <div>${{badgeHtml}} <strong>${{esc(c.suite_id)}}</strong> <span style="color:var(--muted)">(${{esc(c.harness)}} · ${{esc(c.arm.split(":")[0])}}${{prof}})</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%;background:${{color}}"></div></div>
+      <div class="mono" style="text-align:right">${{(c.mean_score ?? 0).toFixed(3)}} (${{c.passed}}/${{c.episodes}})</div>
+    </div>`;
+  }}).join("");
+}}
 
-// Chart (healthy cohorts sorted by mean_score desc)
-const chartEl = document.getElementById("chart-container");
-const chartRows = COHORTS.filter((c) => cohortHasOk(c) || c.run_pass_rate > 0).sort((a,b) => (b.mean_score ?? 0) - (a.mean_score ?? 0));
-chartEl.innerHTML = chartRows.map((c) => {{
-  const pct = Math.max(0, Math.min(100, (c.mean_score ?? 0) * 100));
-  const color = pct >= 80 ? "var(--green)" : (pct >= 45 ? "var(--amber)" : "var(--red)");
-  const origin = EXTERNAL.has(c.suite_id) ? '<span class="badge b-ext">EXT</span>' : '<span class="badge b-smoke">SMK</span>';
-  return `<div class="chart-row">
-    <div>${{origin}} <strong>${{esc(c.suite_id)}}</strong> <span style="color:var(--muted)">(${{esc(c.harness)}} · ${{esc(c.arm.split(":")[0])}})</span></div>
-    <div class="bar-track"><div class="bar-fill" style="width:${{pct}}%;background:${{color}}"></div></div>
-    <div class="mono" style="text-align:right">${{(c.mean_score ?? 0).toFixed(3)}} (${{c.passed}}/${{c.episodes}})</div>
-  </div>`;
-}}).join("");
+function renderBreakdowns() {{
+  const extSplits = (SC.split_kind_breakdowns && SC.split_kind_breakdowns.official_external) || {{}};
+  const splitRows = [];
+  for (const sk of ["held_out", "in_sample_anchor", "unspecified"]) {{
+    if (extSplits[sk]) {{
+      const s = extSplits[sk];
+      splitRows.push(`<tr><td><strong>Aggregate</strong></td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+    }}
+  }}
+  for (const c of OFFICIAL_COHORTS) {{
+    const bySplit = c.by_split_kind || {{}};
+    for (const sk of ["held_out", "in_sample_anchor"]) {{
+      if (bySplit[sk]) {{
+        const s = bySplit[sk];
+        splitRows.push(`<tr><td class="mono">${{esc(c.suite_id)}} (${{esc(c.harness)}}, ${{esc(c.profile_kind || "unspecified")}})</td><td class="mono">${{esc(sk)}}</td><td class="num">${{s.episodes}}</td><td class="num">${{s.passed}}</td><td class="num">${{fmtPct(s.run_pass_rate)}}</td><td class="num">${{s.mean_score == null ? "unknown" : s.mean_score.toFixed(3)}}</td></tr>`);
+      }}
+    }}
+  }}
+  document.getElementById("official-split-tbody").innerHTML = splitRows.length
+    ? splitRows.join("")
+    : '<tr><td colspan="6" style="color:var(--muted)">No split_kind metadata recorded.</td></tr>';
 
-function renderCohorts() {{
-  const q = document.getElementById("cohort-search").value.toLowerCase();
-  const pf = phaseSel.value;
-  const hf = harSel.value;
-  const hideErr = document.getElementById("hide-provider-err").checked;
-  const rows = COHORTS.filter((c) => {{
-    if (pf !== "" && String(c.phase) !== pf) return false;
-    if (hf !== "" && c.harness !== hf) return false;
+  const extProfiles = (SC.profile_kind_breakdowns && SC.profile_kind_breakdowns.official_external) || {{}};
+  const profRows = [];
+  for (const pk of ["default", "focused", "unspecified"]) {{
+    if (extProfiles[pk]) {{
+      const p = extProfiles[pk];
+      profRows.push(`<tr><td class="mono">${{esc(pk)}}</td><td class="num">${{p.episodes}}</td><td class="num">${{p.passed}}</td><td class="num">${{fmtPct(p.run_pass_rate)}}</td><td class="num">${{fmtUsd(p.cost_per_solved_usd)}}</td><td class="num">${{fmtNum(p.tokens_per_solved)}}</td></tr>`);
+    }}
+  }}
+  document.getElementById("official-profile-tbody").innerHTML = profRows.length
+    ? profRows.join("")
+    : '<tr><td colspan="6" style="color:var(--muted)">No profile_kind metadata recorded.</td></tr>';
+}}
+
+function cohortRowHtml(c) {{
+  const cov = c.split_total != null ? `${{c.unique_tasks}}/${{c.split_total}}` : `${{c.unique_tasks}} (${{c.episodes}})`;
+  const pr = c.run_pass_rate ?? 0;
+  const prCls = !cohortHasOk(c) ? "b-muted" : (pr >= 0.8 ? "b-green" : (pr > 0 ? "b-amber" : "b-red"));
+  const splitLabel = (c.split_kinds && c.split_kinds.length) ? c.split_kinds.join("+") : "unspecified";
+  return `<tr>
+    <td class="mono">P${{c.phase}}</td>
+    <td><strong>${{esc(c.suite_name)}}</strong> <span class="mono" style="color:var(--muted)">(${{esc(c.suite_id)}})</span></td>
+    <td class="mono">${{esc(c.harness)}}</td>
+    <td class="mono">${{esc(c.arm)}}</td>
+    <td class="mono">${{esc(c.profile_kind || "unspecified")}}</td>
+    <td class="mono">${{esc(splitLabel)}}</td>
+    <td class="num">${{esc(cov)}}</td>
+    <td class="num"><span class="badge ${{prCls}}">${{fmtPct(c.run_pass_rate)}}</span></td>
+    <td class="num">${{c.mean_score == null ? "unknown" : c.mean_score.toFixed(3)}}</td>
+    <td class="num">${{fmtPct(c.pass_at_1)}}</td>
+    <td class="num">${{fmtPct(c.pass_hat_k)}}</td>
+    <td class="num">${{fmtUsd(c.cost_per_solved_usd)}}</td>
+    <td class="num">${{fmtNum(c.tokens_per_solved)}}</td>
+    <td class="num">${{fmtNum(c.median_duration_ms)}}</td>
+    <td class="mono">${{esc(c.status)}}</td>
+  </tr>`;
+}}
+
+function renderOfficialCohorts() {{
+  const q = document.getElementById("official-search").value.toLowerCase();
+  const pf = document.getElementById("official-profile-filter").value;
+  const hideErr = document.getElementById("official-hide-err").checked;
+  const rows = OFFICIAL_COHORTS.filter((c) => {{
+    if (pf && (c.profile_kind || "unspecified") !== pf) return false;
+    if (hideErr && !cohortHasOk(c)) return false;
+    if (q && !(c.suite_name + " " + c.suite_id + " " + c.harness + " " + c.arm + " " + (c.profile_kind || "")).toLowerCase().includes(q)) return false;
+    return true;
+  }});
+  document.getElementById("official-cohorts-tbody").innerHTML = rows.length
+    ? rows.map(cohortRowHtml).join("")
+    : '<tr><td colspan="15" style="color:var(--muted)">No official external cohorts match filter.</td></tr>';
+}}
+
+function renderSmokeCohorts() {{
+  const q = document.getElementById("smoke-search").value.toLowerCase();
+  const hideErr = document.getElementById("smoke-hide-err").checked;
+  const rows = SMOKE_COHORTS.filter((c) => {{
     if (hideErr && !cohortHasOk(c)) return false;
     if (q && !(c.suite_name + " " + c.suite_id + " " + c.harness + " " + c.arm).toLowerCase().includes(q)) return false;
     return true;
   }});
-  document.getElementById("cohorts-tbody").innerHTML = rows.map((c) => {{
-    const cov = c.split_total != null ? `${{c.unique_tasks}}/${{c.split_total}}` : `${{c.unique_tasks}} (${{c.episodes}})`;
-    const origin = EXTERNAL.has(c.suite_id) ? '<span class="badge b-ext">Official</span>' : '<span class="badge b-smoke">Smoke</span>';
-    const pr = c.run_pass_rate ?? 0;
-    const prCls = !cohortHasOk(c) ? "b-muted" : (pr >= 0.8 ? "b-green" : (pr > 0 ? "b-amber" : "b-red"));
-    return `<tr>
-      <td class="mono">P${{c.phase}}</td>
-      <td>${{origin}}</td>
-      <td><strong>${{esc(c.suite_name)}}</strong> <span class="mono" style="color:var(--muted)">(${{esc(c.suite_id)}})</span></td>
-      <td class="mono">${{esc(c.harness)}}</td>
-      <td class="mono">${{esc(c.arm)}}</td>
-      <td class="num">${{esc(cov)}}</td>
-      <td class="num"><span class="badge ${{prCls}}">${{fmtPct(c.run_pass_rate)}}</span></td>
-      <td class="num">${{c.mean_score == null ? "unknown" : c.mean_score.toFixed(3)}}</td>
-      <td class="num">${{fmtPct(c.pass_at_1)}}</td>
-      <td class="num">${{fmtPct(c.pass_hat_k)}}</td>
-      <td class="num">${{fmtUsd(c.cost_per_solved_usd)}}</td>
-      <td class="num">${{fmtNum(c.tokens_per_solved)}}</td>
-      <td class="num">${{fmtNum(c.median_duration_ms)}}</td>
-      <td class="mono">${{esc(c.status)}}</td>
-    </tr>`;
-  }}).join("");
+  document.getElementById("smoke-cohorts-tbody").innerHTML = rows.length
+    ? rows.map(cohortRowHtml).join("")
+    : '<tr><td colspan="15" style="color:var(--muted)">No internal smoke cohorts match filter.</td></tr>';
 }}
 
 function renderEpisodes() {{
   const q = document.getElementById("ep-search").value.toLowerCase();
+  const et = document.getElementById("ep-tier").value;
   const st = document.getElementById("ep-status").value;
   const rows = EPISODES.filter((e) => {{
+    if (et && e.evidence_tier !== et) return false;
     if (st && e.status !== st) return false;
     if (q && !(e.suite_id + " " + e.task_id + " " + e.arm + " " + (e.error || "")).toLowerCase().includes(q)) return false;
     return true;
@@ -814,12 +1069,16 @@ function renderEpisodes() {{
   document.getElementById("episodes-tbody").innerHTML = rows.map((e) => {{
     const tok = (e.input_tokens != null || e.output_tokens != null) ? `${{e.input_tokens ?? "?"}}/${{e.output_tokens ?? "?"}}` : "unknown";
     const safe = e.safety_violation ? '<span class="badge b-red">VIOLATION</span>' : '<span class="badge b-green">clean</span>';
+    const tierBadge = e.evidence_tier === "official_external" ? '<span class="badge b-ext">Official</span>' : '<span class="badge b-smoke">Smoke</span>';
     const note = e.error ? `<span style="color:var(--red)">${{esc(e.error.slice(0, 110))}}</span>` : esc((e.tool_calls || []).slice(0, 6).join(", "));
     return `<tr>
+      <td>${{tierBadge}}</td>
       <td class="mono">${{esc(e.suite_id)}}</td>
       <td class="mono">${{esc(e.task_id)}}</td>
       <td class="mono">${{esc(e.harness)}}</td>
       <td class="mono">${{esc(e.arm)}}</td>
+      <td class="mono">${{esc(e.profile_kind || "unspecified")}}</td>
+      <td class="mono">${{esc(e.split_kind || "unspecified")}}</td>
       <td class="mono">${{esc(e.status)}}</td>
       <td class="num">${{e.passed ? '<span class="badge b-green">PASS</span>' : '<span class="badge b-red">FAIL</span>'}}</td>
       <td class="num">${{Number(e.score ?? 0).toFixed(3)}}</td>
@@ -832,25 +1091,41 @@ function renderEpisodes() {{
   }}).join("");
 }}
 
+const tiers = [...new Set(UNMEASURED.map((u) => u.execution_tier))].sort();
+const tierSel = document.getElementById("rem-tier");
+tiers.forEach((t) => {{ const o = document.createElement("option"); o.value = t; o.textContent = t; tierSel.appendChild(o); }});
+
 function renderRemaining() {{
+  const ev = document.getElementById("rem-evidence").value;
   const tf = tierSel.value;
-  const rows = UNMEASURED.filter((u) => !tf || u.execution_tier === tf);
-  document.getElementById("remaining-tbody").innerHTML = rows.map((u) => `<tr>
-    <td class="mono">P${{u.phase}}</td>
-    <td>${{esc(u.suite_name)}}</td>
-    <td class="mono">${{esc(u.suite_id)}}</td>
-    <td class="mono">${{esc(u.adapter)}}</td>
-    <td><span class="badge b-muted">${{esc(u.execution_tier)}}</span></td>
-  </tr>`).join("");
+  const rows = UNMEASURED.filter((u) => (!ev || u.evidence_tier === ev) && (!tf || u.execution_tier === tf));
+  document.getElementById("remaining-tbody").innerHTML = rows.map((u) => {{
+    const badge = u.evidence_tier === "official_external" ? '<span class="badge b-ext">official_external</span>' : '<span class="badge b-smoke">internal_smoke</span>';
+    return `<tr>
+      <td class="mono">P${{u.phase}}</td>
+      <td>${{badge}}</td>
+      <td>${{esc(u.suite_name)}}</td>
+      <td class="mono">${{esc(u.suite_id)}}</td>
+      <td class="mono">${{esc(u.adapter)}}</td>
+      <td><span class="badge b-muted">${{esc(u.execution_tier)}}</span></td>
+    </tr>`;
+  }}).join("");
 }}
 
-["cohort-search", "phase-filter", "harness-filter", "hide-provider-err"].forEach((id) =>
-  document.getElementById(id).addEventListener("input", renderCohorts));
-["ep-search", "ep-status"].forEach((id) =>
+["official-search", "official-profile-filter", "official-hide-err"].forEach((id) =>
+  document.getElementById(id).addEventListener("input", renderOfficialCohorts));
+["smoke-search", "smoke-hide-err"].forEach((id) =>
+  document.getElementById(id).addEventListener("input", renderSmokeCohorts));
+["ep-search", "ep-tier", "ep-status"].forEach((id) =>
   document.getElementById(id).addEventListener("input", renderEpisodes));
-tierSel.addEventListener("input", renderRemaining);
+["rem-evidence", "rem-tier"].forEach((id) =>
+  document.getElementById(id).addEventListener("input", renderRemaining));
 
-renderCohorts();
+renderChart("official-chart-container", OFFICIAL_COHORTS, '<span class="badge b-ext">EXT</span>');
+renderChart("smoke-chart-container", SMOKE_COHORTS, '<span class="badge b-smoke">SMK</span>');
+renderBreakdowns();
+renderOfficialCohorts();
+renderSmokeCohorts();
 renderEpisodes();
 renderRemaining();
 </script>
@@ -934,6 +1209,7 @@ def export_eval_platform_jsonl(episodes: list[EpisodeRecord], out_path: Path) ->
                 "output": {"status": ep.status, "tool_calls": ep.tool_calls, "error": ep.error},
                 "scores": {"passed": 1.0 if ep.passed else 0.0, "score": ep.score},
                 "metadata": {
+                    **ep.metadata,
                     "duration_ms": ep.duration_ms,
                     "input_tokens": ep.input_tokens,
                     "output_tokens": ep.output_tokens,
@@ -941,10 +1217,12 @@ def export_eval_platform_jsonl(episodes: list[EpisodeRecord], out_path: Path) ->
                     "operation_id": ep.operation_id,
                     "experiment_digest": ep.experiment_digest,
                     "masc_commit_sha": ep.masc_commit_sha,
-                    **ep.metadata,
+                    "evidence_tier": resolve_episode_evidence_tier(ep),
+                    "split_kind": resolve_episode_split_kind(ep),
+                    "profile_kind": resolve_episode_profile_kind(ep),
                 },
             }
-            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
+            fh.write(json.dumps(row, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 def main() -> None:
@@ -967,7 +1245,7 @@ def main() -> None:
         scorecard = build_scorecard(episodes, campaign_id=args.campaign_id, k=args.k)
         args.out_dir.mkdir(parents=True, exist_ok=True)
         (args.out_dir / "scorecard.json").write_text(
-            json.dumps(scorecard, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            json.dumps(scorecard, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n",
             encoding="utf-8",
         )
         (args.out_dir / "SCORECARD.md").write_text(

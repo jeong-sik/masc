@@ -1541,6 +1541,7 @@ let test_strict_reader_validation_happens_at_boot () =
         fail (key ^ " was validated though the file alone feeds it: "
               ^ Keeper_runtime_config.load_failure_to_string error)) [false; true])
     ["MASC_KEEPER_METRICS_MAX_BYTES"; "MASC_KEEPER_METRICS_MAX_ROTATED";
+     "MASC_KEEPER_AUTONOMOUS_ENABLED";
      "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC";
      "MASC_KEEPER_SNAPSHOT_SEC"; "MASC_KEEPER_WORK_AS_HEARTBEAT";
      "MASC_KEEPER_SLEEP_CHUNK_SEC"; "MASC_KEEPER_SUPERVISOR_SWEEP_SEC";

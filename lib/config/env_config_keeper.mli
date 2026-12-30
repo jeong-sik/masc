@@ -21,9 +21,8 @@ module KeeperBootstrap : sig
   val enabled_toml_key : string
 
   val enabled : unit -> bool
-  (** [MASC_KEEPER_AUTONOMOUS_ENABLED], then [[autonomous] enabled]. The
-      default is in the runtime.toml this build carries
-      ({!Shipped_runtime_toml}). *)
+  (** [[autonomous] enabled]. The default is in the runtime.toml this build
+      carries ({!Shipped_runtime_toml}). *)
 end
 (** {1 Keeper reactive turns} *)
 

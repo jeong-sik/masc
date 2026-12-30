@@ -240,8 +240,7 @@ def main():
         raw_log = base / 'host.raw.log'
         bootstrap = source / 'scripts/harness/lib/server_bootstrap.sh'
         env = {key: os.environ[key] for key in ('PATH', 'HOME', 'LANG', 'TMPDIR') if key in os.environ}
-        env.update({'MASC_KEEPER_AUTONOMOUS_ENABLED': '0',
-                    'MASC_OTEL_ENABLED': '0'})
+        env.update({'MASC_OTEL_ENABLED': '0'})
         command(['bash', '-c', 'source "$1"; harness_seed_server_config "$2" "$3"',
                  'seed', str(bootstrap), str(source), str(base)], env=env)
         sink = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Sink)

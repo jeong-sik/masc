@@ -98,7 +98,7 @@ let autonomous_hint (meta : Keeper_meta_contract.keeper_meta) = function
     if (Keeper_activation_mode.restore_owner meta.activation_mode)
     then
       Some
-        "set MASC_KEEPER_AUTONOMOUS_ENABLED=true (global kill-switch; \
+        "set autonomous.enabled = true in runtime.toml (global switch; \
          per-keeper automatic owner activation is enabled) before expecting \
          autonomous keepalive or PR fan-out"
     else
@@ -107,7 +107,7 @@ let autonomous_hint (meta : Keeper_meta_contract.keeper_meta) = function
     if (Keeper_activation_mode.spontaneous meta.activation_mode)
     then
       Some
-        "set MASC_KEEPER_AUTONOMOUS_ENABLED=true (global kill-switch; \
+        "set autonomous.enabled = true in runtime.toml (global switch; \
          per-keeper activation_mode is autonomous) before expecting \
          scheduled autonomous work"
     else

@@ -677,9 +677,8 @@ let run_refused_autonomous_cycle
   =
   let base_path = temp_workspace () in
   Runtime_quota_window.reset_for_testing ();
-  Masc_test_deps.with_process_env
-    "MASC_KEEPER_AUTONOMOUS_ENABLED"
-    (Some "true")
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperBootstrap.enabled_env, "true" ]
     (fun () ->
        Fun.protect
          ~finally:(fun () ->

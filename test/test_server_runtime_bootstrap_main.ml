@@ -429,7 +429,10 @@ let write_uncatalogued_only_runtime base_path =
   mkdir_p config_root;
   write_file
     (Filename.concat config_root "runtime.toml")
-    {|[providers.local]
+    {|[autonomous]
+enabled = false
+
+[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
 
@@ -447,7 +450,10 @@ let write_partial_catalog_runtime ~base_path ~endpoint ~orders =
   write_file
     (Filename.concat config_root "runtime.toml")
     (Printf.sprintf
-       {|[providers.custom]
+       {|[autonomous]
+enabled = false
+
+[providers.custom]
 protocol = "openai-compatible-http"
 endpoint = %S
 
@@ -549,7 +555,6 @@ let test_main_eio_serves_health () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
           ]
@@ -633,8 +638,6 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
           ]
@@ -786,8 +789,6 @@ let test_main_eio_rejects_same_base_path_on_second_server () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
           ]
@@ -947,7 +948,6 @@ let main_eio_stops_when_its_port_cannot_be_announced ~serving_domain () =
           let env =
             main_eio_env_overrides
               [
-                ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
                 ("MASC_USE_H2", "0");
                 ("MASC_SERVING_DOMAIN_ENABLED", if serving_domain then "true" else "false");
                 ("DUNE_SOURCEROOT", project_root ());
@@ -1126,7 +1126,6 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
           ]
@@ -1173,7 +1172,6 @@ let with_server_on_a_partial_catalog ~write judge =
       let env =
         main_eio_env_overrides
           [
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
           ]
@@ -1255,7 +1253,6 @@ steps = [{ service = "custom", model = "startup-catalogued-fixture" }]
       let env =
         main_eio_env_overrides
           [
-            ("MASC_KEEPER_AUTONOMOUS_ENABLED", "false");
             ("MASC_USE_H2", "0");
             ("DUNE_SOURCEROOT", project_root ());
           ]
@@ -1297,7 +1294,6 @@ let test_main_eio_start_does_not_record_default_without_flag () =
             main_eio_env_overrides
               [
                 ("XDG_CONFIG_HOME", config_home);
-                ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
                 ("MASC_USE_H2", "0");
                 ("DUNE_SOURCEROOT", project_root ());
               ]
@@ -1343,7 +1339,6 @@ let test_main_eio_start_records_default_with_flag () =
             main_eio_env_overrides
               [
                 ("XDG_CONFIG_HOME", config_home);
-                ("MASC_KEEPER_AUTONOMOUS_ENABLED", "0");
                 ("MASC_USE_H2", "0");
                 ("DUNE_SOURCEROOT", project_root ());
               ]
@@ -1417,7 +1412,6 @@ let test_main_eio_failed_start_preserves_default () =
             main_eio_env_overrides
               [ "XDG_CONFIG_HOME", config_home
               ; "MASC_SHUTDOWN_FORCE_TIMEOUT", "0"
-              ; "MASC_KEEPER_AUTONOMOUS_ENABLED", "0"
               ; "MASC_USE_H2", "0"
               ; "DUNE_SOURCEROOT", project_root ()
               ]
@@ -1456,8 +1450,7 @@ let test_main_eio_start_refuses_a_host_that_is_not_an_address () =
           in
           let env =
             main_eio_env_overrides
-              [ "MASC_KEEPER_AUTONOMOUS_ENABLED", "0"
-              ; "MASC_USE_H2", "0"
+              [ "MASC_USE_H2", "0"
               ; "DUNE_SOURCEROOT", project_root ()
               ]
           in

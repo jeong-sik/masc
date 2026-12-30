@@ -263,6 +263,7 @@ let test_sweep_observation () =
 ;;
 
 let () =
+  Masc_test_deps.with_file_owned_values [] @@ fun () ->
   run
     "keeper autoboot single owner"
     [ ( "behavior"

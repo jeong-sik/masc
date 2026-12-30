@@ -75,8 +75,7 @@ def main():
         origin = f'http://127.0.0.1:{port}'
         env = {key: value for key, value in os.environ.items() if key in ('PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'USER', 'SHELL')}
         env.update(HOME=str(home), XDG_CONFIG_HOME=str(xdg),
-                   MASC_ASSETS_DIR=str(root / 'assets'),
-                   MASC_KEEPER_AUTONOMOUS_ENABLED='false')
+                   MASC_ASSETS_DIR=str(root / 'assets'))
         opener = build_opener(ProxyHandler({}))
         observations = []
         session_state = {'key': None, 'cookie': None, 'csrf': None}

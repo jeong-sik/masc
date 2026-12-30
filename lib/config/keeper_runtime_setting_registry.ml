@@ -292,7 +292,7 @@ let all =
       ~consumers:[ "Keeper_lifecycle_gate_env"; "Keeper_world_observation" ]
       ~category:Lifecycle
       "Global kill-switch for reactive keeper turns"
-  ; shipped_setting
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperBootstrap.enabled ())))
       ~env_name:Env_config_keeper.KeeperBootstrap.enabled_env
       ~toml_key:Env_config_keeper.KeeperBootstrap.enabled_toml_key

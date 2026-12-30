@@ -149,7 +149,7 @@ let test_an_unknown_key_is_refused () =
        | Error (S.Unknown_key refused) -> check string "the key is named" key refused
        | Ok _ -> fail (key ^ " was accepted")
        | Error error -> fail (S.error_message error))
-    [ "autonomous.bogus"; "bogus.enabled"; "autonomous"; "MASC_KEEPER_AUTONOMOUS_ENABLED" ]
+    [ "autonomous.bogus"; "bogus.enabled"; "autonomous"; "MASC_OTEL_ENABLED" ]
 ;;
 
 let test_a_value_of_the_wrong_kind_is_refused () =

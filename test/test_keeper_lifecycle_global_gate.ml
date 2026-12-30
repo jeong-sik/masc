@@ -8,11 +8,11 @@
     the real registry flag (via a boot override — the same precedence a
     runtime.toml value takes) and pin:
 
-    1. MASC_KEEPER_AUTONOMOUS_ENABLED=false suppresses the scheduled-autonomous
+    1. [autonomous] enabled = false suppresses the scheduled-autonomous
        turn even though (Masc.Keeper_activation_mode.spontaneous meta.activation_mode) is true.
-    2. MASC_KEEPER_REACTIVE_ENABLED=false suppresses a reactive (mention) turn
+    2. [reactive] enabled = false suppresses a reactive (mention) turn
        (Skip Reactive_disabled).
-    3. MASC_KEEPER_AUTONOMOUS_ENABLED=false blocks autonomous activation
+    3. [autonomous] enabled = false blocks autonomous activation
        readiness even though (Masc.Keeper_activation_mode.restore_owner meta.activation_mode) is true.
     4. With no override (default all-true) the same keeper runs / is ready —
        so the gate is the cause of the suppression. *)
@@ -150,9 +150,9 @@ let with_flag name value f =
 ;;
 
 let test_startup_observes_late_toml_override () =
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" (fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "false" (fun () ->
     check bool "startup sees resolved TOML off" false (Env_config.KeeperBootstrap.enabled ()));
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "true" (fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "true" (fun () ->
     check bool "startup sees resolved TOML on" true (Env_config.KeeperBootstrap.enabled ()))
 
 let decide ~meta obs =
@@ -174,7 +174,7 @@ let test_default_proactive_runs () =
   check bool "default: scheduled automation attention runs" true d.should_run
 
 let test_requested_schedules_preserve_activation_modes () =
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" @@ fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "false" @@ fun () ->
   List.iter (fun mode ->
     let meta = { (ready_meta ()) with activation_mode = mode } in
     check bool "no spontaneous turn" false (decide ~meta base_obs).should_run;
@@ -431,7 +431,7 @@ let test_a_message_starts_no_cycle_on_a_persons_runtime () =
 ;;
 
 let test_global_proactive_off_suppresses () =
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" @@ fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "false" @@ fun () ->
   let meta = ready_meta () in
   check bool "precondition: per-keeper proactive still enabled" true
     (Masc.Keeper_activation_mode.spontaneous meta.activation_mode);
@@ -476,7 +476,7 @@ let test_global_reactive_off_does_not_suppress_typed_mention () =
 (* Review-flagged: a pending reactive trigger must not, on its own, starve
    the scheduled-autonomous decision when the reactive gate is off -- a
    persistent trigger (e.g. a stuck mention) would otherwise permanently
-   block proactive turns even though MASC_KEEPER_AUTONOMOUS_ENABLED=true and
+   block proactive turns even though autonomous.enabled = true and
    the keeper is due for scheduled work. *)
 let test_global_reactive_off_does_not_starve_scheduled_autonomous () =
   with_flag "MASC_KEEPER_REACTIVE_ENABLED" "false" @@ fun () ->
@@ -496,7 +496,7 @@ let test_default_autonomous_ready () =
     r.autonomous_activation.ok
 
 let test_global_autonomous_off_blocks_readiness () =
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" @@ fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "false" @@ fun () ->
   let meta = ready_meta () in
   check bool "precondition: per-keeper autoboot still enabled" true
     (Masc.Keeper_activation_mode.restore_owner meta.activation_mode);
@@ -512,10 +512,10 @@ let test_global_autonomous_off_blocks_readiness () =
      autoboot_enabled=true when the per-keeper flag is already true and the
      *global* kill-switch is the actual cause -- that would send them
      editing the wrong knob. *)
-  check bool "hint names the global env var, not the already-true meta flag"
+  check bool "hint names autonomous.enabled, not the already-true meta flag"
     true
     (match r.autonomous_activation.hint with
-     | Some hint -> contains hint "MASC_KEEPER_AUTONOMOUS_ENABLED"
+     | Some hint -> contains hint "autonomous.enabled"
      | None -> false)
 
 let owner_runtime ~phase ~live_fiber =
@@ -604,7 +604,7 @@ let test_durable_demand_does_not_require_proactive () =
      | Readiness.Paused_dead _
      | Readiness.Shutdown_fenced _
      | Readiness.Unknown _ -> false);
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" @@ fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "false" @@ fun () ->
   check bool "requested work recovers despite spontaneous global switch" true
     (match Readiness.classify_durable_demand_execution
        ~shutdown_operation_id:None ~runtime:Readiness.Owner_unregistered
@@ -653,7 +653,7 @@ let test_durable_demand_bypasses_autoboot_only_for_live_running_owner () =
      | Readiness.Retained_disabled _
      | Readiness.Paused_dead _
      | Readiness.Unknown _ -> false);
-  with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" @@ fun () ->
+  with_flag Env_config.KeeperBootstrap.enabled_env "false" @@ fun () ->
   check bool "global initiative switch does not block explicit work" true
     (match classify (owner_runtime ~phase:State_machine.Running ~live_fiber:true) with
      | Readiness.Executable -> true | _ -> false)

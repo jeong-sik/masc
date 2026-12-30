@@ -43,7 +43,6 @@ let with_temp_dir prefix f =
 
 let scrubbed_env_names =
     [
-      "MASC_KEEPER_AUTONOMOUS_ENABLED";
       "MASC_HTTP_PORT";
       "MASC_HOST";
     ]
@@ -126,7 +125,7 @@ capture="${FAKE_CAPTURE_FILE:?}"
 {
   printf 'FAKE_EXE_MARKER=%s\n' '%s'
   printf 'PWD=%%s\n' "$(pwd)"
-  printf 'MASC_KEEPER_AUTONOMOUS_ENABLED=%%s\n' "${MASC_KEEPER_AUTONOMOUS_ENABLED:-}"
+  printf 'MASC_HOST=%%s\n' "${MASC_HOST:-}"
   printf 'ARGS=%%s\n' "$*"
 } >"$capture"
 exit 0
@@ -373,7 +372,7 @@ let test_explicit_env_overrides_repo_env_files () =
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
       write_file (Filename.concat dir ".env.local")
-        "MASC_KEEPER_AUTONOMOUS_ENABLED=0\n";
+        "MASC_HOST=127.0.0.2\n";
       make_fake_eio_exe dir;
       let capture = Filename.concat dir "captured-env.txt" in
       let code, stdout, stderr =
@@ -381,7 +380,7 @@ let test_explicit_env_overrides_repo_env_files () =
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_KEEPER_AUTONOMOUS_ENABLED", "1");
+              ("MASC_HOST", "127.0.0.1");
             ]
           [ "--http"; "--port"; "9955"; "--base-path"; dir ]
       in
@@ -390,7 +389,7 @@ let test_explicit_env_overrides_repo_env_files () =
           stderr;
       let captured = read_file capture in
       check bool "explicit env wins over env file" true
-        (String_util.contains_substring captured "MASC_KEEPER_AUTONOMOUS_ENABLED=1");
+        (String_util.contains_substring captured "MASC_HOST=127.0.0.1");
       check bool "base path passed as the flag" true
         (String_util.contains_substring captured
            ("--base-path=" ^ canonical_path dir)))
@@ -400,7 +399,7 @@ let test_env_file_may_end_with_a_false_condition () =
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
       write_file (Filename.concat dir ".env.local")
-        "MASC_KEEPER_AUTONOMOUS_ENABLED=0\n[ -n \"$NOT_SET\" ] && SOME_NAME=1\n";
+        "MASC_HOST=127.0.0.2\n[ -n \"$NOT_SET\" ] && SOME_NAME=1\n";
       make_fake_eio_exe dir;
       let capture = Filename.concat dir "captured-false-condition.txt" in
       let code, stdout, stderr =
@@ -413,7 +412,7 @@ let test_env_file_may_end_with_a_false_condition () =
           stderr;
       check bool "server has the setting of the file" true
         (String_util.contains_substring (read_file capture)
-           "MASC_KEEPER_AUTONOMOUS_ENABLED=0"))
+           "MASC_HOST=127.0.0.2"))
 
 let test_broken_env_file_stops_the_start () =
   with_temp_dir "start-masc-script-broken-env" (fun dir ->
@@ -423,7 +422,7 @@ let test_broken_env_file_stops_the_start () =
       let capture = Filename.concat dir "captured-broken-env.txt" in
       let check_stops kind broken_line =
         write_file (Filename.concat dir ".env.local")
-          (broken_line ^ "\nMASC_KEEPER_AUTONOMOUS_ENABLED=0\n");
+          (broken_line ^ "\nMASC_HOST=127.0.0.2\n");
         let code, _stdout, stderr =
           run_script ~cwd:dir script
             ~env:[ ("FAKE_CAPTURE_FILE", capture) ]

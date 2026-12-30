@@ -727,7 +727,7 @@ if [ "$1" = login ]; then
   exit 0
 fi
 [ "$1" = --port ] && [ "$3" = --base-path ] && [ "$#" = 4 ] || exit 2
-printf '%s\\n' "$0" "$@" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
+printf '%s\\n' "$0" "$@" \
   "${MCP_TOKEN-unset}" "${SLACK_BOT_TOKEN-unset}" "${OLLAMA_CLOUD_API_KEY-unset}" > "$4/launched"
 exec sleep 15
 ''')
@@ -764,7 +764,7 @@ printf '%s' "$PORT"
             self.assertEqual(result.returncode, 0, result.stderr)
             launched = (root / "target/launched").read_text().splitlines()
             self.assertEqual(launched, [str(server), "--port", result.stdout, "--base-path",
-                             str(root / "target"), "0", "unset", "unset", "unset"])
+                             str(root / "target"), "unset", "unset", "unset"])
 
     def test_build_directory_and_frozen_binaries_share_one_owner(self):
         for relative in (False, True):
@@ -842,7 +842,7 @@ docker() { printf '%s\\n' sha256:fixture; }
 connect_requested_models() { :; }
 export MASC_CALLS="$2/calls"
 prepare_live_environment
-printf 'config set --base-path %s transport.https_port=0\\n' "$TARGET_DIR" > "$2/expected-https"
+printf 'config set --base-path %s transport.https_port=0 autonomous.enabled=false\\n' "$TARGET_DIR" > "$2/expected-https"
 printf 'config set --base-path %s memory_os.recall=true memory_os.librarian=false\\n' \\
   "$TARGET_DIR" > "$2/expected"
 '''

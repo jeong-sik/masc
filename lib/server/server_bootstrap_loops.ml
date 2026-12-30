@@ -1855,7 +1855,7 @@ let start_keeper_loops_owned
     ~enabled:(fun () ->
       Runtime_startup_state.await_available ();
       let enabled = Env_config.KeeperBootstrap.enabled () in
-      if not enabled then Log.Keeper.info "autoboot: disabled via MASC_KEEPER_AUTONOMOUS_ENABLED=false";
+      if not enabled then Log.Keeper.info "autoboot: disabled via [autonomous] enabled = false in runtime.toml";
       enabled)
     (fun ~progress ->
       (* Ownership and runtime prerequisites are already established above.

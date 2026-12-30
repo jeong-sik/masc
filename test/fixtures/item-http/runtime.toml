@@ -1,4 +1,7 @@
 # Isolated Item HTTP fixture: dead loopback transport, no model-call evidence.
+[autonomous]
+enabled = false
+
 [runtime]
 default = "main"
 

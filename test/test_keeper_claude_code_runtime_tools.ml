@@ -293,9 +293,8 @@ let test_checkpointless_reads_cross_unified_owner_cycles () =
     ; Emit (result ~turn_id:"unified-turn-2" "POLL_TURN_TWO_COMPLETE")
     ]
   in
-  Masc_test_deps.with_process_env
-    "MASC_KEEPER_AUTONOMOUS_ENABLED"
-    (Some "true")
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperBootstrap.enabled_env, "true" ]
     (fun () ->
        Fun.protect
          ~finally:(fun () -> cleanup_tree base_path)

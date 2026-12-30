@@ -23,8 +23,8 @@ module KeeperBootstrap = struct
   let enabled_env = "MASC_KEEPER_AUTONOMOUS_ENABLED"
   let enabled_toml_key = "autonomous.enabled"
 
-  (** [MASC_KEEPER_AUTONOMOUS_ENABLED]: the global switch for automatic
-      Keeper startup and spontaneous (autonomous/proactive) turns. *)
+  (** Global switch for automatic Keeper startup and spontaneous
+      (autonomous/proactive) turns, read from [[autonomous] enabled]. *)
   let enabled () = get_bool ~default:(Shipped_runtime_toml.bool enabled_toml_key) enabled_env
 end
 

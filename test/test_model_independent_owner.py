@@ -77,7 +77,7 @@ class OwnerWithoutModel(unittest.TestCase):
                 xdg.mkdir(mode=0o700)
                 env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(home),
                        'XDG_CONFIG_HOME': str(xdg),
-                       'MASC_CONFIG_BOOTSTRAP': 'skip', 'MASC_KEEPER_AUTONOMOUS_ENABLED': 'false'}
+                       'MASC_CONFIG_BOOTSTRAP': 'skip'}
                 subprocess.run([BINARY, 'init', '--base-path', str(base)], env=env, check=True,
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
                 # A fresh workspace declares no Keeper, so the boot below names
@@ -206,8 +206,11 @@ class OwnerWithoutModel(unittest.TestCase):
             xdg.mkdir(mode=0o700)
             env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(home),
                    'XDG_CONFIG_HOME': str(xdg),
-                   'MASC_CONFIG_BOOTSTRAP': 'skip', 'MASC_KEEPER_AUTONOMOUS_ENABLED': 'false'}
+                   'MASC_CONFIG_BOOTSTRAP': 'skip'}
             subprocess.run([BINARY, 'init', '--base-path', str(base)], env=env, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+            subprocess.run([BINARY, 'config', 'set', '--base-path', str(base),
+                            'autonomous.enabled=false'], env=env, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]

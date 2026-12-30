@@ -49,6 +49,7 @@ let file_owned_rows =
 let file_owned_keys =
   [ "turn.lane_admission_wait_budget_sec"
   ; "reactive.enabled"
+  ; "autonomous.enabled"
   ; "autonomous.wake_prompt"
   ; "turn.stall_retry_interval_sec"
   ; "turn.stall_retry_max"

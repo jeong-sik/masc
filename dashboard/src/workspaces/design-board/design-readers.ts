@@ -6,10 +6,33 @@ import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { isPersonKeeper } from '../keepers/keeper-access'
 import { loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
+import type { KeeperRosterItem } from '../keepers/types'
 import type { Board } from './design-board'
 import type { Design } from './design-store'
 
-/** The Keepers that could be let in, read when somebody is about to. A personal one is left out: its name is for its owner. */
+/** The Keepers that a design can be opened to, beside these. A personal one is left out: its name is for its owner. */
+export const guestsFor = (rows: readonly KeeperRosterItem[], beside: readonly string[]): readonly KeeperRosterItem[] => rows
+  .filter(({ name, ownership }) => !isPersonKeeper(ownership) && !beside.includes(name))
+  .sort((one, other) => one.name.localeCompare(other.name))
+
+/** Lets a Keeper in to a design or takes it out, and says why if that was not done. */
+export async function admit({ line, store }: Board, design: string, keeper: string, enabled: boolean): Promise<string | null> {
+  try {
+    const became = await line.act('reader', { design, keeper, enabled })
+    if (became.kind === 'done') {
+      store.amend(design, had => ({ ...had, readers: became.value.readers }))
+      return null
+    }
+    // After a lost answer the design itself says whether it was done.
+    if (became.kind === 'lost') await store.readDesign(design)
+    const now = store.design(design).peek()
+    return now.kind === 'known' && now.value.readers.includes(keeper) === enabled ? null : became.say
+  } catch {
+    return 'Keeper 권한을 변경하지 못했습니다.'
+  }
+}
+
+/** The Keepers that could be let in, read when somebody is about to. */
 function Others({ inside, busy, onLetIn }: { inside: readonly string[]; busy: boolean; onLetIn: (keeper: string) => void }) {
   useEffect(() => { void loadKeeperRosterSource('listing', 'mount') }, [])
   const { roster } = readKeeperRosterSources()
@@ -19,21 +42,19 @@ function Others({ inside, busy, onLetIn }: { inside: readonly string[]; busy: bo
     case 'absent':
     case 'unreported': return html`<p role="alert">${roster.reason ?? '서버가 Keeper 목록을 알려 주지 않았습니다.'}</p>`
     case 'value': {
-      const names = roster.data.rows
-        .flatMap(({ name, ownership }) => (isPersonKeeper(ownership) || inside.includes(name) ? [] : [name]))
-        .sort((one, other) => one.localeCompare(other))
-      return names.length === 0
+      const guests = guestsFor(roster.data.rows, inside)
+      return guests.length === 0
         ? html`<p role="status">들일 Keeper가 더 없습니다.</p>`
         : html`
           <div className="db-names db-untied" role="group" aria-label="들일 Keeper">
-            ${names.map(keeper => html`
-              <button key=${keeper} type="button" disabled=${busy} onClick=${() => onLetIn(keeper)}>${keeper}</button>`)}
+            ${guests.map(({ name }) => html`
+              <button key=${name} type="button" disabled=${busy} onClick=${() => onLetIn(name)}>${name}</button>`)}
           </div>`
     }
   }
 }
 
-export function DesignReaders({ board: { line, store }, design: { design, owner, readers } }: { board: Board; design: Design }) {
+export function DesignReaders({ board, design: { design, owner, readers } }: { board: Board; design: Design }) {
   /** Somebody is about to let a Keeper in. */
   const [asked, setAsked] = useState(false)
   /** The Keeper that is on its way in or out. Until it is there no other one can be moved. */
@@ -70,27 +91,12 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
     door.current?.focus()
     setMoving(keeper)
     setTrouble('')
-    try {
-      const became = await line.act('reader', { design: startDesign, keeper, enabled })
-      if (became.kind === 'done') {
-        store.amend(startDesign, had => ({ ...had, readers: became.value.readers }))
-      } else {
-        // After a lost answer the design itself says whether it was done.
-        if (became.kind === 'lost') await store.readDesign(startDesign)
-        if (!mountedRef.current || designRef.current !== startDesign || moveGenRef.current !== runId) return
-        const now = store.design(startDesign).peek()
-        if (now.kind !== 'known' || now.value.readers.includes(keeper) !== enabled) setTrouble(became.say)
-      }
-    } catch {
-      if (mountedRef.current && designRef.current === startDesign && moveGenRef.current === runId) {
-        setTrouble('Keeper 권한을 변경하지 못했습니다.')
-      }
-    } finally {
-      if (moveGenRef.current === runId) {
-        movingRef.current = false
-        if (mountedRef.current && designRef.current === startDesign) setMoving(null)
-      }
-    }
+    const said = await admit(board, startDesign, keeper, enabled)
+    if (moveGenRef.current !== runId) return
+    movingRef.current = false
+    if (!mountedRef.current || designRef.current !== startDesign) return
+    setMoving(null)
+    setTrouble(said ?? '')
   }
 
   const inside = moving === null || readers.includes(moving) ? readers : [...readers, moving]

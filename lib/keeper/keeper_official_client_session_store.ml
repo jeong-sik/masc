@@ -1595,7 +1595,47 @@ type superseded_size_refusal =
   | Supersedes_no_size_refusal
   | Supersedes_size_refusal
 
+let is_size_refusal = function
+  | Input_rejected (Effect_fenced | Bootstrap_floor_exceeded)
+  | Vendor_session_full (No_activity_observed | Activity_observed) -> true
+  | Spawn_refused_same_input | Spawn_failed_cause_unknown | Transport_interrupted
+  | Protocol_failed | Provider_rejected | Host_hook_failed
+  | State_persistence_failed | Process_restarted -> false
+;;
+
+(* The recovery the next claim of [(client_kind, runtime_id)] leaves behind it:
+   the one it supersedes when that is a size refusal, or the resolution the
+   binding already carries. A settled turn ends either, because what the refused
+   turn was sent has been answered since, and another runtime's refusal says
+   nothing of this one. *)
+let resolution_after_claim ~expected ~client_kind ~runtime_id ~resolved_at =
+  match expected with
+  | None -> None
+  | Some binding
+    when binding.client_kind <> client_kind
+         || not (String.equal binding.runtime_id runtime_id) -> None
+  | Some { phase = Settled _; _ } -> None
+  | Some { phase = Recovery_required { recovery_id; failure; _ }; _ }
+    when is_size_refusal failure ->
+    Some
+      { recovery_id
+      ; failure
+      ; resolution = Restart_fresh
+      ; resolved_by = "superseding-claim"
+      ; resolved_at
+      }
+  | Some
+      { phase = Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _
+      ; last_recovery_resolution
+      ; _
+      } -> last_recovery_resolution
+;;
+
 let superseded_size_refusal ~expected ~client_kind ~runtime_id =
+  let resolved_size_refusal = function
+    | Some (record : recovery_resolution_record) -> is_size_refusal record.failure
+    | None -> false
+  in
   match expected with
   | None -> Supersedes_no_size_refusal
   | Some binding ->
@@ -1603,22 +1643,16 @@ let superseded_size_refusal ~expected ~client_kind ~runtime_id =
        || not (String.equal binding.runtime_id runtime_id)
     then Supersedes_no_size_refusal
     else (
-      match binding.phase with
-      | Recovery_required
-          { failure =
-              ( Input_rejected (Effect_fenced | Bootstrap_floor_exceeded)
-              | Vendor_session_full (No_activity_observed | Activity_observed) )
-          ; _
-          } -> Supersedes_size_refusal
-      | Recovery_required
-          { failure =
-              ( Spawn_refused_same_input | Spawn_failed_cause_unknown
-              | Transport_interrupted | Protocol_failed | Provider_rejected
-              | Host_hook_failed | State_persistence_failed | Process_restarted )
-          ; _
-          }
-      | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
-        Supersedes_no_size_refusal)
+      let refused =
+        match binding.phase with
+        | Recovery_required { failure; _ } ->
+          is_size_refusal failure || resolved_size_refusal binding.last_recovery_resolution
+        (* A stop or a restart returns the binding here from the run that
+           followed the refusal, before any turn of that run settled. *)
+        | Ready -> resolved_size_refusal binding.last_recovery_resolution
+        | Start _ | Active _ | Turn_inflight _ | Settled _ -> false
+      in
+      if refused then Supersedes_size_refusal else Supersedes_no_size_refusal)
 ;;
 
 let plan_claim ~expected ~client_kind ~runtime_id =
@@ -1910,7 +1944,7 @@ let claim_with_context_frontier ~context_frontier ~base_path ~keeper_name ~expec
     | None -> plan
   in
   let last_recovery_resolution =
-    Option.bind expected (fun binding -> binding.last_recovery_resolution)
+    resolution_after_claim ~expected ~client_kind ~runtime_id ~resolved_at:updated_at
   in
   let* claimed =
     transition_claim

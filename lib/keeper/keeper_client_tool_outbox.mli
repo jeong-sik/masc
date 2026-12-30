@@ -144,10 +144,12 @@ val host_response :
       shape.
     - When the result carries at least [min_result_bytes] bytes of text, the
       longer of [content] and the sum of its [Text] blocks, each text body
-      that is shorter as its blob marker becomes that marker. A marker already
-      in the result stays as it is. This holds for a Keeper without the
-      artifact reader too: it sees the marker's preview, where the whole
-      bodies would keep growing a message nothing bounds.
+      that is shorter as its blob marker becomes that marker. The marker shows
+      {!Keeper_model_input_demotion.result_marker_preview} of the body, so a
+      body just over the floor of an ended turn's results is shorter as its
+      marker too. A marker already in the result stays as it is. This holds for
+      a Keeper without the artifact reader too: it sees the marker's preview,
+      where the whole bodies would keep growing a message nothing bounds.
 
     Each blob is written with {!Tool_blob_store.put_durable_reuse}, because
     the receipt outlives the process and names the bytes. Blob maintenance

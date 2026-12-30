@@ -211,6 +211,10 @@ type t =
   ; tool_surface_sha256 : Agent_core_sha256.t
   ; context_frontier : context_frontier option
   ; last_recovery_resolution : recovery_resolution_record option
+    (** The last recovery that a fresh start or a claim resolved. A claim on a
+        [Settled] binding or for another client kind or runtime id drops it, so
+        on a binding that is not [Settled] it names a recovery no settled turn
+        followed. *)
   ; last_transient_release : transient_release_record option
   ; updated_at : float
   }
@@ -380,13 +384,14 @@ val superseded_input_rejection :
 type superseded_size_refusal =
   | Supersedes_no_size_refusal
   | Supersedes_size_refusal
-(** Whether a fresh {!plan_claim} on [(client_kind, runtime_id)] takes the
-    place of a same-identity session whose last turn the vendor refused for
-    its size: an [Input_rejected] recovery of either reason, or
-    [Vendor_session_full]. Every other recovery, and every phase that is not
-    a recovery, is [Supersedes_no_size_refusal]. A record of another client
-    kind or runtime id is [Supersedes_no_size_refusal] too, as for
-    {!superseded_input_rejection}. *)
+(** Whether the vendor refused a turn of [(client_kind, runtime_id)] for its
+    size, an [Input_rejected] recovery of either reason or
+    [Vendor_session_full], and no turn has settled since. The refusal is read
+    from a [Recovery_required] phase, or from [last_recovery_resolution] once a
+    later claim took its place: that claim may itself be stopped, or end with
+    the process, before it settles, and what the refused turn was sent is still
+    unread then. A [Settled] binding, an open claim, and a record of another
+    client kind or runtime id are [Supersedes_no_size_refusal]. *)
 
 val superseded_size_refusal :
   expected:t option ->

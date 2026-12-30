@@ -200,6 +200,13 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
       await sheet.getByTestId('setup-source-workspace').click()
       await control('from-0').selectOption(outJack('domain:tasks', 'task_submitted'))
     }
+    if (i === 2) {
+      // The workspace and the previous reviewer both publish approvals.
+      // Only the workspace stream can join the two verdict branches.
+      assert.equal(await control('from-2').inputValue(), '')
+      await sheet.getByTestId('setup-source-workspace').click()
+      await control('from-2').selectOption(outJack('domain:verifier', 'verdict_approved'))
+    }
     await field.selectOption('keeper:' + keeper)
     if (i === 0) {
       await shot('recipient')

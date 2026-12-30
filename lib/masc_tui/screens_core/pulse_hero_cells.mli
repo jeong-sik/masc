@@ -29,6 +29,3 @@ val four : t -> row list list
 
 val two : t -> row list list
 (** The same in two cells of two rows, for a low or narrow screen. *)
-
-val latest_velocity : Masc_tui_store.Model.t -> (float * float) option
-(** The input and output tokens a minute that were read last. *)

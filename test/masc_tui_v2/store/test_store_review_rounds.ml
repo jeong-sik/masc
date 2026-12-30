@@ -1336,6 +1336,52 @@ let test_v25_data_pipeline_and_settings_2pane () =
     hero.candle_circulating_milli;
   Alcotest.(check int) "cache_hit_series_24h has 1 bucket" 1
     (List.length (Runtime_spend_store.cache_hit_series_24h m7.runtime));
+  let at = (List.hd mm.hourly_buckets).ts_start in
+  let actual : Wire_runtime_metrics.runtime_metrics_snapshot =
+    { state = Runtime_metrics_ready; observed_at_unix = Some at; window_minutes = 1440
+    ; attributed_entries = 1; unattributed_entries = 0; runtimes = []
+    ; hourly_buckets = [ { (List.hd mm.hourly_buckets) with cache_hit_pct = Some 76. } ]
+    ; fleet_cache_hit_pct = Observed.known ~observed_at:t1 76.
+    ; fleet_cost_usd = Observed.unreported; fleet_input_tokens = 0; fleet_output_tokens = 0
+    ; fleet_cache_read_tokens = 0; fleet_cache_creation_tokens = 0; fleet_tool_calls = 0 }
+  in
+  let verify_cache label runtime_metrics expected series =
+    let runtime = { m7.runtime with runtime_metrics } in
+    Alcotest.(check (option (float 0.001))) (label ^ " percentage") (Some expected)
+      (Observed.to_option (Runtime_spend_store.effective_cache_hit_pct runtime));
+    Alcotest.(check (list (pair (float 0.) (option (float 0.001))))) (label ^ " history")
+      series (Runtime_spend_store.cache_hit_series_24h runtime)
+  in
+  let selected = Observed.known ~observed_at:t1 actual in
+  verify_cache "use the same source for the badge and chart" selected 76. [at, Some 76.];
+  verify_cache "do not splice in another history"
+    (Observed.known ~observed_at:t1 { actual with hourly_buckets = [] }) 76. [];
+  verify_cache "the fresh model reading beats stale runtime data"
+    (Observed.invalidate selected) 94.5 [at, Some 94.5];
+  verify_cache "a short snapshot cannot explain a day"
+    (Observed.known ~observed_at:t1 { actual with window_minutes = 60 }) 94.5 [at, Some 94.5];
+  let hours_only =
+    { m7.runtime with
+      runtime_metrics =
+        Observed.invalidate
+          (Observed.known ~observed_at:t1
+             { actual with fleet_cache_hit_pct = Observed.unreported });
+      models_metrics =
+        Observed.known ~observed_at:t1
+          { mm with fleet_cache_hit_pct = Observed.unreported } }
+  in
+  Alcotest.(check (list (pair (float 0.) (option (float 0.001)))))
+    "without a daily rate the fresh hours still beat stale ones" [at, Some 94.5]
+    (Runtime_spend_store.cache_hit_series_24h hours_only);
+  let short =
+    { m7.runtime with
+      runtime_metrics = Observed.unreported;
+      models_metrics = Observed.known ~observed_at:t1 { mm with window_minutes = 30 } }
+  in
+  Alcotest.(check bool) "no daily rate from a short observation" false
+    (Observed.is_value (Runtime_spend_store.effective_cache_hit_pct short));
+  Alcotest.(check bool) "no daily history from a short observation" true
+    (Runtime_spend_store.cache_hit_series_24h short = []);
   Alcotest.(check bool) "velocity_series_24h uses Velocity_tokens" true
     (match Runtime_spend_store.velocity_series_24h m7.runtime with
     | Runtime_spend_store.Velocity_tokens [ _ ] -> true

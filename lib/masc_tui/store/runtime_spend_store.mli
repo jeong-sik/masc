@@ -5,7 +5,7 @@ open Masc_tui_protocol
 
 type velocity_series_kind =
   | Velocity_tokens of (float * float * float) list
-      (** [(ts_start, input_plus_cache_tok, output_tok)] chronological buckets *)
+      (** [(ts_start, inclusive_input_tok, output_tok)] chronological buckets *)
   | Velocity_calls_and_spend of (float * float * float option) list
       (** [(ts_start, entry_count, total_cost_usd)] chronological buckets.
           Missing cost is [None]; the bucket and call count remain present. *)
@@ -54,9 +54,9 @@ val apply_runtime_resolved :
 val map_models : (Models_store.t -> Models_store.t) -> Runtime_state.t -> Runtime_state.t
 
 val effective_cache_hit_pct : Runtime_state.t -> float Observed.t
-(** The fleet's prompt cache hit % of the last 24 hours, from
-    [runtime_metrics] or else [models_metrics]. [Observed.unreported] when
-    neither has a figure, as on an idle day. *)
+(** The fleet's prompt cache hit % of the last 24 hours. Prefer fresh
+    readings, then [runtime_metrics] over [models_metrics] on a tie.
+    [Observed.unreported] when neither has a figure, as on an idle day. *)
 
 type spend_24h_source =
   | Spend_models_24h
@@ -105,8 +105,9 @@ val tool_series_totals : Runtime_state.t -> (int * int * float option) option
 (** The reported daily call count, failures and whole-window p95. *)
 
 val cache_hit_series_24h : Runtime_state.t -> (float * float option) list
-(** Chronological hourly [(ts_start, cache_hit_pct)] series from
-    [models_metrics] (falling back to [runtime_metrics]). *)
+(** Chronological hourly [(ts_start, cache_hit_pct)] series from the
+    snapshot selected for {!effective_cache_hit_pct}. Missing hours are
+    never filled from another population. *)
 
 val velocity_series_24h : Runtime_state.t -> velocity_series_kind
 (** Chronological 24h dual-inverted throughput series for [Efficiency & Spend]:

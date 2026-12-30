@@ -108,7 +108,6 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
           mk_eff "mid-1" 8.0 40;
           mk_eff "high-1" 10.0 50;
         ];
-      velocity = [];
     }
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in

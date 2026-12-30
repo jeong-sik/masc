@@ -167,7 +167,7 @@ let fleet_activity t =
 (* {1 Cache and cost} *)
 
 let cache t =
-  measured t Format_val.Percent t.hero.cache_hit_pct ~value:(fun percent text ->
+  measured t Format_val.Share_percent t.hero.cache_hit_pct ~value:(fun percent text ->
       if percent >= 80.0 then status t Theme.Status_ok text else anchor t text)
 
 let spend t =
@@ -186,41 +186,17 @@ let calls t =
   | None, Some ms -> title t (p95 ms)
   | None, None -> whisper t (unread t t.hero.tool_calls_24h)
 
-let latest_velocity (model : Model.t) =
-  let open Option.Syntax in
-  let* efficiency = Observed.to_option model.runtime.efficiency in
-  let* last = List.nth_opt (List.rev efficiency.velocity) 0 in
-  let* input =
-    match
-      ( Observed.to_option last.input_tok_per_min,
-        Observed.to_option last.cache_read_tok_per_min )
-    with
-    | Some input, Some cached -> Some (Float.max input cached)
-    | (Some _ as one), None | None, one -> one
-  in
-  let+ output = Observed.to_option last.output_tok_per_min in
-  (input, output)
-
 (* Keeper measurements beside a model or runtime total cover their own turns. *)
 let cost_note t =
   let cost = Runtime_spend_store.spend_24h_breakdown t.model.runtime in
-  let count = Format_val.format_value Format_val.Count in
   match cost.source, Observed.to_option cost.keeper_attributed_usd with
   | (Runtime_spend_store.Spend_models_24h | Runtime_spend_store.Spend_runtimes_24h), Some usd ->
       say t ~ko:"Keeper " ~en:"Kp " ^ Format_val.format_value Format_val.Usd usd
   | (Runtime_spend_store.Spend_keeper_turns_24h | Runtime_spend_store.Spend_unreported), _
   | (Runtime_spend_store.Spend_models_24h | Runtime_spend_store.Spend_runtimes_24h), None -> (
-      match
-        (latest_velocity t.model, Observed.to_option t.hero.tool_error_rate_pct)
-      with
-      | Some (input, output), _ ->
-          Printf.sprintf "%s%s %s%s"
-            (Glyph.to_utf8 Glyph.Delta_up)
-            (count input)
-            (Glyph.to_utf8 Glyph.Delta_down)
-            (count output)
-      | None, Some percent -> Printf.sprintf "%.1f%% err" percent
-      | None, None -> "24h")
+      match Observed.to_option t.hero.tool_error_rate_pct with
+      | Some percent -> Printf.sprintf "%.1f%% err" percent
+      | None -> "24h")
 
 let cache_share t =
   Option.map

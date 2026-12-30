@@ -35,13 +35,6 @@ type keeper_efficiency_row = {
   tool_timing : tool_timing;
 }
 
-type token_velocity_sample = {
-  at_unix : float;
-  input_tok_per_min : float Observed.t;
-  cache_read_tok_per_min : float Observed.t;
-  output_tok_per_min : float Observed.t;
-}
-
 type efficiency_window_kind =
   | Efficiency_month_mtd
   | Efficiency_month_complete
@@ -55,7 +48,6 @@ type efficiency_month = {
   cost_rows_rejected : int;
   cost_rows_conflicting : int;
   keepers : keeper_efficiency_row list;
-  velocity : token_velocity_sample list;
 }
 
 let nonnegative_float ~what f =
@@ -215,8 +207,6 @@ let decode_efficiency_month ~observed_at json =
     then Error "a conflicting settlement needs a turn with incomplete spend"
     else Ok ()
   in
-  (* The server answers no velocity samples: the field was never part of the
-     REST month either. *)
   Ok
     ({
        month;
@@ -227,6 +217,5 @@ let decode_efficiency_month ~observed_at json =
        cost_rows_rejected;
        cost_rows_conflicting;
        keepers;
-       velocity = [];
      }
       : efficiency_month)

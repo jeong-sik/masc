@@ -30,22 +30,46 @@ type company_spend_group = {
   members : keeper_spend_row list;
 }
 
-let best_cache_hit_pct_of ~models_metrics ~runtime_metrics =
-  let first_val xs =
-    List.find_opt Observed.is_value xs
-    |> Option.value ~default:Observed.unreported
+let day_minutes = Wire_model_metrics.models_chart_window_minutes
+
+(* The fleet percentage and its history describe one population. A
+   runtime slice and a model slice may cover different requests. *)
+let cache_day (t : Runtime_state.t) =
+  (* A missing percentage is never stale by itself, so the age of the
+     snapshot goes with it. *)
+  let snapshot parent pct buckets =
+    let old = Observed.is_stale parent in
+    let pct = if old then Observed.invalidate pct else pct in
+    old || Observed.is_stale pct, (pct, buckets)
   in
-  let rt_pct =
-    match Observed.to_option runtime_metrics with
-    | Some (r : Wire_runtime_metrics.runtime_metrics_snapshot) -> r.fleet_cache_hit_pct
-    | None -> Observed.unreported
+  let runtime = match Observed.to_option t.runtime_metrics with
+    | Some r when r.state = Wire_runtime_metrics.Runtime_metrics_ready
+                  && r.window_minutes = day_minutes ->
+      Some (snapshot t.runtime_metrics r.fleet_cache_hit_pct r.hourly_buckets)
+    | Some _ | None -> None
   in
-  let mdl_pct =
-    match Observed.to_option models_metrics with
-    | Some (m : Wire_model_metrics.models_metrics_snapshot) -> m.fleet_cache_hit_pct
-    | None -> Observed.unreported
+  let models = match Observed.to_option t.models_metrics with
+    | Some m when m.window_minutes = day_minutes ->
+      let buckets =
+        if m.bucket_minutes = Wire_model_metrics.models_chart_bucket_minutes
+        then m.hourly_buckets else []
+      in
+      Some (snapshot t.models_metrics m.fleet_cache_hit_pct buckets)
+    | Some _ | None -> None
   in
-  first_val [ rt_pct; mdl_pct ]
+  let stale, fresh = List.partition fst (List.filter_map Fun.id [runtime; models]) in
+  let days = List.map snd (fresh @ stale) in
+  match List.find_opt (fun (pct, _) -> Observed.is_value pct) days with
+  | Some day -> day
+  | None ->
+    (* A fleet sum can overflow even when individual hours were measured. *)
+    let measured (_, hours) =
+      List.exists (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
+        Option.is_some b.cache_hit_pct) hours
+    in
+    match List.find_opt measured days with
+    | Some day -> day
+    | None -> Observed.unreported, []
 
 let apply_keeper_costs ~observed_at keeper_costs t =
   {
@@ -83,9 +107,7 @@ let apply_runtime_resolved ~observed_at (snap : Wire_runtime_resolved.runtime_re
   }
 let map_models f t = { t with Runtime_state.models = f t.Runtime_state.models }
 
-let effective_cache_hit_pct t =
-  best_cache_hit_pct_of ~models_metrics:t.Runtime_state.models_metrics
-    ~runtime_metrics:t.Runtime_state.runtime_metrics
+let effective_cache_hit_pct t = fst (cache_day t)
 
 type spend_24h_source =
   | Spend_models_24h
@@ -104,8 +126,6 @@ type spend_table_window =
   | Spend_window_month_complete of { month : string; days_covered : int }
   | Spend_window_rolling of { window_minutes : int }
   | Spend_window_none
-
-let day_minutes = Wire_model_metrics.models_chart_window_minutes
 
 let daily_turn_costs t =
   let available ~window_minutes cost =
@@ -219,69 +239,43 @@ let tool_series_totals t =
   | Some s -> Some (s.total_calls, s.total_failures, s.p95_ms)
 
 let cache_hit_series_24h t =
-  let from_buckets (buckets : Wire_model_metrics.aggregated_metrics_bucket list) =
-    List.map
-      (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
-        (b.ts_start, b.cache_hit_pct))
-      buckets
-  in
-  match Observed.to_option t.Runtime_state.models_metrics with
-  | Some m when m.hourly_buckets <> [] -> from_buckets m.hourly_buckets
-  | Some _ | None -> (
-      match Observed.to_option t.Runtime_state.runtime_metrics with
-      | Some r when r.hourly_buckets <> [] -> from_buckets r.hourly_buckets
-      | Some _ | None -> [])
+  let _, buckets = cache_day t in
+  List.map (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
+    b.ts_start, b.cache_hit_pct) buckets
 
 let velocity_series_24h t =
-  let token_pts_of_eff (eff : Wire_keeper_efficiency.efficiency_month) =
+  let buckets =
+    match Observed.to_option t.Runtime_state.models_metrics with
+    | Some m when m.window_minutes = day_minutes
+                  && m.bucket_minutes = Wire_model_metrics.models_chart_bucket_minutes
+                  && m.hourly_buckets <> [] -> m.hourly_buckets
+    | Some _ | None -> (
+        match Observed.to_option t.Runtime_state.runtime_metrics with
+        | Some r when r.window_minutes = day_minutes
+                      && r.state = Wire_runtime_metrics.Runtime_metrics_ready -> r.hourly_buckets
+        | Some _ | None -> [])
+  in
+  let token_pts_of_buckets =
     List.filter_map
-      (fun (s : Wire_keeper_efficiency.token_velocity_sample) ->
-        match
-          ( Observed.to_option s.input_tok_per_min
-          , Observed.to_option s.output_tok_per_min )
-        with
+      (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
+        match (b.input_tokens, b.output_tokens) with
         | Some inp, Some outp ->
-            let cr = Option.value ~default:0.0 (Observed.to_option s.cache_read_tok_per_min) in
-            Some (s.at_unix, Float.max inp cr, outp)
+            Some (b.ts_start, Float.of_int inp, Float.of_int outp)
         | _ -> None)
-      eff.velocity
+      buckets
   in
-  let from_eff =
-    match Observed.to_option t.Runtime_state.efficiency with
-    | Some eff -> token_pts_of_eff eff
-    | None -> []
-  in
-  if from_eff <> [] then Velocity_tokens from_eff
+  if token_pts_of_buckets <> [] then Velocity_tokens token_pts_of_buckets
+  else if buckets <> [] then
+    Velocity_calls_and_spend
+      (List.map
+         (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
+           (b.ts_start, Float.of_int b.entry_count, b.total_cost_usd))
+         buckets)
   else
-    let buckets =
-      match Observed.to_option t.Runtime_state.models_metrics with
-      | Some m when m.hourly_buckets <> [] -> m.hourly_buckets
-      | Some _ | None -> (
-          match Observed.to_option t.Runtime_state.runtime_metrics with
-          | Some r -> r.hourly_buckets
-          | None -> [])
-    in
-    let token_pts_of_buckets =
-      List.filter_map
-        (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
-          match (b.input_tokens, b.output_tokens) with
-          | Some inp, Some outp ->
-              Some (b.ts_start, Float.of_int inp, Float.of_int outp)
-          | _ -> None)
-        buckets
-    in
-    if token_pts_of_buckets <> [] then Velocity_tokens token_pts_of_buckets
-    else if buckets <> [] then
-      Velocity_calls_and_spend
-        (List.map
-           (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
-             (b.ts_start, Float.of_int b.entry_count, b.total_cost_usd))
-           buckets)
-    else
-      match Observed.to_option (Runtime_tools_store.daily_tool_usage t) with
-      | Some { series = ts; _ } when ts.buckets <> [] ->
-          Velocity_tool_calls_and_p95 ts.buckets
-      | Some _ | None -> Velocity_empty
+    match Observed.to_option (Runtime_tools_store.daily_tool_usage t) with
+    | Some { series = ts; _ } when ts.buckets <> [] ->
+        Velocity_tool_calls_and_p95 ts.buckets
+    | Some _ | None -> Velocity_empty
 
 let sync_keeper_companies (ks : Wire_keepers_roster.keeper_summary list) t =
   let keeper_companies =

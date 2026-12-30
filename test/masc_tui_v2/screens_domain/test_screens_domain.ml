@@ -769,19 +769,6 @@ let make_rich_model ~lang ~cols ~rows =
       standing = None;
     }
   in
-  let velocity =
-    List.init 48 (fun i ->
-        let fi = float_of_int i in
-        {
-          Wire_keeper_efficiency.at_unix = now_unix -. (float_of_int (48 - i) *. 1800.0);
-          input_tok_per_min =
-            Observed.known ~observed_at:now_mono (80_000.0 +. (fi *. 1500.0));
-          cache_read_tok_per_min =
-            Observed.known ~observed_at:now_mono (76_000.0 +. (fi *. 1450.0));
-          output_tok_per_min =
-            Observed.known ~observed_at:now_mono (14_000.0 +. (fi *. 250.0));
-        })
-  in
   let efficiency : Wire_keeper_efficiency.efficiency_month =
     {
       month = "2026-11";
@@ -832,7 +819,6 @@ let make_rich_model ~lang ~cols ~rows =
                 subtotal_ms = Some 9_100.0; rows_complete = true; total_ms = Some 9_100.0 };
           };
         ];
-      velocity;
     }
   in
   let resolved : Wire_runtime_resolved.runtime_resolved_snapshot =
@@ -2207,7 +2193,6 @@ let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
       cost_rows_rejected = 0;
       cost_rows_conflicting = 0;
       keepers = eff_rows;
-      velocity = [];
     }
   in
   let rt_full =

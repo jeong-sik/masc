@@ -3,6 +3,7 @@
  * The server answers no longer window than a day.
  */
 
+import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
 import {
   useCallback,
@@ -37,7 +38,6 @@ import { keeperPath } from '../../routes/paths'
 import {
   formatCompactNumber,
   formatMs,
-  formatPercent,
   formatUsd,
   toObservedNumber,
   type KeeperCostRow,
@@ -148,7 +148,10 @@ function usageRowOf(row: KeeperCostRow): KeeperUsageRow {
     partlyRead: row.records_read === 'PARTIAL',
     tokens: unread ?? reported(row.tokens_samples.reported > 0 ? row.total_tokens : null),
     spendUsd: unread ?? reported(row.cost_samples.reported > 0 ? row.total_cost_usd : null),
-    cacheHitPct: unread ?? reported(row.cache_hit_pct),
+    cacheHitPct: unread ?? reported(
+      row.cache_hit_pct !== null && row.cache_hit_pct >= 0 && row.cache_hit_pct <= 100
+        ? row.cache_hit_pct : null,
+    ),
     turns: unread ?? observedValue(row.turns),
     p95LatencyMs: unread ?? toObservedNumber(row.p95_latency_ms, true),
   }
@@ -189,7 +192,7 @@ const COLUMNS: readonly DataTableColumn<KeeperUsageRow>[] = [
     numeric: true,
     sortable: true,
     observed: (r) => r.cacheHitPct,
-    formatValue: (v) => formatPercent(Number(v)),
+    formatValue: (v) => formatSharePercent(Number(v)),
   },
   {
     id: 'turns',

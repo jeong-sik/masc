@@ -331,7 +331,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         if !y < bot then begin
           let cache_pct_s =
             match Keeper_context_usage.cache_hit_ratio r.usage with
-            | Some ratio -> Printf.sprintf " (%.0f%%)" (100. *. ratio)
+            | Some ratio -> " (" ^ Format_val.format_value Format_val.Share_percent (100. *. ratio) ^ ")"
             | None -> ""
           in
           let scope =

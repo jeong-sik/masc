@@ -6,6 +6,7 @@
  * input. Every function here is pure.
  */
 
+import { decodeCachedInput } from '../../lib/cached-input'
 import type { PairedCacheInput, RuntimeCallMetricRow, RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 
 /** Input tokens in three parts: cache reads, the rest of the input whose
@@ -23,12 +24,12 @@ export interface InputParts {
  *  that did not report one cannot be divided and stays whole. */
 export function inputParts(input: number | null, paired: PairedCacheInput | null): InputParts {
   const total = input ?? 0
-  if (paired === null) return { cacheRead: 0, fresh: 0, unsplit: total, inconsistent: false }
+  if (input === null || paired === null) return { cacheRead: 0, fresh: 0, unsplit: total, inconsistent: false }
   // masc reports every input with its cache reads inside it (RFC
   // runtime-and-infra-screens §2.3). A pair whose cache read exceeds its
   // input, or whose input exceeds the
   // bucket's, cannot be divided either; its input stays whole and is counted.
-  if (paired.cache_read_tokens > paired.input_tokens || paired.input_tokens > total) {
+  if (validPair(paired, input) === null) {
     return { cacheRead: 0, fresh: 0, unsplit: total, inconsistent: true }
   }
   return {
@@ -137,8 +138,16 @@ function sumOrNull(values: readonly (number | null)[]): number | null {
   return total
 }
 
-function cacheHitPct(pair: PairedCacheInput | null): number | null {
-  return pair !== null && pair.input_tokens > 0 ? (pair.cache_read_tokens / pair.input_tokens) * 100 : null
+function validPair(pair: PairedCacheInput | null, input: number | null): PairedCacheInput | null {
+  const value = decodeCachedInput(pair)
+  if (value === null) return null
+  if (input !== null && (!Number.isSafeInteger(input) || value.input_tokens > input)) return null
+  return value
+}
+
+function cacheHitPct(row: RuntimeCallMetricRow): number | null {
+  const pair = validPair(row.cached_input, row.total_input_tokens)
+  return pair === null ? null : (pair.cache_read_tokens / pair.input_tokens) * 100
 }
 
 /** What the rows cost, added up hour by hour: an hour of a runtime that does
@@ -204,7 +213,7 @@ export function rankRuntimesByInput(
     turns: row.entry_count,
     readings: row.reading_count,
     errors: row.error_count,
-    cacheHitPct: cacheHitPct(row.cached_input),
+    cacheHitPct: cacheHitPct(row),
     avgInputPerTurn:
       row.total_input_tokens !== null && row.entry_count > 0
         ? row.total_input_tokens / row.entry_count

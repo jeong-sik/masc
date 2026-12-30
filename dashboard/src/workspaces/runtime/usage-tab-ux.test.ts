@@ -82,7 +82,7 @@ function mockUsageResponses({ costUsd, buckets = [] }: UsageAnswer = {}) {
                 totalCostUsd: 0.42,
                 tokensSamples: { reported: 4, unreported: 0, unread: 0 },
                 costSamples: { reported: 4, unreported: 0, unread: 0 },
-                cacheHitPct: 75,
+                cacheHitPct: 99.999,
                 p95LatencyMs: 800,
               },
               {
@@ -214,6 +214,7 @@ describe('UsageTab UX & keyboard navigation', () => {
     await waitFor(() => {
       const names = Array.from(container.querySelectorAll('.dtable-wrap tbody tr'), (row) => row.querySelector('td')?.textContent ?? '')
       expect(names).toHaveLength(3)
+      expect(container.querySelector('.dtable-wrap tbody tr')?.textContent).toContain('>99.99%')
       expect(['alpha-spend', 'gamma-unreported', 'beta-free'].map((name, i) => names[i]!.includes(name))).toEqual([true, true, true])
     })
   })

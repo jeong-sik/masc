@@ -923,11 +923,7 @@ let observe_pre_dispatch_serialization ?request_wire_observer ~messages observat
   match request_wire_observer with
   | None -> ()
   | Some try_observe ->
-    let result =
-      match observation.Request_wire_observer.message_rows with
-      | None -> Request_wire_observer.observe try_observe observation
-      | Some _ -> Request_wire_observer.observe_input ~messages try_observe observation
-    in
+    let result = Request_wire_observer.observe_input ~messages try_observe observation in
     (match result with
      | Ok () -> ()
      | Error failure ->

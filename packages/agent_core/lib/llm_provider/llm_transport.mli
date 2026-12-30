@@ -144,6 +144,15 @@ val admit_http_body
   -> tools:Yojson.Safe.t list
   -> admitted_http_body
 
+val admitted_http_body_for
+  :  config:Provider_config.t
+  -> messages:Types.message list
+  -> tools:Yojson.Safe.t list
+  -> admitted_http_body option
+  -> admitted_http_body option
+(** Retain a prepared body only while all three serialization inputs still
+    match by identity. The direct HTTP entry points use this check too. *)
+
 (** The request's admitted body while the request still holds the very
     [config], [messages] and [tools] the body was built from (physical
     equality). [None] when no body was admitted, or when a wrapper replaced

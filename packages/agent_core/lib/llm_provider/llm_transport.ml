@@ -86,13 +86,15 @@ let admit_http_body ~serialized_request ~stream ~config ~messages ~tools =
    body stands for it; physical equality decides that without walking the
    history. A request whose config, messages or tools were replaced is a
    different request and has no admitted body. *)
-let admitted_http_body_of_request (request : completion_request) =
-  match request.admitted_http_body with
-  | Some body
-    when body.config == request.config
-         && body.messages == request.messages
-         && body.tools == request.tools -> Some body
+let admitted_http_body_for ~config ~messages ~tools = function
+  | Some (body : admitted_http_body)
+    when body.config == config && body.messages == messages && body.tools == tools -> Some body
   | Some _ | None -> None
+;;
+
+let admitted_http_body_of_request (request : completion_request) =
+  admitted_http_body_for ~config:request.config ~messages:request.messages
+    ~tools:request.tools request.admitted_http_body
 ;;
 
 let custom (callbacks : callbacks) : t =

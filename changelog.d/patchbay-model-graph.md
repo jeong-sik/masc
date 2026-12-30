@@ -1,7 +1,7 @@
 ### Changed
 
 - 패치베이에서 모델 한 번으로 답을 내거나, 여러 답을 모아 그대로 보내거나, 원하는 비교와 후속 호출을 이을 수 있습니다. [Fusion · trio](config/patch-templates/fusion-trio.toml)는 [OpenRouter가 설명한 흐름](https://openrouter.ai/docs/guides/routing/routers/fusion-router)을 이 부품으로 구성한 예제입니다.
-- 웹훅의 `panel_result`에는 한 답이면 `resolved_answer`, 비교 결과이면 여기에 `decision`, 수집한 답이면 `responses` 배열이 옵니다. 다음 흐름에도 선택한 출력이나 공개 실패 사유만 전합니다. 실행이 막혀도 이미 호출한 단계의 비용과 경로는 내부 기록에 남습니다.
+- 웹훅의 `panel_result`에는 한 답이면 `resolved_answer`, 비교 결과이면 여기에 `decision`, 수집한 답이면 `responses` 배열과 해당 수집에서 응답이 빠진 입력 수 `missing_count`가 옵니다. 다음 흐름에도 선택한 출력이나 공개 실패 사유만 전합니다. 실행이 막혀도 이미 호출한 단계의 비용과 경로는 내부 기록에 남습니다.
 
 ### Fresh state required
 

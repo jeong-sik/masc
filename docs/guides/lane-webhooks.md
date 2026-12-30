@@ -172,6 +172,25 @@ installed send action to deliver the final result. The receiver reads
 collection. A comparison also includes its structured `decision`. Each item
 in a collection contains the contributing utility's `id` and `answer`, with
 a `decision` only for a comparison. Items retain incoming cable order.
+A collection also includes `missing_count`, the number of its direct response
+inputs that produced no answer. This excludes the original question and
+includes calls blocked before invocation. Zero means every connected response
+was available. The receiver does not get the failed input IDs or diagnostics.
+
+For example, three calls feed a collection that requires two answers. If two
+succeed, its output can be
+
+```json
+{
+  "outcome": "settled",
+  "responses": [
+    {"id": "proposal", "answer": "Try one region first."},
+    {"id": "evidence", "answer": "We only have data for that region."}
+  ],
+  "missing_count": 1
+}
+```
+
 A degraded result contains `outcome` and a `reason` object with its public
 `kind`. For example, a settled recommendation can look like this.
 

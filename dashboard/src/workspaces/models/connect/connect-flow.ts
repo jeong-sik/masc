@@ -7,7 +7,7 @@
  */
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
-import type { BilingualCopy } from '../../../lib/copy'
+import { resolveCopy, type BilingualCopy } from '../../../lib/copy'
 import type { ModelSettings } from '../model-types'
 import type { ModelPlace } from '../parts'
 import type { Refusal } from '../refusals'
@@ -24,7 +24,7 @@ import { IDLE, questionOf, type Act, type Check, type KeyResult, type RowAccount
 import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
 import { namedInstead, takingOut } from './take-out'
-import { scopeOf } from './the-account-shown'
+import { OVERTAKEN, selectionOf, stillSelected } from './the-account-shown'
 
 export interface FlowServer extends Pick<LineServer, 'stored' | 'reread' | 'save'> {
   /** What every change of the screen goes out on. Once something was saved on it, the settings have been read again. */
@@ -54,7 +54,7 @@ export interface ConnectFlow {
   /** The login the row was to go on from is removed, connected elsewhere, or not wanted: the next one is new. */
   forgetLogin(row: string): void
   /** A login for an account that is here, and then whether it answers. */
-  signInAgain(row: string, account: string): Promise<void>
+  signInAgain(row: string, account: string, shown: ModelSettings): Promise<void>
   /** Sends a line or a key to the login of the row. */
   say(row: string, input: LoginInput): Promise<void>
   /** Ends the login of the row, if one runs. */
@@ -126,16 +126,25 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     put({ phase: IDLE.phase, account: { ...account, check: ASKING } })
     const settings = verifiedSettings ?? await server.stored()
     if (signal.aborted) return
-    const step = settings && stepToAsk(settings, account.name, account.first)
     const say = (check: Check) => put({ account: { ...account, check } })
-    if (!settings || !step) return say(settings ? { kind: 'nothing', revision: settings.revision } : { kind: 'unasked', message: '' })
-    const { revision } = settings
+    const selected = selectionOf(settings, account.name)
+    if (!settings || !selected) return say({ kind: 'unasked', message: resolveCopy(OVERTAKEN) })
+    const { revision } = selected
+    const step = stepToAsk(settings, account.name, account.first)
+    if (!step) return say({ kind: 'nothing', revision })
+    if (step.body.service !== selected.serviceName) return say({ kind: 'unasked', revision, message: resolveCopy(OVERTAKEN) })
     say({ ...ASKING, revision })
     const answers: StepAnswer[] = []
-    const end = await server.check([step], { revision, signal, onAnswer: ({ answer }) => { answers.push(answer) } })
+    const end = await server.check([step], {
+      revision, signal,
+      onAnswer: ({ at, answer }) => { if (at === 0) answers.push(answer) },
+    })
+    if (signal.aborted) return
     const [answer] = answers
-    if (end.kind === 'stopped') return
-    if (answer) return say({ kind: 'over', revision, heard: { model: step.body.model, answer } })
+    if (end.kind === 'over' && answers.length === 1 && answer &&
+      (answer.kind === 'unasked' || answer.account === selected.account)) {
+      return say({ kind: 'over', revision, heard: { selected, model: step.body.model, answer } })
+    }
     say(end.kind === 'not_asked' ? { kind: 'unasked', revision, message: end.message } : { ...CUT, revision })
   }
 
@@ -175,6 +184,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
   /** Runs a login of the row to its end, and says so unless it signed in. */
   async function runLogin(row: string, who: SignInFor, attempt: Attempt): Promise<SignInEnd> {
     const { put, signal } = attempt
+    if (isClosed || signal.aborted) return { kind: 'stopped' }
     const end = await server.signIn(who, {
       signal,
       onEvent: (event) => {
@@ -182,6 +192,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
         if (phase.kind === 'signing_in') put({ phase: { kind: 'signing_in', login: afterEvent(phase.login, event) } })
       },
     })
+    if (isClosed || signal.aborted) return { kind: 'stopped' }
     if (end.kind === 'failed') fail(row, attempt, 'sign_in', end)
     if (end.kind === 'unheard') {
       tell(row, attempt, { kind: 'unheard', act: 'account' in who ? 'sign_in_again' : 'sign_in' })
@@ -234,13 +245,48 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const end = await runLogin(row, { service }, attempt)
       if (end.kind === 'done') await connect(row, { ...what, connecting: { service, with: { login: end.id } } })
     },
-    async signInAgain(row, name) {
+    async signInAgain(row, name, shown) {
+      if (isClosed) return
       const account = inHand(row, name)
-      const attempt = begin(row, { phase: { kind: 'signing_in', login: STARTING } })
-      const end = await runLogin(row, { account: name, scopeId: scopeOf(await server.stored(), name) }, attempt)
-      // It can have been refused because the settings are other ones by now.
-      if (end.kind === 'failed') await server.reread()
-      if (end.kind === 'done' || end.kind === 'unheard') await ask(attempt, account)
+      const attempt = begin(row, {
+        phase: { kind: 'signing_in', login: STARTING },
+        // A previous successful check cannot stand for the next login.
+        ...(stateOf(row).account && { account: { ...account, check: { kind: 'nothing' } as const } }),
+      })
+      const selected = selectionOf(shown, name)
+      const current = await server.stored().catch(() => null)
+      if (attempt.signal.aborted) return
+      if (!selected || !current) {
+        fail(row, attempt, 'sign_in', { kind: 'failed', message: resolveCopy({
+          ko: '선택한 계정 설정을 확인하지 못해 로그인을 시작하지 않았습니다.',
+          en: 'Could not confirm the selected account settings. Sign-in did not start.',
+        }) })
+        return
+      }
+      if (!stillSelected(selected, current)) {
+        fail(row, attempt, 'sign_in', { kind: 'overtaken', held: {} })
+        return
+      }
+      const end = await runLogin(row, {
+        account: selected.account, scopeId: selected.scopeId, revision: selected.revision,
+      }, attempt)
+      if (end.kind === 'stopped') {
+        attempt.put({ phase: IDLE.phase })
+        return
+      }
+      const after = await server.reread().catch(() => null)
+      if (end.kind !== 'done' || attempt.signal.aborted) return
+      if (!after || !stillSelected(selected, after)) {
+        attempt.put({
+          phase: IDLE.phase,
+          account: { ...account, check: { kind: 'unasked', message: resolveCopy({
+            ko: '로그인은 완료됐지만 같은 계정 설정인지 확인하지 못해 모델을 호출하지 않았습니다.',
+            en: 'Signed in. Could not confirm the same account settings, so no model was called.',
+          }) } },
+        })
+        return
+      }
+      await ask(attempt, account, after)
     },
     async say(row, input) {
       const { phase } = stateOf(row)

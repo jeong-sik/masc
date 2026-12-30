@@ -49,7 +49,7 @@ export function AccountAgain({ flow, service, account, connectable }: {
     case 'login':
       return html`<${LoginForm}
         login=${phase.kind === 'signing_in' ? phase.login : null} outcome=${outcome} press=${say('다시 로그인', 'Sign in again')}
-        onStart=${() => { void flow.signInAgain(row, name) }} onSay=${(input: LoginInput) => { void flow.say(row, input) }} onStop=${() => flow.stopSignIn(row)}
+        onStart=${() => { void flow.signInAgain(row, name, stored) }} onSay=${(input: LoginInput) => { void flow.say(row, input) }} onStop=${() => flow.stopSignIn(row)}
       />`
     case 'terminal':
       return html`

@@ -8,10 +8,12 @@ import type { Connected, Connecting } from './connect-account'
 import type { CallPlan, Put } from './connect-plan'
 import type { ConnectRefusal } from './connect-refusals'
 import type { FirstModel } from './connections-read'
+import type { SelectedAccount } from './the-account-shown'
 import type { LoginView } from './login-view'
 
 /** The model an account was asked for, and what came of that. */
 export interface Heard {
+  readonly selected: SelectedAccount
   readonly model: string
   readonly answer: StepAnswer
 }

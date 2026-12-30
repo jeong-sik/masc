@@ -3,12 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../../lib/html'
 import { ok } from '../../../lib/result'
 import { fakeLineServer } from '../../../test-support/model-line'
-import { makeAccount, makeService, makeSettings, makeView } from '../../../test-support/model-settings'
+import { makeAccount, makeOffer, makeService, makeSettings, makeView } from '../../../test-support/model-settings'
 import { Headline } from '../headline'
 import type { ModelAccount } from '../model-types'
 import { ModelsContext } from '../models-view'
 import { createSaveLine } from '../save-line'
-import type { FlowServer } from './connect-flow'
+import { createConnectFlow, type FlowServer } from './connect-flow'
+import { RowResult } from './row-result'
 import { openConnectSession, OWN_SERVER_ROW, serviceRow, type ConnectSession } from './connect-session'
 import type { ConnectableService, Connections } from './connections-read'
 import { OwnServerRow, ServiceRow } from './service-row'
@@ -30,6 +31,40 @@ const REFUSED = { kind: 'refused', refusals: [{ code: 'key_refused' }] } as cons
 const flowServer = (settings: ReturnType<typeof fakeLineServer>, connect: FlowServer['connect']): FlowServer => ({
   stored: settings.stored, reread: settings.reread, save: settings.save, line: createSaveLine(settings),
   connect, replaceKey: vi.fn(), say: vi.fn(), check: vi.fn(), signIn: vi.fn(),
+})
+
+it('requires a new check when a different login takes the same account name', async () => {
+  const shown = (scopeId: string) => makeSettings({
+    services: [makeService('claude-code', [makeAccount('home', 0, { scopeId })], { offers: [makeOffer('opus')] })],
+  })
+  const settings = fakeLineServer(shown('selected'))
+  const checked: string[] = []
+  const flow = createConnectFlow({
+    ...flowServer(settings, async () => REFUSED),
+    signIn: async () => ({ kind: 'done', id: 'login' }),
+    check: async (_, { onAnswer }) => {
+      checked.push(settings.held.peek().services[0]?.accounts[0]?.scopeId ?? '')
+      onAnswer({ at: 0, answer: { kind: 'answered', account: 'home', seconds: 2, model: null } })
+      return { kind: 'over' }
+    },
+  }, { onChanged: vi.fn(), onFailed: vi.fn(), onMissed: vi.fn() })
+  await flow.signInAgain(ROW, 'home', settings.held.peek())
+  function Scene() {
+    const state = flow.rows.value.get(ROW)
+    if (!state?.account) throw new Error('the login must return to its account')
+    return html`<${ModelsContext.Provider} value=${makeView(settings.held.value)}>
+      <${RowResult} flow=${flow} row=${ROW} state=${state} account=${state.account} label="Home" connectable=${claude} />
+    <//>`
+  }
+  render(html`<${Scene} />`)
+  const again = () => screen.queryByRole('button', { name: '다시 테스트' })
+  expect(again()).toBeNull()
+  await act(async () => { settings.held.value = shown('replacement') })
+  expect(checked).toEqual(['selected'])
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 테스트' })) })
+  expect(checked).toEqual(['selected', 'replacement'])
+  expect(again()).toBeNull()
+  flow.close()
 })
 
 /** The headline, and over it the row of the service, unfolded for its account. */

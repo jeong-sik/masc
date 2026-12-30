@@ -43,7 +43,7 @@
 .music-studio :is(button,summary,select) {cursor:pointer}
 .music-studio button:disabled {opacity:.44;cursor:default}
 .music-studio :is(button,summary):hover:not(:disabled) {background:var(--bg-4);border-color:var(--line-3)}
-.music-studio :focus-visible,.music-studio .ms-key-focus:focus {outline:2px solid var(--focus);outline-offset:2px}
+.music-studio :focus-visible,.music-studio .ms-key-focus:focus,.music-studio summary[data-key-focus]:focus {outline:2px solid var(--focus);outline-offset:2px}
 .music-studio :is(input, select) {min-width:0;max-width:100%;background:var(--bg-1)}
 .music-studio :is(h2,h3,h4,p) {margin:0}
 .music-studio :is(h2,h3,h4) {font-weight:600;letter-spacing:-.02em}

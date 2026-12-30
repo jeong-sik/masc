@@ -3394,12 +3394,17 @@ export function mountStudio(host, bridge) {
   listen(ui.redo, () => undo(future, past))
   // Space presses the button the keyboard went to. On one that was clicked, Space plays.
   let byKeyboard = false
-  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible, .ms-key-focus') }
+  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
   const releaseKey = e => e.target.classList.remove('ms-key-focus')
   // Firefox can still report pointer focus when Enter activates a focused toggle.
   // Know how it was pressed before turning it off can take it and its focus away.
   function activated(e) {
     if (!e.isTrusted) return
+    // The chooser can keep focus across both keyboard and pointer clicks.
+    if (e.target.parentElement === ui.toolChoice && e.target.matches('summary')) {
+      byKeyboard = e.detail === 0
+      return
+    }
     const button = e.target.closest('button[aria-pressed]')
     if (!button || document.activeElement !== button) return
     byKeyboard = e.detail === 0
@@ -3499,7 +3504,10 @@ export function mountStudio(host, bridge) {
       clearSelection()
       return
     }
-    if (e.code === 'Space' && alone && !(byKeyboard && e.target.matches('button, select, summary'))) {
+    if (e.code === 'Space' && alone) {
+      // Escape can close a menu while its summary already has focus.
+      // There is then no new focusin to mark the switch to the keyboard.
+      if (e.target.matches('summary[data-key-focus]') || (byKeyboard && e.target.matches('button, select, summary'))) return
       e.preventDefault()
       // A key that is held down comes again and again.
       if (e.repeat) return

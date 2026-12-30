@@ -98,9 +98,20 @@ async function checkChoice(app, { el, directory }) {
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
   await page.keyboard.press(option ? 'Alt+Tab' : 'Tab')
   await metronome.waitFor({ state: 'hidden' })
-  await el('toolChoice').locator('summary').click()
+  // A mouse can leave focus on the summary. Escape hands it to the
+  // keyboard even when focus itself never changed. Space opens the menu.
+  await choice.locator('summary').click()
+  await page.keyboard.press('Escape')
+  assert(!await choice.evaluate(menu => menu.open))
+  await page.keyboard.press('Space')
+  assert(await choice.evaluate(menu => menu.open))
   await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
   await el('toolChoice').locator('summary').click()
+  // The last click handed Space back to playback without moving focus.
+  await page.keyboard.press('Space')
+  assert(!await choice.evaluate(menu => menu.open))
+  await app.locator('[data-el=play][data-mode=playing]').waitFor()
+  await el('stop').click()
 }
 
 // A right click offers what can be done to the note under it, in sight on any screen.

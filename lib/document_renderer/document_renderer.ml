@@ -519,6 +519,7 @@ type operation =
       { screen : screen
       ; first : int
       }
+  | Workbook_losses
 
 let worker_command = function
   | Render fmt -> [ "render"; format_token fmt ]
@@ -527,6 +528,7 @@ let worker_command = function
   | Export fmt -> [ "export"; Export_format.to_string fmt ]
   | Export_page fmt -> [ "export-page"; Page_export_format.to_string fmt ]
   | Look { screen; first } -> [ "look"; screen_to_string screen; string_of_int first ]
+  | Workbook_losses -> [ "losses"; format_token Document_format.Xlsx ]
 ;;
 
 let container_resources runtime =
@@ -1049,6 +1051,61 @@ let validate_look_tar ~first archive =
       Masc_result_list.map (fun (index, bytes) -> verify_png_bytes ~index bytes) pictures
     in
     { pictures; screens; wider_by }
+;;
+
+type workbook_loss =
+  { feature : Workbook_feature.t
+  ; had : int
+  ; lost : int
+  ; examples : string list list
+  }
+
+type workbook_losses =
+  { features : workbook_loss list
+  ; gone : string list
+  }
+
+let validate_losses_tar archive =
+  let* entries =
+    Document_renderer_tar.extract_closed
+      ~allowed:(String.equal "manifest.json")
+      ~max_bytes:render_output_max_bytes
+      archive
+    |> Result.map_error (fun err -> Output_invalid (Document_renderer_tar.error_to_string err))
+  in
+  let* manifest_raw =
+    List.assoc_opt "manifest.json" entries
+    |> Option.to_result ~none:(Output_invalid "missing manifest.json")
+  in
+  let texts name json =
+    let* items = expect_list name json in
+    Masc_result_list.map (expect_string name) items
+  in
+  let loss json =
+    let* fields = expect_object json in
+    let* named = assoc_field fields "feature" >>= expect_string "feature" in
+    let* feature =
+      Workbook_feature.of_string named
+      |> Option.to_result ~none:("unknown workbook feature: " ^ named)
+    in
+    let* had = assoc_field fields "had" >>= expect_int "had" in
+    let* lost = assoc_field fields "lost" >>= expect_int "lost" in
+    let* examples = assoc_field fields "examples" >>= expect_list "examples" in
+    let* examples = Masc_result_list.map (texts "examples") examples in
+    if lost < 1 || lost > had || List.is_empty examples || List.length examples > lost
+    then Error ("the counts of " ^ named ^ " do not fit together")
+    else Ok { feature; had; lost; examples }
+  in
+  let manifest json =
+    let* fields = expect_object json in
+    let* features = assoc_field fields "features" >>= expect_list "features" in
+    let* features = Masc_result_list.map loss features in
+    let+ gone = assoc_field fields "gone" >>= texts "gone" in
+    { features; gone }
+  in
+  match Yojson.Safe.from_string manifest_raw with
+  | json -> manifest json |> Result.map_error (fun m -> Output_invalid m)
+  | exception Yojson.Json_error msg -> Error (Output_invalid ("invalid manifest.json: " ^ msg))
 ;;
 
 (* --- Container execution runner ------------------------------------------ *)
@@ -2013,6 +2070,24 @@ let export_page ?(runner = default_docker_runner ()) ~base_path ~format ~input_t
       ~validate:(validate_page_export_tar ~format) ~input_tar
   in
   bytes, sha, renderer
+;;
+
+let workbook_losses ?(runner = default_docker_runner ()) ~base_path ~before ~after () =
+  let* renderer =
+    runner.resolve_renderer () |> Result.map_error (fun reason -> Export_unavailable reason)
+  in
+  let* input_tar =
+    Document_renderer_tar.create_export_tar [ "before.xlsx", before; "after.xlsx", after ]
+    |> Result.map_error (fun detail -> Export_unavailable (Spawn_failed detail))
+  in
+  with_serial_turn (fun () ->
+    run_validated
+      ~runner
+      ~renderer
+      ~base_path
+      ~op:Workbook_losses
+      ~validate:validate_losses_tar
+      input_tar)
 ;;
 
 let look_at_page ?(runner = default_docker_runner ()) ~base_path ~screen ~first ~input_tar () =

@@ -138,6 +138,7 @@ type operation =
       { screen : screen
       ; first : int  (** The number of the first screen to draw, from 1. *)
       }
+  | Workbook_losses
 
 val worker_command : operation -> string list
 
@@ -208,6 +209,23 @@ type look =
 val validate_look_tar : first:int -> string -> (look, unavailable) result
 (** Strictly validate a worker [look <screen> <first>] archive: [manifest.json]
     and [screen-<n>.png] for each [n] from [first] on. *)
+
+type workbook_loss =
+  { feature : Workbook_feature.t
+  ; had : int
+  ; lost : int  (** At least one, and no more than [had]. *)
+  ; examples : string list list
+    (** Its first places in the workbook, each from the sheet's name on. *)
+  }
+
+type workbook_losses =
+  { features : workbook_loss list  (** Only those that lost something. *)
+  ; gone : string list
+    (** Kinds of XML element that vanished and that no feature speaks of. *)
+  }
+
+val validate_losses_tar : string -> (workbook_losses, unavailable) result
+(** Strictly validate a worker [losses xlsx] archive: [manifest.json] alone. *)
 
 val parse_structured_refusal : string -> refusal option
 (** Parse a worker stderr [MASC_DOC_REFUSAL:<kind>:<detail>] line into a closed
@@ -363,6 +381,16 @@ val export_page :
 
     [input_tar] is called once, when the turn in the queue has come, so a
     request that waits holds no archive. *)
+
+val workbook_losses :
+  ?runner:runner ->
+  base_path:string ->
+  before:string ->
+  after:string ->
+  unit ->
+  (workbook_losses, export_error) result
+(** What the workbook [after] no longer says of the workbook [before]. Both are
+    the bytes of [.xlsx] files. *)
 
 val look_at_page :
   ?runner:runner ->

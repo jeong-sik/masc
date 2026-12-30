@@ -3,64 +3,83 @@ const assert=require("node:assert/strict")
 const {chromium}=require("playwright")
 const fs=require("node:fs"),path=require("node:path"),{pathToFileURL}=require("node:url")
 const out=process.argv[2]
-const record={rows:[],errors:[],network:[]}
-const save=()=>fs.writeFileSync(path.join(out,"movement.json"),JSON.stringify(record,null,2))
-async function probe(browser,width,variant,screenshot,touch){
- const ctx=await browser.newContext({offline:true,locale:'ko-KR',viewport:{width,height:830},hasTouch:touch})
+const obs={requests:[],errors:[],cases:[]}
+const save=()=>fs.writeFileSync(path.join(out,'views.json'),JSON.stringify(obs,null,2))
+async function open(browser,width,archive,scenario,touch){
+ const context=await browser.newContext({offline:true,hasTouch:touch,locale:'ko-KR',viewport:{width,height:width>800?950:830}})
  try{
-  const p=await ctx.newPage();p.setDefaultTimeout(6000)
-  p.on('pageerror',e=>record.errors.push(e.message))
-  p.on('request',r=>{if(/^https?:/.test(r.url()))record.network.push(r.url())})
-  await p.goto(pathToFileURL(path.join(out,"after.html")).href)
-  if(variant!=='original')await p.addStyleTag({content:"@media(max-width:420px){\n .filters{grid-template-columns:minmax(0,1fr) auto}\n .filters input{grid-column:1;grid-row:2}\n .filters select{width:100%;min-width:0}\n .filters button{grid-column:2}\n}"})
-    const selector={filters:".filters",focus:"html:has(.filters :focus)",body:"html",section:"main"}
-  if(selector[variant])await p.addStyleTag({content:selector[variant]+"{overflow-anchor:none}"})
-  const tab=p.locator("[data-view=spoken]")
-  await tab.focus();await tab.press("Enter")
-  const line=p.locator("[data-card=spoken]:visible")
-  assert.equal(await line.count(),2)
-  await p.locator("#where").selectOption("main")
-  await p.locator("#query").fill("환승")
-  assert.equal(await line.count(),1)
-  const first=await line.evaluate(c=>({open:c.open,h:c.getBoundingClientRect().height,w:document.documentElement.scrollWidth,top:scrollY}))
-  assert.ok(first.open)
-  if(screenshot==="photo")await p.screenshot({fullPage:true})
-  if(screenshot==="height"){
-    await p.setViewportSize({width,height:490})
-    await p.evaluate(()=>document.getElementById('query').scrollIntoView({block:'nearest'}))
-    await p.setViewportSize({width,height:830})
-  }
-  await p.evaluate(()=>{
-    window.taps=[]
-    for(const kind of ["pointerdown","pointerup","mousedown","mouseup","click","input","change","focusout","focusin","scroll"]){
-      document.addEventListener(kind,e=>{
-        const r=document.getElementById('expand').getBoundingClientRect()
-        window.taps.push({type:kind,at:performance.now(),target:e.target.id||e.target.tagName,
-          down:e.clientY,scrollY,top:r.top,height:r.height,active:document.activeElement.id,anc:document.querySelector('[data-card=spoken]:not([hidden])')?.open})
-      },true)
-    }
-  })
-  const b=p.locator("#expand")
-  if(touch)await b.tap()
-  else await b.click()
-  const end=await p.evaluate(async ()=>{
-     await new Promise(fin=>requestAnimationFrame(()=>requestAnimationFrame(fin)))
-     const click=document.getElementById("expand")
-     const shown=Array.from(document.querySelectorAll('[data-card=spoken]:not([hidden])'))
-     return {open:shown.length!==1||shown[0].open,active:shown.length,scrollY,events:window.taps,width:document.documentElement.scrollWidth,
-       height:click.getBoundingClientRect().height}
-  })
-  record.rows.push({width,variant,screenshot,touch,first,...end})
-  console.log(width,variant,screenshot,touch,end.open,end.events.filter(e=>e.type.startsWith('pointer')).map(e=>[e.target,e.down,e.scrollY]))
-  if(width===320&&!touch&&screenshot==="photo")await p.screenshot({fullPage:true,path:path.join(out,"diagnose-"+variant+".png")})
-  save()
- }finally{await ctx.close()}
+   const page=await context.newPage()
+   page.on('request',r=>{if(/^https?:/i.test(r.url()))obs.requests.push(r.url())})
+   page.on("pageerror",e=>obs.errors.push(e.message))
+   page.setDefaultTimeout(6500)
+   const code=[width,archive?'archived':'today',scenario,touch?'tap':'click'].join("-")
+   const file=archive?"after-archived.html":"after.html"
+   await page.goto(pathToFileURL(path.join(out,file)).href)
+   const tab=page.locator('[data-view=spoken]')
+   await tab.focus();await tab.press("Enter")
+   const active=page.locator('[data-card=spoken]:visible')
+   assert.equal(await active.count(),2)
+   await page.locator("#where").selectOption('main')
+   await page.locator("#query").fill("환승")
+   assert.equal(await active.count(),1)
+   const book=await active.evaluate(c=>({channel:c.dataset.ch,visible:c.open,summary:c.querySelector('summary small').textContent,
+     body:c.querySelector('.card').textContent,width:document.documentElement.scrollWidth,client:innerWidth,
+     hints:[...c.querySelectorAll('.label')].map(q=>q.textContent)}))
+   assert.ok(book.visible&&book.width<=book.client+1&&book.channel==='main')
+   const parsed=[...book.body.matchAll(/([0-9]+(?:\.[0-9]+)?)초/g)].map(q=>Number(q[1]))
+   const sample=JSON.parse(fs.readFileSync(path.join(out,"after.json"))).measured_seconds
+   assert.deepEqual(parsed,sample)
+   assert.ok(!book.body.includes("EARLY-VERSION")&&!book.body.includes("webhook:"))
+   assert.ok(!book.hints.some(h=>h.includes('1판')))
+   if(scenario==="capture")await page.screenshot({fullPage:true,...touch?{}:{path:path.join(out,"daily-"+(archive?"zip":"today")+"-"+width+".png")}})
+   if(scenario==="resize"){
+      await page.setViewportSize({width,height:490})
+      await page.evaluate(()=>document.getElementById("query").scrollIntoView({block:"nearest"}))
+      await page.setViewportSize({width,height:width>800?950:830})
+   }
+   await page.evaluate(()=>{
+     window.taps=[]
+     for(let type of ["pointerdown","pointerup","click","toggle","focusin","focusout","input","change"]){
+        window.addEventListener(type,e=>window.taps.push({type,target:e.target.id||e.target.tagName,scrollY,open:Array.from(document.querySelectorAll('[data-card=spoken]:not([hidden])')).map(el=>el.open)}),true)
+     }
+   })
+   const control=page.locator("#expand")
+   if(touch)await control.tap();else await control.click()
+   const folded=await page.waitForFunction(()=>[...document.querySelectorAll('[data-card=spoken]')].filter(x=>!x.hidden).every(x=>!x.open),null,{timeout:1600}).then(()=>true,()=>false)
+   const events=await page.evaluate(()=>window.taps)
+   fs.writeFileSync(path.join(out,"touch-"+code+".json"),JSON.stringify(events,null,2))
+   if(!folded)await page.screenshot({path:path.join(out,"unfolded-"+code+".png")})
+   assert.ok(folded,JSON.stringify(events))
+   const pointer=events.filter(e=>e.type==="pointerdown"||e.type==="pointerup"||e.type==="click")
+   assert.deepEqual(pointer.map(e=>e.target),["expand","expand","expand"])
+   assert.equal(await active.evaluate(c=>c.open),false)
+   await control.focus()
+   await control.press('Enter')
+   assert.equal(await active.evaluate(c=>c.open),true)
+   await control.press('Space')
+   assert.equal(await active.evaluate(c=>c.open),false)
+   await page.locator("#clear").click();assert.equal(await active.count(),2)
+   await page.locator("#where").selectOption("lounge")
+   assert.equal(await active.count(),0)
+   await page.locator('[data-view=reviews]').click()
+   await page.locator('#query').fill("적용 시점")
+   assert.equal(await page.locator('[data-card=reviews]:visible').count(),1)
+   assert.equal(await active.count(),0)
+   obs.cases.push({width,file,scenario,touch,book,parsed,pointer})
+   console.log(code,file,book.summary)
+ }finally{await context.close()}
 }
 ;(async()=>{
- const b=await chromium.launch()
- record.engine=b.version()
+ let b=await chromium.launch()
+ obs.version=b.version()
  try{
-   for(let width of [320,345,360,390,420])for(let variant of ['original','two','filters','focus','section','body'])for(let touch of [false,true])for(let screenshot of ['none','photo','height'])await probe(b,width,variant,screenshot,touch)
-   assert.equal(record.rows.length,180);assert.deepEqual(record.errors,[]);assert.deepEqual(record.network,[])
- }finally{save();await b.close()}
+   for(let width of [1320,420,390,360,345,320])for(let zip of [false,true])for(let kind of ["ordinary","capture","resize"])for(let touch of [false,true]){
+     try{await open(b,width,zip,kind,touch)}
+     catch(err){obs.errors.push({width,zip,kind,touch,error:String(err.message??err).slice(0,300)});save()}
+   }
+   assert.equal(obs.cases.length,72);assert.deepEqual(obs.requests,[]);assert.deepEqual(obs.errors,[])
+ }finally{
+   fs.writeFileSync(path.join(out,'views.json'),JSON.stringify(obs,null,2))
+   await b.close()
+ }
 })().catch(e=>{console.error(e);process.exitCode=1})

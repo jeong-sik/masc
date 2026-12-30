@@ -1,0 +1,347 @@
+/**
+ * Editing an `.xlsx` attachment in the editor at another host.
+ *
+ * Loaded only by a dynamic import when a member presses 「엑셀 편집」. The
+ * editor's own page runs in a frame of its origin: this window sends it the
+ * configuration masc signed and listens to nothing but that frame. The file
+ * itself never passes through here. The editor's server saves it with masc,
+ * and this window reads what became of each save.
+ */
+
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { html } from '../../lib/html'
+import './hwp-editor-modal.css'
+import { downloadAttachment, type AttachmentRef } from '../../api/attachments'
+import {
+  fetchOfficeSaves,
+  startOfficeEdit,
+  type OfficeEdit,
+  type OfficeSave,
+} from '../../api/office-editor'
+import { formatAttachmentBytes } from '../../components/attachments/validation'
+import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { formatDateTimeKo } from '../../lib/format-time'
+import { isDismissEscape } from '../../lib/keyboard'
+import { isRecord } from '../../lib/type-guards'
+import { useFocusScope } from '../../lib/use-focus-scope'
+import { pushShellToast } from '../../shell/shell-state'
+import type { PublishEditedCopy } from './hwp-editor-modal'
+
+/** masc's page beside the editor's `api.js` (`assets/excel-editor/masc.html`). */
+const EDITOR_PAGE = '/web-apps/apps/api/documents/masc.html'
+const EDITOR_WAIT_MS = 20_000
+const SAVES_EVERY_MS = 2_000
+
+type EditorState =
+  | { readonly kind: 'starting' }
+  | { readonly kind: 'opening' }
+  | { readonly kind: 'open' }
+  | { readonly kind: 'failed'; readonly title: string; readonly detail: string }
+  /** The frame is gone; masc has yet to hear the last of this edit. */
+  | { readonly kind: 'closing' }
+  | { readonly kind: 'closed' }
+
+type OriginPost =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'posting' }
+  | { readonly kind: 'posted' }
+  | { readonly kind: 'failed'; readonly detail: string }
+
+export interface ExcelEditorModalProps {
+  readonly attachment: AttachmentRef
+  readonly onClose: () => void
+  /** Without it the edited copy is only stored. */
+  readonly publishEdited?: PublishEditedCopy
+  readonly fetchImpl?: typeof fetch
+}
+
+function newestCopy(saves: readonly OfficeSave[]): AttachmentRef | null {
+  return saves.flatMap(({ outcome }) => (outcome.kind === 'saved' ? [outcome.copy] : [])).at(-1) ?? null
+}
+
+const describeEditorError = (detail: unknown): string =>
+  isRecord(detail) && typeof detail.errorDescription === 'string'
+    ? detail.errorDescription
+    : '편집기가 이유를 알려 주지 않았습니다.'
+
+export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl }: ExcelEditorModalProps) {
+  const titleId = useId()
+  const name = attachment.filename?.trim() || attachment.attachment_id
+  const canEdit = canWriteWorkspaceContent(authSession.value)
+  const [state, setState] = useState<EditorState>({ kind: 'starting' })
+  const [edit, setEdit] = useState<OfficeEdit | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [changed, setChanged] = useState(false)
+  const [saves, setSaves] = useState<readonly OfficeSave[]>([])
+  const [savesError, setSavesError] = useState<string | null>(null)
+  const [post, setPost] = useState<OriginPost>({ kind: 'none' })
+  const [epoch] = useState(() => sessionEpoch.peek())
+  const dialog = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const { sha256 } = attachment
+  const copy = useMemo(() => newestCopy(saves), [saves])
+  const last = saves.at(-1)
+  const closingFailed = last !== undefined && !last.stillOpen && last.outcome.kind === 'failed'
+  const framed = edit !== null && (state.kind === 'opening' || state.kind === 'open')
+
+  const close = useEffectEvent(onClose)
+  const publish = useCallback(async (edited: AttachmentRef) => {
+    if (!publishEdited) return
+    setPost({ kind: 'posting' })
+    try {
+      await publishEdited(edited, `${name} 편집본`)
+      setPost({ kind: 'posted' })
+    } catch (cause) {
+      setPost({
+        kind: 'failed',
+        detail: cause instanceof Error ? cause.message : '원글에 편집본을 올리지 못했습니다.',
+      })
+    }
+  }, [name, publishEdited])
+
+  // An edit belongs to the account that opened it.
+  useEffect(() => sessionEpoch.subscribe((now) => { if (now !== epoch) close() }), [epoch])
+
+  useEffect(() => {
+    if (!canEdit) return undefined
+    const controller = new AbortController()
+    void startOfficeEdit({ sha256 }, { signal: controller.signal, fetchImpl }).then((started) => {
+      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
+      if (started.ok) {
+        setEdit(started.value)
+        setState({ kind: 'opening' })
+      } else {
+        setState({ kind: 'failed', title: '엑셀 편집을 시작하지 못했습니다', detail: started.error.message })
+      }
+    })
+    return () => controller.abort()
+  }, [attempt, canEdit, epoch, fetchImpl, sha256])
+
+  // Only the frame of the editor's origin is heard, and only it gets the configuration.
+  // Listening starts before the frame can load.
+  useLayoutEffect(() => {
+    if (!edit || !framed) return undefined
+    const timer = window.setTimeout(() => {
+      setState({
+        kind: 'failed',
+        title: '엑셀 편집기가 응답하지 않습니다',
+        detail: `${edit.editor} 의 편집기가 켜져 있는지 확인해 주세요.`,
+      })
+    }, EDITOR_WAIT_MS)
+    const hear = ({ source, origin, data }: MessageEvent<unknown>) => {
+      const target = frame.current?.contentWindow
+      if (!target || source !== target || origin !== edit.editor || !isRecord(data)) return
+      switch (data.kind) {
+        case 'waiting':
+          window.clearTimeout(timer)
+          target.postMessage({ kind: 'open', config: edit.configuration }, edit.editor)
+          return
+        case 'ready':
+          setState({ kind: 'open' })
+          return
+        case 'changed':
+          if (data.detail === true) setChanged(true)
+          return
+        case 'error':
+          setState((now) => now.kind === 'opening'
+            ? { kind: 'failed', title: '편집기가 파일을 열지 못했습니다', detail: describeEditorError(data.detail) }
+            : now)
+          return
+        default:
+          return
+      }
+    }
+    window.addEventListener('message', hear)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('message', hear)
+    }
+  }, [edit, framed])
+
+  const closing = state.kind === 'closing'
+  const ended = useEffectEvent((read: readonly OfficeSave[]) => {
+    setState({ kind: 'closed' })
+    const edited = newestCopy(read)
+    if (edited) void publish(edited)
+    else if (read.at(-1)?.outcome.kind === 'unchanged') onClose()
+  })
+
+  // The editor tells masc about a save, not this window, so ask masc.
+  useEffect(() => {
+    if (!edit || !changed || !(closing || state.kind === 'open')) return undefined
+    const controller = new AbortController()
+    let timer = 0
+    const read = async () => {
+      const answer = await fetchOfficeSaves(edit, { signal: controller.signal, fetchImpl })
+      if (controller.signal.aborted) return
+      setSavesError(answer.ok ? null : answer.error.message)
+      if (answer.ok) {
+        setSaves(answer.value)
+        // The editor sends the closing save again when masc could not take it.
+        const newest = answer.value.at(-1)
+        if (newest && !newest.stillOpen && newest.outcome.kind !== 'failed') {
+          ended(answer.value)
+          return
+        }
+      }
+      timer = window.setTimeout(() => void read(), SAVES_EVERY_MS)
+    }
+    void read()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [changed, closing, edit, fetchImpl, state.kind])
+
+  const leave = () => {
+    if (changed && state.kind === 'open') setState({ kind: 'closing' })
+    else onClose()
+  }
+  const escape = useEffectEvent((event: KeyboardEvent) => {
+    if (!isDismissEscape(event)) return
+    event.preventDefault()
+    leave()
+  })
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => escape(event)
+    window.addEventListener('keydown', listen)
+    return () => window.removeEventListener('keydown', listen)
+  }, [])
+  useFocusScope({ containerRef: dialog, active: canEdit, initialFocus: 'container' })
+
+  if (!canEdit) return null
+
+  const retry = () => {
+    setEdit(null)
+    setChanged(false)
+    setSaves([])
+    setSavesError(null)
+    setState({ kind: 'starting' })
+    setAttempt((n) => n + 1)
+  }
+  const download = async (edited: AttachmentRef) => {
+    const done = await downloadAttachment(edited, { fetchImpl })
+    if (!done.ok) pushShellToast(done.error.message, 'error')
+  }
+
+  return html`
+    <div className="hem-overlay" data-testid="excel-editor-overlay">
+      <div
+        className="hem-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby=${titleId}
+        tabIndex=${-1}
+        ref=${dialog}
+        data-testid="excel-editor-dialog"
+      >
+        <header className="hem-header">
+          <div className="hem-title-group">
+            <span className="hem-format-badge">XLSX</span>
+            <h2 id=${titleId} className="hem-title" title=${name}>${name}</h2>
+          </div>
+          <div className="hem-controls">
+            <button type="button" className="hem-btn hem-btn--primary" data-testid="excel-editor-close-btn" onClick=${leave}>
+              ${state.kind === 'open' && changed ? '저장하고 닫기' : closing ? '기다리지 않고 닫기' : '닫기'}
+            </button>
+          </div>
+        </header>
+
+        ${(last || savesError) && html`
+          <div className="hem-status-bar">
+            ${last?.outcome.kind === 'failed' && html`
+              <div className="hem-banner hem-banner--err" role="alert" data-testid="excel-editor-save-error">
+                <div className="hem-banner-copy">
+                  <div className="hem-banner-title">저장하지 못했습니다</div>
+                  <div className="hem-banner-detail">${last.outcome.detail}</div>
+                </div>
+              </div>
+            `}
+            ${savesError && html`
+              <div className="hem-banner hem-banner--err" role="alert">
+                <div className="hem-banner-copy">
+                  <div className="hem-banner-title">저장됐는지 확인하지 못했습니다. 다시 확인하고 있습니다</div>
+                  <div className="hem-banner-detail">${savesError}</div>
+                </div>
+              </div>
+            `}
+            ${copy && last && html`
+              <div className="hem-banner hem-banner--ok" role="status" data-testid="excel-editor-saved">
+                <div className="hem-banner-copy">
+                  <div className="hem-banner-title">새 첨부로 저장됨 · ${copy.filename ?? copy.attachment_id}</div>
+                  <div className="hem-banner-detail">
+                    ${formatDateTimeKo(last.at, true)} · ${formatAttachmentBytes(copy.bytes)}
+                    ${post.kind === 'posting' ? ' · 원글에 올리는 중…' : post.kind === 'posted' ? ' · 원글에 올렸습니다' : ''}
+                  </div>
+                  ${post.kind === 'failed' && html`<div className="hem-banner-detail">원글에 올리지 못했습니다: ${post.detail}</div>`}
+                </div>
+                <div className="hem-banner-actions">
+                  <button type="button" className="hem-btn" onClick=${() => void download(copy)}>편집본 다운로드</button>
+                  ${post.kind === 'failed' && html`
+                    <button type="button" className="hem-btn" onClick=${() => void publish(copy)}>다시 올리기</button>
+                  `}
+                </div>
+              </div>
+            `}
+          </div>
+        `}
+
+        <div className="hem-workspace">
+          <div className="hem-canvas-host">
+            ${framed && html`
+              <iframe
+                key=${edit.ticket}
+                ref=${frame}
+                title=${`${name} 편집기`}
+                src=${edit.editor + EDITOR_PAGE}
+                sandbox="allow-scripts allow-same-origin"
+                referrerPolicy="no-referrer"
+                data-testid="excel-editor-frame"
+              ></iframe>
+            `}
+          </div>
+          ${(state.kind === 'starting' || state.kind === 'opening') && html`
+            <div className="hem-state-overlay" role="status">
+              <div className="hem-state-card"><div className="hem-banner-title">엑셀 편집기를 여는 중…</div></div>
+            </div>
+          `}
+          ${(closing || state.kind === 'closed') && html`
+            <div className="hem-state-overlay" role="status" data-testid="excel-editor-closing">
+              <div className="hem-state-card">
+                <div className="hem-banner-title">
+                  ${!closing ? '편집을 마쳤습니다' : closingFailed ? '마지막 저장을 다시 기다리는 중…' : '저장을 마치는 중…'}
+                </div>
+                ${closing && closingFailed && html`
+                  <div className="hem-banner-detail">
+                    ${copy ? '마지막으로 고친 내용은 아직 저장되지 않았습니다. 위의 편집본은 그 전 내용입니다.' : '고친 내용이 아직 저장되지 않았습니다.'}
+                  </div>
+                `}
+                ${closing && !closingFailed && publishEdited && html`
+                  <div className="hem-banner-detail">지금 닫으면 새 첨부는 저장되지만 원글에는 올라가지 않습니다.</div>
+                `}
+              </div>
+            </div>
+          `}
+          ${state.kind === 'failed' && html`
+            <div className="hem-state-overlay" data-testid="excel-editor-error">
+              <div className="hem-state-card hem-state-card--err">
+                <div role="alert">
+                  <div className="hem-banner-title">${state.title}</div>
+                  <div className="hem-banner-detail">${state.detail}</div>
+                </div>
+                <div className="hem-banner-actions">
+                  <button type="button" className="hem-btn hem-btn--primary" onClick=${retry}>다시 시도</button>
+                </div>
+              </div>
+            </div>
+          `}
+        </div>
+
+        <footer className="hem-footer">
+          <span>원본은 바뀌지 않습니다. 저장하면 새 첨부가 생깁니다.</span>
+          <span>입력 중인 칸은 Enter를 누른 뒤 닫아 주세요.</span>
+        </footer>
+      </div>
+    </div>
+  `
+}

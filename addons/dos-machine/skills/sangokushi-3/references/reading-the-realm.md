@@ -49,6 +49,12 @@ and asked for no orders. Moving the ruler solved both, inside one month:
 3. At 28.무릉: `1`, `1`, `31`, officer `2` (손낭), an empty `enter`, 1000 gold, 10000
    food, `y`. 속령일람 then listed 31.영릉 with 손낭 and his 15,500 soldiers: 7 cities.
 
+The amounts asked depend on what the city holds. 27.강릉 asked seven, from gold to
+몽충. 28.무릉 had no weapons and asked two, gold and food; `이동하겠습니까(Y/N)?` came
+next. An empty `enter` there answers no and drops the move without a message: on the
+shared machine three calls with five to seven `enter` in a row lost it that way, and
+one `enter` per call reached the `y`.
+
 29.장사 showed an arrow to 31 too. The price was on the same page: 27.강릉, which
 borders the enemy city 24, was left with one officer and 7,572 soldiers, delegated.
 

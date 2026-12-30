@@ -10,8 +10,8 @@ type refusal =
   | Missing
   | Unreadable of Tool_result.tool_failure_class * string
   | Too_large of { sha256 : Agent_core_sha256.t; actual : int; maximum : int }
-(** Only a known size refusal can suggest paging the same result. No
-    contents have been read or verified on that path. *)
+(** Only a size refusal can suggest paging the same result. The bounded read
+    stops at a prefix. The page reader still has to verify the full digest. *)
 
 val read : base_path:string -> Agent_core_sha256.t option -> (t option, refusal) result
 (** Read the whole result the call names. [Ok None] is a call that names none.

@@ -151,7 +151,7 @@ function InternetCell(props: {
   const chosen = access.choices.get(keeper)
   const now = chosen?.to ?? network.code
   const choices = internetChoices(now, props.backend)
-  if (choices.length < 2) return html`<${WordText} word=${networkWord({ kind: 'known', code: now })} />`
+  if (choices.length === 0) return html`<${WordText} word=${networkWord(network)} />`
   return html`
     <select
       className="ap-select"
@@ -160,7 +160,7 @@ function InternetCell(props: {
       value=${now}
       onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
         const to = choices.find((mode) => mode === event.currentTarget.value)
-        if (to !== undefined) access.choose(keeper, to)
+        if (to !== undefined) access.choose(keeper, now, to)
       }}
     >
       ${choices.map((mode) => html`<option key=${mode} value=${mode}>${configChoiceWord(KEEPER_NETWORK_FIELD, mode)}</option>`)}

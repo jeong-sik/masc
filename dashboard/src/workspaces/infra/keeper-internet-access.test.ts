@@ -8,6 +8,7 @@ import type { ApiError } from '../../core/transport'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { err, ok } from '../../lib/result'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-support/sandboxes-graphql'
@@ -33,10 +34,11 @@ describe('internet access changed from the list of sandboxes', () => {
 
   beforeEach(() => {
     resetAuthStateForTests()
+    resetShellStateForTests()
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    files = { apple: 'none', micro: 'none', dock: 'inherit' }
+    files = { apple: 'none', listed: 'policy', micro: 'none', fire: 'inherit', dock: 'inherit' }
     measured = { at: 1_760_000_000, modes: { ...files } }
     busy = false
     begun = 0
@@ -75,7 +77,11 @@ describe('internet access changed from the list of sandboxes', () => {
         probe_state: { kind: 'fresh', measured_at_unix: measured.at },
         summary: { ssh_keepers: 0 },
         shim_parity: { status: 'matched' },
-        microvm_guests: [guest('apple', 'apple_container'), guest('micro', 'microsandbox')],
+        microvm_guests: [
+          guest('apple', 'apple_container'), guest('listed', 'apple_container'), guest('micro', 'microsandbox'),
+          // The server tells what the running guest has, whatever the file says by now.
+          { ...guest('fire', 'firecracker'), network_mode: 'none' },
+        ],
         docker_keepers: [{ keeper: 'dock', network_mode: measured.modes.dock }],
       }))
     }) as typeof fetch
@@ -101,8 +107,8 @@ describe('internet access changed from the list of sandboxes', () => {
     const { choice, readAgain } = open()
     busy = true
     fireEvent.change(await choice('apple'), { target: { value: 'inherit' } })
-    await vi.waitFor(() => expect(files).toEqual({ apple: 'inherit', micro: 'none', dock: 'inherit' }))
-    expect(postPatch).toHaveBeenCalledWith(expect.objectContaining({
+    await vi.waitFor(() => expect(files.apple).toBe('inherit'))
+    expect(postPatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       target: 'keeper:apple', expectedSha256: 'sha-apple', dryRun: false,
     }))
 
@@ -131,10 +137,22 @@ describe('internet access changed from the list of sandboxes', () => {
     expect((await choice('dock')).value).toBe('inherit')
   })
 
-  it('offers no choice where the sandbox starts with no internet only', async () => {
+  it('takes a change back from its notice, also to the allowed list that the row no longer offers', async () => {
+    const { choice } = open()
+    fireEvent.change(await choice('listed'), { target: { value: 'none' } })
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    expect(files.listed).toBe('none')
+    act(() => shellToasts.value[0]!.action!.run())
+    await vi.waitFor(() => expect(files.listed).toBe('policy'))
+    expect((await choice('listed')).value).toBe('policy')
+  })
+
+  // Microsandbox starts with no internet only, and a Firecracker row tells its guest and not the file.
+  it.each(['micro', 'fire'])('only tells the internet access of %s', async (keeper) => {
     const { view, choice } = open()
     await choice('apple')
-    const row = view.getAllByRole('row').find((candidate) => candidate.textContent?.includes('micro'))!
+    const row = view.getAllByRole('row').find((candidate) => candidate.textContent?.includes(keeper))!
+    expect(row.textContent).toContain('막음')
     expect(within(row).queryByRole('combobox')).toBeNull()
   })
 })

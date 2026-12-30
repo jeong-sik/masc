@@ -24,10 +24,13 @@ type Choices = ReadonlyMap<string, Choice>
 
 const NO_CHOICES: Choices = new Map()
 
+/** Longer than a plain notice: this one can be answered. */
+const UNDO_MS = 10_000
+
 export interface InternetAccess {
   /** The choices that the last measurement does not have yet, by Keeper. */
   readonly choices: Choices
-  readonly choose: (keeper: string, to: NetworkMode) => void
+  readonly choose: (keeper: string, from: NetworkMode, to: NetworkMode) => void
 }
 
 /** Null when it is written, or else what went wrong. */
@@ -89,7 +92,7 @@ export function useInternetAccess(measuredAt: number | null): {
     void measure()
   }, [measuredAt, measure, put])
 
-  const choose = useCallback((keeper: string, to: NetworkMode) => {
+  const choose = useCallback(function choose(keeper: string, from: NetworkMode, to: NetworkMode): void {
     const before = latest.current.get(keeper)
     if (before?.stage === 'saving') return
     const mine = currentSessionEpoch()
@@ -104,7 +107,11 @@ export function useInternetAccess(measuredAt: number | null): {
         return
       }
       set(keeper, { to, stage: 'saved' })
-      pushShellToast(`${keeper}의 인터넷 접근: ${configChoiceWord(KEEPER_NETWORK_FIELD, to)}. 다음 턴부터 적용됩니다.`, 'success')
+      // Arrow keys change a closed picker in some browsers, and the row does not offer the allowed list once it is left.
+      pushShellToast(
+        `${keeper}의 인터넷 접근: ${configChoiceWord(KEEPER_NETWORK_FIELD, to)}. 다음 턴부터 적용됩니다.`,
+        'success', UNDO_MS, { label: '되돌리기', run: () => choose(keeper, to, from) },
+      )
       await measure()
     })()
   }, [measure, set])

@@ -62,19 +62,32 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       };
       window.starts = 0;
       AudioBufferSourceNode.prototype.start = function (...args) {
-        if (this.buffer?.duration > 1) window.starts++;
+        if (this.buffer?.duration > 1) {
+          window.starts++;
+          window.lastSource = this;
+        }
         return start.apply(this, args);
       };
       AudioNode.prototype.connect = function (...args) {
         if (this instanceof AnalyserNode && args[0] === this.context.destination) window.bus = this;
         return connect.apply(this, args);
       };
-      window.signal = target => {
+      window.signal = (frequency, speech = false) => {
         if (!window.bus) return null;
         const samples = new Float32Array(window.bus.fftSize);
         window.bus.getFloatTimeDomainData(samples);
         const energy = samples.reduce((sum, x) => sum + x * x, 0);
-        const cycles = samples.filter((x, i) => x > 0 && samples[i - 1] <= 0).length;
+        // Only speech can be sped up to catch the station clock. Read
+        // the scheduled rate and independently measure the resulting tone.
+        const speed = speech ? window.lastSource?.playbackRate.value ?? 1 : 1;
+        const target = frequency * speed;
+        const crossing = [];
+        for (let i = 1; i < samples.length; i++) {
+          const a = samples[i - 1], b = samples[i];
+          if (a <= 0 && b > 0) crossing.push(i - b / (b - a));
+        }
+        const cycles = crossing.length;
+        const hz = cycles >= 2 ? (cycles - 1) * window.bus.context.sampleRate / (crossing.at(-1) - crossing[0]) : 0;
         let fraction = 0;
         if (target && energy) {
           let sine = 0, cosine = 0;
@@ -85,7 +98,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
           }
           fraction = 2 * (sine ** 2 + cosine ** 2) / (energy * samples.length);
         }
-        return { starts: window.starts, contextTime: window.bus.context.currentTime, fraction,
+        return { starts: window.starts, contextTime: window.bus.context.currentTime, fraction, speed, hz,
           rms: Math.sqrt(energy / samples.length), cycles, size: samples.length, rate: window.bus.context.sampleRate };
       };
     });
@@ -196,11 +209,14 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     return (await desk.request.get(origin + "/studio/status?ch=main")).json();
   }
   const signal = page => page.evaluate(() => window.signal());
-  async function expectTone(page, hz) {
-    const sample = await page.waitForFunction(target => {
-      const s = window.signal(target);
-      if (s && s.rms > .001 && s.fraction > .8 && Math.abs(s.cycles - target * s.size / s.rate) <= 1) return s;
-    }, hz);
+  async function expectTone(page, hz, speech = false) {
+    const sample = await page.waitForFunction(({ target, speech }) => {
+      const s = window.signal(target, speech);
+      if (!s || s.speed < 1 || s.speed > 1.06001) return false;
+      const expected = target * s.speed;
+      if (s.rms > .001 && s.fraction > .8 && Math.abs(s.hz - expected) < expected * .01
+          && Math.abs(s.cycles - expected * s.size / s.rate) <= 1) return s;
+    }, { target: hz, speech });
     try { return await sample.jsonValue(); }
     finally { await sample.dispose(); }
   }
@@ -214,9 +230,8 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForFunction(() => window.signal()?.rms > 0 || !document.getElementById("hear").hidden);
     report.unmute = await publicPage.isVisible("#hear");
     if (report.unmute) await publicPage.click("#hear");
-    await expectTone(publicPage, 1000);
+    report.before = await expectTone(publicPage, 1000, true);
     report.firstToneMs = Math.round(performance.now() - tuneAt);
-    report.before = await signal(publicPage);
     const first = performance.now();
     await publicPage.click("#air-screen");
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
@@ -249,8 +264,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await publicPage.waitForSelector("#studio-screen", { state: "hidden" });
     await publicPage.click("#air-screen");
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
-    await expectTone(publicPage, 1000);
-    report.after = await signal(publicPage);
+    report.after = await expectTone(publicPage, 1000, true);
     assert.equal(report.after.starts, report.before.starts);
     assert(report.after.contextTime > report.before.contextTime);
     // Firefox retains the last layout of a closed details subtree after
@@ -276,7 +290,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
         await publicPage.waitForFunction(() => document.getElementById("studio-screen").width === 960);
       }
     }
-    await expectTone(publicPage, 1000);
+    await expectTone(publicPage, 1000, true);
     assert.equal((await signal(publicPage)).starts, report.before.starts);
     await publicPage.setViewportSize({ width: 320, height: 640 });
     await capture(publicPage, "visual-narrow-receiver");
@@ -444,7 +458,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     // that failure instead of losing it to an unhandled read rejection.
     const recording = command("record").catch(error => error);
     await capture(desk, "simulcast");
-    report.independent = await expectTone(publicPage, 2000);
+    report.independent = await expectTone(publicPage, 2000, true);
     await desk.waitForSelector("#hls-sound[data-sound=unapproved]");
     await desk.waitForFunction(() => document.getElementById("hls-peak").value === -60);
     await capture(desk, "simulcast-muted");
@@ -767,7 +781,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     console.log(JSON.stringify(report));
   } catch (error) {
     console.error("Aircheck failed", error, report, await readStatus(), await publicPage.evaluate(() => ({
-      signal: window.signal?.(), state: window.bus?.context?.state, starts: window.starts,
+      signal: window.signal?.(1000, true), state: window.bus?.context?.state, starts: window.starts,
     })));
     for (const [tab, id] of [[desk, "desk"], [monitor, "monitor"], [publicPage, "public"]]) {
       await tab.screenshot({ path: path.join(screens, "error-" + id + ".png"), fullPage: true });

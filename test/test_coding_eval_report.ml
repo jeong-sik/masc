@@ -40,7 +40,7 @@ let episode i passed =
 let test_comparable_samples () =
   let open Yojson.Safe.Util in
   let rows = List.init 5 (fun i -> episode i (i = 1)) in
-  let check_k k probability =
+  let check_k k probability reliability =
     let report = Report.build_suite ~cases:[case] ~rows ~k |> require in
     let cohort = Report.report_json report |> member "cohorts" |> to_list |> List.hd in
     let result = member "results" cohort |> to_list |> List.hd in
@@ -51,14 +51,24 @@ let test_comparable_samples () =
     check (float 1e-10) "cohort rate" 0.2 (cohort |> member "overall_pass_rate" |> to_number);
     check (option (float 1e-10)) "probability of any success in the draw"
       probability (result |> member "pass_at_k" |> to_number_option);
+    check (option (float 1e-10)) "probability that all draws succeed"
+      reliability (result |> member "pass_hat_k" |> to_number_option);
     check (list bool) "changing k preserves each verdict"
       [false; true; false; false; false]
       (Report.runs_of_report report |> List.map (fun (r : Eval.eval_run) -> r.passed))
   in
-  check_k 1 (Some 0.2);
-  check_k 3 (Some 0.6);
-  check_k 5 (Some 1.);
-  check_k 6 None;
+  check_k 1 (Some 0.2) (Some 0.2);
+  check_k 3 (Some 0.6) (Some 0.0);
+  check_k 5 (Some 1.) (Some 0.0);
+  check_k 6 None None;
+  let mostly_passing = List.init 5 (fun i -> episode i (i <> 0)) in
+  let report = Report.build_suite ~cases:[case] ~rows:mostly_passing ~k:3 |> require in
+  let cohort = Report.report_json report |> member "cohorts" |> to_list |> List.hd in
+  let result = member "results" cohort |> to_list |> List.hd in
+  check (option (float 1e-10)) "pass@3 with 4/5 passes"
+    (Some 1.) (result |> member "pass_at_k" |> to_number_option);
+  check (option (float 1e-10)) "pass^3 with 4/5 passes"
+    (Some 0.4) (result |> member "pass_hat_k" |> to_number_option);
   check bool "a zero draw is not an evaluation" true
     (Result.is_error (Report.build_suite ~cases:[case] ~rows ~k:0))
 
@@ -69,7 +79,23 @@ let test_sample_boundaries () =
   prob "even a passing run cannot fill a two-run draw" None
     (Eval.compute_pass_at_k ~n:1 ~c:1 ~k:2);
   prob "impossible count" None (Eval.compute_pass_at_k ~n:2 ~c:3 ~k:1);
-  prob "negative count" None (Eval.compute_pass_at_k ~n:2 ~c:(-1) ~k:1)
+  prob "negative count" None (Eval.compute_pass_at_k ~n:2 ~c:(-1) ~k:1);
+  prob "pass^3 with 4/5 passes" (Some 0.4) (Eval.compute_pass_hat_k ~n:5 ~c:4 ~k:3);
+  prob "pass^k all failed" (Some 0.) (Eval.compute_pass_hat_k ~n:2 ~c:0 ~k:2);
+  prob "pass^k fewer passes than k" (Some 0.) (Eval.compute_pass_hat_k ~n:5 ~c:2 ~k:3);
+  prob "pass^k all passed (k = n)" (Some 1.) (Eval.compute_pass_hat_k ~n:3 ~c:3 ~k:3);
+  prob "pass^k all passed (k < n)" (Some 1.) (Eval.compute_pass_hat_k ~n:5 ~c:5 ~k:3);
+  prob "pass^1 equals pass@1"
+    (Eval.compute_pass_at_k ~n:5 ~c:3 ~k:1)
+    (Eval.compute_pass_hat_k ~n:5 ~c:3 ~k:1);
+  prob "pass^1 exact value" (Some 0.6) (Eval.compute_pass_hat_k ~n:5 ~c:3 ~k:1);
+  prob "pass^k no episodes" None (Eval.compute_pass_hat_k ~n:0 ~c:0 ~k:1);
+  prob "pass^k zero draw" None (Eval.compute_pass_hat_k ~n:2 ~c:1 ~k:0);
+  prob "pass^k negative draw" None (Eval.compute_pass_hat_k ~n:2 ~c:1 ~k:(-1));
+  prob "pass^k draw exceeds episodes" None (Eval.compute_pass_hat_k ~n:1 ~c:1 ~k:2);
+  prob "pass^k impossible count" None (Eval.compute_pass_hat_k ~n:2 ~c:3 ~k:1);
+  prob "pass^k negative count" None (Eval.compute_pass_hat_k ~n:2 ~c:(-1) ~k:1);
+  prob "pass^k negative episodes" None (Eval.compute_pass_hat_k ~n:(-1) ~c:0 ~k:1)
 
 let () =
   run "coding-eval-report"

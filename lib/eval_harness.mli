@@ -1,5 +1,5 @@
-(** Eval_harness — scenario, run and suite records, pass@k and the text report
-    of the coding evaluation.
+(** Eval_harness — scenario, run and suite records, pass@k / pass^k and the text
+    report of the coding evaluation.
 
     The coding-eval report ([test/coding_eval_report.ml]) is the only
     caller. It decides each run's score and [passed]; {!summarize_runs} counts
@@ -41,6 +41,9 @@ type eval_result = {
   k : int;
   pass_at_k : float option;
   (** Probability of a pass in a size-[k] sample, if the sample exists. *)
+  pass_hat_k : float option;
+  (** Probability that all [k] runs in a size-[k] sample pass (strict multi-run
+      reliability, [C(c, k) / C(n, k)]). [None] outside [1 <= k <= n]. *)
   mean_score : float;
   consistency : float;
   total_cost_usd : float option;
@@ -62,7 +65,7 @@ type eval_suite_result = {
   total_runs : int;
 }
 
-(** {1 Pass@k + summary} *)
+(** {1 Pass@k, pass^k + summary} *)
 
 val compute_pass_at_k : k:int -> n:int -> c:int -> float option
 (** The chance that a [k]-run sample drawn from the [n] recorded runs, [c] of
@@ -74,12 +77,23 @@ val compute_pass_at_k : k:int -> n:int -> c:int -> float option
     therefore never reports more than this one does. A draw requires
     [1 <= k <= n] and [0 <= c <= n]. Outside that domain return [None]. *)
 
+val compute_pass_hat_k : k:int -> n:int -> c:int -> float option
+(** The chance that all [k] runs in a [k]-run sample drawn without replacement
+    from the [n] recorded runs, [c] of which passed, succeed:
+    [C(c, k) / C(n, k)] (strict multi-run reliability, Yao et al. / ICML 2026).
+
+    Because the draw is without replacement, a single passing run cannot fill
+    more than one slot: when [c < k] the result is [Some 0.0], when [c = n] it
+    is [Some 1.0], and at [k = 1] it equals [compute_pass_at_k]. A draw
+    requires [1 <= k <= n] and [0 <= c <= n]; outside that domain return
+    [None]. *)
+
 val summarize_runs :
   scenario:scenario -> k:int -> eval_run list -> eval_result
 (** Aggregate the runs of a single scenario into an
-    {!eval_result} (pass@k, mean score, consistency, total cost). The caller
-    must first separate model/configuration/experiment cohorts. Missing run
-    costs remain unknown in the result rather than forming a partial total. *)
+    {!eval_result} (pass@k, pass^k, mean score, consistency, total cost). The
+    caller must first separate model/configuration/experiment cohorts. Missing
+    run costs remain unknown in the result rather than forming a partial total. *)
 
 (** {1 Reporting} *)
 

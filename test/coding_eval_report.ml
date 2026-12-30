@@ -3,7 +3,7 @@
     [scripts/harness_coding_eval.sh] appends one JSON row per run to
     [runs.jsonl]; this module decodes those rows, maps them onto
     {!Masc.Eval_harness.eval_run}, and assembles the suite result through
-    [summarize_runs] / [compute_pass_at_k]. The pass verdict is carried in
+    [summarize_runs] / [compute_pass_at_k] / [compute_pass_hat_k]. The pass verdict is carried in
     from the runner's verify execution — nothing here re-judges
     an outcome, and a row whose [passed] disagrees with its own
     [status]/[verify_exit] is a decode error, not a repair. *)
@@ -939,6 +939,7 @@ let report_json (report : suite_report) : Yojson.Safe.t =
       ; "run_pass_rate", number result.run_pass_rate
       ; "k", `Int result.k
       ; "pass_at_k", number result.pass_at_k
+      ; "pass_hat_k", number result.pass_hat_k
       ; "mean_score", `Float result.mean_score
       ; "consistency", `Float result.consistency
       ; "ci95_low", `Float result.ci95_low

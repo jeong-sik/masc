@@ -825,6 +825,17 @@ even if a later request in the pass was withdrawn. The pair is null
 until a read establishes its scope. Neither figure measures the live
 backlog, the number of new World claims, or the time left.
 
+The operator's `assignment_history` covers this owner's lifetime. The
+owner records `since` at startup. The same successful assignment commit
+that advances pass progress advances `confirmed` by the number of decisions
+and `batches` by one. Its count and the timestamp written to the log
+become `latest.confirmed` and `latest.committed_at`. Before the first
+commit both totals are zero and `latest` is null. Reconciliation, log
+recovery, model changes and later failed passes leave these values intact.
+An owner restart begins a new count without replaying the log. The client
+omits absent or inconsistent history independently of the current read.
+Readers with phase access alone receive no history.
+
 `drained` and `nothing_pending` describe the work found in the readable
 inventory. Either can accompany a partial read. The maintenance tick
 retries a partial read even if classification was off. Other reasons

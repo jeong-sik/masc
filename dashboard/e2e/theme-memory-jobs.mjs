@@ -23,8 +23,13 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     causes: [{ kind: 'snapshot_read_failed', keepers: 2 }, { kind: 'history_read_failed', keepers: 1 }],
   }
   const disabled = { subjects: 9, confirmed: 0 }
+  const history = {
+    since: new Date(Date.parse(started) - 3600_000).toISOString(), confirmed: 27, batches: 4,
+    latest: { confirmed: 6, committed_at: new Date(Date.parse(started) - 60_000).toISOString() },
+  }
   let owner = {
     pending: false, set_aside: 0, observation_retry: true, activity: { kind: 'waiting' },
+    assignment_history: history,
     last_pass: { started_at: started, ended_at: ended, inventory: gaps, progress: disabled,
       outcome: { kind: 'ended', classification: { kind: 'not_asked', reason: 'off', detail: 'fixture' } } },
   }
@@ -77,13 +82,21 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     ...gaps.causes.map(c => c.keepers)]
   const revisit = region.getByRole('note')
   assert(await revisit.isVisible())
-  assert.deepEqual(await values(), previous)
+  const recorded = snapshot => [snapshot.confirmed, snapshot.batches, snapshot.latest.confirmed]
+  const recordTimes = () => region.getByText('누적 분류', { exact: true }).locator('..').locator('time')
+    .evaluateAll(nodes => nodes.map(node => node.dateTime))
+  assert.deepEqual(await values(), [...recorded(history), ...previous])
+  assert.deepEqual(await recordTimes(), [history.since, history.latest.committed_at])
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')
 
   const pending = Promise.withResolvers()
   const lastPass = owner.last_pass
   const progress = { subjects: 17, confirmed: 8 }
+  const updated = {
+    since: history.since, confirmed: history.confirmed + progress.confirmed, batches: history.batches + 2,
+    latest: { confirmed: 5, committed_at: new Date().toISOString() },
+  }
   const partial = {
     kind: 'partial', ordinary: 1, source_bound: 0, departures: 1,
     causes: [{ kind: 'writer_changed', keepers: 1 }],
@@ -101,6 +114,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   } finally {
     pending.resolve({
       pending: true, set_aside: 0, last_pass: lastPass,
+      assignment_history: updated,
       current_progress: progress,
       current_inventory: partial,
       activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
@@ -114,7 +128,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await region.locator('code').textContent(), slot)
   const searchProblems = region.getByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)
-  assert.deepEqual(await values(), [2, progress.subjects, progress.confirmed, 7, 1, 1, 1, 1, ...previous])
+  assert.deepEqual(await values(), [2, progress.subjects, progress.confirmed, ...recorded(updated), 7, 1, 1, 1, 1, ...previous])
+  assert.deepEqual(await recordTimes(), [history.since, updated.latest.committed_at])
   assert.equal(await region.getByRole('status').count(), 2)
   assert(await onTarget(point))
   assert(await fits())
@@ -131,6 +146,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   owner = {
     pending: false, set_aside: 0,
     current_progress: next,
+    assignment_history: updated,
     last_pass: { ...lastPass, progress, inventory: partial, ended_at: new Date().toISOString(),
       outcome: { kind: 'ended', classification: {
         kind: 'withdrawn', reason: 'input_committed', input_checks: ['neighbor', 'conflict', 'continuity'],
@@ -151,8 +167,9 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await continuity.getByRole('listitem').count(), 1)
   assert.deepEqual(await queues.locator('code').allTextContents(), ids)
   assert.deepEqual(await values(), [
-    2, next.subjects, next.confirmed, 3, 3, 12, 5, 2, 1, progress.subjects, progress.confirmed, 1, 1, 1,
+    2, next.subjects, next.confirmed, ...recorded(updated), 3, 3, 12, 5, 2, 1, progress.subjects, progress.confirmed, 1, 1, 1,
   ])
+  assert.deepEqual(await recordTimes(), [history.since, updated.latest.committed_at])
   assert.equal(await region.getByRole('status').count(), 1)
   assert.equal(await region.locator('.kn-notice--warn').count(), 0)
   assert(await fits())

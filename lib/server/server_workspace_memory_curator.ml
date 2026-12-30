@@ -227,9 +227,11 @@ let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) 
   Result.map_error (fun detail -> Lane_unavailable detail) reply
 ;;
 
+type log_commit = { changes : int; committed_at : string }
+
 let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries =
   if expected_changes <= 0 then
-    Result.map fst (apply_and_entries ())
+    Result.map (fun (value, _) -> value, None) (apply_and_entries ())
   else
     let log_path = Log_store.log_path ~base_path in
     let now_iso = iso8601_now () in
@@ -272,14 +274,15 @@ let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries
              })
           entries
       in
+      let committed_at = iso8601_now () in
       (match
          Log_store.commit_prepared_batch
            ~path:log_path
            prepared
            ~changes
-           ~committed_at:(iso8601_now ())
+           ~committed_at
        with
-       | Ok (_final_seq : int) -> Ok value
+       | Ok (_final_seq : int) -> Ok (value, Some { changes = expected_changes; committed_at })
        | Error commit_err ->
          let detail = Log_store.error_to_string commit_err in
          try_abort ("commit failed after state save: " ^ detail);
@@ -513,6 +516,22 @@ type inventory =
    success. A log failure can leave the ledger ahead of this count. *)
 type progress = { subjects : int; confirmed : int }
 
+(* Only a successful record_answer supplies a receipt. Recovery and
+   reconciliation may also advance the log, without classifying anything. *)
+type confirmations =
+  | No_assignments
+  | Confirmed of { total : int; batches : int; last : log_commit }
+
+type assignment_history = { since : float; confirmations : confirmations }
+
+let add_confirmation history last =
+  let total, batches = match history.confirmations with
+    | No_assignments -> 0, 0
+    | Confirmed { total; batches; _ } -> total, batches
+  in
+  { history with confirmations = Confirmed { total = total + last.changes; batches = batches + 1; last } }
+;;
+
 (* The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
@@ -558,6 +577,7 @@ type owner =
   ; mutable activity : activity
   ; mutable current_inventory : inventory option
   ; mutable current_progress : progress option
+  ; mutable assignment_history : assignment_history
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
   ; in_flight_revisions : (string * Commits.store, int * Commits.rewrite option) Hashtbl.t
@@ -605,14 +625,12 @@ let run_reconciliation ~base_path keepers =
         in
         let detailed = !latest_detailed in
         let entries = log_entries_of_reconciliation detailed in
-        let* () =
-          if entries = [] then Ok ()
-          else
-            commit_two_phase_log
-              ~base_path
-              ~author:"workspace-memory-curator"
-              ~expected_changes:(List.length entries)
-              ~apply_and_entries:(fun () -> Ok ((), entries))
+        let* (), _ =
+          commit_two_phase_log
+            ~base_path
+            ~author:"workspace-memory-curator"
+            ~expected_changes:(List.length entries)
+            ~apply_and_entries:(fun () -> Ok ((), entries))
         in
         Ok updated)
     in
@@ -626,22 +644,18 @@ let run_reconciliation ~base_path keepers =
    ledger the answer went into, which the pass's next request is made from. *)
 let record_answer ~base_path plan =
   let assignments = Ledger.assignments plan in
-  let count = List.length assignments in
   io (fun () ->
-    let+ ledger =
-      commit_two_phase_log
-        ~base_path
-        ~author:"workspace-memory-curator"
-        ~expected_changes:count
-        ~apply_and_entries:(fun () ->
-          let* applied_ledger =
-            Ledger.update ~base_path (fun latest ->
-              Ledger.apply_plan latest plan
-              |> Result.map_error Ledger.apply_error_to_string)
-          in
-          Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments))
-    in
-    ledger, count)
+    commit_two_phase_log
+      ~base_path
+      ~author:"workspace-memory-curator"
+      ~expected_changes:(List.length assignments)
+      ~apply_and_entries:(fun () ->
+        let* applied_ledger =
+          Ledger.update ~base_path (fun latest ->
+            Ledger.apply_plan latest plan
+            |> Result.map_error Ledger.apply_error_to_string)
+        in
+        Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments)))
 ;;
 
 (* Keep the first refusal across the seat race, dispatch and return. A
@@ -678,15 +692,17 @@ let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~required ~se
     match proposed with
     | Either.Left why -> Ok (Either.Left why)
     | Either.Right (memory, continuation) ->
-      let* ledger, count =
+      let* ledger, receipt =
         record_answer ~base_path plan
         |> Result.map_error (fun detail -> Recording, detail)
       in
       Stdlib.Mutex.protect owner.mutex (fun () ->
         owner.memory <- memory;
-        owner.current_progress <- Option.map
-            (fun progress -> { progress with confirmed = progress.confirmed + count })
-            owner.current_progress;
+        Option.iter (fun commit ->
+          owner.assignment_history <- add_confirmation owner.assignment_history commit;
+          owner.current_progress <- Option.map
+              (fun progress -> { progress with confirmed = progress.confirmed + commit.changes })
+              owner.current_progress) receipt;
         owner.recorded <- add_coverage owner.recorded (coverage batch));
       Ok (Either.Right (ledger, continuation)))
 ;;
@@ -1204,6 +1220,7 @@ module Status = struct
     ; activity : activity
     ; current_inventory : inventory option
     ; current_progress : progress option
+    ; assignment_history : assignment_history
     ; last_pass : pass option
     }
 
@@ -1224,6 +1241,7 @@ module Status = struct
                 ; activity = owner.activity
                 ; current_inventory = owner.current_inventory
                 ; current_progress = owner.current_progress
+                ; assignment_history = owner.assignment_history
                 ; last_pass = owner.last_pass
                 }))
            owner)
@@ -1286,6 +1304,15 @@ module Status = struct
 
   let progress_json { subjects; confirmed } =
     `Assoc [ "subjects", `Int subjects; "confirmed", `Int confirmed ]
+  ;;
+
+  let assignment_history_json { since; confirmations } =
+    let total, batches, latest = match confirmations with
+      | No_assignments -> 0, 0, `Null
+      | Confirmed { total; batches; last } ->
+        total, batches, `Assoc [ "confirmed", `Int last.changes; "committed_at", `String last.committed_at ]
+    in
+    `Assoc [ "since", time since; "confirmed", `Int total; "batches", `Int batches; "latest", latest ]
   ;;
 
   let coverage_json (coverage : coverage) =
@@ -1419,6 +1446,7 @@ module Status = struct
       ; "activity", activity_to_json status.activity
       ; "current_inventory", Json_encode.option inventory_json status.current_inventory
       ; "current_progress", Json_encode.option progress_json status.current_progress
+      ; "assignment_history", assignment_history_json status.assignment_history
       ; ( "last_pass"
         , match status.last_pass with
           | None -> `Null
@@ -1527,6 +1555,7 @@ let start ~sw ~config =
     ; activity = Waiting
     ; current_inventory = None
     ; current_progress = None
+    ; assignment_history = { since = Time_compat.now (); confirmations = No_assignments }
     ; last_pass = None
     ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8

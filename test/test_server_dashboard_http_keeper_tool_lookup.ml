@@ -485,7 +485,10 @@ let test_curator_status_follows_the_current_reader () =
      | Owner_idle _ -> ()
      | Owner_stopped | Owner_missing -> Alcotest.fail "no classification attempt");
     let diagnostic headers =
-      let outcome = owner headers |> member "last_pass" |> member "outcome" in
+      let observed = owner headers in
+      Alcotest.(check int) "operator sees no recorded assignments on startup failure" 0
+        (observed |> member "assignment_history" |> member "confirmed" |> Yojson.Safe.Util.to_int);
+      let outcome = observed |> member "last_pass" |> member "outcome" in
       let failure = member "classification" outcome in
       Alcotest.(check bool) "operator can diagnose the failed pass" true
         (member "kind" failure = `String "host_failed");

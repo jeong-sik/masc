@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { TimeAgo } from '../../components/common/time-ago'
+import { TimeAgo, toIsoDatetime } from '../../components/common/time-ago'
 import { useFollowedReads } from '../../core/followed-reads'
 import type { ServerRead } from '../../core/observer-notice'
 import { apiReadOnce } from '../../core/transport'
@@ -18,6 +18,26 @@ const ProgressSchema = Schema.Struct({
 type Progress = Schema.Schema.Type<typeof ProgressSchema>
 const decodeProgress = Schema.decodeUnknownResult(ProgressSchema.pipe(
   Schema.filter<Progress>(p => p.confirmed <= p.subjects),
+))
+
+const AssignmentHistorySchema = Schema.Struct({
+  since: Schema.String,
+  confirmed: Schema.NonNegativeInt,
+  batches: Schema.NonNegativeInt,
+  latest: Schema.NullOr(Schema.Struct({
+    committed_at: Schema.String,
+    confirmed: Schema.Int.pipe(Schema.positive()),
+  })),
+})
+type AssignmentHistory = Schema.Schema.Type<typeof AssignmentHistorySchema>
+const decodeHistory = Schema.decodeUnknownResult(AssignmentHistorySchema.pipe(
+  Schema.filter<AssignmentHistory>(({ since, confirmed, batches, latest }) => {
+    if (!toIsoDatetime(since)) return false
+    if (!latest) return confirmed === 0 && batches === 0
+    if (!toIsoDatetime(latest.committed_at) || batches === 0) return false
+    // Every earlier batch had at least one assignment.
+    return batches === 1 ? confirmed === latest.confirmed : confirmed - latest.confirmed >= batches - 1
+  }),
 ))
 
 const CoverageSchema = Schema.Struct({
@@ -171,6 +191,7 @@ const AnswerSchema = Schema.Struct({
     activity: ActivitySchema,
     current_inventory: Schema.optional(Schema.NullOr(InventorySchema)),
     current_progress: Schema.optional(Schema.Unknown),
+    assignment_history: Schema.optional(Schema.Unknown),
     last_pass: Schema.NullOr(Schema.Struct({
       started_at: Schema.optional(Schema.String),
       ended_at: Schema.String,
@@ -201,6 +222,17 @@ function progress(raw: unknown) {
   if (!decoded.ok) return null
   const { subjects, confirmed } = decoded.value
   return html`<div>분류 대상 ${count(subjects)}건 · 기록 확인 ${count(confirmed)}건</div>`
+}
+
+// A read can miss whole passes. Only the owner can say how much was recorded.
+function assignmentHistory(raw: unknown) {
+  const decoded = decodeHistory(raw)
+  if (!decoded.ok) return null
+  const { since, confirmed, batches, latest } = decoded.value
+  return html`<div><dt>누적 분류</dt><dd>
+    정리기 시작(<${TimeAgo} timestamp=${since} mode="absolute" />) 이후 ${count(confirmed)}건 · ${count(batches)}묶음
+    ${latest && html`<div>최근 기록 ${count(latest.confirmed)}건 · <${TimeAgo} timestamp=${latest.committed_at} mode="both" /></div>`}
+  </dd></div>`
 }
 
 function observations(label: string, codes: readonly string[], words: ReadonlyMap<string, string>) {
@@ -426,11 +458,12 @@ export function CuratorStatus() {
   const last = owner.last_pass
   const gaps = inventoryRow('previous', last?.inventory)
   const previousProgress = progress(last?.progress)
+  const history = assignmentHistory(owner.assignment_history)
   const off = turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending
   // Turning off model classification leaves the inventory check running.
   const retryRead = off && owner.observation_retry
   const title = off ? '공유 기억 분류가 꺼져 있습니다.' : doing(owner)
-  if (!gaps && off && !previousProgress && !retryRead) return line(title)
+  if (!gaps && off && !previousProgress && !retryRead && !history) return line(title)
   const end = last && ending(last)
   const walk = owner.activity.kind === 'walking_lane' ? owner.activity : null
   const active = owner.activity.kind === 'waiting' ? null : owner.activity
@@ -442,6 +475,7 @@ export function CuratorStatus() {
   return line(title, well, html`
     <dl aria-label="공유 기억 정리 상세">
       ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
+      ${history}
       ${active?.since && html`<div>
         <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
       </div>`}

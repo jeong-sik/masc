@@ -57,5 +57,5 @@ export class Space {
 export interface Stored { id: number; name: string; ownership: Ownership; nextLabel: number; pages: { label: string | null; openedBy: Opener; url: string }[] }
 export const stored = (space: Space): Stored => ({
   id: space.id, name: space.name, ownership: space.ownership, nextLabel: space.nextLabel,
-  pages: [...space.tabs].map(tab => ({ label: tab.label ?? null, openedBy: tab.openedBy, url: tab.page.url() })),
+  pages: [...space.tabs].map(tab => ({ label: tab.label ?? null, openedBy: tab.openedBy, url: tab.returning ?? tab.page.url() })),
 })

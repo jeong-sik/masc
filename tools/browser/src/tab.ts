@@ -15,6 +15,8 @@ export class Tab {
   space: Space | undefined
   label: string | undefined
   openedBy: Opener = 'unknown'
+  /** The page that a tab opened again is still on its way to. */
+  returning: string | undefined
   readonly popups: Tab[] = []
   choosing = false
   #dialog: { handle: Dialog; shown: Fields } | undefined

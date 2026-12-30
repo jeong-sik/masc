@@ -4,6 +4,7 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { type Download, type FileChooser, errors } from 'playwright-core'
 import { type Running, startChromium } from './chromium.ts'
 import { type Fields, type Json, SdkError, reason, toWire } from './errors.ts'
@@ -18,6 +19,8 @@ const fields = (value: Json | undefined): Fields => value !== null && typeof val
 const EVENT_MS = 30_000
 // How long the browser has to outlive a closed tab for the tab to count as closed.
 const OUTLIVED_MS = 2_000
+// How long a page that is opened again may hold up the first script.
+const RETURN_MS = 5_000
 const limitOf = (given: Json | undefined) => { const { timeout } = fields(given); return typeof timeout === 'number' ? timeout : EVENT_MS }
 
 /** What a script gets to know of a page. */
@@ -65,7 +68,11 @@ export class Host {
     tab.space?.join(tab)
     // What a person downloads goes where they look for it. A script's downloads go to the script.
     tab.page.on('download', download => { if (tab.space?.ownership !== 'agent') void toPerson(download).catch((error: unknown) => { console.error(`a download was not saved: ${reason(error)}`) }) })
-    tab.page.on('framenavigated', frame => { if (frame === tab.page.mainFrame()) this.#save() })
+    tab.page.on('framenavigated', frame => {
+      if (frame !== tab.page.mainFrame()) return
+      if (/^https?:/.test(frame.url())) tab.returning = undefined
+      this.#save()
+    })
     this.#save()
   }
 
@@ -94,6 +101,7 @@ export class Host {
     if (text === undefined) return
     const { nextSpace, spaces } = JSON.parse(text) as { nextSpace: number; spaces: Stored[] }
     this.#nextSpace = nextSpace
+    const returned: Promise<unknown>[] = []
     for (const { id, name, ownership, nextLabel, pages } of spaces) {
       const space = new Space(id, name, ownership, nextLabel)
       this.#spaces.set(id, space)
@@ -102,10 +110,12 @@ export class Host {
         const tab = await this.#tabs.open(space)
         tab.openedBy = openedBy
         tab.label = label ?? undefined
-        void tab.page.goto(url).catch(() => undefined)
+        tab.returning = url
+        returned.push(tab.page.goto(url, { waitUntil: 'commit' }).catch(() => undefined))
       }
       space.nextLabel = nextLabel
     }
+    await Promise.race([Promise.all(returned), delay(RETURN_MS)])
   }
 
   #space(id: number): Space {
@@ -170,7 +180,7 @@ export class Host {
         const { targetInfos } = await this.#tabs.root.send('Target.getTargets')
         return [...space.tabs].flatMap(tab => {
           const info = targetInfos.find(info => info.targetId === tab.targetId)
-          return info ? [{ ...face(space, tab), title: info.title, url: info.url, active: space.active === tab }] : []
+          return info ? [{ ...face(space, tab), title: info.title, url: tab.page.url(), active: space.active === tab }] : []
         })
       }
       case 'waitForControl': {

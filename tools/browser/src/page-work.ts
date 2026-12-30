@@ -3,8 +3,9 @@
 // popups that it opened and the dialog that cut it short.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { type Frame, type Locator, type Page, errors } from 'playwright-core'
-import { type Json, SdkError, covered, reason, unresolved } from './errors.ts'
+import { type Json, SdkError, held, reason, unresolved } from './errors.ts'
 import { translate } from './selectors.ts'
 import { contractSnapshot } from './snapshot.ts'
 import type { Tab, Tabs } from './tab.ts'
@@ -57,7 +58,7 @@ async function one(tab: Tab, method: string, written: string, timeout: number): 
 /** A gesture on an element. It is tried without the press first, so that a failure there says for certain that nothing was pressed. */
 async function press(tab: Tab, tabs: Tabs, method: string, attempt: () => Promise<void>, act: () => Promise<void>): Promise<Json> {
   await attempt().catch((error: unknown) => {
-    throw unresolved(`page.${method} timed out: ${covered(error) ?? reason(error)}`, 'transient')
+    throw unresolved(`page.${method} timed out: ${held(error)}`, 'transient')
   })
   return receipt(tab, tabs, act)
 }
@@ -160,8 +161,12 @@ async function fetchIn(tab: Tab, url: string, given: Options): Promise<Json> {
 
 export const pageWork: Record<string, Work> = {
   url: async tab => tab.page.url(),
-  // The browser knows the title also while a dialog stops the page.
-  title: async tab => (await tab.cdp.send('Target.getTargetInfo')).targetInfo.title,
+  // The browser hears of a new title a little after the page has it, but knows
+  // the last one also while a dialog or a busy script stops the page.
+  title: async tab => {
+    const seen = tab.dialog ? undefined : await Promise.race([tab.untilDialog(() => tab.page.title()), delay(PROBE_MS, undefined)])
+    return seen !== undefined && 'value' in seen ? seen.value : (await tab.cdp.send('Target.getTargetInfo')).targetInfo.title
+  },
   info: async tab => {
     if (tab.dialog) return { dialog: tab.dialog }
     const seen = await tab.untilDialog(() => tab.page.evaluate(`({url: location.href, title: document.title, w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY,

@@ -26,10 +26,10 @@ export function reason(error: unknown): string {
   return (text.split('\n')[0] ?? '').replace(/^[a-zA-Z]+\.[a-zA-Z]+: /, '').replace(/^Error: /, '')
 }
 
-/** The line of the call log that says what lay over the target, if one did. */
-export function covered(error: unknown): string | undefined {
-  const text = error instanceof Error ? error.message : ''
-  return text.split('\n').map(line => line.replace(/^\s*-\s*/, '').trim()).find(line => line.includes('intercepts pointer events'))
+/** What a target was not pressed for: what lay over it, or else the last thing that Playwright's call log says was waited for. */
+export function held(error: unknown): string {
+  const [, ...log] = (error instanceof Error ? error.message : '').split('\n').map(line => line.replace(/^\s*-\s*/, '').trim()).filter(line => line !== '' && line !== 'Call log:')
+  return log.find(line => line.includes('intercepts pointer events')) ?? [reason(error), ...log.slice(-1)].join(' ')
 }
 
 export interface WireError { name: string; message: string; fields: Fields }

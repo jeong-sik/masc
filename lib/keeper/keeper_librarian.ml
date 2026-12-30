@@ -14,6 +14,7 @@ type tool_observation_outcome =
 type tool_observation =
   { tool_name : string
   ; outcome : tool_observation_outcome
+  ; command_result : Keeper_command_result.t option
   }
 
 type goal_context =

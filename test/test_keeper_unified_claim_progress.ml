@@ -55,6 +55,7 @@ let tool_call_detail ?(outcome = Tool_result.Ok) tool_name : KAR.tool_call_detai
   { tool_name
   ; provider = "test"
   ; execution_outcome = outcome
+  ; command_result = None
   ; typed_outcome = None
   ; latency_ms = 1.0
   ; task_id = None

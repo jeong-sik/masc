@@ -110,11 +110,26 @@ let decode_tagged ~turn_ref json assoc : (fragment, read_error) result =
     | exception Yojson.Safe.Util.Type_error (detail, _) -> Error (Message_rejected detail))
   else if String.equal kind H.kind_tool_observation
   then (
-    let* () = wire (W.exact_field_names_result tool_observation_fields assoc) in
     let* tool_name = wire (W.wire_string_field H.key_tool_name assoc) in
+    let command = Keeper_command_result.of_evidence ~tool:tool_name (Some json) in
+    let fields =
+      match command with
+      | Some _ when List.mem_assoc Keeper_command_result.key assoc ->
+        Keeper_command_result.key :: tool_observation_fields
+      | None | Some _ -> tool_observation_fields
+    in
+    let* () = wire (W.exact_field_names_result fields assoc) in
     let* token = wire (W.wire_string_field H.key_outcome assoc) in
     let* outcome = wire (outcome_of_token token) in
-    Ok (Tool_observation { turn_ref; recorded_at; observation = { tool_name; outcome } }))
+    (* Older accepted calls cannot prove a child exit. A deferred or
+       refused call without command evidence need not have started at all. *)
+    let command_result =
+      match outcome with
+      | Keeper_librarian.Succeeded -> command
+      | Keeper_librarian.Failed | Keeper_librarian.Unknown -> Keeper_command_result.observed command
+    in
+    let observation = { Keeper_librarian.tool_name; outcome; command_result } in
+    Ok (Tool_observation { turn_ref; recorded_at; observation }))
   else wire (W.wire_fail [ W.Wire_field H.key_kind ] (W.Unknown_token kind))
 ;;
 

@@ -11,6 +11,9 @@ type tool_call_detail =
           string via [Tool_result.string_of_tool_call_outcome]. That string used
           to be a second field derived from the same success bool, and it was
           the one every reader consulted. *)
+  ; command_result : Keeper_command_result.t option
+      (** Only a command fact observed at the handler. [execution_outcome]
+          remains the outcome of the call, independent of any child process. *)
   ; typed_outcome : Keeper_tool_outcome.t option
   ; latency_ms : float
   ; task_id : string option

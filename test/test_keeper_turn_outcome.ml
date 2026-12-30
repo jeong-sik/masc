@@ -365,6 +365,7 @@ let tool_call ?typed_outcome tool_name
   { tool_name
   ; provider = "test"
   ; execution_outcome = Tool_result.Ok
+  ; command_result = None
   ; typed_outcome
   ; latency_ms = 1.
   ; task_id = None

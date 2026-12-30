@@ -60,6 +60,7 @@ let test_a_turn_with_tools () =
     { tool_name
     ; provider = "test"
     ; execution_outcome
+    ; command_result = None
     ; typed_outcome = None
     ; latency_ms = 1.0
     ; task_id = None

@@ -8,6 +8,11 @@ type t =
   | Effect_unknown
   | Unknown
 
+let observed = function
+  | Some (Started _ | Process _ | Timed_out _ | Effect_unknown) as fact -> fact
+  | Some Unknown | None -> None
+;;
+
 let of_completion ~completion ~timeout_budget =
   match Dispatch.command_status completion with
   | Ok status -> Process status

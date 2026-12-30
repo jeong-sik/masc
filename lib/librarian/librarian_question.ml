@@ -362,6 +362,9 @@ let fragment_fields : Keeper_turn_fragments.line -> (string * Yojson.Safe.t) lis
     ; f_tool_name, `String observation.tool_name
     ; f_outcome, `String (observation_token observation.outcome)
     ]
+    @ (match observation.command_result with
+       | None -> []
+       | Some result -> [ Keeper_command_result.evidence_field result ])
 ;;
 
 let body_fields : Read_unit.body -> (string * Yojson.Safe.t) list = function

@@ -53,10 +53,12 @@ val persist_message :
   unit
 
 (** Append one tool observation to [history.internal.jsonl]: the canonical
-    tool name and how the call ended. No arguments, no result body. *)
+    tool name, the call's outcome, and any command fact the handler
+    recorded. No arguments or output. *)
 val persist_tool_observation :
   keeper_name:string ->
   turn_ref:Ids.Turn_ref.t ->
+  ?command_result:Keeper_command_result.t ->
   session_context ->
   tool_name:string ->
   outcome:Tool_result.tool_call_outcome ->

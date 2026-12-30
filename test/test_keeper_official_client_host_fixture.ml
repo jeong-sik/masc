@@ -104,7 +104,7 @@ let one_dynamic_tool
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
   let hash text = Agent_core_sha256.digest_string text in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
-  ; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
+  ; command_result = None; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
   ; input_fingerprint = Some (hash "same-input")
   ; output_fingerprint = Some (hash "same-output") }
 ;;

@@ -493,6 +493,16 @@ let assemble_hooks
                   ~output_text
                   ~execution_evidence)
             in
+            let command_result =
+              match execution_evidence with
+              | Some (`Assoc fields) when List.mem_assoc Keeper_command_result.key fields ->
+                let tool = Keeper_tool_descriptor_resolution.canonical_tool_name tool_name in
+                (* A refused request can carry an explicit Unknown even
+                   though no child started. Transfer observed facts only. *)
+                Keeper_command_result.of_evidence ~tool execution_evidence
+                |> Keeper_command_result.observed
+              | Some _ | None -> None
+            in
             serialize_tool_observer (fun () ->
               (* Reuse the same raw fingerprints as the ledger. The
                  observer only receives output safe for route evidence. *)
@@ -516,6 +526,7 @@ let assemble_hooks
               <- { tool_name
                  ; provider
                  ; execution_outcome
+                 ; command_result
                  ; typed_outcome
                  ; latency_ms = duration_ms
                  ; task_id

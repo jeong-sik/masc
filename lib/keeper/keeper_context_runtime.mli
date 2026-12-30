@@ -30,6 +30,7 @@ val persist_message :
 val persist_tool_observation :
   keeper_name:string ->
   turn_ref:Ids.Turn_ref.t ->
+  ?command_result:Keeper_command_result.t ->
   session_context ->
   tool_name:string ->
   outcome:Tool_result.tool_call_outcome ->

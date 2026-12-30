@@ -174,6 +174,7 @@ let receipt_detail_of_tool_call tool_name : Keeper_agent_result.tool_call_detail
       Llm_provider.Provider_config.string_of_provider_kind
         Llm_provider.Provider_config.OpenAI_compat
   ; execution_outcome = Tool_result.Ok
+  ; command_result = None
   ; typed_outcome = Some Keeper_tool_outcome.Progress
   ; latency_ms = 1.0
   ; task_id = None

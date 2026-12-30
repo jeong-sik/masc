@@ -42,20 +42,12 @@ let account_file account =
    (code.claude.com/docs/en/iam, "Authentication precedence", read
    2026-09-28). [client_environment] passes all of these to a child on the
    inherited home and none to a selected home. *)
-let provider_switches =
-  [ "CLAUDE_CODE_USE_BEDROCK"; "CLAUDE_CODE_USE_VERTEX"; "CLAUDE_CODE_USE_FOUNDRY"
-  ; "CLAUDE_CODE_USE_MANTLE"
-  ]
+let provider_switches = Runtime_claude_environment_projection.provider_switches
 
 let credentials_before_login =
   [ "ANTHROPIC_AUTH_TOKEN"; "ANTHROPIC_API_KEY"; "CLAUDE_CODE_OAUTH_TOKEN" ]
 
 let environment_credential_names = provider_switches @ credentials_before_login
-
-(* The 2.1.283 bundle reads a provider switch as on only for "1", "true",
-   "yes" or "on", ignoring case and surrounding space. *)
-let switch_on value =
-  List.mem (String.lowercase_ascii (String.trim value)) [ "1"; "true"; "yes"; "on" ]
 
 let environment_credential account =
   match selected_account account with
@@ -63,7 +55,7 @@ let environment_credential account =
   | Ok selected ->
     let set test name = match Runtime_official_account.environment_value selected name with
       | Some value -> test value | None -> false in
-    (match List.find_opt (set switch_on) provider_switches with
+    (match List.find_opt (set Runtime_claude_environment_projection.switch_on) provider_switches with
      | Some _ as switch -> switch
      | None -> List.find_opt (set (fun value -> value <> "")) credentials_before_login)
 ;;

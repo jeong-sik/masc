@@ -1,0 +1,57 @@
+{
+  "base": "eb0d4fcb4624ffd28cbc3083f5dff3cfaa839892",
+  "head": "e34effed05773cf7e897989911f862cc0c488a14",
+  "files": {
+    "studio-web/studio.mjs": {
+      "base": "f368e3cb736939a3f9f8702cc24d7d0640c44652",
+      "change": "c60515de4c0dab1a8891a2f6f67292017369db59",
+      "table": [
+        [
+          3123,
+          1,
+          "      if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView)"
+        ],
+        [
+          2966,
+          5,
+          "    else roll.focus()"
+        ],
+        [
+          2943,
+          1,
+          "  function changeView(next) {"
+        ],
+        [
+          1936,
+          4
+        ],
+        [
+          1443,
+          6
+        ],
+        [
+          1440,
+          1,
+          "      // On a short screen the strip can already be visible while most",
+          "      // of the keys are scrolled out above it.",
+          "      ui.roll.scrollIntoView({ block: 'nearest', inline: 'nearest' })",
+          "      roll.reveal()"
+        ],
+        [
+          1403,
+          2,
+          "    // On a phone the row slides sideways in the roll.",
+          "    ui.noteValues.scrollIntoView({ block: 'nearest', inline: 'nearest' })"
+        ],
+        [
+          786,
+          1
+        ],
+        [
+          782,
+          1
+        ]
+      ]
+    }
+  }
+}

@@ -398,6 +398,9 @@ if __name__ == "__main__":
         main()
     except FileExistsError:
         sys.exit("Already recorded. Check status before taking any further action.")
+    except FileNotFoundError as error:
+        name = Path(error.filename).name if error.filename else "unknown file"
+        sys.exit(f"Local council record {name} was not found. Check the existing case before taking another action.")
     except (OSError, HTTPException):
         sys.exit("I/O interrupted. Check the original operation or post. Do not resend.")
     except (KeyError, TypeError, IndexError, json.JSONDecodeError):

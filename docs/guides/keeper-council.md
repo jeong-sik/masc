@@ -124,8 +124,10 @@ council_request status editor-01 > "$HOME/editor-01-report.json"
 발신 측의 `emission_state=terminal_pending_emit`가 함께 보일 수 있다. 이 조회는
 장부를 바꾸거나 재전송하지 않는다. `settled`는 결론이 확인된 상태다. 보류도 결론이다.
 `degraded`는 최종 결론이 확인되지 않은 상태다. 두 상태 모두 문서 발행이나
-댓글 작성을 증명하지 않는다. 실제 댓글은 원장의 `trace_id`와 `keeper_turn_id`로
-턴을 확인한다. 부가 관측의 턴 참조가 다르면 충돌로 처리한다.
+댓글 작성을 증명하지 않는다. `receipt`의 `comments`는 원글에 달린 댓글 목록이다.
+지정된 댓글의 작성 턴까지 확인하는 명령은 `close`와 종결 뒤의 `status`다.
+두 명령은 도구 원장의 `trace_id`와 `keeper_turn_id`로 작성 턴을 확인한다.
+부가 관측의 턴 참조가 다르면 충돌로 처리한다.
 
 ## 측정 범위
 

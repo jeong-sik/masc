@@ -527,6 +527,21 @@ class CouncilTest(unittest.TestCase):
         journal.rename(journal.with_name("03.jsonl"))
         self.assertEqual(case.close(verdict())["measurement"]["final_turn"], "ops#2")
 
+    def test_unreadable_unrelated_turn_does_not_erase_a_proven_comment(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        log = self.server.base / ".masc/keepers/ops/turns.jsonl"
+        opened, closed = [json.loads(line) for line in log.read_bytes().splitlines()]
+        prefix = b"{broken earlier row\n"
+        fixture(log, opened, {**closed, "turn": len(prefix)})
+        log.write_bytes(prefix + log.read_bytes() + b"broken later row\n")
+        self.assertEqual(case.close(verdict())["measurement"]["final_outcome"], "completed")
+        self.assertEqual(case.status()["measurement"]["final_turn"], "ops#2")
+        log.write_bytes(prefix)
+        with self.assertRaises(ValueError):
+            case.status()
+
     def test_conflicting_tool_turn_cannot_close_the_review(self) -> None:
         case = self.prepare()
         case.publish(case.digest)

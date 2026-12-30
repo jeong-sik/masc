@@ -9,6 +9,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import quote, urlencode
 
 from masc_operator import OperatorError
@@ -386,18 +387,28 @@ def event_turns(base: Path, keeper: str, event_id: str) -> dict[str, FinalTurn]:
         for line in stream:
             if not line.endswith(b"\n"):
                 break
-            row = json.loads(line)
-            if row["line"] == "opened" and event in row["stimuli"]:
+            at = offset
+            offset += len(line)
+            try:
+                row = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # Preserve the log's byte coordinates. This line cannot attest
+                # to either an admission or a closure of any particular turn.
+                print(f"Unreadable Keeper turn record at byte {at}", file=sys.stderr)
+                continue
+            if not isinstance(row, dict):
+                print(f"Invalid Keeper turn record at byte {at}", file=sys.stderr)
+                continue
+            if row.get("line") == "opened" and isinstance(row.get("stimuli"), list) and event in row["stimuli"]:
                 ref = nonempty(row["turn_ref"])
                 require(ref not in turns, "Duplicate turn reference for the same event")
                 turns[ref] = FinalTurn(ref, float(row["at"]), len(row["stimuli"]) > 1, None, None)
-                offsets[offset] = ref
-            elif row["line"] == "closed" and row["turn"] in offsets:
+                offsets[at] = ref
+            elif row.get("line") == "closed" and type(row.get("turn")) is int and row["turn"] in offsets:
                 ref = offsets[row["turn"]]
                 first = turns[ref]
                 require(first.closed_at is None, "Duplicate closure for the same admission")
                 turns[ref] = FinalTurn(ref, first.opened_at, first.shared, float(row["at"]), nonempty(row["outcome"]))
-            offset += len(line)
     return turns
 
 
@@ -431,7 +442,11 @@ class TurnCalls:
 
 def turn_calls(base: Path, keeper: str, turns: dict[str, FinalTurn], post_id: str, *,
                comment_id: str | None = None, tools: tuple[str, ...] = ()) -> TurnCalls:
-    """Collect named tool calls and top-level comment receipts without assigning one effect to another."""
+    """Read named calls and comment receipts once.
+
+    The workspace's empirical-council skill consumes executions() and all
+    top-level comments to verify a linked report. Closure needs one comment.
+    """
     dates = set()
     now = datetime.now(timezone.utc).timestamp()
     for turn in turns.values():

@@ -7,7 +7,7 @@ import math
 import struct
 import subprocess
 from tempfile import TemporaryFile
-from typing import BinaryIO
+from typing import IO
 
 RATE = 48_000
 BLOCK = RATE // 2
@@ -15,7 +15,7 @@ BLOCK = RATE // 2
 QUIET = 32
 
 
-def scan(stream: BinaryIO, channels: int) -> dict:
+def scan(stream: IO[bytes], channels: int) -> dict:
     """Keep just one block and the worst interval for each measurement."""
     if channels not in (1, 2):
         raise ValueError("Expected mono or stereo PCM")

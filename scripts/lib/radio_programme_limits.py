@@ -68,6 +68,10 @@ def length(pair: list[float]) -> Decimal:
     return Decimal(str(pair[1])) - Decimal(str(pair[0]))
 
 
+def position(offset: Fraction, rate: int, first: int, last: int) -> list[float]:
+    return [float(offset + Fraction(n, rate)) for n in (first, last)]
+
+
 def check(limits: Limits, report: dict) -> dict:
     """Keep the content verdict separate from the evidence of transport."""
     rows = []
@@ -114,19 +118,16 @@ def check(limits: Limits, report: dict) -> dict:
         offset = Fraction(audio["start_time"])
         rate = levels["rate"]
 
-        def position(first: int, last: int) -> list[float]:
-            return [float(offset + Fraction(n, rate)) for n in (first, last)]
-
         if limits.channel_silence is not None:
             labels = ("mono_silence",) if audio["channels"] == 1 else ("left_silence", "right_silence")
             for side, (first, last) in zip(labels, levels["quiet_frames"], strict=True):
                 length_s = (last - first) / rate
                 hit = length_s >= .5
                 record(key, side, length_s if hit else 0., limits.channel_silence,
-                       interval=position(first, last) if hit else None)
+                       interval=position(offset, rate, first, last) if hit else None)
         if limits.mono_loss is not None:
             mono = levels["mono"]
             record(key, "mono_loss_db", mono["loss_db"], limits.mono_loss,
-                   interval=position(*mono["interval"]) if mono["interval"] else None,
+                   interval=position(offset, rate, *mono["interval"]) if mono["interval"] else None,
                    reason=None if mono["status"] == "measured" else mono["status"])
     return {"within_limits": all(row["outcome"] == "within" for row in rows), "measurements": rows}

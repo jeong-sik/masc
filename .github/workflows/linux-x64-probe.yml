@@ -5162,7 +5162,7 @@ jobs:
     if: inputs.target == 'radio-output'
     name: Decode private radio and TV outputs and observe the public receiver
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 34
     env:
       SOURCE: ${{ inputs.candidate_sha }}
       BASE: ${{ inputs.radio_base }}
@@ -5202,6 +5202,7 @@ jobs:
           { node --version; "$PY" --version; ffmpeg -version; ffprobe -version; espeak-ng --version; } | tee "$OUT/environment.txt"
           espeak-ng --stdout -v ko -s 145 "지금 들으시는 방송은 마스크 라디오의 시험 방송입니다. 스튜디오에서 내보낸 영상과 소리를 서로 다른 두 수신기로 확인하고 있습니다. 화면을 닫아도 라디오는 계속됩니다. 지금 들으시는 방송은 마스크 라디오의 시험 방송입니다. 편안한 저녁 보내세요." |
             ffmpeg -v error -i pipe:0 -af loudnorm=I=-23:TP=-2:LRA=7 -ac 1 -ar 48000 -c:a libmp3lame -b:a 128k "$RUNNER_TEMP/voice.mp3"
+          echo "MEDIA_READY=1" >> "$GITHUB_ENV"
       - name: Studio HTTP and WebSocket isolation
         run: |
           set -euo pipefail
@@ -5229,14 +5230,14 @@ jobs:
           git -C driver rev-parse HEAD >> "$OUT/source.txt"
           "$PY" -B driver/scripts/ci/radio_endurance/audio.py "$OUT/spot" 2>&1 | tee "$OUT/spot/log.txt"
       - name: Sample untransmitted left, right, silent, replaced and rejected inputs
-        if: ${{ !cancelled() && env.PY != '' && hashFiles('addons/radio/studio_sound.py') != '' }}
+        if: ${{ !cancelled() && env.PY != '' && env.MEDIA_READY == '1' && hashFiles('addons/radio/studio_sound.py') != '' }}
         run: |
           set -euo pipefail
           if test -f changelog.d/radio-input-feedback.md; then python3 scripts/changelog-fragments.py check-files changelog.d/radio-input-feedback.md; fi
           mkdir -p "$OUT/inputs"
           "$PY" -B driver/scripts/ci/radio_endurance/signal_check.py "$OUT/inputs" 2>&1 | tee "$OUT/inputs/log.txt"
       - name: Install Playwright using the locked version
-        if: ${{ !cancelled() && env.PY != '' }}
+        if: ${{ !cancelled() && env.PY != '' && env.MEDIA_READY == '1' }}
         working-directory: dashboard
         run: |
           set -euo pipefail
@@ -5246,7 +5247,7 @@ jobs:
           pnpm exec playwright --version >> "$OUT/environment.txt"
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/before/dashboard/node_modules"
       - name: Exercise one process per engine and independent receivers
-        if: ${{ !cancelled() && env.PY != '' }}
+        if: ${{ !cancelled() && env.PY != '' && env.MEDIA_READY == '1' }}
         run: |
           set -euo pipefail
           umask 077
@@ -5260,7 +5261,14 @@ jobs:
             if [[ "$engine" = "firefox" ]]; then profile="studio"; fi
             if [[ -f scripts/radio-check-receiver.py && "$engine" != "chromium" ]]; then outputs+=(--links); fi
             mkdir -p "$OUT/$engine"
-            timeout 300 "$PY" -B addons/tests/radio_studio_browser.py --browser "$engine" --screens "$OUT/$engine" --profile "$profile" "${outputs[@]}" --aircheck "$RUNNER_TEMP/voice.mp3" 2>&1 | tee "$OUT/$engine/log.txt" || result=1
+            # The aggregate includes station setup, all UI exercises, the
+            # receivers, and offline analysis. Leave deadlines inside each
+            # exercise unchanged, and identify runner timeouts separately.
+            began=$SECONDS
+            code=0
+            timeout -k 15 480 "$PY" -B addons/tests/radio_studio_browser.py --browser "$engine" --screens "$OUT/$engine" --profile "$profile" "${outputs[@]}" --aircheck "$RUNNER_TEMP/voice.mp3" 2>&1 | tee "$OUT/$engine/log.txt" || code=$?
+            printf '{"engine":"%s","exit":%s,"seconds":%s}\n' "$engine" "$code" "$((SECONDS - began))" | tee "$OUT/$engine/process.json"
+            if [[ "$code" != "0" ]]; then result=1; fi
           done
           for json in "$OUT"/*/recording/{decoded,measurement}.json "$OUT"/*/links.json "$OUT"/*/delivery.json; do
             if [[ -f "$json" ]]; then echo "$json"; jq -c . "$json"; fi
@@ -5270,12 +5278,12 @@ jobs:
           done
           exit "$result"
       - name: Compare identical, silent, reversed, inverted and misrouted audio on both revisions
-        if: ${{ !cancelled() && env.PY != '' && inputs.radio_compare }}
+        if: ${{ !cancelled() && env.PY != '' && env.MEDIA_READY == '1' && inputs.radio_compare }}
         run: |
           set -euo pipefail
           "$PY" -B driver/scripts/ci/radio_endurance/audio_compare.py "$RUNNER_TEMP/before/scripts/radio-aircheck.py" "$PWD/scripts/radio-aircheck.py" "$OUT/pairs" 2>&1 | tee "$OUT/pairs.log"
       - name: Compare Python diagnostics in the changed paths
-        if: ${{ !cancelled() && env.PY != '' }}
+        if: ${{ !cancelled() && env.PY != '' && env.MEDIA_READY == '1' }}
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/analysis"

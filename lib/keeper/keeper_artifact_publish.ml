@@ -94,8 +94,9 @@ let handle_with_manifest ~persist_manifest ~public_base ~base_path ~author ~args
         in
         let missing_media_refs = Workspace_media.known_missing ~base_path media_refs in
         let data =
-          Published_artifact.publication_to_json ~media_refs ~missing_media_refs
-            ~public_base ~id:artifact.id revision
+          `Assoc (Keeper_artifact_discovery.latest_read_field ~id:artifact.id ::
+            Published_artifact.publication_fields ~media_refs ~missing_media_refs
+              ~public_base ~id:artifact.id revision)
         in
         let result = Tool_result.make_ok ~tool_name:"keeper_artifact_publish"
             ~start_time ~data ()

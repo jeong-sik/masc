@@ -26,7 +26,8 @@ starts at offset = bytes - 16384. Text pages use UTF-8; other bytes use base64.
 Completed tool-call arguments are stored as application/json; read the \
 original JSON to compare or reuse them. If artifact_not_found, check the \
 reference, then use the surface it came from. For published source, use \
-keeper_artifact_draft action=published. A stored result is never put back into \
+keeper_artifact_draft with action=published and artifact_id, as supplied in \
+read_latest on a publication or search result. A stored result is never put back into \
 model history whole; a large reply shows only its beginning."""
 
 [[params]]

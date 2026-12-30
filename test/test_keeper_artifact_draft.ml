@@ -210,7 +210,12 @@ let test_full_keeper_draft_workflow () =
   Alcotest.(check string) "published status" "published"
     (member "status" published |> text);
   Alcotest.(check int) "base_publication advanced to 2" 2
-    (member "base_publication" published |> int_of)
+    (member "base_publication" published |> int_of);
+  let latest = call (member "read_latest" published) |> success |> member "artifact" in
+  Alcotest.(check string) "draft receipt reads the edited document" artifact.id
+    (member "id" latest |> text);
+  Alcotest.(check string) "draft receipt reaches the new summary" "Updated summary"
+    (member "summary" latest |> text)
 
 let has_field key = function
   | `Assoc fields -> List.mem_assoc key fields
@@ -223,22 +228,17 @@ let test_links_on_the_public_address () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   with_temp_dir @@ fun base_path ->
   let public_base = "https://masc.example.test" in
-  let req =
-    Published_artifact.request_of_json
-      (`Assoc
+  let publication =
+    Keeper_artifact_publish.handle ~public_base:None ~base_path ~author:"keeper-editor"
+      ~args:(`Assoc
          [ "title", `String "Links"
          ; "summary", `String "Where a person opens it"
          ; "format", `String "markdown"
          ; "content", `String "# Links\n"
          ])
-    |> require
+    |> success
   in
-  let artifact, _ =
-    Published_artifact_store.publish ~base_path ~author:"keeper-editor" req
-    |> Result.map_error Published_artifact_store.error_message
-    |> require
-  in
-  let id = artifact.Published_artifact.id in
+  let id = member "id" (member "artifact" publication) |> text in
   let call ~public_base args =
     Keeper_artifact_draft.handle ~base_path ~public_base ~keeper:"keeper-editor" ~args ()
     |> success
@@ -252,12 +252,14 @@ let test_links_on_the_public_address () =
     | _ -> Alcotest.fail "expected exactly one candidate"
   in
   let published ~public_base =
-    call ~public_base (`Assoc [ "action", `String "published"; "artifact_id", `String id ])
+    call ~public_base (member "read_latest" publication)
   in
   let dashboard_page = public_base ^ "/dashboard#/knowledge/artifacts/" ^ id in
   Alcotest.(check string) "find gives the dashboard page on the public address"
     dashboard_page (member "public_url" (found ~public_base:(Some public_base)) |> text);
   let private_read = published ~public_base:(Some public_base) in
+  Alcotest.(check string) "publication receipt reads its source" "# Links\n"
+    (member "content" private_read |> text);
   Alcotest.(check string) "published gives the dashboard page on the public address"
     dashboard_page (member "public_url" private_read |> text);
   Alcotest.(check bool) "a private artifact reads as not shared" true

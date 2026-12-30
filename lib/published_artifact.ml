@@ -138,7 +138,7 @@ let summary_to_json ~id r =
 let list_summary_to_json ~id r =
   summary_to_json ~id { r with body = Tool_output.with_preview r.body "" }
 
-let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~public_base ~id r =
+let publication_fields ?(media_refs = []) ?(missing_media_refs = []) ~public_base ~id r =
   let missing_fields =
     match List.map Agent_core_sha256.to_hex missing_media_refs with
     | [] -> []
@@ -153,14 +153,16 @@ let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~public_ba
             ] )
       ]
   in
-  `Assoc
-    ([ "schema", `String "masc.published_artifact.v1"
-     ; "artifact", summary_to_json ~id r
-     ; "revision_url", `String (url ~revision:r.revision id)
-     ; "media_refs", Json_encode.string_list (List.map Agent_core_sha256.to_hex media_refs)
-     ]
-     @ public_link_fields ~public_base ~revision:r.revision id
-     @ missing_fields)
+  [ "schema", `String "masc.published_artifact.v1"
+  ; "artifact", summary_to_json ~id r
+  ; "revision_url", `String (url ~revision:r.revision id)
+  ; "media_refs", Json_encode.string_list (List.map Agent_core_sha256.to_hex media_refs)
+  ]
+  @ public_link_fields ~public_base ~revision:r.revision id
+  @ missing_fields
+
+let publication_to_json ?media_refs ?missing_media_refs ~public_base ~id r =
+  `Assoc (publication_fields ?media_refs ?missing_media_refs ~public_base ~id r)
 
 let to_json t =
   `Assoc ["id", `String t.id; "revisions", `List (List.map revision_to_json t.revisions)]

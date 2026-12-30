@@ -79,6 +79,15 @@ val list_summary_to_json : id:string -> revision -> Yojson.Safe.t
 (** Listing projection of {!summary_to_json} with [body._blob.preview] cleared
     to [""], keeping [sha256], [bytes] and [mime] intact while avoiding
     multi-hundred-kilobyte preview repetition across artifact listings. *)
+val publication_fields :
+  ?media_refs:Agent_core_sha256.t list ->
+  ?missing_media_refs:Agent_core_sha256.t list ->
+  public_base:string option ->
+  id:string ->
+  revision ->
+  (string * Yojson.Safe.t) list
+(** The fields of {!publication_to_json}, for callers that also provide
+    their own actions alongside a publication receipt. *)
 val publication_to_json :
   ?media_refs:Agent_core_sha256.t list ->
   ?missing_media_refs:Agent_core_sha256.t list ->

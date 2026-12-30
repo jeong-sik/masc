@@ -31,11 +31,7 @@ let render_ask_prompt () =
 
 let make_lane prompt : Lane.question_side =
   { prompt
-  ; answer_schemas =
-      { Lane.range = `Assoc [ "type", `String "object" ]
-      ; item_alone = `Assoc [ "type", `String "object" ]
-      ; room = `Assoc [ "type", `String "object" ]
-      }
+  ; answer_schemas = Masc.Librarian_answer.schemas
   ; max_output_tokens = 4096
   }
 ;;
@@ -255,6 +251,90 @@ let test_question_envelope_and_unit_wire_shapes () =
   check int "u3 missing lists 2 descriptors" 2 (u3 |> member "missing" |> to_list |> List.length)
 ;;
 
+(* Supply the model's decision explicitly. The writer can attest which
+   version was changed and which evidence supports it. It cannot tell
+   whether a natural-language correction is true. *)
+let test_edition_specific_correction () =
+  let module Answer = Masc.Librarian_answer in
+  let prior = held ~category:Types.Constraint "2판은 승인이 필요하다" in
+  let stays = held ~category:Types.Constraint "1판은 승인이 필요하다" in
+  let facts = [ prior; stays ] in
+  let corrected = "2판은 승인이 필요 없다" in
+  let separate = "3판은 승인이 필요하다" in
+  let prompt = render_ask_prompt () in
+  let unit : Read_unit.t =
+    { line = 420
+    ; at = 1_763_600_000.0
+    ; kind =
+        Read_unit.Turn
+          { turn = 17
+          ; outcome = Turn_log.Rolled_over
+          ; opened = opened ()
+          ; unattributed = []
+          ; own =
+              [ { index = 0
+                ; name = { store = Missing.Agent_core; at = 0 }
+                ; body =
+                    Read_unit.Message
+                      (Agent.user_msg "정정합니다. 2판만 승인이 필요 없고, 1판과 3판은 필요합니다.")
+                }
+              ]
+          }
+    ; missing = []
+    }
+  in
+  let question, text = make_question ~working_state:None prompt facts [ unit ] in
+  let _, mem, _, units, _ = extract_trailing_lines prompt text in
+  let open Yojson.Safe.Util in
+  let ref_for (fact : Types.fact) =
+    json_after_label "memory: " mem |> to_list
+    |> List.find (fun row -> member "claim" row = `String fact.claim)
+    |> member "name" |> to_string
+  in
+  let observed = json_after_label "units: " units |> index 0 in
+  let from_units = [ member "name" observed |> to_string ] in
+  let statement claim : Answer.new_fact =
+    { claim; category = Types.Constraint; basis = Types.Observed Types.Transcript; from_units }
+  in
+  let ops : Answer.op list =
+    [ Revise { ref_ = ref_for prior; into = statement corrected }
+    ; Seen { ref_ = ref_for stays; from_units }
+    ; Add (statement separate)
+    ]
+  in
+  let wire = Answer.to_json { question = question.id; working_state = Keep; ops } in
+  let answer =
+    match Answer.of_json ~asked:question.id wire with
+    | Ok answer -> answer
+    | Error reason -> fail (Answer.rejection_kind reason)
+  in
+  let result =
+    Masc.Librarian_plan.of_answer
+      ~keeper:"editor"
+      ~shown:(Read question.shown)
+      ~facts
+      ~removed_since:[]
+      ~at:(unit.at +. 600.)
+      ~trace_id:question.trace
+      answer
+  in
+  check (list string) "the three rules coexist"
+    (List.sort String.compare [ stays.claim; corrected; separate ])
+    (List.map (fun (fact : Types.fact) -> fact.claim) result.facts |> List.sort String.compare);
+  let effects = result.effects in
+  check (list string) "only the first edition was confirmed" [ Types.memory_id stays ] effects.touched;
+  (match effects.removed with
+   | [ old, Effects.Revised_into id ] ->
+     check string "replaced the second edition" prior.claim old.claim;
+     check string "correction lineage" (Types.memory_id_of_claim corrected) id
+   | _ -> fail "expected one targeted correction");
+  List.iter
+    (fun (fact : Types.fact) ->
+       check (list int) "each rule cites this observation" [ unit.line ]
+         (List.assoc (Types.memory_id fact) effects.sources))
+    result.facts
+;;
+
 let test_prompt_contract () =
   Prompt_registry.clear ();
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
@@ -288,6 +368,8 @@ let () =
     [ ( "question_make"
       , [ test_case "L6c Librarian_question.make prompt + unit JSON wire shapes" `Quick
             test_question_envelope_and_unit_wire_shapes
+        ; test_case "one edition changes, one is confirmed and another is new" `Quick
+            test_edition_specific_correction
         ] )
     ; "prompt_contract", [ test_case "librarian.ask.md registry contract" `Quick test_prompt_contract ]
     ]

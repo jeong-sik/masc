@@ -27,11 +27,13 @@ function hooked(text: Text, e: Element, word: string): Piece[] {
 /** The outermost elements that a part draws itself. A slot draws what is given to it. */
 const rootsOf = ({ left }: Text): readonly Element[] => left.filter(e => e.holder === undefined && e.tag !== 'slot')
 
+const namesIn = ({ tree }: Text): string[] => [...nodesOf(tree)].flatMap(n => (isElement(n) ? wordsIn(n) : []))
+
 /** The name of the rules that an element has in the sheet of its text, or a new one. */
 function nameOf(text: Text, e: Element): string {
   const before = text.part === undefined ? '' : `${text.part}-`, own = (word: string) => (word.startsWith(before) && /^\d+$/.test(word.slice(before.length)) ? Number(word.slice(before.length)) : undefined)
   const mine = wordsIn(nodeOf(text, e)!).find(word => own(word) !== undefined)
-  return mine ?? `${before}${1 + Math.max(0, ...[...nodesOf(text.tree)].flatMap(n => (isElement(n) ? wordsIn(n) : [])).map(word => own(word) ?? 0))}`
+  return mine ?? `${before}${1 + Math.max(0, ...namesIn(text).map(word => own(word) ?? 0))}`
 }
 
 /**
@@ -70,7 +72,7 @@ export function given(texts: ReadonlyMap<string, Text>, name: string, e: Element
   const word = nameOf(text, those[0]!)
   add(asked, those.flatMap(one => hooked(text, one, word)))
   // What stands for a part has a say over what the part gives itself everywhere.
-  add(asked, [ruled(text, css => withSaid(css, `[${BY_HAND}~="${word}"]${texts.has(those[0]!.tag) ? `[${BY_HAND}]` : ''}`, said, only, width))])
+  add(asked, [ruled(text, css => withSaid(css, `[${BY_HAND}~="${word}"]${texts.has(those[0]!.tag) ? `[${BY_HAND}]` : ''}`, said, only, width, namesIn(text)))])
   // A part can begin with another one, and that hands it on as well.
   const met = new Set<string>()
   for (const { tag } of those) if (texts.has(tag)) met.add(tag)

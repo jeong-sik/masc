@@ -94,6 +94,9 @@ whatever they are asked for. Keep of it what this subject asks for, and on a scr
 AN EDIT is exact. `old` has to stand once in the page, or in what `in` names. It can run over several lines
 and stand in the <style>. The changes of one call are made one after the other, all of them or none, and e12
 means in each of them what it means in the draft that you change.
+What a person changed at the board stands in <style data-by-hand>: a rule for each element that has
+data-by-hand, over all that the page says of it. To give such an element another value, change it there. When
+you write the element anew, keep its data-by-hand.
 To find a place in a long page, give design_read `find` beside `what`: of its page, outline, foundation or
 losses come only the lines that hold those words, each with the byte to read on from.
 

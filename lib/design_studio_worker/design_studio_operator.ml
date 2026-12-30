@@ -1,5 +1,6 @@
 module Board = Design_studio_board
 module Address = Design_studio_address
+module By_a_person = Design_studio_by_a_person
 module Bytes = Design_studio_bytes
 module Carried = Design_studio_carried
 module Designs = Design_studio_designs
@@ -9,6 +10,7 @@ module Engine = Design_studio_engine
 module Exports = Design_studio_exports
 module Flows = Design_studio_flows
 module Foundation = Design_studio_foundation
+module Hand = Design_studio_hand
 module Kit = Design_studio_kit
 module Links = Design_studio_links
 module Mix = Design_studio_mix
@@ -46,6 +48,7 @@ type reading =
   | Compare of { design : string; frame : string; before : comparison_side; after : comparison_side }
   | Foundation of Mix.parent_pin
   | Mix_preview of Mix.mix_request
+  | Hand_preview of { asked : Hand.asked; frame : string }
   | Check_case of { design : string; frame : string; side : comparison_side; case : Protocol.change * string option }
 
 type act =
@@ -57,6 +60,7 @@ type act =
                      revision : int; next : Links.sources }
   | Reader of { design : string; keeper : string; enabled : bool }
   | Mix_apply of Mix.mix_request
+  | Hand_apply of { asked : Hand.asked; note : string }
 
 type asked =
   | Read of reading
@@ -129,6 +133,7 @@ let kinds = Argument_shape.(
       "foundation", reads (let+ design = design and+ draft = need "draft" from_one and+ render = need "render" text in
                            Foundation { Mix.design; draft; render });
       "mix_preview", reads (let+ req = mix_fields in Mix_preview req);
+      "hand_preview", reads (let+ asked = Hand.fields and+ frame = need "frame" text in Hand_preview { asked; frame });
       "check_case", reads (let+ design = design and+ frame = need "frame" text
                            and+ side = need "side" side and+ case = need "case" Exports.case in
                            Check_case { design; frame; side; case });
@@ -149,13 +154,15 @@ let kinds = Argument_shape.(
           Set_sources { design; draft; frame; picture; mark; revision; next });
       "reader", does (let+ design = design and+ keeper = need "keeper" Exports.a_keeper and+ enabled = need "enabled" flag in
                       Reader { design; keeper; enabled });
-      "mix_apply", does (let+ req = mix_fields in Mix_apply req) ])
+      "mix_apply", does (let+ req = mix_fields in Mix_apply req);
+      "hand_apply", does (let+ asked = Hand.fields and+ note = Exports.note in Hand_apply { asked; note }) ])
 
 let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
   Ports.tool Lane_addon_call_context.operator_tool
-    "Read designs and measured elements, manage implementation and element links, leave notes or let a Keeper in."
+    "Read designs and measured elements, change a draft by hand, manage implementation and element links, leave notes \
+     or let a Keeper in."
     (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
@@ -416,6 +423,19 @@ let mix_result to_json = function
   | Ok value -> Ok (to_json value)
   | Error err -> Error { code = mix_code err; message = Mix.error_message err }
 
+(* -- Changes by hand. -- *)
+
+let hand_code = function
+  | Hand.No_draft | No_frame -> Missing
+  | Not_applied | Nothing_new -> Invalid
+  | Cannot_be_drawn | No_answer _ | Records -> Unavailable
+
+let by_hand result = Result.map_error (fun why -> { code = hand_code why; message = Hand.message why }) result
+
+let kept_json { By_a_person.draft = { n; parent; _ }; state } : Yojson.Safe.t =
+  `Assoc [ "draft", `Int n; "from", Option.fold ~none:`Null ~some:(fun n -> `Int n) parent;
+           "state", `String (By_a_person.state_text state) ]
+
 (* -- One call. -- *)
 
 let reply does status result =
@@ -451,6 +471,7 @@ let read kit ~max_reply_bytes = function
   | Compare { design; frame; before; after } -> compare_drawings kit design frame before after
   | Foundation pin -> mix_result Mix.foundation_view_to_json (Mix.read_foundation kit pin)
   | Mix_preview req -> mix_result Mix.preview_to_json (Mix.preview_mix kit req)
+  | Hand_preview { asked; frame } -> by_hand (Hand.preview kit asked ~frame)
   | Check_case { design; frame; side; case } -> check_case kit design frame side case
 
 let act kit ~max_reply_bytes = function
@@ -470,6 +491,7 @@ let act kit ~max_reply_bytes = function
     set_sources kit ~design ~draft ~frame ~picture ~mark ~revision next
   | Reader { design; keeper; enabled } -> reader kit design keeper enabled
   | Mix_apply req -> mix_result Mix.applied_to_json (Mix.apply_mix kit req)
+  | Hand_apply { asked; note } -> Result.map kept_json (by_hand (Hand.apply kit asked ~note))
 
 (* A refusal has changed nothing. *)
 let not_done { code; message } =

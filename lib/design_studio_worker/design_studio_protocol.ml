@@ -5,7 +5,7 @@ module Words = Design_studio_words
 
 include Design_studio_wire
 
-let version = 3
+let version = 4
 
 let string text : Yojson.Safe.t = `String text
 let strings texts : Yojson.Safe.t = `List (List.map string texts)
@@ -54,11 +54,18 @@ type where = Before | After | First | Last
 
 let where_text = function Before -> "before" | After -> "after" | First -> "first" | Last -> "last"
 
+type widths = { from : int option; below : int option }
+
 type edit =
   | Swap of { inside : string option; old : string; new_ : string }
   | Put of { markup : string; where : where; beside : string }
   | Move of { mark : string; where : where; beside : string }
   | Remove of string
+  | Give of { given : Yojson.Safe.t; mark : string; facts : string; every : bool; only : widths option }
+
+let widths_json { from; below } : Yojson.Safe.t =
+  let px px : Yojson.Safe.t = `Int px in
+  `Assoc (optional "from" from px @ optional "below" below px)
 
 let edit_json edit : Yojson.Safe.t =
   let there where beside = [ "where", string (where_text where); "of", string beside ] in
@@ -66,7 +73,10 @@ let edit_json edit : Yojson.Safe.t =
       | Swap { inside; old; new_ } -> optional "in" inside string @ [ "old", string old; "new", string new_ ]
       | Put { markup; where; beside } -> ("put", string markup) :: there where beside
       | Move { mark; where; beside } -> ("move", string mark) :: there where beside
-      | Remove mark -> [ "remove", string mark ])
+      | Remove mark -> [ "remove", string mark ]
+      | Give { given; mark; facts; every; only } ->
+        [ "give", given; "of", string mark; "facts", string facts ]
+        @ (if every then [ "every", `Bool true ] else []) @ optional "only" only widths_json)
 
 type edited = {
   sheet : string;
@@ -189,20 +199,47 @@ let named ~facts mark =
       and+ width = need "width" number and+ height = need "height" number in
       { say; x; y; width; height }))
 
-(* Only the measured boxes, never a draft's source, style rules or arbitrary attributes. *)
-let measurements : (string list * Yojson.Safe.t) Shape.t = Shape.(
+(* Only what was measured, never a draft's source, style rules or arbitrary attributes. *)
+let measured_fields = Shape.(
+    let words all = one_of (List.map (fun word -> word, ()) all) in
     let length = checked (fun value -> if value >= 0. then Ok value else Error "must not be negative") number in
+    let named = closed (let+ _ = may "size" text and+ _ = may "ink" text in ()) in
     let font = closed (
         let+ _ = need "family" text and+ _ = need "size" length and+ _ = need "weight" length
-        and+ _ = may "style" text and+ _ = may "ink" text in ()) in
+        and+ _ = may "style" text and+ _ = may "ink" text and+ _ = may "named" named and+ _ = may "lead" length
+        and+ _ = may "tracking" number and+ _ = may "align" (words [ "start"; "center"; "end"; "justify" ]) in ()) in
+    let taken = words [ "fixed"; "hug"; "fill"; "share" ] and set = words [ "row"; "column"; "grid" ] in
+    let sets = closed (let+ _ = need "as" set and+ _ = need "gap" length in ()) in
+    let room = closed (
+        let+ _ = may "width" taken and+ _ = may "height" taken and+ _ = may "free" flag and+ _ = may "among" set
+        and+ _ = may "pads" (many length) and+ _ = may "radius" length and+ _ = may "opacity" length
+        and+ _ = may "sets" sets in ()) in
     let measured = closed (
         let+ mark = need "mark" text and+ _ = need "tag" text and+ _ = need "label" any_text
         and+ _ = may "part" text and+ _ = may "around" count and+ _ = need "x" number and+ _ = need "y" number
-        and+ _ = need "width" length and+ _ = need "height" length
-        and+ _ = may "fill" text and+ _ = may "font" font in mark) in
-    closed (let+ marks, sent = as_sent (need "elements" (many measured)) in marks, `Assoc sent))
+        and+ _ = need "width" length and+ _ = need "height" length and+ _ = may "fill" text
+        and+ _ = may "ground" text and+ _ = may "font" font and+ _ = may "room" room in mark) in
+    let colour = closed (let+ _ = need "name" text and+ _ = need "is" text in ()) in
+    let letters = closed (let+ _ = need "name" text and+ _ = need "px" length in ()) in
+    let+ marks = need "elements" (many measured) and+ _ = need "colours" (many colour)
+    and+ _ = need "sizes" (many letters) in
+    marks)
+
+let measurements : (string list * Yojson.Safe.t) Shape.t =
+  Shape.(closed (let+ marks, sent = as_sent measured_fields in marks, `Assoc sent))
 
 let measured ~facts = question Reading "measured" [ "facts", string facts ] measurements
+
+let trial : Yojson.Safe.t Shape.t = Shape.(closed (
+    let+ _, sent = as_sent (
+        let+ _ = need "picture" sha and+ _ = need "width" size and+ _ = need "height" size and+ _ = measured_fields in
+        ()) in
+    `Assoc sent))
+
+let tried draft ~frame ~facts edits =
+  question Drawing "try"
+    [ "draft", draft_json draft; "frame", string frame; "facts", string facts;
+      "edits", `List (List.map edit_json edits) ] trial
 
 type picture = { bytes : string; across : int; down : int; says : string list }
 

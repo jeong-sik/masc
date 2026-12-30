@@ -15,15 +15,6 @@ let is what expected found = Alcotest.(check bool) what expected found
 
 (* -- What the operator calls. -- *)
 
-let action kind more : Yojson.Safe.t = `Assoc [ "action", `Assoc (("kind", string kind) :: more) ]
-
-(* How it ended and what it says, and what it does to the lanes. *)
-let operates run arguments = match structured (State.answer run.worker Operator.tool.name (Some arguments)) with
-  | None -> Alcotest.fail "the host ends this worker"
-  | Some answer ->
-    let does_, answer = Call.inspect_operator_reply answer in
-    text_of (get "status" answer), get "result" answer, does_
-
 let confirms does_ run shape kind more = match operates run (action kind more) with
   | "confirmed", result, Some found when found = does_ -> ok (Argument_shape.read shape kind result)
   | ending, result, (Some _ | None) -> Alcotest.failf "%s: %s %s" kind ending (Yojson.Safe.to_string result)
@@ -47,7 +38,7 @@ let the_example_fits () =
     | Error why -> Alcotest.fail why in
   fits Board.front "board"; fits Board.story "design"; fits Board.pictures "pictures"; fits Board.pin "pin";
   fits Argument_shape.(closed Board.readers) "reader";
-  fits Protocol.measurements "elements"
+  fits Protocol.measurements "elements"; fits Protocol.trial "hand_preview"; fits Board.kept "hand_apply"
 
 let questions_and_what_became_of_them ~sw folder =
   let run = two_drafts ~sw folder in

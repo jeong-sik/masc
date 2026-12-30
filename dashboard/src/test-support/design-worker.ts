@@ -207,7 +207,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
         const one = designOf(action.design)
         const shot = one.drafts.find(({ n }) => n === action.draft)?.shots.find(item => item.frame === action.frame)
         if (!shot || shot.picture !== action.picture) throw new Refused('이 화면의 측정값이 없습니다.')
-        return { elements: [] }
+        return { elements: [], colours: [], sizes: [] }
       }
       case 'element_sources':
       case 'set_element_sources': {

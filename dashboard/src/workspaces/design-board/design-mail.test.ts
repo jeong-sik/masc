@@ -49,7 +49,7 @@ beforeEach(() => {
   })
   chats = keeperChats()
   way = (url, init) => chats.fetch(url, init)
-  instead = body => (body.includes('"kind":"elements"') ? { status: 'confirmed', result: { elements } } : undefined)
+  instead = body => (body.includes('"kind":"elements"') ? { status: 'confirmed', result: { ...answers.elements, elements } } : undefined)
   loses = () => false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)

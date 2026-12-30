@@ -6,20 +6,21 @@ import answers from '../../api/fixtures/design-studio-answers.json'
 import { readers } from './design-answers'
 
 it('reads everything that the worker can say', () => {
-  const { board, design, pictures, pin, reader, elements, flow } = answers
+  const { board, design, pictures, pin, reader, elements, flow, hand_preview, hand_apply } = answers
   // The reader leaves out a field that it does not know, so that one would be missing here.
   expect({
     board: readers.board(board), design: readers.design(design), pictures: readers.pictures(pictures),
     pin: readers.pin(pin), reader: readers.reader(reader), elements: readers.elements(elements),
-    flow: readers.flow(flow),
+    flow: readers.flow(flow), hand_preview: readers.hand_preview(hand_preview), hand_apply: readers.hand_apply(hand_apply),
   }).toEqual(answers)
 })
 
 it('rejects invalid dimensions, arbitrary styles and a box that comes before the one around it', () => {
   const [page, title] = answers.elements.elements
-  for (const extra of [{ width: -1 }, { y: NaN }, { fill: 'url(https://example.org)' }]) {
-    expect(() => readers.elements({ elements: [{ ...page, ...extra }] })).toThrow()
+  const read = (...elements: unknown[]) => readers.elements({ ...answers.elements, elements })
+  for (const extra of [{ width: -1 }, { y: NaN }, { fill: 'url(https://example.org)' }, { room: { width: 'wide' } }, { room: { pads: [1, 2] } }]) {
+    expect(() => read({ ...page, ...extra })).toThrow()
   }
-  expect(() => readers.elements({ elements: [title, page] })).toThrow()
-  expect(readers.elements({ elements: [] }).elements).toEqual([])
+  expect(() => read(title, page)).toThrow()
+  expect(read().elements).toEqual([])
 })

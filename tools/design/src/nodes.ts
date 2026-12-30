@@ -108,10 +108,12 @@ const within = (inner: Span, outer: Span) => inner.from >= outer.from && inner.t
 /** A piece of a text that becomes another. `moved` is the element whose letters came here. */
 interface Change extends Span { readonly text: string; readonly moved?: Element }
 
+/** Drawings by the name of their facts. */
+export type Drawings = ReadonlyMap<string, Drawn>
 /** Who says how the texts look, for those who have it. */
-interface Seen { readonly values: Values | undefined; readonly drawn: Drawn | undefined }
+interface Seen { readonly values: Values | undefined; readonly drawings: Drawings }
 
-function changesOf(texts: Texts, edit: SheetEdit, { values, drawn }: Seen): readonly { readonly text: string; readonly changes: readonly Change[] }[] {
+function changesOf(texts: Texts, edit: SheetEdit, { values, drawings }: Seen): readonly { readonly text: string; readonly changes: readonly Change[] }[] {
   const element = (name: string) => {
     const { text, e = refuse(`${name} is a whole text; name an element of it, such as ${name}/e1`) } = find(texts, name)
     // The parser closes a form in a table where it opens, so there is no telling what a change of it would touch.
@@ -137,9 +139,9 @@ function changesOf(texts: Texts, edit: SheetEdit, { values, drawn }: Seen): read
     return [{ text, changes: [{ from: e.from, to: e.to, text: '' }, { from: at, to: at, text: texts.get(text)!.source.slice(e.from, e.to), moved: e }].sort((a, b) => a.from - b.from || a.to - b.to) }]
   }
   if ('give' in edit) {
-    const { text, e } = element(edit.of), how = drawn ? saidOf(edit.give, edit.of, drawn) : refuse('how a thing is moved or widened depends on how it lies; send the facts of its drawing along')
+    const { text, e } = element(edit.of), drawn = drawings.get(edit.facts)!, how = saidOf(edit.give, edit.of, drawn)
     if (edit.every && !texts.has(e.tag)) refuse(`${edit.of} is a ${e.tag}, which is not a part; leave "every" out`)
-    const pieces = 'why' in how ? refuse(how.why) : given(texts, text, e, { edit, said: how.said, width: readFrame(drawn!.frame)!.width })
+    const pieces = 'why' in how ? refuse(how.why) : given(texts, text, e, { edit, said: how.said, width: readFrame(drawn.frame)!.width })
     if ('why' in pieces) return refuse(pieces.why)
     return [...pieces].map(([text, all]) => ({ text, changes: all.toSorted((a, b) => a.from - b.from) }))
   }
@@ -294,14 +296,14 @@ export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { 
  * own markup, such as its body tag.
  *
  * `values` are those of the names in these texts, for what a refusal tells, and
- * `drawn` is the drawing in which somebody was given something by hand.
+ * `drawings` has every one that a change names.
  */
-export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[], values?: Values, drawn?: Drawn): Edited {
+export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[], values?: Values, drawings: Drawings = new Map()): Edited {
   const begin = (part: string | undefined, source: string): Version => { const text = textOf(source, part); return { ...text, part, left: elementsIn(text.tree, part) } }
   const begun = new Map([[SHEET, begin(undefined, sheet)], ...parts.map(({ name, text }) => [name, begin(name, text)] as const)]), texts = new Map(begun), moved = new Set<string>()
   for (const [i, one] of edits.entries()) {
     try {
-      for (const { text, changes } of changesOf(texts, one, { values, drawn })) {
+      for (const { text, changes } of changesOf(texts, one, { values, drawings })) {
         texts.set(text, applied(texts.get(text)!, changes))
         for (const c of changes) if (c.moved) moved.add(c.moved.mark)
       }

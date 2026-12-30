@@ -188,6 +188,12 @@ let state studio asked =
 
 let latest studio asked = Result.to_option (current studio asked)
 
+(* One that lacks a font is not among those that are kept, so the latest is asked first. *)
+let by_engine studio asked ~engine ~until = match latest studio asked with
+  | Some made when String.equal made.maker.engine engine -> Ok made
+  | Some { maker; drawn = _ } -> made studio asked ~by:(Some { maker with engine }) ~fetch:true ~until
+  | None -> make studio asked ~fetch:true ~until
+
 let frame ?db studio asked name =
   match current ?db studio asked with
   | Error _ -> None

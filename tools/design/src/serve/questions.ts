@@ -114,7 +114,7 @@ const given = some(record<Given>({
   weight: maybe(between(1, 1000)), lead: maybe(between(0, 10)), tracking: maybe(between(-1, 10)), align: maybe(one('start', 'center', 'end')),
 }))
 const always: Read<true> = (value, at) => value === true || wrong(at, 'has to be true, or not there')
-const give = record<Extract<SheetEdit, { give: Given }>>({ give: given, of: text, every: maybe(always), only: maybe(some(record<Widths>({ from: maybe(px), below: maybe(px) }))) })
+const give = record<Extract<SheetEdit, { give: Given }>>({ give: given, of: text, facts: sha, every: maybe(always), only: maybe(some(record<Widths>({ from: maybe(px), below: maybe(px) }))) })
 const edit: Read<SheetEdit> = (value, at) => (has(value, 'put') ? put : has(value, 'move') ? move : has(value, 'remove') ? remove : has(value, 'give') ? give : swap)(value, at)
 const edits = list(edit)
 export const readEdits = (value: unknown): readonly SheetEdit[] => edits(value, 'edits')
@@ -149,7 +149,7 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
   edit: record<EditSheet>({
-    ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits, decided: maybe(record<NonNullable<EditSheet['decided']>>({ foundation, order: list(text) })), facts: maybe(sha),
+    ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits, decided: maybe(record<NonNullable<EditSheet['decided']>>({ foundation, order: list(text) })),
   }),
   try: record<Try>({ ask: one('try'), draft, frame: text, facts: sha, edits }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),

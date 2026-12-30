@@ -83,7 +83,7 @@ const kindOf = (body: Record<string, unknown>) => (body.arguments as { action?: 
 // The sample heading is at y=28. Our scrolled page puts a pin at y=550.
 const elements = answers.elements.elements.map(box => ({ ...box, y: box.y + 510 }))
 const [root, title] = elements
-const measured = (boxes: readonly unknown[] = elements) => Response.json({ status: 'confirmed', result: { elements: boxes } })
+const measured = (boxes: readonly unknown[] = elements) => Response.json({ status: 'confirmed', result: { ...answers.elements, elements: boxes } })
 const box = () => document.querySelector<HTMLElement>('.db-selection-box:not([data-over])')
 
 function animationFrames() {

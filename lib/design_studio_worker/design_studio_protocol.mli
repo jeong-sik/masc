@@ -30,12 +30,19 @@ val element : sheet:string -> parts:Words.part list -> string -> (string * strin
 
 type where = Before | After | First | Last
 
+(** The screens from so many px on, and those below so many. *)
+type widths = { from : int option; below : int option }
+
 type edit =
   | Swap of { inside : string option; old : string; new_ : string }
       (** Exact text that stands once in an element, in a part or in the whole sheet. *)
   | Put of { markup : string; where : where; beside : string }
   | Move of { mark : string; where : where; beside : string }
   | Remove of string
+  | Give of { given : Yojson.Safe.t; mark : string; facts : string; every : bool; only : widths option }
+      (** What a person gave an element by hand: [Given] in [protocol.ts]. The engine alone reads it, and refuses what it
+          does not know. [facts] are those of the drawing that the person had before them. With [every], the part that
+          stands there has it at all of its places. Without [only], it holds on every screen. *)
 
 val where_text : where -> string
 
@@ -114,6 +121,11 @@ val measurements : (string list * Yojson.Safe.t) Argument_shape.t
 val measured : facts:string -> (string list * Yojson.Safe.t) question
 (** The marks of all that was measured in a drawing, in the order of the page, and the answer as it was sent, for
     whoever points at it. *)
+
+val trial : Yojson.Safe.t Argument_shape.t
+val tried : draft -> frame:string -> facts:string -> edit list -> Yojson.Safe.t question
+(** What the page comes to at this frame with these edits: its picture, and what was measured in it. Each element has
+    the mark that it has in the draft. [facts] are those of the draft at this frame. Nothing but the picture is kept. *)
 
 type picture = {
   bytes : string;

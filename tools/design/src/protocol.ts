@@ -145,8 +145,9 @@ export type SheetEdit =
   /**
    * `of` is a mark of the drawing. Where a part stands, that place of it alone is given this, or the part itself with `every`.
    * What lies inside a part is the same at every place of it. It holds on all screens, or on some widths `only`.
+   * `facts` are those of the drawing that the person had before them: how a thing is moved or widened depends on how it lies.
    */
-  | { readonly give: Given; readonly of: string; readonly every?: true; readonly only?: Widths }
+  | { readonly give: Given; readonly of: string; readonly facts: Sha; readonly every?: true; readonly only?: Widths }
 /** Without an edit the texts come back as they are, and every mark stands for itself. */
 export interface EditSheet {
   readonly ask: 'edit'
@@ -159,8 +160,6 @@ export interface EditSheet {
    * there is none, and where its names cannot be put in order.
    */
   readonly decided?: Required<Pick<Draft, 'foundation' | 'order'>>
-  /** The drawing that somebody has before them when they `give` something: how a thing is moved or widened depends on how it lies. */
-  readonly facts?: Sha
 }
 
 /** What the page comes to at one frame with these changes. Nothing is kept but the picture. */
@@ -168,6 +167,7 @@ export interface Try {
   readonly ask: 'try'
   readonly draft: Draft
   readonly frame: string
+  /** Of the draft as it is, at this frame. */
   readonly facts: Sha
   readonly edits: readonly SheetEdit[]
 }
@@ -416,7 +416,7 @@ export interface Answers {
     readonly edited: readonly string[]
   }
   /** The marks are those of the draft that was given, also where a change moved something. What a change adds has none of them, and is left out. */
-  readonly try: { readonly picture: Sha; readonly width: number; readonly height: number; readonly elements: readonly MeasuredElement[] }
+  readonly try: Measurements & { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
   readonly draw: Drawn
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }

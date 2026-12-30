@@ -16,32 +16,41 @@ const facts = (all: Readonly<Record<string, { readonly tag: string; readonly dis
 test('what a person gives leaves every letter of the author, and is said once however often it is given', async t => {
   const { told, hello, kept, drawn } = await start(t)
   await hello()
-  const page = '<!doctype html>\n<html><head><meta charset="utf-8"></head><body>\n<h1 style="color:red">느린빵</h1>\n<p>하루 60개</p></body></html>', shared = { ask: 'edit', sheet: await kept.put(page), parts: [], facts: await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'p' } })) } as const
-  const first = { moved: { x: 4, y: 0 }, opacity: 0.5 }, second = { radius: 8 }
-  const once = await told({ ...shared, edits: [{ give: first, of: 'e1' }, { give: second, of: 'e2' }] })
-  const often = await told({ ...shared, edits: [{ give: { moved: { x: 90, y: 9 } }, of: 'e1' }, { give: { radius: 2 }, of: 'e2' }, { give: { opacity: 0 }, of: 'e1' }, { give: first, of: 'e1' }, { give: second, of: 'e2' }] })
+  const page = '<!doctype html>\n<html><head><meta charset="utf-8"></head><body>\n<h1 style="color:red">느린빵</h1>\n<p>하루 60개</p></body></html>', shared = { ask: 'edit', sheet: await kept.put(page), parts: [] } as const
+  const seen = await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'p' } })), by = (give: Given, of: string): SheetEdit => ({ give, of, facts: seen }), first = { moved: { x: 4, y: 0 }, opacity: 0.5 }, second = { radius: 8 }
+  const once = await told({ ...shared, edits: [by(first, 'e1'), by(second, 'e2')] })
+  const often = await told({ ...shared, edits: [by({ moved: { x: 90, y: 9 } }, 'e1'), by({ radius: 2 }, 'e2'), by({ opacity: 0 }, 'e1'), by(first, 'e1'), by(second, 'e2')] })
   assert.equal(once.sheet.replace(/<style data-by-hand>[^]*?<\/style>/, '').replace(/ data-by-hand="[^"]*"/g, ''), page)
   assert.equal(often.sheet, once.sheet)
   assert.deepEqual([once.marks, once.edited], [[['e1', 'e1'], ['e2', 'e2']], ['<style>', 'e1', 'e2']])
 })
 
+test('what was given to an element that is gone comes to no other one', async t => {
+  const { told, hello, kept, drawn } = await start(t)
+  await hello()
+  const facts_ = await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'p' } })), sheet = await kept.put('<h1>느린빵</h1>\n<p>하루 60개</p>')
+  const made = await told({ ask: 'edit', sheet, parts: [], edits: [{ give: { radius: 9 }, of: 'e2', facts: facts_ }, { remove: 'e2' }, { give: { opacity: 0.5 }, of: 'e1', facts: facts_ }] })
+  assert.match(made.sheet, /opacity/)
+  assert.doesNotMatch(made.sheet, /border-radius/)
+})
+
 test('what cannot be given is refused, and nothing is changed', async t => {
   const { ask, hello, kept, drawn } = await start(t)
   await hello()
-  const sheet = await kept.put('<h1>느린 <b>빵</b></h1>'), seen = await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'b', display: 'inline' } }))
-  const whyNot = async (edit: SheetEdit, drawing: { readonly facts?: string } = { facts: seen }) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [edit], ...drawing }); return 'no' in answer ? answer.no.why : 'made' }
+  const sheet = await kept.put('<h1>느린 <b>빵</b></h1>'), seen = await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'b', display: 'inline' } })), by = (give: Given, of: string): SheetEdit => ({ give, of, facts: seen })
+  const whyNot = async (edit: object) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [edit] }); return 'no' in answer ? answer.no.why : 'made' }
   const refused: readonly SheetEdit[] = [
     // A line of words gives nobody a width, and what sets nothing beside each other has no gap.
-    { give: { width: 40 }, of: 'e2' }, { give: { gap: 4 }, of: 'e1' },
+    by({ width: 40 }, 'e2'), by({ gap: 4 }, 'e1'),
     // Of a foundation only a colour is a colour, and only a size of letters is one.
-    { give: { ink: 'text.gap' }, of: 'e1' }, { give: { ground: 'red' }, of: 'e1' }, { give: { size: 'ink' }, of: 'e1' },
+    by({ ink: 'text.gap' }, 'e1'), by({ ground: 'red' }, 'e1'), by({ size: 'ink' }, 'e1'),
     // Only a part stands at several places.
-    { give: { opacity: 1 }, of: 'e1', every: true }, { give: { opacity: 1 }, of: 'e9' },
+    { give: { opacity: 1 }, of: 'e1', facts: seen, every: true }, by({ opacity: 1 }, 'e9'),
   ]
   for (const edit of refused) assert.equal(await whyNot(edit), 'not_applied', JSON.stringify(edit))
-  for (const edit of [{ give: {}, of: 'e1' }, { give: { opacity: 2 }, of: 'e1' }, { give: { opacity: 1 }, of: 'e1', only: {} }] satisfies SheetEdit[]) assert.equal(await whyNot(edit), 'bad_question', JSON.stringify(edit))
-  assert.equal(await whyNot({ give: { opacity: 1 }, of: 'e1' }, {}), 'not_applied', 'without the drawing nobody knows how it lies')
-  assert.equal(await whyNot({ give: { opacity: 1 }, of: 'e1' }), 'made')
+  // Nobody knows how a thing is widened without the drawing in which it lies.
+  for (const edit of [by({}, 'e1'), by({ opacity: 2 }, 'e1'), { ...by({ opacity: 1 }, 'e1'), only: {} }, { give: { opacity: 1 }, of: 'e1' }]) assert.equal(await whyNot(edit), 'bad_question', JSON.stringify(edit))
+  assert.equal(await whyNot(by({ opacity: 1 }, 'e1')), 'made')
 })
 
 const PAGE = `<!doctype html>
@@ -91,7 +100,7 @@ test('an element comes out as a person gave it, whatever its author wrote', PATI
     row: { gap: 20, radius: 6, opacity: 0.5 }, grows: { width: 'hug' }, firm: { width: 'fill', ground: 'crust' }, plain: { width: 72, pads: [2, 10, 4, 12] },
     tall: { height: 'fill', width: 90 }, narrow: { width: 'fill', align: 'end' }, cell: { width: 44, height: 20 }, other: { width: 'hug' }, late: { height: 50 }, thin: { width: 120 },
   }
-  const edits = Object.entries(given).map(([name, give]): SheetEdit => ({ give, of: markOf(name) })), tried = await told({ ask: 'try', draft: page, frame: '390', facts: seen, edits }), after = finder(tried.elements)
+  const edits = Object.entries(given).map(([name, give]): SheetEdit => ({ give, of: markOf(name), facts: seen })), tried = await told({ ask: 'try', draft: page, frame: '390', facts: seen, edits }), after = finder(tried.elements)
   for (const [name, { moved, width, height, ...others }] of Object.entries(given)) {
     const was = before(name), is = after(name)
     if (moved) { near(is.x, was.x + moved.x, `x of ${name}`); near(is.y, was.y + moved.y, `y of ${name}`) }
@@ -111,12 +120,12 @@ test('an element comes out as a person gave it, whatever its author wrote', PATI
   assert.deepEqual([firm.fill, firm.ground, after('word').font?.ink], ['#8a4b1f', 'crust', '#aa0000'])
 
   // What was tried is what comes of it.
-  const made = await told({ ask: 'edit', sheet: page.sheet, parts: [], edits, facts: seen })
+  const made = await told({ ask: 'edit', sheet: page.sheet, parts: [], edits })
   assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, ...await draft(made.sheet) }) })).elements, tried.elements)
   assert.ok(await drawn.get(tried.picture))
 
   // An element keeps its mark while something is tried, also behind something new.
-  const behind = finder((await told({ ask: 'try', draft: page, frame: '390', facts: seen, edits: [{ put: '<p>오늘은 쉽니다</p>', where: 'before', of: markOf('title') }, { give: { size: 'title.size' }, of: markOf('title') }] })).elements)('title')
+  const behind = finder((await told({ ask: 'try', draft: page, frame: '390', facts: seen, edits: [{ put: '<p>오늘은 쉽니다</p>', where: 'before', of: markOf('title') }, { give: { size: 'title.size' }, of: markOf('title'), facts: seen }] })).elements)('title')
   assert.deepEqual([behind.label, behind.font?.size, behind.font?.named?.size], ['느린빵', 31, 'title.size'])
   assert.ok(behind.y > before('title').y)
 })
@@ -130,8 +139,8 @@ test('a part is given something at one of its places or at all of them, and a pa
     return Promise.all(frames.map(async ({ facts }) => { const { elements } = await told({ ask: 'measured', facts }); return { facts, of: (mark: string) => elements.find(e => e.mark === mark) ?? assert.fail(`${mark} is not there`) } }))
   }
   const [phone] = await look(page), all = (n: number) => [n, n, n, n] as const
-  const { sheet, parts } = await told({ ask: 'edit', sheet: page.sheet, parts: page.parts, facts: phone!.facts, edits: [
-    { give: { pads: all(10), radius: 3 }, of: 'e2', every: true }, { give: { pads: all(30) }, of: 'e2' }, { give: { opacity: 0.5 }, of: 'e3', only: { from: 1440 } }, { give: { weight: 700 }, of: 'e3/e2' },
+  const { facts } = phone!, { sheet, parts } = await told({ ask: 'edit', sheet: page.sheet, parts: page.parts, edits: [
+    { give: { pads: all(10), radius: 3 }, of: 'e2', facts, every: true }, { give: { pads: all(30) }, of: 'e2', facts }, { give: { opacity: 0.5 }, of: 'e3', facts, only: { from: 1440 } }, { give: { weight: 700 }, of: 'e3/e2', facts },
   ] })
   const after = await look({ ...page, sheet: await kept.put(sheet), parts: await Promise.all(parts.map(async ({ name, text }) => ({ name, text: await kept.put(text) }))) })
   for (const { of } of after) {

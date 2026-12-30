@@ -351,22 +351,45 @@ const UnreadShape: WireSchema<Unread> = Schema.Struct({ sha: Sha, say: Schema.No
 // Only these two patterns and measured hex colours can reach a swatch.
 const Paint = Schema.String.pipe(Schema.pattern(/^(?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|gradient|picture)$/i))
 const Length = Schema.Finite.pipe(Schema.nonNegative())
+const Along = Schema.Literal('row', 'column', 'grid')
+/** What decides a side of an element: its own number, what it holds, the room that it lies in, or a share of the room that is left. */
+const Side = Schema.Literal('fixed', 'hug', 'fill', 'share')
+/** How an element takes the room that it has. A line of a text has no sides of its own, and `among` says what sets it beside others. */
+const RoomShape = Schema.Struct({
+  width: Schema.optional(Side), height: Schema.optional(Side), free: Schema.optional(Schema.Boolean), among: Schema.optional(Along),
+  /** At the top, the right, the bottom and the left. */
+  pads: Schema.optional(Schema.Array(Schema.Finite).pipe(Schema.filter<readonly number[]>(pads => pads.length === 4 || 'an element has four sides'))),
+  radius: Schema.optional(Length), opacity: Schema.optional(Schema.Finite.pipe(Schema.between(0, 1))),
+  sets: Schema.optional(Schema.Struct({ as: Along, gap: Length })),
+})
 const ElementShape = Schema.Struct({
   mark: Schema.NonEmptyString, tag: Schema.NonEmptyString, label: Schema.String, part: Schema.optional(Schema.NonEmptyString),
   around: Schema.optional(Schema.NonNegativeInt),
   x: Schema.Finite, y: Schema.Finite, width: Length, height: Length, fill: Schema.optional(Paint),
+  /** The name that the foundation has for its ground, when it wears that one. */
+  ground: Schema.optional(Schema.NonEmptyString),
   font: Schema.optional(Schema.Struct({
     family: Schema.NonEmptyString, size: Length, weight: Length, style: Schema.optional(Schema.NonEmptyString),
     ink: Schema.optional(Paint),
+    named: Schema.optional(Schema.Struct({ size: Schema.optional(Schema.NonEmptyString), ink: Schema.optional(Schema.NonEmptyString) })),
+    lead: Schema.optional(Length), tracking: Schema.optional(Schema.Finite), align: Schema.optional(Schema.NonEmptyString),
   })),
+  room: Schema.optional(RoomShape),
 })
 /** `around` is the place in the list of the box that this one lies in. */
 export type MeasuredElement = typeof ElementShape.Type
-const MeasuredShape = Schema.Struct({
+const measuredFields = {
   // An element comes after what it lies in, so that the way outwards has an end.
   elements: Schema.Array(ElementShape).pipe(Schema.filter<readonly MeasuredElement[]>(elements =>
     elements.every(({ around }, place) => around === undefined || around < place) || 'an element comes before what it lies in')),
-})
+  /** What the foundation has for whoever changes an element. */
+  colours: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, is: Schema.String.pipe(Schema.pattern(/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i)) })),
+  sizes: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, px: Length })),
+}
+const MeasuredShape = Schema.Struct(measuredFields)
+/** A draft as it would be with what a person changes in it, before anybody keeps that. */
+const TriedShape = Schema.Struct({ ...measuredFields, picture: Sha, width: Schema.Positive, height: Schema.Positive })
+const KeptByHandShape = Schema.Struct({ draft: FromOne, from: FromOne, state: Schema.Literal('drawn', 'drawing', 'not_drawn') })
 const SourceLinks = Schema.Struct({
   revision: Schema.NonNegativeInt,
   view: Schema.optional(Schema.NonEmptyString),
@@ -464,6 +487,8 @@ export interface Results {
   readonly foundation: FoundationView
   readonly mix_preview: MixPreview
   readonly mix_apply: MixApplied
+  readonly hand_preview: typeof TriedShape.Type
+  readonly hand_apply: typeof KeptByHandShape.Type
   readonly check_case: typeof CaseResult.Type
   readonly pin: Pin
   readonly unpin: null
@@ -488,6 +513,8 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   foundation: Schema.decodeUnknownSync(FoundationShape),
   mix_preview: Schema.decodeUnknownSync(MixPreviewShape),
   mix_apply: Schema.decodeUnknownSync(MixAppliedShape),
+  hand_preview: Schema.decodeUnknownSync(TriedShape),
+  hand_apply: Schema.decodeUnknownSync(KeptByHandShape),
   check_case: Schema.decodeUnknownSync(CaseResult),
   pin: Schema.decodeUnknownSync(PinShape),
   unpin: () => null,

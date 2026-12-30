@@ -10,6 +10,7 @@ export const BY_HAND = 'data-by-hand'
 // Of declarations that are important, those in a layer win over those in none.
 const LAYER = '@layer by-hand'
 
+const NAMED = new RegExp(`^\\[${BY_HAND}~="([^"]*)"\\]`)
 const FROM = /^\(width >= ([\d.]+)px\)$/, BELOW = /^\(width < ([\d.]+)px\)$/, AND = ' and '
 /** The screens that a rule is for, as a condition of CSS. */
 export const mediaOf = ({ from, below }: Widths): string => `@media ${[...(from === undefined ? [] : [`(width >= ${from}px)`]), ...(below === undefined ? [] : [`(width < ${below}px)`])].join(AND)}`
@@ -39,10 +40,12 @@ const inCss = ({ under, selector, sets }: Rule): string =>
 /**
  * The sheet with this said for a selector: for all screens, or for some widths
  * `only`. What was said for the widths of others stays, but not where it would
- * hide from the person at `width` what they just did for all.
+ * hide from the person at `width` what they just did for all. `names` are those
+ * that elements have. What was said for one that is gone goes as well.
  */
-export function withSaid(css: string, selector: string, said: Said, only: Widths | undefined, width: number): string {
-  const under = only ? [mediaOf(only)] : [], isIts = (rule: Rule) => rule.selector === selector && rule.under.join() === under.join(), all = rulesOf(css), now = Object.entries(said)
+export function withSaid(css: string, selector: string, said: Said, only: Widths | undefined, width: number, names: readonly string[]): string {
+  const under = only ? [mediaOf(only)] : [], isIts = (rule: Rule) => rule.selector === selector && rule.under.join() === under.join(), now = Object.entries(said)
+  const all = rulesOf(css).filter(rule => { const name = NAMED.exec(rule.selector)?.[1]; return name === undefined || names.includes(name) })
   const left = (rule: Rule): Rule => ({ ...rule, sets: new Map([...rule.sets].filter(([property]) => !Object.hasOwn(said, property))) })
   const its: Rule = { under, selector, sets: new Map([...left(all.find(isIts) ?? { under, selector, sets: new Map() }).sets, ...now.flatMap(([property, value]) => (value === undefined ? [] : [[property, `${value} !important`] as const]))]) }
   // Of two that meet at some width, the one that was said last wins. What is said for all screens has nothing to meet, and stays in its place.

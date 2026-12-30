@@ -75,5 +75,9 @@ val comes_first : t -> (unit -> 'a) -> 'a
 val latest : t -> asked -> made option
 (** The drawing currently on record, without starting a render. *)
 
+val by_engine : t -> asked -> engine:string -> until:unit Eio.Promise.t Lazy.t -> (made, trouble) result
+(** The one by this engine, which draws it when another one did. An older engine measured less, so whoever goes on from
+    its measurements needs new ones. *)
+
 val file : t -> string -> (string, string) result
 (** The bytes of something that a drawing names. *)

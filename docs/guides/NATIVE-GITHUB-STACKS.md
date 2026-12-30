@@ -179,7 +179,7 @@ A worker run started by an event does not wait for an API quota. When a read
 during admission meets one, the run records `rate_limited` with the server's
 `retry_at`, requests no merge and exits with status 75. Nothing is lost:
 [`approval-merge-sweep.yml`](../../.github/workflows/approval-merge-sweep.yml)
-runs every 30 minutes, reads the open pull requests with one GraphQL walk and
+runs every 10 minutes, reads the open pull requests with one GraphQL walk and
 runs the same worker on every scope that satisfies `REQUIRED_APPROVALS` at its
 current head and that is still open. The sweep decides nothing about merging;
 admission stays in the worker. It skips a pull request with an auto-merge
@@ -205,7 +205,7 @@ approved and ready (`ready` and `select` in
 quota, or failed on a transient GitHub answer such as "Base branch was
 modified", therefore needs no follow-up. A refusal with a lasting reason, such
 as a failing required check on a native stack, comes back at every sweep until
-that reason is fixed. The sweep is scheduled every 30 minutes, and GitHub can
+that reason is fixed. The sweep is scheduled every 10 minutes, and GitHub can
 start a scheduled run late or, under heavy load, drop it. To recheck an
 existing PR (any stack member) sooner, dispatch the worker by hand:
 

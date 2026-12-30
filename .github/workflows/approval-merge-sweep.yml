@@ -7,8 +7,10 @@ name: Approval merge sweep
 # D1). It runs no build and no test.
 on:
   schedule:
-    # The half-hour interval of the main build, 15 minutes apart from it.
-    - cron: '22,52 * * * *'
+    # Every 10 minutes since 2026-12-30 (operator decision). When the checks of
+    # an approved pull request end last, no event follows them, so it waits for
+    # this sweep: 8.4 minutes at the median of 138 at the half-hour interval.
+    - cron: '2,12,22,32,42,52 * * * *'
   workflow_dispatch:
     # The quota re-dispatch from the worker rides these inputs (#52140): the
     # dispatch API rejects inputs the target workflow does not declare, so
@@ -42,7 +44,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     # The script starts no worker after 20 minutes and one worker run is cut at
-    # 5, so a sweep ends before the next one is due.
+    # 5. The next sweep waits for one that takes longer than the interval.
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

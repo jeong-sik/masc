@@ -33,7 +33,8 @@ OCaml via `ExtrOcamlBasic`.
   3. Zero occurrences of `Obj.magic` in extracted `.ml` / `.mli`.
   4. Extracted `.mli` and `.ml` compile cleanly under MASC's root `dune`
      warning flags (`-w +4+32+69 -w +33+37 -warn-error +a`).
-  5. Fresh extraction matches the committed `lib/...` files byte for byte.
+  5. The committed `lib/...` files are the freshly extracted code: both parse to
+     the same syntax tree. Line breaks, spacing and comments may differ.
 
   Four suites are checked at a time. The decision modules come first: each
   reads only its own folder. The compositions follow one after another in

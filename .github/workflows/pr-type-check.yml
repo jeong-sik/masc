@@ -958,8 +958,8 @@ jobs:
           SINCE: ${{ needs.changes.outputs.rocq_since }}
         run: git fetch -q --depth=1 origin "$SINCE"
 
-      # Verify the Rocq proof suites under proofs/ and check byte-for-byte
-      # parity with their committed OCaml extractions under lib/. The
+      # Verify the Rocq proof suites under proofs/ and check that their
+      # committed OCaml extractions under lib/ are the code they extract to. The
       # verifier uses the same pinned image for local Docker runs and CI.
       # Two pull requests can each prove their own part and not hold together,
       # so main-minimal-build.yml proves the whole set after they merge.

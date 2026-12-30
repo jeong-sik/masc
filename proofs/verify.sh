@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verify every Rocq proof suite under proofs/ and check byte-for-byte parity
-# with the committed OCaml extractions under lib/.
+# Verify every Rocq proof suite under proofs/ and check that the committed OCaml
+# extractions under lib/ are the code the proofs extract to.
 #
 # Usage:
 #   bash proofs/verify.sh          # check proofs, axioms, Obj.magic, warnings, and diff
@@ -257,6 +257,40 @@ prove_composition() {
   rocq_compile "${load_path[@]}" Composition.v
 }
 
+# Rocq emits doc comments that can wrap differently across platforms. Disable
+# docstring attachment in the compiler lexer so comparisons preserve literals
+# and explicit attributes without comparing the generated documentation.
+build_syntax_tree() (
+  local build_dir
+  build_dir="$(mktemp -d)"
+  trap 'rm -rf "$build_dir"' EXIT
+  cd "$build_dir"
+  cat > syntax_tree.ml <<'OCAML'
+let () =
+  let path = Sys.argv.(1) in
+  Lexer.handle_docstrings := false;
+  Clflags.locations := false;
+  Warnings.parse_options false "-a" |> ignore;
+  try
+    In_channel.with_open_bin path (fun input ->
+      let lexbuf = Lexing.from_channel input in
+      Location.init lexbuf path;
+      if Filename.check_suffix path ".mli" then
+        Printast.interface Format.std_formatter (Parse.interface lexbuf)
+      else
+        Printast.implementation Format.std_formatter (Parse.implementation lexbuf));
+    Format.pp_print_flush Format.std_formatter ()
+  with error ->
+    Location.report_exception Format.err_formatter error;
+    exit 1
+OCAML
+  ocamlopt -I +compiler-libs ocamlcommon.cmxa syntax_tree.ml -o "$WORK/syntax_tree"
+)
+
+syntax_tree() {
+  "$WORK/syntax_tree" "$1" 2>&1
+}
+
 check_suite() {
   enter_suite "$1"
   use_load_path
@@ -290,24 +324,36 @@ check_suite() {
   ocamlopt -w +4+32+69 -w +33+37 -warn-error +a -c "${base}.mli" "${base}.ml"
 
   # 5. Regeneration is deferred until all suites pass.
-  local comparison=byte-identical
+  local comparison="same code as committed" committed expected found
   if [[ "$BLESS" -eq 1 ]]; then
     comparison="ready for regeneration"
   else
     for ext in mli ml; do
-      local committed="$ROOT/$target_dir/$base.$ext"
+      committed="$ROOT/$target_dir/$base.$ext"
       if [[ ! -f "$committed" ]]; then
         echo "ERROR: missing committed extraction ${target_dir}/${base}.${ext} (run bash proofs/verify.sh --bless)" >&2
         exit 1
       fi
-      diff -u "$committed" "$base.$ext"
+      if ! expected="$(syntax_tree "$committed")"; then
+        printf '%s\n' "$expected" >&2
+        echo "ERROR: ${target_dir}/${base}.${ext} is not OCaml" >&2
+        exit 1
+      fi
+      found="$(syntax_tree "$base.$ext")"
+      if [[ "$expected" != "$found" ]]; then
+        diff -u -w "$committed" "$base.$ext" || true
+        echo "ERROR: ${target_dir}/${base}.${ext} is not the extracted code (run bash proofs/verify.sh --bless)" >&2
+        exit 1
+      fi
+      # The report publishes the committed file, now known to be this code.
+      cp "$committed" "$base.$ext"
     done
   fi
 
   echo "OK: $proof_dir ($total/$total declarations closed, $expected_theorems listed, 0 Obj.magic, warnings clean, $comparison)"
 }
 
-export -f enter_suite rocq_compile use_load_path prove_decision check_suite
+export -f enter_suite rocq_compile use_load_path prove_decision syntax_tree check_suite
 
 # A decision module reads only its own folder. A composition may use every
 # composition registered before it, so these go one after another. What is
@@ -319,6 +365,9 @@ while IFS= read -r spec <&3; do
   (prove_composition "$spec")
 done 3< "$WORK/prove_composition"
 echo "=== Checking assumptions and extractions ==="
+if [[ "$BLESS" == 0 && -s "$WORK/check_suite" ]]; then
+  build_syntax_tree
+fi
 side_by_side check_suite
 
 if [[ "$BLESS" -eq 1 ]]; then

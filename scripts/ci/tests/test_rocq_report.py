@@ -189,7 +189,8 @@ class VerificationReportTest(unittest.TestCase):
             shutil.copyfile(ROOT / name, self.root / name)
         directory = self.root / "proofs/sample"
         (directory / "Sample.v").write_text(
-            "Definition accept (n : bool) := n.\n"
+            "Definition marker : bool := true.\n"
+            "Definition accept (n : bool) := if marker then n else false.\n"
             "Example ordinary : True := I.\n"
             "Class Label (A : Type) := name : A.\n"
             "#[global] Instance enabled : Label bool := true.\n"
@@ -202,6 +203,7 @@ class VerificationReportTest(unittest.TestCase):
             "Print Assumptions ok.\nPrint Assumptions other.\n")
         (directory / "Extract.v").write_text(
             "From Stdlib Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
+            'Extract Inlined Constant marker => "(String.length {|(**|} = 3)".\n'
             'Extraction "sample_laws.ml" accept.\n')
 
         def verify(*args, success=True):
@@ -236,11 +238,22 @@ class VerificationReportTest(unittest.TestCase):
         self.assertIs(type(receipt["verified_at"]), int)
         self.assertGreater(receipt["verified_at"], 0)
         self.assert_report(
-            receipt, verified_at=receipt["verified_at"], closed=5,
+            receipt, verified_at=receipt["verified_at"], closed=6,
             prover=subprocess.check_output(["rocq", "--version"], text=True).splitlines()[0],
             ocaml=subprocess.check_output(["ocamlopt", "-version"], text=True).splitlines()[0],
         )
         good = target.read_bytes()
+        # The same code, folded elsewhere and with another comment.
+        rewrapped = good.replace(b"let ", b"let\n    ").replace(b"(** val", b"(** the  val")
+        target.write_bytes(rewrapped + b"\n(**)\n")
+        self.assertNotEqual(target.read_bytes(), good)
+        verify()
+        self.assertEqual(json.loads(verify("--json"))["suites"], receipt["suites"])
+        self.assertIn(b"{|(**|}", good)
+        target.write_bytes(good.replace(b"{|(**|}", b"{|(*|}"))
+        verify(success=False)
+        target.write_bytes(b"let let\n")
+        verify(success=False)
         target.write_bytes(good + b"x")
         verify(success=False)
         self.assertEqual(verify("--json", success=False), "")

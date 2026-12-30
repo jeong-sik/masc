@@ -36,8 +36,8 @@ from review_common import (
     sibling,
 )
 
-# The schedule starts a sweep every 30 minutes. No worker starts after this
-# long, so one sweep ends before the next begins.
+# The schedule starts a sweep every 10 minutes, and only one runs at a time. No
+# worker starts after this long, so a long sweep holds back at most a few others.
 SWEEP_SECONDS = 20 * 60
 WORKER_TIMEOUT_SECONDS = 300
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
@@ -369,7 +369,7 @@ def ready(row):
                  review['commit'] is not None and review['commit']['oid'] == row['headRefOid']}
     # A finished check that failed is a merge refusal GitHub has already
     # decided; selecting the pull request again spends a worker run on the
-    # same answer every 30 minutes (#51479 family 1). The checks are read one
+    # same answer at every sweep (#51479 family 1). The checks are read one
     # by one because the rollup's own state also counts a cancelled run as
     # FAILURE, and only the newest run of each name is read because a run a
     # newer run replaced stays in the listing: #53686 was approved, CLEAN and

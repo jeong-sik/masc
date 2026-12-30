@@ -85,7 +85,6 @@ let why_text : Effects.why_not -> string = function
   | Successor_unsupported -> "successor unsupported"
   | Promotion_refused -> "promotion refused"
   | Refused_by_world_memory { reason = (_ : string) } -> "refused by world memory"
-  | Too_many_promotions -> "too many promotions"
 ;;
 
 let removed (plan : Plan.t) =
@@ -712,7 +711,8 @@ let test_promote_to_world_security_boundaries () =
       }
   in
   check int "public-cleared board provenance accepted" 1 (List.length res_public.effects.promotions);
-  (* 3. Per-answer count cap (4), claim/scope/facet bounds, control chars, and secret redaction *)
+  (* 3. Every promotion within the claim/scope/facet bounds is accepted, however many the
+     answer names; control chars are refused and secrets redacted *)
   let res_bounds =
     Plan.of_answer ~keeper ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-bounds"
       { question = asked
@@ -727,23 +727,28 @@ let test_promote_to_world_security_boundaries () =
           ; promo ~claim:"ok 2" ()
           ; promo ~claim:"ok 3" ()
           ; promo ~claim:"ok 4" ()
-          ; promo ~claim:"ok 5 exceeds cap" ()
+          ; promo ~claim:"ok 5" ()
           ]
       ; working_state = Answer.Keep
       }
   in
-  check int "exactly 4 valid promotions accepted" 4 (List.length res_bounds.effects.promotions);
-  let first_claim = (List.hd res_bounds.effects.promotions).claim in
+  let first_claim, other_claims =
+    match res_bounds.effects.promotions with
+    | first :: others ->
+      first.claim, List.map (fun (p : Masc.Librarian_lifecycle.world_promotion) -> p.claim) others
+    | [] -> fail "no promotion was accepted"
+  in
+  check (list string) "every other valid promotion is accepted" [ "ok 2"; "ok 3"; "ok 4"; "ok 5" ]
+    other_claims;
   check bool "secret redacted from promoted claim" false
     (contains_sub ~needle:"SECRETTOKEN1234567890ABCDEFGH" first_claim);
   check bool "redaction marker present in promoted claim" true
     (contains_sub ~needle:"[REDACTED]" first_claim);
-  check refusals "what World Memory does not take, and the fifth promotion"
+  check refusals "what World Memory does not take"
     [ 1, "refused by world memory", None
     ; 2, "refused by world memory", None
     ; 3, "refused by world memory", None
     ; 4, "refused by world memory", None
-    ; 8, "too many promotions", None
     ]
     (not_applied res_bounds);
   (* 4. NUL byte in claim is refused *)
@@ -999,7 +1004,7 @@ let () =
   run "librarian_plan"
     [ ( "ops"
       , [ test_case "add a new claim" `Quick test_add_new
-        ; test_case "promote_to_world security, provenance, caps & secret redaction" `Quick
+        ; test_case "promote_to_world security, provenance, bounds & secret redaction" `Quick
             test_promote_to_world_security_boundaries
         ; test_case "what rests on a private source" `Quick test_rests_on_private
         ; test_case "World Memory judges each promotion" `Quick

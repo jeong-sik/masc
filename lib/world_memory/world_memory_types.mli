@@ -105,12 +105,11 @@ type world_fact =
   ; updated_seq : int
   }
 
-(** Security and resource bounds for World Memory fields and promotion batches. *)
+(** Security and resource bounds for World Memory fields. *)
 val max_scope_bytes : int
 val max_claim_bytes : int
 val max_facet_bytes : int
 val max_facets_per_fact : int
-val max_promotion_batch_size : int
 val max_change_log_summary_bytes : int
 
 (** Decode a scope string: non-empty, at most {!max_scope_bytes}, free of

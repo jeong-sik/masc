@@ -890,25 +890,7 @@ let test_world_memory_red_team_security_hardening () =
     (Masc.World_memory_changes.read_log ~reads_keeper ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
   Unix.unlink db_file;
 
-  (* 4. P0-3: max promotion batch size cap & secret redaction on promoted claims. *)
-  let oversized_batch =
-    List.init (WM_types.max_promotion_batch_size + 1) (fun i ->
-      { Masc.Librarian_lifecycle.source_fact_ids = [ Printf.sprintf "f-%d" i ]
-        ; receipt = None
-      ; scope = "workspace"
-      ; claim = Printf.sprintf "Claim %d" i
-      ; category = Types.Fact
-      ; facets = [ "batch" ]
-      })
-  in
-  (match
-     Masc.World_memory_promotion.apply ~base_path:root ~now:10.0 ~keeper_id:"keeper-a"
-       ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None) oversized_batch
-   with
-   | Error (Masc.World_memory_db.Invalid_state _) -> ()
-   | Ok _ | Error (Masc.World_memory_db.Db_unavailable _) ->
-     fail "expected Invalid_state on oversized promotion batch");
-
+  (* 4. P0-3: secret redaction on promoted claims. *)
   let secret_token = "ghp" ^ "_" ^ "1234567890abcdefghijklmnopqrstuvwxyz" in
   let secret_promo : Masc.Librarian_lifecycle.world_promotion =
     { source_fact_ids = [ "local-secret-1" ]
@@ -1929,7 +1911,7 @@ let test_a_turn_reads_what_its_keeper_may_read () =
     ; receipt = None
     }
   in
-  let size = WM_types.max_promotion_batch_size in
+  let size = 32 in
   for batch = 0 to 6 do
     match
       WM_curator.process_promotions_sync ~base_path ~now:3.0 ~keeper_id:"fleet-scribe"

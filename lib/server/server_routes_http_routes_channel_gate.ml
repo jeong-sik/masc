@@ -555,7 +555,9 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                       Server_discord_in_process_gateway.request_directory_refresh
                         ~sw ~clock
                         ~base_dir:(Mcp_server.workspace_config state).base_path;
-                    respond_json_value_with_cors ~status:`OK request reqd payload
+                    let reply = Gate_connector_binding_request.with_committed_change
+                        ~connector_id:connector_name (Bind bind_request) payload in
+                    respond_json_value_with_cors ~status:`OK request reqd reply
                 | Error error ->
                     respond_json_value_with_cors
                       ~status:(http_status_of_binding_error error)
@@ -586,7 +588,10 @@ let handle_unbind_for_connector request reqd ~connector_name
          in
          let status, response_json =
            match unbind_with_connector connector unbind_request ~actor_name with
-           | Ok payload -> (`OK, payload)
+           | Ok payload ->
+             let reply = Gate_connector_binding_request.with_committed_change
+                 ~connector_id:connector_name (Unbind unbind_request) payload in
+             (`OK, reply)
            | Error error ->
              ( http_status_of_binding_error error
              , Channel_gate.error_json
@@ -609,38 +614,25 @@ let with_rows_connector request reqd ~connector_name run =
          respond_json_value_with_cors ~status:`Not_found request reqd
            (Channel_gate.error_json ("unknown connector: " ^ connector_name)))
 
-(** POST /api/v1/gate/connector/bind?name=<connector>
+let with_binding_target request reqd run =
+  match Uri.query (Uri.of_string request.Httpun.Request.target) with
+  | [ "name", [ raw ] ] when String.trim raw <> "" ->
+      let connector_name = String.trim raw in
+      with_rows_connector request reqd ~connector_name (run ~connector_name)
+  | [] | [ "name", [] ] | [ "name", [ _ ] ] ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "name is required")
+  | _ ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "exactly one connector name is required")
 
-    Generic connector bind.  Dispatches to the registered connector's
-    [bind] function.  Validates keeper existence before binding. *)
 let handle_gate_connector_bind ~sw ~clock state request reqd =
-  let connector_name =
-    query_param request "name"
-    |> Option.map String.trim
-    |> Option.value ~default:""
-  in
-  if connector_name = "" then
-    respond_json_value_with_cors ~status:`Bad_request request reqd
-      (Channel_gate.error_json "name is required")
-  else
-    with_rows_connector request reqd ~connector_name (fun connector ->
-      handle_bind_for_connector ~sw ~clock state request reqd ~connector_name ~connector)
+  with_binding_target request reqd (fun ~connector_name connector ->
+    handle_bind_for_connector ~sw ~clock state request reqd ~connector_name ~connector)
 
-(** POST /api/v1/gate/connector/unbind?name=<connector>
-
-    Generic connector unbind. *)
 let handle_gate_connector_unbind _state request reqd =
-  let connector_name =
-    query_param request "name"
-    |> Option.map String.trim
-    |> Option.value ~default:""
-  in
-  if connector_name = "" then
-    respond_json_value_with_cors ~status:`Bad_request request reqd
-      (Channel_gate.error_json "name is required")
-  else
-    with_rows_connector request reqd ~connector_name (fun connector ->
-      handle_unbind_for_connector request reqd ~connector_name ~connector)
+  with_binding_target request reqd (fun ~connector_name connector ->
+    handle_unbind_for_connector request reqd ~connector_name ~connector)
 
 type slack_app_upsert_request = {
   keeper_name : string;

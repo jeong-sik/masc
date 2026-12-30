@@ -412,17 +412,35 @@ let test_telegram_refusals_say_whose_fault_it_is () =
         let headers =
           Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
         in
-        let post action body =
-          fst
-            (parse_http_response
-               (dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers
-                  ("/api/v1/gate/connector/" ^ action ^ "?name=telegram")))
+        let post ?(query = "name=telegram") action body =
+          parse_http_response
+            (dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers
+               ("/api/v1/gate/connector/" ^ action ^ "?" ^ query))
         in
-        check int "a chat is bound" 200
-          (post "bind" {|{"channel_id":"123","keeper_name":"sol"}|});
+        let owner = {|{"channel_id":"123","keeper_name":"sol"}|} in
+        let confirmed action =
+          let code, answer = post action owner in
+          check int "mutation succeeded" 200 code;
+          let field name = answer |> U.member "binding_change" |> U.member name in
+          check bool "response names the committed mutation and guarded owner" true
+            (field "state" = `String "committed" && field "action" = `String action
+             && field "connector" = `String "telegram" && field "target_kind" = `String "channel"
+             && field "target_id" = `String "123" && field "keeper_name" = `String "sol");
+          answer |> U.member "configured_bindings" |> U.to_list
+        in
+        check int "confirmed row" 1 (List.length (confirmed "bind"));
+        check int "two connector names" 400
+          (fst (post ~query:"name=telegram&name=telegram" "unbind" owner));
         List.iter
-          (fun (label, status, action, body) -> check int label status (post action body))
-          [ ( "the chat belongs to another Keeper by now"
+          (fun (label, status, action, body) ->
+             let code, answer = post action body in
+             check int label status code;
+             check bool "no confirmation on refusal" true (U.member "binding_change" answer = `Null))
+          [ ( "an empty owner must not remove another Keeper's row"
+            , 400, "unbind", {|{"channel_id":"123","keeper_name":""}|} )
+          ; ( "two owners cannot select one"
+            , 400, "unbind", {|{"channel_id":"123","keeper_name":"sol","keeper_name":"luna"}|} )
+          ; ( "the chat belongs to another Keeper by now"
             , 409, "unbind", {|{"channel_id":"123","keeper_name":"luna"}|} )
           ; ( "the row that the list still showed is gone"
             , 404, "unbind", {|{"channel_id":"999","keeper_name":"luna"}|} )
@@ -435,7 +453,10 @@ let test_telegram_refusals_say_whose_fault_it_is () =
           (status |> U.member "configured_bindings" |> U.to_list |> List.length);
         check (list string) "a refusal leaves no audit row" [ "bind" ]
           (status |> U.member "recent_audit" |> U.to_list
-           |> List.map (fun row -> U.member "action" row |> U.to_string)))))
+           |> List.map (fun row -> U.member "action" row |> U.to_string));
+        check int "matching owner removed the row" 0 (List.length (confirmed "unbind"));
+        check int "the removal persisted" 0
+          (Channel_gate_telegram_state.status_json () |> U.member "configured_bindings" |> U.to_list |> List.length))))
 
 let test_slack_apps_routes_require_admin_session () =
   with_temp_base_path (fun env _dir state fx ->

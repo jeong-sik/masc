@@ -4,8 +4,8 @@
     Every connector takes [{"channel_id","keeper_name"}]. Discord also takes a
     target kind ([channel] or [server], with [target_id]) and the row's stance
     ([trigger], [unmentioned]). A connector given a field it does not read is refused here, not
-    ignored. A blank string or [null] reads as absent, as a blank [channel_id]
-    and [keeper_name] always have. *)
+    ignored. An omitted owner permits an unguarded unbind. A supplied owner
+    must be a single nonblank string. *)
 
 type bind_target =
   | Shared_channel of string
@@ -36,3 +36,11 @@ val parse_bind : connector_id:string -> Yojson.Safe.t -> (bind, string) result
 
 val parse_unbind : connector_id:string -> Yojson.Safe.t -> (unbind, string) result
 (** [Error] is the 400 message. An unbind names no stance. *)
+
+type operation = Bind of bind | Unbind of unbind
+
+val with_committed_change :
+  connector_id:string -> operation -> Yojson.Safe.t -> Yojson.Safe.t
+(** Attach the acknowledged operation to the status read after a successful
+    mutation. For an unguarded removal [keeper_name] is null. A later
+    binding read may be unavailable or reflect another change. *)

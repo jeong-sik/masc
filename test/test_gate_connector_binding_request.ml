@@ -134,7 +134,34 @@ let test_discord_bind_checks_snowflakes () =
        {|{"channel_id":" 18446744073709551615 ","keeper_name":"luna","trigger":"user_only:18446744073709551615"}|})
 ;;
 
+let test_persisted_change () =
+  let body = json
+    {|{"target_kind":"server","target_id":"2001","keeper_name":"luna","trigger":"all","unmentioned":"wake"}|} in
+  let request = match Request.parse_bind ~connector_id:discord body with
+    | Error detail -> fail detail
+    | Ok request -> request
+  in
+  let status = `Assoc [ "binding_store_read_ok", `Bool false ] in
+  let reply = Request.with_committed_change ~connector_id:discord (Bind request) status in
+  let field key = Yojson.Safe.Util.(member key (member "binding_change" reply)) in
+  check bool "a committed Discord stance is independent of the subsequent read" true
+    (field "target_kind" = `String "server" && field "target_id" = `String "2001"
+     && field "unmentioned" = `String "wake" && field "trigger" = `String "all"
+     && Yojson.Safe.Util.member "binding_store_read_ok" reply = `Bool false)
+;;
+
 let test_unbind_forms () =
+  List.iter (fun connector_id ->
+    List.iter (fun body ->
+      check bool "an invalid selector is never an unguarded removal" true
+        (Result.is_error (Request.parse_unbind ~connector_id (json body))))
+      [ {|{"channel_id":"C1","keeper_name":null}|}
+      ; {|{"channel_id":"C1","keeper_name":" "}|}
+      ; {|{"channel_id":"C1","keeper":"luna"}|}
+      ; {|{"channel_id":"C1","channel_id":"C2"}|}
+      ; {|{"channel_id":"C1","keeper_name":"luna","keeper_name":null}|}
+      ; {|{"channel_id":"C1","target_kind":null,"target_id":null}|} ])
+    [ "telegram"; discord ];
   check string "shared" "shared C1 (any owner)" (unbind ~connector:"telegram" {|{"channel_id":"C1"}|});
   check string "shared owner" "shared C1 (luna)"
     (unbind ~connector:"telegram" {|{"channel_id":"C1","keeper_name":"luna"}|});
@@ -151,7 +178,8 @@ let () =
   run
     "gate_connector_binding_request"
     [ ( "bind"
-      , [ test_case "other connectors keep the channel form" `Quick test_other_connectors_keep_the_channel_form
+      , [ test_case "committed stance and later read" `Quick test_persisted_change
+        ; test_case "other connectors keep the channel form" `Quick test_other_connectors_keep_the_channel_form
         ; test_case "other connectors refuse Discord fields" `Quick test_other_connectors_refuse_discord_fields
         ; test_case "Discord channel form keeps the default stance" `Quick test_discord_channel_form_keeps_the_default_stance
         ; test_case "Discord server row with a stance" `Quick test_discord_server_row_with_a_stance

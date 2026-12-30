@@ -24,7 +24,13 @@ type unbind =
 open Result.Syntax
 
 let object_fields = function
-  | `Assoc fields -> Ok fields
+  | `Assoc fields ->
+    let* () =
+      Json_decode_fields.object_members ~context:"connector binding" ~required:[]
+        ~optional:[ "channel_id"; "target_kind"; "target_id"; "keeper_name"; "trigger"; "unmentioned" ]
+        fields
+    in
+    Ok fields
   | _ -> Error "body must be a JSON object"
 ;;
 
@@ -64,6 +70,12 @@ let refuse_unread_fields ~connector_id ~shape fields =
 
 (* [channel_id], or [target_kind] with [target_id]; never both and never half. *)
 let target_of_fields ~channel ~of_kind fields =
+  let* () =
+    if List.mem_assoc "channel_id" fields
+       && (List.mem_assoc "target_kind" fields || List.mem_assoc "target_id" fields)
+    then Error "channel_id cannot be combined with target_kind"
+    else Ok ()
+  in
   let* channel_id = string_field fields "channel_id" in
   let* kind = string_field fields "target_kind" in
   let* id = string_field fields "target_id" in
@@ -144,7 +156,10 @@ let parse_unbind ~connector_id json =
     | None -> Ok ()
   in
   let* () = refuse_unread_fields ~connector_id ~shape fields in
-  let* expected_keeper_name = string_field fields "keeper_name" in
+  let* expected_keeper_name =
+    if List.mem_assoc "keeper_name" fields then Result.map Option.some (keeper_name_of fields)
+    else Ok None
+  in
   match shape with
   | Discord_body ->
     let* target = discord_target fields in
@@ -154,4 +169,40 @@ let parse_unbind ~connector_id json =
     (match channel_id with
      | None -> Error "channel_id is required"
      | Some channel_id -> Ok { subject = Shared_channel_id channel_id; expected_keeper_name })
+;;
+
+type operation = Bind of bind | Unbind of unbind
+
+let with_committed_change ~connector_id operation status =
+  let text = function None -> `Null | Some value -> `String value in
+  let discord target = Binding.target_kind target, Binding.target_id target in
+  let action, (kind, id), keeper_name, stance =
+    match operation with
+    | Bind { target; keeper_name } ->
+        let subject, stance =
+          match target with
+          | Shared_channel id -> ("channel", id), []
+          | Discord_row { target; stance } ->
+              discord target,
+              [ "trigger", text (Option.map Discord_gateway_state.trigger_policy_to_string stance.trigger)
+              ; "unmentioned", `String (Binding.unmentioned_to_string stance.unmentioned) ]
+        in
+        "bind", subject, Some keeper_name, stance
+    | Unbind { subject; expected_keeper_name } ->
+        let target =
+          match subject with
+          | Shared_channel_id id -> "channel", id
+          | Discord_target target -> discord target
+        in
+        "unbind", target, expected_keeper_name, []
+  in
+  let change = `Assoc
+    ([ "state", `String "committed"; "action", `String action; "connector", `String connector_id
+     ; "target_kind", `String kind; "target_id", `String id; "keeper_name", text keeper_name ]
+     @ stance)
+  in
+  match status with
+  | `Assoc fields -> `Assoc (("binding_change", change) :: fields)
+  | `Null | `Int _ | `Intlit _ | `Float _ | `Bool _ | `String _ | `List _ ->
+      `Assoc [ "binding_change", change ]
 ;;

@@ -252,9 +252,10 @@ let search_answer probes subjects =
   `OK, F.openai_response (`Assoc [ "searches", `List (List.rev_map row subjects) ])
 ;;
 
-(* Keep search visits separate from assignment attempts. The existing
-   narrowing scenes count the latter, even after a new Keeper joins. *)
-let scene_server ?(search = search_answer (fun _ -> [])) ~sw ~net ~clock reply =
+(* Keep search visits separate from assignment attempts. Most scenes
+   compare membership. A split that checks row order needs the wire order. *)
+let scene_server ?(search = search_answer (fun _ -> [])) ?(order = List.sort String.compare)
+    ~sw ~net ~clock reply =
   let asked = Atomic.make [] in
   let rec record claims =
     let seen = Atomic.get asked in
@@ -266,7 +267,7 @@ let scene_server ?(search = search_answer (fun _ -> [])) ~sw ~net ~clock reply =
          match member "subjects" (classification_input (user_content body)) with
          | `List subjects -> search subjects
          | `Null ->
-           let claims = List.sort String.compare (selected_claims body) in
+           let claims = order (selected_claims body) in
            record claims;
            reply claims body
          | _ -> fail "unexpected curator request"))
@@ -2011,7 +2012,7 @@ let test_withdrawn_half_waits_its_turn () =
   let pending = [ "North pier"; "East dock"; "South jetty"; "West quay" ] in
   let write () = commit_facts ~base_path ~keeper_id:"pilot" pending in
   let first = Atomic.make true in
-  let server, asked = scene_server ~sw ~net ~clock (fun claims body ->
+  let server, asked = scene_server ~order:Fun.id ~sw ~net ~clock (fun claims body ->
     if List.length claims = List.length pending then bad_request
     else (
       if Atomic.exchange first false then write ();
@@ -2027,7 +2028,8 @@ let test_withdrawn_half_waits_its_turn () =
   tick ~clock base_path;
   (match asked () with
    | [full; interrupted; other; retry] ->
-     check (list string) "the unasked half receives the first turn" full (interrupted @ other);
+     check (list string) "the first half was interrupted" (List.take 2 full) interrupted;
+     check (list string) "the unasked half receives the first turn" (List.drop 2 full) other;
      check (list string) "the interrupted half stays together" interrupted retry
    | _ -> fail "expected both original halves on the tick");
   check int "all decisions made it to the ledger" 4 (claim_count base_path);

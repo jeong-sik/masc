@@ -87,6 +87,66 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     });
     return page;
   }
+  async function playback(page, route) {
+    const button = page.locator("#return-" + route);
+    const player = page.locator("#return-playback " + (route === "tv" ? "video" : "audio"));
+    await button.click();
+    const first = await player.evaluate(el => new Promise((resolve, reject) => {
+      function playback() { resolve(el.currentTime); }
+      if (!el.paused && !el.seeking && el.readyState >= 3) playback();
+      else {
+        el.addEventListener("playing", playback, { once: true });
+        el.addEventListener("error", () => reject(new Error("Cannot play local output")), { once: true });
+        setTimeout(() => reject(new Error("No playback")), 12000);
+      }
+    }));
+    await page.waitForFunction(t => {
+      const p = document.querySelector("#return-playback video, #return-playback audio");
+      return p && !p.paused && !p.seeking && p.readyState >= 2 && p.currentTime > t + .5;
+    }, first);
+    const stats = await player.evaluate(p => ({
+      at: p.currentTime, width: p.videoWidth, height: p.videoHeight, muted: p.muted,
+      totalFrames: p.getVideoPlaybackQuality?.().totalVideoFrames, dropped: p.getVideoPlaybackQuality?.().droppedVideoFrames,
+      buffered: p.buffered.length, backend: p.src.startsWith("blob:") ? "mse" : "native",
+    }));
+    assert(!stats.muted && stats.buffered > 0);
+    assert(await page.isVisible("#return-buffer"));
+    if (stats.totalFrames) await page.waitForSelector("#return-quality:visible");
+    if (route === "radio") assert(await page.isHidden("#return-quality"));
+    assert.equal(await page.locator("#return-playback :is(video, audio)").count(), 1);
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    return { first, ...stats };
+  }
+
+  async function released(player) {
+    assert(await player.evaluate(p => p.paused && !p.isConnected && !p.hasAttribute("src")));
+    await player.dispose();
+  }
+
+  async function checkReturn(desk, output) {
+    const result = report.returnPlayback = {};
+    assert.equal(await desk.locator("#return-playback :is(video, audio)").count(), 0);
+    result.tv = await playback(desk, "tv");
+    assert.equal(result.tv.width, output.width);
+    assert.equal(result.tv.height, output.height);
+    await capture(desk, "return-tv");
+    const tv = await desk.locator("#return-playback video").elementHandle();
+    result.radio = await playback(desk, "radio");
+    await released(tv);
+    const radio = await desk.locator("#return-playback audio").elementHandle();
+    await desk.locator("#return-volume").press("Home");
+    assert.equal(await radio.evaluate(p => p.volume), 0);
+    await desk.locator("#return-volume").press("End");
+    assert.equal(await radio.evaluate(p => p.volume), 1);
+    await capture(desk, "return-radio");
+    await desk.click("#return-stop");
+    await released(radio);
+    assert.equal(await desk.evaluate(() => document.activeElement.id), "return-radio");
+    assert.equal((await readStatus()).transmission.output.state, "live");
+    result.retry = await playback(desk, "tv");
+    return desk.locator("#return-playback video").elementHandle();
+  }
+
   async function stopOnFirstPicture() {
     // Release the first real JPEG between pointer down and up. A new
     // canvas or fullscreen button must not displace Stop feed.
@@ -387,11 +447,14 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert(sequence, "The live playlist has no media sequence");
     report.mediaSequence = Number(sequence[1]);
     assert(report.mediaSequence > 0);
+    const watching = await checkReturn(desk, steady.output);
     assert.equal(await command("revoke"), "revoked");
     assert.equal((await desk.request.get(origin + links.tv)).status(), 404);
     assert.equal((await desk.request.get(origin + links.radio)).status(), 404);
     await desk.waitForSelector("#hls-state[data-state=revoked]");
     assert(await desk.isHidden("#hls-interval"));
+    assert(await desk.isHidden("#return-feed"));
+    await released(watching);
     assert(await monitor.isVisible("#studio-screen"));
     // The revoke response can arrive before the next JPEG even at
     // 24 fps. Observe two new browser paints and the first one's ACK.

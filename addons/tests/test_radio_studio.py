@@ -41,6 +41,7 @@ PROGRAM = "/studio/program?ch=main"
 PICTURE = "/studio/program/now?ch=main"
 LAYERS = "/studio/layers.mjs"
 WAVE = "/studio/wave.mjs"
+RETURN_FILES = ("/studio/return.mjs", "/studio/fragments.mjs")
 # Opaque frame boundaries for the wire tests. radio_studio_browser uses
 # real canvas JPEGs, decoded on a second browser context.
 FIRST = b"\xff\xd8\xffone\xff\xd9"
@@ -122,13 +123,13 @@ class LocalStudio(receiver.StationCase):
 
     async def test_console_never_crosses_a_proxy_even_when_its_authority_is_local(self) -> None:
         self.assertEqual((await self.local.get("/studio")).status, 200)
-        for path in (LAYERS, WAVE):
+        for path in (LAYERS, WAVE, *RETURN_FILES):
             response = await self.local.get(path)
             self.assertEqual(response.status, 200)
             self.assertEqual(response.content_type, "application/javascript")
         for header in ("Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "CF-Connecting-IP"):
             for path in ("/studio", "/studio/art.js", STATUS, SIGNAL, SEND + "main", WATCH + "main",
-                         PROGRAM, PICTURE, "/studio/auto/director.mjs", LAYERS, WAVE):
+                         PROGRAM, PICTURE, "/studio/auto/director.mjs", LAYERS, WAVE, *RETURN_FILES):
                 self.assertEqual((await self.local.get(path, headers={header: "localhost"})).status, 404)
         relay = await self.start(receiver.build_receiver(
             origin=self.origin, port=self.port, data=self.home, serve_site=True,
@@ -137,12 +138,12 @@ class LocalStudio(receiver.StationCase):
         info = await (await relay.get("/station", headers=headers)).json()
         self.assertNotIn("studio", info["capabilities"])
         self.assertNotIn("live_voice", info["capabilities"])
-        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs", LAYERS, WAVE, SIGNAL):
+        for path in ("/studio", PROGRAM, PICTURE, "/studio/auto/booth.mjs", LAYERS, WAVE, SIGNAL, *RETURN_FILES):
             self.assertEqual((await relay.get(path, headers=headers)).status, 404)
         await self.publish(receiver.RADIO)
         public = receiver.TestClient(self.station)
         self.addAsyncCleanup(public.close)
-        for path in (STATUS, SIGNAL, PROGRAM, PICTURE, LAYERS, WAVE):
+        for path in (STATUS, SIGNAL, PROGRAM, PICTURE, LAYERS, WAVE, *RETURN_FILES):
             self.assertEqual((await public.get(path, headers={"Host": "radio.example"})).status, 404)
 
     async def test_program_is_current_channel_only_and_cannot_claim_the_sender(self) -> None:

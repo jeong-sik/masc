@@ -15,7 +15,6 @@ import { ChooseAlerts, receiverStatus, SignalPath, stepForField, WizardSteps, ty
 
 export interface DraftOptions {
   readonly keeperNow?: KeeperNowIndex | null
-  readonly refresh?: { readonly read: () => void; readonly busy: boolean; readonly stale: boolean }
   /** Null when there is no editable patch. A new patch is still possible. */
   readonly base: PatchbayPatch | null
   readonly taken: readonly string[]
@@ -106,8 +105,12 @@ export function Composer(props: DraftOptions & {
   const here = !guided || reviewing || step === repairStep
   const notice = blocked ?? (here ? problem : null)
   const go = (target: WizardStep | null, field?: Field) => {
+    if (target === step && !testing) {
+      returnTo.current = null
+      if (field) focusControl(fields.current, field)
+      return
+    }
     returnTo.current = field ?? null
-    if (target === step && !testing && field) focusControl(fields.current, field)
     setStep(target)
   }
   const fix = (field: Field) => go(guided ? stepForField(field, active) : null, field)
@@ -142,7 +145,9 @@ export function Composer(props: DraftOptions & {
     <${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${targets} isAdmin=${isAdmin}
       panel=${panel?.route === row.key} change=${(changes: Partial<Route>) => update(row.key, changes)}
       fillMissing=${fillMissing(row)} setup=${isAdmin ? '#' + ROUTE.lanesAddons : null}
-      guidedScope=${guided ? scopedSignals.has(row.signal) && ports.goals.has(scope) ? scope : '' : undefined} />
+      guidance=${guided ? {
+        scope: scopedSignals.has(row.signal) && ports.goals.has(scope) ? scope : '', now: props.keeperNow,
+      } : undefined} />
   `
   const path = (row: Route, editable: boolean) => html`
     <${SignalPath} key=${`path-${row.key}`} row=${row} ports=${ports} now=${props.keeperNow}
@@ -150,6 +155,7 @@ export function Composer(props: DraftOptions & {
   `
   const prev = active[routeIndex - 1]?.key ?? 'plan'
   const next = planning ? active[0]?.key : active[routeIndex + 1]?.key ?? 'review'
+  const unavailable = current && !ports.from.has(current.signal)
   const ready = active.length > 0 && !(notice && repairStep === step && !planning)
   const hint = example ? '예시만 바뀝니다. 실제 랙에 남지 않습니다.'
     : append ? base?.enabled ? '저장하면 켜진 패치에 반영됩니다.' : '기존 연결과 꺼짐 상태를 유지합니다.'
@@ -296,8 +302,11 @@ export function Composer(props: DraftOptions & {
         <p role="status" className=${notice ? 'pb-recipe-warn' : ''}>${notice ?? (canApply ? hint
           : planning ? `알림 ${active.length}개 선택` : `${routeIndex + 1} / ${active.length} · ${current?.role}`)}</p>
         ${here && missing && html`<button type="button" className="pb-btn" data-testid="recipe-fix"
-          onClick=${() => fix(missing)}>해당 항목으로</button>`}
-        ${!canApply ? html`<button type="button" className="pb-btn pb-btn--primary" data-testid="setup-next"
+          onClick=${() => fix(missing)}>${unavailable ? '사건 변경' : '해당 항목으로'}</button>`}
+        ${unavailable ? html`
+          <button type="button" className="pb-btn" data-testid="setup-omit"
+            onClick=${() => { update(current.key, { included: false }); go('plan') }}>이 알림 제외</button>
+        ` : !canApply ? html`<button type="button" className="pb-btn pb-btn--primary" data-testid="setup-next"
           disabled=${!ready} onClick=${() => next !== undefined && go(next)}>
           ${planning ? '배선 시작 →' : next === 'review' ? '검토하기 →' : '다음 배선 →'}
         </button>` : html`

@@ -24,7 +24,7 @@ export function Laboratory({ task }: { readonly task: Activity }) {
   return html`
     <section className="pc-box pc-stack" aria-label="배선 실습">
       <h3 tabIndex=${-1} ref=${title} data-part="lab">${draft ? '꺼진 예시 초안' : '직접 배선 바꾸기'}</h3>
-      <p>예시 명단으로만 실습합니다. 여기서 만든 초안은 서버와 운영 랙에 저장되지 않으며 이 강의를 나가면 사라집니다.</p>
+      <p>강의의 예시 배선으로 시작합니다. 위의 조건 비교에서 바꾼 값은 이 실습에 적용되지 않습니다. 예시 초안은 서버에 저장되지 않고 이 강의를 나가면 사라집니다.</p>
       ${!editing ? html`
         <div className="pc-actions">
           <button className="pb-btn" type="button" ref=${start} onClick=${() => edit('all')}>

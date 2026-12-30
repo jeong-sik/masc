@@ -164,6 +164,8 @@ export interface PatchbayRackProps {
   readonly keeperNames?: readonly string[]
   readonly personalKeepers?: ReadonlySet<string>
   readonly refreshToken?: number
+  /** The host refreshes the Keeper cards and requests a rack snapshot together. */
+  readonly refreshPatchbay?: () => Promise<void>
   readonly transport?: PatchbayTransport
   readonly initialSnapshot?: PatchbaySnapshot
   /** Optional clock override (Unix seconds) for deterministic temporal flow tests. */
@@ -1592,7 +1594,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
             epoch=${epoch} snapshot=${snapshot} draft=${draft} isNew=${desk.isNew}
             account=${isSignedInAccountMember(session) ? session.accountId : null}
             rehearse=${transport.rehearse} keeperNow=${props.keeperNow}
-            refresh=${{ read: sync.refresh, busy: loading || saving || pendingMove !== null, stale: loadError !== null }}
+            refresh=${{
+              read: props.refreshPatchbay ?? sync.refresh,
+              busy: loading || saving || pendingMove !== null, stale: loadError !== null,
+            }}
             canAppend=${canPlan} canWrite=${canWrite} isAdmin=${isAdmin} taken=${takenPatchIds}
             blocked=${loadError ?? (paused || loading || store.lastRead.epoch !== epoch ? '현재 작업과 목록을 확인하고 있습니다.' : null)}
             close=${closeRecipes} focusAfter=${() => recipeTrigger.current}

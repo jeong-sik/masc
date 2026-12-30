@@ -12,6 +12,7 @@ import { panelsOf } from './wiring'
 import './recipes.css'
 
 export interface BrowserProps extends DraftOptions {
+  readonly refresh?: { readonly read: () => void | Promise<void>; readonly busy: boolean; readonly stale: boolean }
   readonly initialId?: string
   readonly inventory: Inventory
   readonly canWrite: boolean
@@ -35,11 +36,17 @@ export function RecipeBrowser(props: BrowserProps) {
   const focusAfterMove = useRef<'result' | 'detail' | 'editor' | null>(null)
   const editor = useRef<HTMLDivElement>(null)
   const visible = useMemo(() => findRecipes(filter, matches), [filter, matches])
-  const selected = picked === null ? visible[0] : visible.find(item => item.id === picked)
+  // A refresh can drop a recipe from “추천 출력 모두 있음” while its editor
+  // is open. Keep its detail, and leave a keyboard entry to the filtered list.
+  const selected = recipes.find(item => item.id === picked) ?? visible[0]
+  const outside = selected && !visible.includes(selected)
+  const firstTab = outside ? visible[0] : selected
 
   useLayoutEffect(() => {
     if (focusAfterMove.current === 'result') {
-      results.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus()
+      const row = results.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')
+      const search = results.current?.parentElement?.querySelector<HTMLInputElement>('input[type="search"]')
+      ;(row ?? search)?.focus()
     } else if (focusAfterMove.current === 'detail') detailHeader.current?.focus()
     else if (focusAfterMove.current === 'editor') editor.current?.querySelector('button')?.focus()
     focusAfterMove.current = null
@@ -59,6 +66,7 @@ export function RecipeBrowser(props: BrowserProps) {
   }
   const configure = (recipe: Recipe, guided: boolean) => {
     focusAfterMove.current = 'editor'
+    pick(recipe.id)
     edit({ recipe, guided })
   }
   const navigate = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
@@ -74,13 +82,13 @@ export function RecipeBrowser(props: BrowserProps) {
   return html`
     <div className="pb-recipes" data-detail=${detail && !!selected}>
       <div className="pb-recipe-head">
-        <h2>업무 조합 <span>${recipes.length}</span></h2>
         <div className="pb-setup-scope">
-          <b>${props.trial?.kind === 'example' ? '실습 · 예시 명단' : props.canWrite ? '내 작업공간' : '읽기 전용'}</b>
-          ${props.refresh?.stale && html`<span className="pb-recipe-warn" role="alert">갱신 실패 · 이전 목록</span>`}
-          ${props.refresh && html`<button type="button" className="pb-btn" data-testid="recipe-refresh" disabled=${props.refresh.busy}
-            onClick=${props.refresh.read}>${props.refresh.busy ? '읽는 중…' : '목록 갱신'}</button>`}
+          <h2>업무 조합 <span>${recipes.length}</span></h2>
+          ${(!editing || !props.canWrite) && html`<b>${props.trial?.kind === 'example' ? '실습 · 예시 명단' : props.canWrite ? '내 작업공간' : '읽기 전용'}</b>`}
         </div>
+        ${props.refresh?.stale && html`<span className="pb-recipe-warn" role="alert">갱신 실패 · 이전 목록</span>`}
+        ${props.refresh && html`<button type="button" className="pb-btn" data-testid="recipe-refresh" disabled=${props.refresh.busy}
+          onClick=${props.refresh.read}>${props.refresh.busy ? '읽는 중…' : '목록 갱신'}</button>`}
         ${props.onClose && html`<button type="button" className="pb-btn" onClick=${props.onClose}>닫기</button>`}
       </div>
       <div className="pb-recipe-browse" hidden=${!!editing}>
@@ -89,7 +97,7 @@ export function RecipeBrowser(props: BrowserProps) {
           <div className="pb-recipe-results" ref=${results} role="group" aria-label="업무 조합 목록">
             ${visible.map((item, i) => html`
               <button key=${item.id} type="button" data-testid=${`recipe-${item.id}`}
-                aria-current=${item === selected ? 'true' : undefined} tabIndex=${item === selected ? 0 : -1}
+                aria-current=${item === selected ? 'true' : undefined} tabIndex=${item === firstTab ? 0 : -1}
                 onKeyDown=${(e: KeyboardEvent<HTMLButtonElement>) => navigate(e, i)} onClick=${() => choose(item)}>
                 <span>${item.id}</span>
                 <span><b>${item.title}</b><small>${item.area} ·
@@ -110,6 +118,9 @@ export function RecipeBrowser(props: BrowserProps) {
               <h3 ref=${detailHeader} tabIndex=${-1}>${selected.title}</h3>
               ${props.trial?.kind !== 'example' && html`
                 <a className="pb-btn" href=${'#' + patchbayCoursePath(selected.id)} target="_blank" rel="noopener">이 조합 강좌로 열기 ↗</a>`}
+              ${outside && html`<p className="pb-recipe-warn" role="status">
+                출력이 바뀌어 이 조합은 필터에서 빠졌습니다. 선택한 조합과 입력은 유지합니다.
+              </p>`}
               <p className="pb-setup-facts">${resourceNote(ports)}</p>
               <${Guide} recipe=${selected} ports=${ports} />
               <${CopyText} key=${selected.id} label="업무안 복사" text=${instructions(selected)} />

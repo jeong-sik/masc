@@ -2065,6 +2065,49 @@ describe('WorkflowsTab DOM integration', () => {
     expect(sheet()).toBeNull()
   })
 
+  it('refreshes the wizard with the live Keeper reads and excludes unread or stale activity from quiet choices', async () => {
+    let running = false
+    let tasksDown = false
+    const names = ['coordinator', 'auditor', 'unread']
+    stubServer({
+      keepers: () => names.map(rosterRow),
+      turns: () => running ? turnsAnswer(['coordinator'], ['auditor']) : turnsAnswer(['auditor'], ['coordinator']),
+      tasksDown: () => tasksDown,
+      patchbay: () => patchbayResponse([], { configuredKeeperNames: names }),
+    })
+    navigate(patchbayRecipePath('01'))
+    await mount()
+    const sheet = within(await within(container).findByRole('dialog', { name: '업무 조합' }))
+    const click = (id: string) => fireEvent.click(sheet.getByTestId(id))
+    const field = () => sheet.getByTestId<HTMLSelectElement>('recipe-to-0')
+    const choices = () => Array.from(field().options, option => option.value)
+    const refresh = async () => {
+      click('recipe-refresh')
+      await waitFor(() => expect(q('recipe-refresh')).toHaveProperty('disabled', false))
+    }
+    click('recipe-wizard')
+    click('setup-next')
+    fireEvent.click(await sheet.findByTestId('setup-filter-quiet'))
+    expect(choices()).toEqual(['', 'keeper:coordinator'])
+    fireEvent.change(field(), { target: { value: 'keeper:coordinator' } })
+    running = true
+    await refresh()
+    // The newly busy selection is preserved until the user chooses again.
+    expect(field().value).toBe('keeper:coordinator')
+    expect(choices()).toContain('keeper:auditor')
+    fireEvent.change(field(), { target: { value: '' } })
+    expect(choices()).toEqual(['', 'keeper:auditor'])
+    tasksDown = true
+    await refresh()
+    expect(choices()).toEqual([''])
+    click('setup-filter-any')
+    expect(choices()).toContain('keeper:unread')
+    tasksDown = false
+    await refresh()
+    click('setup-filter-quiet')
+    expect(choices()).toEqual(['', 'keeper:auditor'])
+  })
+
   it('keeps practice separate from the editor across first read, refresh, lesson changes and return', async () => {
     const first = heldBack()
     const prior = patchOf('mine', { enabled: false, cables: [

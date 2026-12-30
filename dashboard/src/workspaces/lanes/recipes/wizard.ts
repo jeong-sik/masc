@@ -1,9 +1,11 @@
 import type { ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import { WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
+import { gateText } from '../../../patchbay/patchbay-gate'
+import { humanGateLabel, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import type { KeeperNowIndex } from '../patchbay-keeper-card'
 import { events } from './catalog'
 import type { Ports, Target } from './ports'
+import { deliveryLabel } from './route-editor'
 import { branchOf, type Field, type PanelChoice, type Route } from './wiring'
 import './wizard.css'
 
@@ -35,8 +37,9 @@ export function receiverStatus(target: Target, now?: KeeperNowIndex | null): str
 }
 
 export function resourceNote(ports: Ports) {
+  if (!ports.groups.length) return `Keeper ${ports.keepers.length}명 · 그룹 없음`
   const waiting = ports.groups.filter(group => group.members.some(m => m.status === 'IDLE'))
-  return `Keeper ${ports.keepers.length}명 · 그룹 ${ports.groups.length}개 · 대기 인원이 있는 그룹 ${waiting.length}개`
+  return `Keeper ${ports.keepers.length}명 · 그룹 ${ports.groups.length}개 중 ${waiting.length}개에 대기 인원 있음`
 }
 
 export function WizardSteps({ step, active, go }: {
@@ -78,7 +81,7 @@ export function ChooseAlerts({ routes, ports, include, go }: RowList & {
       <h4>어떤 알림을 연결할까요?</h4>
       <p>${resourceNote(ports)}</p>
       ${!ports.targets.size && html`<p className="pb-recipe-warn">받을 대상이 없습니다. Keeper를 등록하거나 그룹을 만든 뒤 목록을 다시 읽으세요.</p>`}
-      ${!ports.from.size && html`<p className="pb-recipe-warn">이 조합에 쓸 수 있는 출력이 없습니다. 출력 설정과 읽기 권한을 확인하세요.</p>`}
+      ${!ports.from.size && html`<p className="pb-recipe-warn">현재 쓸 수 있는 출력이 없습니다. 출력 설정과 읽기 권한을 확인하세요.</p>`}
       <div className="pb-setup-choices">
         ${routes.map(row => {
           const count = ports.from.get(row.signal)?.length ?? 0
@@ -92,7 +95,7 @@ export function ChooseAlerts({ routes, ports, include, go }: RowList & {
                   : count ? `출력 후보 ${count}개` : html`<strong className="pb-recipe-warn">출력 없음</strong>`}</small></span>
               </label>
               ${row.included && html`<button type="button" className="pb-btn" onClick=${() => go(row.key)}
-                aria-label=${`${row.role} 배선 열기`}>${!count ? '사건 변경' : target?.label ?? (row.target ? '다시 선택' : '받는 곳 선택')} →</button>`}
+                aria-label=${`${row.role} 배선 열기`}>${!count ? '사건 변경' : target?.label ?? (row.target ? '다시 선택' : '배선')} →</button>`}
             </div>
           `
         })}
@@ -118,10 +121,12 @@ export function SignalPath({ row, ports, now, go, panel, split }: {
   const recipient = ports.targets.get(row.target)
   const fallback = row.otherwise ? ports.targets.get(row.otherwise) : null
   const group = recipient?.group
+  const guard = row.guard?.kind === 'goal_phase' && !row.guard.goalId ? '목표 선택 필요'
+    : row.guard && humanGateLabel(gateText(row.guard))
   const via = [
     split && branchOf(row) ? '판정 분기' : null,
-    row.guard?.kind === 'approval_clear' ? '승인 대기 없음' : row.guard?.kind === 'goal_phase' ? '목표 단계 확인' : null,
-    row.idleOnly ? '유휴 조건' : null,
+    guard,
+    row.idleOnly ? '대기 인원 있을 때만' : null,
     panel?.route === row.key ? '패널 심의' : null,
   ].filter(Boolean)
   const short = group && group.members.length < (row.delivery === 'quorum' ? Number(row.count) : 1)
@@ -138,12 +143,12 @@ export function SignalPath({ row, ports, now, go, panel, split }: {
       <div className="pb-setup-wire">
         <div data-missing=${!source}>
           <small>내보냄 · ${events[row.signal]}</small>
-          <b>${source?.label ?? (row.source ? '출력 다시 선택' : '출력 선택')}</b>
+          <b>${!ports.from.has(row.signal) ? '이 사건의 출력 없음' : source?.label ?? (row.source ? '출력 다시 선택' : '출력 선택')}</b>
         </div>
         <span aria-hidden="true"></span>
         <div data-missing=${!recipient}>
-          <small>받는 곳 · ${wake}</small>
-          <b>${recipient?.label ?? (row.target ? '받는 곳 다시 선택' : '받는 곳 선택')}</b>
+          <small>받는 곳 · ${wake}${group && ` · ${deliveryLabel(row)}`}</small>
+          <b>${!ports.targets.size ? '받을 대상 없음' : recipient?.label ?? (row.target ? '받는 곳 다시 선택' : '받는 곳 선택')}</b>
           ${recipient && html`<small>${receiverStatus(recipient, now)}</small>`}
         </div>
       </div>

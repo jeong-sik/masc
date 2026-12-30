@@ -448,6 +448,7 @@ function WorkflowsTabPatchbayHost(props: {
   readonly isAnswered: boolean
   readonly relayStoreRev: number
   readonly refreshToken: number
+  readonly refreshPatchbay: () => Promise<void>
   readonly transport: PatchbayTransport
   readonly requestedPatchId: string | null
   readonly requestedRecipe: PatchbayRackProps['requestedRecipe']
@@ -467,7 +468,7 @@ function WorkflowsTabPatchbayHost(props: {
   // than calling a Keeper idle. The index holds only Keepers whose turn the turns read answered: the list draws
   // a card for a Keeper whose turn runs, so a Keeper whose turn it did not read could look idle while it runs.
   const readWhole =
-    props.firstLoadSettled && !listData.anyInitialLoading && listData.sourceWarnings.length === 0
+    props.firstLoadSettled && listData.cardsRead && !listData.anyInitialLoading && listData.sourceWarnings.length === 0
   const keeperNow = useMemo(
     () =>
       readWhole && listData.turnsObs.kind === 'value' && listData.listingObs.kind === 'value'
@@ -491,6 +492,7 @@ function WorkflowsTabPatchbayHost(props: {
       keeperNames=${keeperNames}
       personalKeepers=${personalKeepers}
       refreshToken=${props.refreshToken}
+      refreshPatchbay=${props.refreshPatchbay}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}
       requestedRecipe=${props.requestedRecipe}
@@ -767,6 +769,12 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     }
   }, [])
 
+  // Both refresh buttons must read the jacks and the sources behind the Keeper cards.
+  const refreshPatchbay = useCallback(() => {
+    setPatchbayRefreshToken(n => n + 1)
+    return loadAll('manual')
+  }, [loadAll])
+
   const handleMissingCleared = useCallback(() => {
     if (missingRecoveryTokenRef.current === null) return
     missingRecoveryTokenRef.current = null
@@ -1015,12 +1023,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             <${RefreshButton}
               icon=${refreshIcon(mobile)}
               onRefresh=${() => {
-                if (isPatchbayView) {
-                  setPatchbayRefreshToken((n) => n + 1)
-                } else {
-                  setFlowAsks((asks) => nextFlowAsk(asks, true))
-                  setFlowRefreshes((n) => n + 1)
-                }
+                if (isPatchbayView) return refreshPatchbay()
+                setFlowAsks((asks) => nextFlowAsk(asks, true))
+                setFlowRefreshes((n) => n + 1)
                 return loadAll('manual')
               }}
             />
@@ -1040,6 +1045,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             isAnswered=${isAnswered}
             relayStoreRev=${relayStoreRev}
             refreshToken=${patchbayRefreshToken}
+            refreshPatchbay=${refreshPatchbay}
             transport=${patchbayTransport}
             requestedPatchId=${requestedPatchId}
             requestedRecipe=${requestedRecipe}

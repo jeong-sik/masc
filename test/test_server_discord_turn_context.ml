@@ -1617,6 +1617,8 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
     let module Input = Server_keeper_chat_operation_input in
     let first = ok (slack_source_json ~message_id:None) in
     let second = ok (slack_thread_source ~thread_ts:"1712345679.000002" ~message_id:None) in
+    let root_ts = "1712345680.000003" in
+    let fresh = ok (slack_thread_source ~thread_ts:root_ts ~message_id:(Some root_ts)) in
     let reasons source =
       let operation_id = ok (Operation.Operation_id.of_string "kmsg-followup") in
       let input_marker = ok (Input.input_marker_of_operation ~base_path operation_id) in
@@ -1639,7 +1641,9 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
     let check_reasons = check (list string) in
     settle ~source:first "kmsg-first" ~now:1_765_999_030.
       (failed ~detail:"held for first thread" Operation.Delivery_failed);
-    check_reasons "another Slack thread cannot see the failure" [] (reasons second);
+    check_reasons "another thread's reply cannot see the failure" [] (reasons second);
+    check_reasons "a new message in the same DM hears about the missing reply"
+      [ "held for first thread" ] (reasons fresh);
     check (list string) "Discord cannot see a Slack failure" []
       (host_lines_about_the_reply ~reason:"held for first thread" ());
     settle "kmsg-discord" ~now:1_765_999_040. delivered;
@@ -1647,10 +1651,34 @@ let test_the_next_input_says_the_last_reply_was_not_delivered () =
       (failed ~detail:"held for second thread" Operation.Delivery_failed);
     check_reasons "other conversations did not acknowledge the first reply"
       [ "held for first thread" ] (reasons first);
+    check_reasons "a new DM input can hear both notices"
+      [ "held for first thread"; "held for second thread" ] (reasons fresh);
     settle ~source:first "kmsg-first-return" ~now:1_765_999_060. delivered;
     check_reasons "the first thread has heard its notice" [] (reasons first);
     check_reasons "the second thread still needs its own notice"
-      [ "held for second thread" ] (reasons second))
+      [ "held for second thread" ] (reasons second);
+    check_reasons "a reply in one thread retires only its own notice"
+      [ "held for second thread" ] (reasons fresh);
+    settle ~source:fresh "kmsg-fresh" ~now:1_765_999_070. delivered;
+    check_reasons "the fresh DM message acknowledged the remaining notice" [] (reasons second);
+    let module Channel = Keeper_continuation_channel in
+    let public thread_ts =
+      ok (Channel.slack ~sender_team_id:None ~team_id:(Some "T123") ~channel_id:"C777"
+            ~thread_ts:(Some thread_ts) ~user_id:"U1")
+    in
+    let hears failed incoming =
+      Channel.receives_delivery_notice ~failed ~incoming ~external_message_id:(Some root_ts)
+    in
+    check bool "a fresh channel post cannot hear about another thread" false
+      (hears (public slack_thread_ts) (public root_ts));
+    let dm source =
+      (ok (Masc.Keeper_chat_operation_payload.source_of_json source)).continuation_channel
+    in
+    check bool "a fresh DM is not batched with a different thread" false
+      (Channel.same_conversation (dm first) (dm fresh));
+    check bool "a new installation cannot inherit another installation's notice" false
+      (hears (ok (Channel.with_slack_registration (dm first) (String.make 64 'a')))
+         (ok (Channel.with_slack_registration (dm fresh) (String.make 64 'b')))))
 ;;
 
 (* The reaction already present in the transcript uses the delivery identity

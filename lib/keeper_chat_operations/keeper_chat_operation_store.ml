@@ -657,11 +657,22 @@ let persist_and_readback store persist =
        | Native_call_unsettled ) -> Error error)
 ;;
 
+type 'source delivery_scope =
+  { current_input : 'source
+  ; read_source : Yojson.Safe.t -> ('source, string) result
+  ; hears_failure : input:'source -> failed:'source -> bool
+  }
+
+type delivery_notices =
+  { replies : Operation.t list
+  ; unreadable_sources : int
+  }
+
 (* Ask for failed deliveries first. If none belongs to this conversation,
    the state index answers the query without reading successful operations.
    Keep the first cursor open while reading subsequent deliveries so the two
    reads share one SQLite snapshot. A batch settles as its head. *)
-let undelivered_replies store ~in_conversation =
+let undelivered_replies store ~scope =
   let* () = ensure_open store in
   let db = store.db in
   let operation = "read the undelivered replies" in
@@ -679,53 +690,75 @@ let undelivered_replies store ~in_conversation =
         in
         f stmt)
   in
-  let rec next stmt replies =
+  let unreadable = ref 0 in
+  let finish pending =
+    let replies = List.rev_map (fun (row, _, _) -> row) pending in
+    Ok { replies; unreadable_sources = !unreadable }
+  in
+  let rec next stmt =
     let rc = Sqlite3.step stmt in
     if rc = Sqlite3.Rc.DONE then Ok None
     else if rc = Sqlite3.Rc.ROW then
       let* row = Rows.operation stmt in
-      let* here =
-        in_conversation ~source:row.source
-        |> Result.map_error (fun detail -> Integrity_error ("delivery source: " ^ detail))
-      in
-      if not here then next stmt replies
-      else
-        match row.state with
-        | Operation.Succeeded { completed_at; _ } ->
-          Ok (Some (row.operation_id, completed_at, replies))
-        | Operation.Failed { completed_at; _ } ->
-          Ok (Some (row.operation_id, completed_at, row :: replies))
-        | Operation.Queued | Operation.Running _ | Operation.Cancelled _ ->
-          Error (Integrity_error "a settled delivery is not terminal")
+      match scope.read_source row.source with
+      | Error _ ->
+        incr unreadable;
+        next stmt
+      | Ok source ->
+        (match row.state with
+         | Operation.Succeeded { completed_at; _ } | Operation.Failed { completed_at; _ } ->
+           Ok (Some (row, source, completed_at))
+         | Operation.Queued | Operation.Running _ | Operation.Cancelled _ ->
+           Error (Integrity_error "a settled delivery is not terminal"))
     else Error (Store_unavailable (Sqlite_file.failure db operation rc))
   in
+  let belongs failed = scope.hears_failure ~input:scope.current_input ~failed in
+  let rec earliest stmt =
+    let* candidate = next stmt in
+    match candidate with
+    | Some (_, source, _) when not (belongs source) -> earliest stmt
+    | None | Some _ -> Ok candidate
+  in
+  (* A fresh DM can hear about several threads. A reply in one of those
+     threads only covers that thread. Apply the rule to the actual input
+     of each later operation, in settlement order even after a requeue. *)
+  let retire (row : Operation.t) input pending =
+    let heard (_, failed, _) = scope.hears_failure ~input ~failed in
+    if not (List.exists heard pending) then Ok pending
+    else
+      let* execution =
+        semantic_get_with_db db (Keeper_execution_scope_id.direct_operation row.operation_id)
+      in
+      (* Resuming a checkpoint does not supply a new input. Without a saved
+         execution the operation ran once, after earlier deliveries settled. *)
+      let keep ((_, _, at) as notice) =
+        not (heard notice)
+        || Option.fold ~none:false ~some:(fun (run : Semantic.t) -> run.created_at < at) execution
+      in
+      Ok (List.filter keep pending)
+  in
   read failure "completed_at, sequence" (fun failures ->
-    let* first = next failures [] in
+    let* first = earliest failures in
     match first with
-    | None -> Ok []
-    | Some (_, since, _) ->
-      (* A requeue can reverse admission order. A later reply can only cover
-         failures already known when its first input ran: resuming a saved
-         checkpoint does not send a new input. Without a semantic execution
-         the operation ran once, after all earlier deliveries settled. *)
-      read ("(state = 'succeeded' OR (" ^ failure ^ ")) AND completed_at >= ?")
-        "completed_at DESC, sequence DESC" (fun stmt ->
+    | None -> finish []
+    | Some ((row, _, since) as notice) ->
+      read ("(state = 'succeeded' OR (" ^ failure ^ ")) AND (completed_at, sequence) > (?, ?)")
+        "completed_at, sequence" (fun stmt ->
           let* () = bind_float db stmt ~operation:"bind the first failed delivery" 2 since in
-          let rec unsaid ~told replies =
-            let* delivery = next stmt replies in
+          let* () = bind_int64 db stmt ~operation:"bind the delivery sequence" 3 row.sequence in
+          let rec unsaid pending =
+            let* delivery = next stmt in
             match delivery with
-            | None -> Ok replies
-            | Some (_, at, _) when at <= told -> Ok replies
-            | Some (operation_id, _, more) ->
-              let* execution =
-                semantic_get_with_db db (Keeper_execution_scope_id.direct_operation operation_id)
-              in
-              (match execution with
-               | None -> Ok more
-               | Some (execution : Semantic.t) ->
-                 unsaid ~told:(Float.max told execution.created_at) more)
+            | None -> finish pending
+            | Some ((row, input, _) as settled) ->
+              let* remaining = retire row input pending in
+              match row.state with
+              | Operation.Failed _ when belongs input -> unsaid (settled :: remaining)
+              | Operation.Succeeded _ | Operation.Failed _ -> unsaid remaining
+              | Operation.Queued | Operation.Running _ | Operation.Cancelled _ ->
+                Error (Integrity_error "a settled delivery is not terminal")
           in
-          unsaid ~told:Float.neg_infinity []))
+          unsaid [ notice ]))
 ;;
 
 module For_testing = struct

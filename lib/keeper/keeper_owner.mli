@@ -538,10 +538,10 @@ val batch_operations : t -> Chat_operation.Operation_id.t -> (Chat_operation.t l
 
 val undelivered_replies
   :  t
-  -> in_conversation:(source:Yojson.Safe.t -> (bool, string) result)
-  -> (Chat_operation.t list, Keeper_owner_error.error) result
-(** {!Keeper_chat_operation_store.undelivered_replies}. [in_conversation] must
-    be pure as it runs inside the Owner's store call. *)
+  -> scope:'source Keeper_chat_operation_store.delivery_scope
+  -> (Keeper_chat_operation_store.delivery_notices, Keeper_owner_error.error) result
+(** {!Keeper_chat_operation_store.undelivered_replies}. The callbacks must be
+    pure as they run inside the Owner's store call. *)
 
 val claim_next_operation : t -> (Chat_operation.t option, Keeper_owner_error.error) result
 (** Manual claim on a free Owner. When a child holds the slot only that

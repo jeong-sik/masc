@@ -233,6 +233,11 @@ val slack_location : t -> slack_location option
     can share a conversation. [Unrouted] never matches. *)
 val same_conversation : t -> t -> bool
 
+val receives_delivery_notice : failed:t -> incoming:t -> external_message_id:string option -> bool
+(** An incoming message can hear about a missing reply in its conversation.
+    A new top-level message in the same Slack DM can also hear about a
+    failure in an earlier thread. This does not authorize delivery or batching. *)
+
 (** Lossless internal encoding for persistent records and trusted transport.
     Includes the Slack registration. Use {!public_yojson} for display. *)
 val to_yojson : t -> Yojson.Safe.t

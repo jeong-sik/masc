@@ -210,8 +210,8 @@ val batch_operations : base_path:string -> keeper_name:string ->
 val undelivered_replies
   :  base_path:string
   -> keeper_name:string
-  -> in_conversation:(source:Yojson.Safe.t -> (bool, string) result)
-  -> (Keeper_chat_operation.t list, command_error) result
+  -> scope:'source Keeper_chat_operation_store.delivery_scope
+  -> (Keeper_chat_operation_store.delivery_notices, command_error) result
 (** {!Keeper_owner.undelivered_replies} on this Keeper's Owner. *)
 
 val exact_operation

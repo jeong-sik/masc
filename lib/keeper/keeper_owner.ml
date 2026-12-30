@@ -448,9 +448,9 @@ let batch_operations t operation_id =
     Keeper_chat_operation_store.batch_operations store ~operation_id)
 ;;
 
-let undelivered_replies t ~in_conversation =
+let undelivered_replies t ~scope =
   read t ~label:"read the undelivered chat replies" (fun store ->
-    Keeper_chat_operation_store.undelivered_replies store ~in_conversation)
+    Keeper_chat_operation_store.undelivered_replies store ~scope)
 ;;
 
 let operation_cut_off_at_start t = t.Handle.cut_off_at_start

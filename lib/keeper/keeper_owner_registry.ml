@@ -1269,9 +1269,9 @@ let batch_operations ~base_path ~keeper_name operation_id =
     Keeper_owner.batch_operations owner operation_id)
 ;;
 
-let undelivered_replies ~base_path ~keeper_name ~in_conversation =
+let undelivered_replies ~base_path ~keeper_name ~scope =
   with_owner_command ~base_path ~keeper_name (fun owner ->
-    Keeper_owner.undelivered_replies owner ~in_conversation)
+    Keeper_owner.undelivered_replies owner ~scope)
 ;;
 
 let exact_operation ~base_path ~keeper_name operation_id =

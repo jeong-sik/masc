@@ -424,9 +424,9 @@ let test_classified_failure_reopens_with_its_batch () =
    requeued operation counts from when it settled. *)
 let test_a_reply_is_undelivered_until_a_later_one_settles () =
   with_store "undelivered-replies" @@ fun _path store ->
-  let submit name ~now =
+  let submit ?(identity = "same") name ~now =
     ignore (store_ok (Keeper_chat_operation_queue.submit store ~now ~operation_id:(id name)
-      ~source:(source "same") ~input:(input name)))
+      ~source:(source identity) ~input:(input name)))
   in
   let claim ~now = ignore (store_ok (Keeper_chat_operation_queue.claim_next store ~now)) in
   let succeed name ~now =
@@ -436,13 +436,21 @@ let test_a_reply_is_undelivered_until_a_later_one_settles () =
     ignore (store_ok (Keeper_chat_operation_settlement.fail_running store ~now ~operation_id:(id name) ~kind
       ~detail:"why" ~outcome_ref))
   in
-  let undelivered what expected =
+  let undelivered ?(skipped = 0) what expected =
+    let read_source row =
+      if Yojson.Safe.equal row (source "unreadable") then Error "unsupported source"
+      else Ok row
+    in
+    let scope =
+      { Keeper_chat_operation_store.current_input = source "same"
+      ; read_source
+      ; hears_failure = (fun ~input ~failed -> Yojson.Safe.equal input failed)
+      }
+    in
+    let notices = store_ok (Keeper_chat_operation_store.undelivered_replies store ~scope) in
+    check int "skipped sources" skipped notices.unreadable_sources;
     check (list string) what expected
-      (List.map
-         (fun (operation : Operation.t) -> Id.to_string operation.operation_id)
-         (store_ok
-            (Keeper_chat_operation_store.undelivered_replies store
-               ~in_conversation:(fun ~source:row -> Ok (Yojson.Safe.equal row (source "same"))))))
+      (List.map (fun (operation : Operation.t) -> Id.to_string operation.operation_id) notices.replies)
   in
   submit "overtaken" ~now:1.;
   submit "delivered" ~now:2.;
@@ -469,7 +477,18 @@ let test_a_reply_is_undelivered_until_a_later_one_settles () =
   submit "last" ~now:17.;
   claim ~now:18.;
   succeed "last" ~now:19.;
-  undelivered "a later delivery ends it" []
+  undelivered "a later delivery ends it" [];
+  submit ~identity:"unreadable" "old" ~now:20.;
+  claim ~now:21.;
+  fail_turn "old" ~now:22. ~kind:Operation.Delivery_failed ~outcome_ref:(Some "turn");
+  undelivered ~skipped:1 "an unreadable failure is never shown" [];
+  submit "visible" ~now:23.;
+  claim ~now:24.;
+  fail_turn "visible" ~now:25. ~kind:Operation.Delivery_failed ~outcome_ref:(Some "turn");
+  submit ~identity:"unreadable" "uncertain" ~now:26.;
+  claim ~now:27.;
+  succeed "uncertain" ~now:28.;
+  undelivered ~skipped:2 "unreadable records cannot hide a known failure" [ "visible" ]
 ;;
 
 let test_unknown_failure_issue_is_refused () =

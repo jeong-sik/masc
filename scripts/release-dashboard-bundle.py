@@ -30,7 +30,7 @@ _FALLBACK_COMPANIONS = frozenset({
     "masc-tui", "masc-deployment-preflight-helper",
     "masc-check-runtime-deployment-preflight", "masc-exec-ssh-bootstrap",
     "masc-native-addon-launcher", "masc-browser-addon-worker",
-    "masc-addon-worker", "masc-result-filter",
+    "masc-addon-worker", "masc-result-filter", "masc-browser",
 })
 
 

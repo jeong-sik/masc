@@ -240,13 +240,15 @@ class LocalBuildInstall(unittest.TestCase):
             self.assertFalse((prefix / "masc-result-filter").exists())
             self.assertIn("masc_result_filter.exe", result.stderr)
 
-    def test_the_result_filter_is_installed_when_the_build_has_it(self):
+    def test_programs_that_dune_does_not_build_are_installed_when_the_build_has_them(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             build = root / "build"
             build.mkdir()
             binaries(build)
-            executable(build / "masc_result_filter.exe", "filter")
+            programs = {"masc-result-filter": "masc_result_filter.exe", "masc-browser": "masc_browser.exe"}
+            for exe in programs.values():
+                executable(build / exe, exe)
             fake_masc(build / "main_eio.exe")
             preflight_helper(build)
             prefix = root / "prefix"
@@ -255,8 +257,9 @@ class LocalBuildInstall(unittest.TestCase):
                  "--prefix", str(prefix), "--base-path", str(workspace(root))],
                 env=unnamed_env(root), capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((prefix / "masc-result-filter").read_bytes(),
-                             (build / "masc_result_filter.exe").read_bytes())
+            for program, exe in programs.items():
+                self.assertEqual((prefix / program).read_bytes(), (build / exe).read_bytes())
+                self.assertTrue(os.access(prefix / program, os.X_OK))
 
     def test_no_browser_addon_installs_and_declares_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:

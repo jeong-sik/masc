@@ -3,22 +3,23 @@
 // ego, so both answer the same checks:
 //   pnpm test                               masc's own, without a window
 //   node test/contract.test.ts --window     masc's own, on this screen
+//   node test/contract.test.ts --built      the one file that is installed (add --window for this screen)
 //   node test/contract.test.ts ego-browser  the ego that is installed here
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import type { Sdk } from '../src/sdk.ts'
 
-const CLI = fileURLToPath(new URL('../cli.ts', import.meta.url))
+const CLI = fileURLToPath(new URL('../cli.ts', import.meta.url)), BUILT = fileURLToPath(new URL('../dist/masc-browser', import.meta.url))
 const MARK = 'answer of the script '
 const LIMIT_MS = 60_000
-const WINDOW = '--window'
 
 export interface Program {
   own: boolean
@@ -30,17 +31,25 @@ export interface Program {
   interrupt: () => Promise<void>
   /** Ends the process that holds a browser before that browser has answered, and says whether the browser ended too. */
   abandon: () => Promise<boolean>
+  /** Puts another build in the place of the installed file, as an install does. */
+  upgrade: (() => Promise<void>) | undefined
+  /** Which file runs the next scripts: the installed one, or a copy of the build before it that lies elsewhere. */
+  use: (file: 'installed' | 'copy') => void
   /** Runs the function in a script's process. It sees the SDK and its one argument, and nothing of this file. */
   script: <A, T>(body: (sdk: Sdk, argument: A) => Promise<T>, argument: A) => Promise<T>
   end: () => Promise<void>
 }
 
-export async function program(named: string | undefined = process.argv[2]): Promise<Program> {
-  const own = named === undefined || named === WINDOW, shown = named !== undefined
+export async function program(): Promise<Program> {
+  const { values: { window, built }, positionals: [named] } = parseArgs({ allowPositionals: true, options: { window: { type: 'boolean' }, built: { type: 'boolean' } } })
+  const own = named === undefined, shown = !own || window === true
   // A short path: a Unix socket goes into it.
-  const folder = await mkdtemp(join(tmpdir(), 'mb-'))
+  const folder = await mkdtemp(join(tmpdir(), 'mb-')), installed = built ? join(folder, 'masc-browser') : CLI, copy = join(folder, 'copy')
+  let cli = installed
+  // Away from the sources, as where it is installed.
+  if (built) for (const file of [installed, copy]) await copyFile(BUILT, file)
   const start = (...args: string[]) => {
-    const [file, first] = own ? [process.execPath, [CLI, '--home', join(folder, 'home'), ...(shown ? [] : ['--headless'])]] : [named, []]
+    const [file, first] = own ? [process.execPath, [cli, '--home', join(folder, 'home'), ...(shown ? [] : ['--headless'])]] : [named, []]
     return spawn(file, [...first, ...args], { stdio: ['ignore', 'pipe', 'pipe'], timeout: LIMIT_MS })
   }
   const command = (...args: string[]) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
@@ -63,7 +72,7 @@ export async function program(named: string | undefined = process.argv[2]): Prom
     abandon: async () => {
       const silent = join(folder, 'silent'), at = join(folder, 'silent.pid')
       await writeFile(silent, `#!/bin/sh\necho $$ > '${at}'\nexec sleep 60\n`, { mode: 0o755 })
-      const host = spawn(process.execPath, [CLI, '--home', join(folder, 'other'), '--browser', silent, '--headless', 'host'], { stdio: 'ignore', timeout: LIMIT_MS })
+      const host = spawn(process.execPath, [cli, '--home', join(folder, 'other'), '--browser', silent, '--headless', 'host'], { stdio: 'ignore', timeout: LIMIT_MS })
       const ended = new Promise(resolve => { host.once('exit', resolve) })
       let pid = 0
       for (; pid === 0; await pause(20)) {
@@ -75,6 +84,11 @@ export async function program(named: string | undefined = process.argv[2]): Prom
       for (let tries = 0; tries < 100; tries++, await pause(20)) try { process.kill(pid, 0) } catch { return true }
       return false
     },
+    upgrade: built ? async () => {
+      await writeFile(`${installed}.new`, `${await readFile(installed, 'utf8')}// another build\n`, { mode: 0o755 })
+      await rename(`${installed}.new`, installed)
+    } : undefined,
+    use: file => { cli = file === 'copy' ? copy : installed },
     script: async (body, argument) => {
       const names = ['taskSpace', 'claimTaskSpace', 'takeOverTaskSpace', 'listTaskSpaces', 'profiles']
       const { code, output } = await command('nodejs', '-e',

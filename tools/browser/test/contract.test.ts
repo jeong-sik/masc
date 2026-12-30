@@ -254,6 +254,44 @@ test('a browser that is stopped as it starts leaves nothing that holds the profi
   assert.ok(await browser.abandon())
 })
 
+test('an update reaches the browser that runs, and not while someone is at work in it', async t => {
+  if (!browser.upgrade) { t.skip('the sources are not installed'); return }
+  // A page that was opened again no longer has what a script left in it.
+  const mark = (value: string) => visit('/next', (page, value) => page.evaluate(`window.mark = ${JSON.stringify(value)}`), value)
+  const look = () => browser.script(async ({ taskSpace }, name) => {
+    const page = (await (await taskSpace(name)).tabs())[0]?.page
+    await page?.waitForLoadState()
+    return { title: await page?.title(), mark: await page?.evaluate('window.mark ?? null') }
+  }, SPACE)
+  const tell = (what: string) => browser.script(async ({ taskSpace }, { name, what }) => (await (await taskSpace(name)).tabs())[0]?.page.evaluate(what), { name: SPACE, what })
+  await mark('of the first')
+  assert.deepEqual(await look(), { title: 'Next', mark: 'of the first' })
+  const long = browser.script(async ({ taskSpace }, name) => {
+    const page = (await (await taskSpace(name)).tabs())[0]?.page
+    await page?.evaluate('window.started = true')
+    await page?.waitForFunction('window.finish')
+    return page?.evaluate('window.mark')
+  }, SPACE)
+  for (let tries = 0; !await tell('window.started ?? false'); tries++) assert.ok(tries < 50, 'the script did not start')
+  await browser.upgrade()
+  await tell('window.finish = true')
+  assert.equal(await long, 'of the first', 'a script at work keeps its browser')
+  if (browser.shown) {
+    // The hand-over itself is asked for by a script of the new build.
+    assert.equal((await look()).mark, null)
+    await mark('of a person')
+    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).handOff(); return null }, SPACE)
+    await browser.upgrade()
+    assert.equal(await browser.script(async ({ takeOverTaskSpace }, name) => (await (await takeOverTaskSpace(name)).tabs())[0]?.page.evaluate('window.mark ?? null'), SPACE), 'of a person')
+  }
+  assert.deepEqual(await look(), { title: 'Next', mark: null })
+  await mark('of the last')
+  browser.use('copy')
+  assert.equal((await look()).mark, 'of the last', 'an older program elsewhere leaves the browser as it is')
+  browser.use('installed')
+  assert.equal((await look()).mark, 'of the last')
+})
+
 test('what masc sends a workflow runs as it is', async () => {
   // The scripts of assets/browser are the ones that the server embeds. The
   // frame around them is lib/browser_ego_peer.ml's, taken from its source.

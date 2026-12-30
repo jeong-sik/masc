@@ -1,5 +1,6 @@
 // The process that holds the browser. Scripts come and go, and each has its
 // own connection; the browser, its spaces and its sign-ins stay.
+import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
 import { homedir } from 'node:os'
@@ -46,8 +47,22 @@ async function event<T>(name: string, given: Json | undefined, wait: (timeout: n
   })
 }
 
+/** The file that this process runs. An install puts another one in its place. */
+interface Program { replaced: () => Promise<boolean> }
+async function program(): Promise<Program> {
+  const [, file = ''] = process.argv
+  const read = () => readFile(file).then(bytes => createHash('sha256').update(bytes).digest('hex'), () => undefined)
+  const own = await read()
+  // One that was removed leaves nothing to start instead.
+  return { replaced: async () => { const now = await read(); return now !== undefined && now !== own } }
+}
+
 export class Host {
   readonly #spaces = new Map<number, Space>()
+  readonly #callers = new Set<Caller>()
+  /** The tabs that a person opened in a window of their own. */
+  readonly #outside = new Set<Tab>()
+  readonly #program: Program
   readonly #running: Running
   readonly #place: Home
   readonly #headless: boolean
@@ -57,10 +72,12 @@ export class Host {
   #held = true
   #ending: Promise<undefined> | undefined
 
-  private constructor(running: Running, place: Home, headless: boolean) { this.#running = running; this.#place = place; this.#headless = headless }
+  private constructor(running: Running, place: Home, headless: boolean, program: Program) {
+    this.#running = running; this.#place = place; this.#headless = headless; this.#program = program
+  }
 
-  static async start(running: Running, place: Home, headless: boolean): Promise<Host> {
-    const host = new Host(running, place, headless)
+  static async start(running: Running, place: Home, headless: boolean, program: Program): Promise<Host> {
+    const host = new Host(running, place, headless, program)
     host.#tabs = await Tabs.of(running.browser, tab => { host.#came(tab) }, tab => { host.#left(tab) })
     await host.#restore()
     host.#held = false
@@ -69,7 +86,7 @@ export class Host {
   }
 
   #came(tab: Tab): void {
-    tab.space?.join(tab)
+    if (tab.space) tab.space.join(tab); else this.#outside.add(tab)
     // What a person downloads goes where they look for it. A script's downloads go to the script.
     tab.page.on('download', download => { if (tab.space?.ownership !== 'agent') void toPerson(download).catch((error: unknown) => { console.error(`a download was not saved: ${reason(error)}`) }) })
     tab.page.on('framenavigated', frame => {
@@ -85,6 +102,7 @@ export class Host {
   // outlived it.
   #left(tab: Tab): void {
     tab.space?.leave(tab)
+    this.#outside.delete(tab)
     setTimeout(() => { this.#save() }, OUTLIVED_MS).unref()
   }
 
@@ -299,7 +317,7 @@ export class Host {
 
   async #answer(caller: Caller, place: Place, method: string, args: Json[]): Promise<Json | undefined> {
     switch (place.on) {
-      case 'browser': return method === 'quit' ? this.end() : this.#browserWork(method, args)
+      case 'browser': return method === 'quit' ? this.end() : method === 'stepAside' ? this.#stepAside() : this.#browserWork(method, args)
       case 'space': return this.#spaceWork(this.#space(place.space), method, args)
       case 'page': { const space = this.#space(place.space); return this.#pageWork(caller, space, this.#tab(space, place), method, args) }
       case 'handle': return this.#handleWork(caller.handles.get(place.handle), method, args)
@@ -308,6 +326,8 @@ export class Host {
 
   serve(socket: Socket): void {
     const caller = new Caller()
+    this.#callers.add(caller)
+    socket.once('close', () => { this.#callers.delete(caller) })
     socket.on('error', () => undefined)
     lines(socket, line => {
       const { id, place, method, args } = JSON.parse(line) as Request
@@ -317,6 +337,20 @@ export class Host {
         value => { say({ id, ok: true, ...(value === undefined ? {} : { value }) }) },
         (error: unknown) => { say({ id, ok: false, error: toWire(error) }) })
     })
+  }
+
+  /**
+   * Whether this browser ends, so that the caller starts the one that was
+   * installed over it. It stays while another script is connected and while a
+   * person has a page: both have more in it than what is opened again.
+   */
+  async #stepAside(): Promise<boolean> {
+    const replaced = await this.#program.replaced()
+    if (this.#ending) return true
+    const persons = this.#outside.size > 0 || [...this.#spaces.values()].some(space => space.ownership !== 'agent' && space.tabs.size > 0)
+    if (!replaced || this.#callers.size > 1 || persons) return false
+    void this.end()
+    return true
   }
 
   get ending(): boolean { return this.#ending !== undefined }
@@ -354,6 +388,7 @@ export async function serve(place: Home, settings: { browser?: string; headless:
   await chmod(place.folder, 0o700)
   await rm(place.scratch, { recursive: true, force: true })
   await mkdir(place.scratch, { recursive: true })
+  const file = await program()
   await registerSelectors()
   const headless = settings.headless || !hasScreen()
   // Whoever ends this process ends the browser with it, also while it starts.
@@ -363,7 +398,7 @@ export async function serve(place: Home, settings: { browser?: string; headless:
   const running = await startChromium({ program: await findChromium(settings.browser), profile: place.profile, headless, scratch: place.scratch, signal: starting.signal })
   let server: Server | undefined
   try {
-    const started = host = await Promise.race([Host.start(running, place, headless), running.ended.then(() => { throw new SdkError('the browser ended at its start') })])
+    const started = host = await Promise.race([Host.start(running, place, headless, file), running.ended.then(() => { throw new SdkError('the browser ended at its start') })])
     // The browser holds the lock of its profile, so whatever lies at this path is left from one that ended.
     await rm(place.socket, { force: true })
     const listening = server = createServer(socket => { started.serve(socket) })

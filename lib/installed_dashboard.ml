@@ -57,7 +57,7 @@ let parse_companions json =
   let* items = fields [] json
     ~optional:["masc-tui"; "masc-deployment-preflight-helper"; "masc-check-runtime-deployment-preflight";
       "masc-exec-ssh-bootstrap"; "masc-native-addon-launcher";
-      "masc-browser-addon-worker"; "masc-addon-worker"; "masc-result-filter"] in
+      "masc-browser-addon-worker"; "masc-addon-worker"; "masc-result-filter"; "masc-browser"] in
   List.fold_left (fun result (name, value) ->
     let* acc = result in
     match value with

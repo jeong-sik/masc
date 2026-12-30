@@ -40,8 +40,8 @@ let how_it_answers = function
   | Browser_lane.Backend.Ego ->
     "Install ego lite and finish its onboarding, which puts ego-browser there"
   | Browser_lane.Backend.Masc ->
-    "It is tools/browser/cli.ts of the masc sources after pnpm install there, and needs Node.js and \
-     a Chromium"
+    "The installers of masc put it beside masc, and it needs Node.js 22.18 or newer and Google \
+     Chrome or Chromium"
 
 let error_message ~source error =
   let table_path = table_path source and program = program_name source and flag = command_flag source in

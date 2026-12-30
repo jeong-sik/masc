@@ -47,6 +47,20 @@ jobs:
           path: addons/design-studio/engine/
           overwrite: true
           if-no-files-found: error
+      - name: Build masc-browser once
+        run: |
+          scripts/build-masc-browser.sh
+          # `--version` loads no Playwright, so the file also opens a page once.
+          browser=(tools/browser/dist/masc-browser --home "$(mktemp -d)" --headless)
+          "${browser[@]}" --version
+          "${browser[@]}" nodejs -e 'const page = await (await taskSpace("release")).newPage(); if (await page.evaluate("6 * 7") !== 42) throw new Error("the page did not answer")'
+          "${browser[@]}" quit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-browser-${{ github.sha }}-${{ github.run_id }}
+          path: tools/browser/dist/masc-browser
+          overwrite: true
+          if-no-files-found: error
 
   build:
     needs: dashboard
@@ -96,6 +110,12 @@ jobs:
         with:
           name: release-design-studio-${{ github.sha }}-${{ github.run_id }}
           path: addons/design-studio/engine/
+
+      - name: Download masc-browser
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-browser-${{ github.sha }}-${{ github.run_id }}
+          path: tools/browser/dist/
 
       # Linux coverage lives in full-check.yml; one macOS target also checks
       # the wizard/removal paths against stock Bash and BSD utilities.

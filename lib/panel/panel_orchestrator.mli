@@ -18,8 +18,9 @@ type calls = {
 val evaluate :
   calls:calls -> plan:Panel_seat_graph.plan -> question:string ->
   (Panel_types.deliberation_evidence, Panel_seat_graph.error) result
-(** Independent steps can run together. Each step reads only its direct
-    predecessors from this invocation. Collection preserves cable order.
+(** Each step waits only for its direct predecessors from this invocation.
+    Independent branches can advance at different rates. A collector waits
+    for all its inputs and preserves cable order.
     An absent upstream result never supplies an empty prompt to a call. *)
 
 val compute_for_patch :

@@ -26,6 +26,8 @@ type step = model declaration
 
 type plan = private {
   waves : step list list;
+    (** Groups by dependency depth, for stable traversal and reporting.
+        A group is not a runtime synchronization point. *)
   output_id : string;
 }
 

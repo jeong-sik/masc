@@ -136,61 +136,71 @@ let evaluate_step calls ~question prior (step:G.step) =
     | source :: rest ->
         (match By_id.find_opt source prior with
          | None -> Error (G.Unknown_input {source; target = id})
-         | Some value -> parents ((source, value)::acc) rest)
+         | Some pending ->
+             let* upstream = Eio.Promise.await pending in
+             parents ((source, upstream.value) :: acc) rest)
   in
   let* parents = parents [] step.inputs in
-  let+ completed =
-    match step.kind, parents with
-    | G.Input, [] -> Ok (pure (Original question))
-    | G.Collect required, inputs -> collect ~collector:id ~required inputs
-    | G.Output, [_, value] -> Ok (pure value)
-    | (G.Model _ | G.Compare _), [_, Missing failure] -> Ok (pure (Missing failure))
-    | G.Model model, [_, Original prompt] -> call_model calls ~id model prompt
-    | G.Model model, [_, Reply (Text answer)] -> call_model calls ~id model answer.answer
-    | G.Model model, [_, Reply (Analysis _ as response)] ->
-        call_model calls ~id model (Yojson.Safe.to_string (response_json response))
-    | G.Model model, [_, Batch batch] -> call_model calls ~id model (batch_prompt batch)
-    | G.Compare model, [_, Batch batch] -> call_comparison calls ~id model batch
-    | G.Compare _, [_, (Original _ | Reply _)] | G.Input, _ :: _
-    | (G.Model _ | G.Compare _ | G.Output), ([] | _ :: _ :: _) ->
-        Error (G.Invalid_declaration ("invalid inputs for " ^ id))
-  in
-  id, completed
+  match step.kind, parents with
+  | G.Input, [] -> Ok (pure (Original question))
+  | G.Collect required, inputs -> collect ~collector:id ~required inputs
+  | G.Output, [_, value] -> Ok (pure value)
+  | (G.Model _ | G.Compare _), [_, Missing failure] -> Ok (pure (Missing failure))
+  | G.Model model, [_, Original prompt] -> call_model calls ~id model prompt
+  | G.Model model, [_, Reply (Text answer)] -> call_model calls ~id model answer.answer
+  | G.Model model, [_, Reply (Analysis _ as response)] ->
+      call_model calls ~id model (Yojson.Safe.to_string (response_json response))
+  | G.Model model, [_, Batch batch] -> call_model calls ~id model (batch_prompt batch)
+  | G.Compare model, [_, Batch batch] -> call_comparison calls ~id model batch
+  | G.Compare _, [_, (Original _ | Reply _)] | G.Input, _ :: _
+  | (G.Model _ | G.Compare _ | G.Output), ([] | _ :: _ :: _) ->
+      Error (G.Invalid_declaration ("invalid inputs for " ^ id))
 
 let evaluate ~calls ~plan:(plan:G.plan) ~question =
-  let rec execute prior observations = function
-    | [] ->
-        let+ output =
-          match By_id.find_opt plan.output_id prior with
-          | Some (Reply answer) -> Ok (T.Returned (reference answer))
-          | Some (Batch batch) -> Ok (T.Collected (List.map reference batch.replies))
-          | Some (Missing blocked) -> Ok (T.Blocked blocked)
-          | Some (Original _) | None -> Error (G.Missing_input plan.output_id)
-        in
-        let observations = List.rev observations in
-        let panel, judges =
-          List.filter_map (fun row -> row.observed) observations
-          |> List.partition_map (function
-            | Model_call item -> Either.Left item
-            | Comparison_call item -> Either.Right item)
-        in
-        { T.question; panel; judges; output;
-          panel_usage = T.panel_total panel; judge_usage = T.judge_total judges;
-          tool_trace = T.merge_tool_traces (List.concat_map (fun row -> row.traces) observations);
-          seat_routes = List.concat_map (fun row -> row.routes) observations }
-    | wave :: rest ->
-        (* The immutable map belongs to just this admitted invocation. Even
-           identical step IDs in concurrent runs can never share answers. *)
-        let completed = Eio.Fiber.List.map (evaluate_step calls ~question prior) wave in
-        let add result row =
-          let* map, observations = result in
-          let+ id, step = row in
-          By_id.add id step.value map, step :: observations
-        in
-        let* map, observations = List.fold_left add (Ok (prior, observations)) completed in
-        execute map observations rest
+  (* Topological order makes each dependency available when we start a
+     step. It does not impose a barrier between unrelated branches. The
+     promises live inside this invocation, even for identical utility IDs. *)
+  Eio.Switch.run @@ fun sw ->
+  let steps = List.concat plan.waves in
+  let start prior (step:G.step) =
+    let result, resolver = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      Eio.Promise.resolve resolver (evaluate_step calls ~question prior step));
+    By_id.add step.id result prior
   in
-  execute By_id.empty [] plan.waves
+  let pending = List.fold_left start By_id.empty steps in
+  let await id =
+    match By_id.find_opt id pending with
+    | Some promise -> Eio.Promise.await promise
+    | None -> Error (G.Missing_input id)
+  in
+  let* terminal = await plan.output_id in
+  let* output =
+    match terminal.value with
+    | Reply answer -> Ok (T.Returned (reference answer))
+    | Batch batch -> Ok (T.Collected (List.map reference batch.replies))
+    | Missing blocked -> Ok (T.Blocked blocked)
+    | Original _ -> Error (G.Missing_input plan.output_id)
+  in
+  (* A fast reply can start its consumer immediately. Completion order
+     must not change the order of usage, trace and routing evidence. *)
+  let gather acc (step:G.step) =
+    let* reversed = acc in
+    let+ row = await step.id in
+    row :: reversed
+  in
+  let+ reversed = List.fold_left gather (Ok []) steps in
+  let observations = List.rev reversed in
+  let panel, judges =
+    List.filter_map (fun row -> row.observed) observations
+    |> List.partition_map (function
+      | Model_call item -> Either.Left item
+      | Comparison_call item -> Either.Right item)
+  in
+  { T.question; panel; judges; output;
+    panel_usage = T.panel_total panel; judge_usage = T.judge_total judges;
+    tool_trace = T.merge_tool_traces (List.concat_map (fun row -> row.traces) observations);
+    seat_routes = List.concat_map (fun row -> row.routes) observations }
 
 let compute_for_patch ~base_dir ~sw ~net ~plan
     ~(invocation:Patchbay_panel_receipt.patchbay_panel_invocation) =

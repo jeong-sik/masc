@@ -252,6 +252,33 @@ let comparison_prompts () =
     T.Insufficient {missing_for_decision = ["estimate"; "timeline"]}, "";
   ]
 
+let independent_progress () =
+  let graph = plan [
+    model "slow" "q"; model "fast" "q"; model "follow" "fast";
+    collect "join" 2 ["follow";"slow"]
+  ] "join" in
+  let started, start = Eio.Promise.create () in
+  let resumed, resume = Eio.Promise.create () in
+  let answer id prompt =
+    match id with
+    | "slow" ->
+        Eio.Promise.resolve start ();
+        Eio.Promise.await resumed;
+        Ok "late"
+    | "fast" -> Ok "early"
+    | "follow" ->
+        Eio.Promise.await started;
+        check string "the follow-up reads only its own input" "early" prompt;
+        Eio.Promise.resolve resume ();
+        Ok "ready"
+    | _ -> fail "unexpected call" in
+  let result = evaluate (providers answer) graph "ask" in
+  check bool "a follow-up can finish while an unrelated input is still pending" true
+    (public result = T.Responses ["follow", T.Model_text "ready"; "slow", T.Model_text "late"]);
+  check (list string) "evidence follows graph order independently of completion order"
+    ["slow";"fast";"follow"]
+    (List.map (fun (row:T.panel_answer) -> row.model) (T.answered_of result.panel))
+
 let concurrent_inputs () =
   let plan = plan [model "a" "q"; model "b" "q"; collect "both" 2 ["b";"a"]] "both" in
   let started = ref [] in
@@ -279,12 +306,13 @@ let wrong_identity () =
   | _ -> fail "a provider cannot answer for another step"
 
 let () =
-  let case label test = test_case label `Quick (fun () -> Eio_main.run (fun _ -> test ())) in
+  let case label test = test_case label `Quick (fun () -> Eio_mock.Backend.run test) in
   run "Patchbay execution" ["wiring", [
     case "single calls and ordinary follow-ups" single_and_chained;
     case "collect and forward in cable order" ordered_collection;
     case "each collection enforces its own minimum" local_thresholds;
     case "a comparison may only cite connected sources" comparisons;
     case "direct and collected comparison prompts use the comparison schema" comparison_prompts;
+    case "a follow-up waits only on its own predecessors" independent_progress;
     case "overlapping requests keep independent values" concurrent_inputs;
     case "reject mismatched identities" wrong_identity]]

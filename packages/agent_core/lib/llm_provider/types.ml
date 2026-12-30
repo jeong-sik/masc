@@ -920,6 +920,11 @@ let cache_write_lifetime_of_string : string -> cache_write_lifetime option = fun
   | _ -> None
 ;;
 
+type cache_default_ttl =
+  | Ttl_undeclared
+  | Ttl_seconds of float
+[@@deriving show, yojson]
+
 type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
 [@@deriving show, yojson]
 
@@ -930,6 +935,21 @@ type cache_write_breakdown =
   ; rejected_fields : cache_write_field list [@default []]
   }
 [@@deriving show, yojson]
+
+(* A measured write may span several lifetimes. Do not pick the longest
+   bucket or fill a rejected allocation from the request configuration. *)
+let single_cache_write_lifetime ~total ~requested ~default_bucket breakdown : cache_write_lifetime option =
+  match breakdown with
+  | None -> requested
+  | Some { provider_default_input_tokens; one_hour_input_tokens; twelve_hour_input_tokens
+         ; rejected_fields } ->
+    (match total, provider_default_input_tokens, one_hour_input_tokens,
+           twelve_hour_input_tokens, rejected_fields with
+     | Some 0, 0, 0, 0, [] -> requested
+     | Some n, short, 0, 0, [] when n > 0 && short = n -> default_bucket
+     | Some n, 0, hour, 0, [] when n > 0 && hour = n -> Some One_hour
+     | _ -> None)
+;;
 
 type reported_gateway_spend =
   { billing_source : string option
@@ -1445,6 +1465,7 @@ type inference_telemetry =
   ; response_replay : Response_replay.t option [@default None]
   ; effective_context_window : int option
   ; cache_write_lifetime : cache_write_lifetime option [@default None]
+  ; cache_default_ttl : cache_default_ttl option [@default None]
   ; cache_write_breakdown : cache_write_breakdown option [@default None]
   ; pricing_issues : pricing_issue list [@default []]
   ; provider_internal_action_count : int option
@@ -1484,6 +1505,7 @@ let default_inference_telemetry : inference_telemetry =
   ; response_replay = None
   ; effective_context_window = None
   ; cache_write_lifetime = None
+  ; cache_default_ttl = None
   ; cache_write_breakdown = None
   ; pricing_issues = []
   ; provider_internal_action_count = None

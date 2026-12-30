@@ -678,6 +678,13 @@ val cache_write_lifetime_of_string : string -> cache_write_lifetime option
 (** Reads a {!cache_write_lifetime_to_string} label back. Any other text is
     [None]. *)
 
+(** The bound provider's default in the policy selected for this
+    request. Only a provider row can attest that no duration was declared. *)
+type cache_default_ttl =
+  | Ttl_undeclared
+  | Ttl_seconds of float
+[@@deriving show, yojson]
+
 type cache_write_field = Write_total | Default_bucket | One_hour_bucket | Twelve_hour_bucket
 [@@deriving show, yojson]
 
@@ -695,6 +702,19 @@ type cache_write_breakdown =
     buckets happen to add up to the supplied total. Older records omit the
     list. Pricing requires no outstanding rejection and an exact allocation
     of [cache_creation_input_tokens]. *)
+
+val single_cache_write_lifetime :
+  total:int option ->
+  requested:cache_write_lifetime option ->
+  default_bucket:cache_write_lifetime option ->
+  cache_write_breakdown option ->
+  cache_write_lifetime option
+(** A nonempty allocation must account for the entire total in one
+    supported bucket. [default_bucket] is what the codec can attest about
+    that pricing bucket. An explicit 30-minute wire count cannot justify
+    [Provider_default]. A mixed, rejected or incomplete allocation has no
+    single lifetime. Without a breakdown or with an explicit zero write,
+    the requested policy can still describe a read. *)
 
 type reported_gateway_spend =
   { billing_source : string option
@@ -934,10 +954,12 @@ type inference_telemetry =
     (** Context window in tokens the request was sized against, as
         [Provider_config.context_window] reports it for the request config. *)
   ; cache_write_lifetime : cache_write_lifetime option [@default None]
-    (** The lifetime the request asked its cache writes to keep, as
-        [Provider_config.cache_write_lifetime] reports it for the request
-        config. [None] means no stamp: a raw parser result the inference
-        pipeline has not patched. *)
+    (** The single lifetime of this response's writes or, when no
+        allocation says otherwise, the requested policy. [None] when
+        absent or the allocation cannot support one lifetime. *)
+  ; cache_default_ttl : cache_default_ttl option [@default None]
+    (** The default bound at request time. [None] if the request did
+        not use that default or no such policy was captured. *)
   ; cache_write_breakdown : cache_write_breakdown option [@default None]
     (** Exact per-lifetime write counts reported by the provider. Pricing uses
         this instead of assigning every write to one lifetime. *)

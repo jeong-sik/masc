@@ -344,15 +344,12 @@ module Cache_usage = struct
     let total_input_tokens = value (total_creation counts) in
     let ephemeral_5m_input_tokens = value counts.short in
     let ephemeral_1h_input_tokens = value counts.long in
-    let short = Option.value ephemeral_5m_input_tokens ~default:0 in
-    let long = Option.value ephemeral_1h_input_tokens ~default:0 in
     let cache_write_breakdown =
       allocation ~creation:counts.creation ~default:counts.short ~hour:counts.long ~extended:Absent
     in
     let inferred_write_lifetime =
-      if long > 0 then Some Types.One_hour
-      else if short > 0 then Some Types.Provider_default
-      else None
+      Types.single_cache_write_lifetime ~total:total_input_tokens ~requested:None
+        ~default_bucket:(Some Types.Provider_default) cache_write_breakdown
     in
     { total_input_tokens; ephemeral_5m_input_tokens; ephemeral_1h_input_tokens
     ; inferred_write_lifetime; cache_write_breakdown }

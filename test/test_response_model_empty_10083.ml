@@ -73,6 +73,7 @@ let make_telemetry ?canonical_model_id () : Agent_core.Types.inference_telemetry
   ; inline_content_replay = None
   ; response_replay = None
   ; effective_context_window = None
+  ; cache_default_ttl = None
   ; cache_write_lifetime = None
   ; reported_gateway_spend = None
   ; cache_write_breakdown = None

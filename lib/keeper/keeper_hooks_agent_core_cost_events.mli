@@ -120,6 +120,9 @@ type request_cache_fields =
       (** [None] when the transport measured no latency. *)
   ; cache_creation_tokens : int option
   ; cache_read_tokens : int option
+  ; cache_default_ttl : Agent_core.Types.cache_default_ttl option
+      (** The request's frozen default, absent on old rows, aggregates
+          and explicit one-hour requests. *)
   ; cache_write_lifetime : Agent_core.Types.cache_write_lifetime option
       (** [None] on a turn's resolved row, and on a row written before rows
           recorded the lifetime. *)

@@ -42,24 +42,17 @@ let prompt_client_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_diff_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let cache_outcome_cache = Read_cache.create ~max_entries:64 ~ttl_s:15.0
 
-let idle_is_config_independent = function
-  | Keeper_cache_outcome_reading.Start_unrecorded -> true
-  | Keeper_cache_outcome_reading.Idle { lifetime; _ } ->
-    (match lifetime with
-     | Keeper_cache_outcome_reading.Lifetime_declared _
-     | Keeper_cache_outcome_reading.Lifetime_unrecorded -> true
-     | Keeper_cache_outcome_reading.Provider_default_unknown _ -> false)
-;;
-
+(* A duration belongs to the archived request. A configuration reload
+   cannot change it without a new ledger row. *)
 let cache_outcome_is_settled (reading : Keeper_cache_outcome_reading.reading) =
   match reading.outcome with
   | Keeper_cache_outcome_reading.Not_per_request _ -> true
   | Keeper_cache_outcome_reading.First_request
       { earlier =
           Keeper_cache_outcome_reading.Earlier
-            { idle; prefix = Keeper_cache_outcome_reading.Compared _; _ }
+            { prefix = Keeper_cache_outcome_reading.Compared _; _ }
       ; _
-      } -> idle_is_config_independent idle
+      } -> true
   | Keeper_cache_outcome_reading.Turn_not_in_ledger
   | Keeper_cache_outcome_reading.Ledger_row_unreadable _
   | Keeper_cache_outcome_reading.First_request
@@ -525,22 +518,6 @@ let keeper_born_at ~config ~keeper =
             created_at))
 ;;
 
-(* The default lifetime of the provider that answers [runtime_id] in the
-   running configuration. A runtime the configuration no longer holds names no
-   provider, which is not the same as a provider that declares nothing. *)
-let provider_default_cache_ttl_s runtime_id =
-  match Runtime.get_runtime_by_id runtime_id with
-  | None -> Error Keeper_cache_outcome_reading.Runtime_inactive
-  | Some runtime ->
-    (match
-       Llm_provider.Catalog_snapshot.default_cache_ttl_s
-         (Llm_provider.Catalog_snapshot.current ())
-         ~provider_id:(Runtime_schema.catalog_provider_id runtime.Runtime_instance.provider)
-     with
-     | Some lifetime_s -> Ok lifetime_s
-     | None -> Error Keeper_cache_outcome_reading.Default_undeclared)
-;;
-
 let handle_cache_outcome_get state req reqd name =
   handle_turn_get
     state
@@ -570,8 +547,7 @@ let handle_cache_outcome_get state req reqd name =
                 ~config
                 ~keeper
                 ~turn_ref
-                ~born_at
-                ~provider_default_s:provider_default_cache_ttl_s)
+                ~born_at)
           |> Result.map Keeper_cache_outcome_reading.to_json)
         (keeper_born_at ~config ~keeper))
     ~error_status:(fun (Keeper_cache_outcome.Ledger_unreadable _) -> `Service_unavailable)

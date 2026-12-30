@@ -44,13 +44,14 @@ type default_unknown =
   | Default_undeclared
       (** The catalog row of the runtime's provider declares no length. *)
   | Runtime_inactive
-      (** The runtime is not active in the running configuration, so which
-          provider answered it is not known. *)
+      (** Legacy server response. New readers never consult the running
+          configuration to assign a lifetime to an earlier request. *)
 [@@deriving enumerate]
 
 type lifetime =
   | Lifetime_unrecorded
-      (** The earlier row names no lifetime: rows did not record one yet. *)
+      (** The earlier row records no lifetime or retained no duration
+          for its provider default. *)
   | Provider_default_unknown of default_unknown
       (** The earlier request used its provider's default lifetime, whose
           length is not known. *)

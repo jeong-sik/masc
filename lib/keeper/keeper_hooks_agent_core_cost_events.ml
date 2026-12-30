@@ -48,6 +48,32 @@ let request_latency_ms_field = "request_latency_ms"
 let cache_creation_tokens_field = "cache_creation_tokens"
 let cache_read_tokens_field = "cache_read_tokens"
 let cache_write_lifetime_field = "cache_write_lifetime"
+let cache_default_ttl_field = "cache_default_ttl"
+
+let valid_default (value : Agent_core.Types.cache_default_ttl) =
+  match value with
+  | Ttl_undeclared -> true
+  | Ttl_seconds seconds -> Float.is_finite seconds && seconds > 0.
+;;
+
+(* Each response carries only the declaration frozen for its own request.
+   A missing or damaged optional duration cannot erase the measured counts. *)
+let default_fields (lifetime : Agent_core.Types.cache_write_lifetime option)
+      (telemetry : Agent_core.Types.inference_telemetry option) =
+  match lifetime, telemetry with
+  | Some Provider_default, Some { cache_default_ttl = Some ttl; _ } when valid_default ttl ->
+    [ cache_default_ttl_field, Agent_core.Types.cache_default_ttl_to_yojson ttl ]
+  | Some (One_hour | Provider_default), _ | None, _ -> []
+;;
+
+let read_default fields (lifetime : Agent_core.Types.cache_write_lifetime option) =
+  match lifetime, String_assoc.unique cache_default_ttl_field fields with
+  | Some Provider_default, Some json ->
+    (match Agent_core.Types.cache_default_ttl_of_yojson json with
+     | Ok ttl when valid_default ttl -> Some ttl
+     | Ok _ | Error _ -> None)
+  | Some One_hour, _ | Some Provider_default, None | None, _ -> None
+;;
 
 (* What the gateway said one request spent, as the three ledger keys carry it.
    The label is the gateway's own, written as it arrived. *)
@@ -227,17 +253,23 @@ let assemble ~partial_usage
     | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _), None
     | Cost_ledger.Resolved_delta, _ -> `Null
   in
-  (* The lifetime the request asked its cache writes to keep. Like the response
-     id it is one request's fact: the turn's resolved spend may sum requests
-     that asked differently, and names none. *)
+  (* Only a single request can attest a lifetime. In particular a mixed
+     allocation is not a one-hour request, even on older telemetry. *)
   let cache_write_lifetime =
     match usage_projection, telemetry with
-    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _),
-      Some { cache_write_lifetime = Some lifetime; _ } ->
-        `String (Agent_core.Types.cache_write_lifetime_to_string lifetime)
-    | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _),
-      (Some { cache_write_lifetime = None; _ } | None)
-    | Cost_ledger.Resolved_delta, _ -> `Null
+    | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request, Some t ->
+      (* Never reconstruct a missing lifetime from a pricing bucket. *)
+      let default_bucket : Agent_core.Types.cache_write_lifetime option =
+        match t.cache_write_lifetime with
+        | Some Provider_default -> Some Provider_default
+        | Some One_hour | None -> None
+      in
+      Agent_core.Types.single_cache_write_lifetime
+        ~total:reported_cache_creation ~requested:t.cache_write_lifetime
+        ~default_bucket t.cache_write_breakdown
+    | Raw_observation Per_request, None
+    | Raw_observation (Turn_total | Conversation_cumulative | Usage_scope_unavailable), _
+    | (Resolved_delta | Resolved_attempt_delta _), _ -> None
   in
   (* The client conversation the counts belong to. A raw observation also
      keeps the client's own total, which a conversation-cumulative count is
@@ -407,7 +439,10 @@ let assemble ~partial_usage
     Cost_ledger.to_json
       ~extra_fields:
         ([ ("response_id", response_id)
-         ; (cache_write_lifetime_field, cache_write_lifetime)
+         ; (cache_write_lifetime_field,
+            Json_encode.option
+              (fun lifetime -> `String (Agent_core.Types.cache_write_lifetime_to_string lifetime))
+              cache_write_lifetime)
          ; ("non_cached_input_tokens", non_cached_input_tokens)
          ; (key_provider, `String runtime_lane_label)
          ; (key_cost_status, `String cost_status_label)
@@ -417,6 +452,7 @@ let assemble ~partial_usage
             token or cost observation in the current row. *)
          ]
          @ pricing_fields
+         @ default_fields cache_write_lifetime telemetry
          @ operation_fields
          @ attempt_fields
          @ capture_fields
@@ -569,6 +605,7 @@ type request_cache_fields =
   ; request_latency_ms : int option
   ; cache_creation_tokens : int option
   ; cache_read_tokens : int option
+  ; cache_default_ttl : Agent_core.Types.cache_default_ttl option
   ; cache_write_lifetime : Agent_core.Types.cache_write_lifetime option
   }
 
@@ -646,6 +683,7 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
       ; cache_creation_tokens
       ; cache_read_tokens
       ; cache_write_lifetime
+      ; cache_default_ttl = read_default fields cache_write_lifetime
       }
   | _ -> Error "cost row must be a JSON object"
 ;;

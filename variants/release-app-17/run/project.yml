@@ -1,0 +1,13 @@
+name: Try
+options: { bundleIdPrefix: design.try }
+packages:
+  OvenNote: { path: oven-note }
+  SlowBread: { path: slow-bread }
+targets:
+  Try:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [app]
+    dependencies: [{ package: OvenNote }, { package: SlowBread }]
+    info: { path: Info.plist, properties: { UILaunchScreen: {} } }

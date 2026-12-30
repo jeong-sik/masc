@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from enum import StrEnum
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -39,14 +41,30 @@ def encode(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False).replace("@", r"\u0040")
 
 
+def operation_time(value: object) -> float | None:
+    """Keeper_chat_operation.validate_timestamp plus a representable UTC day."""
+    if type(value) not in (int, float) or value < 0:
+        return None
+    try:
+        datetime.fromtimestamp(value, timezone.utc)
+        return float(value)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class Submission:
     keeper: str
     operation_id: str
     turn_ref: str
-    started_at: float
-    completed_at: float
+    started_at: float | None
+    completed_at: float | None
     reply: str
+
+    @classmethod
+    def from_archive(cls, row: dict) -> Submission:
+        return cls(**{**row, "started_at": operation_time(row.get("started_at")),
+                      "completed_at": operation_time(row.get("completed_at"))})
 
 
 def operation(exchange: Callable[[str], tuple[int, dict]], keeper: str,
@@ -101,8 +119,8 @@ def read_submission(get: Callable[[str], dict], keeper: str, op: dict) -> Submis
         params = {**params, "since_seq": str(after[0]), "since_offset": str(after[1])}
     require(len(replies) == 1 and replies[0]["turn_ref"] == turn
             and replies[0]["turn_outcome"] == "visible_reply", f"{keeper} has no unique visible reply")
-    return Submission(keeper, operation_id, turn, float(op["created_at"]),
-                      float(op["completed_at"]), nonempty(replies[0]["reply"]))
+    return Submission(keeper, operation_id, turn, operation_time(op.get("created_at")),
+                      operation_time(op.get("completed_at")), nonempty(replies[0]["reply"]))
 
 
 def packet(spec: dict, replies: tuple[Submission, ...]) -> str:
@@ -193,9 +211,11 @@ def reported_calls(value: dict | None) -> list[dict] | None:
 
 def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) -> list[dict | None]:
     """Check the aggregate against the ordered attempts. Never charge it on top of the seats."""
+    require(isinstance(rows, list), "Expected seat records")
     attempts = []
     seats = []
     for kind, node in rows:
+        require(isinstance(node, dict), "Expected seat data")
         if kind not in outcomes:
             return [None]
         usage = node.get("usage")
@@ -221,31 +241,100 @@ def fusion_usage(version: int, evidence: dict) -> list[dict | None] | None:
     return [*panels, totals(judges)]
 
 
-def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> dict | None:
-    """Join by exact route and subject. An emitted failure is not a verdict."""
-    route_id = (spec["patch"], cable, spec["preset"], post_id)
-    receipts = ((p, json.loads(p.read_bytes())) for p in (root / "patchbay/fusion-receipts").glob("*.json"))
-    matches = [(p, r) for p, r in receipts if
-               (r["patch_id"], r["cable_id"], r["preset_slug"], r["subject_key"]) == route_id]
-    require(len(matches) <= 1, "Ambiguous Fusion receipt")
-    if not matches:
-        return None
-    # A status read has no independent observation from the receiving side.
-    if matches[0][1]["phase"]["state"] == "terminal_pending_emit":
-        return None
-    result = terminal(root, spec, cable, post_id, author, body, *matches[0])
-    if result is None:
-        return None
-    proof, version, evidence = result
-    if evidence is None:
-        return {**proof, "usage": None}
-    return {**proof, "usage": fusion_usage(version, evidence),
-            "routes": [{"order": r["route"], "answered_by": r.get("answered_by"),
-                        "failed_attempts": len(r["failed_attempts"])} for r in evidence["seat_routes"]]}
+class FusionPhase(StrEnum):
+    DISPATCHED = "dispatched"
+    TERMINAL_PENDING_EMIT = "terminal_pending_emit"
+    EMITTED = "emitted"
+
+    @classmethod
+    def read(cls, phase: dict) -> FusionPhase:
+        """Match Patchbay_fusion_receipt.receipt_phase_of_yojson."""
+        state = cls(phase["state"])
+        fields = {"state"}
+        if state is not cls.DISPATCHED:
+            fields.update(("port", "evidence_revision_digest"))
+        if state is cls.TERMINAL_PENDING_EMIT:
+            fields.add("ended_at")
+            ended = phase.get("ended_at")
+            require(type(ended) is int or (type(ended) is float and math.isfinite(ended)),
+                    "Invalid terminal timestamp")
+        require(set(phase) == fields, "Inconsistent Fusion phase fields")
+        return state
 
 
-def terminal(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str,
-             path: Path, receipt: dict) -> tuple[dict, int, dict | None] | None:
+@dataclass(frozen=True, slots=True)
+class FusionResult:
+    proof: dict
+    version: int
+    evidence: dict | None
+
+    def report(self) -> dict:
+        """Only a status report asks for statistics. The proof stands on its own."""
+        if self.evidence is None:
+            return {**self.proof, "usage": None}
+        report = dict(self.proof)
+        try:
+            report["usage"] = fusion_usage(self.version, self.evidence)
+            if report["usage"] is None:
+                report["usage_issue"] = "Fusion evidence v1 has no per-attempt usage"
+            elif None in report["usage"]:
+                report["usage_issue"] = "Not all Fusion usage totals could be verified against the attempts"
+        except (KeyError, TypeError, ValueError):
+            report.update(usage=None, usage_issue="Invalid Fusion usage records")
+        try:
+            routes = self.evidence["seat_routes"]
+            require(isinstance(routes, list), "Expected seat routes")
+            entries = []
+            for route in routes:
+                require(isinstance(route["failed_attempts"], list), "Expected seat attempts")
+                if route.get("answered_by") is not None:
+                    nonempty(route["answered_by"])
+                entries.append({"order": nonempty(route["route"]), "answered_by": route.get("answered_by"),
+                                "failed_attempts": len(route["failed_attempts"])})
+            report["routes"] = entries
+        except (KeyError, TypeError, ValueError):
+            report.update(routes=None, routes_issue="Invalid Fusion seat routes")
+        return report
+
+
+@dataclass(frozen=True, slots=True)
+class FusionReceipt:
+    run_id: str
+    state: FusionPhase
+    result: FusionResult | None
+
+    @property
+    def emitted(self) -> FusionResult | None:
+        return self.result if self.state is FusionPhase.EMITTED else None
+
+
+def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> FusionReceipt | None:
+    """The original Board event ID is part of the key. The passage log can expire."""
+    identity = (spec["patch"], cable, spec["preset"], post_id)
+    candidate = None
+    store = root / "patchbay/fusion-receipts"
+    if not store.exists():
+        return None
+    for path in store.iterdir():
+        if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+            continue
+        try:
+            require(not path.is_symlink() and path.is_file(), "Not a receipt file")
+            receipt = json.loads(path.read_bytes())
+            route_id = tuple(nonempty(receipt[k]) for k in ("patch_id", "cable_id", "preset_slug", "subject_key"))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            # An unreadable identity is unknown. Never report it as another case
+            # or discard a known match for having a malformed phase or digest.
+            print(f"Cannot identify Fusion receipt {path.name}: {exc}", file=sys.stderr)
+            continue
+        if route_id == identity:
+            require(candidate is None, "Ambiguous Fusion receipt")
+            candidate = path, receipt
+    return None if candidate is None else read_fusion(root, spec, cable, post_id, author, body, *candidate)
+
+
+def read_fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str,
+                path: Path, receipt: dict) -> FusionReceipt:
     """Verify the source, evidence and outcome without reading usage or seat routing."""
     route_id = (spec["patch"], cable, spec["preset"], post_id)
     require((receipt["patch_id"], receipt["cable_id"], receipt["preset_slug"], receipt["subject_key"])
@@ -259,12 +348,9 @@ def terminal(root: Path, spec: dict, cable: str, post_id: str, author: str, body
     require(type(receipt["schema_version"]) is int and receipt["schema_version"] == 2
             and path.name == digest + ".json"
             and run_id == "patchbay-fusion:" + digest, "Invalid Fusion receipt")
-    if phase["state"] == "dispatched":
-        return None
-    if phase["state"] == "terminal_pending_emit":
-        require(type(phase["ended_at"]) in (float, int), "Missing terminal timestamp")
-    else:
-        require(phase["state"] == "emitted", "Unknown Fusion receipt phase")
+    state = FusionPhase.read(phase)
+    if state is FusionPhase.DISPATCHED:
+        return FusionReceipt(run_id, state, None)
     raw = (root / "fusion/evidence" / (run_id + ".json")).read_bytes()
     require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Fusion evidence changed")
     record = json.loads(raw)
@@ -277,7 +363,8 @@ def terminal(root: Path, spec: dict, cable: str, post_id: str, author: str, body
     proof = {"run_id": run_id, "digest": phase["evidence_revision_digest"], "outcome": phase["port"]}
     if phase["port"] == "degraded":
         require(result["kind"] == "degraded_terminal", "Inconsistent unsuccessful receipt")
-        return {**proof, "reason": result["reason"]["kind"]}, version, None
+        failure = FusionResult({**proof, "reason": nonempty(result["reason"]["kind"])}, version, None)
+        return FusionReceipt(run_id, state, failure)
     require(phase["port"] == "settled" and result["kind"] == "settled_evidence", "Unknown Fusion outcome")
     evidence = result["evidence"]
     # The Board brief carries one headline, then its title line and the body.
@@ -286,7 +373,8 @@ def terminal(root: Path, spec: dict, cable: str, post_id: str, author: str, body
     expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
     require(bool(separator) and content == expected, "Fusion received different or additional material")
     require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    return {**proof, "answer": nonempty(evidence["judge"][1]["resolved_answer"])}, version, evidence
+    answer = FusionResult({**proof, "answer": nonempty(evidence["judge"][1]["resolved_answer"])}, version, evidence)
+    return FusionReceipt(run_id, state, answer)
 
 
 def recipient_receipt(root: Path, spec: dict, wiring: dict, post_id: str, author: str, body: str) -> dict:
@@ -327,12 +415,12 @@ def recipient_receipt(root: Path, spec: dict, wiring: dict, post_id: str, author
     # Patchbay_fusion_host publishes to receivers before recording mark_emitted.
     # A recipient can have the correct event while the sender is still pending.
     receipt = json.loads(path.read_bytes())
-    verified = terminal(root, spec, wiring["cable"], post_id, author, body, path, receipt)
-    require(verified is not None, "No stored Fusion terminal")
-    proof, _, _ = verified
+    verified = read_fusion(root, spec, wiring["cable"], post_id, author, body, path, receipt)
+    require(verified.result is not None, "No stored Fusion terminal")
+    proof = verified.result.proof
     require((proof["digest"], proof["outcome"]) == (digest, port), "Handoff and Fusion receipt disagree")
     return {**proof, "event_id": event_id, "reporter": wiring[port],
-            "emission_state": receipt["phase"]["state"]}
+            "emission_state": verified.state}
 
 
 def days(start: float, end: float) -> Iterator[date]:
@@ -522,25 +610,54 @@ def usage_by_turn(root: Path, turns: tuple[tuple[str, str], ...], dates: Iterabl
     return [entry(*turn, deltas) for turn, deltas in records.items()]
 
 
-def measurement(base: Path, submissions: tuple[Submission, ...], review: dict,
-                published_iso: str, comment: dict) -> dict:
-    start = min(r.started_at for r in submissions)
-    received = max(r.completed_at for r in submissions)
-    published = datetime.fromisoformat(published_iso).timestamp()
-    end = datetime.fromisoformat(comment["createdAtIso"]).timestamp()
-    final = final_turn(base, comment, review["run_id"])
+def board_time(value: str | None) -> float | None:
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.timestamp() if stamp.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def elapsed(start: float | None, end: float | None) -> float | None:
+    # Board timestamps have second precision. Do not invent a duration
+    # if either endpoint or their ordering is unconfirmed.
+    return end - start if start is not None and end is not None and end >= start else None
+
+
+def measurement(base: Path, submissions: tuple[Submission, ...], fusion_counts: list[dict | None] | None,
+                published_iso: str | None, comment: dict, final: FinalTurn) -> dict:
+    starts = {r.keeper + ".started_at": r.started_at for r in submissions}
+    ends = {r.keeper + ".completed_at": r.completed_at for r in submissions}
+    start = min(starts.values()) if None not in starts.values() else None
+    received = max(ends.values()) if None not in ends.values() else None
+    published = board_time(published_iso)
+    end = board_time(comment.get("createdAtIso"))
     turns = tuple((r.keeper, r.turn_ref) for r in submissions) + ((comment["author"], final.ref),)
-    keepers = usage_by_turn(base / ".masc", turns, days(start, final.closed_at or end))
-    components = [entry["usage"] for entry in keepers] + (review["usage"] or [None])
+    issues = {}
+    times = {**starts, **ends, "post.createdAtIso": published, "comment.createdAtIso": end}
+    missing = [field for field, value in times.items() if value is None]
+    if missing:
+        issues["unavailable_times"] = missing
+    keepers = None
+    if start is None or final.closed_at is None or final.closed_at < start:
+        issues["keeper_usage_issue"] = "No complete time range for these turns"
+    else:
+        try:
+            keepers = usage_by_turn(base / ".masc", turns, days(start, final.closed_at))
+        except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError):
+            issues["keeper_usage_issue"] = "Could not read Keeper usage for these turns"
+    reported = None
+    if keepers is not None and not final.shared and final.outcome == "completed":
+        components = [entry["usage"] for entry in keepers] + (fusion_counts or [None])
+        reported = totals(components)
     return {
-        "keepers": keepers, "final_turn": final.ref, "fusion_usage": review["usage"],
+        **issues,
+        "keepers": keepers, "final_turn": final.ref, "fusion_usage": fusion_counts,
         "final_closed_at": final.closed_at, "final_outcome": final.outcome, "shared_final_turn": final.shared,
-        "reported_tokens": None if final.shared or final.outcome != "completed" else totals(components),
-        "first_round_seconds": received - start,
-        # Board timestamps have second precision. Preserve an unmeasurable
-        # boundary rather than inventing zero or reporting a negative duration.
-        "handoff_seconds": published - received if published >= received else None,
-        "fusion_and_delivery_seconds": final.opened_at - published if final.opened_at >= published else None,
-        "report_seconds": end - final.opened_at if end >= final.opened_at else None,
-        "seconds_to_comment": end - start if end >= start else None, "cost_usd": None,
+        "reported_tokens": reported,
+        "first_round_seconds": elapsed(start, received),
+        "handoff_seconds": elapsed(received, published),
+        "fusion_and_delivery_seconds": elapsed(published, final.opened_at),
+        "report_seconds": elapsed(final.opened_at, end),
+        "seconds_to_comment": elapsed(start, end), "cost_usd": None,
     }

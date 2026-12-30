@@ -475,6 +475,147 @@ class CouncilTest(unittest.TestCase):
         failure = recorded.receipt()["fusion"]
         self.assertEqual((failure["outcome"], failure["reason"]), ("degraded", "invalid_seat_graph"))
 
+    def test_unreadable_receipts_do_not_choose_or_erase_a_matching_review(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        root = self.server.base / ".masc"
+        store = root / "patchbay/fusion-receipts"
+        self.server.finish()
+        (store / ("1" * 64 + ".json")).write_bytes(b"{")
+        fixture(store / ("2" * 64 + ".json"), {"subject_key": "another"})
+        receipt = store / (self.server.identity + ".json")
+        record = json.loads(receipt.read_bytes())
+        # A second record naming the same subject and cable must not be
+        # discarded for having a broken phase or a wrong request ID.
+        conflict = store / ("3" * 64 + ".json")
+        fixture(conflict, {**record, "phase": {}})
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        conflict.unlink()
+        receipt.write_bytes(b"{")
+        self.assertIsNone(case.status()["fusion"])
+        with self.assertRaises(ValueError):
+            case.close(verdict())
+        self.assertFalse(self.server.closures)
+        fixture(receipt, record)
+        # No retained passage is required to identify the source or comment.
+        self.assertEqual(case.status()["fusion"]["run_id"], self.server.run)
+        result = case.close(verdict())
+        self.assertEqual(result["verdict"]["digest"], record["phase"]["evidence_revision_digest"])
+        self.assertEqual(self.server.closures, ["Hold writes"])
+
+    def test_sender_phase_is_recorded_without_inferring_delivery_or_closure(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.assertIsNone(case.status()["fusion_receipt"])
+        self.server.finish()
+        path = self.server.base / ".masc/patchbay/fusion-receipts" / (self.server.identity + ".json")
+        record = json.loads(path.read_bytes())
+        for phase in ({"state": "dispatched"},
+                      {**record["phase"], "state": "terminal_pending_emit", "ended_at": 1772409630}):
+            fixture(path, {**record, "phase": phase})
+            result = case.status()
+            self.assertEqual(result["fusion_receipt"], {"run_id": self.server.run, "state": phase["state"]})
+            self.assertIsNone(result["fusion"])
+            with self.assertRaises(ValueError):
+                case.close(verdict())
+        for phase in ({**record["phase"], "ended_at": 1772409630},
+                      {**record["phase"], "state": "terminal_pending_emit", "ended_at": True},
+                      {**record["phase"], "state": "dispatched"}):
+            fixture(path, {**record, "phase": phase})
+            with self.subTest(phase=phase), self.assertRaises(ValueError):
+                case.status()
+            with self.assertRaises(ValueError):
+                case.close(verdict())
+        self.assertFalse(self.server.closures)
+        fixture(path, record)
+        self.assertEqual(case.close(verdict())["fusion_receipt"]["state"], "emitted")
+
+    def test_optional_statistics_cannot_block_or_undo_a_proven_closure(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish(usage={"seat_routes": [{"route": "test", "failed_attempts": None}]})
+        result = case.status()["fusion"]
+        self.assertIsNone(result["routes"])
+        self.assertTrue(result["routes_issue"])
+        self.assertEqual(result["usage"][0], {"input_tokens": 9, "output_tokens": 2})
+        self.server.finish(usage={"panel": None})
+        result = case.close(verdict())
+        self.assertEqual(result["fusion"]["answer"], "hold")
+        self.assertIsNone(result["fusion"]["usage"])
+        self.assertTrue(result["fusion"]["usage_issue"])
+        self.assertEqual(result["fusion"]["routes"], [])
+        self.assertIsNone(result["measurement"]["reported_tokens"])
+        self.assertEqual(result["measurement"]["final_turn"], "ops#2")
+        self.assertEqual(result["measurement"]["keepers"][0]["usage"]["input_tokens"], 9)
+        self.assertEqual(self.server.closures, ["Hold writes"])
+
+    def test_missing_round_times_leave_only_dependent_measurements_unconfirmed(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish(usage={"panel_usage": "invalid"})
+        path = case.work / "replies.json"
+        saved = path.read_bytes()
+        replies = json.loads(saved)
+        replies["tester"]["started_at"] = None
+        fixture(path, replies)
+        result = council.Case.load(self.server, "C-1").close(verdict())
+        self.assertEqual(result["closed"]["summary"], "Hold writes")
+        self.assertTrue(result["fusion"]["usage_issue"])
+        meter = result["measurement"]
+        self.assertIsNone(meter["first_round_seconds"])
+        self.assertIsNone(meter["seconds_to_comment"])
+        self.assertIsNone(meter["keepers"])
+        self.assertIsNone(meter["reported_tokens"])
+        self.assertEqual((meter["handoff_seconds"], meter["report_seconds"]), (5, 20))
+        self.assertIn("tester.started_at", meter["unavailable_times"])
+        for stamp in (-1, True, "0"):
+            replies["tester"]["started_at"] = stamp
+            fixture(path, replies)
+            with self.subTest(started_at=stamp):
+                meter = council.Case.load(self.server, "C-1").status()["measurement"]
+                self.assertIsNone(meter["first_round_seconds"])
+                self.assertIsNone(meter["keepers"])
+                self.assertEqual(meter["report_seconds"], 20)
+        replies = json.loads(saved)
+        del replies["planner"]["completed_at"]
+        fixture(path, replies)
+        self.server.published[0]["createdAtIso"] = "unknown"
+        meter = council.Case.load(self.server, "C-1").status()["measurement"]
+        self.assertIsNone(meter["first_round_seconds"])
+        self.assertIsNone(meter["handoff_seconds"])
+        self.assertIsNone(meter["fusion_and_delivery_seconds"])
+        self.assertEqual(meter["seconds_to_comment"], 60)
+        self.assertEqual(meter["keepers"][0]["usage"]["input_tokens"], 9)
+        self.assertEqual(self.server.closures, ["Hold writes"])
+
+    def test_a_cost_read_failure_after_close_never_masks_a_comment_conflict(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish()
+        root = self.server.base / ".masc"
+        cost = root / "costs/2026-03/02.jsonl"
+        saved = cost.read_bytes()
+        cost.write_bytes(b'{"trace_id":"ops",broken\n')
+        result = case.close(verdict())
+        self.assertEqual(result["closed"]["summary"], "Hold writes")
+        meter = result["measurement"]
+        self.assertIsNone(meter["reported_tokens"])
+        self.assertIsNone(meter["keepers"])
+        self.assertTrue(meter["keeper_usage_issue"])
+        self.assertEqual((meter["final_turn"], meter["seconds_to_comment"]), ("ops#2", 60))
+        self.assertEqual(meter["fusion_usage"][0]["input_tokens"], 9)
+        log = root / "tool_calls/2026-03/02.001.jsonl"
+        action = log.read_bytes()
+        log.write_bytes(action + action)
+        with self.assertRaises(ValueError):
+            case.status()
+        log.write_bytes(action)
+        cost.write_bytes(saved)
+        self.assertEqual(case.status()["measurement"]["reported_tokens"],
+                         {"input_tokens": 54, "output_tokens": 12})
+        self.assertEqual(self.server.closures, ["Hold writes"])
+
     def test_recorded_never_collects_or_rebuilds_missing_data(self) -> None:
         case = self.prepare()
         for name in ("review.json", "replies.json"):

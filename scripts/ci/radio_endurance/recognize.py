@@ -11,8 +11,10 @@ def digest(file):
 def write(name,doc):
     (out/name).write_text(json.dumps(doc,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
 audio=out/("blind-"+(tap or "air")+".wav")
-subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-xerror","-threads","1","-filter_threads","1",
+assert not audio.exists()
+subprocess.run(["ffmpeg","-n","-nostdin","-loglevel","error","-xerror","-threads","1","-filter_threads","1",
     "-i",str(recording),"-map","0:a:0","-map_metadata","-1","-ac","1","-ar","16000","-c:a","pcm_s16le",str(audio)],check=True)
+assert audio.is_file() and audio.stat().st_size>32000
 checks={}
 for model in ["small","large-v3-turbo-q5_0"]:
     weights=models/("ggml-"+model+".bin")
@@ -21,7 +23,7 @@ for model in ["small","large-v3-turbo-q5_0"]:
     prior=Path(os.environ["RUNNER_TEMP"])/"earlier"
     if mobile:prior/=str(tap)
     prior_report=prior/"recognition.json"
-    if prior_id and prior_report.exists():
+    if prior_id and tap!='device' and prior_report.exists():
         original=json.loads(prior_report.read_text())
         assert str(original["viewer"])==os.environ["AIR_RUN"] and original["source"]==os.environ["SOURCE"]
         assert original["recording_sha256"]==digest(recording) and original["wav_sha256"]==digest(audio)
@@ -115,6 +117,9 @@ if not mobile and (root/"listener.wav").is_file():
         subprocess.run([sys.executable,"-B",__file__,root,cli,models,device],
             env={**os.environ,"SOURCE_AUDIO":"device"},check=True)
         extra=json.loads((device/"recognition.json").read_text())
+        assert len({digest(audio),extra["wav_sha256"],received["wav_sha256"]})==3
+        assert extra["wav_sha256"]==digest(device/"blind-device.wav") and received["wav_sha256"]==digest(other/"blind-listener.wav")
+        assert all(r["reused"] is None for r in extra["models"].values())
         assert extra["reference_characters"]==len(reference) and extra["source"]==cue["sha"]
         for model,capture in checks.items():
             heard=extra["models"][model]

@@ -590,6 +590,11 @@ let session_caller state { Authz_browser_session.user_id; session_id; expires_at
 ;;
 
 let slack_guest_routes ~base_path (login : R.t) ~installation =
+  let profiles =
+    Server_slack_guest_names.profiles ~users_info:(fun ~bot_token ~user_id ->
+      Slack_rest_client.users_info ~wait:Return_at_once ?clock:(Eio_context.get_clock_opt ())
+        ~token:bot_token ~user_id ())
+  in
   { Slack_guest_routes.login
   ; installation
   ; may_change =
@@ -603,6 +608,12 @@ let slack_guest_routes ~base_path (login : R.t) ~installation =
   ; open_path = Server_slack_guest_patch.open_path ~base_path ~zone:login.zone
   ; path_state = Server_slack_guest_patch.path_state ~base_path
   ; guest_name = Server_slack_guest_names.recall ~base_path
+  ; channel_name =
+      (fun engine_name ->
+        Server_slack_guest_names.channel
+          ~keeper_name:(Authz_types.Engine_name.to_string engine_name))
+  ; profiles =
+      (fun engine_name -> profiles ~keeper_name:(Authz_types.Engine_name.to_string engine_name))
   ; app_name =
       (fun engine_name ->
         Option.bind
@@ -615,6 +626,11 @@ let slack_guest_routes ~base_path (login : R.t) ~installation =
 let list_slack_guests t request reqd =
   with_browser request reqd (fun browser ->
     respond reqd (Slack_guest_routes.list t browser ~query:(query_of request)))
+;;
+
+let list_slack_profiles t request reqd =
+  with_browser request reqd (fun browser ->
+    respond reqd (Slack_guest_routes.profiles t browser ~query:(query_of request)))
 ;;
 
 let revoke_slack_guest (t : Slack_guest_routes.t) request reqd =
@@ -654,6 +670,7 @@ let withdraw_slack_invitation t request reqd =
 let add_slack_guest_routes t router =
   router
   |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
+  |> Server_route.get access Slack_guest_routes.profiles_path (list_slack_profiles t)
   |> Server_route.prefix_delete access Slack_guest_routes.entry_prefix (revoke_slack_guest t)
   |> Server_route.post access Slack_guest_routes.code_path (slack_guest_code t)
   |> Server_route.prefix_delete access Slack_guest_routes.code_entry_prefix (withdraw_slack_invitation t)

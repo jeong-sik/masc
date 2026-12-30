@@ -172,7 +172,13 @@ let path_state ~base_path engine_name =
     | Ok { request_patch_id; request; answer } ->
       Routes.Path_open
         { patch_id = request_patch_id
-        ; mention_list = Option.is_some (Patchbay_signal.slack_mentions request.filter)
+        ; mention_list =
+            Option.map
+              (fun allow ->
+                { Routes.channel_ids = Patchbay_slack_mentions.channels allow
+                ; member_ids = Patchbay_slack_mentions.members allow
+                })
+              (Patchbay_signal.slack_mentions request.filter)
         ; asks = guest_asks ~scan ~keeper_name
         ; reviewed = Option.is_some (Patchbay_first_class.connector_review answer.from_jack)
         }

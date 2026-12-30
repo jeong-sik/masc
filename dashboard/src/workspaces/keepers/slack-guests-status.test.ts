@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { heldGuestStatus, slackGuestStatus } from './slack-guests-status'
-import type { SlackGuests } from './slack-guests-wire'
+import type { SlackGuestGrant, SlackGuests } from './slack-guests-wire'
 
 const account = { teamId: 'T0', slackUserId: 'U0' }
-const grant = { ...account, grantId: 'g', displayName: null, revocationPending: false }
+const grant: SlackGuestGrant = { ...account, grantId: 'g', displayName: null, letInAtMs: 1, revocationPending: false }
 const base: SlackGuests = {
   owner: { state: 'active', ...account }, guestPath: { state: 'open', asks: [], reviewed: true },
   formerGuests: [], formerGuestCount: 0, grants: [], invitations: [],

@@ -28,6 +28,9 @@ let of_value raw =
 let to_value { channels; members; _ } =
   String.concat "," channels ^ ":" ^ String.concat "," members
 
+let channels t = t.channels
+let members t = t.members
+
 let allows { channels; members; _ } ~channel_id ~user_id =
   Slack_identifier.within_limit channel_id && Slack_identifier.within_limit user_id
   && List.mem channel_id channels && List.mem user_id members

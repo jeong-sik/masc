@@ -157,6 +157,13 @@
   align-items: start;
 }
 
+/* A person's line is long, and what stands beside the people is short. */
+@media (min-width: 1025px) {
+  .kp-config-connections.kp-grid-2 {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+
 /* One column where the Keeper has no people to list, and for the secrets. */
 .kp-config-connections:not(.kp-grid-2) {
   display: grid;

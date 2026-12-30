@@ -6,9 +6,8 @@
     canonical [/api/v1/attachments/att_<sha256>] URLs. Non-allowlisted model-generated formats (e.g.
     FLAC, AAC, PCM, video) are preserved via {!Attachment_store.put_opaque} as
     downloadable evidence rather than dropped.
-    {!Tool_blob_sweep.sweep_attachments} (also run by
-    {!Tool_blob_sweep.reclaim}) deletes unreferenced blobs; the server's daily
-    sweep runs neither ([Server_tool_blob_sweep]). The voice-clip TTL sweep
+    {!Tool_blob_sweep.sweep_attachments} deletes unreferenced blobs, and the
+    server does not run it ([Server_tool_blob_sweep]). The voice-clip TTL sweep
     only owns [<masc_dir>/audio]. *)
 
 type persist_error =

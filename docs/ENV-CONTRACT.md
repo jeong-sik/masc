@@ -253,8 +253,9 @@ keeper re-reads a body with the sha carried by its `[TRUNCATED ...
 full_text_sha256=<sha>]` marker; discovering shas by `Grep`-ing the index is
 an agent/operator-lane path (keeper sandboxes do not expose `.masc` as a
 file surface — keeper-lane cross-session discovery is tracked in #28820).
-MASC never deletes blobs or index rows; retention is operator-managed
-(#28759).
+The server deletes a blob that no record names and nothing wrote or read for
+`maintenance.jsonl_retention_days`; an index row does not count as a record.
+MASC deletes no index rows, so the `source_url` stays to fetch the page again.
 
 Equivalent `runtime.toml` keys:
 

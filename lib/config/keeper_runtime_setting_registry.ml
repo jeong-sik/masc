@@ -1430,9 +1430,11 @@ let all =
         ; "Tool_metrics_persist.hydrate"
         ; "Keeper_chat_failure_projection.persist_all"
         ; "Keeper_chat_failure_projection.retry_all"
+        ; "Server_tool_blob_sweep.start"
         ]
       ~category:Maintenance
-      "Days of dated JSONL day files kept under .masc"
+      "Days of dated JSONL day files kept under .masc, and of tool results that no record \
+       names and nothing uses"
   ; shipped_file_setting
       ~range:(float_range ~min:1.0 ())
       ~effective:

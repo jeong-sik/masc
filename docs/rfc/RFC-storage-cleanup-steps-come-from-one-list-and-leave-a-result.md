@@ -26,7 +26,7 @@ related: []
 | `Server_sandbox_volume_gc_report` | 떠난 Keeper 의 볼륨(판정만, 삭제는 운영자가 TUI 에서) | 기동 60초 뒤, 그다음 6시간마다 | TUI Tools 화면의 볼륨 읽기(`V`) |
 | 게스트 첫 연결 때 `_build` 삭제 | Apple 게스트의 `_build` | 서버 프로세스마다 볼륨당 한 번 | 서버 로그 줄 |
 | 날짜별 JSONL 정리 | `.masc` 의 날짜별 기록 | 기동 때와 24시간마다 | 서버 로그 줄 |
-| `Server_tool_blob_sweep` | 지울 수 있는 blob 을 판정해 기록만 한다. 지우지 않는다 | 하루마다 | 관측 기록, 서버 로그 줄 |
+| `Server_tool_blob_sweep` | 기록이 안 가리키고 정한 날수 동안 안 쓰인 도구 결과 | 하루마다 | 서버 로그 줄 |
 
 ### 1.2 잰 값
 

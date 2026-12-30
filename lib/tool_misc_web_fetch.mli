@@ -81,8 +81,9 @@ val handle :
 	      [keeper_artifact_read] resolves, so the keeper lane can re-read
 	      it; identical pages reuse one blob); absent when no truncation
 	      happened or the offload failed — the marker then says
-	      [full_text_unavailable=<reason>] instead of hiding it. MASC never
-	      deletes these blobs; retention is operator-managed. A window never
+	      [full_text_unavailable=<reason>] instead of hiding it. The
+	      server deletes such a blob when nothing wrote or read it for
+	      [maintenance.jsonl_retention_days] and no record names it. A window never
 	      splits a multi-byte sequence. Each successful
 	      offload also appends one [masc.web_artifact.v1] fact row (sha256,
 	      source_url, optional title, bytes, fetched_at) to [index.jsonl]

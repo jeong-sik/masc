@@ -1903,10 +1903,10 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
          Error
            (Artifact_manifest_read_failed
               { sha256; reason = Tool_blob_store.fetch_error_to_string error })
-       | Ok None ->
-         Error
-           (Artifact_manifest_read_failed
-              { sha256; reason = "referenced manifest blob is absent" })
+       (* The sweep deletes manifests too, and a record can name one again
+          after that. What an absent manifest named cannot be reached through
+          it, so it keeps nothing. *)
+       | Ok None -> expand expanded references rest
        | Ok (Some payload) ->
          let decoded =
            try
@@ -1971,17 +1971,7 @@ let expand_artifact_manifests ~untyped_blobs ~on_untyped_warning ~store referenc
                      (Tool_blob_store.fetch_error_to_string error)
                });
           probe_untyped expanded references rest
-        | Ok None ->
-          on_untyped_warning
-            (Unpinnable_malformed_blob_ref
-               { path
-               ; line
-               ; detail =
-                   Printf.sprintf
-                     "blob %s, named without a media type, is absent; cannot verify whether it is an artifact manifest"
-                     (Agent_core_sha256.to_hex sha256)
-               });
-          probe_untyped expanded references rest
+        | Ok None -> probe_untyped expanded references rest
         | Ok (Some payload) ->
           (match Yojson.Safe.from_string payload with
            | exception Yojson.Json_error _ ->

@@ -985,12 +985,6 @@ let test_gc_scope_non_halt_and_reachability () =
          []
          names
      | Error err -> Alcotest.fail (Tool_blob_maintenance.error_to_string err));
-    (* Tool_blob_sweep.observe also reports unclassified = [] and deletes nothing *)
-    (match Tool_blob_sweep.observe ~base_path ~scope:Server_tool_blob_scope.scope with
-     | Ok report ->
-       Alcotest.(check (list string)) "sweep observe unclassified empty" [] report.unclassified;
-       Alcotest.(check bool) "observe attachment_sweep is None" true (report.attachment_sweep = None)
-     | Error err -> Alcotest.fail (Tool_blob_sweep.error_to_string err));
     (* Attachment reachability scan *)
     (match
        Tool_blob_sweep.scan_attachment_reachability ~base_path ~scope:Server_tool_blob_scope.scope
@@ -1057,7 +1051,7 @@ let test_gc_scope_non_halt_and_reachability () =
     Alcotest.(check bool) "referenced chat blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_chat.sha256 = Ok (Some p_chat));
     Alcotest.(check bool) "board_comments.jsonl blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_comment.sha256 = Ok (Some p_comment));
     Alcotest.(check bool) "ephemeral-pinned blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_eph.sha256 = Ok (Some p_eph));
-    (* Tool_blob_sweep.reclaim runs attachment sweep and surfaces outcome in report.attachment_sweep *)
+    (* The sweep of tool results leaves every attachment, however old. *)
     let p_orphan2 = make_png ~width:8 ~height:8 ~seed:4 in
     let m_orphan2 =
       Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan2
@@ -1065,22 +1059,20 @@ let test_gc_scope_non_halt_and_reachability () =
     in
     age_blob m_orphan2;
     (match
-       Tool_blob_sweep.reclaim
-         ~min_age_seconds:3600.0
+       Tool_blob_sweep.scan
+         ~unused_seconds:0.0
          ~base_path
          ~scope:Server_tool_blob_scope.scope
-         ()
      with
      | Error err -> Alcotest.fail (Tool_blob_sweep.error_to_string err)
-     | Ok rep ->
-       (match rep.attachment_sweep with
-        | Some (Ok att) -> Alcotest.(check int) "reclaim report surfaces attachments deleted=1" 1 att.deleted
-        | Some (Error err) -> Alcotest.fail ("unexpected attachment_sweep error: " ^ err)
-        | None -> Alcotest.fail "expected reclaim report.attachment_sweep = Some _");
-       Alcotest.(check bool) "reclaim deleted aged orphan2" true (Att.get_bytes_by_sha256 store ~sha256:m_orphan2.sha256 = Ok None);
-       Alcotest.(check bool) "reclaim preserved m_chat" true (Att.get_bytes_by_sha256 store ~sha256:m_chat.sha256 = Ok (Some p_chat));
-       Alcotest.(check bool) "reclaim preserved m_comment" true (Att.get_bytes_by_sha256 store ~sha256:m_comment.sha256 = Ok (Some p_comment)));
-    (* Fail-closed: unreadable ephemeral dir surfaces Error in reclaim.attachment_sweep and deletes 0 *)
+     | Ok (report, unused) ->
+       Alcotest.(check (list string)) "the sweep reads every entry" [] report.unclassified;
+       Seq.iter
+         (fun part -> ignore (part () : Tool_blob_sweep.deletion))
+         (Tool_blob_sweep.delete unused));
+    Alcotest.(check bool) "an attachment nothing names stays" true
+      (Att.get_bytes_by_sha256 store ~sha256:m_orphan2.sha256 = Ok (Some p_orphan2));
+    (* Fail-closed: an unreadable ephemeral dir ends the attachment sweep and deletes 0 *)
     let p_orphan3 = make_png ~width:8 ~height:8 ~seed:5 in
     let m_orphan3 =
       Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan3
@@ -1093,18 +1085,15 @@ let test_gc_scope_non_halt_and_reachability () =
       ~finally:(fun () -> try Unix.chmod eph_k1_dir 0o700 with Unix.Unix_error _ -> ())
       (fun () ->
          match
-           Tool_blob_sweep.reclaim
+           Tool_blob_sweep.sweep_attachments
              ~min_age_seconds:0.0
              ~base_path
              ~scope:Server_tool_blob_scope.scope
              ()
          with
-         | Error err -> Alcotest.fail (Tool_blob_sweep.error_to_string err)
-         | Ok rep ->
-           (match rep.attachment_sweep with
-            | Some (Error _) -> ()
-            | Some (Ok _) | None ->
-              Alcotest.fail "reclaim must surface Error in report.attachment_sweep when ephemeral dir is unreadable"));
+         | Error _ -> ()
+         | Ok _ ->
+           Alcotest.fail "sweep_attachments must fail closed on an unreadable ephemeral dir");
     Alcotest.(check bool)
       "orphan3 survived fail-closed unreadable ephemeral dir"
       true
@@ -1649,9 +1638,11 @@ let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
      | Error err ->
        Alcotest.fail
          ("publish failed: " ^ Masc.Published_artifact_store.error_message err));
-    (* Scope remains 100% classified and Tool_blob_sweep.observe succeeds on Markdown wiki dir *)
-    (match Tool_blob_sweep.observe ~base_path ~scope:Server_tool_blob_scope.scope with
-     | Ok report ->
+    (* Scope remains 100% classified and Tool_blob_sweep.scan succeeds on Markdown wiki dir *)
+    (match
+       Tool_blob_sweep.scan ~unused_seconds:0.0 ~base_path ~scope:Server_tool_blob_scope.scope
+     with
+     | Ok (report, _) ->
        Alcotest.(check (list string)) "observe unclassified empty" [] report.unclassified
      | Error err -> Alcotest.fail (Tool_blob_sweep.error_to_string err));
     (* Reachability protects wiki, tasks, goals, and published artifact body blobs *)

@@ -560,7 +560,7 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
     (trigger ~previous_capacity:(max_int / 2) ~refused_sent_bytes:(Some 1_800_000)
        ~capacity:900_000);
   (* Durable rollover marker roundtrip under <masc_root>/runtime/acp-rollover/
-     (classified by Server_tool_blob_scope so Tool_blob_sweep.reclaim is never blocked). *)
+     (classified by Server_tool_blob_scope so the sweep of tool results is never blocked). *)
   let base_path = Filename.temp_dir "acp-rollover-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Keeper_acp_runtime.For_testing.record_rollover_marker

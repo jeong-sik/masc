@@ -486,8 +486,10 @@ let test_the_blob_sweep_has_a_rule_for_each_file () =
   let (Tool_output.Stored (_ : Tool_output.artifact_ref)) =
     Tool_blob_store.put (Tool_blob_store.create ~base_path) ~bytes:"an output" ~mime:"text/plain"
   in
-  match Tool_blob_sweep.observe ~base_path ~scope:Server_tool_blob_scope.scope with
-  | Ok report -> check (list string) "every name has a rule" [] report.unclassified
+  match
+    Tool_blob_sweep.scan ~unused_seconds:0.0 ~base_path ~scope:Server_tool_blob_scope.scope
+  with
+  | Ok (report, _) -> check (list string) "every name has a rule" [] report.unclassified
   | Error error -> failf "the sweep failed: %s" (Tool_blob_sweep.error_to_string error)
 ;;
 

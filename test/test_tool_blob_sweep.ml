@@ -1,5 +1,4 @@
-(** The in-server sweep counts the deletable blobs and records them, and
-    deletes nothing. *)
+(** Which stored tool results the sweep deletes, and which ones stay. *)
 
 module B = Tool_blob_store
 module O = Tool_output
@@ -18,12 +17,6 @@ let with_temp_dir f =
   let r = try Ok (f dir) with e -> Error e in
   cleanup ();
   match r with Ok v -> v | Error e -> raise e
-
-(* The touch ledger belongs to the process. Two rotations empty both
-   generations, so each case starts from no marks. *)
-let forget_marks () =
-  B.rotate_touches ();
-  B.rotate_touches ()
 
 let put store bytes =
   let (O.Stored reference) = B.put store ~bytes ~mime:"text/plain" in
@@ -60,40 +53,56 @@ let reference_in_history ~base_path references =
              ^ "\n")
           references))
 
-let observe_ok ~base_path =
-  match S.observe ~base_path ~scope with
-  | Ok report -> report
-  | Error error -> Alcotest.failf "sweep failed: %s" (S.error_to_string error)
+let unused_seconds = Masc_time_constants.day
+let scan ~base_path = S.scan ~unused_seconds ~base_path ~scope
+
+let delete_all unused =
+  Seq.fold_left
+    (fun total part -> S.add_deletion total (part ()))
+    S.nothing_deleted
+    (S.delete unused)
+
+let scanned ~base_path =
+  match scan ~base_path with
+  | Ok scanned -> scanned
+  | Error error -> Alcotest.failf "scan failed: %s" (S.error_to_string error)
+
+let scan_ok ~base_path = fst (scanned ~base_path)
+
+let sweep_ok ~base_path =
+  let report, unused = scanned ~base_path in
+  report, delete_all unused
+
+let on_disk store reference = Sys.file_exists (blob_path store reference)
 
 let fetch_exists store (reference : O.artifact_ref) =
   match B.fetch store ~sha256:reference.sha256 with
   | Ok value -> Option.is_some value
   | Error error -> Alcotest.failf "fetch failed: %s" (B.fetch_error_to_string error)
 
-let long_ago () = Unix.gettimeofday () -. (3.0 *. Masc_time_constants.day)
+(* The sweep keeps a result for the window and for the day by which its file's
+   mtime may be older than its last use. *)
+let kept_seconds = unused_seconds +. B.use_resolution_seconds
+let long_ago () = Unix.gettimeofday () -. kept_seconds -. Masc_time_constants.day
 
-let test_first_scan_records_candidates_and_waits_a_day () =
+let test_a_scan_counts_and_is_due_again_a_day_later () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      let live = put store "first scan live output" in
-      let dead = put store "first scan dead output" in
+      let live = put store "a result history names" in
+      let stale = put store "a result nothing names" in
       reference_in_history ~base_path [ live ];
-      forget_marks ();
+      set_mtime store stale (long_ago ());
       (match S.schedule ~base_path ~now:(Unix.gettimeofday ()) with
        | Ok S.Due -> ()
        | Ok (S.Next_at _) -> Alcotest.fail "no scan has opened, so a scan is due"
        | Error error -> Alcotest.fail (S.error_to_string error));
-      let report = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check int) "one live digest" 1 report.live_digests;
       Alcotest.(check int) "two blobs" 2 report.blobs;
-      Alcotest.(check int) "one candidate" 1 report.candidates;
-      Alcotest.(check int) "nothing deletable without a previous record" 0 report.deletable;
-      (match report.previous with
-       | S.No_previous_record -> ()
-       | S.Previous_record_invalid _ | S.Compared_with_previous _ ->
-         Alcotest.fail "the first scan has no previous record");
-      Alcotest.(check bool) "record written" true (Sys.file_exists (S.record_path ~base_path));
-      Alcotest.(check bool) "candidate still readable" true (fetch_exists store dead);
+      Alcotest.(check int) "one unreferenced" 1 report.unreferenced;
+      Alcotest.(check int) "it is unused" 1 report.unused;
+      Alcotest.(check int) "its bytes" stale.bytes report.unused_bytes;
+      Alcotest.(check bool) "the scan leaves it" true (on_disk store stale);
       let opened = report.scan_started_at in
       (match S.schedule ~base_path ~now:(opened +. 1.0) with
        | Ok (S.Next_at at) ->
@@ -106,120 +115,216 @@ let test_first_scan_records_candidates_and_waits_a_day () =
       | Ok (S.Next_at _) -> Alcotest.fail "a day has passed since the scan opened"
       | Error error -> Alcotest.fail (S.error_to_string error))
 
-let test_second_scan_leaves_out_marked_and_rewritten_blobs () =
+let test_a_result_goes_when_no_record_names_it_and_nothing_used_it () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      let live = put store "second scan live output" in
-      let stale = put store "second scan stale output" in
-      let read_since = put store "second scan output read since" in
-      let written_since = put store "second scan output written since" in
-      reference_in_history ~base_path [ live ];
-      List.iter (fun reference -> set_mtime store reference (long_ago ()))
-        [ stale; read_since; written_since ];
-      forget_marks ();
-      let first = observe_ok ~base_path in
-      Alcotest.(check int) "three candidates" 3 first.candidates;
-      Alcotest.(check bool) "read marks the blob" true (fetch_exists store read_since);
-      set_mtime store written_since (first.scan_started_at +. 1.0);
-      let second = observe_ok ~base_path in
-      Alcotest.(check int) "three candidates again" 3 second.candidates;
-      Alcotest.(check int) "only the stale blob is deletable" 1 second.deletable;
-      Alcotest.(check int) "its bytes" (String.length "second scan stale output")
-        second.deletable_bytes;
-      Alcotest.(check int) "every candidate was statable" 0 second.unstatable;
-      Alcotest.(check bool) "layer one deletes nothing" true (fetch_exists store stale))
-
-let test_previous_deletable_now_live_is_classified () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let put_again = put store "classified output put again" in
-      let read_again = put store "classified output read again" in
-      let left_alone = put store "classified output left alone" in
-      let previous_deletable = [ put_again; read_again; left_alone ] in
-      List.iter (fun reference -> set_mtime store reference (long_ago ())) previous_deletable;
-      forget_marks ();
-      let _first = observe_ok ~base_path in
-      let second = observe_ok ~base_path in
-      Alcotest.(check int) "all three deletable" 3 second.deletable;
-      (* After the record names them deletable, a durable consumer takes all
-         three, and the process touches two of them. *)
-      reference_in_history ~base_path previous_deletable;
-      let (_ : O.t) = B.put store ~bytes:"classified output put again" ~mime:"text/plain" in
+      let result bytes = put store bytes in
+      let named = result "old, named by history" in
+      let gone = result "old, named by nothing" in
+      let almost = result "an hour short of the time" in
+      let read_again = result "old, read again" in
+      let put_again = result "old, put again" in
+      let published_again = result "old, published again" in
+      reference_in_history ~base_path [ named ];
+      List.iter
+        (fun reference -> set_mtime store reference (long_ago ()))
+        [ named; gone; read_again; put_again; published_again ];
+      set_mtime store almost (Unix.gettimeofday () -. kept_seconds +. 3600.0);
       Alcotest.(check bool) "read" true (fetch_exists store read_again);
-      let third = observe_ok ~base_path in
-      match third.previous with
-      | S.No_previous_record | S.Previous_record_invalid _ ->
-        Alcotest.fail "the third scan compares with the second"
-      | S.Compared_with_previous previous ->
-        Alcotest.(check int) "previous deletable" 3 previous.previous_deletable;
-        Alcotest.(check int) "one of them read" 1 previous.previous_deletable_read;
-        Alcotest.(check int) "put again: the file would be written back" 1
-          previous.now_live.rewritten;
-        Alcotest.(check int) "read only: the fetch would fail" 1 previous.now_live.read_only;
-        Alcotest.(check int) "left alone: a reference without its file" 1
-          previous.now_live.untouched;
-        Alcotest.(check int) "no candidates now" 0 third.candidates;
-        let record = In_channel.with_open_bin (S.record_path ~base_path) In_channel.input_all in
-        Alcotest.(check bool) "the record names the reference left without a file" true
-          (List.mem ("u " ^ hex left_alone) (String.split_on_char '\n' record)))
+      ignore (put store "old, put again" : O.artifact_ref);
+      ignore
+        (B.put_durable_reuse store ~bytes:"old, published again" ~mime:"text/plain"
+         : O.artifact_ref);
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "one deleted" 1 deletion.deleted;
+      Alcotest.(check int) "its bytes" gone.bytes deletion.deleted_bytes;
+      Alcotest.(check (list bool)) "only the unused one is gone"
+        [ true; false; true; true; true; true ]
+        (List.map (on_disk store)
+           [ named; gone; almost; read_again; put_again; published_again ]);
+      ignore (put store "old, named by nothing" : O.artifact_ref);
+      Alcotest.(check bool) "a put brings a deleted result back" true (fetch_exists store gone))
 
-let test_invalid_record_is_replaced_and_compares_nothing () =
+let test_a_use_after_the_scan_keeps_the_result () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      let stale = put store "output older than an invalid record" in
+      let gone = put store "left alone" in
+      let read_since = put store "read after the scan" in
+      let put_since = put store "put after the scan" in
+      let all = [ gone; read_since; put_since ] in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) all;
+      let report, unused = scanned ~base_path in
+      Alcotest.(check int) "all three were unused" 3 report.unused;
+      Alcotest.(check bool) "read" true (fetch_exists store read_since);
+      ignore (put store "put after the scan" : O.artifact_ref);
+      let deletion = delete_all unused in
+      Alcotest.(check int) "one deleted" 1 deletion.deleted;
+      Alcotest.(check int) "two kept" 2 deletion.kept;
+      Alcotest.(check (list bool)) "the used ones stay readable" [ false; true; true ]
+        (List.map (fetch_exists store) all))
+
+(* However the two interleave, a put that returned leaves its file. *)
+let test_a_put_beside_the_deletion_never_loses_its_file () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let reference = put store "put and deleted at once" in
+      for _round = 1 to 200 do
+        if not (on_disk store reference)
+        then ignore (put store "put and deleted at once" : O.artifact_ref);
+        set_mtime store reference (long_ago ());
+        let writer =
+          Domain.spawn (fun () ->
+            ignore (put store "put and deleted at once" : O.artifact_ref))
+        in
+        let outcome =
+          B.delete_unused store ~sha256:reference.sha256
+            ~unused_since:(Unix.gettimeofday () -. kept_seconds)
+        in
+        Domain.join writer;
+        (match outcome with
+         | Ok (B.Deleted _ | B.Kept) -> ()
+         | Error { B.reason; _ } -> Alcotest.failf "delete failed: %s" reason);
+        Alcotest.(check bool) "the file is there" true (on_disk store reference)
+      done)
+
+(* More than one part of the deletion, and more than the 8,192 addresses a
+   process once remembered. *)
+let test_every_unused_result_of_a_busy_day_goes () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let count = 8_500 in
+      let old = long_ago () in
+      for n = 1 to count do
+        let bytes = Printf.sprintf "result %d" n in
+        let name = Agent_core_sha256.hex bytes in
+        let shard = Filename.concat (B.root_dir store) (String.sub name 0 2) in
+        Fs_compat.mkdir_p shard;
+        let path = Filename.concat shard name in
+        Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel bytes);
+        Unix.utimes path old old
+      done;
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "all of them" count deletion.deleted;
+      Alcotest.(check int) "none is left" 0 (scan_ok ~base_path).blobs)
+
+(* A process can end between setting a file aside and deleting it. *)
+let test_a_file_left_aside_comes_back () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let named = put store "set aside, then named" in
+      let written_again = put store "set aside, then written again" in
+      let unused = put store "set aside, still unused" in
+      let aside reference = blob_path store reference ^ ".deleting" in
+      let all = [ named; written_again; unused ] in
+      List.iter
+        (fun reference ->
+           set_mtime store reference (long_ago ());
+           Unix.rename (blob_path store reference) (aside reference))
+        all;
+      ignore (put store "set aside, then written again" : O.artifact_ref);
+      reference_in_history ~base_path [ named ];
+      let report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "each counts once" 3 report.blobs;
+      Alcotest.(check int) "the unused one is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "the others are back" [ true; true; false ]
+        (List.map (on_disk store) all);
+      Alcotest.(check (list bool)) "nothing is left aside" [ false; false; false ]
+        (List.map (fun reference -> Sys.file_exists (aside reference)) all))
+
+let put_manifest store ~naming =
+  B.put_durable store
+    ~mime:O.artifact_manifest_mime
+    ~bytes:
+      (O.artifact_manifest_to_json
+         ~content:"a result with one artifact"
+         ~structured_content:
+           (`Assoc [ "output_artifact", O.normalized_artifact_ref_to_json naming ])
+       |> Yojson.Safe.to_string)
+
+(* The process ended while it deleted a manifest, and a record names that
+   manifest since. *)
+let test_a_manifest_left_aside_still_keeps_what_it_names () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let output = put store "output of the manifest left aside" in
+      let manifest = put_manifest store ~naming:output in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ output; manifest ];
+      let path = blob_path store manifest in
+      Unix.rename path (path ^ ".deleting");
+      reference_in_history ~base_path [ manifest ];
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "nothing is deleted" 0 deletion.deleted;
+      Alcotest.(check (list bool)) "the manifest and its output are there" [ true; true ]
+        (List.map (on_disk store) [ manifest; output ]))
+
+(* An old conversation still shows the address, and someone copies it into a
+   new record. *)
+let test_naming_a_deleted_manifest_does_not_stop_the_deletion () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let output = put store "output of the deleted manifest" in
+      let manifest = put_manifest store ~naming:output in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ output; manifest ];
+      let _report, first = sweep_ok ~base_path in
+      Alcotest.(check int) "the manifest and its output are deleted" 2 first.deleted;
+      reference_in_history ~base_path [ manifest ];
+      let stale = put store "a result nothing names" in
       set_mtime store stale (long_ago ());
-      forget_marks ();
-      let _first = observe_ok ~base_path in
-      Fs_compat.save_file (S.record_path ~base_path) "not a candidate record\n";
-      let replaced = observe_ok ~base_path in
-      (match replaced.previous with
-       | S.Previous_record_invalid { line; detail = _ } ->
-         Alcotest.(check int) "the header line is the invalid one" 1 line
-       | S.No_previous_record | S.Compared_with_previous _ ->
-         Alcotest.fail "an invalid record is reported as invalid");
-      Alcotest.(check int) "nothing deletable without a comparison" 0 replaced.deletable;
-      let next = observe_ok ~base_path in
-      match next.previous with
-      | S.Compared_with_previous _ ->
-        Alcotest.(check int) "the replaced record counts as the previous scan" 1 next.deletable
-      | S.No_previous_record | S.Previous_record_invalid _ ->
-        Alcotest.fail "the scan after a replacement compares with it")
-
-let test_failed_scan_keeps_the_marks () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      forget_marks ();
-      let marked = put store "output marked before a failed scan" in
-      let _first = observe_ok ~base_path in
-      (* A directory where the record belongs cannot be read or replaced. *)
-      let record = S.record_path ~base_path in
-      Sys.remove record;
-      Unix.mkdir record 0o755;
-      (match S.observe ~base_path ~scope with
-       | Error (S.Record_unreadable _) -> ()
-       | Error
-           (( S.Scan_failed _ | S.Listing_failed _ | S.Record_write_failed _
-            | S.Marker_failed _ ) as error) ->
-         Alcotest.failf "expected an unreadable record: %s" (S.error_to_string error)
-       | Ok _ -> Alcotest.fail "a directory is not a record");
-      Alcotest.(check bool) "the mark survives the failed scan" true
-        (Option.is_some (B.touch_of (B.observe_touches ()) ~sha256:marked.sha256)))
+      let _report, second = sweep_ok ~base_path in
+      Alcotest.(check int) "the next one is deleted" 1 second.deleted;
+      Alcotest.(check bool) "and gone" false (on_disk store stale))
 
 (* An entry the scope does not name may hold references the scan never
-   reads, so the scan names it and marks nothing deletable. *)
-let test_unclassified_entry_leaves_nothing_deletable () =
+   reads, so the scan names it and nothing is deleted. *)
+let test_an_unclassified_entry_stops_the_deletion () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let stale = put store "output older than an unclassified entry" in
       set_mtime store stale (long_ago ());
-      forget_marks ();
-      let _first = observe_ok ~base_path in
       let unlisted = "a-store-the-scope-does-not-name" in
-      Unix.mkdir (Filename.concat (Common.masc_dir_from_base_path ~base_path) unlisted) 0o755;
-      let second = observe_ok ~base_path in
-      Alcotest.(check (list string)) "the entry is named" [ unlisted ] second.unclassified;
-      Alcotest.(check int) "the stale blob is still a candidate" 1 second.candidates;
-      Alcotest.(check int) "nothing deletable" 0 second.deletable)
+      let directory = Filename.concat (Common.masc_dir_from_base_path ~base_path) unlisted in
+      Unix.mkdir directory 0o755;
+      let report, deletion = sweep_ok ~base_path in
+      Alcotest.(check (list string)) "the entry is named" [ unlisted ] report.unclassified;
+      Alcotest.(check int) "the stale result is unused" 1 report.unused;
+      Alcotest.(check int) "nothing deleted" 0 deletion.deleted;
+      Alcotest.(check bool) "it stays" true (on_disk store stale);
+      Unix.rmdir directory;
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "deleted once the entry is gone" 1 deletion.deleted)
+
+let test_a_file_that_cannot_be_deleted_does_not_stop_the_rest () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let shard reference = Filename.dirname (blob_path store reference) in
+      let first = put store "unused result A" in
+      let rec in_another_shard n =
+        let candidate = put store (Printf.sprintf "unused result B-%d" n) in
+        if String.equal (shard candidate) (shard first)
+        then (
+          Sys.remove (blob_path store candidate);
+          in_another_shard (n + 1))
+        else candidate
+      in
+      let blocked = in_another_shard 0 in
+      List.iter (fun reference -> set_mtime store reference (long_ago ())) [ first; blocked ];
+      if Unix.geteuid () <> 0
+      then (
+        Unix.chmod (shard blocked) 0o500;
+        let _report, deletion =
+          Fun.protect
+            ~finally:(fun () -> Unix.chmod (shard blocked) 0o700)
+            (fun () -> sweep_ok ~base_path)
+        in
+        Alcotest.(check int) "one deleted" 1 deletion.deleted;
+        Alcotest.(check int) "one failed" 1 deletion.failures;
+        (match deletion.first_failure with
+         | Some { B.sha256; _ } ->
+           Alcotest.(check bool) "the failure names it" true
+             (Agent_core_sha256.equal sha256 blocked.sha256)
+         | None -> Alcotest.fail "the failure is not reported");
+        Alcotest.(check (list bool)) "it stays" [ false; true ]
+          (List.map (on_disk store) [ first; blocked ])))
 
 (* A finished MCP request stores the tool's answer. The result it names stays,
    and the folder does not keep an unrelated old result from being deletable. *)
@@ -245,20 +350,18 @@ let test_finished_mcp_request_keeps_only_what_it_names () =
           ignore
             (ok (T.transition ~base_path ~task_id:record.T.task_id
                    ~now:"2026-12-30T00:00:01Z" (T.Completed answer)))));
-      forget_marks ();
-      let first = observe_ok ~base_path in
+      let report, deletion = sweep_ok ~base_path in
       Alcotest.(check (list string)) "the folder of the requests is classified" []
-        first.unclassified;
-      Alcotest.(check int) "only the unnamed result is a candidate" 1 first.candidates;
-      let second = observe_ok ~base_path in
-      Alcotest.(check int) "the unnamed result becomes deletable" 1 second.deletable)
+        report.unclassified;
+      Alcotest.(check int) "one result is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "the unnamed one" [ true; false ]
+        (List.map (on_disk store) [ named; stale ]))
 
 (* A private JSONL store keeps a sibling lock that holds one ready marker
    byte. The gate journals are such stores, inside a store the scan reads. *)
 let test_private_jsonl_lock_does_not_end_the_scan () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      forget_marks ();
       let kept = put store "output a gate journal row names" in
       let journal =
         Filename.concat
@@ -278,8 +381,8 @@ let test_private_jsonl_lock_does_not_end_the_scan () =
            (Fs_compat.private_jsonl_transaction_error_to_string error));
       Alcotest.(check bool) "the journal has its lock" true
         (Sys.file_exists (Fs_compat.private_jsonl_lock_path journal));
-      let first = observe_ok ~base_path in
-      Alcotest.(check int) "the named blob is live" 0 first.candidates)
+      let first = scan_ok ~base_path in
+      Alcotest.(check int) "the named blob is live" 0 first.unreferenced)
 
 (* 2026-11-06: twelve Finder files sat inside keepers/, traces/ and
    skill-composition-evidence-v1/. The scope excluded one only as a direct
@@ -287,7 +390,6 @@ let test_private_jsonl_lock_does_not_end_the_scan () =
 let test_finder_file_below_a_store_does_not_end_the_scan () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      forget_marks ();
       let kept = put store "output a gate journal row names" in
       let gate = Filename.concat (Common.masc_dir_from_base_path ~base_path) "gate" in
       let journal = Filename.concat gate "late-approval.log.jsonl" in
@@ -305,8 +407,8 @@ let test_finder_file_below_a_store_does_not_end_the_scan () =
       Out_channel.with_open_bin
         (Filename.concat gate Tool_blob_maintenance.finder_metadata_name)
         (fun channel -> Out_channel.output_string channel "\000\000\000\001Bud1");
-      let first = observe_ok ~base_path in
-      Alcotest.(check int) "the named blob is live" 0 first.candidates)
+      let first = scan_ok ~base_path in
+      Alcotest.(check int) "the named blob is live" 0 first.unreferenced)
 
 let test_keeper_receipts_leave_history_readable () =
   with_temp_dir (fun base_path ->
@@ -334,20 +436,19 @@ let test_keeper_receipts_leave_history_readable () =
       let marker reference = O.encode_for_agent_core (O.Stored reference) in
       ignore (save ("sessions/" ^ receipt "board-admission") (marker in_other_file));
       ignore (save "board-admission-extra.sha256" (marker elsewhere));
-      forget_marks ();
-      let report = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check int) "history and ordinary files still hold their blobs" 3 report.live_digests;
-      Alcotest.(check int) "a receipt digest does not point to a stored body" 1 report.candidates;
+      Alcotest.(check int) "a receipt digest does not point to a stored body" 1 report.unreferenced;
       Alcotest.(check bool) "observation keeps even that body" true (fetch_exists store unused);
       let malformed = save (receipt "board-admission") (signature ^ marker unused) in
-      (match S.observe ~base_path ~scope with
+      (match scan ~base_path with
        | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_parse_failed {path; _})) ->
          Alcotest.(check string) "the extra bytes block the scan" malformed path
        | _ -> Alcotest.fail "a bad receipt was not identified");
       Sys.remove malformed;
       Sys.remove login;
       Unix.symlink "config.yml" login;
-      match S.observe ~base_path ~scope with
+      match scan ~base_path with
       | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_stat_failed {path; _})) ->
         Alcotest.(check string) "a symlink under a known name still blocks the scan" login path
       | _ -> Alcotest.fail "a symlink was treated as a regular login file")
@@ -380,20 +481,19 @@ let test_legacy_muse_home_beside_receipts () =
       save "muse-storage/data/muse/session-index.db" "SQLite format 3\000";
       save "sessions/muse-storage/record" (marker "same name deeper");
       save "muse-storage-copy/record" (marker "same prefix");
-      forget_marks ();
-      let report = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check int) "pending, consumed and both lookalikes" 4 report.live_digests;
-      Alcotest.(check int) "no result left unreferenced" 0 report.candidates;
+      Alcotest.(check int) "no result left unreferenced" 0 report.unreferenced;
       let home = Filename.concat state "muse-storage" in
       Fs_compat.remove_tree home;
       save "muse-storage" "not a directory";
-      (match S.observe ~base_path ~scope with
+      (match scan ~base_path with
        | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_parse_failed { path; _ })) ->
          Alcotest.(check string) "a same-named file is still a source" home path
        | _ -> Alcotest.fail "accepted an invalid record");
       Sys.remove home;
       Unix.symlink "sessions" home;
-      match S.observe ~base_path ~scope with
+      match scan ~base_path with
       | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_stat_failed { path; _ })) ->
         Alcotest.(check string) "a link cannot claim a private directory" home path
       | _ -> Alcotest.fail "accepted a link in place of the client directory")
@@ -463,37 +563,36 @@ let test_journals_hold_results () =
             [keeper; trace; reviewer]));
       let ordinary = Filename.concat root "keepers/keeper-a/events.v1.wal" in
       Fs_compat.save_file ordinary (Yojson.Safe.to_string (`String (marker "ordinary history")));
-      forget_marks ();
-      let report = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check int) "three actual results and a non-journal with the same name"
         4 report.live_digests;
-      Alcotest.(check int) "only the unrelated result is a candidate" 1 report.candidates;
+      Alcotest.(check int) "only the unrelated result is unreferenced" 1 report.unreferenced;
       let authority dir = Filename.concat dir Inventory.authority_name in
       let wal = Filename.concat keeper Inventory.wal_name in
       let missing path =
         let bytes = In_channel.with_open_bin path In_channel.input_all in
         Sys.remove path;
-        (match S.observe ~base_path ~scope with
+        (match scan ~base_path with
          | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_read_failed error)) ->
            Alcotest.(check string) "the scan identifies the missing companion" path error.path
          | _ -> Alcotest.fail "an unpaired journal was counted as empty");
         Fs_compat.save_file path bytes;
         Alcotest.(check int) "the restored pair holds its result again"
-          4 (observe_ok ~base_path).live_digests
+          4 (scan_ok ~base_path).live_digests
       in
       missing wal;
       missing (authority keeper);
       let original = In_channel.with_open_bin (authority keeper) In_channel.input_all in
       Fs_compat.save_file (authority keeper)
         (In_channel.with_open_bin (authority trace) In_channel.input_all);
-      (match S.observe ~base_path ~scope with
+      (match scan ~base_path with
        | Error (S.Scan_failed (Tool_blob_maintenance.Durable_source_parse_failed {path; _})) ->
          Alcotest.(check string) "mismatched authority blocks this journal" wal path
        | _ -> Alcotest.fail "accepted another journal's authority");
       Fs_compat.save_file (authority keeper) original;
       Sys.remove (authority trace);
       Unix.symlink (authority keeper) (authority trace);
-      (match S.observe ~base_path ~scope with
+      (match scan ~base_path with
        | Error (S.Scan_failed _) -> ()
        | _ -> Alcotest.fail "followed a journal authority symlink");
       Alcotest.(check bool) "the failed scan removes nothing" true (fetch_exists store unused))
@@ -507,7 +606,6 @@ let test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified () =
       let store = B.create ~base_path in
       let stale = put store "stale output alongside empty sqlite and lane-addons" in
       set_mtime store stale (long_ago ());
-      forget_marks ();
       let empty_db =
         Filename.concat masc "keepers/keeper-empty/chat-operations.sqlite3"
       in
@@ -535,23 +633,20 @@ let test_empty_sqlite_and_lane_addon_stores_leave_sweep_classified () =
         ; Masc.Lane_addon_subscription.cursors_directory
         ; Lane_addon_store.preserved_directory
         ];
-      let first = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check (list string)) "all lane-addon subdirectories classified" []
-        first.unclassified;
-      let second = observe_ok ~base_path in
-      Alcotest.(check int) "stale blob becomes deletable on second scan" 1
-        second.deletable;
+        report.unclassified;
+      Alcotest.(check int) "the stale blob is unused" 1 report.unused;
       let wal = empty_db ^ "-wal" in
       Fs_compat.save_file wal "uncheckpointed-or-corrupt-wal";
       Unix.chmod wal 0o600;
-      (match S.observe ~base_path ~scope with
+      (match scan ~base_path with
        | Error _ -> ()
        | Ok _ -> Alcotest.fail "0-byte sqlite with companion WAL must not bypass sqlite inspection"))
 
 (* The folder of the persons of a multi-account installation is classified.
    Its files are not read. Bytes that are no JSON record end no scan, and a
-   reference in them keeps no blob live, so the stale blob becomes deletable
-   on the second scan. A scope that read the folder as records would stop at
+   reference in them keeps no blob live, so the stale blob is unused. A scope that read the folder as records would stop at
    the first line, and one that read it as payloads would keep the blob. *)
 let test_person_folder_leaves_sweep_classified () =
   with_temp_dir (fun base_path ->
@@ -562,7 +657,6 @@ let test_person_folder_leaves_sweep_classified () =
       let store = B.create ~base_path in
       let stale = put store "stale output beside the folder of the persons" in
       set_mtime store stale (long_ago ());
-      forget_marks ();
       let person =
         Filename.concat (Filename.concat masc Runtime_account_home_layout.accounts_dir) "person-a"
       in
@@ -570,12 +664,10 @@ let test_person_folder_leaves_sweep_classified () =
       Fs_compat.mkdir_p (Filename.dirname client_file);
       Fs_compat.save_file client_file
         ("\000not a JSON record\n" ^ O.encode_for_agent_core (O.Stored stale) ^ "\n");
-      let first = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check (list string)) "the folder of the persons is classified" []
-        first.unclassified;
-      let second = observe_ok ~base_path in
-      Alcotest.(check int) "the stale blob becomes deletable on the second scan" 1
-        second.deletable)
+        report.unclassified;
+      Alcotest.(check int) "the stale blob is unused" 1 report.unused)
 
 let test_review_removal_keeps_sweep_classified () =
   with_temp_dir (fun base_path ->
@@ -592,8 +684,7 @@ let test_review_removal_keeps_sweep_classified () =
       Alcotest.(check bool) "the removal directory remains" true
         (Sys.is_directory
            (Filename.concat root Lane_addon_store.tool_request_removals_directory));
-      forget_marks ();
-      let observed = observe_ok ~base_path in
+      let observed = scan_ok ~base_path in
       Alcotest.(check (list string)) "the removal directory is classified" []
         observed.unclassified)
 
@@ -621,10 +712,9 @@ let test_lane_addon_records_keep_embedded_tool_blobs_live () =
           directories
       in
       List.iter (fun reference -> set_mtime store reference (long_ago ())) references;
-      forget_marks ();
-      let first = observe_ok ~base_path in
+      let first = scan_ok ~base_path in
       Alcotest.(check int) "every blob initially unreferenced"
-        (List.length references) first.candidates;
+        (List.length references) first.unreferenced;
       List.iter2
         (fun directory reference ->
            let path = Filename.concat addon_root (directory ^ "/instance/retained.json") in
@@ -639,18 +729,17 @@ let test_lane_addon_records_keep_embedded_tool_blobs_live () =
                       ]
                   ])))
         directories references;
-      let second = observe_ok ~base_path in
+      let second = scan_ok ~base_path in
       Alcotest.(check (list string)) "all record namespaces classified" []
         second.unclassified;
       Alcotest.(check int) "each record namespace owns its embedded blob"
         (List.length references) second.live_digests;
-      Alcotest.(check int) "new owners remove every previous candidate" 0 second.candidates;
-      Alcotest.(check int) "no retained blob is deletable" 0 second.deletable)
+      Alcotest.(check int) "no retained blob is unreferenced" 0 second.unreferenced)
 
 (* A verification request record names the text bodies it stored whole by the
    blob store's own normalized reference, and the record directory is in the
    sweep's scope. A body a record still names is live; a body no record names
-   is a candidate in both scans and so becomes deletable. The item is written
+   is unused. The item is written
    by the store's serializer, so the pin holds for the shape requests really
    carry. The rest of the record is the producer's text: a string that begins
    like a marker and a reference-shaped object outside the evidence list are
@@ -667,12 +756,11 @@ let test_request_records_keep_stored_text_bodies_live () =
       let kept = put store "a long report kept by its request record" in
       let orphan = put store "a long report whose request record is gone" in
       List.iter (fun reference -> set_mtime store reference (long_ago ())) [ kept; orphan ];
-      forget_marks ();
-      let first = observe_ok ~base_path in
+      let first = scan_ok ~base_path in
       Alcotest.(check (list string)) "the record directory is classified" []
         first.unclassified;
       Alcotest.(check int) "no record names a body yet" 0 first.live_digests;
-      Alcotest.(check int) "both bodies are candidates" 2 first.candidates;
+      Alcotest.(check int) "no record names either body" 2 first.unreferenced;
       let item =
         Workspace_verification_store.submitted_evidence_item_to_yojson
           (Workspace_verification_store.Evidence_artifact_body
@@ -715,11 +803,11 @@ let test_request_records_keep_stored_text_bodies_live () =
                  ; "stray", stray
                  ]
              ] ));
-      let second = observe_ok ~base_path in
+      let second = scan_ok ~base_path in
       Alcotest.(check (list string)) "still fully classified" [] second.unclassified;
       Alcotest.(check int) "the record's body is live" 1 second.live_digests;
-      Alcotest.(check int) "only the orphan stays a candidate" 1 second.candidates;
-      Alcotest.(check int) "only the orphan becomes deletable" 1 second.deletable)
+      Alcotest.(check int) "only the orphan is unreferenced" 1 second.unreferenced;
+      Alcotest.(check int) "only the orphan is unused" 1 second.unused)
 
 let test_lane_addon_raw_evidence_keeps_tool_blobs_live () =
   with_temp_dir (fun base_path ->
@@ -734,9 +822,8 @@ let test_lane_addon_raw_evidence_keeps_tool_blobs_live () =
       let structured = put store "retained JSONL evidence output" in
       List.iter (fun reference -> set_mtime store reference (long_ago ()))
         [ direct; recovery; structured ];
-      forget_marks ();
-      let first = observe_ok ~base_path in
-      Alcotest.(check int) "all raw payload blobs start as candidates" 3 first.candidates;
+      let first = scan_ok ~base_path in
+      Alcotest.(check int) "nothing names the raw payload blobs yet" 3 first.unreferenced;
       let retain label = function
         | Ok _ -> ()
         | Error detail -> Alcotest.failf "%s: %s" label detail
@@ -762,16 +849,15 @@ let test_lane_addon_raw_evidence_keeps_tool_blobs_live () =
         (Lane_addon_store.write_blob addons
            (Yojson.Safe.to_string (O.normalized_artifact_ref_to_json structured)
             ^ "\n{\"other\":true}\n"));
-      let second = observe_ok ~base_path in
+      let second = scan_ok ~base_path in
       Alcotest.(check (list string)) "raw payload stores are classified" []
         second.unclassified;
       Alcotest.(check int) "raw and JSONL payloads retain all blobs" 3 second.live_digests;
-      Alcotest.(check int) "raw owners remove old candidates" 0 second.candidates;
-      Alcotest.(check int) "no raw payload blob is deletable" 0 second.deletable;
+      Alcotest.(check int) "no raw payload blob is unreferenced" 0 second.unreferenced;
       retain "write malformed reserved reference"
         (Lane_addon_store.write_blob addons
            ("raw packet\n" ^ O.marker_prefix ^ "sha256=garbage]"));
-      (match S.observe ~base_path ~scope with
+      (match scan ~base_path with
        | Error _ -> ()
        | Ok _ -> Alcotest.fail "malformed reserved marker in raw evidence must stop the scan"))
 
@@ -785,7 +871,6 @@ let test_activity_events_leaves_sweep_classified () =
       let stale = put store "stale output mentioned only in truncated activity preview" in
       reference_in_history ~base_path [ live ];
       set_mtime store stale (long_ago ());
-      forget_marks ();
       let activity_dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "activity-events" in
       let day_file = Filename.concat activity_dir "2026-11/2026-11-20.jsonl" in
       Fs_compat.mkdir_p (Filename.dirname day_file);
@@ -797,15 +882,11 @@ let test_activity_events_leaves_sweep_classified () =
                ; "payload", `Assoc [ "tool_args_preview", `String (O.encode_for_agent_core (O.Stored stale) ^ "...(truncated)") ]
                ])
          ^ "\n");
-      let first = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check (list string)) "activity-events is classified" []
-        first.unclassified;
-      Alcotest.(check int) "only stale blob becomes a candidate" 1 first.candidates;
-      let second = observe_ok ~base_path in
-      Alcotest.(check (list string)) "activity-events stays classified" []
-        second.unclassified;
-      Alcotest.(check int) "stale blob becomes deletable on second scan" 1
-        second.deletable)
+        report.unclassified;
+      Alcotest.(check int) "only the stale blob is unreferenced" 1 report.unreferenced;
+      Alcotest.(check int) "and it is unused" 1 report.unused)
 
 (* .masc/official-clients holds operator and Keeper vendor CLI homes, including
    caches, arbitrary state files, and symlinks; classifying it as
@@ -817,7 +898,6 @@ let test_official_clients_leaves_sweep_classified () =
       let store = B.create ~base_path in
       let stale = put store "stale output beside official-clients home" in
       set_mtime store stale (long_ago ());
-      forget_marks ();
       let clients_root = Filename.concat masc Runtime_account_home_layout.clients_dir in
       let codex_state = Filename.concat clients_root "codex/acct-1/state.bin" in
       let codex_link = Filename.concat clients_root "codex-workspaces/abc/link" in
@@ -826,19 +906,10 @@ let test_official_clients_leaves_sweep_classified () =
       Fs_compat.save_file codex_state
         ("\000not a JSON record\n" ^ O.encode_for_agent_core (O.Stored stale) ^ "\n");
       Unix.symlink base_path codex_link;
-      let first = observe_ok ~base_path in
+      let report = scan_ok ~base_path in
       Alcotest.(check (list string)) "official-clients is classified" []
-        first.unclassified;
-      let second = observe_ok ~base_path in
-      Alcotest.(check (list string)) "official-clients stays classified" []
-        second.unclassified;
-      Alcotest.(check int) "stale blob becomes deletable on second scan" 1
-        second.deletable)
-
-let reclaim_ok ?min_age_seconds ~base_path () =
-  match S.reclaim ?min_age_seconds ~base_path ~scope () with
-  | Ok report -> report
-  | Error error -> Alcotest.failf "reclaim failed: %s" (S.error_to_string error)
+        report.unclassified;
+      Alcotest.(check int) "the stale blob is unused" 1 report.unused)
 
 let test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim () =
   with_temp_dir (fun base_path ->
@@ -864,17 +935,14 @@ let test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim () =
         ^ "\n"
       in
       Fs_compat.save_file history legacy_line;
-      forget_marks ();
-      let first = reclaim_ok ~base_path () in
-      Alcotest.(check bool) "legacy malformed warning recorded" true (first.malformed_warnings <> []);
-      Alcotest.(check int) "pinned and sibling live digests both kept" 2 first.live_digests;
-      Alcotest.(check int) "first scan deletes nothing" 0 first.deleted;
-      Alcotest.(check int) "two unreferenced candidates recorded" 2 first.candidates;
-      let second = reclaim_ok ~min_age_seconds:Masc_time_constants.day ~base_path () in
-      Alcotest.(check int) "only the aged unreferenced blob is deleted" 1 second.deleted;
-      Alcotest.(check int) "no delete failures" 0 second.delete_failures;
+      let report, deletion = sweep_ok ~base_path in
+      Alcotest.(check bool) "legacy malformed warning recorded" true (report.malformed_warnings <> []);
+      Alcotest.(check int) "pinned and sibling live digests both kept" 2 report.live_digests;
+      Alcotest.(check int) "two unreferenced blobs" 2 report.unreferenced;
+      Alcotest.(check int) "only the aged unreferenced blob is deleted" 1 deletion.deleted;
+      Alcotest.(check int) "no delete failures" 0 deletion.failures;
       Alcotest.(check bool) "aged dead blob removed from disk" false (fetch_exists store dead_old);
-      Alcotest.(check bool) "fresh dead blob preserved by 24h age barrier" true (fetch_exists store dead_fresh);
+      Alcotest.(check bool) "fresh dead blob preserved by its age" true (fetch_exists store dead_fresh);
       Alcotest.(check bool) "pinned legacy _blob preserved" true (fetch_exists store pinned);
       Alcotest.(check bool) "sibling live blob preserved" true (fetch_exists store sibling_live))
 
@@ -890,42 +958,15 @@ let test_unpinnable_malformed_blob_blocks_deletion_fail_closed () =
       in
       Fs_compat.mkdir_p (Filename.dirname history);
       Fs_compat.save_file history "{\"_blob\":{\"sha256\":\"corrupt-not-64-hex\"}}\n";
-      forget_marks ();
-      let first = reclaim_ok ~base_path () in
-      Alcotest.(check bool) "candidates-v2 still written despite unpinnable ref" true
-        (Sys.file_exists (S.record_path ~base_path));
+      let report, deletion = sweep_ok ~base_path in
       Alcotest.(check bool) "unpinnable warning recorded" true
         (List.exists
            (function
              | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
              | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
-           first.malformed_warnings);
-      let second = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check int) "unpinnable ref keeps deletable at 0" 0 second.deletable;
-      Alcotest.(check int) "unpinnable ref deletes nothing fail-closed" 0 second.deleted;
+           report.malformed_warnings);
+      Alcotest.(check int) "unpinnable ref deletes nothing fail-closed" 0 deletion.deleted;
       Alcotest.(check bool) "blob stays on disk" true (fetch_exists store dead_old))
-
-let test_reclaim_never_deletes_touched_or_unclassified_blobs () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let touched = put store "blob read between scans" in
-      let dead = put store "blob beside unclassified dir" in
-      List.iter (fun r -> set_mtime store r (long_ago ())) [ touched; dead ];
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      Alcotest.(check bool) "touch via fetch" true (fetch_exists store touched);
-      let unclassified = Filename.concat (Common.masc_dir_from_base_path ~base_path) "mystery-dir" in
-      Unix.mkdir unclassified 0o700;
-      let blocked = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check int) "unclassified dir blocks all deletion" 0 blocked.deleted;
-      Alcotest.(check bool) "dead blob survives unclassified pass" true
-        (Sys.file_exists (blob_path store dead));
-      Unix.rmdir unclassified;
-      let cleaned = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check int) "only untouched dead blob is reclaimed" 1 cleaned.deleted;
-      Alcotest.(check bool) "dead blob removed" false
-        (Sys.file_exists (blob_path store dead));
-      Alcotest.(check bool) "touched blob preserved by touch ledger" true (fetch_exists store touched))
 
 let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
   with_temp_dir (fun base_path ->
@@ -965,9 +1006,7 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
           (hex blob_c) blob_c.bytes (hex blob_d) blob_d.bytes
       in
       Fs_compat.save_file history (line1 ^ "\n" ^ line2 ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let second = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let _report, second = sweep_ok ~base_path in
       Alcotest.(check int) "only unrelated dead blob reclaimed" 1 second.deleted;
       Alcotest.(check bool) "dead blob removed" false (Sys.file_exists (blob_path store dead_old));
       Alcotest.(check bool) "blob A pinned from stringified _blob" true
@@ -987,105 +1026,10 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
           (hex blob_c) blob_c.bytes
       in
       Fs_compat.save_file history (line1 ^ "\n" ^ line2 ^ "\n" ^ line3 ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let third = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let _report, third = sweep_ok ~base_path in
       Alcotest.(check int) "unpinnable duplicate _blob blocks deletion fail-closed" 0 third.deleted;
       Alcotest.(check bool) "aged blob preserved fail-closed" true
         (Sys.file_exists (blob_path store dead_fail_closed)))
-
-let test_touch_ledger_overflow_blocks_reclaim_fail_closed () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let dead_old = put store "aged blob during touch ledger overflow" in
-      set_mtime store dead_old (long_ago ());
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      (* Exceed the 8,192-entry touch-ledger capacity via real [fetch] marks so
-         FIFO eviction sets [current_evicted = true]. *)
-      for i = 1 to 8_195 do
-        let sha256 = Result.get_ok (Agent_core_sha256.of_hex (Printf.sprintf "%064x" i)) in
-        ignore (B.fetch store ~sha256)
-      done;
-      let overflow_current = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check bool) "current generation overflow reported" true
-        overflow_current.touches.current_evicted;
-      Alcotest.(check bool) "previous generation not overflowed yet" false
-        overflow_current.touches.previous_evicted;
-      Alcotest.(check int) "current overflow blocks deletable fail-closed" 0
-        overflow_current.deletable;
-      Alcotest.(check int) "current overflow deletes nothing" 0
-        overflow_current.deleted;
-      Alcotest.(check bool) "blob survives current-generation overflow" true
-        (Sys.file_exists (blob_path store dead_old));
-      (* Confirm the candidates-v2 header records eviction booleans. *)
-      let record_header =
-        In_channel.with_open_bin (S.record_path ~base_path) In_channel.input_line
-        |> Option.value ~default:""
-      in
-      (match Yojson.Safe.from_string record_header with
-       | `Assoc fields ->
-         Alcotest.(check bool) "header records current_evicted=true" true
-           (List.assoc_opt "current_evicted" fields = Some (`Bool true));
-         Alcotest.(check bool) "header records previous_evicted=false" true
-           (List.assoc_opt "previous_evicted" fields = Some (`Bool false))
-       | _ -> Alcotest.fail "expected JSON object in candidates-v2 header");
-      (* After one rotation, the overflowed generation is now [previous_evicted]. *)
-      let overflow_previous = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check bool) "current generation clean after rotation" false
-        overflow_previous.touches.current_evicted;
-      Alcotest.(check bool) "previous generation overflow still blocks deletion" true
-        overflow_previous.touches.previous_evicted;
-      Alcotest.(check int) "previous overflow blocks deletable fail-closed" 0
-        overflow_previous.deletable;
-      Alcotest.(check int) "previous overflow deletes nothing" 0
-        overflow_previous.deleted;
-      Alcotest.(check bool) "blob survives previous-generation overflow" true
-        (Sys.file_exists (blob_path store dead_old));
-      (* After a second clean rotation, both generations are un-evicted and
-         confirmed deletion resumes. *)
-      let recovered = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check bool) "current clean on recovery" false
-        recovered.touches.current_evicted;
-      Alcotest.(check bool) "previous clean on recovery" false
-        recovered.touches.previous_evicted;
-      Alcotest.(check int) "dead blob reclaimed once both generations are clean" 1
-        recovered.deleted;
-      Alcotest.(check bool) "dead blob removed from disk" false
-        (Sys.file_exists (blob_path store dead_old));
-      (* A legacy candidates-v2 header without eviction marks is not decoded
-         with assumed-false marks: it is an invalid previous record, so this
-         scan deletes nothing and the two-scan gate restarts from the fresh
-         full header this scan writes. *)
-      let dead_legacy = put store "blob recorded in legacy candidates-v2" in
-      set_mtime store dead_legacy (long_ago ());
-      forget_marks ();
-      let legacy_header =
-        Yojson.Safe.to_string
-          (`Assoc
-             [ "schema_version", `Int 2
-             ; "scan_started_at", `Float (Unix.gettimeofday () -. 60.0)
-             ; "candidates", `Int 1
-             ; "deletable", `Int 0
-             ; "untouched_live", `Int 0
-             ; "unclassified", `List []
-             ])
-      in
-      Fs_compat.save_file (S.record_path ~base_path)
-        (legacy_header ^ "\nc " ^ hex dead_legacy ^ "\n");
-      let from_legacy = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      (match from_legacy.previous with
-       | S.Previous_record_invalid _ -> ()
-       | S.Compared_with_previous _ | S.No_previous_record ->
-         Alcotest.fail "legacy header without eviction marks must be invalid");
-      Alcotest.(check int) "legacy header scan deletes nothing" 0 from_legacy.deleted;
-      Alcotest.(check bool) "blob survives the legacy-header scan" true
-        (Sys.file_exists (blob_path store dead_legacy));
-      let after_legacy = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check int) "reclaim resumes after the fresh full header" 1
-        after_legacy.deleted;
-      Alcotest.(check bool) "legacy blob removed from disk" false
-        (Sys.file_exists (blob_path store dead_legacy)))
 
 let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_closed () =
   with_temp_dir (fun base_path ->
@@ -1180,9 +1124,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
       in
       Fs_compat.save_file history
         (row_missing_mime ^ "\n" ^ row_invalid_mime ^ "\n" ^ row_empty_mime ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let second = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let _report, second = sweep_ok ~base_path in
       Alcotest.(check int) "only unrelated dead blob deleted" 1 second.deleted;
       Alcotest.(check bool) "dead blob deleted" false
         (Sys.file_exists (blob_path store dead_old));
@@ -1200,30 +1142,20 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
         (Sys.file_exists (blob_path store manifest_empty_mime));
       Alcotest.(check bool) "empty-mime child expanded and preserved" true
         (Sys.file_exists (blob_path store child_empty_mime));
-      (* An absent missing-mime legacy _blob cannot prove non-manifest -> fail closed. *)
-      let dead_if_absent = put store "aged blob beside absent untyped legacy _blob" in
-      set_mtime store dead_if_absent (long_ago ());
+      (* The store holds nothing under this address, so it keeps nothing. *)
+      let beside_absent = put store "aged blob beside absent untyped legacy _blob" in
+      set_mtime store beside_absent (long_ago ());
       let absent_sha = String.make 64 'f' in
       let row_absent =
         Yojson.Safe.to_string
           (`Assoc [ "_blob", `Assoc [ "sha256", `String absent_sha; "bytes", `Int 10 ] ])
       in
       Fs_compat.save_file history (row_absent ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let blocked_absent = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check bool) "absent untyped legacy _blob emits unpinnable warning" true
-        (List.exists
-           (function
-             | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
-             | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
-           blocked_absent.malformed_warnings);
-      Alcotest.(check int) "absent untyped legacy _blob keeps deletable at 0" 0
-        blocked_absent.deletable;
-      Alcotest.(check int) "absent untyped legacy _blob deletes nothing" 0
-        blocked_absent.deleted;
-      Alcotest.(check bool) "dead blob preserved when untyped ref is absent" true
-        (Sys.file_exists (blob_path store dead_if_absent));
+      let _report, _deletion = sweep_ok ~base_path in
+      Alcotest.(check bool) "an absent untyped _blob does not stop the deletion" false
+        (on_disk store beside_absent);
+      let beside_corrupt = put store "aged blob beside corrupt untyped legacy _blob" in
+      set_mtime store beside_corrupt (long_ago ());
       (* A corrupt/unreadable missing-mime legacy _blob also fails closed. *)
       let corrupt_blob = put store "valid before corruption" in
       Fs_compat.save_file (blob_path store corrupt_blob) "corrupted bytes breaking sha256";
@@ -1233,9 +1165,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
              [ "_blob", `Assoc [ "sha256", `String (hex corrupt_blob); "bytes", `Int 10 ] ])
       in
       Fs_compat.save_file history (row_corrupt ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let blocked_corrupt = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let blocked_corrupt, kept_corrupt = sweep_ok ~base_path in
       Alcotest.(check bool) "corrupt untyped legacy _blob emits unpinnable warning" true
         (List.exists
            (function
@@ -1243,9 +1173,9 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
              | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
            blocked_corrupt.malformed_warnings);
       Alcotest.(check int) "corrupt untyped legacy _blob deletes nothing" 0
-        blocked_corrupt.deleted;
+        kept_corrupt.deleted;
       Alcotest.(check bool) "dead blob preserved when untyped ref is corrupt" true
-        (Sys.file_exists (blob_path store dead_if_absent)))
+        (on_disk store beside_corrupt))
 
 (* A person can save a capture beside the day files of a store. The scan knows
    no format for it, so the digests in it decide: the bodies it names stay,
@@ -1255,16 +1185,7 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
       let store = B.create ~base_path in
       let named = put store "a provider body the capture names" in
       let child = put store "output of the manifest the capture names" in
-      let manifest =
-        B.put_durable store
-          ~mime:O.artifact_manifest_mime
-          ~bytes:
-            (O.artifact_manifest_to_json
-               ~content:"a result with one artifact"
-               ~structured_content:
-                 (`Assoc [ "output_artifact", O.normalized_artifact_ref_to_json child ])
-             |> Yojson.Safe.to_string)
-      in
+      let manifest = put_manifest store ~naming:child in
       let dead = put store "a body nothing names" in
       List.iter (fun reference -> set_mtime store reference (long_ago ()))
         [ named; child; manifest; dead ];
@@ -1278,11 +1199,9 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
            "event: delta\ndata: {\"text\":\"\\u003c%s\\u003e\"}\n\ndata: [masc:blob sha256=%s cut"
            (hex named) (hex manifest));
       let offline mode = Tool_blob_maintenance.run ~base_path ~scope ~mode in
-      forget_marks ();
-      let first = reclaim_ok ~base_path () in
+      let report, second = sweep_ok ~base_path in
       Alcotest.(check (list string)) "the report names the capture" [ capture ]
-        first.foreign_files;
-      let second = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+        report.foreign_files;
       Alcotest.(check int) "only the body nothing names is deleted" 1 second.deleted;
       Alcotest.(check (list bool)) "the capture's bodies and the manifest's output stay"
         [ true; true; true; false ]
@@ -1300,10 +1219,8 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
       set_mtime store doubtful (long_ago ());
       let compressed = Filename.concat month "10.jsonl.gz" in
       Fs_compat.save_file compressed "\x1f\x8b\x08\x00compressed rows";
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let blocked = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      Alcotest.(check int) "nothing is deletable beside it" 0 blocked.deletable;
+      let _report, blocked = sweep_ok ~base_path in
+      Alcotest.(check int) "nothing is deleted beside it" 0 blocked.deleted;
       (match offline Tool_blob_maintenance.Delete_previous_candidates with
        | Error (Tool_blob_maintenance.Durable_source_parse_failed { path; _ }) ->
          Alcotest.(check string) "the offline command stops at it" compressed path
@@ -1311,84 +1228,6 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
        | Ok _ -> Alcotest.fail "the offline command went past a file it cannot read");
       Alcotest.(check bool) "the doubtful body stays" true
         (Sys.file_exists (blob_path store doubtful)))
-
-let test_reclaim_absent_invalid_record_and_delete_failure_reporting () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let dead_a = put store "reclaim candidate A" in
-      let rec make_distinct_shard n =
-        let candidate = put store (Printf.sprintf "reclaim candidate B-%d" n) in
-        if not (String.equal (String.sub (hex candidate) 0 2) (String.sub (hex dead_a) 0 2))
-        then candidate
-        else (
-          ignore (B.delete store ~sha256:candidate.sha256);
-          make_distinct_shard (n + 1))
-      in
-      let dead_b = make_distinct_shard 0 in
-      List.iter (fun r -> set_mtime store r (long_ago ())) [ dead_a; dead_b ];
-      forget_marks ();
-      (* Record_absent: first reclaim deletes nothing and records both candidates. *)
-      let first = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      (match first.previous with
-       | S.No_previous_record -> ()
-       | S.Previous_record_invalid _ | S.Compared_with_previous _ ->
-         Alcotest.fail "expected No_previous_record on fresh workspace");
-      Alcotest.(check int) "first reclaim deletes nothing" 0 first.deleted;
-      Alcotest.(check int) "first reclaim records both candidates" 2 first.candidates;
-      (* Previous_record_invalid: corrupted candidates-v2 blocks deletion and is replaced. *)
-      Fs_compat.save_file (S.record_path ~base_path) "not-a-valid-header\n";
-      let after_corrupt = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
-      (match after_corrupt.previous with
-       | S.Previous_record_invalid _ -> ()
-       | S.No_previous_record | S.Compared_with_previous _ ->
-         Alcotest.fail "expected Previous_record_invalid after corrupting candidates-v2");
-      Alcotest.(check int) "invalid record deletes nothing" 0 after_corrupt.deleted;
-      Alcotest.(check int) "invalid record still re-records candidates" 2 after_corrupt.candidates;
-      Alcotest.(check bool) "dead_a survives invalid record" true
-        (Sys.file_exists (blob_path store dead_a));
-      Alcotest.(check bool) "dead_b survives invalid record" true
-        (Sys.file_exists (blob_path store dead_b));
-      (* Partial delete failure: read-only shard for dead_b surfaces delete_failures=1
-         while dead_a succeeds and dead_b remains retained in candidates-v2. *)
-      if Unix.geteuid () <> 0
-      then (
-        let shard_b = Filename.dirname (blob_path store dead_b) in
-        Unix.chmod shard_b 0o500;
-        let partial =
-          Fun.protect
-            ~finally:(fun () -> Unix.chmod shard_b 0o700)
-            (fun () -> reclaim_ok ~min_age_seconds:0.0 ~base_path ())
-        in
-        Alcotest.(check int) "one blob deleted despite sibling failure" 1 partial.deleted;
-        Alcotest.(check int) "delete failure counted" 1 partial.delete_failures;
-        Alcotest.(check int) "failed blob retained as candidate" 1 partial.candidates;
-        Alcotest.(check bool) "dead_a removed" false
-          (Sys.file_exists (blob_path store dead_a));
-        Alcotest.(check bool) "dead_b retained after unlink failure" true
-          (Sys.file_exists (blob_path store dead_b)));
-      (* Verify Record_write_failed preserves already-deleted counts in error_to_string. *)
-      let rendered =
-        S.error_to_string
-          (S.Record_write_failed
-             { path = "/tmp/candidates-v2"
-             ; detail = "ENOSPC"
-             ; deleted = 2
-             ; deleted_bytes = 128
-             ; delete_failures = 1
-             })
-      in
-      let contains sub =
-        let slen = String.length sub and rlen = String.length rendered in
-        let rec loop i =
-          if i + slen > rlen then false
-          else if String.sub rendered i slen = sub then true
-          else loop (i + 1)
-        in
-        loop 0
-      in
-      Alcotest.(check bool) "Record_write_failed logs deleted count" true (contains "deleted=2");
-      Alcotest.(check bool) "Record_write_failed logs delete_failures count" true
-        (contains "delete_failures=1"))
 
 let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
   with_temp_dir (fun base_path ->
@@ -1417,9 +1256,7 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
           (hex media_c) (hex media_d)
       in
       Fs_compat.save_file history (dup_blob_row ^ "\n" ^ dup_media_row ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let second = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let _report, second = sweep_ok ~base_path in
       Alcotest.(check int) "only unrelated dead blob deleted" 1 second.deleted;
       Alcotest.(check bool) "dead blob deleted" false
         (Sys.file_exists (blob_path store dead_old));
@@ -1440,17 +1277,14 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
           (hex blob_a)
       in
       Fs_compat.save_file history (bad_dup_blob_row ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let blocked = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let blocked, kept = sweep_ok ~base_path in
       Alcotest.(check bool) "invalid duplicate sha256 emits unpinnable warning" true
         (List.exists
            (function
              | Tool_blob_maintenance.Unpinnable_malformed_blob_ref _ -> true
              | Tool_blob_maintenance.Pinned_legacy_blob_ref _ -> false)
            blocked.malformed_warnings);
-      Alcotest.(check int) "invalid duplicate sha256 keeps deletable at 0" 0 blocked.deletable;
-      Alcotest.(check int) "invalid duplicate sha256 deletes nothing" 0 blocked.deleted;
+      Alcotest.(check int) "invalid duplicate sha256 deletes nothing" 0 kept.deleted;
       Alcotest.(check bool) "dead blob preserved fail-closed" true
         (Sys.file_exists (blob_path store dead_fail_closed));
       (* Same fail-closed check for Invalid_stored_source with valid + invalid sha256. *)
@@ -1460,86 +1294,82 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
           (hex media_c)
       in
       Fs_compat.save_file history (bad_dup_media_row ^ "\n");
-      forget_marks ();
-      ignore (reclaim_ok ~base_path ());
-      let blocked_media = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
+      let _report, blocked_media = sweep_ok ~base_path in
       Alcotest.(check int) "invalid duplicate stored-media sha256 deletes nothing" 0
         blocked_media.deleted;
       Alcotest.(check bool) "dead blob still preserved fail-closed" true
         (Sys.file_exists (blob_path store dead_fail_closed)))
 
-(* The previous record and an aged blob make that blob one a deleting sweep
-   would remove. One pass of the server's sweep must leave its file. *)
-let test_server_sweep_keeps_a_deletable_blob () =
+(* One pass of the server's own loop, with the days the configuration gives. *)
+let test_the_server_deletes_unused_results () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      let dead = put store "server sweep unreferenced output" in
-      set_mtime store dead (long_ago ());
-      forget_marks ();
-      ignore (observe_ok ~base_path);
-      let read_record () =
-        In_channel.with_open_bin (S.record_path ~base_path) In_channel.input_all
-      in
-      let first_record = read_record () in
-      (* Age the marker so that the server's scan is due now. *)
-      Unix.utimes (S.marker_path ~base_path) (long_ago ()) (long_ago ());
+      let days = Env_config_runtime_services.Maintenance.jsonl_retention_days () in
+      let days_ago n = Unix.gettimeofday () -. (float_of_int n *. Masc_time_constants.day) in
+      let gone = put store "server sweep unreferenced output" in
+      let named = put store "server sweep output history names" in
+      let recent = put store "server sweep output inside the window" in
+      reference_in_history ~base_path [ named ];
+      set_mtime store gone (days_ago (days + 2));
+      set_mtime store named (days_ago (days + 2));
+      set_mtime store recent (days_ago days);
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
-        let rec await_next_record () =
-          if String.equal (read_record ()) first_record
+        let rec await_deletion () =
+          if on_disk store gone
           then (
             Eio.Time.sleep clock 0.01;
-            await_next_record ())
+            await_deletion ())
         in
         try
           Eio.Switch.run (fun sw ->
             (* The sweep must stay in this directory whatever the environment says. *)
             let config = { (Masc.Workspace.default_config base_path) with base_path } in
             Server_tool_blob_sweep.start ~sw ~clock ~config;
-            Eio.Time.with_timeout_exn clock 30.0 await_next_record;
-            (* The switch returns after the scan's thread has finished. *)
+            Eio.Time.with_timeout_exn clock 30.0 await_deletion;
+            (* The switch returns after the sweep's thread has finished. *)
             Eio.Switch.fail sw Exit)
         with Exit -> ());
-      Alcotest.(check bool) "blob file kept" true
-        (Sys.file_exists (blob_path store dead));
-      Alcotest.(check bool) "record names it as deletable" true
-        (List.mem ("d " ^ hex dead) (String.split_on_char '\n' (read_record ()))))
+      Alcotest.(check (list bool)) "only the unused one is gone" [ false; true; true ]
+        (List.map (on_disk store) [ gone; named; recent ]))
 
 let () =
   Alcotest.run "tool_blob_sweep"
     [ ( "sweep"
-      , [ Alcotest.test_case "first scan records candidates and waits a day" `Quick
-            test_first_scan_records_candidates_and_waits_a_day
+      , [ Alcotest.test_case "a scan counts and is due again a day later" `Quick
+            test_a_scan_counts_and_is_due_again_a_day_later
+        ; Alcotest.test_case "a result goes when no record names it and nothing used it" `Quick
+            test_a_result_goes_when_no_record_names_it_and_nothing_used_it
+        ; Alcotest.test_case "a use after the scan keeps the result" `Quick
+            test_a_use_after_the_scan_keeps_the_result
+        ; Alcotest.test_case "a put beside the deletion never loses its file" `Quick
+            test_a_put_beside_the_deletion_never_loses_its_file
+        ; Alcotest.test_case "every unused result of a busy day goes" `Quick
+            test_every_unused_result_of_a_busy_day_goes
+        ; Alcotest.test_case "a file left aside comes back" `Quick
+            test_a_file_left_aside_comes_back
+        ; Alcotest.test_case "a manifest left aside still keeps what it names" `Quick
+            test_a_manifest_left_aside_still_keeps_what_it_names
+        ; Alcotest.test_case "naming a deleted manifest does not stop the deletion" `Quick
+            test_naming_a_deleted_manifest_does_not_stop_the_deletion
+        ; Alcotest.test_case "an unclassified entry stops the deletion" `Quick
+            test_an_unclassified_entry_stops_the_deletion
+        ; Alcotest.test_case "a file that cannot be deleted does not stop the rest" `Quick
+            test_a_file_that_cannot_be_deleted_does_not_stop_the_rest
+        ; Alcotest.test_case "the server deletes unused results" `Quick
+            test_the_server_deletes_unused_results
         ; Alcotest.test_case "malformed legacy _blob pins valid sha256 and allows gated reclaim" `Quick
             test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim
         ; Alcotest.test_case "unpinnable malformed _blob blocks deletion fail-closed" `Quick
             test_unpinnable_malformed_blob_blocks_deletion_fail_closed
         ; Alcotest.test_case "stringified malformed _blob siblings and duplicate _blob keys protect all blobs" `Quick
             test_stringified_malformed_blob_siblings_and_duplicate_blob_keys
-        ; Alcotest.test_case "touch ledger overflow blocks reclaim fail-closed across both generations" `Quick
-            test_touch_ledger_overflow_blocks_reclaim_fail_closed
         ; Alcotest.test_case "legacy untyped _blob manifest expands children and unreadable fails closed" `Quick
             test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_closed
         ; Alcotest.test_case "a hand-saved capture keeps the bodies it names" `Quick
             test_hand_saved_capture_keeps_the_bodies_it_names
-        ; Alcotest.test_case "reclaim handles Record_absent, Previous_record_invalid, and partial delete failures" `Quick
-            test_reclaim_absent_invalid_record_and_delete_failure_reporting
         ; Alcotest.test_case "duplicate sha256 keys in malformed _blob pin all or fail closed" `Quick
             test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed
-        ; Alcotest.test_case "reclaim never deletes touched or unclassified blobs" `Quick
-            test_reclaim_never_deletes_touched_or_unclassified_blobs
-        ; Alcotest.test_case "server sweep keeps a deletable blob" `Quick
-            test_server_sweep_keeps_a_deletable_blob
-        ; Alcotest.test_case "second scan leaves out marked and rewritten blobs" `Quick
-            test_second_scan_leaves_out_marked_and_rewritten_blobs
-        ; Alcotest.test_case "previous deletable now live is classified" `Quick
-            test_previous_deletable_now_live_is_classified
-        ; Alcotest.test_case "invalid record is replaced and compares nothing" `Quick
-            test_invalid_record_is_replaced_and_compares_nothing
-        ; Alcotest.test_case "failed scan keeps the marks" `Quick
-            test_failed_scan_keeps_the_marks
-        ; Alcotest.test_case "unclassified entry leaves nothing deletable" `Quick
-            test_unclassified_entry_leaves_nothing_deletable
         ; Alcotest.test_case "a finished MCP request keeps only what it names" `Quick
             test_finished_mcp_request_keeps_only_what_it_names
         ; Alcotest.test_case "private JSONL lock does not end the scan" `Quick

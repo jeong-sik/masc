@@ -163,16 +163,16 @@ let test_verifier_execution_checkpoint_keeps_history_media_live () =
        (M.holds_history_media refs ~sha256:live.O.sha256);
      check bool "unreferenced orphan blob is not live history media" false
        (M.holds_history_media refs ~sha256:orphan.O.sha256));
-  match S.observe ~base_path ~scope with
+  match S.scan ~unused_seconds:Masc_time_constants.day ~base_path ~scope with
   | Error err -> fail (S.error_to_string err)
-  | Ok report ->
+  | Ok (report, _) ->
     check (list string) "no unclassified entries" [] report.S.unclassified;
     check int "no malformed reference warnings" 0
       (List.length report.S.malformed_warnings);
     check int "live blob in verifier checkpoint is protected" 1
       report.S.live_digests;
     check int "both blobs observed" 2 report.S.blobs;
-    check int "only orphan becomes candidate" 1 report.S.candidates
+    check int "only the orphan is unreferenced" 1 report.S.unreferenced
 ;;
 
 let test_exact_lane_payloads_keep_tool_blobs_live () =
@@ -191,13 +191,13 @@ let test_exact_lane_payloads_keep_tool_blobs_live () =
     payload_path
     (Yojson.Safe.to_string
        (`Assoc [ "output_ref", `String (O.encode_for_agent_core (O.Stored live)) ]));
-  match S.observe ~base_path ~scope with
+  match S.scan ~unused_seconds:Masc_time_constants.day ~base_path ~scope with
   | Error err -> fail (S.error_to_string err)
-  | Ok report ->
+  | Ok (report, _) ->
     check (list string) "no unclassified entries" [] report.S.unclassified;
     check int "live blob in exact-lane payload is protected" 1 report.S.live_digests;
     check int "both blobs observed" 2 report.S.blobs;
-    check int "only orphan becomes candidate" 1 report.S.candidates
+    check int "only the orphan is unreferenced" 1 report.S.unreferenced
 ;;
 
 let test_chat_and_turn_events_protect_attachments_without_blob_parse () =
@@ -254,9 +254,9 @@ let test_chat_and_turn_events_protect_attachments_without_blob_parse () =
     (Printf.sprintf
        "{\"type\":\"attachment_emitted\",\"attachment_id\":\"%s\"}\n"
        m_turn.Att.id);
-  (match S.observe ~base_path ~scope with
+  (match S.scan ~unused_seconds:Masc_time_constants.day ~base_path ~scope with
    | Error err -> fail (S.error_to_string err)
-   | Ok report ->
+   | Ok (report, _) ->
      check (list string) "event logs stay classified cleanly" [] report.S.unclassified);
   match S.scan_attachment_reachability ~base_path ~scope with
   | Error err -> fail err

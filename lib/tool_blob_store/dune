@@ -26,6 +26,7 @@
   yojson
   fs_compat
   masc_core
+  masc_log
   ; The sweep's period is Masc_time_constants.day.
   masc.config
   masc.attachment_store

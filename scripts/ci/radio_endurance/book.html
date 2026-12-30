@@ -506,7 +506,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     <p class="details">채널 링크에서 방송 정보와 현재 편성을 동시에 요청하도록 바꿨습니다. 새 브라우저 환경에서 화면에 방송이 표시되면 청취를 눌렀습니다. 1 kHz 시험음이 브라우저 출력에 잡힌 시각을 조건별로 12번씩, 총 144번 쟀습니다. 왼쪽이 변경 전, 오른쪽이 변경 후 중앙값입니다. 물리 스피커까지의 시간은 포함하지 않습니다.</p>
     <div id="startup-results"></div>
     <p class="details">750 ms는 방송국과 현재 방송 응답에 각각 더한 지연입니다. 첫 그림은 별도 시험에서 세 번씩 경과 시간을 쟀습니다. 일부 조건에서는 느려졌고, Firefox에는 소리를 다시 켜는 과정도 있었습니다.</p>
-    <div class="links"><a id="first-sound">첫 소리 144회</a><a id="first-paint">화면과 오디오 모드 132회</a></div>
+    <div class="links"><a id="start-sound-data">첫 소리 144회</a><a id="first-paint">화면과 오디오 모드 132회</a></div>
   </section>
   <section class="unit" id="checks" aria-labelledby="level">
     <div class="section-id">04　/　송출 전 점검</div>
@@ -1002,7 +1002,7 @@ if (d.edition) {
     href("linux-pcm","listening/data/results.json")
     href("mac-pcm","data/mac-results.json")
     href("timed-peaks","data/stereo-mixed.json")
-    href("first-sound","data/latency-screens.json")
+    href("start-sound-data","data/latency-screens.json")
     href("first-paint","data/tune-screens.json")
     put("both-platforms","같은 파일 "+z.inputs+"개를 두 환경에서 열었습니다. 판정은 모두 같았고 디코딩한 파형의 해시는 "+z.differ+"개가 달랐습니다. Linux에서는 0.5초 구간 "+z.cancelled+"개가 모노에서 완전히 상쇄됐고 macOS에서 가장 큰 감소는 "+z.mac_loss.toFixed(2)+" dB였습니다. FFmpeg 버전과 장비도 다릅니다.")
     const names={left:"왼쪽",right:"오른쪽",mono:"모노"}

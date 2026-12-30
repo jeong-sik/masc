@@ -51,6 +51,8 @@ async function exercise(browser,name,width,height) {
     await pg.goto(url)
     await pg.waitForFunction(()=>document.getElementById("feature").videoWidth && document.getElementById("listen").duration>46 && document.getElementById("test").videoWidth)
     await pg.evaluate(()=>document.fonts.ready.then(()=>null))
+    const ids=await pg.locator("[id]").evaluateAll(v=>v.map(i=>i.id))
+    assert.equal(new Set(ids).size,ids.length,"ambiguous page targets")
     const hasStory=fs.existsSync(path.join(root,"feature","streams.json"))
     assert.equal(await pg.locator("#interview").isVisible(),hasStory)
     if(hasStory){

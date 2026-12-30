@@ -109,6 +109,7 @@
 .music-studio .ms-edit-bar :is(button, summary, input, select) { min-height: 25px; font-size: 12px; padding: 3px 8px }
 .ms-edit-bar .ms-popover > div { left: 0; right: auto; width: max-content; max-width: min(22rem, 82cqi); line-height: 1.55; z-index: 4 }
 .ms-edit-bar form { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
+.ms-edit-bar textarea { width: 100%; box-sizing: border-box; font: inherit }
 .ms-edit-bar input[type=number] { width: 4.5rem; font-variant-numeric: tabular-nums }
 @container (max-width: 840px) {
   .ms-document .ms-edit-bar { position: relative }

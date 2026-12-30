@@ -17,7 +17,9 @@ export function arrangementPanel(panel, port, studio) {
       <div class="ms-proposal-actions">
         <button type="button" data-k="notify">Keeper에게 다시 전달</button>
         <button type="button" data-k="original">원곡 구간 듣기</button><button type="button" data-k="take">제안 포함 듣기</button>
-        <button type="button" data-k="stop">듣기 정지</button><button type="button" data-k="apply" class="ms-primary">곡에 적용</button>
+        <button type="button" data-k="swap">바꿔서 듣기</button>
+        <button type="button" data-k="stop">듣기 정지</button><button type="button" data-k="put" class="ms-primary">이 마디에 바꿔 넣기</button>
+        <button type="button" data-k="apply">새 파트로 추가</button>
         <button type="button" data-k="discard">요청 버리기</button></div></div>
     <p role="status" data-k="status"></p></div>`
   const el = Object.fromEntries([...panel.querySelectorAll('[data-k]')].map(node => [node.dataset.k, node]))
@@ -31,8 +33,11 @@ export function arrangementPanel(panel, port, studio) {
   let audio = [], audioFor = null, audioRead = 0, readingAudio = false
   let record = null, next = null, retryRequest, timer, session = 0, reading
   let listening = null, playbackVersion = 0, deliveryState
+  // A request from the score that waits for the panel to open.
+  let asked = null
   const options = new Map()
   const ids = row => ({ project_id: row.project_id, request_id: row.request_id })
+  const unsent = () => new Error('편곡 요청 창이 닫혀 보내지 않았습니다. 다시 맡기세요.')
   function status(text) { el.status.textContent = text }
   function current(epoch) { return studio.active() && epoch === session && panel.open }
   function stopRead() {
@@ -128,12 +133,15 @@ export function arrangementPanel(panel, port, studio) {
     updateControl(el.notify, { hidden: !waiting || delivery === 'ended', disabled: !compatible })
     updateControl(el.original, { hidden: !proposed, disabled: !compatible, pressed: listening === 'original' })
     updateControl(el.take, { hidden: !proposed, disabled: !compatible, pressed: listening === 'take' })
+    const replaces = proposed && !!studio.canReplace?.(record)
+    updateControl(el.swap, { hidden: !replaces, disabled: !compatible, pressed: listening === 'swap' })
+    updateControl(el.put, { hidden: !replaces, disabled: !compatible })
     updateControl(el.stop, { hidden: !proposed, disabled: listening === null })
     updateControl(el.apply, {
       hidden: !proposed && !checking && !(record.state === 'applied' && song.revision === record.expected_revision),
       disabled: !ready || (proposed && !compatible),
     })
-    writeLabel(el.apply, checking || record.state === 'applied' ? '적용 결과 확인' : '곡에 적용')
+    writeLabel(el.apply, checking || record.state === 'applied' ? '적용 결과 확인' : '새 파트로 추가')
     updateControl(el.discard, { hidden: !waiting && !proposed, disabled: working })
   }
   function menu(row) {
@@ -240,11 +248,21 @@ export function arrangementPanel(panel, port, studio) {
     if (!sourceReady() || !range || !(from || part) || dirty || editorBusy || !keeper.value.trim() || !instruction.value.trim()) return
     const input = { project_id: song.id, expected_revision: song.revision, ...(from ? { track_index: from.index } : { part_id: part.id }),
       start_tick: range.startTick, end_tick: range.endTick, keeper: keeper.value.trim(), instruction: instruction.value.trim() }
+    send(input)
+  }
+  // `kept` hears that the request is there, before the Keeper has heard of it, or why it is not.
+  function send(input, kept = { resolve() {}, reject() {} }) {
+    if (working) return kept.reject(new Error('앞의 요청을 보내는 중입니다. 잠시 뒤에 다시 맡기세요.'))
     const signature = JSON.stringify(input)
     if (retryRequest?.signature !== signature) retryRequest = { signature, id: crypto.randomUUID() }
     const request_id = retryRequest.id
     void work(async live => {
-      const row = await port.action('request_arrangement', { ...input, request_id })
+      let row
+      try { row = await port.action('request_arrangement', { ...input, request_id }) } catch (error) {
+        kept.reject(error)
+        throw error
+      }
+      kept.resolve()
       if (live()) show(row)
       // Creation can settle while the musician goes back to the score.
       // A confirmed request still owns its idempotent Keeper delivery.
@@ -268,11 +286,11 @@ export function arrangementPanel(panel, port, studio) {
   el.history.onchange = () => { show(null); void load(false, true) }
   el.refresh.onclick = () => void load()
   el.more.onclick = () => void load(true)
-  for (const [key, proposed] of [['original', false], ['take', true]]) {
+  for (const key of ['original', 'take', 'swap']) {
     el[key].onclick = () => {
       const row = record, epoch = session
       status('')
-      const playback = studio.audition(row, proposed)
+      const playback = studio.audition(row, key)
       const version = ++playbackVersion
       const selected = () => version === playbackVersion && current(epoch) && record?.request_id === row.request_id
       listening = key
@@ -291,6 +309,14 @@ export function arrangementPanel(panel, port, studio) {
       if (live()) { show(discarded); status('요청을 버렸습니다.') }
     })
   }
+  // An edit like any other: it can be undone, and the song changes when it is saved.
+  el.put.onclick = () => {
+    try {
+      studio.stopAudition()
+      studio.replace(record)
+      status('고른 마디에 바꿔 넣었습니다. 되돌리려면 실행 취소를 누르세요.')
+    } catch (error) { status(error.message) }
+  }
   el.apply.onclick = () => {
     const row = record
     void work(async live => {
@@ -299,8 +325,18 @@ export function arrangementPanel(panel, port, studio) {
     })
   }
   panel.ontoggle = () => {
+    const waiting = asked
+    asked = null
     clear()
-    if (panel.open) { controls(); void load() }
+    if (!panel.open) return waiting?.kept.reject(unsent())
+    controls()
+    const epoch = session
+    // The earlier requests come first, so that the list ends up with all of them.
+    void load().then(() => {
+      if (!waiting) return
+      if (current(epoch)) send(waiting.input, waiting.kept)
+      else waiting.kept.reject(unsent())
+    })
   }
   function visible() {
     if (!document.hidden && panel.open) void load(false, !!record)
@@ -345,6 +381,20 @@ export function arrangementPanel(panel, port, studio) {
       }
       panel.open = true
       instruction.focus()
+    },
+    // Asks a Keeper about the bars that are selected, and shows how it goes.
+    // It settles when the request is kept, or when it is known that it is not.
+    async ask({ keeper: name, instruction: text }) {
+      if (working) throw new Error('앞의 요청을 보내는 중입니다. 잠시 뒤에 다시 맡기세요.')
+      if (!song || !part || !selection || dirty || editorBusy) throw new Error('곡을 저장하고 마디를 고른 뒤에 맡기세요.')
+      const input = { project_id: song.id, expected_revision: song.revision, part_id: part.id,
+        start_tick: selection.startTick, end_tick: selection.endTick, keeper: name, instruction: text }
+      await new Promise((resolve, reject) => {
+        const kept = { resolve, reject }
+        if (panel.open) return send(input, kept)
+        asked = { input, kept }
+        panel.open = true
+      })
     },
     close() { ++audioRead; clear(); document.removeEventListener('visibilitychange', visible) },
   }

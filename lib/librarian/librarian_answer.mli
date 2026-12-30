@@ -65,8 +65,8 @@ type op =
       }
   | Molt of
       { refs : string list
-      (** At least one fact name, none repeated, shed proactively into cold
-          archive without waiting for overflow panic. *)
+      (** At least one fact name, none repeated. Only a cleanup question
+          may archive these facts. *)
       ; reason : string
       }
   | Promote_to_world of
@@ -103,14 +103,16 @@ val rejection_kind : rejection -> string
 (** The wire shape. [working_state] is [null] for {!Keep}. *)
 val to_json : t -> Yojson.Safe.t
 
-(** The JSON schemas an answer is asked to match, one for each kind of
-    question: the lane value's [answer_schemas].
+(** A read with memory, an isolated item without memory, or cleanup
+    without units. Both make-room and structural molt use [Cleanup]. *)
+type mode = Reading | Single_item | Cleanup
 
-    - [range]: every op (including [synthesize], [molt], [promote_to_world]),
-      and a working state that is a string or [null].
-    - [item_alone]: [add] only, and a [null] working state.
-    - [room]: [drop], [merge], [revise], [synthesize], [molt],
-      [promote_to_world], and either working state. *)
+(** The same operation policy generates the lane schemas and screens
+    decoded proposals. Decoding an op does not grant permission to apply it. *)
+val permits : mode -> op -> bool
+
+(** Only cleanup can archive facts. An isolated item allows only new
+    ordinary or personal observations and requires a null working state. *)
 val schemas : Librarian_memory_lane.answer_schemas
 
 (** A new fact alone, with the fields it has inside an op: [claim],

@@ -111,12 +111,10 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'system_one.board_attention_confidence_floor': ['답을 그대로 쓸 최소 신뢰도', '0부터 1까지입니다. 판정 서버의 신뢰도가 낮거나 판단을 보류하면 정밀 판정 모델이 다시 검토합니다. 일반 모델 순서는 신뢰도를 쓰지 않습니다. 담당자가 정해지지 않은 댓글을 관련 있다고 고르면 항상 정밀 판정을 거칩니다.'],
   'system_one.context_review': ['하던 일 메모가 처음 부탁과 맞는지 묻기', '받은 부탁과 하던 일 메모를 선택한 모델이나 판정 서버에 보냅니다.'],
   'system_one.skill_applicability': ['스킬이 지금 일에 맞는지 묻기', 'Keeper가 읽은 스킬과 그 턴의 대화, 앞서 부른 도구의 입력을 보냅니다. 시크릿은 가립니다.'],
-  'system_one.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 보냅니다.'],
   'system_one.excluded_keepers': ['System One 판정에서 제외할 Keeper', '한 줄에 이름 하나를 적습니다. 이 Keeper의 일과 기억은 보내지 않습니다. Board에 쓴 글은 보냅니다.'],
   'system_one.routes.board_attention': ['보드 판정 경로', '등록한 모델 순서의 이름이나 판정 서버 목록을 씁니다. 이 경로에서 답을 얻지 못해도 기본 경로에 다시 보내지 않습니다.'],
   'system_one.routes.context_review': ['문맥 검토 경로', '등록한 모델 순서의 이름이나 판정 서버 목록을 씁니다. 이 경로에서 답을 얻지 못해도 기본 경로에 다시 보내지 않습니다.'],
   'system_one.routes.skill_applicability': ['스킬 검토 경로', '등록한 모델 순서의 이름이나 판정 서버 목록을 씁니다. 이 경로에서 답을 얻지 못해도 기본 경로에 다시 보내지 않습니다.'],
-  'system_one.routes.workspace_memory_selection': ['공유 기억 선택 경로', '등록한 모델 순서의 이름이나 판정 서버 목록을 씁니다. 이 경로에서 답을 얻지 못해도 기본 경로에 다시 보내지 않습니다.'],
   'board.flush_interval_sec': ['Board를 파일에 쓰는 간격'],
   'board.flusher_inbox_capacity': ['Board 저장을 기다리는 줄의 길이'],
 

@@ -1,3 +1,4 @@
+import type { ArtifactFormat } from '../../api/artifact-format'
 import { fetchPublishedArtifactsGql, mapPublishedArtifactFormat } from '../../api/published-artifacts'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
@@ -34,7 +35,7 @@ export async function fetchPublishedArtifactsList(signal: AbortSignal): Promise<
     const latest = row.latestRevision
     const title = asNonEmptyString(latest.title)
     if (!id || !title) continue
-    let format: 'markdown' | 'html'
+    let format: ArtifactFormat
     try {
       format = mapPublishedArtifactFormat(latest.format)
     } catch (cause) {

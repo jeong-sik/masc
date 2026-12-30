@@ -122,7 +122,7 @@ decoder 주석은 아직 "eleven" 이라고 적는다(`keeper_meta_json_parse.ml
 | `max_context_override` | 없음 | `None` (:295) | TOML `max_context_override` | `keeper_unified_turn_pre_dispatch.ml`, `keeper_status_detail.ml` 등 5 |
 | `telemetry_feedback_enabled` | 없음 | `None` (:296) | TOML 같은 이름 | `keeper_turn.ml`, `keeper_runtime.ml` |
 | `telemetry_feedback_window_hours` | 없음 | `None` (:297) | TOML 같은 이름 | 같은 2 |
-| `instructions` | 사본 | 저장 값 | TOML `instructions`. 없거나 비면 TOML load 가 거절한다(`keeper_types_profile.ml:136-163`) | `keeper_working_context_pass.ml`, `keeper_memory_select.ml`, `keeper_status_detail.ml` 등 9 |
+| `instructions` | 사본 | 저장 값 | TOML `instructions`. 없거나 비면 TOML load 가 거절한다(`keeper_types_profile.ml:136-163`) | `keeper_working_context_pass.ml`, `keeper_status_detail.ml` 등 |
 | `agent_core_env` | 사본 | 저장 값 | TOML `keeper.agent_core_env.*` | `keeper_runtime.ml` |
 | `runtime.usage.last_usage_reported_at` | 없음 | `None` (:220) | Owner 메모리(`Commit_turn_runtime`). 재시작하면 사라진다 | `keeper_context_observation_projection.ml:346`, `keeper_heartbeat_loop_presence.ml:39-53` |
 | `name`, `created_at`, `updated_at`, `paused`, `latched_reason`, `current_task_id`, `keeper_id`, `runtime` 의 나머지 | 있음 | 저장 값 | Owner | 여러 곳 |

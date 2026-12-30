@@ -1147,11 +1147,18 @@ it('previews a backward ruler drag, then sends just the released loop to the pla
     pointer('pointermove', to, 12)
   }
   const values = () => [field('loopA').valueAsNumber, field('loopB').valueAsNumber]
+  const positions = () => ['.ms-roll-pitch', '.ms-roll-time'].map(s => host.querySelector(s)?.textContent)
+  const first = ['A 1마디 1박 +240틱', 'B 1마디 3박 +240틱']
+  vi.mocked(roll.getContext).mockClear()
   drag(564, 164)
-  expect(host.querySelector('.ms-roll-pitch')?.textContent).toContain('1마디 1박 +240틱')
+  expect(positions()).toEqual(first)
   expect(values()).toEqual([0, 4])
   expect(field('seek').valueAsNumber).toBe(0)
   pointer('pointerup', 164, 12)
+  pointer('pointerleave', 164, -1)
+  expect(positions()).toEqual(first)
+  expect(field('tick').valueAsNumber).toBe(0.5)
+  expect(roll.getContext).not.toHaveBeenCalled()
   expect(values()).toEqual([0.5, 2.5])
   expect(asked).toEqual([])
   field('play').click()
@@ -1160,8 +1167,10 @@ it('previews a backward ruler drag, then sends just the released loop to the pla
   drag(212, 712)
   key('Escape')
   pointer('pointerup', 712, 12)
+  expect(positions()).toEqual(first)
   drag(212, 712)
   pointer('pointercancel', 712, 12)
+  expect(positions()).toEqual(first)
   drag(110, 122)
   pointer('pointerup', 122, 12)
   field('loopA').value = ''
@@ -1169,6 +1178,7 @@ it('previews a backward ruler drag, then sends just the released loop to the pla
   field('loopB').value = '0.25'
   field('loopB').dispatchEvent(new Event('change'))
   expect(values()).toEqual([0.5, 2.5])
+  expect(positions()).toEqual(first)
   expect(key('l', { ctrlKey: true })).toBe(true)
   key('l', { repeat: true })
   key('l', { isComposing: true })
@@ -1178,9 +1188,12 @@ it('previews a backward ruler drag, then sends just the released loop to the pla
   pointer('pointerup', 1100, 12)
   expect(asked.slice(1)).toMatchObject([{ how: 'move', tick: 480, wish: { repeat: { startTick: 480, endTick: 1920 } } }])
   expect(values()).toEqual([1, 4])
+  expect(positions()).toEqual(['A 1마디 2박', 'B 2마디 1박'])
   expect(key('ㅣ', { code: 'KeyL' })).toBe(false)
+  expect(positions()).toEqual(['', ''])
   expect(asked.at(-1)).toMatchObject({ how: 'change', wish: { repeat: null } })
   key('l')
+  expect(positions()).toEqual(['A 1마디 2박', 'B 2마디 1박'])
   expect(asked.at(-1)).toMatchObject({ how: 'change', wish: { repeat: { startTick: 480, endTick: 1920 } } })
   expect(field('undo').disabled).toBe(true)
   expect(field('save').disabled).toBe(true)
@@ -1202,6 +1215,8 @@ it('repeats the actual bars picked on the roll, after moving a note and after un
   pointer('pointerup', 70, 150)
   selectedLoop()
   expect(asked.at(-1)).toMatchObject({ how: 'play', tick: 1920, wish: { repeat: { startTick: 1920, endTick: 3840 } } })
+  expect(host.querySelector('.ms-roll-pitch')?.textContent).toContain('C4')
+  expect(host.querySelector<HTMLButtonElement>('.ms-roll-properties')!.hidden).toBe(false)
   field('stop').click()
   field('tick').value = '8'
   field('apply').click()
@@ -1696,7 +1711,8 @@ it('brings back a tie and a louder note that were undone before a save', async (
   await press('apply', 'save')
   pointer('pointerdown', 68, 150)
   pointer('pointerup', 68, 150)
-  await press('tie', 'undo', 'undo', 'save')
+  field('editTools').querySelector<HTMLButtonElement>('[data-edit=hold]')!.click()
+  await press('undo', 'undo', 'save')
   await press('redo', 'redo', 'save')
   expect(kept.open().tracks[0]!.notes).toEqual([
     expect.objectContaining({ tick: 0, duration: 480, velocity: 90 }), expect.objectContaining({ tick: 960, duration: 240, velocity: 120 })])
@@ -2162,6 +2178,15 @@ it('engraves only the restored part and profile, falling back when the saved tra
   const roll = await open('Keys')
   expect(roll.field('roll').hidden).toBe(false)
   expect(engraved).toEqual([])
+  const { pointer } = notesOf(roll.field)
+  roll.field('loop').click()
+  pointer('pointermove', 450, 105)
+  expect(roll.field('pitch').readOnly).toBe(true)
+  expect(roll.host.querySelector('.ms-roll-mode')?.textContent).toBe('읽기 전용')
+  expect(roll.host.querySelector('.ms-roll-hint')?.textContent).toContain('새 파트')
+  pointer('pointerleave', 450, -1)
+  expect(roll.host.querySelector('.ms-roll-time')?.textContent).toBe('B 2마디 1박')
+  roll.field('loop').click()
   roll.field('sourceView').click()
   expect(engraved).toEqual([[1, 'tab']])
   leave(roll.host)
@@ -2530,6 +2555,33 @@ it('starts where the page stands, and over again where nothing is left to play',
   expect(last()).toMatchObject({ how: 'play', tick: 0 })
   goTo('1920')
   expect(last()).toMatchObject({ how: 'move', tick: 1919 })
+})
+
+it('leaves the seek bar alone for less than a pixel, and shows the exact place once paused', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, heard, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  moveTo(480)
+  moveTo(481)
+  expect(field('seek').value).toBe('480')
+  field('play').click()
+  expect(field('seek').value).toBe('481')
+})
+
+it('lets a key move the seek bar on from the place that sounds, not from the last pixel', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, heard, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  moveTo(480)
+  moveTo(482)
+  expect(field('seek').value).toBe('480')
+  // The browser adds its step to the value once the page has seen the key.
+  field('seek').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  expect(field('seek').value).toBe('482')
 })
 
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,

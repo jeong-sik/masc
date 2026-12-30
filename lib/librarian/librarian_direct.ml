@@ -163,10 +163,14 @@ let plan_write ~by ~at ~trace_id facts write =
      | Ok fact when not (is_ordinary fact) -> Refused Unknown_fact
      | Ok fact ->
        let id = memory_id fact in
+       let target = held_ordinary old facts in
        if String.equal id old
-       then Refused Supersedes_itself
+       then (
+         match target with
+         | None -> Refused Unknown_fact
+         | Some _ -> Refused Supersedes_itself)
        else (
-         match held_ordinary old facts, held_ordinary id facts with
+         match target, held_ordinary id facts with
          | None, None -> Refused Unknown_fact
          | None, Some (_ : fact) -> Already_done
          | Some superseded, None ->

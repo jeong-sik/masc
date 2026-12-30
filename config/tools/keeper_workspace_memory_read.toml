@@ -3,7 +3,7 @@ domain = "memory"
 description = """
 Read shared memory. One selector or none for inventory.
 Up to five hits. total_matches counts before paging. The first all_terms_count cover every term including titles or facets. Others are partial. Narrow truncated queries. Check ranking_unavailable.
-Open world_fact by target_id. Verify scope, dates and revision. source_states tracks original IDs (exact_current, merged_or_revised, molted into archive, not_current, unresolved). curator_sources=in_conflict warns of disputed sources even without a World edge. No status verifies meaning."""
+Open world_fact by target_id. Recheck scope, revision and updated_seq. source_states tracks original IDs only (exact_current, merged_or_revised, molted, not_current, unresolved). curator_sources=in_conflict warns of disputed sources even without a World edge. Verify current evidence before acting."""
 
 defer_loading = true
 

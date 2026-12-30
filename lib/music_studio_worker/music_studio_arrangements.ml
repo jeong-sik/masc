@@ -83,8 +83,7 @@ let store_trouble (_ : string) =
 let source_question (asked : Request.selection) more =
   [ "kind", `String "arrangement_source"; "project_id", `String asked.project_id;
     "revision", `String asked.expected_revision ]
-  @ Request.source_fields asked
-  @ [ "start_tick", `Int asked.start_tick; "end_tick", `Int asked.end_tick ] @ more
+  @ Request.source_fields asked @ Request.range_fields asked @ more
 
 let phrase_question kind { part_id; kept } what =
   [ "kind", `String kind; "project_id", `String kept.asked.project_id; "revision", `String kept.asked.expected_revision;
@@ -97,12 +96,13 @@ let answered = function
   | Did_not _ | Unsure _ | No_word _ as heard -> Error (Reply.only_asked heard)
 
 (* What must hold before a request or a phrase is kept: the song takes the
-   phrase, and its Keeper can read the request together with every row of its
-   source. *)
+   phrase, in the place of the bars that it was asked for if it was, and its
+   Keeper can read the request together with every row of its source. *)
 let checked requests ({ kept; part_id = _ } as held) =
   let* channel = match kept.now with
     | Laws.Proposed what ->
-      let* result = answered (requests.ask (phrase_question "validate_phrase" held what)) in
+      let* result = answered (requests.ask (phrase_question "validate_phrase" held what
+                                            @ Request.replaced_fields kept.asked)) in
       (match Pages.field "channel" result with
        | Some (`Int channel) -> Ok (Some channel)
        | Some _ | None -> Error (Reply.did_not Unavailable "The Music Studio companion named no channel"))

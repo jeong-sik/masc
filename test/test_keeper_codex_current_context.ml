@@ -766,13 +766,13 @@ let test_issued_system_updates_do_not_reinject_standing_base () =
         ~world:"Current independent world context" () in
     successful attempt;
     let result = Result.get_ok attempt.outcome.result in
-    let actual = match (Option.get result.runtime_observation).codex_session with
+    let actual = match (Option.get result.runtime_observation).client_session with
       | Some (Codex_resume delivery) ->
         check bool "only blocks considered for User delivery are recorded" true
           (delivery.blocks = user_blocks);
         Some delivery.system_refresh
       | Some (Codex_start _) -> None
-      | None -> fail "completed Codex turn lost its session decision"
+      | Some (Claude_code_session _) | None -> fail "completed Codex turn lost its session decision"
     in
     check bool "the decision matches the recorded Developer packet" true (actual = refresh);
     read_requests capture |> List.filteri (fun i _ -> i >= before) in

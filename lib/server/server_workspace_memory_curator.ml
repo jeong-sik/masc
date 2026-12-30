@@ -203,23 +203,24 @@ type answer = Searches of Search.t | Assignments of Ledger.plan
 type ask_error = Interrupted of callback_error | Lane_unavailable of string
 
 let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) step =
-  let schema, rendered_prompt, decode =
+  let operation, schema, rendered_prompt, decode =
     match step with
     | Request.Plan_search prompt ->
       let selected = Request.selected_ids batch in
-      Search.output_schema, prompt,
+      Memory_lane_usage.Plan_search, Search.output_schema, prompt,
       (fun json -> Search.decode ~selected json |> Result.map (fun plans -> Searches plans))
     | Classify ->
-      Decision.output_schema, batch.rendered_prompt,
+      Memory_lane_usage.Classify, Decision.output_schema, batch.rendered_prompt,
       (fun json -> Decision.decode ~batch json |> Result.map (fun plan -> Assignments plan))
   in
   let ready () = Result.map_error (fun reason -> Interrupted reason) (check ()) in
   let* () = ready () in
   observe Choosing_slot;
   let reply =
-    walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt
-      ~validate:(fun json -> decode json |> Result.map_error (fun detail -> Decision_refused detail))
-      slots
+    Memory_lane_usage.observe operation (fun () ->
+      walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt
+        ~validate:(fun json -> decode json |> Result.map_error (fun detail -> Decision_refused detail))
+        slots)
   in
   Eio.Fiber.check ();
   let* () = ready () in

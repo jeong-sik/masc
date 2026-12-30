@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 // Install a device only in this isolated test context. Never ask the runner
 // for access to its MIDI hardware, even on an unexpected permission path.
@@ -32,7 +33,6 @@ export async function checkInstrumentEntry(page, dialog, pick, download, directo
   const key = n => panel.locator('[data-key-pitch="' + n + '"]')
   const input = id => panel.locator('[data-input="' + id + '"]')
   const midi = id => panel.locator('[data-midi="' + id + '"]')
-  const tab = id => dialog.locator('[data-panel="' + id + '"]')
   const selected = () => pick('beat').inputValue()
   const heads = async () => {
     await pick('format').selectOption('gp')
@@ -48,7 +48,7 @@ export async function checkInstrumentEntry(page, dialog, pick, download, directo
   try {
     await pick('beat').selectOption({ value: '2' })
     if (size === 'desktop') await pick('paper').press('Control+F6')
-    else await tab('instrument').tap()
+    else await openTab(dialog, 'instrument', 'tap')
     await key(60).click()
     assert(await pick('undo').isDisabled())
     await input('stack').click()
@@ -84,7 +84,7 @@ export async function checkInstrumentEntry(page, dialog, pick, download, directo
     assert.deepEqual((await heads()).map(n => [7 - n.string, n.fret]), [[1, 0], [2, 0]])
     await pick('undo').click()
     await send(0x90, 64, 72)
-    await tab('chord').click()
+    await openTab(dialog, 'chord')
     assert.equal(await device.evaluate(d => d.input.connection), 'closed')
     await send(0x80, 64, 0)
     assert(await pick('undo').isDisabled())

@@ -21,6 +21,9 @@ import { describePerformance } from '../../tools/alphatex/studio-performance.mjs
 import { inspectAsciiTab } from '../../tools/alphatex/studio-web/ascii-tab.mjs'
 import { checkBacking } from './theme-music-backing.mjs'
 import { checkGpBacking } from './theme-music-gp-backing.mjs'
+import { openTab } from './theme-music-tabs.mjs'
+import { checkLesson } from './theme-music-lesson.mjs'
+import { midiSourceFromTracks } from '../../tools/alphatex/midi-source.mjs'
 
 const installation = 'studio-preview'
 const lane = { instance_id: 'music-worker', incarnation: 'fixture' }
@@ -50,12 +53,19 @@ function project({ name, data, firstBar, gpEncoding }, id) {
     ...info, ...describePerformance(info, midi) }
 }
 
+function blankGuitar(title) {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 960 })
+  return { id: 'new-guitar', revision, title, kind: 'phrase', midi, source: null, ...describePerformance({ kind: 'phrase' }, midi),
+    parts: [{ id: 'guitar', name: 'Clean Guitar', channel: 0, program: 27, notes: [] }] }
+}
+
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
   await studioSession(parent, options)
   await studioSession(parent, options, checkInteraction)
+  await studioSession(parent, options, checkLesson)
 }
 
 async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
@@ -108,8 +118,15 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
           projects.set(song.id, song)
           return reply(song)
         }
+        if (command.op === 'new' && command.instrument === 'guitar') {
+          song = blankGuitar(command.title)
+          projects.set(song.id, song)
+          return reply(song)
+        }
         const saved = projects.get(command.id)
         if (command.op === 'open' && saved) return reply(saved)
+        // Asked when a song with unsaved changes is opened again.
+        if (command.op === 'revision' && saved) return reply({ revision: saved.revision })
         if (command.op === 'export' && command.format === 'gp' && saved?.gpSource && command.revision === saved.revision)
           return reply(saved.gpSource)
         errors.push('Unexpected operation ' + command.op)
@@ -194,7 +211,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
     assert.equal(back.tempo, 100)
     assert.equal(back.timed, true)
     await checkGpBacking(page, app, gp, wave, directory, audio)
-    await app.locator('.ms-gp-editor [data-panel=mix]').click()
+    await openTab(app, 'mix')
     await app.locator('[data-mix-mode=master]').click()
     const master = key => app.locator('[data-master="' + key + '"]')
     await master('preset').selectOption({ index: 2 })

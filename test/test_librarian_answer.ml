@@ -30,33 +30,43 @@ let new_fact ?(observation = Types.Transcript) ?(from_units = []) claim : Answer
   { claim; category = Types.Fact; basis = Types.Observed observation; from_units }
 ;;
 
-let every_op : Answer.op list =
-  [ Add (new_fact ~from_units:[ "u1"; "u2" ] "the port is 8935")
-  ; Add (new_fact ~observation:(board ()) "the board said so")
-  ; Add (new_fact ~observation:(board ~comment_id:comment ()) "a comment said so")
-  ; Remember_personal
-      { unit_name = "u2"; item_index = 0; claim = "prefers short answers"; category = Types.Fact }
-  ; Drop { ref_ = "m2"; reason = "the build moved" }
-  ; Merge { refs = [ "m1"; "m3" ]; into = new_fact "one sentence for both" }
-  ; Revise { ref_ = "m4"; into = new_fact ~from_units:[ "u2" ] "the port is 8936" }
-  ; Seen { ref_ = "m5"; from_units = [ "u1"; "u2" ] }
-  ; Synthesize
-      { refs = [ "m1"; "m3" ]
-      ; claim = "port and owner jointly constrain deploy"
-      ; category = Types.Lesson
-      ; rule_id = "cross_category_synthesis"
-      ; from_units = [ "u1" ]
-      }
-  ; Molt { refs = [ "m6" ]; reason = "compaction epoch advanced" }
-  ; Promote_to_world
-      { refs = [ "m1" ]
-      ; scope = "workspace"
-      ; claim = "shared port policy is 8935"
-      ; category = Types.Constraint
-      ; facets = [ "port"; "network" ]
-      }
+(* These examples specify which questions may offer each kind of proposal.
+   Validation of individual references and evidence belongs to the planner. *)
+let proposals : (Answer.op * Answer.mode list) list =
+  [ Add (new_fact ~from_units:[ "u1"; "u2" ] "the port is 8935"), [ Reading; Single_item ]
+  ; Add (new_fact ~observation:(board ()) "the board said so"), [ Reading; Single_item ]
+  ; ( Add (new_fact ~observation:(board ~comment_id:comment ()) "a comment said so")
+    , [ Reading; Single_item ] )
+  ; ( Remember_personal
+        { unit_name = "u2"; item_index = 0; claim = "prefers short answers"; category = Types.Fact }
+    , [ Reading; Single_item ] )
+  ; Drop { ref_ = "m2"; reason = "the build moved" }, [ Reading; Cleanup ]
+  ; ( Merge { refs = [ "m1"; "m3" ]; into = new_fact "one sentence for both" }
+    , [ Reading; Cleanup ] )
+  ; ( Revise { ref_ = "m4"; into = new_fact ~from_units:[ "u2" ] "the port is 8936" }
+    , [ Reading; Cleanup ] )
+  ; Seen { ref_ = "m5"; from_units = [ "u1"; "u2" ] }, [ Reading ]
+  ; ( Synthesize
+        { refs = [ "m1"; "m3" ]
+        ; claim = "port and owner jointly constrain deploy"
+        ; category = Types.Lesson
+        ; rule_id = "cross_category_synthesis"
+        ; from_units = [ "u1" ]
+        }
+    , [ Reading; Cleanup ] )
+  ; Molt { refs = [ "m6" ]; reason = "compaction epoch advanced" }, [ Cleanup ]
+  ; ( Promote_to_world
+        { refs = [ "m1" ]
+        ; scope = "workspace"
+        ; claim = "shared port policy is 8935"
+        ; category = Types.Constraint
+        ; facets = [ "port"; "network" ]
+        }
+    , [ Reading; Cleanup ] )
   ]
 ;;
+
+let every_op = List.map fst proposals
 
 let json_text answer = Yojson.Safe.to_string (Answer.to_json answer)
 
@@ -252,34 +262,37 @@ let test_question_id_halves () =
   check bool "not hexadecimal" false (accepted ~front:(String.make 32 'g') ~back)
 ;;
 
-(* What each kind of question lets its answer use (§6.2): the op tokens of
-   its schema and the type of its working state. *)
-let schema_offers (schema : Yojson.Safe.t) =
-  let open Yojson.Safe.Util in
-  let properties = member "properties" schema in
-  let ops =
-    List.concat_map
-      (fun op -> List.map to_string (to_list (member "enum" (member "op" (member "properties" op)))))
-      (to_list (member "anyOf" (member "items" (member "ops" properties))))
-  in
-  ops, Yojson.Safe.to_string (member "type" (member "working_state" properties))
-;;
-
+(* Neither side supplies the expectation for the other. *)
 let test_schema_of_each_question () =
-  let offers = Alcotest.(pair (list string) string) in
-  check offers "Memory and units: every op, either working state"
-    ( [ "add"; "remember_personal"; "drop"; "merge"; "revise"; "seen"; "synthesize"; "molt"
-      ; "promote_to_world"
-      ]
-    , {|["string","null"]|} )
-    (schema_offers Answer.schemas.range);
-  check offers "one item alone: what it says anew, no working state"
-    ([ "add"; "remember_personal" ], {|"null"|})
-    (schema_offers Answer.schemas.item_alone);
-  check offers "Memory and no unit: the ops that name a fact without a unit"
-    ( [ "drop"; "merge"; "revise"; "synthesize"; "molt"; "promote_to_world" ]
-    , {|["string","null"]|} )
-    (schema_offers Answer.schemas.room)
+  let open Yojson.Safe.Util in
+  let offers mode schema state_allowed =
+    let properties = member "properties" schema in
+    let branches = member "ops" properties |> member "items" |> member "anyOf" |> to_list in
+    let tokens =
+      List.concat_map
+        (fun op -> op |> member "properties" |> member "op" |> member "enum" |> to_list)
+        branches
+    in
+    let states = member "working_state" properties |> member "type" in
+    let accepts_string =
+      match states with
+      | `List kinds -> List.mem (`String "string") kinds
+      | `String "null" -> false
+      | _ -> fail "unexpected working state schema"
+    in
+    check bool "may update working state" state_allowed accepts_string;
+    List.iter
+      (fun (op, allowed) ->
+         let body = Answer.to_json { question = asked; ops = [ op ]; working_state = Keep } in
+         let name = body |> member "ops" |> index 0 |> member "op" in
+         let expected = List.mem mode allowed in
+         check bool ("schema: " ^ to_string name) expected (List.mem name tokens);
+         check bool ("planner: " ^ to_string name) expected (Answer.permits mode op))
+      proposals
+  in
+  offers Answer.Reading Answer.schemas.range true;
+  offers Answer.Single_item Answer.schemas.item_alone false;
+  offers Answer.Cleanup Answer.schemas.room true
 ;;
 
 let () =

@@ -4,6 +4,7 @@ open Shape
 
 type source =
   | Part of string
+  | Bars_of of string
   | Track of int
 
 type selection = {
@@ -33,10 +34,13 @@ let selection =
   and+ request_id = need "request_id" name
   and+ expected_revision = need "expected_revision" text
   and+ source = that (function
-      | Some id, None -> Ok (Part id)
-      | None, Some index -> Ok (Track index)
-      | Some _, Some _ | None, None -> Error "Choose a MIDI part or an audio track as the source")
-      (let+ part = may "part_id" text and+ track = may "track_index" count in part, track)
+      | (Some id, None), (None | Some false) -> Ok (Part id)
+      | (Some id, None), Some true -> Ok (Bars_of id)
+      | (None, Some index), (None | Some false) -> Ok (Track index)
+      | (None, Some _), Some true -> Error "Only the bars of a MIDI part can be replaced"
+      | (Some _, Some _ | None, None), (None | Some _) -> Error "Choose a MIDI part or an audio track as the source")
+      (let+ part = may "part_id" text and+ track = may "track_index" count and+ replace = may "replace" flag in
+       (part, track), replace)
   and+ start_tick = need "start_tick" count
   and+ end_tick = need "end_tick" count
   and+ keeper = need "keeper" name
@@ -71,8 +75,19 @@ let lengths what = List.map (fun note -> note.tick, note.duration) what.notes
 let given key wrap = function Some value -> [ key, wrap value ] | None -> []
 
 let source_fields asked : (string * Yojson.Safe.t) list = match asked.source with
-  | Part id -> [ "part_id", `String id ]
+  | Part id | Bars_of id -> [ "part_id", `String id ]
   | Track index -> [ "track_index", `Int index ]
+
+let range_fields asked : (string * Yojson.Safe.t) list =
+  [ "start_tick", `Int asked.start_tick; "end_tick", `Int asked.end_tick ]
+
+let replaced_fields asked : (string * Yojson.Safe.t) list = match asked.source with
+  | Bars_of _ -> [ "replaces", `Assoc (source_fields asked @ range_fields asked) ]
+  | Part _ | Track _ -> []
+
+let purpose_fields asked : (string * Yojson.Safe.t) list = match asked.source with
+  | Bars_of _ -> [ "replace", `Bool true ]
+  | Part _ | Track _ -> []
 
 let note_json note : Yojson.Safe.t =
   `Assoc [ "tick", `Int note.tick; "duration", `Int note.duration; "pitch", `Int note.pitch; "velocity", `Int note.velocity ]
@@ -98,9 +113,8 @@ let fields { asked; now; channel } =
     | Laws.Let_go what -> discarded, Option.fold ~none:[] ~some:phrase_fields what in
   [ "project_id", `String asked.project_id; "request_id", `String asked.request_id;
     "expected_revision", `String asked.expected_revision ]
-  @ source_fields asked
-  @ [ "start_tick", `Int asked.start_tick; "end_tick", `Int asked.end_tick; "keeper", `String asked.keeper;
-      "instruction", `String asked.instruction; "state", `String state ]
+  @ source_fields asked @ purpose_fields asked @ range_fields asked
+  @ [ "keeper", `String asked.keeper; "instruction", `String asked.instruction; "state", `String state ]
   @ more
   @ given "channel" (fun value -> `Int value) channel
 

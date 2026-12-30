@@ -3,7 +3,6 @@
 module Http = Http_server_eio
 
 let page_path = Account_page.console_path
-let workshop_frame_path = Dashboard_link.under_root ^ "workshop-preview-frame"
 let console_redirect_target = Dashboard_link.(path Account)
 
 (* The page and the assets of the dashboard inside the dashboard bundle. *)
@@ -44,47 +43,7 @@ let page_policy nonce =
   | Some authority ->
     Printf.sprintf "%s; frame-src %s://%s%s"
       policy (A.scheme_to_string (A.scheme authority)) (A.rendered authority)
-      workshop_frame_path
-;;
-
-(* A static, origin-less document. It has no access to the operator or its
-   cookies and never receives a run id or page via its URL. A fresh port goes
-   to the embedding dashboard. The page goes only into a second origin-less
-   frame. The outer policy also prevents the inner frame navigating away. *)
-let workshop_frame reqd =
-  let policy =
-    "sandbox allow-scripts; default-src 'none'; frame-ancestors 'self'; \
-     base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; \
-     script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:"
-  in
-  let page = {|<!doctype html><meta charset="utf-8"><title>페이지 미리보기</title>
-<style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0}</style>
-<body><script>
-if (window.parent !== window && /^#[0-9a-f-]{36}$/.test(location.hash)) {
-  const {port1, port2} = new MessageChannel();
-  port1.onmessage = event => {
-    port1.close();
-    if (typeof event.data !== 'string' || !event.data) return;
-    const frame = document.createElement('iframe');
-    frame.title = '페이지 내용';
-    frame.sandbox = 'allow-scripts';
-    frame.referrerPolicy = 'no-referrer';
-    frame.srcdoc = event.data;
-    document.body.append(frame);
-  };
-  parent.postMessage({kind:'masc-workshop-frame-v1', id:location.hash.slice(1)},
-    new URL(location.href).origin, [port2]);
-}
-</script>|} in
-  Http.Response.html
-    ~headers:
-      [ "cache-control", "no-store"
-      ; "content-security-policy", policy
-      ; "referrer-policy", "no-referrer"
-      ; "x-content-type-options", "nosniff"
-      ; "x-dns-prefetch-control", "off"
-      ]
-    page reqd
+      Server_page_frame.path
 ;;
 
 let head_end = "</head>"
@@ -161,7 +120,7 @@ let dashboard_page (_ : Httpun.Request.t) reqd =
 
 let dashboard_deep_link request reqd =
   let req_path = Http.Request.path request in
-  if String.equal req_path workshop_frame_path then workshop_frame reqd
+  if String.equal req_path Server_page_frame.path then Server_page_frame.respond reqd
   else if Server_routes_http_runtime.is_dashboard_spa_deep_link req_path
   then dashboard_page request reqd
   else Http.Response.not_found reqd

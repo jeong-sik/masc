@@ -24,6 +24,7 @@ type why_not =
   | Source_reserved_for_personal_memory
   | Removed_during_flight of { seq : int }
   | Not_valid_alone
+  | Not_valid_in_range
   | Not_valid_in_room
   | Successor_unsupported
   | Promotion_refused
@@ -66,6 +67,7 @@ let why_not_kind = function
   | Source_reserved_for_personal_memory -> "source_reserved_for_personal_memory"
   | Removed_during_flight _ -> "removed_during_flight"
   | Not_valid_alone -> "not_valid_alone"
+  | Not_valid_in_range -> "not_valid_in_range"
   | Not_valid_in_room -> "not_valid_in_room"
   | Successor_unsupported -> "successor_unsupported"
   | Promotion_refused -> "promotion_refused"

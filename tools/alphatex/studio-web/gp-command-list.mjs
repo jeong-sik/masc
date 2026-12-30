@@ -17,7 +17,7 @@ const rangeActions = [
 const shortcuts = { PalmMuted: 'pm palm mute', Muted: 'dead note', AntiAccent: 'ghost note',
   HopoOrigin: 'hammer on pull off', Staccato: 'staccato', LetRing: 'let ring' }
 
-export function writtenCommands({ current, pos, ui, select, apply, selection, passage }) {
+export function writtenCommands({ current, pos, ui, tabs, select, apply, selection, passage }) {
   const { score, tree } = current
   const here = gpPlace(tree, score, pos)
   const commands = []
@@ -26,8 +26,8 @@ export function writtenCommands({ current, pos, ui, select, apply, selection, pa
     add(id, label, keys, action, pos.selected === false ? '악보에서 편집할 위치를 먼저 선택하세요.' : reason)
   for (const [id, label, keys] of actions)
     add(id, label, keys, () => ui[id].click(), ui[id].disabled ? '현재 사용할 수 없음' : '')
-  for (const tab of ui.tabs.children)
-    add('panel.' + tab.dataset.panel, tab.textContent + ' 도구 열기', tab.dataset.panel, () => tab.click())
+  for (const [name, tab] of tabs)
+    add('panel.' + name, tab.textContent + ' 도구 열기', name, () => tab.click())
   for (const [id, label] of rangeActions) atSelection(id, label, id, () => selection.command(id),
     id === 'pasteBars' && !selection.hasCopy() ? '마디 복사 필요' : '')
   for (const [id, label] of [['copyBeats', '선택한 박 복사'], ['cutBeats', '선택한 박 잘라내기'],

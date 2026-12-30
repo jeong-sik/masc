@@ -118,20 +118,24 @@ async function turnWheel(page, list, amount) {
 
 /** Scroll with the wheel. Firefox moves a list by less than its own height per
  * wheel event, however large the amount, so reaching an edge can take several.
- * An amount that stops short of the edge is sent once. */
+ * Other browsers must get there in one. An amount that stops short of the edge
+ * is sent once. */
 export async function wheel(page, target, amount) {
   // Ignore scrolling caused by hover.
   await target.hover()
   const list = await target.elementHandle()
   try {
-    const edge = await list.evaluate((node, amount) => {
-      const top = node.scrollTop + amount
-      return top <= 0 || top >= node.scrollHeight - node.clientHeight
-    }, amount)
+    const start = await list.evaluate(node => [node.scrollTop, node.clientHeight, node.scrollHeight])
+    const edge = start[0] + amount <= 0 || start[0] + amount >= start[2] - start[1]
+    const tops = [start[0]]
     while (true) {
       const position = await turnWheel(page, list, amount)
       const [top, height, length] = position
+      tops.push(top)
       if (!edge || (amount < 0 ? top === 0 : Math.abs(length - height - top) < 1)) return position
+      const path = JSON.stringify({ amount, height, length, tops })
+      assert.equal(page.context().browser().browserType().name(), 'firefox', 'One wheel event must reach the edge ' + path)
+      assert((top - tops.at(-2)) * amount > 0, 'The list went back between wheel events ' + path)
     }
   } finally { await list.dispose() }
 }
@@ -367,7 +371,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert.equal(await chart.evaluate(node => node.open), false)
   assert.equal(await panel.locator('[data-compose=scope]').textContent(), '2마디')
   assert.equal(await panel.locator('[data-compose=next]').textContent(), '3마디 첫 음')
-  assert.equal(await el('copyNotes').isEnabled(), false)
+  assert.equal(await el('delete').isEnabled(), false)
   assert.equal(await app.locator('[data-tool=clear]').isEnabled(), true)
   console.info('MUSIC_BAR_MAP first visit selected the second measure without copying a note')
   await summary.click()

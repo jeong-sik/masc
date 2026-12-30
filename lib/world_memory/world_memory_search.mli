@@ -13,34 +13,37 @@ val max_limit : int
 val default_limit : int
 (** One standard Keeper page when no depth was supplied. *)
 
-val replace
-  :  Sqlite3.db
-  -> kind:fts_entry_kind
-  -> target_id:string
-  -> title:string
-  -> body:string
-  -> facets:string list
-  -> (unit, World_memory_db.error) result
-(** Writes the row of one fact or entry in place of the one it had. *)
+val update_fact : Sqlite3.db -> world_fact -> (unit, World_memory_db.error) result
+(** Withdraw private and inactive facts. Index the canonical fields of any
+    remaining fact within the transaction that wrote it. *)
 
-val remove
-  :  Sqlite3.db
-  -> kind:fts_entry_kind
-  -> target_id:string
-  -> (unit, World_memory_db.error) result
+val replace_entry : Sqlite3.db -> index_entry -> (unit, World_memory_db.error) result
+(** An index entry is identified by its ID across resource kinds. A World
+    fact with the same ID is independent. *)
+
+val reconcile :
+  Sqlite3.db -> World_memory_rows.index_inventory -> (unit, World_memory_db.error) result
+(** In the Curator's index transaction only, compare the complete shared
+    inventory with the FTS table. Retain one exact row per document and
+    repair missing, obsolete or duplicate projections. An unknown kind
+    aborts the batch. The operator log identifies the physical row without
+    exposing its contents. *)
 
 type hit =
   | Fact_hit of search_hit * world_fact
   | Resource_hit of search_hit
 (** The visible fact and its search row come from the same read transaction.
-    The host uses the fact to check sources. A public hit omits local IDs. *)
+    Each hit is checked against the same projection that wrote the index.
+    Inconsistent text on a visible row fails the read. A public hit omits
+    local IDs. *)
 
 type page =
   { hits : hit list
   ; total_matches : int
   ; all_terms_count : int option
   }
-(** Counts precede the page limit and follow reader visibility. [None] means
+(** Counts precede the page limit and follow reader visibility. Each visible
+    document counts once even before the next index refresh. [None] means
     the search bound shortened the query, so full coverage is unknown. *)
 
 val find
@@ -51,8 +54,8 @@ val find
   -> (page, World_memory_db.error) result
 (** Hits containing every literal term in their title, body or facets come
     before partial hits. Within a group, short terms contribute their
-    FTS5 inverse document frequency among rows visible to this reader,
-    alongside the trigram scores. World search has
+    FTS5 inverse document frequency among distinct visible indexed documents.
+    The trigram score remains SQLite's index-wide statistic. World search has
     no separate whole-phrase tier. The best [limit]
     hits among what this reader gets: the shared facts
     ({!World_memory_snapshot.shared_facts}) and the index entries

@@ -89,6 +89,7 @@ type RelayEmbedArtifactFormat = Extract<
 function formatEmbedArtifactLabel(format: RelayEmbedArtifactFormat): string | null {
   switch (format) {
     case 'HTML':
+    case 'HTML_WITH_SCRIPTS':
       return 'HTML'
     case 'MARKDOWN':
       return 'MARKDOWN'

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { openTab } from './theme-music-tabs.mjs'
 
 // Two new attacks in the selected GP beats have the same pitch. Compare them
 // with synthetic projects at a different resolution and with the same title.
@@ -44,8 +45,8 @@ export async function checkReferences(app, dialog, compose, directory, size) {
   assert.match(await compose('draft').textContent(), /리듬|쉼/)
   await compose('advice').scrollIntoViewIfNeeded()
   await dialog.screenshot({ path: join(directory, size + '-gp-question.png') })
-  await dialog.locator('[data-panel=notes]').click()
-  await dialog.locator('[data-panel=compose]').click()
+  await openTab(dialog, 'notes')
+  await openTab(dialog, 'compose')
   assert.deepEqual(await pick('remove').evaluateAll(items => items.map(item => item.dataset.project)), ['down', 'up'])
   assert.equal(await pick('choose').count(), 0)
   assert.equal(await rows.count(), 0)

@@ -95,11 +95,11 @@ it('selects the heard beats for a swing comparison but edits the full written me
   expect(field('scope').textContent).toMatch(/1번째 박.*2번째 박/)
   expect(field('passage').textContent).toContain('1마디 전체')
   expect(field('detected').textContent).toContain('F/A (GP 코드)')
-  expect(field('detected').textContent).toContain('F major (GP 조표)')
+  expect(field('detected').textContent).toContain('F 장음계 (GP 조표)')
   field('topic').value = 'rhythm'
   field('topic').dispatchEvent(new Event('change'))
   const prompt = field('draft').textContent
-  expect(prompt).toMatch(/1번째 박.*2번째 박.*F major.*F\/A/)
+  expect(prompt).toMatch(/1번째 박.*2번째 박.*F 장음계.*F\/A/)
   expect(prompt).toContain('쉼')
   expect(field('advice').textContent).toContain('0.5박')
   expect(field('ask').hidden).toBe(true)
@@ -186,7 +186,7 @@ it('compares the selected beats, hears a custom octave, then stages a choice for
   expect(find('intervals').hidden).toBe(true)
   search('장음계')
   choose('tonic', 'C')
-  const major = [...find('matches').options].find(row => row.textContent.endsWith(' · C major'))
+  const major = [...find('matches').options].find(row => row.textContent.endsWith(' · C 장음계'))
   choose('matches', major.value)
   expect(find('summary').textContent).toContain('2/3')
   expect(find('outside').textContent).toContain('F# 1회')
@@ -201,7 +201,7 @@ it('compares the selected beats, hears a custom octave, then stages a choice for
   expect(find('summary').textContent).toContain('C 1 5 ·')
   expect(field('ideas').querySelector('[data-insert-idea]')).toBe(next)
   choose('part', 'track')
-  choose('matches', [...find('matches').options].find(row => row.textContent.endsWith(' · C major')).value)
+  choose('matches', [...find('matches').options].find(row => row.textContent.endsWith(' · C 장음계')).value)
   expect(find('summary').textContent).toContain('1/2')
   host.querySelector('[data-degree="#4"]').click()
   expect(find('summary').textContent).toContain('2/2')
@@ -238,11 +238,11 @@ it('keeps the written tonic and recounts against the hand-built scale after a no
   field('find').open = true
   const find = name => host.querySelector('[data-find="' + name + '"]')
   const label = () => find('summary').textContent
-  await vi.waitFor(() => expect(label()).toContain('C# minor · 2/2'))
+  await vi.waitFor(() => expect(label()).toContain('C# 자연 단음계 · 2/2'))
   const search = find('search')
   search.value = 'minor'
   search.dispatchEvent(new Event('input'))
-  const minor = [...find('matches').options].find(row => row.textContent.endsWith(' · C# minor'))
+  const minor = [...find('matches').options].find(row => row.textContent.endsWith(' · C# 자연 단음계'))
   find('matches').value = minor.value
   find('matches').dispatchEvent(new Event('change'))
   host.querySelector('[data-degree="#4"]').click()

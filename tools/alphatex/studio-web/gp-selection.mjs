@@ -33,7 +33,7 @@ export function beatCount(node, score, pos) {
 
 const rows = (first, length) => ({ unit: 'bars', anchor: first, bar: first + length - 1, beat: 0, note: 0 })
 
-export function writtenTools({ archive, position, select, report, fail, apply, refresh }) {
+export function writtenTools({ archive, position, select, report, fail, apply, refresh, openPanel }) {
   let block
   function command(name, before, options = { times: 1, exclude: [] }) {
     const pos = position()
@@ -98,6 +98,7 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
         <button data-gp-action="cutBars">잘라내기</button>
         <button data-gp-action="doubleBars">바로 뒤에 복제</button>
         <button data-gp-action="dropBars">삭제</button>
+        <button data-gp-action="transposeBars">이조</button>
         <label>삽입할 위치<input data-gp-field="beforeBar" type="number" min="1"></label>
         <p data-selection="hint"></p>
         <details data-selection="paste">
@@ -137,6 +138,7 @@ export function writtenTools({ archive, position, select, report, fail, apply, r
     }
     action('onlyBar').onclick = () => select({ bar: pos.bar, unit: 'bars' })
     action('allBars').onclick = () => select(rows(0, count))
+    action('transposeBars').onclick = () => openPanel('transpose')
     for (const name of ['copyBars', 'cutBars', 'moveBars', 'dropBars', 'doubleBars', 'fillBars'])
       action(name).onclick = () => command(name, before.valueAsNumber - 1)
     action('pasteBars').onclick = () => command('pasteBars', before.valueAsNumber - 1, {

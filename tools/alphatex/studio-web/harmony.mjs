@@ -1,7 +1,7 @@
 import { busyPitches, stepPortProblem } from './note-edits.mjs'
 import { noteCandidates } from './note-index.mjs'
 import { customScale, minorModes } from './scale-formula.mjs'
-import { chordFormula, chordSuffixes } from './chord-formula.mjs'
+import { chordBody, chordFormula, chordSuffixes } from './chord-formula.mjs'
 
 export { chordSuffixes }
 
@@ -119,6 +119,30 @@ export function scaleOf({ tonic, scale }) {
   if (!tones.has(tonic) || !intervals) throw new Error('으뜸음과 음계 구성을 확인하세요.')
   return { tonic, scale, notes: spell(tonic, intervals) }
 }
+
+// The tonic that many semitones away, under the name that writes the scale with
+// the fewest sharps and flats: C minor goes up to C# minor and C major to Db major.
+export function movedTonic(tonic, semitones, scale) {
+  const target = pc(tones.get(tonic).pitch + semitones)
+  const signs = name => scaleOf({ tonic: name, scale }).notes.reduce((sum, { delta }) => sum + Math.abs(delta), 0)
+  return tonics.filter(name => tones.get(name).pitch === target).reduce((best, name) => signs(name) < signs(best) ? name : best)
+}
+
+// A section in another key. Its chord keeps its kind and its inversion.
+export function movedHarmony(section, semitones) {
+  const tonic = movedTonic(section.tonic, semitones, section.scale)
+  if (section.chord === null) return { ...section, tonic }
+  const { notes } = scaleOf({ tonic, scale: section.scale })
+  const root = name => {
+    const pitch = pc(tones.get(name).pitch + semitones)
+    return notes.find(tone => tone.pc === pitch && tones.has(tone.name))?.name ?? names[pitch]
+  }
+  const { bass, ...parts } = chordFormula(section.chord)
+  return { ...section, tonic, chord: chordBody({ ...parts, tonic: root(parts.tonic) }) + (bass ? '/' + root(bass) : '') }
+}
+
+// The shorter way from one tonic to another, a fourth up rather than a fifth down.
+export const semitonesTo = (from, to) => pc(tones.get(to).pitch - tones.get(from).pitch + octave / 2 - 1) - octave / 2 + 1
 
 // Only an explicit section changes staff spelling. A chord can use a
 // different letter from the surrounding scale for the same piano key.

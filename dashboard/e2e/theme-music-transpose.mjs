@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 export async function checkTuning(page, app, dialog, pick, action, control, download, directory, size) {
   await pick('format').selectOption('gp')
   const read = async () => new Uint8Array(await download(page, pick('download'), 'gp'))
   const original = await read()
-  const panel = name => dialog.locator('[data-panel="' + name + '"]')
-  await panel('transpose').click()
+  await openTab(dialog, 'transpose')
   await control('tuningPreset').selectOption('7현 기타')
   assert.equal(await control('stringCount').inputValue(), '7')
   assert.equal(await control('tuning-7').inputValue(), 'B1')
@@ -15,8 +15,8 @@ export async function checkTuning(page, app, dialog, pick, action, control, down
   await control('capo').fill('2')
   await control('fretCount').fill('22')
   await control('keep').selectOption('frets')
-  await panel('view').click()
-  await panel('transpose').click()
+  await openTab(dialog, 'view')
+  await openTab(dialog, 'transpose')
   assert.equal(await control('tuningLabel').inputValue(), '연습용 7현')
   assert.equal(await control('keep').inputValue(), 'frets')
   await app.evaluate(({ transport }) => { transport.previewPitches = [] })
@@ -60,7 +60,7 @@ export async function checkTransposition(page, dialog, pick, action, control, do
   const before = await read()
   assert.equal(before[0].chord, 'C/E')
   assert.equal(before[0].key, -1)
-  await dialog.locator('[data-panel=transpose]').click()
+  await openTab(dialog, 'transpose')
   await control('transposeScope').selectOption('score')
   await control('transposeMode').selectOption('interval')
   await control('transposeNumber').selectOption({ value: '2' })

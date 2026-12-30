@@ -192,6 +192,13 @@ let api_observation_is_body_deadline = function
   | Provider_refused _ | Completion_failed _ | Output_limit | Incomplete | Missing | Ambiguous _
   | Unexpected | Invalid_json -> false
 
+(* Exact_output.execution_error_cause maps both empty and nonempty
+   output stops to Output_limit_reached before the visit is captured. *)
+let api_observation_is_output_limit = function
+  | Output_limit -> true
+  | Provider_refused _ | Completion_failed _ | Incomplete | Missing | Ambiguous _
+  | Unexpected | Invalid_json | Body_deadline -> false
+
 let of_completion = function
   | Deadline (First_token | Wall_clock | Http_operation | Non_streaming_body | Stream_body)
   | Response_body_too_large | Empty_completion Max_tokens -> historical_size
@@ -369,11 +376,20 @@ let cli_observation (failure : Keeper_lane_cli_oneshot.failure) = match failure 
 
 let cli_invalid_domain_answer ~runtime_id = {runtime_id;cause=Invalid_domain_answer}
 let cli_observation_slot observation = observation.runtime_id
-let cli_was_dispatched observation = match observation.cause with
-  | Unknown_runtime | Not_official | Held _ -> false
-  | Invalid_json_answer | Invalid_domain_answer | Codex_context_refused _
-  | Claude_context_refused _ | Codex_measured_input_refused _
-  | Native_failed (Codex | Claude | Claude_admission | Antigravity | Host) -> true
+type cli_failure_kind = Held_until_reset | Client_unavailable | Domain_rejected | Client_failed
+
+let cli_failure_kind observation = match observation.cause with
+  | Held _ -> Held_until_reset
+  | Unknown_runtime | Not_official -> Client_unavailable
+  | Invalid_domain_answer -> Domain_rejected
+  | Invalid_json_answer | Codex_context_refused _ | Claude_context_refused _
+  | Codex_measured_input_refused _
+  | Native_failed (Codex | Claude | Claude_admission | Antigravity | Host) -> Client_failed
+
+let cli_was_dispatched observation = match cli_failure_kind observation with
+  | Held_until_reset | Client_unavailable -> false
+  | Domain_rejected | Client_failed -> true
+
 let of_cli_observation observation = match observation.cause with
   | Invalid_json_answer | Invalid_domain_answer -> invalid_output
   | Unknown_runtime | Not_official -> empty

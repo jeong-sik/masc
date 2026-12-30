@@ -25,6 +25,7 @@ import {
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { PopoverMenu } from '../../components/primitives'
 import { ErrorBoundary } from '../../components/common/error-boundary'
+import { artifactFormatLabel } from '../../api/artifact-format'
 import type { WikiSearchQuery } from '../../__generated__/WikiSearchQuery.graphql'
 import type { WikiSearchResult_hit$key } from '../../__generated__/WikiSearchResult_hit.graphql'
 import type { WikiSearchResults_search$key } from '../../__generated__/WikiSearchResults_search.graphql'
@@ -383,7 +384,7 @@ export function WikiEmbedPicker({
               <span className="kn-embed-picker-title">${item.title}</span>
               <span className="kn-embed-picker-meta">
                 <span className="mono">${item.id}</span>
-                <span className="kn-badge">${item.format.toUpperCase()}</span>
+                <span className="kn-badge">${artifactFormatLabel(item.format)}</span>
               </span>
             </button>
           </div>

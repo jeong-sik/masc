@@ -22,7 +22,7 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 | 도는 곳 | 출처가 없는 틀. 쿠키, 저장소, 대시보드 API, 다른 산출물에 닿지 못한다(D2) |
 | 도는 때 | 읽는 사람이 「움직이기」를 누른 뒤(D3) |
 | 스크립트 없이 | 글과 그림이 다 읽혀야 한다. 내보내기와 터미널 화면은 스크립트를 돌리지 않는다(D4) |
-| 밖으로 나가는 연결 | Chromium 에서는 WebRTC 까지 막는다. Firefox 와 Safari 에는 WebRTC 를 막는 방법이 없다(§3) |
+| 밖으로 나가는 연결 | Chrome 152 부터는 WebRTC 까지 막는다. 그보다 낮은 Chromium, Firefox, Safari 에는 WebRTC 를 막는 방법이 없다(§3) |
 | 여럿이 함께 | 같은 판을 연 구성원끼리 대시보드가 WebRTC 로 잇는다. 입력한 글이 상대에게 전해질 수 있다(D5) |
 | 운영자가 정한 것 | 넷(§6) |
 
@@ -45,33 +45,30 @@ related: ["keepers-draw-designs-and-people-choose-them"]
 - 참·거짓 필드를 따로 두지 않는다. `Markdown` 에 스크립트를 켠 상태처럼 뜻이 없는 조합이 생기기 때문이다.
 - OCaml 의 `match` 와 GraphQL 변환은 새 경우를 적어야 컴파일된다. 그림 찾기, 초안 열기, 공유 보기, 내보내기가 여기에 든다.
 - 컴파일러가 잡지 못하는 곳은 직접 고친다. 대시보드의 `format === 'html'` 비교(`artifacts-tab.ts`)는 새 형식을 Markdown 으로 다룬다. 터미널 화면은 형식이 아니라 MIME 으로 가른다(`lib/masc_tui/protocol/wire_artifacts.ml`).
-- 옛 서버로 되돌리면 이 형식이 한 판이라도 있는 산출물은 통째로 읽히지 않는다. 앞서 올린 `html` 판도 열리지 않는다. 파일은 남으므로 서버를 다시 올리면 읽힌다.
+- 옛 서버로 되돌리면 이 형식이 한 판이라도 있는 산출물은 통째로 읽히지 않는다. 앞서 올린 `html` 판도 열리지 않는다. 파일은 남으므로 서버를 다시 올리면 읽힌다. 목록은 나머지 산출물을 보여 주지만, Add-on 이 산출물 기록을 읽는 길(`lane_addon_records_world.ml`)은 읽지 못한 산출물이 하나라도 있으면 모두 멈춘다. 옛 터미널 화면은 이 형식의 판이 든 산출물의 상세를 열지 못한다.
 - 이미 저장된 산출물은 `html` 그대로다. 읽는 법이 바뀌지 않고, 스크립트도 켜지지 않는다.
 - 게시한 Keeper 가 적는다. 막는 일은 틀이 하고, 돌릴지는 읽는 사람이 정한다. 사람의 승인은 따로 받지 않는다(§6).
 
 ### D2. 도는 곳은 출처 없는 틀 하나다
 
-`workshop_frame` 을 두 화면이 함께 쓰는 틀로 옮긴다. 틀은 두 겹이다.
+`workshop_frame` 을 두 화면이 함께 쓰는 틀로 옮긴다. 틀은 한 겹이다. 서버가 주는 고정된 문서가 통로로 산출물을 한 번 받고, `document.write` 로 그 산출물이 된다. 문서가 바뀌어도 응답의 정책은 남는다.
 
-| 겹 | 하는 일 |
-|---|---|
-| 바깥 | 서버가 주는 고정된 문서. CSP 는 `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; webrtc 'block'` 이다. 대시보드가 여는 틀에는 `frame-ancestors 'self'` 가 더 붙는다. 응답에 `Connection-Allowlist: ()` 를 함께 보낸다 |
-| 안쪽 | 산출물. `sandbox="allow-scripts"` 인 `srcdoc`. 바깥의 정책을 물려받는다 |
-
+- **정책:** CSP 는 `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; webrtc 'block'` 이다. 대시보드가 여는 틀에는 `frame-ancestors 'self'` 가 더 붙는다. 응답에 `Connection-Allowlist: ()` 를 함께 보낸다.
+- **`srcdoc` 틀을 안에 두지 않는다.** Chromium 156 은 `Connection-Allowlist` 를 물려받기만 한 문서가 WebRTC 연결을 만들면 그 프로세스를 끝낸다. 대시보드가 같은 프로세스에 있으면 함께 죽는다. 응답을 직접 받은 문서는 연결만 막히고 계속 돈다(2026-12-29, 화면 없는 Chromium 156.0.8078.159).
 - `allow-same-origin` 을 주지 않는다. 페이지는 이름 없는 출처에서 돈다. 쿠키와 저장소를 읽지 못하고, 대시보드의 문서와 API 에 닿지 못한다.
-- 안쪽 페이지가 다른 주소로 옮겨 가며 정보를 내보내는 길은 바깥의 `frame-src 'none'` 이 막는다.
+- 페이지가 다른 주소로 옮겨 가며 정보를 내보내는 길은 대시보드 페이지의 `frame-src` 가 막는다. 이 틀의 주소 하나만 허용한다.
 - 새 창, 내려받기, 알림창, 맨 위 창 옮기기는 허용하지 않는다. 바깥 링크도 틀 안에서는 열리지 않는다.
 - 그림, 글꼴, 소리는 파일 안에 든 것(`data:`)만 쓴다. 지금 틀의 정책에는 `media-src` 가 없어 소리가 막힌다. 위 정책은 `media-src data:` 를 더했다.
 
-**공유 링크.** 공유 화면은 맨 위 창이라 페이지를 넘겨 줄 부모가 없다. 그래서 공유 화면 자체가 바깥 겹이 된다.
+**공유 링크.** 공유 화면은 맨 위 창이라 페이지를 넘겨 줄 부모가 없다. 그래서 공유 화면은 고정된 문서 안에 틀을 하나 둔다.
 
-- 서버가 같은 정책과 헤더로 고정된 문서를 답한다. 산출물의 본문은 `<iframe sandbox="" srcdoc="…">` 의 속성 값으로 이스케이프해 담는다. 부모와 통로는 쓰지 않는다. 읽는 사람의 브라우저가 스크립트를 꺼 두어도 멈춘 모습은 보인다.
+- 서버가 고정된 문서를 답한다. 이 문서에서는 문서 자신의 스크립트만 돈다(`nonce`). 산출물의 본문은 `<iframe sandbox="" srcdoc="…">` 의 속성 값으로 이스케이프해 담는다. 읽는 사람의 브라우저가 스크립트를 꺼 두어도 멈춘 모습은 보인다.
 - 본문에 `</script>` 나 따옴표가 있어도 속성 밖으로 나오지 않아야 한다. 이 경계를 시험으로 확인한다.
 - 「움직이기」 단추와 안내는 이 고정된 문서가 그린다. 정책의 `sandbox` 때문에 이 문서도 이름 없는 출처에서 돈다. 대시보드와 출처가 같지 않다.
-- 누르면 처음의 안쪽 틀을 버리고, 같은 본문으로 `sandbox="allow-scripts"` 인 틀을 새로 만든다.
+- 누르면 처음의 틀을 `/shared/page-frame` 으로 바꾸고 같은 본문을 통로로 한 번 넘긴다. 대시보드의 틀과 같은 문서와 정책이다. 이름 없는 출처는 `frame-ancestors` 에 적을 수 없어 이 주소에서는 그 지시어를 뺀다. 본문을 받기 전에는 빈 문서다. 산출물이 정책을 응답으로 직접 받으므로 WebRTC 를 불러도 탭이 끝나지 않는다(2026-12-29, 화면 없는 Chromium 156).
 - `html` 산출물의 공유 화면은 바뀌지 않는다. 주소와 권한도 그대로다.
 
-대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/workspaces/runtime/addon-workshop-preview.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 창으로 보낸 말은 버려진다. D5 의 통로로 온 말만 받는다.
+대시보드에서 `message` 를 받는 곳은 둘이다(`dashboard/src/core/keeper-oauth-flow.ts`, `dashboard/src/components/common/page-frame.ts`). 둘 다 보낸 창과 출처를 확인한다. 틀 안의 페이지가 창으로 보낸 말은 버려진다. D5 의 통로로 온 말만 받는다.
 
 ### D3. 누르면 움직인다
 
@@ -142,11 +139,11 @@ PDF 와 문서로 내보낼 때는 스크립트를 돌리지 않는다. 터미�
 | 쿠키, 저장소, 대시보드 문서 읽기 | 막힌다 | 출처 없는 틀 |
 | 대시보드 API 부르기 | 막힌다 | `connect-src 'none'` |
 | `fetch`, `WebSocket`, 외부 그림·글꼴·스크립트 | 막힌다 | `default-src 'none'` |
-| 폼 보내기, 다른 주소로 옮겨 가기 | 막힌다 | `form-action 'none'`, `frame-src 'none'` |
+| 폼 보내기, 다른 주소로 옮겨 가기 | 막힌다 | `form-action 'none'`, 틀을 연 문서(대시보드 페이지, 공유 화면)의 `frame-src` |
 | 새 창 열기, 맨 위 창 옮기기 | 막힌다 | `sandbox` |
-| WebRTC 로 밖에 연결하기 | Chromium 에서는 막힌다. **Firefox 와 Safari 에서는 남는다** | `Connection-Allowlist` |
+| WebRTC 로 밖에 연결하기 | Chromium 은 152 부터 막힌다. **그보다 낮은 Chromium, Firefox, Safari 에서는 남는다** | `Connection-Allowlist` |
 | 함께 보는 구성원에게 말 보내기(D5) | **모든 브라우저에서 된다.** D5 를 켠 산출물만 | 따로 켜기, 「움직이기」, 읽을 권한 |
-| 끝나지 않는 계산 | 남는다 | 「멈추기」, 탭 닫기 |
+| 끝나지 않는 계산 | 남는다. Chrome 에서는 틀만 멈추고, **Firefox 와 WebKit 에서는 대시보드 탭도 멈춘다** | Chrome 은 「멈추기」, 나머지는 탭 닫기. 다시 열면 멈춘 채로 열린다(D3) |
 
 이 표는 확인한 길의 목록이다. 다른 길이 없다는 뜻이 아니다. 그래서 확인할 때는 표에 적힌 길만 보지 않고 브라우저가 내보낸 것을 모두 센다(§5).
 
@@ -156,16 +153,24 @@ Chromium 에는 다른 응답 헤더 `Connection-Allowlist` 가 있다. Chrome �
 
 - 기본으로 켜져 있다([features.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/services/network/public/cpp/features.cc#325)).
 - 정책이 있으면 `RTCPeerConnection` 은 연결 후보를 쓰지 못한다. 따로 허용하지 않는 한 막는 쪽이 기본이다([rtc_peer_connection.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/third_party/blink/renderer/modules/peerconnection/rtc_peer_connection.cc#335), [connection_allowlist.h](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/services/network/public/cpp/connection_allowlist.h)).
-- `about:srcdoc` 문서는 부모의 정책 묶음을 그대로 이어받는다. 이 정책도 그 묶음에 들어 있다([navigation_policy_container_builder.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/content/browser/renderer_host/navigation_policy_container_builder.cc#269)). 그래서 안쪽 겹에도 걸린다.
+- `about:srcdoc` 문서는 부모의 정책 묶음을 그대로 이어받는다. 이 정책도 그 묶음에 들어 있다([navigation_policy_container_builder.cc](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.113/content/browser/renderer_host/navigation_policy_container_builder.cc#269)). 그래서 페이지가 만든 틀에도 걸린다. 다만 D2 에 적은 대로, 물려받은 문서가 연결을 만들면 그 프로세스가 끝난다.
 
 Firefox 와 Safari 에서 이 헤더를 구현한 기록은 찾지 못했다. Firefox 는 취지에 찬성하지만 헤더의 모양은 논의하고 있다([standards-positions 1322](https://github.com/mozilla/standards-positions/issues/1322)). 표준이 정해지면서 문법이 바뀔 수 있다. 두 브라우저까지 묶어 「외부 접속을 모두 막는다」고 약속할 수 없다. CSP 의 `webrtc` 지시어도 함께 넣는다. 브라우저가 구현하면 그때부터 막힌다.
 
 나갈 수 있는 것은 페이지에 든 글, 읽는 사람이 그 페이지에 적은 말, 읽는 사람의 IP 주소다. 로그인 정보, 다른 산출물, 대시보드의 내용은 페이지가 읽지 못하므로 나가지 않는다. 문제가 되는 경우는 둘이다.
 
 - **작업 공간 밖으로.** 외부 글에 속은 Keeper 가 비공개 자료를 담은 페이지에 내보내는 스크립트를 함께 적는 경우다. D3 은 읽는 사람이 누르기 전에는 이 일이 일어나지 않게 한다. Firefox 와 Safari 에서는 누른 뒤에 막지 못한다.
-- **다른 구성원에게(D5).** 페이지에 든 글은 상대도 읽을 수 있는 것이라 새로 드러나지 않는다. 새로 드러나는 것은 읽는 사람이 적은 말과 한 일이다. 그 뒤의 보호는 상대의 브라우저에 달려 있다. 내가 Chromium 을 써도 상대가 Firefox 나 Safari 를 쓰면, 그쪽 페이지가 받은 말을 밖으로 보낼 수 있다. 그래서 「Chromium 에서는 막힌다」는 D5 를 켜지 않은 산출물에서만 성립한다.
+- **다른 구성원에게(D5).** 페이지에 든 글은 상대도 읽을 수 있는 것이라 새로 드러나지 않는다. 새로 드러나는 것은 읽는 사람이 적은 말과 한 일이다. 그 뒤의 보호는 상대의 브라우저에 달려 있다. 내가 Chromium 을 써도 상대가 Firefox 나 Safari 를 쓰면, 그쪽 페이지가 받은 말을 밖으로 보낼 수 있다. 그래서 「Chrome 152 부터 막힌다」는 D5 를 켜지 않은 산출물에서만 성립한다.
 
-**계산.** 데스크톱 Chromium 은 127.0.6483.0 부터 이런 틀을 다른 프로세스로 옮긴다. Android 에서는 조건이 붙는다([process_model_and_site_isolation.md](https://chromium.googlesource.com/chromium/src/+/main/docs/process_model_and_site_isolation.md)). Firefox 와 Safari 는 확인하지 못했다. 같은 프로세스라면 끝나지 않는 스크립트가 그 탭을 멈춘다.
+**계산.** 데스크톱 Chromium 은 127.0.6483.0 부터 이런 틀을 다른 프로세스로 옮긴다. Android 에서는 조건이 붙는다([process_model_and_site_isolation.md](https://chromium.googlesource.com/chromium/src/+/main/docs/process_model_and_site_isolation.md)). 2026-12-29 에 잰 결과도 같다. 틀을 다른 주소(`localhost` 와 `127.0.0.1`)에서 열어도 달라지지 않았다.
+
+| 브라우저 | 틀 밖으로 나간 것 | WebRTC 를 부른 뒤 | 끝나지 않는 계산 옆의 대시보드 |
+|---|---|---|---|
+| Chrome 159.0.8154.112 | 없음 | 대시보드가 답한다 | 답한다 |
+| Firefox 151.0 | WebRTC | 대시보드가 답한다 | 답하지 않는다 |
+| WebKit 26.5(Linux, macOS) | WebRTC | 대시보드가 답한다 | 답하지 않는다 |
+
+WebKit 은 시험용 빌드다. Safari 에서 잰 값이 아니다. `dashboard/e2e/page-frame.mjs` 는 가두지 않은 페이지에서 어떤 길이 보이는지 먼저 센다. 브라우저마다 12~14가지였다. 그다음 같은 길을 틀 안에서 센다.
 
 브라우저 자료는 2026-12-29 에 확인했다.
 
@@ -173,8 +178,8 @@ Firefox 와 Safari 에서 이 헤더를 구현한 기록은 찾지 못했다. Fi
 
 | 길 | 고르지 않은 이유 |
 |---|---|
-| 여는 순간 돌린다 | 보기에는 가장 좋고, Chromium 만 쓴다면 WebRTC 때문에 미룰 이유는 없다. 다만 Firefox 와 Safari 에서는 비공개 산출물을 여는 것만으로 내용이 나갈 수 있다. 브라우저마다 다르게 열면 같은 링크가 사람마다 다르게 보인다. 두 브라우저가 이 길을 막으면 다시 정한다 |
-| 산출물만 다른 도메인에서 준다 | 출처를 나누는 효과는 이 틀과 같고 WebRTC 는 똑같이 남는다. 설치하는 사람마다 도메인이 하나 더 필요하다 |
+| 여는 순간 돌린다 | 보기에는 가장 좋고, Chrome 152 이상만 쓴다면 WebRTC 때문에 미룰 이유는 없다. 다만 Firefox 와 Safari 에서는 비공개 산출물을 여는 것만으로 내용이 나갈 수 있다. 브라우저마다 다르게 열면 같은 링크가 사람마다 다르게 보인다. 두 브라우저가 이 길을 막으면 다시 정한다 |
+| 산출물만 다른 도메인에서 준다 | 출처를 나누는 효과는 이 틀과 같고 WebRTC 는 똑같이 남는다. Firefox 와 WebKit 에서는 계산이 멈추는 것도 그대로다(§3). 설치하는 사람마다 도메인이 하나 더 필요하다 |
 | 틀 안에서 `RTCPeerConnection` 을 지운다 | 페이지가 `srcdoc` 틀을 하나 더 만들면 지우지 않은 것을 다시 얻는다. 막은 것처럼 보이기만 한다 |
 | 정해진 라이브러리만 허용한다 | 움직임마다 목록을 늘려야 하고, 라이브러리도 스크립트라 틀이 똑같이 필요하다 |
 
@@ -186,7 +191,7 @@ Firefox 와 Safari 에서 이 헤더를 구현한 기록은 찾지 못했다. Fi
 | 2. 대시보드 | 누르기 전에는 스크립트가 돌지 않는다. 누르면 움직이고, 멈추면 틀이 사라진다 |
 | 3. 공유 링크 | 로그인하지 않은 읽는 사람도 같은 단추로 본다 |
 | 4. 안내 | 게시 도구와 스킬이 D4 를 말한다 |
-| 5. 실시간 연결 | 두 사람이 같은 판을 열어 말을 주고받는다. 권한이 없는 사람은 연결 정보를 받지 못한다. 권한을 잃으면 양쪽에서 끊긴다. 페이지가 직접 만든 WebRTC 연결은 Chromium 에서 여전히 막힌다 |
+| 5. 실시간 연결 | 두 사람이 같은 판을 열어 말을 주고받는다. 권한이 없는 사람은 연결 정보를 받지 못한다. 권한을 잃으면 양쪽에서 끊긴다. 페이지가 직접 만든 WebRTC 연결은 Chrome 152 부터 여전히 막힌다 |
 
 가둔 틀은 실제 브라우저로 확인한다. Chromium, Firefox, WebKit 에서 대시보드의 틀과 공유 화면을 각각 연다. 단계 1 은 틀을, 단계 3 은 공유 화면을 병합하기 전에 잰다.
 
@@ -216,7 +221,7 @@ Firefox 와 Safari 에서 이 헤더를 구현한 기록은 찾지 못했다. Fi
 
 ## 7. 아직 모르는 것
 
-- §3 은 표준과 브라우저 소스를 읽고 적었다. 이 틀로 잰 값은 아직 없다.
+- Safari 와 휴대폰의 브라우저에서는 재지 않았다.
 - 캔버스와 WebGL 을 쓰는 무거운 페이지가 휴대폰에서 어떤지는 재지 않았다.
 - D5 의 연결이 실제 두 기기 사이에서 맺어지는지는 재지 않았다. STUN 이나 TURN 없이 어디까지 닿는지도 모른다.
 - 라이브러리도 파일 안에 들어 있어야 한다. Keeper 가 큰 라이브러리를 다시 쓰지 않고 넣는 길은 이 문서에서 정하지 않는다.

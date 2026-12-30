@@ -8,7 +8,7 @@
 
     Only reads live here. A retrieval changes no snapshot, so it has no commit
     log row to ride on, and it is written on the turn path by
-    [keeper_memory_search] and [keeper_memory_select]. Revisions and
+    [keeper_memory_search]. Revisions and
     retractions change the snapshot, and the commit's own {!Librarian_log} row
     is their record: a separate append after the commit could be lost to a
     cancellation or crash in between (#37433). Events outlive the fact they
@@ -19,8 +19,8 @@
     constructor, and the compiler names every consumer that has to learn it. *)
 type event_kind =
   | Retrieved of { query : string }
-  (** The fact was among the results [keeper_memory_search] or
-      [keeper_memory_select] returned for a non-blank [query]. A fact that left
+  (** The fact was among the results [keeper_memory_search]
+      returned for a non-blank [query]. A fact that left
       Memory is retrieved too when a search over what left ([source=absorbed],
       [dropped] or [all]) returns it. Assessment without delivery does not
       create a retrieval event. *)

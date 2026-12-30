@@ -1,7 +1,8 @@
 // SMuFL symbols use the Bravura face supplied by the Dashboard's score view.
 // Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
-import { fretAt, octaveY, staffSpace, staffY, stringY, xAt } from './score-layout.mjs'
+import { fretAt, octaveY, signOf, signX, staffSpace, staffY, stringY, turnX, xAt } from './score-layout.mjs'
 import { attackDynamic } from '../studio-dynamics.mjs'
+import { keyLabel } from './key-signature.mjs'
 
 const headWidth = staffSpace * 1.16, stemLength = staffSpace * 3.3
 const beamWidth = 4.5, beamGap = 7
@@ -19,6 +20,7 @@ const box = (parent, x, y, width, height, name, rx = 0) => svg(parent, 'rect', {
 const label = (parent, x, y, text, name = 'ms-sheet-label') => svg(parent, 'text', { x, y, class: name, 'text-anchor': 'middle' }, text)
 const glyph = (parent, x, y, symbol) => label(parent, x, y, symbol, 'ms-sheet-glyph')
 const meterText = value => Array.from(String(value), digit => String.fromCodePoint(0xe080 + Number(digit))).join('')
+const meterX = bar => bar.left + bar.keySpace + bar.meterSpace / 2
 const flags = value => Math.max(0, Math.log2(value.denominator) - 2)
 function flag(parent, x, y, value, up) {
   if (!flags(value)) return
@@ -169,10 +171,17 @@ function staffRules(parent, row, page, instrument) {
   for (const bar of row.bars) {
     if (page.staff) line(parent, bar.right, staffY(row, 8), bar.right, row.bottomLine, 1.4)
     if (page.tab) line(parent, bar.right, row.tabTop, bar.right, row.tabBottom, 1.4)
-    if (bar.signature) {
-      const center = page.staff ? middle : (row.tabTop + row.tabBottom) / 2
-      glyph(parent, bar.left + bar.signature / 2, center - staffSpace, meterText(bar.meter.numerator))
-      glyph(parent, bar.left + bar.signature / 2, center + staffSpace, meterText(bar.meter.denominator))
+    if (page.staff && !page.clef.drum) {
+      const sign = (x, { degree, alter }) => {
+        glyph(parent, x, staffY(row, degree + page.clef.keyShift), signOf(alter)).dataset.keySign = alter
+      }
+      bar.keySigns.forEach((each, i) => sign(signX(bar, i), each))
+      for (const turn of bar.turns) turn.signs.forEach((each, i) => sign(turnX(bar, turn, i), each))
+    }
+    if (bar.meterSpace) {
+      const center = page.staff ? middle : (row.tabTop + row.tabBottom) / 2, x = meterX(bar)
+      glyph(parent, x, center - staffSpace, meterText(bar.meter.numerator))
+      glyph(parent, x, center + staffSpace, meterText(bar.meter.denominator))
     }
   }
 }
@@ -184,8 +193,8 @@ function compactRules(sheet, row, compact) {
   let previous
   for (const bar of row.bars) {
     line(rules, bar.right, start, bar.right, end)
-    if (bar.signature) {
-      const x = bar.left + bar.signature / 2
+    if (bar.meterSpace) {
+      const x = meterX(bar)
       glyph(sheet, x, base - staffSpace, meterText(bar.meter.numerator))
       glyph(sheet, x, base + staffSpace, meterText(bar.meter.denominator))
     }
@@ -267,8 +276,7 @@ function paintSystem(sheet, row, page, source) {
     label(block, bar.left + 11, row.top + 13, bar.bar, 'ms-sheet-bar-number')
     for (const section of bar.harmony) {
       const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
-      const name = section.tonic + ' ' + section.scale
-      const heading = [section.label, section.chord, name].filter(Boolean).join(' · ')
+      const heading = [section.label, section.chord, keyLabel(section)].filter(Boolean).join(' · ')
       const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
       text.setAttribute('text-anchor', 'start')
       const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6
@@ -334,7 +342,9 @@ export function paintScore(root, page, state) {
   const systems = new Map(), music = group(sheet, 'ms-sheet-systems')
   const markers = group(sheet, 'ms-sheet-markers')
   const head = line(markers, 0, 0, 0, 0, 1.8)
+  head.classList.add('ms-sheet-playhead')
   const cursor = group(markers, 'ms-sheet-entry')
+  const reach = group(sheet, 'ms-sheet-length')
   let activeRange, picked = new Set()
   function markBars({ ranges }, range) {
     for (const { bar, block } of ranges)
@@ -374,8 +384,8 @@ export function paintScore(root, page, state) {
   // pointer can still be down on a head when another page comes into view.
   function viewport(next, selection) {
     page = next
-    const keep = new Set(page.rows.map(row => row.top))
-    for (const [top, system] of systems) if (!keep.has(top)) {
+    const keep = new Set(page.rows)
+    for (const [top, system] of systems) if (!keep.has(system.row)) {
       system.node.remove()
       systems.delete(top)
     }
@@ -400,12 +410,20 @@ export function paintScore(root, page, state) {
           if (picked.size) mark(target)
         }
         if (activeRange) markBars(system, activeRange)
-        systems.set(row.top, { ...system, byNote })
+        systems.set(row.top, { ...system, row, byNote })
       }
       previous = systems.get(row.top).node
     }
   }
   viewport(page, state)
+  // After an edit only the rows that look different are drawn again.
+  function update(next, source) {
+    state = source
+    sheet.setAttribute('width', next.width * state.scale)
+    sheet.setAttribute('height', next.height * state.scale)
+    sheet.setAttribute('viewBox', '0 0 ' + next.width + ' ' + next.height)
+    viewport(next, source)
+  }
   function showEntry(entry, finger) {
     if (cursor.firstChild) cursor.replaceChildren()
     if (!entry) return
@@ -432,7 +450,30 @@ export function paintScore(root, page, state) {
       if (fret !== null) label(cursor, x, y + 4.5, fret, 'ms-sheet-entry-name')
     }
   }
-  return { head, highlight, pick, showEntry, viewport }
+  // How long the last picked note lasts, along every system it goes over. Its
+  // far end is a grip that the pointer can pull.
+  function showLength(shown) {
+    if (reach.firstChild) reach.replaceChildren()
+    if (!shown) return
+    const { from, until, lineOf, text } = shown
+    for (const row of page.rows) {
+      const start = Math.max(from, row.bars[0].startTick), end = Math.min(until, row.bars.at(-1).endTick)
+      if (start >= end) continue
+      const first = row.bars.find(bar => start < bar.endTick), last = row.bars.find(bar => end <= bar.endTick)
+      if (!first || !last) continue
+      const y = lineOf(row), left = xAt(first, start) + (start === from ? 10 : 0)
+      const right = Math.max(left + 6, xAt(last, end) - (end === until ? 9 : 0))
+      line(reach, left, y, right, y, 3)
+      if (end !== until) continue
+      const grip = group(reach, 'ms-sheet-grip')
+      grip.dataset.grip = ''
+      svg(grip, 'title', {}, '끌어서 길이 바꾸기')
+      box(grip, right - 7, y - 11, 15, 22, 'ms-sheet-hit', 4)
+      box(grip, right - 2, y - 8, 5, 16, 'ms-sheet-grip-bar', 2)
+      if (text) label(reach, right, y - 14, text, 'ms-sheet-entry-name')
+    }
+  }
+  return { head, highlight, pick, showEntry, showLength, update, viewport }
 }
 
 export function atTick(page, tick) {

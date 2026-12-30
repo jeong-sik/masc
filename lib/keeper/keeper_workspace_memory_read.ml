@@ -152,6 +152,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
            `Assoc
              (World_memory_types.search_hit_fields row
               @ [ "revision", `Int fact.revision
+                ; "updated_seq", `Int fact.updated_seq
                 ; "lifecycle", `String (World_memory_types.lifecycle_to_string fact.lifecycle) ]
               @ fields fact)
        in
@@ -168,10 +169,7 @@ let handle_mvcc ~keeper_name ~reads_keeper ~base_path selection =
             ])
      | Error e -> err_of e)
   | Detail id ->
-    let reads_fact (fact : World_memory_types.world_fact) =
-      (not (World_memory_types.is_private_scope fact.scope))
-      && World_memory_types.fact_readable ~reads_keeper fact
-    in
+    let reads_fact = World_memory_snapshot.shared ~reads_keeper in
     (match
        World_memory_snapshot.read_fact_with_edges ~reads_fact ~base_path ~fact_id:id ()
      with
@@ -209,8 +207,84 @@ let handle ~keeper_name ~base_path ~args =
     failure ~failure_class:Tool_result.Policy_rejection
       "Expected {}, a nonblank query, a nonblank id, or view=conflicts|index|briefing. Use one selector"
   | Some selection ->
-    let reads_keeper = Keeper_access.reads_in_turn_of keeper_name in
-    match Workspace_memory_ledger.read_source ~base_path with
-    | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
-    | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
-    | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
+    let read ~reads_keeper =
+      match Workspace_memory_ledger.read_source ~base_path with
+      | Ok World_database -> handle_mvcc ~keeper_name ~reads_keeper ~base_path selection
+      | Ok Curator_ledger -> handle_curator ~reads_keeper ~base_path selection
+      | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
+    in
+    match Workspace_memory_visibility.with_confirmed_reader
+            ~resolve:(fun () -> Keeper_access.turn_reader keeper_name) read with
+    | Ok answer -> answer
+    | Error _ -> failure ~failure_class:Tool_result.Dependency_unavailable
+        "Cannot confirm access to this shared memory view."
+
+type captured =
+  | By_id of World_memory_fact_history.captured
+  | Search_page of
+      { query : string
+      ; all_terms_count : int option
+      ; facts : (int * World_memory_fact_history.captured) list
+      }
+
+let captured ~input ~payload =
+  let module World = World_memory_types in
+  let open Option.Syntax in
+  let fields = function `Assoc fields -> Some fields | _ -> None in
+  let get key fields = List.assoc_opt key fields in
+  let nested key obj = Option.bind (get key obj) fields in
+  let text key obj = match get key obj with Some (`String value) -> Some value | _ -> None in
+  let positive key obj = match get key obj with Some (`Int n) when n > 0 -> Some n | _ -> None in
+  let fact ~id ~body row =
+    let* fact_id = text id row in
+    let* claim = text body row in
+    let* revision = positive "revision" row in
+    let* updated_seq = positive "updated_seq" row in
+    let* lifecycle = Option.bind (text "lifecycle" row) World.lifecycle_of_string in
+    if World.is_world_fact_id fact_id && String.trim claim <> "" && World.is_active_lifecycle lifecycle
+    then Some {World_memory_fact_history.fact_id; claim; revision; updated_seq}
+    else None
+  in
+  let rec page seen facts = function
+    | [] -> if facts = [] then None else Some (List.rev facts)
+    | (position, item) :: rest ->
+      let* row = fields item in
+      let* kind = Option.bind (text "entry_type" row) World.fts_entry_kind_of_string in
+      match kind with
+      | Fts_indexed _ -> page seen facts rest
+      | Fts_world_fact ->
+        let* hit = fact ~id:"target_id" ~body:"body" row in
+        if Set_util.StringSet.mem hit.fact_id seen then None
+        else page (Set_util.StringSet.add hit.fact_id seen) ((position, hit) :: facts) rest
+  in
+  let* result = fields payload in
+  let* memory = nested "workspace_memory" result in
+  if get "ok" result <> Some (`Bool true) || text "backend" result <> Some "sqlite_wal_mvcc"
+  then None
+  else
+    match selector input with
+    | Some (Detail id) ->
+      let* row = nested "fact" memory in
+      let* scope = text "scope" row in
+      let* hit = fact ~id:"fact_id" ~body:"claim" row in
+      (match World.scope_of_string scope, get "edges" memory with
+       | Ok (Shared _), Some (`List _)
+         when get "found" memory = Some (`Bool true) && String.equal hit.fact_id id -> Some (By_id hit)
+       | (Ok (Shared _ | Private _) | Error _), _ -> None)
+    | Some (Search query) ->
+      (match get "matches" memory, get "total_matches" memory with
+       | Some (`List rows), Some (`Int total)
+         when text "status" memory = Some "available" && text "query" memory = Some query
+              && List.length rows = min search_limit total
+              && get "truncated" memory = Some (`Bool (total > List.length rows)) ->
+         let* all_terms_count =
+           match get "query_truncated" memory, get "all_terms_count" memory with
+           | Some (`Bool true), Some `Null -> Some None
+           | Some (`Bool false), Some (`Int n) when n >= 0 && n <= total -> Some (Some n)
+           | _ -> None
+         in
+         let* facts = page Set_util.StringSet.empty [] (List.mapi (fun i row -> i, row) rows) in
+         Some (Search_page {query; all_terms_count; facts})
+       | _ -> None)
+    | None | Some (Inventory | Index | Conflicts | Briefing) -> None
+;;

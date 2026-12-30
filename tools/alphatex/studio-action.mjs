@@ -7,6 +7,7 @@ import { savedArrangementRevision, studioCommand } from './studio-command.mjs'
 import { neutralSound, newPartSound, trackSounds } from './studio-performance.mjs'
 import { staffFor, stringsFor } from './studio-sheet.mjs'
 import { musicTime } from './studio-tui-layout.mjs'
+import { clearing } from './studio-web/bar-clip.mjs'
 import { instrumentName } from './studio-web/instruments.mjs'
 import { editOverlaps } from './studio-web/note-edits.mjs'
 
@@ -173,6 +174,10 @@ async function audioSource(doc, action) {
   return { id: doc.id, revision: doc.revision, track: { index: track.index, name: display(track.name), kind: track.kind },
     ppq: doc.ppq, ...rangeTiming(doc, action), events }
 }
+function instrumentOf({ name, program, percussion = false }) {
+  if (percussion === (program !== undefined)) throw new Error('Choose a MIDI program for a melodic part or percussion:true for drums')
+  return { name, program, percussion }
+}
 function phraseDraft(doc, action) {
   const notes = action.kind === 'add_note' ? [noteFields(action)] : action.notes.map(noteFields)
   const save = { op: 'save', id: doc.id, revision: action.revision }
@@ -180,13 +185,25 @@ function phraseDraft(doc, action) {
     if (doc.kind === 'midi' && doc.id.startsWith('native-')) {
       throw new Error('Save as a Studio project to add a MIDI part to this native MIDI file')
     }
-    const { name, program, percussion = false } = action.new_part
-    if (percussion === (program !== undefined)) throw new Error('Choose a MIDI program for a melodic part or percussion:true for drums')
+    const { name, program, percussion } = instrumentOf(action.new_part)
     const part = { id: action.draft_part_id ?? randomUUID(), name, ...newPartSound(doc, percussion, program), notes }
     save.parts = [...doc.parts, part]
     return { save, partId: part.id, count: notes.length }
   }
   return { save: { ...save, ...notesIn(doc, action.part_id, { added: notes }) }, partId: action.part_id, count: notes.length }
+}
+// A phrase for the bars of a track, in the place of what they hold: the save
+// that the editor makes when the musician puts it there.
+function replacementDraft(doc, { revision, replaces, new_part, notes }) {
+  const track = editableTrackOf(doc, replaces.part_id), { channel } = track, { percussion } = instrumentOf(new_part)
+  if (percussion !== (channel === drumChannel)) {
+    throw new Error(percussion ? 'The bars to replace are not drums. Submit a MIDI program' : 'The bars to replace are drums. Submit percussion:true')
+  }
+  const cleared = clearing(track, replaces.start_tick, replaces.end_tick)
+  const removed = cleared.filter(([, left]) => !left).map(([note]) => note)
+  const changed = new Map(cleared.filter(([note, left]) => note && left).map(([note, left]) => [note, noteFields(left)]))
+  const after = cleared.filter(([note]) => !note).map(([, left]) => left)
+  return { save: { op: 'save', id: doc.id, revision, ...notesIn(doc, track.id, { added: [...after, ...notes].map(noteFields), changed, removed }) }, channel }
 }
 // The fields of a save that add, change and remove notes of one track. `changed`
 // holds each note with the one it becomes.
@@ -330,6 +347,11 @@ async function dispatch(action) {
         ({ revision }) => ({ id, revision, ...receipt }))
     }
     if (!['add_note', 'add_phrase', 'validate_phrase', 'apply_phrase'].includes(action.kind)) throw new Error('Unknown Studio action')
+    if (action.kind === 'validate_phrase' && action.replaces) {
+      const { save, channel } = replacementDraft(doc, action)
+      await run({ ...save, op: 'open' })
+      return { status: 'confirmed', result: { channel } }
+    }
     const { save, partId, count } = phraseDraft(doc, action)
     if (action.kind === 'validate_phrase') {
       const { channel } = (await run({ ...save, op: 'open' })).parts.find(part => part.id === partId)

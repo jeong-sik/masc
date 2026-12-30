@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { graphqlOperation } from '../../test-support/graphql-request'
+import type { ArtifactFormat } from '../../api/artifact-format'
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -41,7 +42,7 @@ async function settle() {
   for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((resolve) => setTimeout(resolve, 0))
 }
 
-function makeArtifactSummary(id: string, title: string, format: 'html' | 'markdown' = 'html') {
+function makeArtifactSummary(id: string, title: string, format: ArtifactFormat = 'html') {
   return {
     id,
     revision: 1,
@@ -1093,6 +1094,83 @@ describe('ArtifactsTab while the server changes what is open', () => {
     act(() => rereadMountedViews())
     await waitFor(() => expect(shown()).toContain('second body'))
     resetRouterForTests('/knowledge/artifacts')
+  })
+})
+
+describe('ArtifactsTab page that carries scripts', () => {
+  const artId = `artifact-${'8'.repeat(32)}`
+  let revision = 1
+  const page = () => `<!DOCTYPE html><html><head><title>t</title></head><body><p>판 ${revision}</p><script>document.title = 'ran'</script></body></html>`
+
+  async function open() {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input)
+      const artifact = { ...makeArtifactSummary(artId, 'Moving', 'html_with_scripts'), revision }
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [artifact], diagnostics: [] }))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact, content: page(), revisions: [] }))
+      }
+      return new Response(null, { status: 404 })
+    }))
+    const view = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    const frame = () => view.container.querySelector<HTMLIFrameElement>('iframe.kn-artifact-frame')
+    await waitFor(() => expect(frame()?.getAttribute('srcdoc')).toContain(`판 ${revision}`))
+    return { view, frame }
+  }
+
+  beforeEach(() => { revision = 1 })
+
+  it('opens still, runs when the reader starts it, and stops for the next revision', async () => {
+    const { view, frame } = await open()
+    expect(frame()!.getAttribute('sandbox')).toBe('')
+
+    fireEvent.click(view.getByRole('button', { name: '움직이기' }))
+    expect(frame()!.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame()!.getAttribute('srcdoc')).toBeNull()
+
+    // The same revision read again leaves the running page alone.
+    const running = frame()
+    act(() => rereadMountedViews())
+    await act(settle)
+    expect(frame()).toBe(running)
+
+    revision = 2
+    act(() => rereadMountedViews())
+    await waitFor(() => expect(frame()?.getAttribute('srcdoc')).toContain('판 2'))
+    expect(frame()!.getAttribute('sandbox')).toBe('')
+    expect(view.getByRole('button', { name: '움직이기' })).toBeTruthy()
+  })
+
+  it('saves a file whose scripts are turned off before anything else is read', async () => {
+    const saved: Blob[] = []
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn((blob: Blob) => { saved.push(blob); return 'blob:page' }),
+      revokeObjectURL: vi.fn(),
+    }))
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const { view } = await open()
+    fireEvent.click(view.getByRole('button', { name: '다운로드' }))
+
+    const file = new DOMParser().parseFromString(await saved[0]!.text(), 'text/html')
+    const first = file.head.firstElementChild!
+    expect(first.getAttribute('http-equiv')).toBe('Content-Security-Policy')
+    expect(first.getAttribute('content')).toBe("script-src 'none'")
+    expect(file.body.textContent).toContain('판 1')
+  })
+
+  it('is listed among the HTML artifacts', async () => {
+    const { view } = await open()
+    const filters = within(view.getByRole('group', { name: '산출물 형식 필터' }))
+    const rows = () => view.container.querySelectorAll('.kn-row-btn').length
+    await waitFor(() => expect(rows()).toBe(1))
+    fireEvent.click(filters.getByRole('button', { name: 'Markdown' }))
+    expect(rows()).toBe(0)
+    fireEvent.click(filters.getByRole('button', { name: 'HTML' }))
+    expect(rows()).toBe(1)
   })
 })
 

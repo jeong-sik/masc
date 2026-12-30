@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { openTab } from './theme-music-tabs.mjs'
 
 export async function checkPassages(page, app, dialog, pick, action, control, directory, size, reopen) {
-  await dialog.locator('[data-panel=passage]').click()
+  await openTab(dialog, 'passage')
   await pick('profile').selectOption('score-tab')
   await pick('beat').selectOption('0')
   const cursor = dialog.locator('.ms-gp-string:not(.is-target)')

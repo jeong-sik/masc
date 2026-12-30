@@ -42,8 +42,9 @@ val bind_ordinary_digest :
   Agent_core.Types.message list ->
   pending_ordinary_digest option
 (** [Some] only when exactly one fresh Outside_context message contains the
-    entire issued carrier or its exact fleet projection. A conversation message or replayed historical
-    context cannot establish fresh inclusion. *)
+    entire issued carrier or its exact Fleet projection. Saving the proof
+    requires the same projected messages. A conversation message, replayed
+    context or a known omission at serialization cannot attest fresh recall. *)
 
 type ordinary_digest =
   { captured_message_index : int
@@ -52,23 +53,25 @@ type ordinary_digest =
   ; facts : Keeper_memory_os_recall.ordinary_fact list
   }
 
-type automatic_world_recall =
-  { world_message_index : int
-  ; world_facts : Keeper_workspace_memory_host_recall.delivered_fact list
+(** Evidence in stored request snapshots. A recorded role describes what
+    was presented at the time. It confers no authority on a later turn. *)
+type world_use = For_current_decision | For_comparison
+
+type captured_world_fact =
+  { fact_id : string
+  ; revision : int
+  ; updated_seq : int
+  ; claim : string
+  ; selection_use : world_use option
   }
 
-type pending_world_recall
-
-val bind_world_recall :
-  system_text:string ->
-  Keeper_workspace_memory_host_recall.delivered_fact list ->
-  Agent_core.Types.message list ->
-  pending_world_recall option
-(** Bind a nonempty renderer-issued selection to the unique matching fresh
-    System context in the request's trailing carrier group. *)
+type automatic_world_recall =
+  { world_message_index : int
+  ; world_facts : captured_world_fact list
+  }
 
 val world_recall_fact_to_json :
-  include_details:bool -> Keeper_workspace_memory_host_recall.delivered_fact -> Yojson.Safe.t
+  include_details:bool -> captured_world_fact -> Yojson.Safe.t
 (** Details include the captured claim and the recorded selection use, if known. *)
 
 type t =
@@ -89,7 +92,7 @@ type t =
     (** [None] means this row has no exact evidence of fresh ordinary facts
         from an automatic digest. It makes no claim about historical replay. *)
   ; automatic_world_recall : automatic_world_recall option
-    (** Exact World facts from a fresh host System-context carrier. *)
+    (** World facts retained in the observed request, when present. *)
   ; system_prompt : Keeper_capture_row.artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -150,7 +153,6 @@ val write_best_effort :
   wire:Llm_provider.Request_wire_observer.observation ->
   reply_request_node_id:string option ->
   automatic_memory_digest:pending_ordinary_digest option ->
-  automatic_world_recall:pending_world_recall option ->
   system_prompt:string ->
   messages:Agent_core.Types.message list ->
   tools:Agent_core.Tool.t list ->
@@ -192,6 +194,14 @@ val read_reply_message_rows :
   Llm_provider.Request_wire_observer.message_rows option
 (** The serialized positions for a bound reply's exact archive. Missing or
     invalid supplemental evidence leaves the archive itself readable. *)
+
+val message_part_index : manifest -> int -> int
+(** Map a zero-based message ordinal to its part, accounting for the optional
+    system prompt. Tool schemas follow the messages. *)
+
+val reply_omits_messages : config:Workspace.config -> manifest -> parts:int list -> bool
+(** True only when valid serializer ancestry shows a requested message part
+    was omitted. Absent ancestry gives no evidence of actual transmission. *)
 
 val read_part :
   config:Workspace.config ->

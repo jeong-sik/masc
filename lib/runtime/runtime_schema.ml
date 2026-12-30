@@ -853,19 +853,17 @@ type system_one_route =
   | Decision_servers of system_one_destinations
 [@@deriving show, eq]
 
-(** The four independent uses of the System One decision protocol. *)
+(** Independent uses of the System One decision protocol. *)
 type system_one_job =
   | Board_attention
   | Context_review
   | Skill_applicability
-  | Workspace_memory_selection
 [@@deriving show, eq, enumerate]
 
 let system_one_job_key = function
   | Board_attention -> "board_attention"
   | Context_review -> "context_review"
   | Skill_applicability -> "skill_applicability"
-  | Workspace_memory_selection -> "workspace_memory_selection"
 ;;
 
 (** Only the workspace selects recipients. A [\[system_one.routes\]] entry
@@ -882,9 +880,6 @@ type system_one =
           comments always require a full judgment. *)
   ; context_review : bool
   ; skill_applicability : bool
-  ; workspace_memory_selection_enabled : bool
-      (** Independent opt-in to send current input/task context and shared-memory
-          interpretations/source details for host retrieval. Defaults to false. *)
   ; excluded_keepers : string list
   }
 [@@deriving show, eq]

@@ -712,13 +712,11 @@ let test_full_living_memory_circulation () =
   in
   let recall_turn_1 =
     Recall.render_demand_notice
-      ~memory_select_route:Unavailable
       ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id:"keeper-alpha" ~observed
   in
   let recall_turn_2 =
     Recall.render_demand_notice
-      ~memory_select_route:Unavailable
       ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id:"keeper-alpha" ~observed
   in
@@ -1738,11 +1736,6 @@ let test_world_reader_selection () =
     check bool "Keeper fails on blocked World" true
       ((Reader.handle ~keeper_name:"reader" ~base_path ~args:index).disposition =
        Tool_result.Failed Tool_result.Dependency_unavailable);
-    let evaluate ~state:_ ~questions:_ = fail "unavailable evidence reached evaluation" in
-    check bool "host recall reports the store failure" true
-      (Result.is_error
-         (Masc.Keeper_workspace_memory_host_recall.For_testing.collect_from_store
-            ~reads_keeper:(Fun.const true) ~base_path ~is_excluded:(Fun.const false) ~evaluate ~purpose:(`String "test")));
     List.iter (fun uri ->
       let open Yojson.Safe.Util in
       check int uri (-32603) (resource uri |> member "error" |> member "code" |> to_int))
@@ -1852,26 +1845,6 @@ let test_a_turn_reads_what_its_keeper_may_read () =
        check (pair bool bool) (view ^ ": the fleet still reads its own") (true, false)
          (tells ~keeper_name:"fleet-reader" args fleets, tells ~keeper_name:"fleet-reader" args own))
     [ "index"; "briefing" ];
-  (* Two ways in which nobody asks: the facts the host offers the turn, and the
-     index the Keeper's Librarian learns from. *)
-  let offered ~keeper_name =
-    let evaluate ~state:_ ~questions:_ =
-      Error (Masc.Keeper_workspace_memory_selection.Unavailable "nothing is judged here")
-    in
-    match
-      Masc.Keeper_workspace_memory_host_recall.For_testing.collect_from_store
-        ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of keeper_name)
-        ~base_path ~is_excluded:(Fun.const false) ~evaluate ~purpose:(`String "the harbour")
-    with
-    | Error detail -> fail detail
-    | Ok payload ->
-      let open Yojson.Safe.Util in
-      payload |> member "unresolved" |> to_list
-      |> List.map (fun row -> row |> member "id" |> to_string)
-  in
-  check (pair (list string) (list string)) "the host offers a turn what its Keeper may read"
-    ([ fleets_id ], [ own_id ])
-    (offered ~keeper_name:"fleet-reader", offered ~keeper_name:"personal");
   let index_tells ~keeper_name sentence =
     WM.read_index_snapshot_for_librarian
       ~reads_keeper:(Masc.Keeper_access.reads_in_turn_of keeper_name)

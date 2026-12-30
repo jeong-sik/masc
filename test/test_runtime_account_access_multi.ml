@@ -1004,38 +1004,43 @@ tools-support = false
 [system_one]
 context_review = true
 skill_applicability = true
-workspace_memory_selection_enabled = true
 [system_one.routes]
 board_attention = [{ endpoint = "http://127.0.0.1:%d/v1/systemone", model = "decision", api_key_env = %S }]
 skill_applicability = "advice"
+|} port port key_variable in
+          let review_route = Printf.sprintf {|
 context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", api_key_env = "MASC_TEST_D4C_NO_REVIEW_KEY" }]
-|} port port key_variable port in
-          let source = match Runtime_toml.parse_string text with
-            | Ok source -> source
-            | Error _ -> Alcotest.fail "System One fixture cannot load"
-          in
-          let revision = Runtime_config_projection.config_source_revision_of_text text in
-          let saved = Runtime.runtime_state () in
-          let lane, operator_lane, person_gates, health, op_gate =
+|} port in
+          let with_decision_settings text f =
+            let source = match Runtime_toml.parse_string text with
+              | Ok source -> source
+              | Error _ -> Alcotest.fail "System One fixture cannot load"
+            in
+            let revision = Runtime_config_projection.config_source_revision_of_text text in
+            let saved = Runtime.runtime_state () in
             with_env "MASC_TEST_D4C_NO_REVIEW_KEY" "" @@ fun () ->
-            with_env key_variable "test-key" (fun () ->
-              Runtime.publish_loaded_state { saved with source = Some (revision, source) };
-              Fun.protect
-                ~finally:(fun () -> Runtime.publish_loaded_state saved)
-                (fun () ->
-                  let module Decisions = Masc.System_one_config in
-                  let policy = Decisions.current () in
-                  ( Decisions.lane_destinations ~account_request:(turn alice ()) policy Board_attention
-                  , Decisions.lane_destinations ~account_request:Access.Operator_call policy Board_attention
-                  , [ ( "Person Board attention"
-                      , Decisions.for_keeper policy Board_attention ~keeper_id:"kp-alice" )
-                    ; ( "Person context review"
-                      , Decisions.for_keeper policy Context_review ~keeper_id:"kp-alice" )
-                    ; ( "Person skill advice through an order"
-                      , Decisions.for_keeper policy Skill_applicability ~keeper_id:"kp-alice" )
-                    ]
-                  , Server_system_one_health.health_json ()
-                  , Decisions.for_keeper policy Board_attention ~keeper_id:op_keeper_name )))
+            with_env key_variable "test-key" @@ fun () ->
+            Runtime.publish_loaded_state { saved with source = Some (revision, source) };
+            Fun.protect ~finally:(fun () -> Runtime.publish_loaded_state saved) f
+          in
+          let without_review_route =
+            with_decision_settings text Server_system_one_health.health_json
+          in
+          let lane, operator_lane, person_gates, health, op_gate =
+            with_decision_settings (text ^ review_route) (fun () ->
+              let module Decisions = Masc.System_one_config in
+              let policy = Decisions.current () in
+              ( Decisions.lane_destinations ~account_request:(turn alice ()) policy Board_attention
+              , Decisions.lane_destinations ~account_request:Access.Operator_call policy Board_attention
+              , [ ( "Person Board attention"
+                  , Decisions.for_keeper policy Board_attention ~keeper_id:"kp-alice" )
+                ; ( "Person context review"
+                  , Decisions.for_keeper policy Context_review ~keeper_id:"kp-alice" )
+                ; ( "Person skill advice through an order"
+                  , Decisions.for_keeper policy Skill_applicability ~keeper_id:"kp-alice" )
+                ]
+              , Server_system_one_health.health_json ()
+              , Decisions.for_keeper policy Board_attention ~keeper_id:op_keeper_name ))
           in
           List.iter
             (fun (label, destinations) ->
@@ -1065,13 +1070,15 @@ context_review = [{ endpoint = "http://127.0.0.1:%d/review", model = "review", a
                 | _ -> false)
              | _ -> false);
           let jobs = Yojson.Safe.Util.member "jobs" health in
-          let memory = Yojson.Safe.Util.member "workspace_memory_selection" jobs in
+          let unrouted =
+            Yojson.Safe.Util.(without_review_route |> member "jobs" |> member "context_review")
+          in
           Alcotest.(check (triple string string int))
             "an unrouted job has no recipients and does not ask for a key"
             ("unconfigured", "route_unconfigured", 0)
-            Yojson.Safe.Util.(memory |> member "kind" |> to_string,
-                              memory |> member "reason" |> to_string,
-                              memory |> member "destinations" |> to_list |> List.length);
+            Yojson.Safe.Util.(unrouted |> member "kind" |> to_string,
+                              unrouted |> member "reason" |> to_string,
+                              unrouted |> member "destinations" |> to_list |> List.length);
           Alcotest.(check string)
             "a working Board credential cannot make a separate review server available"
             "no_armed_destination"

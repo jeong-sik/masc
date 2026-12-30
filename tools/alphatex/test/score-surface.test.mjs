@@ -173,6 +173,39 @@ test('long rests and a held note scroll to the correct occurrence without measur
   }
 })
 
+test('an edit gives the score that a fresh layout gives, and keeps every row that looks the same', () => {
+  const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
+  const bars = 48, end = bars * 1920, pages = scorePages(song, end, 12)
+  const notes = Array.from({ length: bars * 8 }, (_, i) => note('n' + i, i * 240, 52 + i * 5 % 20, 240))
+  const draw = (notes, options, previous) => {
+    const chart = scoreLayout(score(notes, { song, pages, ...options }), 900, previous)
+    return { chart, rows: chart.visible(0, chart.height).rows }
+  }
+  const replace = (at, change) => notes.map((n, i) => i === at ? { ...n, ...change } : n)
+  const edits = {
+    pitch: [replace(200, { pitch: 53 })],
+    height: [replace(8, { pitch: 100 })],
+    velocity: [replace(200, { velocity: 20 })],
+    across: [replace(103, { duration: 960 })],
+    removed: [notes.toSpliced(200, 3)],
+    entry: [notes, { entry: { tick: 200 * 240, pitch: 96 } }],
+    fingering: [notes, { strings: new Map([['n200', 5]]) }],
+    key: [notes, { sections: [{ startTick: 0, endTick: end, tonic: 'E', scale: 'major' }] }],
+  }
+  for (const profile of ['score-tab', 'score', 'tab', 'numbered', 'slash']) {
+    const before = draw(notes, { profile })
+    for (const [name, [edited, options]] of Object.entries(edits)) {
+      const fresh = draw(edited, { profile, ...options }), after = draw(edited, { profile, ...options }, before.chart)
+      assert.deepEqual(after.rows, fresh.rows, profile + ' ' + name)
+      assert.equal(after.chart.height, fresh.chart.height)
+      const back = draw(notes, { profile }, after.chart)
+      assert.deepEqual(back.rows, before.rows, profile + ' ' + name + ' undone')
+    }
+    const kept = new Set(before.rows), { rows } = draw(edits.pitch[0], { profile }, before.chart)
+    assert.deepEqual(rows.filter(row => !kept.has(row)).map(row => row.bars.some(bar => bar.bar === 26)), [true], profile)
+  }
+})
+
 test('the numbered view measures a held note again after a section key changes its octave dots', () => {
   const song = { ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
   const pageTicks = 12 * 1920, end = pageTicks * 9
@@ -308,11 +341,12 @@ test('a relative drag keeps human timing and all selected intervals, with TAB mo
   const page = scorePage(state, 1200)
   const start = { part: 'tab', note: a, notes: [a, b], time: 21, string: 1 }
   assert.deepEqual(scoreMove(page, state, start, { time: 154, string: 2 }), { tick: 120, pitch: -5, string: 2 })
-  const staff = { ...start, part: 'staff', pitch: a.pitch }
-  assert.deepEqual(scoreMove(page, state, staff, { part: 'staff', time: -180, pitch: 67 }), { tick: -21, pitch: 2 })
+  const { degree } = page.written(a), [bar] = page.rows[0].bars
+  const staff = { ...start, part: 'staff', degree }
+  assert.deepEqual(scoreMove(page, state, staff, { part: 'staff', time: -180, degree: degree + 1, bar }), { tick: -21, pitch: 2 })
   // The head would fit by itself but its partner is already at the top.
   assert.equal(scoreMove(page, state, { ...staff, notes: [a, note('top', 40, 127)] },
-    { part: 'staff', time: 21, pitch: 67 }).pitch, 0)
+    { part: 'staff', time: 21, degree: degree + 1, bar }).pitch, 0)
 })
 
 test('drum keys are reachable on their own staff and never acquire guitar fret numbers', () => {

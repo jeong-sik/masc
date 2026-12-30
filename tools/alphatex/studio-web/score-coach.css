@@ -1,21 +1,12 @@
 .music-studio .ms-score-coach {
   flex: none;
   min-width: 0;
-  border-block-end: 1px solid var(--line-2);
   background: var(--bg-1);
   color: var(--fg-2);
   font-size: 12px;
 }
 
-.music-studio .ms-score-coach > summary {
-  display: list-item;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 0;
-  background: var(--bg-2);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
+.music-studio .ms-score-coach > summary { overflow-wrap: anywhere }
 
 .ms-score-coach [data-coach=scope] {
   font-weight: 400;

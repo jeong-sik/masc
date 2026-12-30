@@ -68,14 +68,23 @@ const CodexStartSchema = Schema.Literal(
   'ephemeral_thread', 'no_saved_thread', 'no_settled_thread', 'recovery_restart', 'binding_changed',
 )
 export type CodexStart = Schema.Schema.Type<typeof CodexStartSchema>
+const DeliveredBlocks = Schema.Array(Schema.Struct({
+  id: PromptBlockIdSchema,
+  action: Schema.Literal('whole', 'partial', 'held'),
+})).pipe(Schema.filter(blocks => new Set(blocks.map(b => b.id)).size === blocks.length))
+
 const CodexResumeSchema = Schema.Struct({
   system_refresh: Schema.Literal('none', 'observations', 'full'),
-  blocks: Schema.Array(Schema.Struct({
-    id: PromptBlockIdSchema,
-    action: Schema.Literal('whole', 'partial', 'held'),
-  })).pipe(Schema.filter(blocks => new Set(blocks.map(b => b.id)).size === blocks.length)),
+  blocks: DeliveredBlocks,
 })
 export type CodexResume = Schema.Schema.Type<typeof CodexResumeSchema>
+
+const ClaudeDeliverySchema = Schema.Union(
+  Schema.Struct({ mode: Schema.Literal('start', 'start_unsaved'), compacted: Schema.Boolean }),
+  Schema.Struct({ mode: Schema.Literal('resume'), blocks: DeliveredBlocks, compacted: Schema.Boolean }),
+)
+export type ClaudeDelivery = Schema.Schema.Type<typeof ClaudeDeliverySchema>
+const decodeClaudeDelivery = Schema.decodeUnknownResult(ClaudeDeliverySchema, { onExcessProperty: 'error' })
 
 // A client's resolved delta or a single attempt's complete request sum.
 // No raw conversation counter is used as a denominator.
@@ -85,7 +94,11 @@ const ClientCacheSchema = Schema.Union(
     state: Schema.Literal('unresolved'),
     reason: Schema.Literal('baseline_missing', 'counter_regressed', 'invalid_observation', 'scope_unavailable'),
   }),
-  Schema.Struct({ ...settled, scope: Schema.Literal('client_turn') }),
+  Schema.Struct({
+    ...settled,
+    scope: Schema.Literal('client_turn'),
+    claude_code_delivery: Schema.optional(ClaudeDeliverySchema),
+  }),
   // A resume and an older record with no position carry no start decision.
   Schema.Struct({
     ...settled,
@@ -130,15 +143,22 @@ function decodedCache(client: unknown, requests: unknown): CacheFields {
   if (requests === undefined) {
     // A start, a resume and an older row with no position are distinct.
     // Discard conflicting or unknown receipts without relaxing count validation.
-    const hasReceipt = isRecord(client) && ('codex_start' in client || 'codex_resume' in client)
-    const conflict = hasReceipt && 'codex_resume' in client
-      && (client.position !== 'resumed' || 'codex_start' in client)
+    const hasReceipt = isRecord(client)
+      && ('codex_start' in client || 'codex_resume' in client || 'claude_code_delivery' in client)
+    const conflict = hasReceipt && (
+      ('claude_code_delivery' in client && (client.scope !== 'client_turn' || 'position' in client
+        || 'codex_start' in client || 'codex_resume' in client
+        || !decodeClaudeDelivery(client.claude_code_delivery).ok))
+      || ('codex_resume' in client && (client.position !== 'resumed' || 'codex_start' in client))
+    )
     if (!conflict) {
       const result = decodeClientCache(client)
       if (result.ok) return { client_cache: result.value }
     }
     if (hasReceipt) {
-      const counts = decodeClientCache({ ...client, codex_start: undefined, codex_resume: undefined })
+      const counts = decodeClientCache({
+        ...client, codex_start: undefined, codex_resume: undefined, claude_code_delivery: undefined,
+      })
       if (counts.ok) return { client_cache: counts.value }
     }
   } else if (client === undefined) {

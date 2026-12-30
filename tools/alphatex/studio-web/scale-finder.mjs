@@ -1,5 +1,6 @@
 import { drumChannel, fretsOf, scaleNames, scaleOf } from './harmony.mjs'
 import { steps } from './scale-formula.mjs'
+import { scaleLabel } from './scale-names.mjs'
 
 const octave = steps.length
 const middleC = 60
@@ -11,7 +12,7 @@ const korean = new Map([
   ['pentatonic', '펜타토닉 오음음계'], ['blues', '블루스'], ['whole tone', '온음음계 홀톤'], ['altered', '얼터드'],
 ])
 const search = scaleNames.map(name => ({
-  name, words: [name, ...[...korean].filter(([key]) => name.includes(key)).map(([, label]) => label)].join(' '),
+  name, words: [name, scaleLabel(name), ...[...korean].filter(([key]) => name.includes(key)).map(([, label]) => label)].join(' '),
 }))
 
 export function scaleCounts(tracks, range) {

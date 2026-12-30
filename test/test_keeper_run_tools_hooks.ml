@@ -64,30 +64,23 @@ let test_request_projection_distinguishes_loadable_and_suppressed_reader () =
       ~name:"keeper_workspace_memory_read" with
     | Direct -> "direct" | Discoverable -> "discoverable" | Unavailable -> "unavailable" in
   List.iter (fun turn_kind ->
-    let recalls = ref 0 in
     let prepare ?(post_tool_round = false) ~loader_alive tools =
       fst (Masc.Keeper_run_tools_hooks.prepare_request_dynamic_context
         ~meta ~turn_kind ~system_prompt:"system" ~user_message:"current purpose"
         ~post_tool_round ~dynamic_context:"provisional"
         ~dynamic_context_for_tools:(Some (fun access ->
           Masc.Keeper_context_layers.unattributed Unprojected_input (project access)))
-        ~host_recall:(fun ~context ->
-          incr recalls;
-          check string "host sees the projected request context" "unavailable" context;
-          " + source-scoped host evidence")
         ~deferred_names:["keeper_workspace_memory_read"] ~loader_alive tools)
       |> Masc.Keeper_context_layers.text in
     check string "reader remains directly callable" "direct" (prepare ~loader_alive:false [reader]);
     check string "live loader can obtain allowed deferred reader" "discoverable"
       (prepare ~loader_alive:true [loader]);
-    check string "tool suppression cannot be bypassed by a defer declaration" "unavailable + source-scoped host evidence"
+    check string "tool suppression cannot be bypassed by a defer declaration" "unavailable"
       (prepare ~loader_alive:true []);
-    check string "missing loader agent cannot promise discovery" "unavailable + source-scoped host evidence"
+    check string "missing loader agent cannot promise discovery" "unavailable"
       (prepare ~loader_alive:false [loader]);
-    check int "host runs only for the two unavailable surfaces" 2 !recalls;
     check string "tool result rounds retain their existing context" "provisional"
-      (prepare ~post_tool_round:true ~loader_alive:false []);
-    check int "post-tool round does not rerun host retrieval" 2 !recalls) [Turn_record.Direct; Autonomous]
+      (prepare ~post_tool_round:true ~loader_alive:false [])) [Turn_record.Direct; Autonomous]
 ;;
 
 let test_actual_projection_partition_and_stale_proof () =
@@ -104,12 +97,9 @@ let test_actual_projection_partition_and_stale_proof () =
   let rendered, _ = Masc.Keeper_run_tools_hooks.prepare_request_dynamic_context
       ~meta ~turn_kind:Turn_record.Autonomous ~system_prompt:"system" ~user_message:"goal"
       ~post_tool_round:false ~dynamic_context:"stale preview"
-      ~dynamic_context_for_tools:(Some project)
-      ~host_recall:(fun ~context ->
-        check string "host consumes the actual projection" "한글 actual" context;
-        "\nHOST") [] in
+      ~dynamic_context_for_tools:(Some project) [] in
   check int "actual renderer runs once" 1 !calls;
-  check string "suffix preserves the exact output" "한글 actual\nHOST" (L.text rendered);
+  check string "preserves the exact projection" "한글 actual" (L.text rendered);
   let issue document text =
     A.assemble ~dynamic_context_partition:(Some document)
       ~existing_extra_system_context:(Some "")
@@ -120,9 +110,7 @@ let test_actual_projection_partition_and_stale_proof () =
   check string "actual rendered value is issuer-bound" "verified"
     (member "status" verified |> to_string);
   let spans = verified |> member "partition" |> member "spans" |> to_list in
-  check int "host suffix has its own source span" 2 (List.length spans);
-  check string "suffix is explicitly unattributed" "host_workspace_recall"
-    (List.nth spans 1 |> member "source" |> member "reason" |> to_string);
+  check int "the projected layer accounts for the whole context" 1 (List.length spans);
   check string "stale callback proof cannot certify new text" "unavailable"
     (issue rendered "other request" |> member "status" |> to_string)
 ;;
@@ -193,17 +181,7 @@ let test_prompt_metrics_follow_request_tool_projection () =
   check_metric unavailable;
   let _, emit = prepare ~turn_kind:Turn_record.Direct [reader] in
   emit ();
-  check_metric unavailable;
-  let extended, emit = Masc.Keeper_run_tools_hooks.prepare_request_dynamic_context
-    ~meta ~turn_kind:Turn_record.Autonomous ~system_prompt ~user_message ~post_tool_round:false
-    ~dynamic_context:"provisional" ~dynamic_context_for_tools:(Some (fun access ->
-          Masc.Keeper_context_layers.unattributed Unprojected_input (project access)))
-    ~host_recall:(fun ~context:_ -> "\nHOST_SELECTED_EVIDENCE") [] in
-  let extended = Masc.Keeper_context_layers.text extended in
-  emit ();
-  check_metric extended;
-  check bool "host evidence is included in the measured request" true
-    (String_util.contains_substring extended "HOST_SELECTED_EVIDENCE")
+  check_metric unavailable
 ;;
 
 let rec mkdir_partition_path path =

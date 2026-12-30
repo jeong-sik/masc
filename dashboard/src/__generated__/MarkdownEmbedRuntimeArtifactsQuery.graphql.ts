@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<515bece236150976469af2a0c2bd18b7>>
+ * @generated SignedSource<<b17ebb9bce7e86ae96ecbe321c43dcc0>>
  * @relayHash c844ae6b13afcd70a5ed5b1673515ec1
  * @lightSyntaxTransform
  */
@@ -11,7 +11,7 @@
 // @relayRequestID ff8771dd0b09babc140568b79d897f94acd8ee8a316c455bf70bf3dd5847a143
 
 import { ConcreteRequest } from 'relay-runtime';
-export type PublishedArtifactFormat = "HTML" | "MARKDOWN" | "%future added value";
+export type PublishedArtifactFormat = "HTML" | "HTML_WITH_SCRIPTS" | "MARKDOWN" | "%future added value";
 export type MarkdownEmbedRuntimeArtifactsQuery$variables = Record<PropertyKey, never>;
 export type MarkdownEmbedRuntimeArtifactsQuery$data = {
   readonly publishedArtifacts: {

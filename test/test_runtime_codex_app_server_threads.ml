@@ -398,7 +398,7 @@ let test_keeper_context_lifecycle_three_settled_turns () =
       | Error error -> fail (Agent_core.Error.to_string error)
       | Ok result ->
         check int "actual session advances through settled turns" ordinal result.turns;
-        (match ordinal, (Option.get result.runtime_observation).codex_session with
+        (match ordinal, (Option.get result.runtime_observation).client_session with
          | 1, Some (Codex_start _) -> ()
          | (2 | 3), Some (Codex_resume receipt) ->
            check bool "only the changed memory goes out on the third wire" true
@@ -616,7 +616,7 @@ let test_keeper_starts_fresh_on_changed_tool_surface ~description_only () =
              | Error error -> fail (Agent_core.Error.to_string error)
              | Ok result ->
                check bool "a first turn has no saved session" true
-                 ((Option.get result.runtime_observation).codex_session
+                 ((Option.get result.runtime_observation).client_session
                   = Some (Runtime_observation.Codex_start No_saved_thread)));
             (* Equal tool counts, names and byte lengths cannot decide
                whether the stored session still has the right definitions. *)
@@ -635,7 +635,7 @@ let test_keeper_starts_fresh_on_changed_tool_surface ~description_only () =
                   ^ Agent_core.Error.to_string error)
              | Ok result ->
                check bool "the original plan would have resumed before the binding check" true
-                 ((Option.get result.runtime_observation).codex_session
+                 ((Option.get result.runtime_observation).client_session
                   = Some (Runtime_observation.Codex_start Binding_changed)));
             (* The store is where resume-versus-fresh is visible: a resumed
                session would carry ordinal 2 and the previous settlement. *)

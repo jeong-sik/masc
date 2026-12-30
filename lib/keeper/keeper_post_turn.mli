@@ -3,9 +3,8 @@
     Orchestrates the end-of-turn checkpoint pipeline.
 
     This module owns only the checkpoint/lineage tail of a keeper turn.
-    Current-memory selection runs in
-    [Keeper_agent_run_post_turn_memory]; task learning remains in
-    [Workspace_task].
+    [Keeper_agent_run_post_turn_memory] signals completed history to
+    the Librarian. Task learning remains in [Workspace_task].
 
     Extracted from Keeper_context_runtime as part of #4955 god-file split. *)
 

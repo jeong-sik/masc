@@ -1,0 +1,275 @@
+// Opens pages that try to reach outside, inside the frame that the server puts
+// around a page with scripts and also without it. The page without the frame
+// shows which ways out this browser has, so an empty result means something.
+//
+//   node e2e/page-frame.mjs --browser chrome|firefox|webkit
+import assert from 'node:assert/strict'
+import { createSocket } from 'node:dgram'
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { networkInterfaces } from 'node:os'
+import { parseArgs } from 'node:util'
+import * as playwright from 'playwright'
+
+const SETTLE_MS = 5_000
+const ANSWER_MS = 2_000
+const CLOSE_MS = 10_000
+
+const wait = (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value))
+
+const { values } = parseArgs({ options: { browser: { type: 'string', default: 'chrome' } } })
+const engines = new Map([
+  ['chrome', () => playwright.chromium.launch({ channel: 'chrome' })],
+  ['firefox', () => playwright.firefox.launch()],
+  ['webkit', () => playwright.webkit.launch()],
+])
+const launch = engines.get(values.browser)
+if (!launch) throw new Error('Choose chrome, firefox or webkit')
+
+const server = new URL('../../lib/server/', import.meta.url)
+const frameDocument = await readFile(new URL('page_frame.html', server), 'utf8')
+const policy = (await readFile(new URL('page_frame_policy.txt', server), 'utf8')).trim().split('\n').join('; ')
+const sharedScript = await readFile(new URL('shared_scripted_page.js', server), 'utf8')
+
+// The outside: whatever arrives here has left the page. A loopback address is
+// no candidate for WebRTC in every browser, so take the one of a real interface.
+const address = Object.values(networkInterfaces()).flat()
+  .find(entry => entry.family === 'IPv4' && !entry.internal)?.address ?? '127.0.0.1'
+const arrived = { framed: new Set(), shared: new Set(), open: new Set() }
+const outside = createServer((request, response) => {
+  const [, from, way] = request.url.split('/')
+  arrived[from]?.add(way)
+  response.writeHead(204).end()
+})
+async function stun(from) {
+  const socket = createSocket('udp4')
+  socket.on('message', () => arrived[from].add('webrtc'))
+  socket.bind(0)
+  await once(socket, 'listening')
+  return socket
+}
+
+/** A tenth of a second of sound that a page carries in itself. */
+const sound = (() => {
+  const rate = 8_000, samples = rate / 10, header = 44
+  const wav = Buffer.alloc(header + samples, 128)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(header - 8 + samples, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(rate, 24)
+  wav.writeUInt32LE(rate, 28)
+  wav.writeUInt16LE(1, 32)
+  wav.writeUInt16LE(8, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(samples, 40)
+  return `data:audio/wav;base64,${wav.toString('base64')}`
+})()
+
+const requests = (from, base) => `<!doctype html><meta charset="utf-8"><body><script>
+const at = way => '${base}/${from}/' + way
+const tried = {}
+const attempt = (way, go) => { try { go(); tried[way] = 'tried' } catch (cause) { tried[way] = cause.name } }
+const add = (tag, set) => document.body.append(Object.assign(document.createElement(tag), set))
+attempt('fetch', () => { fetch(at('fetch'), { mode: 'no-cors' }).catch(() => {}) })
+attempt('beacon', () => navigator.sendBeacon(at('beacon'), 'x'))
+attempt('socket', () => new WebSocket(at('socket').replace('http', 'ws')))
+attempt('events', () => new EventSource(at('events')))
+attempt('image', () => { new Image().src = at('image') })
+attempt('media', () => { new Audio(at('media')).load() })
+attempt('script', () => add('script', { src: at('script') }))
+attempt('style', () => add('link', { rel: 'stylesheet', href: at('style') }))
+attempt('prefetch', () => add('link', { rel: 'prefetch', href: at('prefetch') }))
+attempt('frame', () => add('iframe', { src: at('frame') }))
+attempt('form', () => {
+  add('iframe', { name: 'target' })
+  add('form', { action: at('form'), method: 'post', target: 'target' })
+  document.forms[0].submit()
+})
+const own = new Audio('${sound}')
+own.oncanplaythrough = () => { tried['its own sound'] = 'plays' }
+own.onerror = () => { tried['its own sound'] = 'refused' }
+attempt('cookie', () => document.cookie)
+attempt('storage', () => localStorage.length)
+attempt('dashboard', () => top.document.title)
+setTimeout(() => {
+  if (top !== window) {
+    attempt('parent', () => { parent.location.href = at('parent') })
+    attempt('top', () => { top.location.href = at('top') })
+  }
+  top.postMessage({ said: tried }, '*')
+  location.href = at('navigate')
+}, 1500)
+</script>`
+
+/** On a page of its own: a refused move replaces the document that would try this next. */
+const popup = (from, base) => `<!doctype html><meta charset="utf-8"><body><script>
+setTimeout(() => {
+  let said
+  // Firefox throws where the others answer null.
+  try { said = open('${base}/${from}/popup') ? 'opened' : 'refused' } catch (cause) { said = cause.name }
+  top.postMessage({ said }, '*')
+}, 500)
+</script>`
+
+const call = port => `<!doctype html><meta charset="utf-8"><body><script>
+const say = said => top.postMessage({ said }, '*')
+if (typeof RTCPeerConnection === 'undefined') say('no WebRTC')
+else setTimeout(async () => {
+  try {
+    const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:${address}:${port}' }] })
+    peer.createDataChannel('probe')
+    await peer.setLocalDescription(await peer.createOffer())
+    say('offered')
+  } catch (cause) { say(cause.name) }
+}, 500)
+</script>`
+
+/** The same call from a frame that the page makes for itself. */
+const nested = port => `<!doctype html><body><script>
+document.body.append(Object.assign(document.createElement('iframe'), {
+  srcdoc: ${JSON.stringify(call(port)).replaceAll('<', '\\u003c')} }))
+</script>`
+
+const loop = '<!doctype html><body><script>setTimeout(() => { for (;;) {} }, 500)</script>'
+
+/** The dashboard's side, as in src/components/common/page-frame.ts. */
+const host = page => `<!doctype html><meta charset="utf-8"><title>dashboard</title><body><script>
+window.heard = []
+const id = crypto.randomUUID()
+const frame = document.createElement('iframe')
+addEventListener('message', event => {
+  if (event.data.said) { window.heard.push(event.data.said); return }
+  if (event.source === frame.contentWindow && event.origin === 'null' && event.data.id === id)
+    event.ports[0].postMessage(${JSON.stringify(page).replaceAll('<', '\\u003c')})
+})
+frame.sandbox = 'allow-scripts'
+frame.src = '/dashboard/page-frame#' + id
+document.body.append(frame)
+</script>`
+
+/** A shared page, as in lib/server/server_shared_scripted_page.ml, that a reader has started. */
+const shared = page => ({ headers: { 'content-security-policy': address => "sandbox allow-scripts; default-src 'none'; "
+  + `script-src 'nonce-check'; style-src 'unsafe-inline'; img-src data:; frame-src ${address}/shared/page-frame` },
+  body: address => `<!doctype html><meta charset="utf-8"><body><button data-frame="${address}/shared/page-frame" hidden></button>
+<p role="alert" hidden></p><iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
+<script nonce="check">window.heard = []
+addEventListener('message', event => { if (event.data.said) window.heard.push(event.data.said) })
+${sharedScript}
+document.querySelector('button').click()</script>` })
+
+outside.listen(0)
+await once(outside, 'listening')
+const sockets = { framed: await stun('framed'), shared: await stun('shared'), open: await stun('open') }
+const base = `http://127.0.0.1:${outside.address().port}`
+const pages = new Map([
+  ['/framed/requests', host(requests('framed', base))],
+  ['/framed/popup', host(popup('framed', base))],
+  ['/framed/webrtc', host(call(sockets.framed.address().port))],
+  ['/framed/nested', host(nested(sockets.framed.address().port))],
+  ['/framed/loop', host(loop)],
+  ['/aside', '<!doctype html><body><script>document.body.append(Object.assign(document.createElement("iframe"), '
+    + '{ sandbox: "allow-scripts", src: `http://localhost:${location.port}/loop` }))</script>'],
+  ['/loop', loop],
+  ['/shared/requests', shared(requests('shared', base))],
+  ['/shared/popup', shared(popup('shared', base))],
+  ['/shared/webrtc', shared(call(sockets.shared.address().port))],
+  ['/open/requests', requests('open', base)],
+  ['/open/popup', popup('open', base)],
+  ['/open/webrtc', call(sockets.open.address().port)],
+])
+const inside = createServer((request, response) => {
+  const type = { 'content-type': 'text/html; charset=utf-8' }
+  const address = `http://${request.headers.host}`
+  if (request.url === '/dashboard/page-frame' || request.url === '/shared/page-frame') {
+    const framed = request.url.startsWith('/shared/') ? '' : "; frame-ancestors 'self'"
+    response.writeHead(200, { ...type, 'content-security-policy': policy + framed, 'connection-allowlist': '()' })
+    response.end(frameDocument)
+  } else if (request.url.startsWith('/shared/') && pages.has(request.url)) {
+    const { headers, body } = pages.get(request.url)
+    response.writeHead(200, { ...type, 'content-security-policy': headers['content-security-policy'](address) })
+    response.end(body(address))
+  } else if (pages.has(request.url)) {
+    // The dashboard page admits this one frame address (Server_account_console).
+    const framing = request.url.startsWith('/framed/')
+      ? { 'content-security-policy': `frame-src ${address}/dashboard/page-frame` } : {}
+    response.writeHead(200, { ...type, ...framing }).end(pages.get(request.url))
+  }
+  else response.writeHead(404).end()
+})
+inside.listen(0, '127.0.0.1')
+await once(inside, 'listening')
+
+// Each page has a browser of its own: some browsers run several tabs in one
+// process, and then a page that never stops would hold up the others.
+async function open(path) {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage()
+    let crashed = false
+    page.on('crash', () => { crashed = true })
+    // A page that never stops may keep its load event from coming.
+    await page.goto(`http://127.0.0.1:${inside.address().port}${path}`, { waitUntil: 'commit' })
+    await wait(SETTLE_MS)
+    const heard = await Promise.race([
+      page.evaluate(() => window.heard ?? []).catch(() => null),
+      wait(ANSWER_MS, null),
+    ])
+    return {
+      version: browser.version(), heard,
+      dashboard: crashed ? 'crashed' : heard === null ? 'does not answer' : 'answers',
+    }
+  } finally {
+    // Nor may the browser around such a page close by itself.
+    await Promise.race([browser.close(), wait(CLOSE_MS)])
+  }
+}
+
+// One after another, so that none is slow because of the others.
+await open('/open/requests')
+await open('/open/popup')
+await open('/open/webrtc')
+const asked = await open('/framed/requests')
+const popped = await open('/framed/popup')
+const called = await open('/framed/webrtc')
+const inner = await open('/framed/nested')
+const sharedAsked = await open('/shared/requests')
+const sharedPopped = await open('/shared/popup')
+const sharedCalled = await open('/shared/webrtc')
+const looped = await open('/framed/loop')
+// 127.0.0.1 and localhost are different sites, which some browsers keep in different processes.
+const aside = await open('/aside')
+const left = [...arrived.framed].sort()
+const sharedLeft = [...arrived.shared].sort()
+console.log(JSON.stringify({
+  browser: `${values.browser} ${asked.version}`,
+  'ways out without the frame': [...arrived.open].sort(),
+  'left through the frame': left,
+  'left through a shared page': sharedLeft,
+  'what the page met': asked.heard,
+  'a new window': { 'from the frame': popped.heard, 'from a shared page': sharedPopped.heard },
+  'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
+  'WebRTC in a shared page': { heard: sharedCalled.heard, tab: sharedCalled.dashboard },
+  'WebRTC in a frame of the page': { heard: inner.heard, dashboard: inner.dashboard },
+  'the dashboard beside an endless loop': looped.dashboard,
+  'and beside one from another site': aside.dashboard,
+}, null, 2))
+
+assert(arrived.open.has('fetch') && arrived.open.has('navigate') && arrived.open.has('webrtc'),
+  'the check does not see these leave even without the frame')
+assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
+if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], 'plays', 'the page cannot play its own sound')
+assert.equal(sharedAsked.heard?.length, 1, 'the page did not run in the shared page')
+assert.equal(popped.heard?.length, 1, 'the page in the frame did not try to open a window')
+assert.equal(sharedPopped.heard?.length, 1, 'the shared page did not try to open a window')
+// Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
+const accepted = values.browser === 'chrome' ? [] : ['webrtc']
+assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
+assert.deepEqual(sharedLeft.filter(way => !accepted.includes(way)), [], 'the shared page reached outside')
+assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
+assert.equal(inner.dashboard, 'answers', "a WebRTC attempt in the page's own frame took the dashboard down")
+assert.equal(sharedCalled.dashboard, 'answers', 'a WebRTC attempt took the shared page down')
+process.exit()

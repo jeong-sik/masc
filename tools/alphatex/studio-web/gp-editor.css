@@ -89,6 +89,10 @@
   background:var(--bg-2); padding:4px 8px; gap:4px; border-bottom:1px solid var(--line-1);
   min-width:0; flex-wrap:nowrap; overflow:auto;
 }
+.ms-gp-main nav[data-gp=tabs]:has(> [data-gp=moreTabs][aria-expanded=true]) { flex-wrap:wrap }
+.ms-gp-main nav[data-gp=tabs]:has(> [data-gp=moreTabs][aria-expanded=false]) > [data-more]:not([aria-pressed=true]) { display:none }
+/* The row of tabs scrolls on a phone. Its last button stays in reach. */
+.ms-gp-main nav[data-gp=tabs] > [data-gp=moreTabs] { color:var(--fg-2); border-color:var(--line-2); position:sticky; inset-inline-end:0 }
 .ms-gp-editor :is(nav,.ms-gp-flags) button { border-color:transparent; flex:auto; white-space:nowrap }
 .ms-gp-editor button[aria-pressed=true] { color:var(--brass-1); background:var(--brass-soft); border-color:var(--brass-border) }
 .ms-gp-main > aside > section { min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable }

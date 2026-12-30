@@ -60,6 +60,10 @@ test('auditions a saved range with the entering guitar, exact tempo changes and 
     assert(heard[1].midi.notes.some(n => n.channel === 1 && n.pitch === 40 && n.start === 1 && n.duration === 69))
     assert(heard[1].midi.events.some(event => event.bytes?.[0] === 0xc1 && event.bytes[1] === 34))
     assert.deepEqual([heard[1].wish.repeat, heard[1].tick], [{ startTick: 0, endTick: 70 }, 0])
+    // In the place of its source it has the sound of the source, which is silent.
+    assert.equal(await audition.play({ song, proposal, proposed: true, sound: { program: 29 } }), true)
+    assert.deepEqual(heard.at(-1).midi.notes.map(n => [n.channel, n.pitch]), [[1, 40]])
+    assert(heard.at(-1).midi.events.some(event => event.bytes?.[0] === 0xc1 && event.bytes[1] === 29))
     // A request whose source is a Cubase audio track names no MIDI track;
     // the song and a drum proposal still play.
     const { part_id: _source, ...fromAudio } = proposal
@@ -71,6 +75,33 @@ test('auditions a saved range with the entering guitar, exact tempo changes and 
     stop.abort()
     assert.deepEqual([players, stops], [1, before + 1])
     assert.equal((await studioCommand(root, { op: 'open', id: song.id })).revision, song.revision)
+  } finally {
+    stop.abort()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('hears new drums in the place of the drums of the file, which share their channel', async () => {
+  const stop = new AbortController(), heard = []
+  const audition = proposalAudition({ signal: stop.signal, createPlayer: listener => ({ stop() {}, close() {}, async play(make) {
+    heard.push(midiSourcePattern(importMidiSource(await make())))
+    listener.began()
+  } }) }, error => assert.fail(error))
+  const ch = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+  const root = await mkdtemp(join(tmpdir(), 'studio-audition-'))
+  try {
+    const original = Buffer.from(await encodeMidiFile({ division: 480, tracks: [
+      [ch(0, 0x90, 60, 80), ch(960, 0x80, 60, 0), { tick: 960, kind: 'meta', type: 0x2f, data: [] }],
+      [ch(0, 0x99, 38, 90), ch(240, 0x89, 38, 0), ch(480, 0x99, 38, 90), ch(720, 0x89, 38, 0), { tick: 960, kind: 'meta', type: 0x2f, data: [] }],
+    ] }))
+    const song = await studioCommand(root, { op: 'import', name: 'Beat.mid', data: original.toString('base64') })
+    const drums = song.tracks.find(track => track.channel === 9)
+    const proposal = { project_id: song.id, expected_revision: song.revision, part_id: drums.id, replace: true, start_tick: 0, end_tick: 960,
+      new_part: { name: 'Beat', percussion: true }, channel: 9, notes: [{ tick: 120, duration: 480, pitch: 38, velocity: 70 }] }
+    assert.equal(await audition.play({ song, proposal, proposed: true, sound: { program: 0 } }), true)
+    assert.deepEqual(heard[0].notes.map(n => [n.channel, n.pitch, n.start, n.duration]).sort((a, b) => a[0] - b[0]), [[0, 60, 0, 960], [9, 38, 120, 480]])
+    assert.equal(await audition.play({ song, proposal, proposed: false }), true)
+    assert.deepEqual(heard[1].notes.filter(n => n.channel === 9).map(n => n.start), [0, 480])
   } finally {
     stop.abort()
     await rm(root, { recursive: true, force: true })

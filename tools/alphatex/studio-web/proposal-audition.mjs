@@ -51,25 +51,29 @@ export function proposalAudition(bridge, failed) {
     player.stop()
     settle()?.resolve(false)
   }
-  async function play({ song, proposal, proposed, audibleTracks: mix }) {
+  // With the `sound` of its source, a proposal is heard in the place of the source.
+  async function play({ song, proposal, proposed, sound, audibleTracks: mix }) {
     stop()
     if (bridge.signal.aborted) return false
     if (song.id !== proposal.project_id || song.revision !== proposal.expected_revision)
       throw new Error('편곡 요청을 만들 때의 저장본을 여세요.')
-    let parts = song.parts
+    // What is heard in the place of its source has the source's channel to itself.
+    const staying = tracks => proposed && sound ? tracks.filter(track => track.id !== proposal.part_id) : tracks
+    let parts = staying(song.parts)
     // Always include the selected source and keep the song's other audible
     // tracks. The candidate is transient and must be audible even in solo.
-    const all = [...parts, ...song.tracks], soloed = all.some(track => track.solo)
+    const all = [...song.parts, ...song.tracks], soloed = all.some(track => track.solo)
     const audibleTracks = new Set(mix ?? all.filter(track => !track.muted && (!soloed || track.solo)).map(track => track.id))
     // An audio track of a Cubase project is a source Studio cannot play.
     if (proposal.part_id !== undefined) audibleTracks.add(proposal.part_id)
     if (proposed) {
       const { new_part, channel, notes } = proposal
       const id = crypto.randomUUID()
-      parts = [...parts, { id, name: new_part.name, program: new_part.program, channel, notes }]
+      if (sound) audibleTracks.delete(proposal.part_id)
+      parts = [...parts, { id, name: new_part.name, program: new_part.program, ...sound, channel, notes }]
       audibleTracks.add(id)
     }
-    validatePartRoutes(parts, song.tracks)
+    validatePartRoutes(parts, staying(song.tracks))
     const range = { startTick: proposal.start_tick, endTick: proposal.end_tick }
     const midi = async () =>
       auditionMidi(await performanceMidi(song, song.midi, parts, [...audibleTracks], trackSounds(song.tracks)), range)

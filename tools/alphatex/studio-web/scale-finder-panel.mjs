@@ -2,6 +2,7 @@ import { makeOption } from './gp-option.mjs'
 import { scaleOf, tonics } from './harmony.mjs'
 import { customScale, steps } from './scale-formula.mjs'
 import { findScales, fitScale, outsideScale, playableOctave, scaleCounts, scaleSteps } from './scale-finder.mjs'
+import { scaleLabel } from './scale-names.mjs'
 import { writeLabel } from './studio-labels.mjs'
 
 // Keep the one user-defined formula available alongside the named scales.
@@ -77,7 +78,7 @@ export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
     const index = rows.findIndex(row => same(row.scale, scale))
     if (ui.matches.options.length > rows.length) ui.matches.options[rows.length].remove()
     if (index < 0 && rows.length) {
-      const label = makeOption(scale ? '직접 구성 · ' + scale.tonic + ' ' + scale.scale : '음계를 고르세요.', '')
+      const label = makeOption(scale ? '직접 구성 · ' + scale.tonic + ' ' + scaleLabel(scale.scale) : '음계를 고르세요.', '')
       label.disabled = true
       ui.matches.append(label)
       ui.matches.selectedIndex = rows.length
@@ -97,7 +98,7 @@ export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
     const { hits, total } = fitScale(pool, scale)
     const match = total ? hits + '/' + total + '음 · ' + percent.format(hits / total) :
       '음표가 없어 일치율을 계산하지 않았습니다.'
-    writeLabel(ui.summary, scale.tonic + ' ' + scale.scale + ' · ' + match)
+    writeLabel(ui.summary, scale.tonic + ' ' + scaleLabel(scale.scale) + ' · ' + match)
     const { root, gaps, offsets } = scaleSteps(scale)
     const tones = new Map(offsets.map((step, i) => [step, scale.notes[i].name]))
     for (const [index, button] of switches.entries()) {
@@ -119,7 +120,7 @@ export function scaleFinder(panel, { audition, stop, change, stage, preview }) {
   function list() {
     rows = findScales(pool, ui.tonic.value, ui.search.value, initial?.notes[0])
     ui.matches.replaceChildren(...rows.map(({ scale, hits, total }, index) =>
-      makeOption((total ? hits + '/' + total + ' · ' : '') + scale.tonic + ' ' + scale.scale, index)))
+      makeOption((total ? hits + '/' + total + ' · ' : '') + scale.tonic + ' ' + scaleLabel(scale.scale), index)))
     ui.matches.disabled = !rows.length
   }
 

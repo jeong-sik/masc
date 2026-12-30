@@ -381,6 +381,38 @@ let test_listing_document_revisions_media_refs_and_host_detail_withholding () =
   Alcotest.(check string) "revision=1 title" "Release Notes"
     (rev1 |> member "selectedRevision" |> member "title" |> to_string)
 
+let test_a_page_that_carries_scripts_is_told_apart () =
+  with_workspace @@ fun ~base_path ~config ->
+  let media_sha =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  in
+  let art, _ =
+    publish_fixture ~base_path ~format:"html_with_scripts" ~title:"Moving"
+      ~summary:"Runs when started"
+      ("<img src=\"/api/v1/media/" ^ media_sha ^ "\"><script>run()</script>")
+  in
+  let open Yojson.Safe.Util in
+  let doc =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("id", `String art.A.id) ])
+      {|query ReadDoc($id: String!) {
+          publishedArtifact(artifactId: $id) {
+            ... on PublishedArtifactDocument {
+              mediaRefs
+              selectedRevision { format body { mime } }
+            }
+          }
+        }|}
+    |> member "data" |> member "publishedArtifact"
+  in
+  let revision = doc |> member "selectedRevision" in
+  Alcotest.(check string) "format" "HTML_WITH_SCRIPTS"
+    (revision |> member "format" |> to_string);
+  Alcotest.(check string) "still a page to every other reader" "text/html"
+    (revision |> member "body" |> member "mime" |> to_string);
+  Alcotest.(check (list string)) "its pictures are found" [ media_sha ]
+    (doc |> member "mediaRefs" |> to_list |> List.map to_string)
+
 let test_workspace_preconditions_error_unions_and_unavailable_withholding () =
   with_workspace @@ fun ~base_path ~config ->
   let art, _ =
@@ -691,6 +723,8 @@ let () =
         ; Alcotest.test_case
             "PublishedArtifact without its latest body"
             `Quick test_published_artifact_without_its_latest_body
+        ; Alcotest.test_case "a page that carries scripts is told apart" `Quick
+            test_a_page_that_carries_scripts_is_told_apart
         ; Alcotest.test_case "a PublishedArtifact Node refuses and fails as its root"
             `Quick test_artifact_node_refusal_and_failure
         ] )

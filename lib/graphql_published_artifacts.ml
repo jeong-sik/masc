@@ -249,6 +249,7 @@ let make_bundle ~authorize =
       ~values:
         [ Schema.enum_value "MARKDOWN" ~value:Published_artifact.Markdown
         ; Schema.enum_value "HTML" ~value:Published_artifact.Html
+        ; Schema.enum_value "HTML_WITH_SCRIPTS" ~value:Published_artifact.Html_with_scripts
         ]
   in
   let blob_typ =

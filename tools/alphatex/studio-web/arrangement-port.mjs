@@ -85,7 +85,8 @@ export function bindArrangementPort(assetUrl, lifetime, access) {
     const operationId = await operationIdFor(current)
     const message = 'Music Studio 편곡 요청입니다. music_get_arrangement를 다음 인자로 호출해 선택 구간, 원본과 지시를 읽어주세요. ' +
       ids + '\n원본이 오디오 트랙이면 music_read_waveform으로 그 구간의 소리를 읽을 수 있습니다. ' +
-      '요청한 파트를 music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
+      (current.replace ? '고른 마디를 대신할 변주입니다. 그대로 두는 음까지 넣어 고른 마디 전체를 같은 악기로 써서 '
+        : '요청한 파트를 ') + 'music_propose_arrangement로 제출해 주세요. 작업자가 원곡과 비교해 듣고 적용합니다.'
     // A saved assignment can outlive its grant. Check the current roster
     // even when retrying delivery of an already confirmed request.
     const invited = await projectKeepers(access, project_id, bound)

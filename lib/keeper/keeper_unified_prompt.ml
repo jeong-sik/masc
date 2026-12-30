@@ -301,7 +301,8 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
            Prompt_names.keeper_world_own_recent_actions_turn_post_row
            [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
            ; "post", observation ])
-    | Ok_call, (Arguments _ | Artifact_reference | Unstated_input) ->
+    | (Ok_call | Command_call { result = Process (Unix.WEXITED 0); _ }),
+      (Arguments _ | Artifact_reference | Unstated_input) ->
       (match rows.open_run with
        | Some run when same_provenance run.run_provenance call.provenance ->
          { rows with open_run = Some (add_tool_to_run run call.tool) }
@@ -313,6 +314,12 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
                ; run_tools_newest_first = [ call.tool, 1 ]
                }
          })
+    | Command_call { result; execution_id }, (Arguments _ | Artifact_reference | Unstated_input) ->
+      add_own_row rows
+        (render_fragment Prompt_names.keeper_world_own_recent_actions_command_row
+           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+           ; "execution_id", Yojson.Safe.to_string (Json_encode.string_opt execution_id)
+           ; "result", Yojson.Safe.to_string (Keeper_command_result.to_json result) ])
     (* The record does not say whether the input was arguments or a stored
        reference, so neither the input nor the refusal text that may print it
        back is shown; the row says that instead of guessing. *)
@@ -375,13 +382,19 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
   in
   let add rows = function
     | Keeper_own_recent_actions.Detail call -> add_call rows call
-    | Keeper_own_recent_actions.Omitted {first; last; count} ->
+    | Keeper_own_recent_actions.Omitted {first; last; count; commands} ->
       let omitted =
         render_fragment Prompt_names.keeper_world_own_recent_actions_omitted
           [ "turn_id", turn_id; "first", string_of_int first
           ; "last", string_of_int last; "count", string_of_int count ]
       in
-      add_own_row {rows with details_visible=false} omitted
+      let rows = add_own_row {rows with details_visible=false} omitted in
+      (match Keeper_own_recent_actions.command_counts_json commands with
+       | None -> rows
+       | Some counts ->
+         add_own_row rows
+           (render_fragment Prompt_names.keeper_world_own_recent_actions_omitted_commands
+              [ "counts", Yojson.Safe.to_string counts ]))
   in
   let rows = List.fold_left add initial (Keeper_own_recent_actions.display_calls ~limit turn) in
   (close_run rows |> List.rev |> String.concat "\n"), (rows.details_visible, rows.has_delegation_receipt)

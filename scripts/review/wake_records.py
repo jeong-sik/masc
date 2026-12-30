@@ -67,7 +67,22 @@ class PullIdentity:
                 and type(pr["number"]) is int and pr["number"] == self.number)
 
 
-def retained(db, installation, binding, target, delivery):
+def payload_digest(body):
+    """Compare decoded payloads across different encodings. Never treat this
+    digest as proof of the original bytes or as a GitHub signature."""
+    normalized = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(normalized.encode()).digest()
+
+
+def checked_pull(target, body):
+    pr = body["pull_request"]
+    require(target.matches(body), "webhook and GitHub identities differ")
+    require(type(pr["draft"]) is bool and pr["state"] in ("open", "closed"),
+            "invalid pull request state")
+    return pr
+
+
+def retained(db, installation, binding, target, delivery, expected_digest=None):
     """Join the header ID to its signed PR body on this binding only."""
     row = db.execute("""
         SELECT event, at, protocol, github_event, test_signal, accepted, body, body_digest,
@@ -80,11 +95,10 @@ def retained(db, installation, binding, target, delivery):
             and row["test_signal"] == 0 and row["accepted"] in (0, 1), "unexpected webhook origin")
     require(sha256(row["body"]).hexdigest() == row["body_digest"], "webhook body changed")
     body = json.loads(row["body"], object_pairs_hook=unique_keys)
-    # GitHub signs the body. Headers alone cannot establish the repo, PR or head.
-    pr = body["pull_request"]
-    require(target.matches(body), "webhook and GitHub identities differ")
-    require(type(pr["draft"]) is bool and pr["state"] in ("open", "closed"),
-            "invalid pull request state")
+    # Headers alone cannot establish the repo, PR or head.
+    pr = checked_pull(target, body)
+    if expected_digest is not None:
+        require(payload_digest(body) == expected_digest, "GitHub attempt and retained payload differ")
     # Webhook_protocol.named_event_id binds the sender's ID to this binding.
     name = ["lane-webhook-named-v1", installation, binding, delivery]
     encoded = json.dumps(name, ensure_ascii=False, separators=(",", ":")).encode()
@@ -195,7 +209,8 @@ def turn_history(path, keeper, requests):
     return list(attempts.values())
 
 
-def read_local(root: Path, installation: str, binding: str, target: PullIdentity, requests: list[dict]):
+def read_local(root: Path, installation: str, binding: str, target: PullIdentity,
+               requests: list[dict], *, expected_payloads=None):
     """Only operator-supplied scope and public GitHub identities enter SQLite."""
     by_event = {}
     path = root / "lane-webhook-inbound.sqlite3"
@@ -203,7 +218,9 @@ def read_local(root: Path, installation: str, binding: str, target: PullIdentity
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         for request in requests:
-            record = retained(db, installation, binding, target, request["delivery_id"])
+            delivery = request["delivery_id"]
+            expected = None if expected_payloads is None else expected_payloads[delivery]
+            record = retained(db, installation, binding, target, delivery, expected)
             request["receipt"] = None
             if record is not None:
                 receipt = record[0]

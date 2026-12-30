@@ -258,7 +258,7 @@ With webhook read access, list metadata without printing payloads or keys.
 
 ```sh
 gh api --paginate repos/owner/project/hooks/HOOK_ID/deliveries \
-  --jq '.[] | select(.event == "pull_request") | {guid, action, delivered_at, status_code, redelivery}'
+  --jq '.[] | select(.event == "pull_request") | {id, guid, action, delivered_at, status_code, redelivery}'
 ```
 
 A [redelivery](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks#use-the-x-github-delivery-header)
@@ -267,6 +267,48 @@ Inspect each one in the [review wake trace](keeper-review-wake.md).
 The signature authenticates the body. Check the repository and PR in that
 body before assigning a delivery to a commit. An HTTP 202 also covers a
 receipt kept without routing. Check the cable and turn separately.
+
+#### Compare failed and repeated HTTP attempts
+
+When GitHub reports a failure before a receipt appears, inspect the
+[numeric delivery attempts](https://docs.github.com/en/rest/repos/webhooks#get-a-delivery-for-a-repository-webhook)
+for the PR. Supply the repository hook ID, the exact expected receiver URL
+and each attempt's numeric `id` from the list above. Copy all the digits.
+Use `--delivery` with the GUID instead if you only need the retained record.
+
+```sh
+python3 -I scripts/review/wake-trace.py owner/project 8 \
+  --hook 23 --attempt 81 82 \
+  --receiver-url https://hooks.example/api/v1/lane-webhooks/webhook/github-pull-request \
+  --base-path /path/to/workspace --installation webhook --binding github-pull-request
+```
+
+The command uses `gh` with webhook read access. It never posts or retries.
+Only the attempts you list are checked. A GUID groups the HTTP attempts
+under `requests[].sender.attempts`. Their payloads must agree with one
+another and with any retained JSON. GitHub's copy cannot verify the
+original signed bytes. The report omits the URL, headers and request and
+response bodies.
+
+`attempt_lookup.by_id` shows whether GitHub returned a record for each
+attempt. A recorded HTTP 503 still counts as `read`. If a lookup fails,
+its ID is `unavailable` and has no associated GUID, receipt, turn or review.
+The command continues with the remaining attempts and prints the partial
+report with `attempt_lookup.complete` set to `false`. It exits with status 3.
+If every lookup fails, the command skips local records entirely.
+An identity or payload mismatch rejects the report and exits with status 1.
+Exit 0 means the requested reads completed, even if some receipts are missing.
+
+| GitHub attempts | Local receipt | What to check |
+|---|---|---|
+| 503, then 202 on the same GUID | One receipt | Check the cable and turn. A failure before ingress never increments the local retry counter. |
+| 202 | Missing | Check the installation, binding and retention. A missing record alone cannot establish a loss. |
+| Failed | Missing | Check server readiness, the current PR head, draft status and outstanding reviews. |
+
+Before a [manual redelivery](https://docs.github.com/en/rest/repos/webhooks#redeliver-a-delivery-for-a-repository-webhook),
+confirm the request is still needed and check for later attempts and
+existing work. An HTTP failure alone cannot establish that nothing ran.
+After a redelivery, include both attempt IDs and check the resulting turn.
 
 ### Deliver only some events
 

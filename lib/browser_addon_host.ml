@@ -416,6 +416,21 @@ let stamp binding (result : Mcp_protocol.Mcp_types.tool_result) =
       {result with structured_content=Some data;
         content=Mcp_protocol.Mcp_types.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}::images}
   | (None|Some _),_ -> result
+(* A stale connection can disappear before the host resolves it or before
+   its worker checks it. In either case, observe the intended Space again.
+   A tab id from a previous connection does not identify a tab on a new one. *)
+let selection_message error =
+  let detail = Browser_lane.selection_error_message error in
+  match error with
+  | Browser_lane.Selected_client_disconnected _ ->
+      detail ^ ". Use BrowserTabs with mode=connections to locate the intended browser and Space. \
+                List its tabs again with the observed clientId before acting."
+  | No_live_client ->
+      detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
+  | Ambiguous_clients _ ->
+      detail ^ ". Use BrowserTabs with mode=connections to identify the intended clientId."
+  | Activity_rejected _ -> detail
+
 let selection_detail ~clients error = `Assoc ["error",Browser_selection.error_to_json error;
   "clients",`List (List.map Browser_lane.client_json clients)]
 (* Which Page action may run on a route that names no client. take_over alone
@@ -557,7 +572,10 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
           | (Binding_required|No_available_browser|Ambiguous_browsers _|Required_actions_unavailable _|Unsupported_required_actions _),_ ->
               unchosen ~clients:published.clients error) in
       let* client=Browser_selection.target ~verb ~snapshot selected.route
-        |> Result.fold ~ok:Result.ok ~error:(fun error -> refuse (Browser_lane.selection_error_message error)) in
+        |> Result.fold ~ok:Result.ok ~error:(fun error ->
+            let class_,effect_disposition=Browser_addon_tool.selection_failure error in
+            fail ~data:(Browser_addon_wire.selection_error_to_json error)
+              ~class_ ~effect_disposition (selection_message error)) in
       let* ()=Browser_addon_observation.check_ego_identity gathered.ego_identities client
         |> Result.map_error (fun detail -> Tool_result.make_err
             ~tool_name:Browser_addon_tool.definition.name ~start_time
@@ -617,7 +635,7 @@ let reply_error = function
   | Issue_result (Ok (Refused detail|Rejected_before_effect detail)) | Service_refusal {message=detail;_} -> detail
   | Issue_result (Ok Lane_absent) -> "The browser is not here."
   | Issue_result (Ok Timed_out) -> "The browser did not answer in time."
-  | Issue_result (Error selection) -> Browser_lane.selection_error_message selection
+  | Issue_result (Error selection) -> selection_message selection
   | Receipt|Snapshot_result _|Download_reply _|Poll_result _ -> "The browser worker answered another request."
 let issue ?goal_space ?upload_paths ?(required_actions=[])
     ?(store_picture=fun _ -> Error "this caller has no Keeper to keep it for") t ~preference verb =

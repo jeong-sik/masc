@@ -481,9 +481,13 @@ Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다. tar 하나가 
 
 페이지, CSS 변수, Tailwind 테마, 디자인 토큰, 웹 요소, React 컴포넌트, 글꼴과 라이선스가 그 디자인에 있는 만큼 들어 있습니다.
 
-### iPhone 앱에 넣기
+### 앱에 넣기
 
-묶음에는 페이지를 SwiftUI로 옮긴 화면도 들어 있습니다. iOS 18부터 되고, 빌드하려면 Xcode 26 이상이 필요합니다. 포스터, 카드, 슬라이드에는 없습니다.
+묶음에는 페이지를 앱 화면으로 옮긴 코드도 들어 있습니다. SwiftUI와 React Native가 있습니다. 포스터, 카드, 슬라이드에는 없습니다.
+
+#### iPhone 앱(SwiftUI)
+
+iOS 18부터 되고, 빌드하려면 Xcode 26 이상이 필요합니다.
 
 1. **전체 내려받기**로 받은 묶음을 풉니다.
 2. Xcode에서 **File → Add Package Dependencies… → Add Local…**을 누르고 그 폴더를 고릅니다. 글꼴과 그림도 함께 들어옵니다.
@@ -495,17 +499,44 @@ import SlowBreadDesign
 SlowBreadScreen()
 ```
 
-버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. `swift/SlowBreadScreen.swift`에서 `Button {}` 안에 할 일을 적습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
-
-시안의 부품은 저마다 뷰로 나옵니다. 앱의 다른 화면에도 이름으로 놓을 수 있습니다.
+버튼과 링크가 할 일은 `swift/SlowBreadScreen.swift`의 `Button {}` 안에 적습니다. 시안의 부품은 다른 화면에도 이름으로 놓습니다.
 
 ```swift
 OrderButton(label: "호밀빵 주문") { order() }
 ```
 
-- 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`)의 `init`에 있습니다. 화면에 놓인 모습은 `swift/SlowBreadScreen.swift`에서 봅니다.
+#### React Native 앱
+
+React Native 0.87과 Expo SDK 58부터 됩니다.
+
+1. 푼 폴더를 앱의 소스 폴더에 넣습니다.
+2. `react-native-safe-area-context`를 넣고, 앱을 `SafeAreaProvider`로 감쌉니다. `react-native/drawings.ts`가 있으면 `react-native-svg`도 넣습니다.
+3. 첫 화면보다 먼저 글꼴을 읽습니다.
+
+```tsx
+import { useFonts } from 'expo-font'
+import { SlowBreadScreen } from './slow-bread/react-native/SlowBreadScreen'
+import { fontFiles } from './slow-bread/react-native/theme'
+
+const [loaded] = useFonts(fontFiles)
+return loaded ? <SlowBreadScreen /> : null
+```
+
+버튼과 링크가 할 일은 `react-native/SlowBreadScreen.tsx`의 `onPress`에 적습니다. 부품은 이렇게 놓습니다.
+
+```tsx
+<OrderButton label="호밀빵 주문" onPress={order} />
+```
+
+슬라이더는 React Native에 없어서 자리만 비어 있습니다. Android에서는 한국어 낱말이 줄 끝에서 갈라질 수 있습니다.
+
+#### 어느 앱에서나 같은 것
+
+버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
+
+- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `react-native/OrderButton.tsx`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
 - 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.
-- 뷰 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
+- 부품 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
 
 밝은 화면의 색만 들어 있어서, 어두운 모드인 휴대폰에서도 밝게 보입니다.
 글자 크기는 시안의 크기 그대로입니다. 휴대폰에서 글자를 크게 해 두어도 커지지 않습니다.

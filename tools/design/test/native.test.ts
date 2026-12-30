@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
+import { build } from 'esbuild'
 import { nativeOf } from '../src/carry/native.ts'
 import { compose } from '../src/compose.ts'
 import { heldFont, toWoff2 } from '../src/cut.ts'
@@ -18,6 +19,7 @@ import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
+import { ungridded } from '../src/native/plain.ts'
 import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
@@ -104,6 +106,10 @@ const PAGE = `<style>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
+const withoutGrids = (screen: Screen): Screen => {
+  const plain = (node: Node): Node => withEach(node.is === 'grid' ? ungridded(node, () => undefined) : node, plain)
+  return turned(screen, plain)
+}
 const jobOf = (html: string) => ({ html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] })
 
 test('what was read on one phone lies on every other as the page does there', { ...drawing, timeout: 120_000 }, async t => {
@@ -111,10 +117,10 @@ test('what was read on one phone lies on every other as the page does there', { 
   t.after(() => eyes.close())
   const { screen } = screenOf(await hand.layout(jobOf(PAGE), frame), { frame, pictureAt: () => undefined })
   assert.deepEqual([screen.ground, screen.ends], ['#faf3e6', '#2b1a10'])
-  for (const width of ['360', '390', '430']) {
-    const was = areas(await hand.layout(jobOf(PAGE), frameOf(width)), box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(screen, false)), frameOf(width)), box => box.attributes[AT])
+  for (const [what, tree] of [['with grids', screen], ['of rows and columns alone', withoutGrids(screen)]] as const) for (const width of ['360', '390', '430']) {
+    const was = areas(await hand.layout(jobOf(PAGE), frameOf(width)), box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(tree, false)), frameOf(width)), box => box.attributes[AT])
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)
-    assert.deepEqual(awayFrom(was, is), [], `on ${width}`)
+    assert.deepEqual(awayFrom(was, is), [], `${what}, on ${width}`)
   }
 })
 
@@ -438,15 +444,21 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift')
+  const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), native = await read('react-native/SlowBreadScreen.tsx')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
   const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
+  for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
-  for (const file of files) if (/\.(svg|swift|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
+  const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
+  const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
+  const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
+  assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
+  for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
 })

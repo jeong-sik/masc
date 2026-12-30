@@ -304,17 +304,21 @@ let find ~reads_keeper ~base_path ~query ~limit =
   match Fts5_query.words terms with
   | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
   | Some words ->
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let* documents = World_memory_db.read ~base_path (collect ~reads_keeper words) in
-      let+ hits =
-        match documents with
-        | None -> Ok []
-        | Some corpus -> rank words terms corpus
-      in
-      let complete, partial = List.partition fst hits in
-      let ranked rows = List.map snd rows |> List.sort (fun a b -> compare_hits (row a) (row b)) in
-      { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
-      ; total_matches = List.length hits
-      ; all_terms_count = count (List.length complete)
-      })
+    let* documents = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      World_memory_db.read ~base_path (collect ~reads_keeper words))
+    in
+    match documents with
+    | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
+    | Some corpus ->
+      (* The file and transaction have been closed. Return to the submitter
+         before scheduling the CPU work. A submit nested in the I/O job
+         would just run inline at its I/O weight. *)
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        let+ hits = rank words terms corpus in
+        let complete, partial = List.partition fst hits in
+        let ranked rows = List.map snd rows |> List.sort (fun a b -> compare_hits (row a) (row b)) in
+        { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
+        ; total_matches = List.length hits
+        ; all_terms_count = count (List.length complete)
+        })
 ;;

@@ -60,4 +60,6 @@ val find
     hits among what this reader gets: the shared facts
     ({!World_memory_snapshot.shared_facts}) and the index entries
     ({!World_memory_types.index_entry_readable}). A row the reader does not get
-    takes no place in [limit]. A private fact is never a hit. *)
+    takes no place in [limit]. A private fact is never a hit.
+    The read transaction closes before scoring and sorting the captured
+    rows as CPU work. A caller already on a pool worker runs inline. *)

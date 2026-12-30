@@ -1219,7 +1219,21 @@ let test_words_rank_within_the_readers_world () =
       true (first query visible = expected)
   in
   put "other" (String.make 512 'x');
-  List.iter unchanged before;
+  let submitted kind =
+    let open Yojson.Safe.Util in
+    Pool_wait.to_json () |> member "read" |> member kind |> member "count" |> to_int
+  in
+  let io = submitted "run_declared_io" and cpu = submitted "run_declared_cpu" in
+  Pool_lane.with_read (fun () -> List.iter unchanged before);
+  check int "each read opens the original database in an I/O job"
+    (List.length before) (submitted "run_declared_io" - io);
+  check int "each ranking takes its own CPU weight after closing the original"
+    (List.length before) (submitted "run_declared_cpu" - cpu);
+  (* A search already called by a pool worker must stay inline. *)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    let expected = List.assoc "DB violet" before in
+    first "DB violet" visible = expected)
+  |> check bool "a nested mixed query still completes on one domain" true;
   List.iter (put "other") ["RC violet 005"; "RC violet 006"; "RC violet 007"; "RC violet 008"];
   List.iter (fun ((query, _) as previous) ->
     unchanged previous;

@@ -547,7 +547,7 @@ describe('a look that goes while a flow is saved', () => {
     await vi.waitFor(() => { expect(transport.savePatch).toHaveBeenCalled() })
     goes()
     await vi.waitFor(() => { expect(moves.laying.peek()).toEqual([]) })
-    moves.join(async () => {})
+    moves.join(async () => false)
     moves.connect(A, 'kim')
     await settled()
     expect(said()?.tone).toBe('refused')

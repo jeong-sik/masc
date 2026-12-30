@@ -27,8 +27,8 @@ export type LaneKnown = Pick<LaneFacts, 'patches' | 'isAdmin' | 'canWrite' | 'ke
 
 export interface KeptMoves extends LaneMoves {
   readonly know: (known: LaneKnown) => void
-  /** A look is on the stage until the answer is called. `reread` resolves when the newest flows were told to `know`. */
-  readonly join: (reread: () => Promise<void>) => () => void
+  /** A look is on the stage until the answer is called. `reread` reports whether the read succeeded, even when the displayed snapshot stays the same. */
+  readonly join: (reread: () => Promise<boolean>) => () => void
 }
 
 /** One pull or press, made into a plan again after each answer. */
@@ -60,7 +60,7 @@ function lineMove(from: LineGrip, keeper: string): Move {
 }
 
 interface Stage {
-  readonly reread: () => Promise<void>
+  readonly reread: () => Promise<boolean>
   readonly gone: Promise<'gone'>
 }
 
@@ -117,10 +117,9 @@ export function createLaneMoves(transport: PatchbayTransport, reader: string | n
     while (isEpochCurrent(epoch)) {
       const room = stage
       if (room !== null) {
-        const { patches: before } = known.peek()
-        if (await Promise.race([room.reread(), room.gone]) === 'gone') continue
-        const { patches } = known.peek()
-        return patches !== null && patches !== before
+        const read = await Promise.race([room.reread(), room.gone])
+        if (read === 'gone') continue
+        return read
       }
       // The tab reads for the list, and for the look that comes back. This one is for the words of the shell.
       askTab?.()

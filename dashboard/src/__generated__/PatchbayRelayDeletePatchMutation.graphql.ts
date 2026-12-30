@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<bd2b824f165eb9ea506177d02978ab30>>
- * @relayHash 0ef91782adc0e724268c95000dcae86a
+ * @generated SignedSource<<234f356adae3ccafb5a426469909b805>>
+ * @relayHash d072cce2915eb13ab8b88b49998623b9
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d147cf338404af0cecc339e7d7b9ab293b1011e210fe3717b0a9acf69d26e454
+// @relayRequestID 4ffefc63cd5bebd2195ed267c85d17c8eb87c7c57cc09aa4148d3d67a2311589
 
 import { ConcreteRequest } from 'relay-runtime';
 export type PatchbayRelayDeletePatchMutation$variables = {
@@ -24,6 +24,9 @@ export type PatchbayRelayDeletePatchMutation$data = {
     readonly reason: string;
   } | {
     readonly __typename: "PatchNotFound";
+    readonly id: string;
+  } | {
+    readonly __typename: "PatchRevisionConflict";
     readonly id: string;
   } | {
     readonly __typename: "PatchStorageFailure";
@@ -118,6 +121,12 @@ v4 = [
       },
       {
         "kind": "InlineFragment",
+        "selections": (v2/*:: as any*/),
+        "type": "PatchRevisionConflict",
+        "abstractKey": null
+      },
+      {
+        "kind": "InlineFragment",
         "selections": (v3/*:: as any*/),
         "type": "PatchValidationFailure",
         "abstractKey": null
@@ -156,16 +165,16 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "0ef91782adc0e724268c95000dcae86a",
-    "id": "d147cf338404af0cecc339e7d7b9ab293b1011e210fe3717b0a9acf69d26e454",
+    "cacheID": "d072cce2915eb13ab8b88b49998623b9",
+    "id": "4ffefc63cd5bebd2195ed267c85d17c8eb87c7c57cc09aa4148d3d67a2311589",
     "metadata": {},
     "name": "PatchbayRelayDeletePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelayDeletePatchMutation(\n  $id: String!\n  $expectedRevision: String!\n) {\n  deletePatch(id: $id, expectedRevision: $expectedRevision) {\n    __typename\n    ... on DeletePatchSuccess {\n      id\n    }\n    ... on PatchNotFound {\n      id\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n"
+    "text": "mutation PatchbayRelayDeletePatchMutation(\n  $id: String!\n  $expectedRevision: String!\n) {\n  deletePatch(id: $id, expectedRevision: $expectedRevision) {\n    __typename\n    ... on DeletePatchSuccess {\n      id\n    }\n    ... on PatchNotFound {\n      id\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchRevisionConflict {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "fe7ea0135c1947bda447d78c9de2f302";
+(node as any).hash = "e35b8dd1979df911b478c4c7768857de";
 
 export default node;

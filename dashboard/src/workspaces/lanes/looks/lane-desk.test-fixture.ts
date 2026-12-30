@@ -108,7 +108,12 @@ export function desk(flows: readonly PatchbayPatch[], who: Who = {}) {
     patches, isAdmin: who.isAdmin ?? true, canWrite: who.canWrite ?? true, keeperOwners: new Map(Object.entries(who.owners ?? {})),
     keepers: new Set(keepers),
   })
-  const reread = async () => { if (readable) { patches = snapshot(); tell() } }
+  const reread = async () => {
+    if (!readable) return false
+    patches = snapshot()
+    tell()
+    return true
+  }
   const cutOff = () => { readable = false }
   /** A look goes on the stage. The answer takes it off. */
   const join = () => { tell(); return moves.join(reread) }

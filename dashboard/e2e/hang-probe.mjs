@@ -17,8 +17,8 @@ for (let round = 1; round <= 14; round++) {
     const at = line.indexOf('{"id":')
     if (at < 0) return
     const id = line.slice(at).match(/^\{"id":(\d+)/)?.[1]
-    if (line.includes('SEND ►')) open.set(id, line.slice(at, at + 400))
-    else if (line.includes('◀ RECV')) open.delete(id)
+    if (/SEND ?[>►]/.test(line)) open.set(id, line.slice(at, at + 400))
+    else if (/[<◀] ?RECV/.test(line)) open.delete(id)
   }
   for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', read)
   let ended = false
@@ -33,7 +33,7 @@ for (let round = 1; round <= 14; round++) {
     console.log(execFileSync('ps', ['-eo', 'pid,stat,pcpu,etimes,args', '--sort=-pcpu']).toString().split('\n').slice(0, 14).map(x => '  PS ' + x.slice(0, 170)).join('\n'))
   }
   try { process.kill(-child.pid, 'SIGKILL') } catch {}
-  for (const name of ['firefox', 'Xvfb']) try { execFileSync('pkill', ['-9', '-f', name]) } catch {}
+  for (const name of ['ms-playwright', '^Xvfb']) try { execFileSync('pkill', ['-9', '-f', name]) } catch {}
   await new Promise(r => setTimeout(r, 1500))
   if (hung === 3) break
 }

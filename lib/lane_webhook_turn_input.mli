@@ -1,5 +1,6 @@
 (** Resolves signed deliveries for one Keeper observation. No policy or
-    upstream answer is shared across intake batches. *)
+    PR state is shared across intake batches. The anonymous transport
+    independently observes GitHub's rate limit across batches. *)
 type batch
 val batch : ?get:Lane_webhook_turn_context.get -> unit -> batch
 

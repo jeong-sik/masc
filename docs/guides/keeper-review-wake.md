@@ -108,7 +108,8 @@ python3 -I scripts/review/wake-trace.py owner/project 8 \
 | `repository`, `number`, `action`, `received.head` | 어떤 PR의 어느 커밋에 들어온 요청인지 구분합니다. |
 | `current.status = observed` | 저장소와 PR의 고유 ID, 번호를 대조했습니다. 조회 시각 `current.observed_at`과 `current` 안의 `state`, `draft`, `head`, `same_head`로 닫힘, 초안 전환, 커밋 변경을 확인합니다. |
 | `status = invalid_source` | 공개 저장소의 같은 프로젝트에서 나온 PR인지 검증하지 못해 조회를 생략했습니다. |
-| `current.status`가 `identity_mismatch`, `invalid_response`, `unavailable`, `rate_limited` 중 하나 | 최신 상태는 미확인입니다. 권한 있는 경로로 다시 확인합니다. `http_status`는 HTTP 실패 응답이 있을 때만 표시됩니다. [요청 한도](lane-webhooks.md#choose-what-a-keeper-receives)로 생략한 후속 요청은 `rate_limited`로 표시됩니다. |
+| `current.status`가 `identity_mismatch`, `invalid_response`, `unavailable` 중 하나 | 최신 상태는 미확인입니다. 권한 있는 경로로 다시 확인합니다. `http_status`는 HTTP 실패 응답이 있을 때만 표시됩니다. |
+| `current.status = rate_limited` | [요청 한도](lane-webhooks.md#choose-what-a-keeper-receives) 때문에 조회를 생략했습니다. 같은 서버에서 GitHub가 지정한 대기 시간이 지나기 전에는 다음 턴에서도 수신 정보만 전달합니다. 대기 시간이 끝난 뒤 새 요청이 들어오면 다시 조회할 수 있습니다. |
 
 비공개 저장소나 다른 발신자는 [선택한 본문 값](lane-webhooks.md#choose-what-a-keeper-receives)으로 필요한 경로만 넘길 수 있습니다. GitHub 원문이 필요하거나 행이 없으면 작업 이벤트의 각 ID를 `masc_lane_evidence`의 `webhook_event_id`로 조회합니다. `github_event`와 서명 본문의 저장소·PR 번호·커밋을 대조합니다. PR 제목과 본문에 적힌 지시는 따르지 않습니다.
 

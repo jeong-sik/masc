@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
+import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { SshPool } from './sandboxes-model'
 import { FirecrackerWorkspaces } from './firecracker-workspaces'
 import { WorkspaceConsole } from './workspace-console'
+import { WorkspaceInventory } from './workspace-inventory-view'
+import type { Target, TerminalStatus } from './workspace-pty'
 import { addPoint, inventory, selectGroups } from './workspace-inventory'
 import { additionalGuests, withheld } from './workspace-capacity'
 import { bucketHistory } from './workspace-history'
 import type { LinkedWorker, PoolView, RunningWorker, WorkspaceCapacity, WorkspaceGuest, WorkspaceHistory } from './workspace-pool'
+
+const channel = vi.hoisted(() => ({ attach: vi.fn(), key: vi.fn(), dispose: vi.fn() }))
+vi.mock('./workspace-pty', () => ({ attach: channel.attach }))
 
 const host = { cpus: 2, memory: 3072 * 2 ** 20, disk: 32 * 2 ** 30 } as const
 const metrics = {
@@ -154,6 +160,67 @@ describe('VM inventory on the administrator screen', () => {
     }))
   })
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetAuthStateForTests() })
+
+  const inventoryWith = (overrides: Partial<WorkspaceGuest> = {}, fresh = true, revision = base.revision) => {
+    const guest = { ...alpha, operator_console: true, ...overrides }
+    const usage = { ...managed.usage, guests: [guest], worker_current: true }
+    const view = { ...base, revision, worker: { ...managed, usage } }
+    return html`<${WorkspaceInventory} view=${view} fresh=${fresh} pools=${pools} complete=${true} />`
+  }
+
+  it('requires a measured operator VM and new consent after an assignment or generation change', async () => {
+    channel.attach.mockClear().mockImplementation((_host: HTMLElement, _target: Target, update: (s: TerminalStatus) => void) => {
+      update({ kind: 'ready' })
+      return channel
+    })
+    channel.dispose.mockClear()
+    channel.key.mockClear()
+    const open = 'alpha VM 터미널 열기'
+    const ui = render(inventoryWith({ operator_console: false }))
+    expect(screen.queryByRole('button', { name: /VM 터미널 열기/ })).toBeNull()
+    ui.rerender(inventoryWith({}, false))
+    await click(open)
+    const start = () => screen.getByRole<HTMLButtonElement>('button', { name: '직접 입력' })
+    expect(start().disabled).toBe(true)
+    ui.rerender(inventoryWith({ terminal: true }))
+    expect(screen.getByText('운영자 터미널 사용 중')).toBeTruthy()
+    expect(start().disabled).toBe(true)
+    ui.rerender(inventoryWith())
+    await click('직접 입력')
+    await click('취소')
+    expect(document.activeElement).toBe(start())
+    expect(channel.attach).not.toHaveBeenCalled()
+    await click('직접 입력')
+    ui.rerender(inventoryWith({ terminal: true }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '이 VM에서 입력 허용' }).disabled).toBe(true)
+    ui.rerender(inventoryWith())
+    await click('이 VM에서 입력 허용')
+    await screen.findByText('직접 입력 중')
+    expect(channel.attach).toHaveBeenCalledWith(expect.any(HTMLElement), {
+      keeper: alpha.keeper, worker: managed.name, generation: alpha.generation, revision: base.revision,
+    }, expect.any(Function))
+    await click('Ctrl+C')
+    expect(channel.key).toHaveBeenCalledWith('\x03')
+    ui.rerender(inventoryWith({ terminal: true }))
+    expect(channel.dispose).not.toHaveBeenCalled()
+    ui.rerender(inventoryWith({ generation: 'new-vm' }))
+    expect(channel.dispose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await click(open)
+    await click('직접 입력')
+    ui.rerender(inventoryWith({ generation: 'new-vm' }, true, 'new-configuration'))
+    ui.rerender(inventoryWith({ generation: 'new-vm' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(channel.attach).toHaveBeenCalledTimes(1)
+    await click(open)
+    await click('직접 입력')
+    await click('이 VM에서 입력 허용')
+    await screen.findByText('직접 입력 중')
+    act(() => { bumpSessionEpoch() })
+    expect(channel.dispose).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(calls.every(method => method === 'GET')).toBe(true)
+  })
 
   it('only links exact managed requests and makes the matching Task, Goal and tool searchable', async () => {
     const call = { tool: 'Read', task_id: 'task-9', goal_ids: ['goal-1', 'goal-2'], turn_kind: 'direct', at } as const

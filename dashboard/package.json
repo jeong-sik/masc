@@ -34,6 +34,8 @@
     "@rhwp/editor": "0.9.1",
     "@tanstack/react-table": "^9.3.1",
     "@tanstack/virtual-core": "^3.13.12",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "detect-browser": "5.3.0",
     "diff": "^9.0.0",
     "dompurify": "3.5.0",

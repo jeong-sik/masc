@@ -140,7 +140,8 @@ export interface Bindings {
   onOpen?: (keeper: string) => void
 }
 
-export function WorkspaceInventory({ view, pools = [], complete = false, onOpen }: Bindings & { view: PoolView }) {
+export function WorkspaceInventory({ view, fresh, pools = [], complete = false, onOpen }:
+  Bindings & { view: PoolView; fresh: boolean }) {
   const [query, set] = useState<Query>(initial)
   const data = inventory(view, pools, complete)
   if (!data.visible) return null
@@ -157,7 +158,7 @@ export function WorkspaceInventory({ view, pools = [], complete = false, onOpen 
           ${data.partial ? '확인한 범위에 조건과 맞는 VM이 없습니다.' : '조건과 맞는 결과가 없습니다.'}
           <button className="btn-ghost" type="button" onClick=${() => set(initial)}>필터 초기화</button>
         </div>`}
-        ${groups.map(g => html`<${WorkerRoutes} key=${g.host.name} group=${g} automatic=${view.selection === 'default'}
+        ${groups.map(g => html`<${WorkerRoutes} key=${g.host.name} group=${g} view=${view} fresh=${fresh}
           searching=${searching} onOpen=${onOpen} />`)}
       `}
       ${view.worker?.state === 'running' && view.worker.usage.scheduler && html`

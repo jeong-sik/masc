@@ -35,9 +35,10 @@ const guest = Schema.Struct({
   cpu_cores: Schema.optional(Schema.NullOr(Schema.Finite.pipe(Schema.between(0, Number.MAX_SAFE_INTEGER)))),
   rss_bytes: Schema.optional(count), age_sec: Schema.optional(count),
   users: Schema.optional(count), idle_left_sec: Schema.optional(count),
+  operator_console: Schema.optional(Schema.Boolean), terminal: Schema.optional(Schema.Boolean),
   requests: Schema.optional(Schema.Array(receipt)), last_request: Schema.optional(Schema.NullOr(receipt)),
 }).pipe(Schema.filter(row => (row.users === 0) === (row.idle_left_sec !== undefined)
-  && (row.requests?.length ?? 0) <= (row.users ?? 0)))
+  && (row.requests?.length ?? 0) + (row.terminal ? 1 : 0) <= (row.users ?? 0)))
 const metrics = {
   cpu_percent: Schema.NullOr(Schema.Finite.pipe(Schema.between(0, 100))),
   memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,

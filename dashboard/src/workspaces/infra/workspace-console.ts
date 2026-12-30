@@ -217,7 +217,7 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
         : view?.operation ? html`<${Operation} op=${view.operation} />` : null}
       ${!view && !failure && html`<p role="status">워커 확인 중…</p>`}
       ${notice && html`<p className="fc-notice">${notice}</p>`}
-      ${view && html`<${WorkspaceInventory} key=${view.revision} view=${view}
+      ${view && html`<${WorkspaceInventory} key=${view.revision} view=${view} fresh=${!failure && !applying && !paused}
         pools=${pools} complete=${complete} onOpen=${onOpen} />`}
       ${!applying && !failure && view?.selection !== 'operator'
         && (worker?.state === 'empty' || worker?.state === 'incomplete') && html`

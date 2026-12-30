@@ -434,7 +434,7 @@ export function scoreSurface(host, actions) {
     const grip = e.target.closest('[data-grip]'), head = grip ? headBelow(e) : e.target.closest('[data-note-id]'), at = point(e)
     // What is being typed waits while the menu is about its own place.
     if (typed && !typed.invalid && (isMenuKey(e) || isTypedAt(head, grip, at))) return actions.menu(e)
-    keepTyped()
+    // A menu targeting another place must not commit an edit here.
     cancel()
     if (isMenuKey(e)) return actions.menu(e)
     if (!head && !at) return

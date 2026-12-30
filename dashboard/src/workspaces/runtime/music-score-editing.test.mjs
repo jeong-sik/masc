@@ -413,6 +413,20 @@ it('leaves a fret that is being typed alone until something is chosen from the m
   expect((await saved()).notes).toEqual({ Lead: [[0, 69, 960]] })
 })
 
+it('does not apply a pending fret when opening a menu on another note', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 67), note('b', 480, 71)])])
+  const paper = field('paper')
+  press(host, 'a')
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }))
+  expect(rightClick(paper.querySelector('[data-note-id=b] rect'))).toBe(false)
+  const menu = host.querySelector('.ms-context-menu')
+  expect(menu.hidden).toBe(false)
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(menu.hidden).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+})
+
 it('deletes the bar in which a fret was being typed, not the one that the cursor goes on to', async () => {
   const { host, field, bar, saved } = await studio([lead([note('b', 1920, 67)])])
   bar(1)

@@ -123,6 +123,12 @@ let decode_prompt_index_block (row : Prompt_captures_graphql_t.block) =
   in
   Ok { pib_id; pib_bytes; pib_sha256; pib_destination }
 
+let unique_block_ids id blocks =
+  let names = List.map (fun b -> Prompt_block_id.to_string (id b)) blocks in
+  if List.length (List.sort_uniq String.compare names) = List.length names
+  then Ok ()
+  else Error "repeated block id in prompt capture"
+
 let decode_prompt_index_entry (row : Prompt_captures_graphql_t.entry) =
   let* pie_turn_ref = prompt_capture_nonblank "entries[].turnRef" row.turn_ref in
   let* pie_trace_id = prompt_capture_nonblank "entries[].traceId" row.trace_id in
@@ -148,6 +154,7 @@ let decode_prompt_index_entry (row : Prompt_captures_graphql_t.entry) =
       row.system_prompt_bytes
   in
   let* pie_blocks = decode_list "blocks" decode_prompt_index_block row.blocks in
+  let* () = unique_block_ids (fun b -> b.pib_id) pie_blocks in
   Ok
     {
       pie_turn_ref;
@@ -251,6 +258,7 @@ let decode_prompt_capture json =
   let* pc_blocks =
     decode_list "blocks" decode_prompt_captured_block raw_blocks
   in
+  let* () = unique_block_ids (fun b -> b.pcb_id) pc_blocks in
   let* pc_assembled = required_nullable_string_field body "assembled" in
   let* pc_assembled_bytes =
     required_nonnegative_int_field body "assembled_bytes"

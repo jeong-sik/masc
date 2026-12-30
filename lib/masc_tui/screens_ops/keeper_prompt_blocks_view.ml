@@ -105,37 +105,11 @@ let is_recalled_memory_block = function
 
 let destination_label ~(st : Keeper_context_store.keeper_state)
     (block : Turn_record.prompt_block) =
-  let label_of = function
-    | Wire_prompt_capture.Dest_system_prompt -> "sys"
-    | Wire_prompt_capture.Dest_extra_context -> "ctx"
-    | Wire_prompt_capture.Dest_unverified -> "?"
-  in
-  match Keeper_context_store.prompt_capture_for_selected_turn st with
-  | Some capture -> (
-      match
-        List.find_opt
-          (fun (b : Wire_prompt_capture.prompt_captured_block) ->
-            Prompt_block_id.equal b.pcb_id block.block
-            && b.pcb_bytes = block.bytes
-            && String.equal (Agent_core_sha256.to_hex b.pcb_sha256) block.digest)
-          capture.pc_blocks
-      with
-      | Some b -> label_of b.pcb_destination
-      | None -> Glyph.to_utf8 Glyph.Missing_absent)
-  | None -> (
-      match Keeper_context_store.selected_turn_capture_indexed st with
-      | Some idx -> (
-          match
-            List.find_opt
-              (fun (b : Wire_prompt_capture.prompt_index_block) ->
-                Prompt_block_id.equal b.pib_id block.block
-                && b.pib_bytes = block.bytes
-                && String.equal (Agent_core_sha256.to_hex b.pib_sha256) block.digest)
-              idx.pie_blocks
-          with
-          | Some b -> label_of b.pib_destination
-          | None -> Glyph.to_utf8 Glyph.Missing_absent)
-      | None -> Glyph.to_utf8 Glyph.Missing_absent)
+  match Keeper_context_store.block_destination_for_selected st block with
+  | Some Wire_prompt_capture.Dest_system_prompt -> "sys"
+  | Some Wire_prompt_capture.Dest_extra_context -> "ctx"
+  | Some Wire_prompt_capture.Dest_unverified -> "?"
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
 
 let columns : Table.column list =
   [
@@ -328,36 +302,19 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                 in
                 match block_text with
                 | Keeper_context_store.Block_text text -> draw_text text_r text
-                | Keeper_context_store.Block_text_rewritten text ->
+                | Keeper_context_store.Block_text_capture_only text ->
                     ignore
                       (Ops_common.put_line ~clip:body_r grid ~x:body_r.x
                          ~y:body_r.y ~max_w:body_r.w
                          ~style:(Typography.whisper ~bg theme)
-                         (if
-                            Prompt_block_id.equal block.block
-                              Prompt_block_id.Dynamic_context
-                          then
-                            Ops_common.say model
-                              ~ko:
-                                "서버 사본 · sha256 다름 · 시크릿과 연결 앱 개인 기억을 제외했습니다"
-                              ~en:
-                                "The server's copy · sha256 differs · secrets and connector personal memory removed"
-                          else
-                            Ops_common.say model
-                              ~ko:"서버 사본 · sha256 다름 · 시크릿을 가렸습니다"
-                              ~en:
-                                "The server's copy · sha256 differs · secrets redacted"));
+                         (Ops_common.say model
+                            ~ko:"캡처 사본 · 턴 기록과 본문이 다릅니다. 원인은 미확인입니다."
+                            ~en:"Captured copy differs from the turn record. Cause unknown."));
                     draw_text text_r text
-                | Keeper_context_store.Block_text_differs ->
+                | Keeper_context_store.Block_capture_unrelated ->
                     say_lines
-                      ~ko:
-                        (Printf.sprintf
-                           "이 턴의 본문은 남아 있지 않습니다. 캡처(%s)의 같은 블록은 내용이 다릅니다."
-                           capture_ref)
-                      ~en:
-                        (Printf.sprintf
-                           "This turn's text is not kept. The same block in capture (%s) has other content."
-                           capture_ref)
+                      ~ko:"캡처의 Keeper 또는 턴이 선택한 기록과 다릅니다."
+                      ~en:"This capture belongs to a different Keeper or turn."
                 | Keeper_context_store.Block_text_not_captured ->
                     say_lines
                       ~ko:

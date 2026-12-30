@@ -478,42 +478,50 @@ let selected_prompt_block ks =
       List.nth_opt blocks
         (Text_util.clamp_index (List.length blocks) ks.selected_block_idx)
 
+let same_block (block : Turn_record.prompt_block) ~id ~bytes ~sha256 =
+  Prompt_block_id.equal id block.block && Int.equal bytes block.bytes
+  && String.equal (Agent_core_sha256.to_hex sha256) block.digest
+
+let same_captured_block block (c : Wire_prompt_capture.prompt_captured_block) =
+  same_block block ~id:c.pcb_id ~bytes:c.pcb_bytes ~sha256:c.pcb_sha256
+
+let captures_turn (capture : Wire_prompt_capture.prompt_capture) (record : Turn_record.t) =
+  String.equal capture.pc_keeper record.keeper
+  && String.equal capture.pc_turn_ref (Ids.Turn_ref.to_string record.turn_ref)
+
+let block_destination_for_selected ks block =
+  match selected_turn_entry ks, prompt_capture_for_selected_turn ks with
+  | Some { record; _ }, Some capture when captures_turn capture record ->
+      List.find_opt (same_captured_block block) capture.pc_blocks
+      |> Option.map (fun (b : Wire_prompt_capture.prompt_captured_block) -> b.pcb_destination)
+  | Some { record; _ }, None ->
+      (match Observed.to_option ks.prompt_captures, selected_turn_capture_indexed ks with
+       | Some page, Some idx when String.equal page.pci_keeper record.keeper ->
+           List.find_opt (fun (b : Wire_prompt_capture.prompt_index_block) ->
+             same_block block ~id:b.pib_id ~bytes:b.pib_bytes ~sha256:b.pib_sha256)
+             idx.pie_blocks
+           |> Option.map (fun (b : Wire_prompt_capture.prompt_index_block) -> b.pib_destination)
+       | Some _, Some _ | Some _, None | None, _ -> None)
+  | Some _, Some _ | None, _ -> None
+
 type block_text =
   | Block_text of string
-  | Block_text_rewritten of string
-  | Block_text_differs
+  | Block_text_capture_only of string
+  | Block_capture_unrelated
   | Block_text_not_captured
 
-(* A turn record keeps each block's sha256, never its text; the turn capture
-   keeps the text assembled on that turn. A block reads the captured text when
-   both its id and its sha256 match; when the capture is this very turn but
-   the digest differs, the capture is this turn's text as the server kept it:
-   secrets redacted, and connector personal memory taken out of the turn
-   context. *)
+(* The first preparation and the recorded request may be different. A
+   digest discrepancy alone says nothing about the reason for the change. *)
 let block_text_in_capture (capture : Wire_prompt_capture.prompt_capture)
     (record : Turn_record.t) (block : Turn_record.prompt_block) =
-  let same_id =
-    List.filter
-      (fun (c : Wire_prompt_capture.prompt_captured_block) ->
-        Prompt_block_id.equal c.pcb_id block.block)
-      capture.pc_blocks
-  in
-  match
-    List.find_opt
-      (fun (c : Wire_prompt_capture.prompt_captured_block) ->
-        String.equal (Agent_core_sha256.to_hex c.pcb_sha256) block.digest)
-      same_id
-  with
-  | Some c -> Block_text c.pcb_text
-  | None -> (
-      match same_id with
-      | [] -> Block_text_not_captured
-      | c :: _ ->
-          if
-            String.equal capture.pc_trace_id record.trace_id
-            && Int.equal capture.pc_absolute_turn record.absolute_turn
-          then Block_text_rewritten c.pcb_text
-          else Block_text_differs)
+  if not (captures_turn capture record) then Block_capture_unrelated
+  else
+    match List.find_opt
+        (fun (c : Wire_prompt_capture.prompt_captured_block) ->
+           Prompt_block_id.equal c.pcb_id block.block) capture.pc_blocks with
+    | None -> Block_text_not_captured
+    | Some c when same_captured_block block c -> Block_text c.pcb_text
+    | Some c -> Block_text_capture_only c.pcb_text
 
 let format_bytes_short n =
   Format_val.format_value Format_val.Bytes (float_of_int (Int.max 0 n))
@@ -833,13 +841,13 @@ let prompt_blocks_layout (content : Rect.t) =
   in
   { pb_header = header; pb_blocks = blocks; pb_text = text }
 
-(* The text pane's first row is its title; a rewritten copy spends one more
+(* The text pane's first row is its title; a differing capture spends one more
    row saying so. *)
 let prompt_block_text_rect (pane : Rect.t) block_text =
   let skip =
     match block_text with
-    | Block_text_rewritten _ -> 2
-    | Block_text _ | Block_text_differs | Block_text_not_captured -> 1
+    | Block_text_capture_only _ -> 2
+    | Block_text _ | Block_capture_unrelated | Block_text_not_captured -> 1
   in
   let skip = Int.min skip (Int.max 0 pane.h) in
   Rect.make ~x:pane.x ~y:(pane.y + skip) ~w:pane.w ~h:(pane.h - skip)

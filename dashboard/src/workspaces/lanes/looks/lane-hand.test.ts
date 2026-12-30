@@ -208,6 +208,22 @@ describe('connect from a sender', () => {
     expect(deletePatch).toHaveBeenCalledWith(made?.id, made?.revision)
   })
 
+  it('does not confirm an undo from absence alone after losing the delete response', async () => {
+    const { moves, said, stored, deletePatch, answer, settled } = desk([])
+    moves.connect({ kind: 'sender', key: DESK }, 'kim')
+    answer(FILED)
+    await settled()
+    const lost = { kind: 'network', status: null, code: null, message: 'offline', retryable: true } as const
+    deletePatch.mockImplementationOnce(async id => {
+      stored.delete(id)
+      return { ok: false, error: lost }
+    })
+    said()?.undo?.()
+    await vi.waitFor(() => expect(deletePatch).toHaveBeenCalled())
+    await settled()
+    expect(said()).toMatchObject({ tone: 'refused', why: lost.message, undo: null })
+  })
+
   it('takes the next id when somebody took the first one meanwhile', async () => {
     const { moves, said, stored, write, answer, settled } = desk([])
     moves.connect({ kind: 'sender', key: DESK }, 'kim')
@@ -498,7 +514,7 @@ describe('a look that goes while a flow is saved', () => {
   it('lets the tab read again too, so that nobody comes back to the flows from before the save', async () => {
     const { moves, holdSave, leave } = desk(one())
     leave()
-    const reread = vi.fn(async () => {})
+    const reread = vi.fn(async () => false)
     const goes = moves.join(reread)
     const letGo = holdSave()
     moves.connect(A, 'kim')

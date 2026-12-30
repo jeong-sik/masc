@@ -437,6 +437,9 @@ let admit_action_unlocked ?caller ~origin m args =
           if not e.Lane_addon_instance.running || e.Lane_addon_instance.stopping then Error (Lane_addon_operation.Request_rejected "action worker is stopped or detaching")
           else (match e.Lane_addon_instance.connection with
             | Some connection when e.Lane_addon_instance.started -> commit e connection
+            | Some _ when Lane_addon_instance.can_retry_binding e ->
+                Error (Lane_addon_operation.Request_rejected
+                  "initial observation failed. Resolve the observation error and request Observe before sending an action")
             | Some _ | None -> Error (Lane_addon_operation.Request_rejected "action worker initialization pending"))
       | Scheduled_action _, Some e ->
           let* () = authorize e in

@@ -1618,6 +1618,8 @@ let test_failed_binding_holds_the_first_walk () =
       await clock (fun () -> entry.observation_failed);
       check int "no request before binding" 0 !(state.resolutions);
       check int "no premature walk" 0 (cycles config);
+      check bool "the failed binding can be retried" true
+        (member "can_retry_binding" (host_requests config) = `Bool true);
       check bool "empty is not a complete listing" true
         (member "waiting_complete" (host_requests config) = `Bool false);
       (match act () with
@@ -1629,6 +1631,8 @@ let test_failed_binding_holds_the_first_walk () =
       ignore (accepted (call Lane_addon_operation.Observe []));
       await clock (fun () -> cycles config > 0);
       check bool "the pending result was delivered" true (delivered "pending" worker);
+      check bool "the worker no longer needs binding recovery" true
+        (member "can_retry_binding" (host_requests config) = `Bool false);
       check bool "the walk completed" true
         (member "waiting_complete" (host_requests config) = `Bool true);
       ignore (accepted (act ()));

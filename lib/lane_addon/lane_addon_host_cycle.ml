@@ -65,6 +65,7 @@ let host_status_json (entry : Lane_addon_instance.entry) =
        | Some updated -> Option.map (fun wait -> Lane_addon_instance.Exact_waiting wait) updated)
     | (Lane_addon_instance.Awaiting_operator | Lane_addon_instance.Source_unavailable _) as reason -> Some reason in
   `Assoc ["cycles", `Int status.cycles;
+    "can_retry_binding", `Bool (Lane_addon_instance.can_retry_binding entry);
     "waiting_complete", `Bool (observed && entry.host_listing = Lane_addon_instance.From_start &&
                                 not status.omitted_waits && Option.is_none status.issue);
     "waiting", `List (List.filter_map (fun (request_id, reason) ->

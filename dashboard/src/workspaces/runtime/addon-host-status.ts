@@ -50,7 +50,14 @@ export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
     </div>`
 }
 
-export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInstanceRow; refresh: () => void }) {
+interface HostStatusProps {
+  readonly instance: LaneAddonInstanceRow
+  readonly refresh: () => void
+  readonly retryBinding?: () => void
+  readonly retrying?: boolean
+}
+
+export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: HostStatusProps) {
   const host = instance.host_requests
   const live = instance.runtime_presence === 'live' && !instance.stopping
   const failed = live && instance.phase.kind === 'failed'
@@ -59,6 +66,9 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
     : problem(host?.issue)
   const requests = hostWaits(instance)
   const partial = host?.waiting_complete === false
+  const unlisted = partial && host?.cycles === 0
+  const retry = failed && instance.stopping === false && !!instance.instance_id && !!instance.incarnation
+    && unlisted && host?.can_retry_binding === true && retryBinding
   if (!notice && !requests.length && !partial) return null
   // A changing retry time must not close an operator's expanded group.
   const groups = new Map<string, typeof requests>()
@@ -70,9 +80,10 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
   return html`
     <section className="la-overview la-host-status" data-attention=${!!notice || undefined} aria-label="Add-on 요청">
       <div role="status">
-        <strong>${live ? 'Add-on 전체' : '이전 실행'} · ${notice ? '요청 처리 확인 필요' : partial ? '대기 목록 일부' : '요청 대기'}</strong>
+        <strong>${live ? 'Add-on 전체' : '이전 실행'} · ${notice ? '요청 처리 확인 필요' : unlisted ? '첫 조회 대기' : partial ? '대기 목록 일부' : '요청 대기'}</strong>
         ${notice && html`<p>${notice}</p>`}
-        ${partial && html`<p>요청 목록의 일부만 확인했습니다. 표시된 건수는 전체 대기 건수와 다를 수 있습니다.</p>`}
+        ${unlisted && html`<p>아직 요청 목록을 확인하지 못했습니다. ${retry && '관측 오류를 해결한 뒤 다시 관측을 요청하세요.'}</p>`}
+        ${partial && !unlisted && html`<p>요청 목록의 일부만 확인했습니다. 표시된 건수는 전체 대기 건수와 다를 수 있습니다.</p>`}
       </div>
       ${Array.from(groups, ([label, group]) => {
         const common = group.every(row => row.until === group[0]!.until) ? group[0]!.until : null
@@ -85,6 +96,10 @@ export function AddonHostStatus({ instance, refresh }: { instance: LaneAddonInst
               · ${caption} <${WaitTime} seconds=${until} />`}</li>`)}</ul>
         </details>`
       })}
-      ${live && html`<div className="la-toolbar"><button type="button" className="btn-ghost" onClick=${refresh}>요청 상태 다시 불러오기</button></div>`}
+      ${live && html`<div className="la-toolbar">
+        ${retry && html`<button type="button" className="btn-primary" onClick=${retry}
+          aria-busy=${retrying} disabled=${retrying}>관측 다시 요청</button>`}
+        <button type="button" className="btn-ghost" onClick=${refresh}>요청 상태 다시 불러오기</button>
+      </div>`}
     </section>`
 }

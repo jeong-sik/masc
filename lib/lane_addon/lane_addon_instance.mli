@@ -377,6 +377,9 @@ type readiness = Ready of owned_connection | Unready of Lane_addon_unready.reaso
 
 val readiness : entry -> readiness
 
+val can_retry_binding : entry -> bool
+(** A live worker failed to observe its initial grants and still owes the first walk. *)
+
 val name_installation :
   instance_id:string -> Lane_addon_retained_binding.configuration_owner option -> string
 

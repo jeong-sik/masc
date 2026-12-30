@@ -441,6 +441,16 @@ let readiness (e : entry) = match e.state, e.connection with
       Unready Lane_addon_unready.Stopping
   | (Lifecycle.Attached | Lifecycle.Observing), Some connection when e.started -> Ready connection
   | (Lifecycle.Attached | Lifecycle.Observing), (Some _ | None) -> Unready Lane_addon_unready.Starting
+(* The failure can be observed during persistence, before the loop updates
+   its observation_failed flag. The pending walk distinguishes this case
+   from a worker whose launch failed. *)
+let can_retry_binding (e : entry) =
+  e.running && not e.stopping && not e.started && Option.is_some e.connection
+  && e.host_progress = Host_progress.Requested &&
+  match e.state with
+  | Lifecycle.Failed _ -> true
+  | Lifecycle.Attached | Lifecycle.Observing | Lifecycle.Detaching _ | Lifecycle.Detached _ -> false
+
 (* The id a worker is started with: its declaration's, or its instance's for
    one attached by hand. *)
 let name_installation ~instance_id : Lane_addon_retained_binding.configuration_owner option -> string = function

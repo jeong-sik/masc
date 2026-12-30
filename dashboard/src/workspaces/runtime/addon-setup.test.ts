@@ -53,6 +53,20 @@ it('maps the actual output to its assigned team, never borrowing a neighbouring 
   expect(read?.paths[0]).toMatchObject({ keeper: 'reader', issue: null })
 })
 
+it('counts only the members a connection names', () => {
+  const crew = { ...staff, members: ['a', 'b', 'c'].map(name => ({ name, status: 'IDLE' as const })) }
+  const active = { ...createEmptyPatch('named'), enabled: true, cables: [
+    { ...cable(address + '.out.make', receiver), members: ['a', 'b'] },
+    { ...cable(address + '.out.review', receiver), members: ['b'] },
+    { ...cable(address + '.out.plan', receiver), members: ['former'] },
+  ] }
+  const rack = { ...base, groups: [crew], patches: [active] }
+  expect(connectionSummary(target, rack).matches[0]?.receivers).toEqual([{ name: 'Editors', workers: 2 }])
+  const [make, plan] = workshopRoutes(target, ['make', 'plan'].map(port => ({ port, label: port })), rack)
+  expect(make?.paths[0]?.members.map(member => member.name)).toEqual(['a', 'b'])
+  expect(plan?.paths[0]?.issue).toBe('담당자 없음')
+})
+
 it('keeps a disabled connection distinct from missing group data and a stopped group', () => {
   const patch = { ...createEmptyPatch('off'), enabled: false, cables: [
     cable(address + '.out.ready', receiver), cable(address + '.out.change', 'group:absent.in.dispatch_one'),

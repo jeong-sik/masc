@@ -93,6 +93,7 @@ let cable ?gate id from to_jack : S.cable =
     id;
     from_jack = from;
     to_jack;
+    to_members = S.Every_member;
     wake = FC.Wake_now;
     filter = S.Filter_any;
     exclude_actor = false;

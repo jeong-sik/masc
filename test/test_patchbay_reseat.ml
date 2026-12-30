@@ -142,6 +142,29 @@ let places_left ~seat ~occupant doc =
   | Ok next ->
       Alcotest.failf "the seat's name was left behind:\n%s" (text next)
 
+let test_named_members_follow_a_keeper () =
+  let doc =
+    patch_of
+      (cable "hand-out" "domain:tasks.out.task_submitted" "group:workers.in.dispatch_one"
+       ^ "members = [\"ann\", \"bob\"]\n")
+  in
+  let named (doc : Patchbay_toml.patch_doc) =
+    List.concat_map
+      (fun (cable : Patchbay_signal.cable) ->
+        match cable.to_members with
+        | Patchbay_signal.Every_member -> [ "every member" ]
+        | Patchbay_signal.These_members names -> names)
+      doc.cables
+  in
+  let with_ann = { doc with mounted = [ addr "keeper:ann" ] } in
+  Alcotest.(check (list string)) "the new Keeper is named where the old one was" [ "cho"; "bob" ]
+    (named (reseated ~seat:"keeper:ann" ~occupant:"keeper:cho" with_ann));
+  Alcotest.(check (list string)) "a Keeper already named is named once" [ "bob" ]
+    (named (reseated ~seat:"keeper:ann" ~occupant:"keeper:bob" with_ann));
+  (* The names were chosen from this group. Another one would hold none of them. *)
+  Alcotest.(check (list string)) "another group cannot take the seat" [ "the members of cable hand-out" ]
+    (places_left ~seat:"group:workers" ~occupant:"group:builders" doc)
+
 let test_reseat_approval_rules () =
   let rule keeper =
     Printf.sprintf
@@ -380,6 +403,8 @@ let () =
         ; Alcotest.test_case
             "a seat's name is not left behind in a gate or a filter" `Quick
             test_seat_name_is_not_left_in_a_gate_or_a_filter
+        ; Alcotest.test_case "named members follow a Keeper seat" `Quick
+            test_named_members_follow_a_keeper
         ; Alcotest.test_case "approval rules follow a Keeper seat" `Quick test_reseat_approval_rules
         ; Alcotest.test_case "the connector reviewer follows the Keeper" `Quick
             test_connector_reviewer_follows_keeper

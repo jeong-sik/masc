@@ -130,7 +130,7 @@ type dispatched_effect =
     }
   | Withheld_no_member of {
       (** The event rang a cable into a group jack, and the group has no
-          member. Nothing is delivered at the cable's [to_end]. *)
+          member the cable reaches. Nothing is delivered at the cable's [to_end]. *)
       patch_id : string;
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
@@ -351,6 +351,11 @@ val step_trigger : step
     can take the event.
     [route_owner] names the subject's owner when the owner is such a Keeper,
     and tells no other member in its place. [broadcast] names each.
+
+    A cable that names members ([Patchbay_signal.These_members]) reads the
+    group as those members alone, at each of the group's jacks. What follows
+    is said of the members the cable reads. A group with none of them answers
+    [Withheld_no_member].
 
     A cable into a group's [dispatch_one] hands the event to one member. The
     members that can take it soonest come first: the idle ones, then the busy

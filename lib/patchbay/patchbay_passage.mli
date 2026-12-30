@@ -51,7 +51,7 @@ type not_delivered =
   | Goal_links_unread
       (** The cable's filter asks for a Goal pointer, and the event's
           producer did not read which Goals its Task is linked to. *)
-  | No_group_member  (** The cable goes into a group that has no member. *)
+  | No_group_member  (** The cable goes into a group that has no member it reaches. *)
   | Self_running_loop
       (** The event followed a turn with nobody choosing it, and this
           delivery starts work whose end leads back to that turn

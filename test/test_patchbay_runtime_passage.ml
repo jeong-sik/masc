@@ -486,6 +486,7 @@ let test_a_cables_half_hours_are_those_of_the_last_day () =
       from_jack = { FC.owner = FC.Mod_tasks; port };
       to_jack =
         { FC.target = FC.Mod_keeper "watcher"; port = FC.In_keeper_inbox };
+      to_members = Patchbay_signal.Every_member;
       wake = FC.Wake_carry;
       filter = Patchbay_signal.Filter_any;
       exclude_actor = false;

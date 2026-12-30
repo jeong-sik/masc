@@ -268,6 +268,7 @@ describe('defaultPatchbayTransport dock queries', () => {
               fromJackProduced: true,
               review: null,
               judge: null,
+              members: null,
               passage: null,
               lastSubjectKey: null,
               lastFiredAt: null,

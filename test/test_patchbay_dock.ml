@@ -186,6 +186,39 @@ let test_a_splice_keeps_the_old_filter_on_the_half_that_leaves_the_same_jack ()
     ]
     (List.sort compare (wires doc))
 
+let test_a_splice_keeps_the_named_members_on_the_half_that_reaches_the_group () =
+  let patch =
+    {|
+[[utilities]]
+id = "hold"
+kind = "gate"
+gate = "true"
+
+[[cables]]
+id = "task-to-makers"
+from = "domain:tasks.out.task_submitted"
+to = "group:makers.in.dispatch_one"
+members = ["build", "design"]
+wake = "carry"
+|}
+  in
+  let doc =
+    docked
+      (dock (plain patch)
+         (Patchbay_drop_board.Drag_module_bound (addr "utility:hold"))
+         (Patchbay_drop_board.Snap_cable_splice { cable_id = "task-to-makers" }))
+  in
+  let named (cable : Patchbay_signal.cable) =
+    ( FC.in_jack_to_string cable.to_jack
+    , match cable.to_members with
+      | Patchbay_signal.Every_member -> []
+      | Patchbay_signal.These_members names -> names )
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "the gate takes the signal, and the same two Keepers stay the ones it can reach"
+    [ ("group:makers.in.dispatch_one", [ "build"; "design" ]); ("utility:hold.in.trigger", []) ]
+    (List.sort compare (List.map named doc.cables))
+
 let looped_patch =
   {|
 [[cables]]
@@ -427,7 +460,8 @@ let test_dock_agrees_with_the_saved_wiring () =
   in
   let check from_jack to_jack landed =
     let cable : Patchbay_signal.cable =
-      { id = "edge"; from_jack; to_jack; filter = Patchbay_signal.Filter_any
+      { id = "edge"; from_jack; to_jack; to_members = Patchbay_signal.Every_member
+      ; filter = Patchbay_signal.Filter_any
       ; wake = FC.Wake_now; exclude_actor = false; gate = None }
     in
     let walk = Patchbay_walks.check ~is_operator_keeper:(fun _ -> true) [ doc.id, [], [ cable ] ] in
@@ -573,6 +607,10 @@ let () =
              jack"
             `Quick
             test_a_splice_keeps_the_old_filter_on_the_half_that_leaves_the_same_jack
+        ; Alcotest.test_case
+            "a splice keeps the named members on the half that reaches the group"
+            `Quick
+            test_a_splice_keeps_the_named_members_on_the_half_that_reaches_the_group
         ; Alcotest.test_case "a cable that closes a loop asks how the loop wakes"
             `Quick test_a_cable_that_closes_a_loop_asks_how_the_loop_wakes
         ; Alcotest.test_case

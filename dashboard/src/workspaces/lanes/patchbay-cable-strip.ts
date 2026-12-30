@@ -32,6 +32,7 @@ import {
   type PatchbayUtility,
   type PatchbayWalk,
 } from '../../patchbay/patchbay-model'
+import { CableMembers } from './patchbay-cable-members'
 import { SlackChannelPicker } from './patchbay-channel-picker'
 import {
   renderPatchbayGateBuilder,
@@ -264,6 +265,7 @@ export function CableStrip(props: CableStripProps) {
           </button>
         `)}
       </div>`}
+      <${CableMembers} cable=${cable} groups=${props.gateChoices.groups} disabled=${locked} onChange=${onChange} />
       ${inspector && !internalSeat && html`<h4>신호 조건</h4>`}
       ${answersChannel && html`
         <${NamedField}

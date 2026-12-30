@@ -875,6 +875,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (c : Graphql_patch_view.cable_view) -> c.Graphql_patch_view.cable_exclude_actor)
+          (* Null is every member of the group. *)
+        ; Schema.field "members"
+            ~typ:(Schema.list (Schema.non_null Schema.string))
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : Graphql_patch_view.cable_view) -> c.Graphql_patch_view.cable_members)
         ; Schema.field "gate"
             ~typ:Schema.string
             ~args:Arg.[]

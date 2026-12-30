@@ -12,7 +12,9 @@ let is_empty = function
 (* Compare the typed ports, including the reader on a connector answer and the
    judge on a tool call. Both are absent from the printable jack address. *)
 module Counts = Map.Make (struct
-  type t = string option * (Signal.cable_ends * Jack.wake_mode * Signal.cable_filter * bool * Signal.gate_condition option)
+  type t = string option
+    * (Signal.cable_ends * Signal.to_members * Jack.wake_mode * Signal.cable_filter * bool
+       * Signal.gate_condition option)
   let compare = Stdlib.compare
 end)
 
@@ -37,9 +39,13 @@ let canonical_filter (filter : Signal.cable_filter) : Signal.cable_filter =
   | (Filter_channels Every_channel | Filter_any | Filter_verdict _
     | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _) as other -> other
 
+let canonical_members = function
+  | Signal.Every_member -> Signal.Every_member
+  | Signal.These_members names -> Signal.These_members (List.sort String.compare names)
+
 let route (cable : Signal.cable) =
-  Signal.ends_of_cable cable, cable.wake, canonical_filter cable.filter,
-  cable.exclude_actor, Option.map gate_key cable.gate
+  Signal.ends_of_cable cable, canonical_members cable.to_members, cable.wake,
+  canonical_filter cable.filter, cable.exclude_actor, Option.map gate_key cable.gate
 
 let same_route a b = route a = route b
 

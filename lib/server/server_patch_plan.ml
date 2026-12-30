@@ -14,6 +14,7 @@ type catalog = {
   schedules : (string * string option) list;
   finished_goals : FC.module_addr list;
   at : FC.module_addr -> Inputs.jacks option;
+  members : FC.slug -> string list;
 }
 
 type proposal = {
@@ -62,6 +63,9 @@ let route_json (c : Signal.cable) =
     "wake", `String (FC.wake_mode_to_string c.wake);
     "when", `String (Toml.filter_to_string c.filter);
     "exclude_actor", `Bool c.exclude_actor;
+    "members", (match c.to_members with
+      | Every_member -> `Null
+      | These_members names -> `List (List.map (fun name -> `String name) names));
     "gate", (match c.gate with None -> `Null | Some gate -> `String (Toml.gate_to_string gate));
     "managed", `Bool (managed c)
   ]
@@ -139,6 +143,19 @@ let offered catalog (c : Signal.cable) =
            | Some (Some keeper_name) when Signal.accepts_schedule_tick ~keeper_name target -> Ok ()
            | Some _ | None -> Error "A schedule only reaches the Keeper it wakes.")
     in
+    let* () = match c.to_members with
+      | Every_member -> Ok ()
+      | These_members names ->
+          let known = match target.target with
+            | FC.Mod_group group -> catalog.members group
+            | FC.Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _ | Mod_board _
+            | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ | Mod_walk _ -> []
+          in
+          (match List.find_opt (fun name -> not (List.exists (String.equal name) known)) names with
+           | None -> Ok ()
+           | Some name ->
+               Error (FC.module_addr_to_string target.target ^ " has no member named " ^ name))
+    in
     let* () = match c.filter with
       | Filter_goal_id id -> Result.map ignore (require_module catalog (FC.Mod_goal (Specific_goal id)))
       | Filter_tool_name name -> Result.map ignore (require_module catalog (FC.Mod_tool name))
@@ -158,18 +175,30 @@ let fields (json : Yojson.Safe.t) =
 let addition ~id json =
   match fields json with
   | Some [ "exclude_actor", `Bool exclude_actor; "from", `String source;
-           "gate", gate; "to", `String target; "wake", `String wake; "when", `String filter ] ->
+           "gate", gate; "members", members; "to", `String target; "wake", `String wake; "when", `String filter ] ->
       let* from_jack = FC.parse_out_jack source in
       let* to_jack = FC.parse_in_jack target in
       let* wake = FC.wake_mode_of_string wake |> Option.to_result ~none:"Unknown wake mode." in
       let* filter = Toml.parse_filter filter in
+      let* to_members = match members with
+        | `Null -> Ok Signal.Every_member
+        | `List names ->
+            let name = function
+              | `String name -> Ok name
+              | _ -> Error "members must be Keeper names or null." in
+            let* names = List.fold_right (fun item rest ->
+              let* rest = rest in
+              Result.map (fun name -> name :: rest) (name item)) names (Ok []) in
+            Ok (Signal.These_members names)
+        | _ -> Error "members must be a list of Keeper names or null."
+      in
       let* gate = match gate with
         | `Null -> Ok None
         | `String expr -> Result.map Option.some (Toml.parse_gate expr)
         | _ -> Error "gate must be a gate expression or null."
       in
-      Ok { Signal.id; from_jack; to_jack; wake; filter; exclude_actor; gate }
-  | _ -> Error "A connection requires from, to, wake, when, exclude_actor and gate."
+      Ok { Signal.id; from_jack; to_jack; to_members; wake; filter; exclude_actor; gate }
+  | _ -> Error "A connection requires from, to, members, wake, when, exclude_actor and gate."
 
 let revise (draft : Toml.patch_doc) ~add ~remove ~restore =
   let rec without cables = function
@@ -290,6 +319,8 @@ let all_fields properties = object_schema (List.map fst properties) properties
 let cable_schema sources = all_fields [
   "sources", sources;
   "from", string_schema; "to", string_schema;
+  "members", `Assoc ["type", `List [`String "array"; `String "null"]; "items", string_schema;
+                     "description", `String "For a cable into a group: the Keepers of the group it reaches. The group's input then chooses among these alone. Use null for every member, and for a cable into anything else."];
   "when", `Assoc ["type", `String "string"; "description", `String "Patchbay filter such as any, has_ref:task or has_ref:goal"];
   "wake", `Assoc ["type", `String "string";
                   "enum", `List (List.map (fun name -> `String name) FC.wake_mode_names)];

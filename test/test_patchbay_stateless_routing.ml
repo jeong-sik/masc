@@ -200,6 +200,134 @@ let test_a_short_quorum_wakes_no_one () =
     "the actor is not counted" [ ("to-reviewers", 4, 3) ]
     (short_quorums without_actor)
 
+(* A cable that names members reads the group as those members alone. *)
+let member_patch ?(members = {|["build", "design"]|}) ?(exclude_actor = false) port =
+  patch ~id:"team"
+    (Printf.sprintf
+       {|[patch]
+name = "team"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "to-makers"
+from = "domain:tasks.out.task_submitted"
+to = "group:team.in.%s"
+members = %s
+wake = "now"
+when = "any"
+exclude_actor = %b
+|}
+       port members exclude_actor)
+
+let team ?(build = E.Member_idle) ?(design = E.Member_idle) () =
+  roster "team"
+    [ ("build", build); ("design", design); ("lead", E.Member_idle); ("review", E.Member_idle) ]
+
+let without_a_member effects =
+  List.exists
+    (function
+      | E.Withheld_no_member { cable_id; _ } -> String.equal cable_id "to-makers"
+      | E.Wake_keeper _ | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
+      | E.Withheld_delivery_unread _ | E.Withheld_loop _ | E.Withheld_quorum_short _
+      | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ -> false)
+    effects
+
+let test_a_cable_chooses_among_the_members_it_names () =
+  let events = List.init 64 (Printf.sprintf "ev-%d") in
+  let one ?members ~rosters event =
+    match woken_names (route ~rosters [ member_patch ?members "dispatch_one" ] (submitted event)) with
+    | [ name ] -> name
+    | names -> Alcotest.failf "one of the named takes it, not %d" (List.length names)
+  in
+  let idle = List.map (one ~rosters:[ team () ]) events in
+  Alcotest.check names "events spread over the named, and over no one else"
+    [ "build"; "design" ] (List.sort_uniq String.compare idle);
+  Alcotest.check names "the same events name the same Keepers, however the names are written" idle
+    (List.map (one ~members:{|["design", "build"]|} ~rosters:[ team () ]) events);
+  let busy = E.Member_busy in
+  Alcotest.check names "an idle member that is not named takes nothing from the busy ones" idle
+    (List.map (one ~rosters:[ team ~build:busy ~design:busy () ]) events);
+  Alcotest.check names "the idle one of the named comes first" [ "design" ]
+    (List.sort_uniq String.compare (List.map (one ~rosters:[ team ~build:busy () ]) events))
+
+let test_every_group_jack_reads_the_named_members () =
+  let send ?members ?exclude_actor ?actor port =
+    route ~rosters:[ team () ] [ member_patch ?members ?exclude_actor port ] (submitted ?actor "ev-1")
+  in
+  let reaches what expected effects = Alcotest.check names what expected (woken_names effects) in
+  reaches "broadcast tells the named" [ "build"; "design" ] (send "broadcast");
+  reaches "a quorum is filled from the named" [ "build"; "design" ] (send "quorum:2");
+  reaches "the actor is left out of the named" [ "design" ]
+    (send ~exclude_actor:true ~actor:"build" "broadcast");
+  let short = send ~exclude_actor:true ~actor:"build" "quorum:2" in
+  reaches "no one outside the names fills the seat" [] short;
+  Alcotest.(check (list (triple string int int))) "one of the two named is left"
+    [ ("to-makers", 2, 1) ] (short_quorums short);
+  let owned owner =
+    E.step_trigger ~patches:[ member_patch "route_owner" ] ~rosters:[ team ~build:E.Member_busy () ]
+      ~owner_of_subject:(fun ~subject_key:_ -> Some owner)
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens) (submitted "ev-1")
+  in
+  reaches "a named owner gets it while busy" [ "build" ] (owned "build");
+  reaches "an owner that is not named does not" [ "design" ] (owned "lead");
+  let gone = send ~members:{|["former"]|} "dispatch_one" in
+  reaches "a name the group does not have reaches no one" [] gone;
+  Alcotest.(check bool) "and the cable says so" true (without_a_member gone);
+  reaches "the rest of the names still count" [ "design" ]
+    (send ~members:{|["former", "design"]|} "dispatch_one")
+
+(* A declaration that cannot be read holds an event back only when that Keeper
+   could have taken it. *)
+let test_an_unread_member_that_is_not_named_holds_nothing_back () =
+  let send unread =
+    E.step_trigger ~patches:[ member_patch "quorum:2" ]
+      ~rosters:[ roster "team" [ ("build", E.Member_idle) ] ]
+      ~group_scan:(fun _ -> Patchbay_loop_laws.Roles.Listed) ~unread_members:[ unread ]
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~eval_gate:(fun ~assuming:_ _ -> E.Gate_opens) (submitted "ev-1")
+  in
+  let waits effects =
+    List.exists
+      (function
+        | E.Withheld_delivery_unread _ -> true
+        | E.Wake_keeper _ | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
+        | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
+        | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
+        | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ -> false)
+      effects
+  in
+  Alcotest.(check bool) "a named Keeper may still fill the seat" true (waits (send "design"));
+  Alcotest.(check bool) "another Keeper cannot" false (waits (send "lead"))
+
+let test_which_member_lists_are_saved () =
+  let saved ?(port = "group:team.in.dispatch_one") members =
+    Patchbay_toml.parse_toml ~id:"team"
+      (Printf.sprintf
+         "[patch]\nname = \"team\"\ndescription = \"\"\n\n[[cables]]\nid = \"c\"\n\
+          from = \"domain:tasks.out.task_submitted\"\nto = %S\nmembers = %s\n"
+         port members)
+  in
+  (match saved {|["build", "design"]|} with
+   | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+   | Ok doc ->
+       let again = patch ~id:"team" (Patchbay_toml.to_toml_string doc) in
+       Alcotest.(check bool) "the names survive a save" true
+         (match again.cables with
+          | [ { S.to_members = S.These_members [ "build"; "design" ]; _ } ] -> true
+          | _ -> false));
+  List.iter
+    (fun (what, port, members) ->
+      Alcotest.(check bool) what true (Result.is_error (saved ?port members)))
+    [ ("an empty list", None, "[]");
+      ("a blank name", None, {|["build", " "]|});
+      ("a name twice", None, {|["build", "build"]|});
+      ("a list that is not of names", None, {|"build"|});
+      ("names on a cable to one Keeper", Some "keeper:build.in.inbox", {|["build"]|});
+      ("a quorum the names cannot fill", Some "group:team.in.quorum:3", {|["build", "design"]|}) ]
+
 let hand_over_patch =
   patch ~id:"hand-over"
     {|[patch]
@@ -1024,6 +1152,13 @@ let () =
           Alcotest.test_case
             "an event routed again names the members that took it" `Quick
             test_an_event_routed_again_names_the_members_that_took_it;
+          Alcotest.test_case "a cable chooses among the members it names" `Quick
+            test_a_cable_chooses_among_the_members_it_names;
+          Alcotest.test_case "every group jack reads the named members" `Quick
+            test_every_group_jack_reads_the_named_members;
+          Alcotest.test_case "an unread member that is not named holds nothing back" `Quick
+            test_an_unread_member_that_is_not_named_holds_nothing_back;
+          Alcotest.test_case "which member lists are saved" `Quick test_which_member_lists_are_saved;
           Alcotest.test_case "group receipt combinations" `Quick test_group_receipts;
           Alcotest.test_case "only eligible missing members can close the quorum" `Quick test_incomplete_quorum;
           Alcotest.test_case "replay with incomplete rosters" `Quick test_roster_evidence;

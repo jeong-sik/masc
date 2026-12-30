@@ -227,15 +227,31 @@ val selects_effect : cable_filter -> Outside_text_laws.effect_kind -> bool
 (** The filters of validated connector and tool paths. Saving and following a
     path use the same selections. A gate is tested only after selection. *)
 
+(** Which members of the group at a cable's [to] end the cable reaches. *)
+type to_members =
+  | Every_member
+  | These_members of string list
+      (** Keeper names, each once and at least one. Every group jack then
+          reads the group as these members alone: [dispatch_one],
+          [route_owner] and [quorum:<n>] choose among them and [broadcast]
+          tells each of them. A name the group does not have now is passed
+          over, and counts again once that Keeper joins. The order of the
+          names says nothing. *)
+
 type cable = {
   id : string;
   from_jack : Patchbay_first_class.out_jack;
   to_jack : Patchbay_first_class.in_jack;
+  to_members : to_members;
   wake : Patchbay_first_class.wake_mode;
   filter : cable_filter;
   exclude_actor : bool;
   gate : gate_condition option;
 }
+
+val takes_member : cable -> string -> bool
+(** Whether the cable reaches the Keeper of this name as a member of the group
+    it goes to. *)
 
 type utility_spec =
   [ `Fusion_seat of Patchbay_panel.t
@@ -343,6 +359,12 @@ type validation_error =
           wake other than [now]. *)
   | Channels_on_another_jack of { cable_id : string }
       (** A channel filter on a cable from any jack but [out.owner_mention]. *)
+  | Members_on_another_jack of { cable_id : string }
+      (** A cable that names members goes to a group. *)
+  | Invalid_members of { cable_id : string; reason : string }
+  | Quorum_above_members of { cable_id : string; required : int; named : int }
+      (** The quorum asks for more members than the cable names, so no event
+          could ever fill it. *)
   | Incompatible_effect_filter of { cable_id : string }
       (** A cable from [out.tool_input] with a filter other than [any] or a set of
           effects the Gate asks about, with a wake other than [now], or with

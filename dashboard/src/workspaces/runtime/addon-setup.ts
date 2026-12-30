@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { addonSettingsPath, entityPath, keeperPath, patchbayPath, ROUTE } from '../../routes/paths'
 import { moduleAddrKey, parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
-import { patchRequiresOperatorAuthority, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
+import { patchRequiresOperatorAuthority, reachedMembers, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { Outlet } from './addon-workshop-contract'
 import type { RackModule } from './addon-rack'
 import { isServingWorker } from './types'
@@ -23,19 +23,24 @@ export function connectionSummary({ installationId, runId }: ConnectionTarget, r
     const outgoing = patch.cables.filter(cable => splitOutJack(cable.fromJack)?.module === address)
     const incoming = patch.cables.filter(cable => splitInJack(cable.toJack)?.module === address)
     if (!outgoing.length && !incoming.length) return []
-    const receivers = new Map<string, { name: string; workers: number | null }>()
+    const receivers = new Map<string, { name: string; working: Set<string> | null }>()
     for (const cable of outgoing) {
       const target = splitInJack(cable.toJack)
       const owner = target && parseModuleAddr(target.module)
       if (owner?.kind !== 'group') continue
       const group = rack.groups.find(item => item.id === owner.id)
-      const workers = group ? group.members.filter(item => item.status === 'IDLE' || item.status === 'BUSY').length : null
-      receivers.set(owner.id, { name: group?.name || owner.id, workers })
+      // Two cables into one group can name different members of it.
+      const working = group ? receivers.get(owner.id)?.working ?? new Set<string>() : null
+      if (group) for (const { name, status } of reachedMembers(cable, group.members)) {
+        if (status === 'IDLE' || status === 'BUSY') working?.add(name)
+      }
+      receivers.set(owner.id, { name: group?.name || owner.id, working })
     }
     return [{
       id: patch.id, name: patch.name || patch.id, enabled: patch.enabled,
       operatorOnly: patchRequiresOperatorAuthority(patch),
-      incoming: incoming.length, outgoing: outgoing.length, receivers: [...receivers.values()],
+      incoming: incoming.length, outgoing: outgoing.length,
+      receivers: [...receivers.values()].map(({ name, working }) => ({ name, workers: working?.size ?? null })),
       silent: outgoing.filter(cable => cable.fromJackProduced === false).length,
     }]
   })
@@ -55,15 +60,16 @@ export function workshopRoutes(target: ConnectionTarget, outlets: readonly Outle
       const owner = to && parseModuleAddr(to.module)
       const group = owner?.kind === 'group' ? rack.groups.find(g => g.id === owner.id) : undefined
       const keeper = owner?.kind === 'keeper' ? owner.name : undefined
+      const members = group ? reachedMembers(cable, group.members) : []
       const dispatch = group && to?.port === 'dispatch_one'
       const issue = !patch.enabled ? '패치 꺼짐' : cable.fromJackProduced === false ? '보낼 신호 없음'
         : keeper && to?.port === 'inbox' ? null
         : owner?.kind !== 'group' ? '중간 연결 확인 필요'
-        : !group ? '그룹 정보 없음' : !group.members.length ? '담당자 없음'
+        : !group ? '그룹 정보 없음' : !members.length ? '담당자 없음'
         : !dispatch ? '전달 방식 확인 필요' : null
       return [{ id: cable.id, patchId: patch.id, patch: patch.name || patch.id, issue,
         destination: group?.name || (owner?.kind === 'group' ? owner.id : keeper || to?.module),
-        keeper, members: group?.members ?? [], last: cable.lastFiredAt,
+        keeper, members, last: cable.lastFiredAt,
         conditional: Boolean(cable.gate || (cable.whenFilter && cable.whenFilter !== 'any') || cable.excludeActor),
         wake: cable.wake, produced: cable.fromJackProduced }]
     }))

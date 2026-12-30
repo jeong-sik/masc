@@ -268,6 +268,9 @@ export interface PatchbayCable {
   readonly whenFilter: string
   readonly excludeActor: boolean
   readonly gate: string | null
+  /** The members of the group at `toJack` that the cable reaches, each named once. Null or absent means every
+   *  member. The order says nothing. */
+  readonly members?: readonly string[] | null
   /** The walk that reviews a connector answer before it is posted. Null or absent means the answer goes straight to
    *  the channel. */
   readonly review?: string | null
@@ -311,8 +314,27 @@ export interface PatchbayDeliverySlot {
 
 // A routing edit invalidates both a saved observation and a preview.
 export function cableSignature(cable: PatchbayCable): string {
-  const { id, fromJack, toJack, wake, whenFilter, excludeActor, gate, review, judge } = cable
-  return JSON.stringify([id, fromJack, toJack, wake, whenFilter, excludeActor, gate, review ?? null, judge ?? null])
+  const { id, fromJack, toJack, wake, whenFilter, excludeActor, gate, members, review, judge } = cable
+  return JSON.stringify([
+    id, fromJack, toJack, wake, whenFilter, excludeActor, gate, members ? [...members].sort() : null,
+    review ?? null, judge ?? null,
+  ])
+}
+
+/** Of a group's members, the ones a cable into the group reaches. */
+export function reachedMembers<Member extends Pick<PatchbayGroupMember, 'name'>>(
+  { members: named }: Pick<PatchbayCable, 'members'>,
+  members: readonly Member[],
+): readonly Member[] {
+  return named ? members.filter(({ name }) => named.includes(name)) : members
+}
+
+/** The cable with its other end at `toJack`. The members it names belong to one group, so they stay behind when
+ *  that group does. */
+export function repointed(cable: PatchbayCable, toJack: string): PatchbayCable {
+  const moved = { ...cable, toJack }
+  return cable.members && splitInJack(toJack)?.module !== splitInJack(cable.toJack)?.module
+    ? { ...moved, members: null } : moved
 }
 
 export interface PatchbayUndelivered {
@@ -1693,6 +1715,7 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     const when = cable.whenFilter.trim()
     lines.push(`when = ${quoteTomlString(carriesConnector(cable) ? when : when || 'any')}`)
     lines.push(`exclude_actor = ${cable.excludeActor ? 'true' : 'false'}`)
+    if (cable.members) lines.push(`members = ${renderTomlStringArray(cable.members)}`)
     // A connector answer cable says who reviews it, "" for no one; the server refuses one that does not say. A tool
     // cable with no judge yet writes "" too, and the server's refusal says what is missing. A name left on any
     // other cable is written too, so the server refuses it instead of the save dropping it.

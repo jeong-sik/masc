@@ -63,6 +63,8 @@ type cable_view = {
   cable_wake : Patchbay_first_class.wake_mode;
   when_filter : string;
   cable_exclude_actor : bool;
+  cable_members : string list option;
+      (* [None]: every member of the group. *)
   cable_gate : string option;
   last_subject_key : string option;
   last_fired_at : float option;
@@ -427,6 +429,10 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
           cable_wake = cable.wake;
           when_filter = Patchbay_toml.filter_to_string cable.filter;
           cable_exclude_actor = cable.exclude_actor;
+          cable_members =
+            (match cable.to_members with
+            | Patchbay_signal.Every_member -> None
+            | Patchbay_signal.These_members names -> Some names);
           cable_gate = Option.map Patchbay_toml.gate_to_string cable.gate;
           last_subject_key;
           last_fired_at;

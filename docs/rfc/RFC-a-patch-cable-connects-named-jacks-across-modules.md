@@ -26,7 +26,7 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
   3. **중간 Hooks 는 `Tap Out` 하나다**: MCP 도구 사건(`tool:<tool_name>.out.called | succeeded | failed | all`)과 Add-on 액션 완료(`out.action_completed:<action_id>`)를 포함한 이미 커밋된 사건을 비동기 1:N 으로 팬아웃한다. 턴이나 도구 호출을 동기로 가로채는 배선은 없다.
   4. **Group 1급 모듈과 폴리포닉 4종 In 잭**: 한 Keeper 는 최대 한 그룹에 속한다(`keeper.group` -> `<config_root>/groups/<id>.toml`). 여러 그룹에 걸치는 흐름은 Y-분배 케이블로 짠다. 그룹 입력은 `in.dispatch_one`(구성원 한 명에게 전달 + `exclude_actor` 자기리뷰 방지), `in.route_owner`, `in.broadcast`, `in.quorum:<k>`(구성원 k 명에게 전달) 네 가지다.
   5. **피드백 루프**: Keeper 가 고른 사건(Task, 판정, Goal 이동, 도구 호출)을 하나 이상 지나는 `Trigger` 케이블의 순환(`A -> B -> A`)은 **숫자 홉 상한 없이 허용**한다(`docs/constitution.xml:373-396` `magic_number` / `budget_gate` 준수). 반면 `Mod_addon`·`Mod_fusion` 만으로 닫히는 순환은 `validate_graph` 가 저장 시 정적으로 거절한다(`Turnless_async_cycle`). `Mod_utility` 만으로 닫히는 순환도 거절한다(`Combinational_utility_cycle`). 턴 끝처럼 아무도 고르지 않는 사건만으로 닫히는 순환은 `Patchbay_loop` 가 저장 시 거절한다(§6.1).
-  6. **유틸리티와 2단계 권한 TOML**: 케이블 속성(`wake`, `when`, `exclude_actor`, `gate`)은 `[[cables]]` 에 둔다. Gate·Switch·Fusion 좌석은 `[[utilities]]` 에 선언한다. 패치 파일 `<config_root>/patches/<id>.toml` 은 서버만 쓴다(`RFC-0482`). Keeper 는 일반 Trigger/Group/Utility 패치를 동적으로 저장할 수 있고, `in.act:<action_id>` (`In_addon_act`) 케이블, `operator_authority = true` 패치의 작성·변경·삭제는 Operator(`CanAdmin`)만 가능하다(§7.3).
+  6. **유틸리티와 2단계 권한 TOML**: 케이블 속성(`wake`, `when`, `exclude_actor`, `members`, `gate`)은 `[[cables]]` 에 둔다. Gate·Switch·Fusion 좌석은 `[[utilities]]` 에 선언한다. 패치 파일 `<config_root>/patches/<id>.toml` 은 서버만 쓴다(`RFC-0482`). Keeper 는 일반 Trigger/Group/Utility 패치를 동적으로 저장할 수 있고, `in.act:<action_id>` (`In_addon_act`) 케이블, `operator_authority = true` 패치의 작성·변경·삭제는 Operator(`CanAdmin`)만 가능하다(§7.3).
   7. **레거시 구독 흡수 및 삭제**: `lane-subscriptions.toml` 과 `Lane_addon_subscription` 을 패치베이 케이블과 `Payload_ref` 전달 영수증으로 흡수·삭제해 이중 경로를 남기지 않는다(`docs/constitution.xml:417-424` `legacy_residue`).
   8. **GraphQL 전용 계약과 Signal-Flow UI 통합**: 새 API 는 REST 대신 GraphQL(`Query.patchbay`, `Mutation.savePatch`, `Mutation.deletePatch`, `Mutation.saveKeeperGroup`, `Mutation.deleteKeeperGroup`)로만 노출하고, 대시보드 `Lanes` 의 **Signal-Flow Eurorack 패치베이 UI**(상단 Goal/Task 효율 스트립 + 최소 텍스트 하드웨어 페이스플레이트)로 통합한다.
 
@@ -300,6 +300,7 @@ type dispatched_effect =
 | `in.broadcast` | 그룹의 **모든 적격 구성원**에게 `Wake_keeper` 를 발행한다(권장 기본값 `wake = "at_tick"`). | `envelope.actor` 제외. | 각 적격 구성원의 `Keeper_event_queue` 에 `wake` 모드로 적재한다. |
 | `in.quorum:<k>` | 적격 구성원 **k 명**에게 한 번씩 `Wake_keeper` 를 발행한다. 쉬는 → 바쁜 → 멈춘 순으로 줄을 세운다. 같은 무리 안에서는 이름순 줄을 `sha256(event_id)` 로 정한 자리에서 돌려 세운다. 앞에서 k 명을 고른다. | `envelope.actor` 제외. | 바쁜·멈춘 구성원도 센다. 적격 구성원이 k 명보다 적으면 아무에게도 전하지 않고 통과 기록에 `Withheld_quorum_short { required; available }` 를 남긴다. 구성원이 없는 그룹이면 `Withheld_no_member` 다. |
 
+- 케이블이 `members = ["이름", ...]` 를 적으면 네 잭 모두 구성원과 적힌 이름의 교집합을 그룹으로 읽는다. 위 표의 「구성원」이 그 교집합이다. 적지 않으면 구성원 전체다. 순환 검사(§6.1)도 그 교집합을 따른다.
 - 그룹은 사건을 쌓아 두지 않는다. 받을 구성원을 그 자리에서 정해 그 Keeper 의 큐에 넣는다.
 - 구성원 상태는 셋이다. `Member_idle` 은 돌고 있고 열린 턴도 큐에서 기다리는 행도 없다. `Member_busy` 는 턴 중이거나 큐에 행이 있다. `Member_stopped` 는 선언만 있고 돌지 않는다.
 
@@ -331,7 +332,7 @@ type dispatched_effect =
 | `wake = "carry"` | 대상 Keeper 큐에 넣고 깨우지 않는다. 큐를 읽는 다음 턴이 읽는다 | 같다 | §7 |
 
 - `exclude_actor` 를 적지 않은 케이블은 `false` 다.
-- `dispatch_one` 의 선택 규칙은 잭의 규격이다. 케이블에 다른 규칙을 적는 키는 없다. 다른 규칙이 필요한 경우가 나오면 그때 닫힌 합타입 필드로 더한다.
+- `dispatch_one` 의 선택 규칙은 잭의 규격이다. `members` 는 후보를 좁힐 뿐 규칙을 바꾸지 않는다. 케이블에 다른 규칙을 적는 키는 없다. 다른 규칙이 필요한 경우가 나오면 그때 닫힌 합타입 필드로 더한다.
 
 ## 6. 피드백 루프
 
@@ -357,6 +358,7 @@ type dispatched_effect =
   - `steer` 는 Add-on 의 이름 붙은 출력을 Keeper 한 명의 수신함에 바로 이을 때만 쓴다. `now` 처럼 바로 깨우고, 돌고 있는 턴에는 다음 도구 경계에서 그 행을 보인다. 보였다고 행이 처리된 것은 아니다. [Keeper에게 전달하는 시점](../guides/patchbay-walkthrough.md#keeper에게-전달하는-시점)
   - `when = "..."` (닫힌 `cable_filter`: `any`, `verdict:approved`, `verdict:rejected`, `tool:<name>` [`Tool_called | Tool_succeeded | Tool_failed` 모두 매칭], `goal:<id>`, `has_ref:<kind>`)
   - `exclude_actor = true | false`
+  - `members = ["<keeper>", ...]` (선택, `to` 가 그룹일 때만). 이름은 하나 이상, 각각 한 번씩 적는다. 순서는 뜻이 없다. `quorum:<k>` 에는 k 명 이상 적는다. 지금 그룹에 없는 이름은 저장을 막지 않고 건너뛴다. 적힌 이름이 그룹에 하나도 없으면 `Withheld_no_member` 다
   - `gate = "..."` (선택, 닫힌 `gate_condition`). 적지 않으면 조건 없이 늘 열린다. 문법은 §7.2 에 있다.
 - **유틸리티 속성**은 `[[utilities]]`에서 `id`와 `kind`에 맞춰 적는다.
   - `kind = "gate"` 는 `gate = "..."` 가 반드시 있고 `branches` 는 둘 수 없다.

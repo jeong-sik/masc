@@ -134,9 +134,27 @@ let catalog ~config ~current ~base () =
       | Some _ | None -> None
     in
     let schedules = offer.schedules in
+    (* Only the Keepers this person can see are named. *)
+    let groups =
+      Patchbay_group_rosters.load_group_members ~base_path:config.Workspace.base_path
+        ~config_root:(Store.config_root_of config)
+      |> List.map (fun (group, names) ->
+           group, List.filter (fun name -> Option.is_some (at (F.Mod_keeper name))) names)
+    in
+    let members group =
+      List.find_opt (fun (id, _) -> F.equal_slug id group) groups
+      |> Option.fold ~none:[] ~some:snd
+    in
+    let group_members (group, names) =
+      let address = F.Mod_group group in
+      Option.map (fun _ ->
+        `Assoc ["group", `String (F.module_addr_to_string address);
+                "members", `List (List.map (fun name -> `String name) names)]) (at address)
+    in
     let index = `Assoc (("schedule_targets", `List (List.filter_map schedule schedules)) ::
+      ("group_members", `List (List.filter_map group_members groups)) ::
       Server_person_patches.catalog_fields ~config ~access offer) in
-    Ok {Plan.index; schedules; at; finished_goals = Patchbay_offered_in_jacks.finished_goals offer})
+    Ok {Plan.index; schedules; at; members; finished_goals = Patchbay_offered_in_jacks.finished_goals offer})
 
 let delivery ~config ~caller ~(base : T.patch_doc) (doc : T.patch_doc) =
   let reading = Runtime_account_access.reading_of_trusted caller.Runtime.trusted in

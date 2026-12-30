@@ -197,14 +197,16 @@ let started_by (cable : Patchbay_signal.cable) =
   | FC.In_walk_run -> Laws.starts Laws.IP_Walk_run wake
 
 (* The work a delivery of [cable] can start. A group's jack reaches each of
-   its members: [dispatch_one] and [route_owner] can hand the event to any
-   of them. *)
+   its members the cable takes: [dispatch_one] and [route_owner] can hand the
+   event to any of them. *)
 let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
   match (started, cable.to_jack.target) with
   | Laws.S_Nothing, (_ : FC.module_addr) -> []
   | Laws.S_Turn, FC.Mod_keeper name -> [ Turn name ]
   | Laws.S_Turn, FC.Mod_group group ->
-      List.map (fun name -> Turn name) (members group)
+      members group
+      |> List.filter (Patchbay_signal.takes_member cable)
+      |> List.map (fun name -> Turn name)
   | Laws.S_Action, FC.Mod_addon { run_id; installation_id } -> (
       match cable.to_jack.port with
       | FC.In_addon_act action_id ->

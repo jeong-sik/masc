@@ -8,7 +8,7 @@
 
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
-  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, wakeOptionsFor,
+  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, repointed, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
@@ -276,7 +276,7 @@ export function planMove(facts: LaneFacts, id: string, end: string, keeper: stri
   return {
     kind: 'save',
     before: flow,
-    next: { ...clonePatch(flow), cables: flow.cables.map((cable) => (moved.includes(cable) ? { ...cable, toJack } : cable)) },
+    next: { ...clonePatch(flow), cables: flow.cables.map((cable) => (moved.includes(cable) ? repointed(cable, toJack) : cable)) },
     done: `${eventsOf(moved)} 선을 ${keeper}에게 옮겼습니다.${left > 0 ? ` 옮길 수 없는 선 ${left}개는 그대로입니다.` : ''}`,
   }
 }

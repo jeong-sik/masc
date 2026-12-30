@@ -236,3 +236,17 @@ let apply_move (m : Model.t) dir =
               | None ->
                   let viewport_rows = Surface_frame.estimated_viewport_rows m in
                   move_workspace ~delta ~viewport_rows m dir))
+
+let apply_wheel (m : Model.t) dir =
+  let reaches_keepers =
+    Option.is_none m.nav.overlay
+    && (not (Drafts.is_focused m.drafts))
+    && (not (Sidebar_layout.sidebar_has_focus m))
+    && Option.is_none (Model.active_inspector m)
+    && Nav.equal_workspace m.nav.workspace Nav.Keepers
+    && Option.is_none (Pane_focus.personal_memory_focused m)
+  in
+  if reaches_keepers then
+    Update_nav_move_keepers.wheel_facts_tree ~delta:(move_delta dir)
+      ~pane_index:m.nav.pane_index m
+  else None

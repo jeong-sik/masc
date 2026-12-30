@@ -271,7 +271,17 @@ let keeper_runtime_trace ~now
               ~fail:
                 (fun { settle_failed_read } ->
                   (on_infra (fun (x : Infra_store.t) ->
-                     { x with runtime_trace = settle_failed_read x.runtime_trace })))
+                     let held =
+                       match Observed.to_option x.runtime_trace with
+                       | Some (ck, _) when not (String.equal ck keeper) ->
+                           Observed.unreported
+                       | Some _ | None -> x.runtime_trace
+                     in
+                     {
+                       x with
+                       runtime_trace = settle_failed_read held;
+                       runtime_trace_keeper = Some keeper;
+                     })))
               ~source:Health.Source_client_http ~ko:"런타임 트레이스 조회"
               ~en:"Runtime trace fetch" err m)
 

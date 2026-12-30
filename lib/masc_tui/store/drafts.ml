@@ -443,6 +443,11 @@ let finish_board_upload ~upload_id result board =
     in
     Some { files; pending_uploads }
 
+let clear_pending_board_uploads board =
+  let dropped = List.length board.pending_uploads in
+  if dropped = 0 then (board, 0)
+  else ({ board with pending_uploads = [] }, dropped)
+
 let popup_choice ~context t =
   match t.popup_choice with
   | Some (previous, trigger) when previous = context -> Some trigger

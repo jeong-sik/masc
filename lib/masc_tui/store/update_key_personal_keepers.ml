@@ -24,13 +24,16 @@ let read_conversation (m : Model.t) ~keeper_id conversation_id =
 let page_lines = 8
 
 let scroll_transcript delta (m : Model.t) =
+  let _, conv_r =
+    Pane_layout.personal_keepers_panes ~bp:m.breakpoint
+      (Pane_layout.body_rect m)
+  in
   let pane_w, pane_h =
-    match Pane_layout.pane_rects m with
-    | _ :: r :: _ | [ r ] -> (r.Rect.w, r.Rect.h)
-    | [] -> (m.viewport.cols, m.viewport.rows)
+    if Rect.is_empty conv_r then (m.viewport.cols, m.viewport.rows)
+    else (conv_r.Rect.w, conv_r.Rect.h)
   in
   let max_scroll =
-    Personal_keepers_store.max_transcript_scroll ~pane_w ~pane_h
+    Personal_keepers_store.max_transcript_scroll ~lang:m.lang ~pane_w ~pane_h
       m.personal_keepers
   in
   ( {

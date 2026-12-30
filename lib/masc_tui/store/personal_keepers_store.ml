@@ -7,12 +7,19 @@ type ephemeral_turn = {
   answer : Wire_personal_keepers.turn_answer;
 }
 
+type conversation_listing = {
+  listed_keeper_id : string;
+  current_id : string option;
+  summaries : Wire_personal_keepers.conversation_summary list;
+}
+
 type t = {
   keepers : Wire_personal_keepers.personal_keeper list Observed.t;
   own_keeper_forbidden : string option;
   selected_keeper_idx : int;
   selected_keeper_id : string option;
   conversation : (string * Wire_personal_keepers.conversation_snapshot) Observed.t;
+  conversation_listing : conversation_listing option;
   requested_conversation_id : string option;
   selected_conv_idx : int;
   conversation_forbidden : string option;
@@ -33,6 +40,7 @@ let empty =
     selected_keeper_idx = 0;
     selected_keeper_id = None;
     conversation = Observed.unreported;
+    conversation_listing = None;
     requested_conversation_id = None;
     selected_conv_idx = 0;
     conversation_forbidden = None;
@@ -91,6 +99,12 @@ let conversation_for_selected t =
   | Some kid, Some (ckid, snap) when String.equal kid ckid -> Some snap
   | Some _, Some _ | Some _, None | None, _ -> None
 
+let listing_for_selected t =
+  match (selected_keeper_id t, t.conversation_listing) with
+  | Some kid, Some listing when String.equal kid listing.listed_keeper_id ->
+      Some listing
+  | Some _, Some _ | Some _, None | None, _ -> None
+
 type turn_target = Refresh_current | Compose_with of string option
 
 let turn_target_for_selected t =
@@ -111,12 +125,12 @@ let turn_target_for_selected t =
 let turn_retry_draft ~keeper_id t = List.assoc_opt keeper_id t.turn_retry_drafts
 
 let selected_conversation_summary t =
-  match conversation_for_selected t with
+  match listing_for_selected t with
   | None -> None
-  | Some snap ->
-      let n = List.length snap.conversations in
+  | Some { summaries; _ } ->
+      let n = List.length summaries in
       if n <= 0 then None
-      else List.nth_opt snap.conversations (clamp_idx n t.selected_conv_idx)
+      else List.nth_opt summaries (clamp_idx n t.selected_conv_idx)
 
 let delete_target_conversation_id t =
   match selected_conversation_summary t with
@@ -195,6 +209,10 @@ let apply_keepers ~observed_at (rows : Wire_personal_keepers.personal_keeper lis
     own_keeper_forbidden = None;
     selected_keeper_idx = next_idx;
     selected_keeper_id = next_id;
+    conversation =
+      if keeper_changed then Observed.unreported else t.conversation;
+    conversation_listing =
+      if keeper_changed then None else t.conversation_listing;
     requested_conversation_id =
       if keeper_changed then None else t.requested_conversation_id;
     conversation_forbidden =
@@ -221,6 +239,13 @@ let apply_conversation ~observed_at ~keeper_id
     t with
     conversation =
       Observed.settle (Observed.answer ~observed_at (keeper_id, snap)) t.conversation;
+    conversation_listing =
+      Some
+        {
+          listed_keeper_id = keeper_id;
+          current_id = snap.current_conversation_id;
+          summaries = snap.conversations;
+        };
     conversation_forbidden = None;
     selected_conv_idx = next_conv_idx;
     delete_armed_conv_id =
@@ -234,11 +259,27 @@ let apply_conversation ~observed_at ~keeper_id
       | Some _ | None -> None);
   }
 
+let reserve_conversation ~keeper_id ~conversation_id ~read t =
+  let matches_selection =
+    Option.equal String.equal (selected_keeper_id t) (Some keeper_id)
+    && Option.equal String.equal t.requested_conversation_id conversation_id
+  in
+  if not matches_selection then t
+  else
+    let base =
+      match Observed.to_option t.conversation with
+      | Some (ckid, _) when not (String.equal ckid keeper_id) ->
+          Observed.unreported
+      | Some _ | None -> t.conversation
+    in
+    { t with conversation = Observed.reserve read base }
+
 let mark_own_keeper_forbidden ~at ~reason t =
   {
     t with
     keepers = Observed.failed ~reason ~retryable:false ~at;
     conversation = Observed.failed ~reason ~retryable:false ~at;
+    conversation_listing = None;
     own_keeper_forbidden = Some reason;
     delete_armed_conv_id = None;
     delete_in_flight = None;
@@ -249,6 +290,7 @@ let mark_conversation_forbidden ~at ~reason t =
   {
     t with
     conversation = Observed.failed ~reason ~retryable:false ~at;
+    conversation_listing = None;
     conversation_forbidden = Some reason;
     delete_armed_conv_id = None;
   }
@@ -270,6 +312,8 @@ let select_keeper_by_id kid t =
     t with
     selected_keeper_idx = next_idx;
     selected_keeper_id = Some kid;
+    conversation = if changed then Observed.unreported else t.conversation;
+    conversation_listing = if changed then None else t.conversation_listing;
     requested_conversation_id =
       if changed then None else t.requested_conversation_id;
     selected_conv_idx = if changed then 0 else t.selected_conv_idx;
@@ -296,14 +340,14 @@ type conv_fetch_target =
   | Fetch_conversation of string
 
 let select_conversation_by_delta ~delta t =
-  match conversation_for_selected t with
+  match listing_for_selected t with
   | None -> (t, Fetch_none)
-  | Some snap ->
-      let count = List.length snap.conversations in
+  | Some { summaries; current_id; _ } ->
+      let count = List.length summaries in
       if count <= 0 then ({ t with selected_conv_idx = 0 }, Fetch_none)
       else
         let next_idx = clamp_idx count (t.selected_conv_idx + delta) in
-        let chosen = List.nth_opt snap.conversations next_idx in
+        let chosen = List.nth_opt summaries next_idx in
         let next_req, fetch_target =
           match chosen with
           | None -> (t.requested_conversation_id, Fetch_none)
@@ -314,7 +358,7 @@ let select_conversation_by_delta ~delta t =
                   (None, Fetch_none)
               | Wire_personal_keepers.Deletion_kept ->
                   let is_current =
-                    Option.equal String.equal snap.current_conversation_id
+                    Option.equal String.equal current_id
                       (Some c.conversation_id)
                   in
                   if is_current then (None, Fetch_current)
@@ -332,16 +376,79 @@ let select_conversation_by_delta ~delta t =
 let set_requested_conversation cid t =
   { t with requested_conversation_id = cid; transcript_scroll = 0 }
 
-let wrapped_line_count ~avail text =
-  let avail = Int.max 8 avail in
-  let lines = String.split_on_char '\n' text in
-  List.fold_left
-    (fun acc line ->
-      let w = Masc_tui_term.Grapheme.display_width line in
-      acc + Int.max 1 ((w + avail - 1) / avail))
-    0 lines
+let you_prefix = Say.make ~ko:"나: " ~en:"You: "
 
-let max_transcript_scroll ~pane_w ~pane_h t =
+let wrap_transcript_text ~width ~prefix ~cont_prefix text =
+  let module G = Masc_tui_term.Grapheme in
+  let clean = Chat_secrets.scrub_secrets_in_text text in
+  let max_w = Int.max 12 width in
+  let prefix = G.sanitize_controls prefix in
+  let cont_prefix = G.sanitize_controls cont_prefix in
+  let first_avail = Int.max 8 (max_w - G.display_width prefix) in
+  let cont_avail = Int.max 8 (max_w - G.display_width cont_prefix) in
+  let sanitize_line raw =
+    String.map (function '\r' | '\t' -> ' ' | c -> c) raw
+    |> G.sanitize_controls
+  in
+  let wrap_first_line sanitized =
+    if G.display_width sanitized <= first_avail then [ prefix ^ sanitized ]
+    else
+      let used_w = ref 0 in
+      let cut = ref 0 in
+      let stopped = ref false in
+      G.iter_sanitized_clusters sanitized
+        (fun ~start_offset:_ ~end_offset ~cell_width ->
+          if not !stopped then
+            if !cut > 0 && !used_w + cell_width > first_avail then
+              stopped := true
+            else begin
+              used_w := !used_w + cell_width;
+              cut := end_offset
+            end);
+      let len = String.length sanitized in
+      let head = String.sub sanitized 0 !cut in
+      if !cut >= len then [ prefix ^ head ]
+      else
+        let rest = String.sub sanitized !cut (len - !cut) in
+        (prefix ^ head)
+        :: List.map (fun s -> cont_prefix ^ s) (G.wrap_line ~width:cont_avail rest)
+  in
+  let wrap_cont_line sanitized =
+    List.map (fun s -> cont_prefix ^ s) (G.wrap_line ~width:cont_avail sanitized)
+  in
+  let lines = String.split_on_char '\n' clean in
+  let acc, _ =
+    List.fold_left
+      (fun (acc, is_first) raw ->
+        let sanitized = sanitize_line raw in
+        let wrapped =
+          if is_first then wrap_first_line sanitized
+          else wrap_cont_line sanitized
+        in
+        (List.rev_append wrapped acc, false))
+      ([], true) lines
+  in
+  List.rev acc
+
+let keeper_list_window ~total ~avail ~selected =
+  if total <= 0 || avail <= 0 then (0, 0)
+  else
+    let budget =
+      if total <= avail then total
+      else if avail >= 5 then Int.max 4 (avail - 3)
+      else avail
+    in
+    let start, _ =
+      Masc_tui_ui.Table.compute_viewport ~total_rows:total
+        ~viewport_rows:(Int.max 1 budget) ~scroll:0 ~selected:(Some selected)
+    in
+    (start, Int.min budget (Int.max 0 (total - start)))
+
+let max_transcript_scroll ~lang ~pane_w ~pane_h t =
+  let you_prefix = Say.resolve lang you_prefix in
+  let you_cont =
+    String.make (Masc_tui_term.Grapheme.display_width you_prefix) ' '
+  in
   let inner_w = Int.max 0 (pane_w - 2) in
   let pad_x = if inner_w >= 40 then 1 else 0 in
   let cw = Int.max 12 (inner_w - (2 * pad_x)) in
@@ -354,8 +461,8 @@ let max_transcript_scroll ~pane_w ~pane_h t =
     | None -> []
   in
   let conv_rows =
-    match snap_opt with
-    | Some s -> Int.min 4 (List.length s.conversations)
+    match listing_for_selected t with
+    | Some { summaries; _ } -> Int.min 4 (List.length summaries)
     | None -> 0
   in
   let banner_rows =
@@ -372,8 +479,19 @@ let max_transcript_scroll ~pane_w ~pane_h t =
     + (if matches_sel t.turn_in_flight then 1 else 0)
     + if matches_sel t.last_turn_error then 1 else 0
   in
-  (* Header line (Keeper/Runtime) + conv list + Turns hairline + banners. *)
-  let used_top = 1 + conv_rows + 1 + banner_rows in
+  (* Header line (Keeper/Runtime) + banners + conv list & Turns hairline (or
+     status row when no snapshot is loaded for this Keeper). *)
+  let used_top =
+    match snap_opt with
+    | Some _ -> 1 + conv_rows + 1 + banner_rows
+    | None ->
+        let status_rows =
+          match t.conversation with
+          | Observed.Loading _ | Observed.Failed _ -> 1
+          | Observed.Value _ | Observed.Absent | Observed.Unreported -> 0
+        in
+        1 + conv_rows + banner_rows + status_rows
+  in
   let avail = Int.max 1 (inner_h - footer_h - used_top) in
   let total_lines =
     let snap_lines =
@@ -385,13 +503,17 @@ let max_transcript_scroll ~pane_w ~pane_h t =
             List.fold_left
               (fun acc (turn : Wire_personal_keepers.conversation_turn) ->
                 let user_lines =
-                  wrapped_line_count ~avail:(Int.max 8 (cw - 5)) turn.message
+                  List.length
+                    (wrap_transcript_text ~width:cw ~prefix:you_prefix
+                       ~cont_prefix:you_cont turn.message)
                 in
                 let reply_lines =
                   match turn.outcome with
                   | Wire_personal_keepers.Turn_answered { text; model; _ } ->
-                      let pfx_w = String.length model + 10 in
-                      wrapped_line_count ~avail:(Int.max 8 (cw - pfx_w)) text
+                      List.length
+                        (wrap_transcript_text ~width:cw
+                           ~prefix:(Printf.sprintf "Keeper (%s): " model)
+                           ~cont_prefix:"  " text)
                   | Wire_personal_keepers.Turn_failed _
                   | Wire_personal_keepers.Turn_unrecorded _ ->
                       1
@@ -403,10 +525,14 @@ let max_transcript_scroll ~pane_w ~pane_h t =
       List.fold_left
         (fun acc (ep : ephemeral_turn) ->
           let user_lines =
-            wrapped_line_count ~avail:(Int.max 8 (cw - 5)) ep.message
+            List.length
+              (wrap_transcript_text ~width:cw ~prefix:you_prefix
+                 ~cont_prefix:you_cont ep.message)
           in
           let ans_lines =
-            wrapped_line_count ~avail:(Int.max 8 (cw - 2)) ep.answer.text
+            List.length
+              (wrap_transcript_text ~width:cw ~prefix:"  " ~cont_prefix:"  "
+                 ep.answer.text)
           in
           acc + user_lines + 1 + ans_lines + 1)
         0 ephemeral

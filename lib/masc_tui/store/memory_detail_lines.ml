@@ -138,9 +138,32 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_state.t) :
               push ("  Detail: " ^ detail)));
       List.rev !lines
 
+let detail_width width = max 20 width
+
+let facts_category_rows ~w ~selected ~collapsed (cat, items) =
+  let mark = if selected then ">" else " " in
+  let arrow = if collapsed then "▸" else "▾" in
+  let tone =
+    if selected then Detail_text.Line_selected else Detail_text.Line_plain
+  in
+  Detail_text.styled_line ~tone
+    (Printf.sprintf "%s %s %s (%d)" mark arrow cat (List.length items))
+  ::
+  (if collapsed then []
+   else
+     List.concat_map
+       (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
+         List.map
+           (fun s -> Detail_text.styled_line s)
+           (Detail_text.wrap_lines ~width:w
+              (Printf.sprintf "    · [%s] %s"
+                 (Wire_keeper_memory.memory_fact_origin_to_string f.origin)
+                 f.claim)))
+       items)
+
 let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
     Detail_text.styled_line list =
-  let w = max 20 width in
+  let w = detail_width width in
   let lines = ref [] in
   let push ?(tone = Detail_text.Line_plain) s = lines := Detail_text.styled_line ~tone s :: !lines in
   let push_all ?(tone = Detail_text.Line_plain) xs =
@@ -302,20 +325,10 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
               let collapsed =
                 Knowledge_state.String_set.mem cat k.collapsed_fact_categories
               in
-              let mark = if idx = sel then ">" else " " in
-              let arrow = if collapsed then "▸" else "▾" in
-              push ~tone:(if idx = sel then Detail_text.Line_selected else Detail_text.Line_plain)
-                (Printf.sprintf "%s %s %s (%d)" mark arrow cat
-                   (List.length items));
-              if not collapsed then
-                List.iter
-                  (fun (f : Wire_keeper_memory.keeper_ordinary_fact) ->
-                    push_all
-                      (Detail_text.wrap_lines ~width:w
-                         (Printf.sprintf "    · [%s] %s"
-                            (Wire_keeper_memory.memory_fact_origin_to_string f.origin)
-                            f.claim)))
-                  items)
+              List.iter
+                (fun row -> lines := row :: !lines)
+                (facts_category_rows ~w ~selected:(idx = sel) ~collapsed
+                   (cat, items)))
             cats;
           if src_facts <> [] then (
             push ~tone:Detail_text.Line_section
@@ -380,3 +393,40 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
               List.iter (fun note -> push ("  note: " ^ note)) a.notes)
             j.activity);
       List.rev !lines
+
+let facts_category_lines ~width ~name (k : Knowledge_state.t) =
+  match Knowledge_memory_store.memory_facts_for_keeper ~keeper:name k with
+  | None -> []
+  | Some facts -> (
+      let is_selected (row : Detail_text.styled_line) =
+        match row.tone with
+        | Detail_text.Line_selected -> true
+        | Detail_text.Line_plain | Detail_text.Line_section
+        | Detail_text.Line_ok | Detail_text.Line_warn | Detail_text.Line_error
+        | Detail_text.Line_accent ->
+            false
+      in
+      let cats = Memory_diagram_open.keeper_facts_categories facts in
+      let sel = Text_util.clamp_index (List.length cats) k.facts_selected_index in
+      let from_first_category, _ =
+        List.fold_left
+          (fun (starts, next) (cat, items) ->
+            let rows =
+              facts_category_rows ~w:(detail_width width) ~selected:false
+                ~collapsed:
+                  (Knowledge_state.String_set.mem cat k.collapsed_fact_categories)
+                (cat, items)
+            in
+            (next :: starts, next + List.length rows))
+          ([], 0) cats
+      in
+      let from_first_category = List.rev from_first_category in
+      match
+        ( List.find_index is_selected (keeper_memory_subview_lines ~width ~name k)
+        , List.nth_opt from_first_category sel )
+      with
+      | Some selected_line, Some selected_start ->
+          List.map
+            (fun start -> selected_line - selected_start + start)
+            from_first_category
+      | Some _, None | None, _ -> [])

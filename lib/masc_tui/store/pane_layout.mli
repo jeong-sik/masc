@@ -25,6 +25,11 @@ val pane_rects : Model.t -> Rect.t list
     ([0 .. focusable_pane_count m - 1]) for SSOT mouse hit-testing across 2/3/4
     pane and compact vertical stacked layouts. *)
 
+val personal_keepers_panes : bp:Model.breakpoint -> Rect.t -> Rect.t * Rect.t
+(** Exact [(keepers_rect, conversation_rect)] rectangles for Personal Keepers:
+    side-by-side when [rect.w >= 88], stacked vertically when narrower. Shared
+    by rendering, hit-testing, and transcript scroll bounds. *)
+
 val pane_at : Model.t -> x:int -> y:int -> int option
 (** The pane drawn at that cell, or [None] between and around the panes. *)
 

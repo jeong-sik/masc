@@ -267,8 +267,10 @@ let open_inspector (m : Model.t) (insp : Nav.inspector) =
   in
   let work =
     match insp with
-    | Nav.Verification_inspector _ ->
-        Work_store.set_verification_dive_tab Work_store.Verif_tab_evidence m.work
+    | Nav.Verification_inspector req_id ->
+        m.work
+        |> Work_store.set_verification_dive_tab Work_store.Verif_tab_evidence
+        |> Work_store.select_verification_evidence ~verification_id:req_id
     | Nav.Tool_inspector _ | Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _ ->
         m.work
   in

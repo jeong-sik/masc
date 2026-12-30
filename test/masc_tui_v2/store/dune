@@ -342,3 +342,15 @@
   masc_tui_store
   yojson
   alcotest))
+
+(test
+ (name test_tui_ux_round2)
+ (modules test_tui_ux_round2)
+ (libraries
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_term
+  masc_tui_store
+  yojson
+  alcotest))

@@ -207,13 +207,17 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
             if Option.is_some m_base.nav.overlay then None
             else Pane_layout.pane_at m_base ~x:gx ~y:gy
           in
+          let wheel target =
+            match Update_nav_move.apply_wheel target move_dir with
+            | Some scrolled -> (scrolled, [])
+            | None ->
+                Update_actions.execute_action ~now target (Keymap.Move move_dir)
+          in
           match hit_pane with
           | Some idx when not (Int.equal idx m_base.nav.pane_index) ->
               let orig_pane = m_base.nav.pane_index in
               let m_scrolled, cmds =
-                Update_actions.execute_action ~now
-                  { m_base with nav = { m_base.nav with pane_index = idx } }
-                  (Keymap.Move move_dir)
+                wheel { m_base with nav = { m_base.nav with pane_index = idx } }
               in
               let same_view =
                 Nav.equal_workspace m_scrolled.nav.workspace m_base.nav.workspace
@@ -235,8 +239,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                 else m_scrolled
               in
               (m_final, cmds)
-          | Some _ | None ->
-              Update_actions.execute_action ~now m_base (Keymap.Move move_dir))
+          | Some _ | None -> wheel m_base)
     | Keymap.Input.Left_press { col; row } -> (
         if
           Option.is_some m.nav.overlay

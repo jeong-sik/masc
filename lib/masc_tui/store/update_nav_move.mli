@@ -16,3 +16,8 @@
 open Masc_tui_keymap
 
 val apply_move : Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
+
+val apply_wheel : Model.t -> Keymap.move_dir -> Model.t option
+(** The wheel where it does not do what the arrow keys do: over the Facts Tree
+    it moves the view and keeps the selected category. [None] on every other
+    surface, where the wheel is {!apply_move}. *)

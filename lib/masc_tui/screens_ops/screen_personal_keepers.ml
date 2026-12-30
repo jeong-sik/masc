@@ -16,32 +16,7 @@ let put_clipped grid ~clip ~x ~y ~style text =
 let scrub_single s =
   Chat_secrets.scrub_secrets_in_text s |> Text_util.sanitize_single_line
 
-let wrap_prefixed ~width ~prefix ~cont_prefix text =
-  let clean = Chat_secrets.scrub_secrets_in_text text in
-  let max_w = Int.max 12 width in
-  let lines = String.split_on_char '\n' clean in
-  let rec split_chunk first acc chunk =
-    let pfx = if first then prefix else cont_prefix in
-    let pfx_w = Grapheme.display_width pfx in
-    let avail = Int.max 8 (max_w - pfx_w) in
-    let chunk = String.map (function '\r' | '\t' -> ' ' | c -> c) chunk in
-    if Grapheme.display_width chunk <= avail then (pfx ^ chunk) :: acc
-    else
-      let head = Grapheme.truncate_to_width ~max_width:avail ~ellipsis:"" chunk in
-      let head_len = String.length head in
-      if head_len <= 0 then (pfx ^ chunk) :: acc
-      else
-        let rest =
-          String.sub chunk head_len (String.length chunk - head_len)
-        in
-        split_chunk false ((pfx ^ head) :: acc) rest
-  in
-  let acc, _ =
-    List.fold_left
-      (fun (acc, is_first) line -> (split_chunk is_first acc line, false))
-      ([], true) lines
-  in
-  List.rev acc
+let wrap_prefixed = Personal_keepers_store.wrap_transcript_text
 
 let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
   let lang = model.Model.lang in
@@ -164,8 +139,15 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
           next_line ()
       | Observed.Value { data = rows; _ } ->
           let sel_idx = pk.selected_keeper_idx in
+          let avail = Int.max 0 (body_bottom - !y) in
+          let start_idx, visible_count =
+            Personal_keepers_store.keeper_list_window ~total:(List.length rows)
+              ~avail ~selected:sel_idx
+          in
+          let visible_rows = List.drop start_idx rows |> List.take visible_count in
           List.iteri
-            (fun idx (k : Wire_personal_keepers.personal_keeper) ->
+            (fun offset (k : Wire_personal_keepers.personal_keeper) ->
+              let idx = start_idx + offset in
               if line_ok () then begin
                 let is_sel = Int.equal idx sel_idx in
                 let rbg =
@@ -193,7 +175,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                      (Printf.sprintf "%s%s  %s" prefix k.keeper_id rt_tag));
                 next_line ()
               end)
-            rows
+            visible_rows
     end;
     (* Owned Runtimes section *)
     if line_ok () then next_line ();
@@ -278,7 +260,7 @@ let build_transcript_lines ~width ~lang ~theme ~bg
   let crit_st = Typography.status ~bg ~bold:true theme Theme.Status_critical in
   let lines = ref [] in
   let push st s = lines := (st, s) :: !lines in
-  let you_pfx = tr ~lang ~ko:"나: " ~en:"You: " in
+  let you_pfx = Say.resolve lang Personal_keepers_store.you_prefix in
   let you_cont = String.make (Grapheme.display_width you_pfx) ' ' in
   (match snap with
   | None -> ()
@@ -534,11 +516,11 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
         let ephemeral =
           Personal_keepers_store.ephemeral_turns_for ~keeper_id:k.keeper_id pk
         in
-        (match snap_opt with
-        | Some snap ->
-            if snap.conversations <> [] && line_ok () then begin
-              let max_list_rows = Int.min 4 (List.length snap.conversations) in
-              let total = List.length snap.conversations in
+        (match Personal_keepers_store.listing_for_selected pk with
+        | Some { summaries; current_id; _ } ->
+            if summaries <> [] && line_ok () then begin
+              let max_list_rows = Int.min 4 (List.length summaries) in
+              let total = List.length summaries in
               let start =
                 if pk.selected_conv_idx >= max_list_rows then
                   Int.min (total - max_list_rows)
@@ -550,7 +532,7 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                   if i >= start && i < start + max_list_rows && line_ok () then begin
                     let is_sel = Int.equal i pk.selected_conv_idx in
                     let is_cur =
-                      Option.equal String.equal snap.current_conversation_id
+                      Option.equal String.equal current_id
                         (Some c.conversation_id)
                     in
                     let tag =
@@ -576,8 +558,11 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                             c.provider_account_id));
                     next_line ()
                   end)
-                snap.conversations
-            end;
+                summaries
+            end
+        | None -> ());
+        (match snap_opt with
+        | Some snap ->
             if line_ok () then begin
               let hdr =
                 match snap.conversation_id with
@@ -633,9 +618,12 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                 build_transcript_lines ~width:cw ~lang ~theme ~bg ~snap:None
                   ~ephemeral
               in
-              List.iter
-                (fun (st, text) ->
-                  if line_ok () then begin
+              let avail = Int.max 0 (body_bottom - !y) in
+              let max_scroll = Int.max 0 (List.length tlines - avail) in
+              let scroll = Int.min max_scroll (Int.max 0 pk.transcript_scroll) in
+              List.iteri
+                (fun idx (st, text) ->
+                  if idx >= scroll && line_ok () then begin
                     ignore (put_clipped grid ~clip ~x:cx ~y:!y ~style:st text);
                     next_line ()
                   end)
@@ -664,30 +652,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           ~title:(Say.make ~ko:"개인 Keeper" ~en:"Personal Keepers")
           ~reason
     | Rbac.Allowed ->
-        if rect.w >= 88 then begin
-          let gap =
-            match model.breakpoint with
-            | Model.Wide -> 2
-            | Model.Standard | Model.Compact | Model.Micro -> 1
-          in
-          let avail = Int.max 0 (rect.w - gap) in
-          let lw = Int.max 28 (Int.min (avail - 36) (avail * 36 / 100)) in
-          let lw = Int.max 0 (Int.min avail lw) in
-          let rw = Int.max 0 (avail - lw) in
-          let left_r = Rect.make ~x:rect.x ~y:rect.y ~w:lw ~h:rect.h in
-          let right_r =
-            Rect.make ~x:(rect.x + lw + gap) ~y:rect.y ~w:rw ~h:rect.h
-          in
-          render_left_pane ~model ~cache ~rect:left_r ~theme grid;
-          render_right_pane ~model ~cache ~rect:right_r ~theme grid
-        end
-        else begin
-          let top_h = Int.max 6 (rect.h * 42 / 100) in
-          let bot_h = Int.max 0 (rect.h - top_h) in
-          let top_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:top_h in
-          let bot_r =
-            Rect.make ~x:rect.x ~y:(rect.y + top_h) ~w:rect.w ~h:bot_h
-          in
-          render_left_pane ~model ~cache ~rect:top_r ~theme grid;
-          render_right_pane ~model ~cache ~rect:bot_r ~theme grid
-        end
+        let keepers_r, conv_r =
+          Pane_layout.personal_keepers_panes ~bp:model.breakpoint rect
+        in
+        render_left_pane ~model ~cache ~rect:keepers_r ~theme grid;
+        render_right_pane ~model ~cache ~rect:conv_r ~theme grid

@@ -11,6 +11,11 @@ val apply_move :
   Keymap.move_dir ->
   Model.t * Cmd.t list
 
+val wheel_facts_tree : delta:int -> pane_index:int -> Model.t -> Model.t option
+(** Moves the view of the selected Keeper's Facts Tree by [delta] rows and
+    leaves its selected category. [None] when the pane at [pane_index] shows
+    something else. *)
+
 val settle_identity_selection : before:Model.t -> Model.t -> name:string -> Model.t
 (** Keeps Keeper [name]'s identity selection on what it named after a reply
     changed the tab's rows ([before] is the model the reply arrived on): a

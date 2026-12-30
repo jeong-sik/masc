@@ -280,6 +280,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       {
         m.work with
         verification_evidence = Observed.unreported;
+        verification_evidence_target = None;
         verification_evidence_auth_denied = false;
         late_approval_attempts = Observed.unreported;
         late_approval_auth_denied = false;

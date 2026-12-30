@@ -209,6 +209,7 @@ type t = {
   acting_rail_open : bool;
   acting_selected_index : int;
   runtime_trace : (string * Wire_infra.runtime_trace_snapshot) Observed.t;
+  runtime_trace_keeper : string option;
   code : code_state;
   lsp_generation : int;
   file_peek : file_peek_read option;
@@ -247,6 +248,7 @@ let empty =
     acting_rail_open = false;
     acting_selected_index = 0;
     runtime_trace = Observed.absent;
+    runtime_trace_keeper = None;
     code = empty_code_state;
     lsp_generation = 0;
     file_peek = None;
@@ -1833,7 +1835,38 @@ let apply_runtime_trace ~observed_at ~keeper snap t =
     t with
     runtime_trace =
       Observed.settle (Observed.answer ~observed_at (keeper, snap)) t.runtime_trace;
+    runtime_trace_keeper = Some keeper;
   }
+
+let reserve_runtime_trace ~keeper ~read t =
+  let base =
+    match t.runtime_trace_keeper, Observed.to_option t.runtime_trace with
+    | Some k, _ when String.equal k keeper -> t.runtime_trace
+    | None, Some (k, _) when String.equal k keeper -> t.runtime_trace
+    | Some _, _ | None, Some _ | None, None -> Observed.unreported
+  in
+  {
+    t with
+    runtime_trace = Observed.reserve read base;
+    runtime_trace_keeper = Some keeper;
+  }
+
+let sync_runtime_trace_keeper ~keeper t =
+  let same_keeper =
+    match t.runtime_trace_keeper with
+    | Some k -> String.equal k keeper
+    | None -> (
+        match Observed.to_option t.runtime_trace with
+        | Some (k, _) -> String.equal k keeper
+        | None -> true)
+  in
+  if same_keeper then t
+  else
+    {
+      t with
+      runtime_trace = Observed.unreported;
+      runtime_trace_keeper = Some keeper;
+    }
 
 let runtime_trace_for ~keeper t =
   match Observed.to_option t.runtime_trace with

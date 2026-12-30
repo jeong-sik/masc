@@ -195,6 +195,7 @@ type t = {
   acting_rail_open : bool;
   acting_selected_index : int;
   runtime_trace : (string * Wire_infra.runtime_trace_snapshot) Observed.t;
+  runtime_trace_keeper : string option;
   code : code_state;
   lsp_generation : int;
   file_peek : file_peek_read option;
@@ -416,6 +417,13 @@ val apply_runtime_trace :
   Wire_infra.runtime_trace_snapshot ->
   t ->
   t
+val reserve_runtime_trace : keeper:string -> read:Observed.read -> t -> t
+(** Record an in-flight runtime trace GET for [keeper], dropping a cached value
+    belonging to another Keeper first. *)
+val sync_runtime_trace_keeper : keeper:string -> t -> t
+(** Reset [runtime_trace] to {!Observed.unreported} when the selected Keeper
+    changes so a prior Keeper's non-retryable failure or value cannot block or
+    mask the newly selected Keeper. *)
 val runtime_trace_for :
   keeper:string -> t -> Wire_infra.runtime_trace_snapshot option
 

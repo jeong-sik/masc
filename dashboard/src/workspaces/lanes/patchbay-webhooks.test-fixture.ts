@@ -4,6 +4,7 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok } from '../../lib/result'
+import { keepTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -17,6 +18,7 @@ export function setUpWebhooks(): void {
 
   afterEach(() => {
     cleanup()
+    keepTriggerTicket(triggerTicketKey(), null)
     vi.useRealTimers()
     vi.restoreAllMocks()
     globalThis.fetch = originalFetch

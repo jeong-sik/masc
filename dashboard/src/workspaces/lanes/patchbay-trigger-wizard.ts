@@ -28,6 +28,7 @@ import {
   type WizardRefusal,
   type WizardSurroundings,
 } from './patchbay-wizard-connect'
+import { keepTriggerTicket, makeTriggerTicket, observeTriggerTicket, readTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import { WizardDone } from './patchbay-wizard-done'
 import {
   defaultTarget,
@@ -87,6 +88,7 @@ type Step =
   | { readonly at: 'pick'; readonly notice: string | null }
   | { readonly at: 'form'; readonly start: WizardDraft; readonly refusal: WizardRefusal | null }
   | WizardRecovery
+  | { readonly at: 'restored'; readonly ticket: NonNullable<ReturnType<typeof readTriggerTicket>>; readonly notice: string }
   | { readonly at: 'observed'; readonly installationId: string; readonly bindingId: string; readonly tab: 'webhooks' | 'signals' }
   | { readonly at: 'done'; readonly completion: WizardCompletion; readonly held: HeldKeys }
 
@@ -105,11 +107,17 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   const [step, setStep] = useState<Step>(() => {
     const recovery = props.recoveryRef?.current
-    return recovery && isEpochCurrent(recovery.epoch) ? recovery : { at: 'pick', notice: null }
+    if (recovery && isEpochCurrent(recovery.epoch)) return recovery
+    const ticket = readTriggerTicket(triggerTicketKey())
+    return ticket ? { at: 'restored', ticket, notice: '이전 저장 요청의 결과를 확인해 주세요.' } : { at: 'pick', notice: null }
   })
   const setRecovery = (recovery: WizardRecovery | null) => {
     if (props.recoveryRef) props.recoveryRef.current = recovery
     if (recovery) setStep(recovery)
+  }
+  const clearRecovery = (key: string | null) => {
+    setRecovery(null)
+    keepTriggerTicket(key, null)
   }
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState<WizardCategory>('popular')
@@ -168,10 +176,23 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     let refusal: WizardRefusal | null = null
     await connection.run(draft.choice.id, async (wanted) => {
       const epoch = currentSessionEpoch()
+      const ticketKey = triggerTicketKey()
+      const recovery = (pending: PendingTrigger, refreshId?: number): WizardRecovery => ({
+        at: 'pending', pending, target, epoch,
+        checked: { spec: checked.value.spec, webhookId: checked.value.webhookId, choice: draft.choice, port: draft.port },
+        notice: pending.notice, canRetry: false, refreshId,
+      })
       const result = await connectTrigger(checked.value, target, {
         epoch,
         wanted,
         say: setStage,
+        beforeWrite: async (pending) => {
+          const ticket = ticketKey === null ? null : await makeTriggerTicket(pending, checked.value.webhookId)
+          if (!wanted() || ticketKey !== triggerTicketKey()) return false
+          if (props.recoveryRef) props.recoveryRef.current = recovery(pending)
+          keepTriggerTicket(ticketKey, ticket)
+          return true
+        },
         around: (): WizardSurroundings => ({
           inventory: latest.current.inventory,
           keepers: latest.current.props.keepers,
@@ -186,24 +207,22 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           if (result.saved && isEpochCurrent(epoch)) refresh()
           return
         case 'refused':
+          clearRecovery(ticketKey)
           refusal = result.refusal
           if (result.reread) refresh()
           return
         case 'start_over':
+          clearRecovery(ticketKey)
           startOver(result.notice)
           refresh()
           return
         case 'pending': {
           const readId = refresh()
-          setRecovery({
-            at: 'pending', pending: result, target, epoch,
-            checked: { spec: checked.value.spec, webhookId: checked.value.webhookId, choice: draft.choice, port: draft.port },
-            notice: result.notice, canRetry: false,
-            refreshId: typeof readId === 'number' ? readId : undefined,
-          })
+          setRecovery(recovery(result, typeof readId === 'number' ? readId : undefined))
           return
         }
         case 'connected':
+          clearRecovery(ticketKey)
           finish(result.completion, result.held)
       }
     })
@@ -290,6 +309,29 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           onStartOver=${backToCatalog}
         />
       `
+    case 'restored': {
+      const { ticket } = step
+      const check = () => connection.run(ticket.bindingId, async (wanted) => {
+        const key = triggerTicketKey()
+        const found = await observeTriggerTicket(ticket, latest.current.inventory)
+        if (!wanted() || key !== triggerTicketKey()) return
+        if (!found) {
+          refresh()
+          setStep({ ...step, notice: '기존 선언을 아직 확인하지 못했습니다. 목록을 다시 불러온 뒤 확인하세요.' })
+          return
+        }
+        clearRecovery(key)
+        latest.current.props.onSelectInstallation(ticket.installationId)
+        setStep({ at: 'observed', installationId: ticket.installationId, bindingId: ticket.bindingId, tab: 'webhooks' })
+      })
+      return html`
+        <section data-testid="pb-wiz-restored">
+          <p role="status">${step.notice}</p>
+          <p>${ticket.fileName} / ${ticket.bindingId}</p>
+          <button type="button" disabled=${busy} onClick=${() => void check()}>저장한 선언 확인</button>
+        </section>
+      `
+    }
     case 'pending': {
       const { pending, checked } = step
       const check = () => connection.run(checked.choice.id, async (wanted) => {
@@ -314,7 +356,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           }
           return
         }
-        setRecovery(null)
+        clearRecovery(triggerTicketKey())
         latest.current.props.onSelectInstallation(pending.installationId)
         setStep({
           at: 'observed', installationId: pending.installationId, bindingId: checked.webhookId,

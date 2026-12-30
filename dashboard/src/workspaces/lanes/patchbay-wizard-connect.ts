@@ -91,7 +91,7 @@ export interface WizardRefusal {
   readonly advanced: boolean
 }
 
-type TriggerWrite = Exclude<DeclarationWrite, { readonly mode: 'remove' }>
+export type TriggerWrite = Exclude<DeclarationWrite, { readonly mode: 'remove' }>
 
 export interface PendingTrigger {
   readonly change: TriggerWrite
@@ -276,9 +276,16 @@ async function edited(
   return result.error.stale ? dropped(false) : refused(`${what} 실패: ${result.error.message}`)
 }
 
+type BeforeTriggerWrite = (pending: PendingTrigger) => Promise<boolean>
+
 async function saveTrigger(
   change: TriggerWrite, installationId: string, runId: string, what: string, wanted: () => boolean,
+  beforeWrite: BeforeTriggerWrite,
 ): Promise<Saved | Stopped> {
+  const prepared = await beforeWrite({
+    change, installationId, runId, notice: '저장 응답을 확인하기 전에는 같은 선언을 다시 읽으세요.',
+  })
+  if (!prepared || !wanted()) return dropped(false)
   const result = await writeDeclaration(change)
   if (!wanted() || result.kind === 'stale') return dropped(result.kind !== 'refused' && result.kind !== 'stale')
   if (result.kind === 'refused') {
@@ -296,6 +303,7 @@ async function createModule(
   inventory: WizardInventory,
   wanted: () => boolean,
   say: (stage: string) => void,
+  beforeWrite: BeforeTriggerWrite,
 ): Promise<Saved | Stopped> {
   const { choice } = checked.draft
   const installationId = newInstallationId(choice, inventory)
@@ -309,7 +317,7 @@ async function createModule(
   if (text.kind !== 'text') return text
   return saveTrigger(
     { mode: 'create', fileName: `${installationId}.toml`, sourceText: text.text },
-    installationId, runId, '트리거 모듈 생성', wanted,
+    installationId, runId, '트리거 모듈 생성', wanted, beforeWrite,
   )
 }
 
@@ -319,6 +327,7 @@ async function addToModule(
   installation: WebhookDeclarationInventory,
   wanted: () => boolean,
   say: (stage: string) => void,
+  beforeWrite: BeforeTriggerWrite,
 ): Promise<Saved | Stopped> {
   const read = await readDeclaration(installation.sourcePath)
   if (!wanted()) return dropped(false)
@@ -345,7 +354,7 @@ async function addToModule(
   if (added.kind !== 'text') return added
   return saveTrigger(
     { mode: 'save', from: current, sourceText: added.text },
-    installation.installationId, installation.runId, '선언 저장', wanted,
+    installation.installationId, installation.runId, '선언 저장', wanted, beforeWrite,
   )
 }
 
@@ -411,6 +420,7 @@ export async function connectTrigger(
     /** The rack as it is now. The saves take long enough for it to change. */
     readonly around: () => WizardSurroundings
     readonly say: (stage: string) => void
+    readonly beforeWrite: BeforeTriggerWrite
   },
 ): Promise<ConnectResult> {
   const { draft, key, identity, webhookId, spec, installation } = checked
@@ -418,8 +428,8 @@ export async function connectTrigger(
   const asked = around()
   say('1/4 트리거 모듈 준비 중...')
   const saved = installation === null
-    ? await createModule(checked, asked.inventory, wanted, say)
-    : await addToModule(checked, installation, wanted, say)
+    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite)
+    : await addToModule(checked, installation, wanted, say, run.beforeWrite)
   if (saved.kind !== 'saved') return saved
 
   const { document, installationId } = saved

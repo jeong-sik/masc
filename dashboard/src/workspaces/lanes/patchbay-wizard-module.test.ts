@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import { readTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
@@ -181,6 +182,38 @@ describe('the module that the wizard writes to', () => {
       ])
     },
   )
+
+  it('records the original file before the save responds and keeps it after remount', async () => {
+    const edited = triggerEditor()
+    const writes: string[] = []
+    let answer: (response: Response) => void = () => { throw new Error('save did not start') }
+    const blocked = new Promise<Response>(resolve => { answer = resolve })
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      writes.push(url)
+      if (url.endsWith('/declaration/edit')) return edited.edit(init)
+      if (url.endsWith('/declaration') && init?.method === 'POST') return blocked
+      return jsonResponse({}, 404)
+    }
+    const wizard = () => html`<${PatchbayTriggerWizard} declarations=${[]} keepers=${['maker']} groups=${[]}
+      recoveryRef=${{ current: null }} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />`
+    const view = render(wizard())
+    try {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+      await waitFor(() => expect(writes).toHaveLength(2))
+      const ticket = readTriggerTicket(triggerTicketKey())
+      expect(ticket).toMatchObject({ fileName: 'signal-hub.toml', bindingId: 'udp-in' })
+      expect(ticket).not.toHaveProperty('sourceText')
+      view.rerender(html`<div />`)
+      view.rerender(wizard())
+      expect(view.getByTestId('pb-wiz-restored').textContent).toContain('signal-hub.toml')
+      expect(view.queryByTestId('pb-wiz-choice-sig-udp')).toBeNull()
+    } finally {
+      await act(async () => { answer(jsonResponse({})) })
+    }
+    expect(writes).toHaveLength(2)
+  })
 
   it('shows the server refusing a new module whose package is not installed', async () => {
     const refusal = 'lane addon declaration package signal-triggers is not installed; masc carried-addon-setup writes it'

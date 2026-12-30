@@ -120,6 +120,11 @@ async function checkTurningText({ page, reader, capture, direction }) {
   }
 }
 
+function debateRequest(req) {
+  const request = parseGraphqlRequest(req.url(), { body: req.postData() })
+  return request?.op === 'WorldConstitutionDebateQuery' ? request : null
+}
+
 // The authenticated observer can replace any Board event with this opaque
 // notice. Read the new body while keeping the actual open disclosure and
 // the selected witness, even after scrolling away from the benches.
@@ -137,9 +142,8 @@ async function checkDiscussionUpdate({ page, origin, reader, seats, notifyBoard 
   await viewport.evaluate(el => { el.scrollTop = 0 })
   const update = '교대할 때 마지막 점검 시각도 알려 주세요.'
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
-    const req = route.request()
-    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
-    if (request?.op !== 'WorldConstitutionDebateQuery') return route.fallback()
+    const request = debateRequest(route.request())
+    if (!request) return route.fallback()
     const data = constitutionFixture(request)
     data.node.post.body = update
     return route.fulfill({ json: { data } })
@@ -166,6 +170,7 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   }
   const cited = reader.getByRole('link', { name: /rain/ })
   await cited.waitFor()
+  assert.equal(await pauseTurn(reader, '.cb-right'), null, 'Entering the book must not turn a cover')
   assert.equal(await cited.getAttribute('href'), `#/knowledge/board/${postId}?comment=${commentId}`)
   const hit = name => reader.getByRole('button', { name, exact: true }).click()
   const paper = reader.locator('.cb-article')
@@ -268,6 +273,15 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     await capture(page, size + '-constitution-opening', { keepMotion: true })
     await finishTurn()
   } else assert.equal(opening, null, 'Reduced motion should keep the paper still')
+  async function checkTurn(direction, { measureInk = false } = {}) {
+    const next = direction === 'next'
+    const rotation = await pauseTurn(reader, next ? '.cb-right' : '.cb-left')
+    if (size !== 'desktop') return assert.equal(rotation, null)
+    assert(next ? rotation * opening > 0 : rotation * opening < 0,
+      next ? 'The next page must turn from the right' : 'The previous page must turn from the left')
+    if (measureInk) await checkTurningText({ page, reader, capture, direction })
+    await finishTurn()
+  }
   await reader.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/).click()
   const mention = reader.getByRole('link', { name: /tide/ })
   assert.equal(await mention.getAttribute('href'), `#/knowledge/board/${postId}?comment=${noticeId}`)
@@ -294,19 +308,13 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   await paper.filter({ hasText: last.article.text }).waitFor()
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
   assert(await landscape.evaluate(el => el.isConnected), 'Turning replaced the painted illustration')
-  const forward = await pauseTurn(reader, '.cb-right')
-  if (size === 'desktop') {
-    assert(forward * opening > 0, 'The next page must turn from the right')
-    await checkTurningText({ page, reader, capture, direction: 'next' })
-    await finishTurn()
-  } else assert.equal(forward, null)
+  await checkTurn('next', { measureInk: true })
   const gate = Promise.withResolvers()
   const replies = []
   const graphql = url => url.origin === origin && url.pathname === '/graphql'
   const delayDebate = async route => {
-    const req = route.request()
-    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
-    if (request?.op !== 'WorldConstitutionDebateQuery') return route.fallback()
+    const request = debateRequest(route.request())
+    if (!request) return route.fallback()
     const data = constitutionFixture(request)
     // A short reply can fit on the facing page without stretching the spread.
     data.node.content = Array.from({ length: 12 }, (_, i) =>
@@ -320,17 +328,15 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   const debateHeight = () => reader.locator('.cb-right').evaluate(el => el.getBoundingClientRect().height)
   let waitingTop, waitingHeight
   try {
-    await reader.getByRole('article').press('ArrowLeft')
+    await Promise.all([
+      page.waitForRequest(req => debateRequest(req) !== null),
+      reader.getByRole('article').press('ArrowLeft'),
+    ])
     await reader.locator('.cb-right [role=status]').waitFor()
     assert(await landscape.evaluate(el => el.isConnected))
     waitingTop = await textTop()
     waitingHeight = await debateHeight()
-    const returning = await pauseTurn(reader, '.cb-left')
-    if (size === 'desktop') {
-      assert(returning * opening < 0, 'The previous page must turn the other way')
-      await checkTurningText({ page, reader, capture, direction: 'back' })
-      await finishTurn()
-    } else assert.equal(returning, null)
+    await checkTurn('back', { measureInk: true })
   } finally {
     gate.resolve()
     // unroute passes on a request that has no answer yet, and answering it
@@ -339,13 +345,20 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     await page.unroute(graphql, delayDebate)
   }
   await cited.waitFor()
-  assert(await debateHeight() > waitingHeight, 'The delayed discussion did not stretch its page')
-  assert(Math.abs(await textTop() - waitingTop) <= 1, 'A late discussion moved the article')
+  const settledHeight = await debateHeight()
+  const settledTop = await textTop()
+  console.info('Constitution discussion', size, { waitingHeight, settledHeight, waitingTop, settledTop })
+  assert(settledHeight > waitingHeight, 'The delayed discussion did not stretch its page')
+  assert(Math.abs(settledTop - waitingTop) <= 1, 'A late discussion moved the article')
+  // Both editions occupy the first slot of their own shelf. Only the
+  // change of shelf tells us which page should turn.
   await reader.locator('.cb-changes summary').click()
   await reader.getByRole('link', { name: /mist/ }).click()
   await paper.filter({ hasText: first.article.text }).waitFor()
+  await checkTurn('back')
   await reader.getByRole('link', { name: /후속 문안/ }).click()
   await cited.waitFor()
+  await checkTurn('next')
   await checkDiscussionUpdate({ page, origin, reader, seats, notifyBoard })
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
   await reader.getByRole('article').waitFor()

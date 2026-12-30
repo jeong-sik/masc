@@ -25,13 +25,13 @@ enum Lined { case under(Color? = nil), through(Color? = nil) }
 
 /// Sets lines that are each \`line\` high, with their letters where a browser has them.
 struct Lines: ViewModifier {
-  var face: Face, size: CGFloat, line: CGFloat, balanced = false
+  var face: Face, size: CGFloat, line: CGFloat, balanced = false, typed = false
   func body(content: Content) -> some View {
     // A browser has whole points over and under the baseline, and shares what a line has beside them.
     let font = face.made(size), over = (font.map(CTFontGetAscent) ?? size * 0.95).rounded(), under = (font.map(CTFontGetDescent) ?? size * 0.24).rounded()
     let baseline = over + ((line - over - under) / 2).rounded(.down)
-    if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-      // However high such a line is, its baseline is as far down as its letters are large.
+    if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *), !typed {
+      // However high such a line is, its baseline is as far down as its letters are large. In a field it is not.
       let rows = Rows(line: line, down: baseline - size, balanced: balanced)
       rows { content.lineHeight(.exact(points: line)) }
     } else if line < over + under {
@@ -92,7 +92,7 @@ extension Text {
   init(of runs: Text...) { self = runs.dropFirst().reduce(runs[0]) { Text("\($0)\($1)") } }
 }
 extension View {
-  func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line)) }
+  func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line, typed: true)) }
 }
 
 // MARK: - What opens and closes

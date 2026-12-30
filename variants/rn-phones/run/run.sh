@@ -12,7 +12,12 @@ android() {
   "$bin/sdkmanager" emulator "$image" > "$out/sdk.txt" 2>&1; log "system image: $?"
   echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_7 > "$out/avd.txt" 2>&1; log "phone made: $?"
   nohup "$sdk/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 -change-locale ko-KR > "$out/emulator.txt" 2>&1 &
-  adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+  # Once it is up it takes the language, for which it starts over: it is ready when it has been for a while.
+  adb wait-for-device; local well=0
+  until [ $well -ge 6 ]; do
+    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && [ "$(adb shell getprop persist.sys.locale 2>/dev/null | tr -d '\r')" = ko-KR ] && adb shell pm path android > /dev/null 2>&1; then well=$((well + 1)); else well=0; fi
+    sleep 2
+  done
   # As many points as the drawing has, three pixels each.
   adb shell wm size 1170x2532; adb shell wm density 480; adb shell settings put secure navigation_mode 2
   adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural
@@ -57,7 +62,7 @@ curl -s -H "expo-platform: $phone" -H "accept: application/expo+json,application
 code=$(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).launchAsset.url) } catch (e) { console.log("") }' "$out/manifest.json")
 [ -n "$code" ] && { within 240 curl -s "$code" -o /tmp/code.js; log "code: $? $(wc -c < /tmp/code.js) bytes"; head -c 600 /tmp/code.js > "$out/code.head.txt"; }
 wait $go $up
-if [ $phone = ios ]; then it=$(find /tmp/go -maxdepth 2 -name '*.app' | head -1); within 200 xcrun simctl install booted "$it"; else within 200 adb install -g "$(ls /tmp/go/*.apk | head -1)"; fi; log "installed: $?"
+if [ $phone = ios ]; then it=$(find /tmp/go -maxdepth 2 -name '*.app' | head -1); within 200 xcrun simctl install booted "$it"; else within 200 adb install -g "$(ls /tmp/go/*.apk | head -1)" > "$out/installed.txt" 2>&1; fi; log "installed: $?"
 within 1200 node run/control.mjs "$out" $PAGES; log "shown"
 for page in $PAGES; do
   node run/compare.mjs "$out/$page" > "$out/$page/compared.txt" 2>&1

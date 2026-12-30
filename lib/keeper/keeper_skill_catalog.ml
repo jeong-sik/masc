@@ -19,13 +19,7 @@ type error =
       { directory : string
       ; diagnostics : Agent_core.Skill_document.diagnostic list
       }
-  | Duplicate_skill of { name : string }
   | Body_blank of { skill : string }
-
-type rejected_document =
-  { directory : string
-  ; error : error
-  }
 
 type projection_diagnostic =
   { identity : Skill_catalog_snapshot.identity
@@ -84,28 +78,6 @@ let validate_authored_source ~directory source_text =
 ;;
 
 let empty = []
-
-let partition_documents documents =
-  let rec build (parsed : skill list) rejected = function
-    | [] ->
-      ( List.sort
-          (fun (left : skill) (right : skill) -> String.compare left.name right.name)
-          (List.rev parsed)
-      , List.rev rejected )
-    | (directory, content) :: rest ->
-      (match parse_skill ~directory content with
-       | Error error -> build parsed ({ directory; error } :: rejected) rest
-       | Ok (skill : skill) ->
-         if List.exists (fun (known : skill) -> String.equal known.name skill.name) parsed
-         then
-           build
-             parsed
-             ({ directory; error = Duplicate_skill { name = skill.name } } :: rejected)
-             rest
-         else build (skill :: parsed) rejected rest)
-  in
-  build [] [] documents
-;;
 
 let skills catalog = catalog
 
@@ -247,7 +219,6 @@ let instruction_entries catalog =
 
 let error_code = function
   | Definition_rejected _ -> "definition_rejected"
-  | Duplicate_skill _ -> "duplicate_skill"
   | Body_blank _ -> "body_blank"
 ;;
 
@@ -259,7 +230,6 @@ let error_to_string = function
       (String.concat
          "; "
          (List.map Agent_core.Skill_document.diagnostic_to_string diagnostics))
-  | Duplicate_skill { name } -> "duplicate skill name: " ^ name
   | Body_blank { skill } ->
     Printf.sprintf
       "skill %S: body is blank; keeper_skill returns the body as the instruction"

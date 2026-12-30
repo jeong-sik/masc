@@ -378,7 +378,7 @@ module For_testing : sig
     goal_blocks:Agent_core.Types.content_block list ->
     first_candidate:Runtime_instance.t ->
     candidates:Runtime_instance.t list ->
-    Runtime_instance.t Runtime_agent.reroute_decision
+    Runtime_agent.reroute_decision
 
   val dedupe_runtimes_preserve_order : Runtime_instance.t list -> Runtime_instance.t list
   val resolve_runtime_candidates :

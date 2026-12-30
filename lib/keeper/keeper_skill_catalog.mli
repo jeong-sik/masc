@@ -1,8 +1,8 @@
 (** SKILL.md-backed catalog of Keeper instruction skills.
 
     {!Agent_core.Skill_document} is the parse authority for one SKILL.md file.
-    This module assembles documents into a duplicate-free, name-sorted catalog
-    of instruction skills served through {!Keeper_instruction_skill}. *)
+    This module projects the documents of a {!Skill_catalog_snapshot} into the
+    instruction skills served through {!Keeper_instruction_skill}. *)
 
 type provenance = private
   { source_root : string option
@@ -25,13 +25,7 @@ type error =
       { directory : string
       ; diagnostics : Agent_core.Skill_document.diagnostic list
       }
-  | Duplicate_skill of { name : string }
   | Body_blank of { skill : string }
-
-type rejected_document = private
-  { directory : string
-  ; error : error
-  }
 
 type projection_diagnostic = private
   { identity : Skill_catalog_snapshot.identity
@@ -64,9 +58,6 @@ type authored_source_error =
 
 val validate_authored_source :
   directory:string -> string -> (skill, authored_source_error) result
-
-val partition_documents :
-  (string * string) list -> t * rejected_document list
 
 type projected_entry =
   { snapshot_entry : Skill_catalog_snapshot.entry

@@ -247,33 +247,15 @@ val run_failure_error : run_failure -> Agent_core.Error.t
 
 (** {1 RFC-0265 — capability-driven proactive runtime reroute} *)
 
-type 'target reroute_decision = private
+type reroute_decision = private
   | No_reroute_needed
-  | Reroute of { target : 'target; reason : string }
+  | Reroute of { target : Runtime_instance.t; reason : string }
   | No_capable_runtime of { required : string list }
-(** Outcome of the pre-dispatch modality decision. ['target] is what a [Reroute]
-    names: a runtime id for the capability-level decision, an already-resolved
-    [Runtime_instance.t] for the keeper-dispatch decision. The type is [private]: other
+(** Outcome of the pre-dispatch modality decision. The type is [private]: other
     modules match on these values but cannot build them, so every [Reroute] in
-    the system came from a decision function in this module, which selects the
+    the system came from the decision function in this module, which selects the
     target from a candidate set the assigned runtime was removed from. A reroute
     naming the runtime it reroutes away from therefore has no producer. *)
-
-val decide_modality_reroute :
-  assigned_caps:Llm_provider.Capabilities.capabilities ->
-  required_modalities:string list ->
-  candidates:(string * Llm_provider.Capabilities.capabilities) list ->
-  string reroute_decision
-(** Pure pre-dispatch reroute decision over capability records. Returns
-    [No_reroute_needed] when [assigned_caps] already admit [required_modalities];
-    [Reroute] naming the first [candidates] entry whose capabilities admit them
-    (candidate order is the caller's responsibility);
-    [No_capable_runtime] when none qualify, which the caller answers with the
-    media degrade or the loud capability rejection. Does no I/O and does not
-    consult provider liveness (deferred to RFC-0260), so two identical inputs
-    decide identically. [candidates] is taken as given: this entry point does not
-    know which runtime is assigned, so callers holding runtimes use
-    [decide_modality_reroute_for_runtime_candidates] instead. *)
 
 val input_capabilities_of_runtime :
   Runtime_instance.t -> Llm_provider.Capabilities.capabilities
@@ -430,7 +412,7 @@ val decide_modality_reroute_for_runtime_candidates :
   ?checkpoint_messages:Agent_core.Types.message list ->
   ?initial_messages:Agent_core.Types.message list ->
   Agent_core.Types.content_block list ->
-  Runtime_instance.t reroute_decision
+  reroute_decision
 (** Keeper-dispatch variant over an explicit candidate list. Preserves the
     caller-provided candidate order; the keeper driver passes its lane's
     candidates, so a reroute never leaves the lane. Removes [assigned] from [candidates] before

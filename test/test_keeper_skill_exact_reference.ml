@@ -106,10 +106,13 @@ let instruction_skill reference (skill : Masc.Keeper_skill_catalog.skill) =
 
 let test_keeper_name_selection_filters_the_catalog_exactly () =
   let global, rejected =
-    Masc.Keeper_skill_catalog.partition_documents
-      [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
-      ; "review", document ~name:"review" ~description:"review" "REVIEW"
-      ]
+    Masc.Keeper_skill_catalog.of_snapshot
+      (snapshot
+         (config (source_row ~id:"global" ~path:"skills"))
+         [ [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
+           ; "review", document ~name:"review" ~description:"review" "REVIEW"
+           ]
+         ])
   in
   check int "global fixture has no rejection" 0 (List.length rejected);
   let names projection =

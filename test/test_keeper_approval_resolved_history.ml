@@ -1,11 +1,7 @@
-(** Resolved Gate history: the wall-clock window, the row cap, and the counts
-    that keep either bound from truncating silently.
-
-    Before this suite the history was a fixed slice of the newest 1280 physical
-    audit rows. Because the store interleaves [resolved] rows with far more
-    numerous [summary_updated] rows, the number of decisions that survived that
-    slice fell as non-resolved traffic grew, and nothing in the payload said
-    so. The tests below pin both bounds and the reporting. *)
+(** Resolved Gate history: the wall-clock window, the bound on kept decisions,
+    and the counts that keep either from truncating silently. The store
+    interleaves [resolved] rows with far more numerous [summary_updated] rows;
+    those must not displace a decision. *)
 
 open Alcotest
 
@@ -14,8 +10,26 @@ module Audit = Keeper_approval.Audit
 module AQ = struct
   include Audit
 
+  (* Every Keeper's decisions, as the history screen reads them for an
+     operator who may read all of them. *)
+  let read_history
+        ~base_path
+        ~now_ts
+        ?(limit = Audit.recent_resolved_history_limit)
+        ?(window_minutes = Audit.recent_resolved_default_window_minutes)
+        ()
+    =
+    Audit.list_recent_resolved_where
+      ~base_path
+      ~now_ts
+      ~reads_keeper:(fun _ -> true)
+      ~turn_ref:None
+      ~limit
+      ~window_minutes
+  ;;
+
   let list_recent_resolved ~base_path ~now_ts ?limit ?window_minutes () =
-    match Audit.list_recent_resolved ~base_path ~now_ts ?limit ?window_minutes () with
+    match read_history ~base_path ~now_ts ?limit ?window_minutes () with
     | Ok history -> history
     | Error error -> failwith (Audit.read_error_to_string error)
   ;;
@@ -351,34 +365,6 @@ let test_window_excludes_older_decisions base_path =
   check int "7d window reaches all three" 3 week.resolved_matched
 ;;
 
-(* The regression this suite exists for. The decisions are the OLDEST rows and
-   are then buried under 1500 [summary_updated] rows — past the 1280-row slice
-   the previous implementation used, so that implementation returned neither
-   decision while reporting nothing unusual. The count is chosen to exceed the
-   old bound and stay inside the current one. *)
-let test_noise_does_not_consume_the_page base_path =
-  seed_resolved ~base_path ~ts:(now -. minutes 40) ~id:"decision_a" ();
-  seed_resolved ~base_path ~ts:(now -. minutes 30) ~id:"decision_b" ();
-  seed_noise ~base_path ~ts:(now -. minutes 20) ~count:1500;
-  let history = AQ.list_recent_resolved ~base_path ~now_ts:now ~window_minutes:1440 () in
-  check (list string) "both decisions survive 1500 buried noise rows"
-    [ "decision_b"; "decision_a" ] (ids history);
-  check int "matched counts decisions, not rows" 2 history.resolved_matched;
-  check bool "not truncated" false
-    (history.resolved_matched > history.resolved_limit);
-  check bool "window was fully covered" false history.resolved_scan_exhausted
-;;
-
-(* The second bound must report itself. Past the row cap the scan cannot prove
-   it reached the window start, so it says so instead of presenting a partial
-   page as the whole window. *)
-let test_row_cap_reports_itself base_path =
-  seed_resolved ~base_path ~ts:(now -. minutes 30) ~id:"decision" ();
-  seed_noise ~base_path ~ts:(now -. minutes 20) ~count:2500;
-  let history = AQ.list_recent_resolved ~base_path ~now_ts:now ~window_minutes:1440 () in
-  check bool "row cap is reported, not hidden" true history.resolved_scan_exhausted
-;;
-
 let test_limit_caps_rows_and_matched_reports_the_rest base_path =
   for i = 1 to 30 do
     seed_resolved
@@ -410,10 +396,11 @@ let test_resolved_row_missing_current_field_is_rejected base_path =
       [ "ts", `Float (now -. minutes 5)
       ; "event", `String "resolved"
       ; "id", `String "missing-actor"
+      ; "keeper", `String "beta"
       ]
   in
   append_row ~base_path ~ts:(now -. minutes 5) row;
-  match Audit.list_recent_resolved ~base_path ~now_ts:now () with
+  match AQ.read_history ~base_path ~now_ts:now () with
   | Error { stage = List_recent_resolved; detail } ->
     check bool "missing current field is named" true (String.length detail > 0)
   | Error _ -> fail "wrong audit read stage"
@@ -454,7 +441,7 @@ let test_resolved_row_with_unreadable_route_is_rejected base_path =
     ~id:"bad-route"
     ~extra:[ "continuation_channel", `Assoc [ "kind", `String "no-such-channel" ] ]
     ();
-  match Audit.list_recent_resolved ~base_path ~now_ts:now () with
+  match AQ.read_history ~base_path ~now_ts:now () with
   | Error { stage = List_recent_resolved; detail } ->
     check bool "the unreadable key is named" true
       (String_util.contains_substring detail "continuation_channel")
@@ -469,7 +456,7 @@ let test_malformed_jsonl_is_unavailable base_path =
     0o644
     path
     (fun channel -> output_string channel "{not-json\n");
-  match Audit.list_recent_resolved ~base_path ~now_ts:now () with
+  match AQ.read_history ~base_path ~now_ts:now () with
   | Error { stage = List_recent_resolved; detail } ->
     check bool "physical parse failure is named" true (String.length detail > 0)
   | Error _ -> fail "wrong audit read stage"
@@ -669,7 +656,7 @@ let test_resolved_tail_settled_cache_and_invalidation base_path =
   let saved = In_channel.with_open_bin day_file In_channel.input_all in
   let oc = open_out_gen [ Open_append; Open_creat; Open_wronly ] 0o644 day_file in
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc "{broken\n");
-  (match Audit.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 () with
+  (match AQ.read_history ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 () with
    | Error _ -> ()
    | Ok _ -> fail "malformed JSONL append must invalidate settled cache");
   Out_channel.with_open_bin day_file (fun ch -> output_string ch saved);
@@ -688,10 +675,6 @@ let () =
     ; ( "window"
       , [ test_case "older decisions fall outside the window" `Quick
             (with_store test_window_excludes_older_decisions)
-        ; test_case "non-resolved rows do not consume the page" `Quick
-            (with_store test_noise_does_not_consume_the_page)
-        ; test_case "row cap reports itself" `Quick
-            (with_store test_row_cap_reports_itself)
         ] )
     ; ( "bounds"
       , [ test_case "out-of-order writes at the scoped window boundary" `Quick

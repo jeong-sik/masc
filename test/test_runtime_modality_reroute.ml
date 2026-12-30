@@ -1,9 +1,9 @@
 (* capability-driven proactive runtime reroute (modality-gated).
 
-   Pure-decision tests for [Runtime_agent.decide_modality_reroute] and the shared
-   [caps_admit_required_modalities] accept predicate. The decision takes data (a
-   candidate list) rather than reading the runtime cache, so no [Runtime.init_*]
-   is required — the tests are fully deterministic. *)
+   Tests for [Runtime_agent.decide_modality_reroute_for_runtime_candidates] and
+   the shared [caps_admit_required_modalities] accept predicate. The decision
+   takes its candidates rather than reading the runtime cache, so no
+   [Runtime.init_*] is required. *)
 
 open Alcotest
 
@@ -32,19 +32,73 @@ let caps ?(image = false) ?(audio = false) ?(document = false) ?(multimodal = fa
   ; supports_multimodal_inputs = multimodal
   }
 
-let decision_to_string : string Runtime_agent.reroute_decision -> string =
+(* A runtime behind an HTTP provider that declares every input modality. *)
+let native_media_runtime =
+  lazy
+    (let fixture =
+       {|[runtime]
+default = "main"
+[providers.fixture]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[runtime.orders.main]
+steps = [{ service = "fixture", model = "vision" }]
+[runtime.services.fixture.models.vision]
+max-context = 4096
+tools-support = false
+[runtime.services.fixture.models.vision.capabilities]
+supports-image-input = true
+supports-audio-input = true
+supports-video-input = true
+supports-document-input = true
+supports-multimodal-inputs = true
+|}
+     in
+     let path = Filename.temp_file "media-runtime-" ".toml" in
+     Out_channel.with_open_bin path (fun channel -> output_string channel fixture);
+     Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
+       match load_list_text ~config_path:path with
+       | Ok (_, runtime, _, _, _) -> runtime
+       | Error error -> fail error))
+
+(* The same runtime under [id], admitting only the named media. *)
+let runtime ?(image = false) ?(audio = false) id : Runtime_instance.t =
+  let native = Lazy.force native_media_runtime in
+  let declared = Option.get native.model.capabilities in
+  { native with
+    id
+  ; model =
+      { native.model with
+        capabilities =
+          Some
+            { declared with
+              Runtime_schema.supports_image_input = Some image
+            ; supports_audio_input = Some audio
+            }
+      }
+  }
+
+let decision_to_string : Runtime_agent.reroute_decision -> string =
   function
   | Runtime_agent.No_reroute_needed -> "no_reroute"
   | Runtime_agent.Reroute { target; reason } ->
-      Printf.sprintf "reroute:%s:%s" target reason
+      Printf.sprintf "reroute:%s:%s" target.Runtime_instance.id reason
   | Runtime_agent.No_capable_runtime { required } ->
       Printf.sprintf "no_capable:%s" (String.concat "," required)
 
-let decide ~assigned ~required ~candidates =
-  Runtime_agent.decide_modality_reroute
-    ~assigned_caps:assigned
-    ~required_modalities:required
+let decide ?initial_messages ?checkpoint_messages ~assigned ~candidates blocks =
+  Runtime_agent.decide_modality_reroute_for_runtime_candidates
+    ~assigned
     ~candidates
+    ?checkpoint_messages
+    ?initial_messages
+    blocks
+
+let text_block = Agent_core.Types.Text "look at this"
+
+let image_block () =
+  Agent_core.Types.image_block ~media_type:"image/png"
+    ~source:(stored_source ~media_type:"image/png" "abc")
 
 let string_contains haystack needle =
   let haystack_len = String.length haystack in
@@ -73,29 +127,26 @@ let message_with_blocks blocks =
 let test_text_turn_no_reroute () =
   check string "text turn"
     "no_reroute"
-    (decision_to_string (decide ~assigned:(caps ()) ~required:[] ~candidates:[]))
+    (decision_to_string (decide ~assigned:(runtime "text_a") ~candidates:[] [ text_block ]))
 
 (* An image turn on a vision-capable assigned runtime stays put. *)
 let test_image_turn_on_capable_no_reroute () =
   check string "image on vision model"
     "no_reroute"
     (decision_to_string
-       (decide ~assigned:(caps ~image:true ()) ~required:[ "image" ]
-          ~candidates:[]))
+       (decide ~assigned:(runtime ~image:true "vision_a") ~candidates:[]
+          [ image_block () ]))
 
 (* Image turn on a text-only assigned runtime reroutes to the first capable
    candidate in the given order (text_b is skipped, vision_c wins over
    vision_d). *)
 let test_image_turn_reroutes_to_first_capable () =
   let candidates =
-    [ ("text_b", caps ())
-    ; ("vision_c", caps ~image:true ())
-    ; ("vision_d", caps ~image:true ())
-    ]
+    [ runtime "text_b"; runtime ~image:true "vision_c"; runtime ~image:true "vision_d" ]
   in
   check string "reroute to first capable in order"
     "reroute:vision_c:assigned runtime lacks image input"
-    (decision_to_string (decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates))
+    (decision_to_string (decide ~assigned:(runtime "text_a") ~candidates [ image_block () ]))
 
 (* Regression: media retained in initial history must drive the same reroute as
    media in the current turn. The dashboard image turn succeeds first; the next
@@ -108,18 +159,14 @@ let test_initial_message_media_drives_reroute () =
         ]
     ]
   in
-  let required =
-    Runtime_agent.For_testing.required_modalities_for_run
-      ~initial_messages
-      ~goal_blocks:[ Agent_core.Types.Text "follow up" ]
-  in
   check string "history image reroutes"
     "reroute:vision_c:assigned runtime lacks image input"
     (decision_to_string
        (decide
-          ~assigned:(caps ())
-          ~required
-          ~candidates:[ ("text_b", caps ()); ("vision_c", caps ~image:true ()) ]))
+          ~initial_messages
+          ~assigned:(runtime "text_a")
+          ~candidates:[ runtime "text_b"; runtime ~image:true "vision_c" ]
+          [ Agent_core.Types.Text "follow up" ]))
 
 (* Candidate ordering is the caller's contract: with the same capable set in a
    different order, the first listed wins. The keeper driver lists its lane. *)
@@ -127,11 +174,9 @@ let test_candidate_order_is_honored () =
   check string "first listed capable wins"
     "reroute:vision_d:assigned runtime lacks image input"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ]
-          ~candidates:
-            [ ("vision_d", caps ~image:true ())
-            ; ("vision_c", caps ~image:true ())
-            ]))
+       (decide ~assigned:(runtime "text_a")
+          ~candidates:[ runtime ~image:true "vision_d"; runtime ~image:true "vision_c" ]
+          [ image_block () ]))
 
 (* No configured runtime admits the modality → floor: the assigned runtime stands
    and the loud capability gate rejects downstream. *)
@@ -139,8 +184,9 @@ let test_no_capable_runtime_floor () =
   check string "no capable → floor"
     "no_capable:image"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ]
-          ~candidates:[ ("text_b", caps ()); ("audio_c", caps ~audio:true ()) ]))
+       (decide ~assigned:(runtime "text_a")
+          ~candidates:[ runtime "text_b"; runtime ~audio:true "audio_c" ]
+          [ image_block () ]))
 
 (* Regression #33034: a deferred runtime lane commits to a single budgeted
    candidate, so [Keeper_turn_driver] resolves no remaining candidates and this
@@ -154,7 +200,7 @@ let test_no_candidate_image_hits_degrade_floor () =
   check string "empty candidates image → degrade floor"
     "no_capable:image"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates:[]))
+       (decide ~assigned:(runtime "text_a") ~candidates:[] [ image_block () ]))
 
 (* Regression: when no configured runtime can accept media, the final floor gate
    must validate prior history too. Otherwise a text-only follow-up after a
@@ -206,9 +252,10 @@ let test_checkpoint_media_drives_reroute_and_floor () =
     "reroute:vision_c:assigned runtime lacks image input"
     (decision_to_string
        (decide
-          ~assigned:(caps ())
-          ~required
-          ~candidates:[ ("text_b", caps ()); ("vision_c", caps ~image:true ()) ]));
+          ~checkpoint_messages
+          ~assigned:(runtime "text_a")
+          ~candidates:[ runtime "text_b"; runtime ~image:true "vision_c" ]
+          [ Agent_core.Types.Text "text-only follow up" ]));
   match
     Runtime_agent.For_testing
     .validate_content_blocks_for_run_against_capabilities_with_checkpoint
@@ -255,15 +302,6 @@ let test_checkpoint_history_repeated_in_initial_messages_adds_no_modality () =
   check (list string) "the repeat changes nothing"
     (required ~checkpoint_messages:[ checkpoint_audio ])
     (required ~checkpoint_messages:[ shared; checkpoint_audio; shared ])
-
-(* The decision is a pure function: identical inputs yield identical output. *)
-let test_decision_is_deterministic () =
-  let candidates = [ ("text_b", caps ()); ("vision_c", caps ~image:true ()) ] in
-  let d1 = decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates in
-  let d2 = decide ~assigned:(caps ()) ~required:[ "image" ] ~candidates in
-  check string "identical inputs → identical decision"
-    (decision_to_string d1)
-    (decision_to_string d2)
 
 (* Individual media support and support for a combined request are separate. *)
 let test_caps_admit_required_modalities () =
@@ -532,10 +570,8 @@ let test_arrived_empty_tool_result_sends_no_block_list () =
   check bool "no empty structured view is left" true (content_blocks = None);
   check string "the tool's own content string goes out" "tool output" content
 
-(* A reroute names a runtime that satisfies the required modality. When the only
-   entry offered is the assigned runtime's own binding — which by definition does
-   not satisfy it, or the decision would have been [No_reroute_needed] — the
-   answer is the degrade floor. A reroute to the runtime being rerouted away from
+(* An entry under the assigned runtime's own id is not a candidate, whatever it
+   declares: the answer is the degrade floor. A reroute to the runtime being rerouted away from
    is not an outcome: the target is selected from a candidate set the assigned
    runtime is removed from, and [reroute_decision] is private, so no other module
    can build one either. *)
@@ -543,8 +579,8 @@ let test_incapable_self_candidate_is_the_floor () =
   check string "assigned runtime is never its own reroute target"
     "no_capable:image"
     (decision_to_string
-       (decide ~assigned:(caps ()) ~required:[ "image" ]
-          ~candidates:[ ("assigned_runtime", caps ()) ]))
+       (decide ~assigned:(runtime "text_a") ~candidates:[ runtime ~image:true "text_a" ]
+          [ image_block () ]))
 
 let test_degrade_note_some_when_dropped () =
   match
@@ -648,73 +684,45 @@ let test_media_degrade_preserves_already_canonical_checkpoint () =
       (restored = checkpoint_messages)
 
 let test_official_transport_caps_override_model_media_declarations () =
-  let fixture =
-    {|[runtime]
-default = "main"
-[providers.fixture]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
-[runtime.orders.main]
-steps = [{ service = "fixture", model = "vision" }]
-[runtime.services.fixture.models.vision]
-max-context = 4096
-tools-support = false
-[runtime.services.fixture.models.vision.capabilities]
-supports-image-input = true
-supports-audio-input = true
-supports-video-input = true
-supports-document-input = true
-supports-multimodal-inputs = true
-|}
+  let native = Lazy.force native_media_runtime in
+  let runtime id execution = { native with Runtime_instance.id; execution } in
+  let claude =
+    runtime "claude.vision"
+      (Runtime_execution.Claude_code
+         { cli_path = "claude"; account_home = Masc_test_deps.claude_account (); model = Some "vision"; timeout_s = 30. })
   in
-  let path = Filename.temp_file "vision-transport-capabilities-" ".toml" in
-  let channel = open_out_bin path in
-  output_string channel fixture;
-  close_out channel;
-  Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
-    let native =
-      match load_list_text ~config_path:path with
-      | Ok (_, runtime, _, _, _) -> runtime
-      | Error error -> fail error
-    in
-    let runtime id execution = { native with Runtime_instance.id; execution } in
-    let claude =
-      runtime "claude.vision"
-        (Runtime_execution.Claude_code
-           { cli_path = "claude"; account_home = Masc_test_deps.claude_account (); model = Some "vision"; timeout_s = 30. })
-    in
-    let codex =
-      runtime "codex.vision"
-        (Runtime_execution.Codex_app_server
-           { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = Some "vision"; speed = None; timeout_s = 30. })
-    in
-    let image = Agent_core.Types.image_block ~media_type:"image/png" ~source:((stored_source ~media_type:"image/png" "abc")) in
-    let text_caps =
-      { (Option.get native.model.capabilities) with
-        Runtime_schema.supports_image_input = Some false }
-    in
-    let text =
-      { native with id = "text.only"
-      ; model = { native.model with capabilities = Some text_caps } }
-    in
-    (match Runtime_agent.decide_modality_reroute_for_runtime_candidates
-             ~assigned:text ~candidates:[ codex ] [ image ] with
-     | Runtime_agent.Reroute { target; _ } ->
-       check string "an image-capable transport takes the reroute"
-         "codex.vision" target.Runtime_instance.id
-     | _ -> fail "the image must reach a capable transport");
-    List.iter
-      (fun runtime ->
-        let caps = Runtime_agent.input_capabilities_of_runtime runtime in
-        check bool "audio is absent from official client transport" false caps.supports_audio_input;
-        check bool "video is absent from official client transport" false caps.supports_video_input;
-        check bool "documents are absent from official client transport" false caps.supports_document_input;
-        check bool "document modality is rejected before dispatch" false
-          (Runtime_agent.caps_admit_required_modalities caps [ "document" ]))
-      [ claude; codex ];
-    let native_caps = Runtime_agent.input_capabilities_of_runtime native in
-    check bool "native image declaration remains effective" true native_caps.supports_image_input;
-    check bool "native audio declaration remains effective" true native_caps.supports_audio_input)
+  let codex =
+    runtime "codex.vision"
+      (Runtime_execution.Codex_app_server
+         { cli_path = "codex"; account_home = Masc_test_deps.codex_account (); model = Some "vision"; speed = None; timeout_s = 30. })
+  in
+  let image = Agent_core.Types.image_block ~media_type:"image/png" ~source:((stored_source ~media_type:"image/png" "abc")) in
+  let text_caps =
+    { (Option.get native.model.capabilities) with
+      Runtime_schema.supports_image_input = Some false }
+  in
+  let text =
+    { native with id = "text.only"
+    ; model = { native.model with capabilities = Some text_caps } }
+  in
+  (match Runtime_agent.decide_modality_reroute_for_runtime_candidates
+           ~assigned:text ~candidates:[ codex ] [ image ] with
+   | Runtime_agent.Reroute { target; _ } ->
+     check string "an image-capable transport takes the reroute"
+       "codex.vision" target.Runtime_instance.id
+   | _ -> fail "the image must reach a capable transport");
+  List.iter
+    (fun runtime ->
+      let caps = Runtime_agent.input_capabilities_of_runtime runtime in
+      check bool "audio is absent from official client transport" false caps.supports_audio_input;
+      check bool "video is absent from official client transport" false caps.supports_video_input;
+      check bool "documents are absent from official client transport" false caps.supports_document_input;
+      check bool "document modality is rejected before dispatch" false
+        (Runtime_agent.caps_admit_required_modalities caps [ "document" ]))
+    [ claude; codex ];
+  let native_caps = Runtime_agent.input_capabilities_of_runtime native in
+  check bool "native image declaration remains effective" true native_caps.supports_image_input;
+  check bool "native audio declaration remains effective" true native_caps.supports_audio_input
 
 (* Vision reader candidates prioritize the explicit [runtime.media].vision_reader
    override when set, then auto-discover every configured Native_vision_input
@@ -947,7 +955,7 @@ let test_mixed_media_preserves_native_vision_when_other_modality_projected () =
 
 let () =
   run "rfc0265_modality_reroute"
-    [ ( "decide_modality_reroute"
+    [ ( "modality reroute"
       , [ test_case "text turn no reroute" `Quick test_text_turn_no_reroute
         ; test_case "catalog Model_row inherits vision & honors TOML overrides" `Quick
             test_catalog_model_row_inherits_vision_and_honors_toml_overrides
@@ -977,7 +985,6 @@ let () =
             test_checkpoint_media_drives_reroute_and_floor
         ; test_case "checkpoint history repeated in initial messages adds no modality" `Quick
             test_checkpoint_history_repeated_in_initial_messages_adds_no_modality
-        ; test_case "deterministic" `Quick test_decision_is_deterministic
         ] )
     ; ( "caps_admit_required_modalities"
       , [ test_case "multi-modality predicate" `Quick

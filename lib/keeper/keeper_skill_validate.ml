@@ -117,7 +117,6 @@ let handle ~config ~args =
           | Error
               (Invalid_document
                  (( Keeper_skill_catalog.Definition_rejected _
-                  | Keeper_skill_catalog.Duplicate_skill _
                   | Keeper_skill_catalog.Body_blank _ ) as error)) ->
            Repeat_cache.Failure
              { class_ = Tool_result.Policy_rejection

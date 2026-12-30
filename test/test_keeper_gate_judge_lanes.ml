@@ -963,7 +963,10 @@ let test_history_names_the_held_tool () =
     let id = park call in
     resolve_human ~base_path id;
     match
-      Keeper_approval.Audit.list_recent_resolved ~base_path ~now_ts:(Unix.gettimeofday ()) ()
+      Keeper_approval.Audit.list_recent_resolved_where ~base_path
+        ~now_ts:(Unix.gettimeofday ()) ~reads_keeper:(String.equal keeper_name) ~turn_ref:None
+        ~limit:Keeper_approval.Audit.recent_resolved_history_limit
+        ~window_minutes:Keeper_approval.Audit.recent_resolved_default_window_minutes
     with
     | Ok { Keeper_approval.Audit.resolved_rows = [ row ]; _ } ->
       let field name = Json_util.assoc_string_opt name row in

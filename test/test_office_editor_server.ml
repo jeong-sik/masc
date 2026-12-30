@@ -87,7 +87,7 @@ let ok = function
   | Error detail -> Alcotest.fail detail
 ;;
 
-let saves_are_kept_in_order () =
+let saves_are_read_in_order () =
   with_base (fun base_path ->
     let rows edit =
       List.map
@@ -105,20 +105,237 @@ let saves_are_kept_in_order () =
     in
     let first = row 1. (Saves.Failed "the editor answered 500 for the saved file") in
     let second = row 2. (Saves.Saved (Agent_core_sha256.digest_string "the edited workbook")) in
-    let last = { (row 3. Saves.Unchanged) with still_open = false } in
+    (* The clock of a closing without a file is masc's, which may be behind. *)
+    let last = { (row 0. Saves.Unchanged) with still_open = false } in
     same "nothing saved yet" [] (rows edit);
-    ok (Saves.append ~base_path ~edit first);
-    ok (Saves.append ~base_path ~edit second);
-    ok (Saves.append ~base_path ~edit last);
+    List.iter (fun row -> ok (Saves.append ~base_path ~edit row)) [ last; second; first ];
     same
-      "a failure, the save after it, and the end"
+      "as the editor saved, though the closing arrived first"
       (List.map (fun row -> Yojson.Safe.to_string (Saves.row_to_json row)) [ first; second; last ])
       (rows edit);
     same "another edit has its own" [] (rows { edit with key = "key-2" }))
 ;;
 
+(* A workbook as small as the attachment store takes, told apart by [note]. *)
+let workbook note =
+  let member archive (path, text) =
+    let file = Result.get_ok (Zipc.File.stored_of_binary_string text) in
+    Zipc.add (Result.get_ok (Zipc.Member.make ~path (Zipc.Member.File file))) archive
+  in
+  [ ( "_rels/.rels"
+    , {|<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>|}
+    )
+  ; ( "[Content_Types].xml"
+    , {|<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>|}
+    )
+  ; "xl/workbook.xml", "<root>" ^ note ^ "</root>"
+  ]
+  |> List.fold_left member Zipc.empty
+  |> Zipc.to_binary_string
+  |> Result.get_ok
+;;
+
+(* An editor's server that hands over [body] at any address. *)
+let with_editor env (status, body) use =
+  Eio.Switch.run (fun sw ->
+    let net = Eio.Stdenv.net env in
+    let socket =
+      Eio.Net.listen net ~sw ~backlog:4 ~reuse_addr:true (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr socket with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> Alcotest.fail "the editor listens on TCP"
+    in
+    let answer flow _ =
+      let request = Eio.Buf_read.of_flow ~max_size:65_536 flow in
+      let rec skip_headers () =
+        if not (String.equal (Eio.Buf_read.line request) "") then skip_headers ()
+      in
+      skip_headers ();
+      Eio.Flow.copy_string
+        (Printf.sprintf
+           "HTTP/1.1 %d Answer\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+           status
+           (String.length body)
+           body)
+        flow
+    in
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+      Eio.Net.run_server socket answer ~on_error:(fun error ->
+        Alcotest.fail (Printexc.to_string error)));
+    Eio_context.with_test_env
+      ~sw
+      ~net
+      ~clock:(Eio.Stdenv.clock env)
+      ~mono_clock:(Eio.Stdenv.mono_clock env)
+      (fun () -> use (Printf.sprintf "http://127.0.0.1:%d" port)))
+;;
+
+let dispatch router ~meth ~target ~authorization =
+  let written = Buffer.create 256 in
+  let connection =
+    Httpun.Server_connection.create (fun reqd ->
+      Masc.Http_server_eio.Router.dispatch
+        router
+        (Httpun.Reqd.request reqd)
+        (Masc.Http_reqd.of_httpun reqd))
+  in
+  let text =
+    Printf.sprintf
+      "%s %s HTTP/1.1\r\nHost: masc.internal:8935\r\nAuthorization: %s\r\nContent-Length: 0\r\n\r\n"
+      meth
+      target
+      authorization
+  in
+  let length = String.length text in
+  let input = Bigstringaf.of_string ~off:0 ~len:length text in
+  let (_ : int) = Httpun.Server_connection.read_eof connection input ~off:0 ~len:length in
+  let rec flush () =
+    match Httpun.Server_connection.next_write_operation connection with
+    | `Write parts ->
+      let count =
+        List.fold_left
+          (fun count (part : Bigstringaf.t Httpun.IOVec.t) ->
+             Buffer.add_string
+               written
+               (Bigstringaf.substring part.buffer ~off:part.off ~len:part.len);
+             count + part.len)
+          0
+          parts
+      in
+      Httpun.Server_connection.report_write_result connection (`Ok count);
+      flush ()
+    | `Yield | `Close _ -> ()
+  in
+  flush ();
+  match String.split_on_char ' ' (Buffer.contents written) with
+  | _ :: status :: _ -> int_of_string status, Buffer.contents written
+  | _ -> Alcotest.fail "masc wrote no answer"
+;;
+
+let key = String.make 32 's'
+
+(* The way the editor's server signs, without the module under test. *)
+let signed payload =
+  let encoded = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet in
+  let text =
+    encoded {|{"alg":"HS256","typ":"JWT"}|}
+    ^ "."
+    ^ encoded (Yojson.Safe.to_string (`Assoc [ "payload", `Assoc payload ]))
+  in
+  "Bearer " ^ text ^ "." ^ encoded Digestif.SHA256.(to_raw_string (hmac_string ~key text))
+;;
+
+let masc = "http://masc.internal:8935"
+let original = workbook "original"
+
+(* One edit of [original], and an editor that answers with [answer] when masc
+   comes for the saved file. *)
+let with_edit env answer use =
+  with_base (fun base_path ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Server_auth.publish_server_state (Masc.Mcp_server.For_testing.create_state ~base_path);
+    Fun.protect
+      ~finally:(fun () ->
+        Server_auth.clear_server_state ();
+        Fs_compat.clear_fs ())
+      (fun () ->
+         with_editor env answer (fun editor ->
+           Masc_test_deps.with_process_env Setting.secret_name (Some key) (fun () ->
+             Masc_test_deps.with_file_owned_values
+               [ Setting.store_name Setting.Editor, editor
+               ; Setting.store_name Setting.Masc_for_the_editor, masc
+               ]
+               (fun () ->
+                  let store = Attachment_store.create ~base_path in
+                  match
+                    Attachment_store.put
+                      ~filename:edit.title
+                      ~origin:Attachment_store.User_upload
+                      ~created_by:"Member"
+                      ~retention:(Attachment_store.Ephemeral { keeper = "writer" })
+                      store
+                      ~bytes:original
+                  with
+                  | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+                  | Ok (meta : Attachment_store.meta) ->
+                    let edit = { edit with document = meta.sha256 } in
+                    let secret = Option.get (Office_editor.Secret.of_string key) in
+                    let ticket = Office_editor.ticket ~secret edit in
+                    let router = Routes.add_routes (Masc.Http_server_eio.Router.create ()) in
+                    use ~base_path ~store ~edit ~ticket ~router)))))
+;;
+
+let report_a_save ~router ~ticket ~editing status =
+  dispatch
+    router
+    ~meth:"POST"
+    ~target:(Office_editor.saves_prefix ^ ticket)
+    ~authorization:
+      (signed
+         [ "key", `String editing.Office_editor.key
+         ; "status", `Int status
+         ; "url", `String "http://127.0.0.1:1/cache/output.xlsx"
+         ; "lastsave", `String "2026-12-30T11:00:00.000Z"
+         ])
+  |> fst
+;;
+
+let outcomes ~base_path ~edit =
+  List.map (fun (row : Saves.row) -> row.still_open, row.outcome) (ok (Saves.read ~base_path ~edit))
+;;
+
+let the_editor_reads_the_workbook env () =
+  with_edit env (200, "") (fun ~base_path:_ ~store:_ ~edit:_ ~ticket ~router ->
+    let target = Office_editor.documents_prefix ^ ticket in
+    let status, answer =
+      dispatch router ~meth:"GET" ~target ~authorization:(signed [ "url", `String (masc ^ target) ])
+    in
+    Alcotest.(check int) "read" 200 status;
+    Alcotest.(check bool) "the same bytes" true (String.ends_with ~suffix:original answer);
+    Alcotest.(check int)
+      "without the editor's signature"
+      403
+      (fst (dispatch router ~meth:"GET" ~target ~authorization:"Bearer none")))
+;;
+
+let a_save_becomes_a_new_attachment env () =
+  let edited = workbook "edited" in
+  with_edit env (200, edited) (fun ~base_path ~store ~edit ~ticket ~router ->
+    Alcotest.(check int) "heard" 200 (report_a_save ~router ~ticket ~editing:edit 6);
+    match outcomes ~base_path ~edit with
+    | [ (true, Saves.Saved copy) ] ->
+      let bytes sha256 = Result.get_ok (Attachment_store.get_bytes_by_sha256 store ~sha256) in
+      Alcotest.(check (option string)) "the copy" (Some edited) (bytes copy);
+      Alcotest.(check (option string)) "the original" (Some original) (bytes edit.document)
+    | _ -> Alcotest.fail "one save of an editor that stays open")
+;;
+
+let a_save_of_the_original_leaves_it_alone env () =
+  with_edit env (200, original) (fun ~base_path ~store ~edit ~ticket ~router ->
+    Alcotest.(check int) "heard" 200 (report_a_save ~router ~ticket ~editing:edit 2);
+    (match outcomes ~base_path ~edit with
+     | [ (false, Saves.Unchanged) ] -> ()
+     | _ -> Alcotest.fail "the edit ends without a copy");
+    match Attachment_store.get_meta_by_sha256 store ~sha256:edit.document with
+    | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) -> ()
+    | Ok (Some _ | None) | Error _ -> Alcotest.fail "the original is kept as it was")
+;;
+
+let a_file_that_did_not_come_is_asked_for_again env () =
+  with_edit env (500, "") (fun ~base_path ~store:_ ~edit ~ticket ~router ->
+    Alcotest.(check int)
+      "a server error, so the editor sends it again"
+      503
+      (report_a_save ~router ~ticket ~editing:edit 2);
+    match outcomes ~base_path ~edit with
+    | [ (false, Saves.Failed _) ] -> ()
+    | _ -> Alcotest.fail "the failure is on record")
+;;
+
 let () =
-  Eio_main.run (fun _ ->
+  Eio_main.run (fun env ->
     let case name run = Alcotest.test_case name `Quick run in
     Alcotest.run
       "office_editor_server"
@@ -130,6 +347,14 @@ let () =
       ; ( "ingress"
         , [ case "the editor's host reaches two addresses" the_editors_host_reaches_two_addresses ]
         )
-      ; "saves", [ case "saves are kept in order" saves_are_kept_in_order ]
+      ; "saves", [ case "saves are read in order" saves_are_read_in_order ]
+      ; ( "routes"
+        , [ case "the editor reads the workbook" (the_editor_reads_the_workbook env)
+          ; case "a save becomes a new attachment" (a_save_becomes_a_new_attachment env)
+          ; case "a save of the original leaves it alone" (a_save_of_the_original_leaves_it_alone env)
+          ; case
+              "a file that did not come is asked for again"
+              (a_file_that_did_not_come_is_asked_for_again env)
+          ] )
       ])
 ;;

@@ -15,7 +15,8 @@ let store_name = function
 let description = function
   | Editor ->
     "Address of an ONLYOFFICE Docs server that opens Excel files for editing; its host name \
-     differs from the dashboard's"
+     differs from the dashboard's. Unset, Excel files are only viewed, whatever the other \
+     office editor settings hold"
   | Masc_for_the_editor -> "Address at which the ONLYOFFICE Docs server reaches masc"
 ;;
 

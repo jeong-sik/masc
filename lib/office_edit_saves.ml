@@ -79,6 +79,14 @@ let append ~base_path ~edit row =
   | Error error -> Error (Fs_compat.private_jsonl_transaction_error_to_string error)
 ;;
 
+(* The last save of an open editor and the save of its closing are two requests,
+   and the larger file can arrive second. *)
+let in_order earlier later =
+  match Bool.compare later.still_open earlier.still_open with
+  | 0 -> Float.compare earlier.at later.at
+  | open_first -> open_first
+;;
+
 let read ~base_path ~edit =
   let open Result.Syntax in
   let* snapshot =
@@ -86,7 +94,7 @@ let read ~base_path ~edit =
     |> Result.map_error Fs_compat.private_jsonl_transaction_error_to_string
   in
   let rec rows line read = function
-    | [] | [ "" ] -> Ok (List.rev read)
+    | [] | [ "" ] -> Ok (List.stable_sort in_order (List.rev read))
     | text :: rest ->
       let* row =
         Result.bind (Json_util.parse text) row_of_json

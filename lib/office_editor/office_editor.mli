@@ -70,6 +70,7 @@ type news =
       { file : Uri.t
             (** At the editor that masc knows, whatever server the message
                 names. *)
+      ; at : float  (** When the editor saved it, by the editor's clock. *)
       ; still_open : bool
       }
   | Not_saved of { still_open : bool }

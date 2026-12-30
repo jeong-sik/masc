@@ -8,4 +8,4 @@
 (library
  (name office_editor)
  (public_name masc.office_editor)
- (libraries masc.agent_core.digest base64 digestif eqaf uri masc.config masc.url_text yojson))
+ (libraries masc.agent_core.digest base64 digestif eqaf uri masc.config masc.time_codec masc.url_text yojson))

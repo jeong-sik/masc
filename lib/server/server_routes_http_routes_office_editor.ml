@@ -229,13 +229,14 @@ let edited_title title =
   Filename.remove_extension title ^ "-edited" ^ extension
 ;;
 
-(* The saved file, as a new attachment. *)
+(* The saved file, as a new attachment, kept as long as an uploaded one: a
+   person edited it. The original's own bytes are not put again, because that
+   would change how long the original is kept. *)
 let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
-  let maximum = Attachment_store.max_bytes () in
   match
     Masc_http_client.get_response_sync
       ~timeout_sec:Masc_http_client.default_request_timeout_sec
-      ~max_body_bytes:maximum
+      ~max_body_bytes:(Attachment_store.max_bytes ())
       ~url:(Uri.to_string file)
       ~headers:[]
       ()
@@ -244,48 +245,46 @@ let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
   | Ok { Masc_http_client.status; body = _; headers = _ } when status <> http_ok ->
     Office_edit_saves.Failed (Printf.sprintf "the editor answered %d for the saved file" status)
   | Ok { Masc_http_client.body; status = _; headers = _ } ->
-    (match
-       Systhread_host.run ~label:__FUNCTION__ (fun () ->
-         Attachment_store.put
-           ~declared_mime:(Document_format.wire_mime Document_format.Xlsx)
-           ~filename:(edited_title edit.title)
-           ~origin:Attachment_store.User_upload
-           ~created_by:edit.editor_name
-           ~retention:Attachment_store.Durable
-           (Attachment_store.create ~base_path)
-           ~bytes:body)
-     with
-     | Ok (meta : Attachment_store.meta) -> Office_edit_saves.Saved meta.sha256
-     | Error error -> Office_edit_saves.Failed (Attachment_store.put_error_to_string error))
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
+      if Agent_core_sha256.equal (Agent_core_sha256.digest_string body) edit.document
+      then Office_edit_saves.Unchanged
+      else (
+        match
+          Attachment_store.put
+            ~declared_mime:(Document_format.wire_mime Document_format.Xlsx)
+            ~filename:(edited_title edit.title)
+            ~origin:Attachment_store.User_upload
+            ~created_by:edit.editor_name
+            ~retention:Attachment_store.Durable
+            (Attachment_store.create ~base_path)
+            ~bytes:body
+        with
+        | Ok (meta : Attachment_store.meta) -> Office_edit_saves.Saved meta.sha256
+        | Error error -> Office_edit_saves.Failed (Attachment_store.put_error_to_string error)))
 ;;
 
-(* The editor's server reads [error]: 0 is heard, and with any other it keeps
-   the file and says that saving failed. *)
+(* The editor's server reads [error]: with 0 it forgets the file, with any
+   other it keeps the file on its side. *)
 let heard request reqd = answer request reqd (`Assoc [ "error", `Int 0 ])
 let not_heard request reqd = answer request reqd (`Assoc [ "error", `Int 1 ])
 
-let record request reqd ~base_path ~still_open (edit : Office_editor.edit) outcome =
+(* A server error makes it send the save of a closed editor again. *)
+let ask_again request reqd =
+  refuse request reqd `Service_unavailable "the saved file was not kept"
+;;
+
+let recorded ~base_path ~at ~still_open (edit : Office_editor.edit) outcome =
   let row : Office_edit_saves.row =
-    { at = Time_compat.now ()
-    ; document = edit.document
-    ; editor_name = edit.editor_name
-    ; still_open
-    ; outcome
-    }
+    { at; document = edit.document; editor_name = edit.editor_name; still_open; outcome }
   in
   match
-    ( Systhread_host.run ~label:__FUNCTION__ (fun () ->
-        Office_edit_saves.append ~base_path ~edit row)
-    , outcome )
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
+      Office_edit_saves.append ~base_path ~edit row)
   with
-  | Ok (), (Office_edit_saves.Saved _ | Office_edit_saves.Unchanged) -> heard request reqd
-  | Ok (), Office_edit_saves.Failed detail ->
-    Log.Server.error "an edited workbook was not saved: %s" detail;
-    not_heard request reqd
-  | ( Error detail
-    , (Office_edit_saves.Saved _ | Office_edit_saves.Failed _ | Office_edit_saves.Unchanged) ) ->
+  | Ok () -> true
+  | Error detail ->
     Log.Server.error "a save of an edited workbook was not recorded: %s" detail;
-    not_heard request reqd
+    false
 ;;
 
 let hear_news request reqd =
@@ -295,26 +294,35 @@ let hear_news request reqd =
     reqd
     (fun { secret; editor; masc = _ } ~base_path ~ticket ->
        match Office_editor.news ~secret ~editor ~authorization:(authorization request) ~ticket with
-       | Error refusal -> not_admitted request reqd refusal
+       | Error refusal ->
+         Log.Server.warn
+           "a message about an edited workbook was refused: %s"
+           (Office_editor.refusal_to_string refusal);
+         not_admitted request reqd refusal
        | Ok (_, Office_editor.Being_edited) -> heard request reqd
        | Ok (edit, Office_editor.Closed_unchanged) ->
-         record request reqd ~base_path ~still_open:false edit Office_edit_saves.Unchanged
+         let at = Time_compat.now () in
+         if recorded ~base_path ~at ~still_open:false edit Office_edit_saves.Unchanged
+         then heard request reqd
+         else ask_again request reqd
        | Ok (edit, Office_editor.Not_saved { still_open }) ->
-         record
-           request
-           reqd
-           ~base_path
-           ~still_open
-           edit
-           (Office_edit_saves.Failed "the editor could not write the file")
-       | Ok (edit, Office_editor.Saved { file; still_open }) ->
-         record
-           request
-           reqd
-           ~base_path
-           ~still_open
-           edit
-           (taken_from_the_editor ~base_path edit file))
+         let detail = "the editor could not write the file" in
+         Log.Server.error "an edited workbook was not saved: %s" detail;
+         let at = Time_compat.now () in
+         let (_ : bool) =
+           recorded ~base_path ~at ~still_open edit (Office_edit_saves.Failed detail)
+         in
+         not_heard request reqd
+       | Ok (edit, Office_editor.Saved { file; at; still_open }) ->
+         let outcome = taken_from_the_editor ~base_path edit file in
+         let recorded = recorded ~base_path ~at ~still_open edit outcome in
+         (match outcome with
+          | (Office_edit_saves.Saved _ | Office_edit_saves.Unchanged) when recorded ->
+            heard request reqd
+          | Office_edit_saves.Saved _ | Office_edit_saves.Unchanged -> ask_again request reqd
+          | Office_edit_saves.Failed detail ->
+            Log.Server.error "an edited workbook was not saved: %s" detail;
+            ask_again request reqd))
 ;;
 
 (* The signed copy of the message is in the header; the body says the same

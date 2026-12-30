@@ -1421,15 +1421,22 @@
  (modules test_office_editor_server)
  (libraries
   alcotest
+  base64
+  bigstringaf
+  digestif
+  eio
   eio_main
   httpun
   masc.agent_core.digest
+  masc.attachment_store
   masc.config
   masc.fs_compat
   masc.office_editor
   masc_test_deps
   unix
-  yojson))
+  uri
+  yojson
+  zipc))
 
 (test
  (name test_server_webhook_tunnel)

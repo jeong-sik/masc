@@ -185,6 +185,7 @@ type news =
   | Closed_unchanged
   | Saved of
       { file : Uri.t
+      ; at : float
       ; still_open : bool
       }
   | Not_saved of { still_open : bool }
@@ -208,7 +209,12 @@ let news ~secret ~editor ~authorization ~ticket =
   then Error Another_edit
   else (
     let saved ~still_open =
-      Result.map (fun file -> Saved { file; still_open }) (saved_file ~editor fields)
+      let* file = saved_file ~editor fields in
+      let* at =
+        Option.bind (text_field fields "lastsave") Time_codec.parse_rfc3339_opt
+        |> Option.to_result ~none:(Unreadable "it does not say when the file was saved")
+      in
+      Ok (Saved { file; at; still_open })
     in
     let* news =
       match List.assoc_opt "status" fields with

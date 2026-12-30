@@ -277,6 +277,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const splitFromCable = useRef<StartToolSplit | null>(null)
   const cableInspectorRef = useRef<HTMLElement>(null)
   const cableSettingsRef = useRef<HTMLDivElement>(null)
+  const focusDiscardOnReturn = useRef(false)
   const undoButton = useRef<HTMLButtonElement>(null)
   const moveToUndo = useRef(false)
   const pendingCableFocus = useRef<{ readonly scene: string; readonly cableId: string } | null>(null)
@@ -729,7 +730,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       isAdmin,
       owned,
       inSandbox: preset !== null || inWalkthrough,
-      writable: canMutateWebhooks && (draft === null || !rights.readOnly),
+      writable: canMutateWebhooks && !saves.conflict && (draft === null || !rights.readOnly),
+      conflict: saves.conflict !== null,
     },
     transport,
     mountedRef,
@@ -741,6 +743,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     exits,
     preview,
     edit,
+    onConflict: saves.onWizardConflict,
   })
   const identity = useMemo(() => (draft !== null ? resolvePatchIdentity(draft) : null), [draft])
   const cover = useAiCover({
@@ -1197,15 +1200,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // unsaved question owns the decision to save and continue instead.
   const conflict = saves.conflict
   const confirmDiscard = conflict !== null && pendingMove?.kind === 'revert'
-  const showDraftBar = onLivePatch && editsOnRack && (pendingMove === null || confirmDiscard)
-    && (!rights.readOnly || conflict !== null)
+  // A refused delete can be the only action on a clean, read-only patch.
+  // A failed refresh must still leave a way to ask for the listing again.
+  const showDraftBar = onLivePatch && (pendingMove === null || confirmDiscard)
+    && (conflict !== null || (editsOnRack && !rights.readOnly))
   const question = pendingMove !== null && editsOnRack && html`
     <${UnsavedAsk}
       move=${pendingMove} patch=${draft} canSave=${!conflict && !rights.readOnly}
       saving=${saving} focusOnOpen=${confirmDiscard}
       onSave=${() => void saveThenMove(pendingMove)}
       onDiscard=${() => moves.perform(pendingMove, [])}
-      onCancel=${dropMove} />
+      onCancel=${() => {
+        focusDiscardOnReturn.current = confirmDiscard
+        dropMove()
+      }} />
   `
   const disconnected = desk.unplugged
   const undo = showDraftBar && !conflict && draft && disconnected && !paused && !rights.shapeLocked
@@ -1244,11 +1252,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     />
   `
   const recovery = confirmDiscard ? question : conflict && draft && showDraftBar && html`
-    <${ConflictActions} operation=${conflict} draft=${draft}
+    <${ConflictActions} operation=${conflict} draft=${draft} focusDiscard=${focusDiscardOnReturn}
       status=${loading ? 'reading' : loadError !== null ? 'failed' : stored === null ? 'missing'
-        : canPlan && comparableReplacement(draft, stored) ? 'ready' : 'unavailable'}
+        : editsOnRack && canPlan && comparableReplacement(draft, stored) ? 'ready' : 'unavailable'}
       review=${review} read=${sync.readForComparison}
-      reopen=${() => { if (!forms.keepEntry()) exits.ask({ kind: 'revert' }) }} />
+      reopen=${editsOnRack ? () => { if (!forms.keepEntry()) exits.ask({ kind: 'revert' }) } : null} />
   `
   const header = html`
     <header className="pb-header" data-testid="patchbay-efficiency-strip">

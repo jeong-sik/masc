@@ -774,6 +774,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   assert.ok(await bar.evaluate(reachable), 'Confirmation should not overflow a small screen')
   await cancel.press('Enter')
   await compare.waitFor()
+  assert.ok(await bar.getByRole('button', { name: '초안 버리기…' }).evaluate(el => el === document.activeElement))
   assert.equal(await wires.count(), office.cables.length + 1)
   await bar.getByRole('button', { name: '초안 버리기…' }).click()
   await bar.getByTestId('patchbay-unsaved-discard').click()

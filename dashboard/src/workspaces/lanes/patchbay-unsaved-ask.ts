@@ -1,8 +1,9 @@
 /** The question the rack asks before a step that would drop unsaved edits. */
 
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { pendingMoveQuestion, type PendingMove } from './patchbay-rack-helpers'
@@ -36,7 +37,13 @@ export function UnsavedAsk(props: {
     if (props.focusOnOpen) cancel.current?.focus({ preventScroll: true })
   }, [props.focusOnOpen])
   return html`
-    <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
+    <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask"
+      onKeyDown=${(event: KeyboardEvent) => {
+        if (!isDismissEscape(event.nativeEvent)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat) props.onCancel()
+      }}>
       <span className="pb-bar-label">저장하지 않은 변경</span>
       <span className="pb-route-text pb-route-text--whole">
         ${pendingMoveQuestion(move, patch)}

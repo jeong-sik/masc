@@ -22,6 +22,7 @@ import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import { clonePatch } from './patchbay-rack-helpers'
 import type { RackExits } from './patchbay-rack-moves'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
+import type { PatchSaves } from './patchbay-rack-save'
 import type { RackSync } from './patchbay-rack-sync'
 import { savePatchDocument, saveRefusalMessage, type RackWrites } from './patchbay-rack-writes'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -54,6 +55,7 @@ interface WizardRack {
   readonly inSandbox: boolean
   /** The reader may write the patch, and it is a real one. */
   readonly writable: boolean
+  readonly conflict: boolean
 }
 
 export interface WizardWiring {
@@ -68,7 +70,7 @@ export interface WizardWiring {
 function targetOf(rack: WizardRack): WizardPatchTarget {
   const { snapshot, draft, hasFormInput } = rack
   if (rack.loading) return { kind: 'loading' }
-  if (snapshot === null || rack.loadError !== null || (draft === null && hasFormInput)) return { kind: 'unavailable' }
+  if (rack.conflict || snapshot === null || rack.loadError !== null || (draft === null && hasFormInput)) return { kind: 'unavailable' }
   if (draft === null) return { kind: 'create', id: nextUniqueSlug('trigger-flow', rack.takenPatchIds) }
   return {
     kind: rack.dirty || rack.isNew || hasFormInput ? 'draft' : 'saved',
@@ -91,6 +93,7 @@ type WriteResult =
 
 export function useWizardWiring(input: {
   readonly rack: WizardRack
+  readonly onConflict: PatchSaves['onWizardConflict']
   readonly transport: PatchbayTransport
   readonly mountedRef: RefObject<boolean>
   readonly store: RackSnapshot
@@ -121,6 +124,7 @@ export function useWizardWiring(input: {
     writes.setSaving(true)
     writes.setNotice(null)
     try {
+      const sent = patch.editBase?.current?.revision
       const res = await savePatchDocument(transport, patch, isNew)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return { ok: false, message: say.sessionEnded }
       if (!res.ok) return { ok: false, message: res.error.message }
@@ -137,6 +141,8 @@ export function useWizardWiring(input: {
           sync.readNow()
           return { ok: false, message: say.idTaken(res.value.id) }
         case 'revision_conflict':
+          input.onConflict(patch, res.value.id, sent, startEpoch)
+          return { ok: false, message: '패치 버전이 변경되어 저장하지 않았습니다. 마법사를 닫고 랙에서 저장본을 확인하세요.' }
         case 'validation_failure':
         case 'authority_denied':
         case 'walk_refused':
@@ -230,6 +236,7 @@ export function useWizardWiring(input: {
   ): Promise<WizardPatchActionOutcome> => {
     const rack = latestRef.current
     const { draft } = rack
+    if (rack.conflict) return { ok: false, message: '마법사를 닫고 랙에서 변경된 저장본을 확인하세요.' }
     if (!rack.writable) return { ok: false, message: '읽기 전용 상태에서는 패치를 변경할 수 없습니다.' }
     if (draft === null) return { ok: false, message: '현재 열린 패치가 없습니다.' }
     if (target.patchId !== undefined && draft.id !== target.patchId) {

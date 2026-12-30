@@ -23,7 +23,7 @@ import {
 describe('the cable that the wizard plugs in', () => {
   setUpWebhooks()
 
-  it.each(['saved', 'rollback', 'deleted', 'draft'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
+  it.each(['saved', 'rollback', 'deleted', 'draft', 'conflict'])('checks the first inventory after PatchbayRack saves and wires a trigger (%s)', async savedState => {
     const savedRevisions: string[] = []
     const provisionedBodies: Record<string, unknown>[] = []
     const pokeBodies: Record<string, unknown>[] = []
@@ -104,6 +104,7 @@ describe('the cable that the wizard plugs in', () => {
       ...makeStubTransport(),
       savePatch: vi.fn(async (id: string, toml: string) => {
         savedTomls.push(toml)
+        if (savedState === 'conflict') return ok({ kind: 'revision_conflict' as const, id })
         return ok({
           kind: 'saved' as const,
           patch: {
@@ -138,7 +139,7 @@ describe('the cable that the wizard plugs in', () => {
       />
     `)
 
-    if (savedState === 'draft') {
+    if (savedState === 'draft' || savedState === 'conflict') {
       await act(async () => { fireEvent.click(view.getByTestId('patchbay-toggle-enabled')) })
     }
     // Toolbar button opens directly into the 3-step Wizard.
@@ -180,9 +181,18 @@ describe('the cable that the wizard plugs in', () => {
     expect(provisionedBodies[0]?.expected_source_revision).toBe(freshRevision)
     expect(provisionedBodies[0]?.key).toBe(generatedKey)
     const versions = () => vi.mocked(transport.savePatch).mock.calls.map(call => call[3])
-    if (savedState === 'draft') {
+    if (savedState === 'draft' || savedState === 'conflict') {
       expect(versions()).toEqual([])
       await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-save-draft-patch')) })
+      if (savedState === 'conflict') {
+        expect(versions()).toEqual(['webhook-base'])
+        await view.findByTestId('pb-revision-conflict')
+        const retry = view.queryByTestId('pb-wiz-save-draft-patch')
+        if (retry) await act(async () => { fireEvent.click(retry) })
+        expect(versions()).toEqual(['webhook-base'])
+        expect(view.queryByTestId('patchbay-save-btn')).toBeNull()
+        return
+      }
       expect(view.queryByTestId('pb-wiz-patch-action-error')?.textContent).toBeUndefined()
       expect(versions()).toEqual(['webhook-base'])
       await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-activate-patch')) })

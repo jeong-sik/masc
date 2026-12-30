@@ -46,6 +46,7 @@ function channelProblem(cable: PatchbayCable, enabled: boolean): string | null {
 export interface PatchSaves {
   /** A write against this edit base was rejected by the store. */
   readonly conflict: 'save' | 'delete' | null
+  readonly onWizardConflict: (patch: PatchbayPatch, id: string, sent: string | undefined, epoch: number) => void
   /** Saves the draft. True permits leaving it for `move`: the same draft and
    *  the reader's original choice to move are both still current. */
   readonly save: (move?: PendingMove) => Promise<boolean>
@@ -92,9 +93,11 @@ export function usePatchSaves(input: {
   const conflict = rejected && isEpochCurrent(rejected.epoch) && draft?.id === rejected.id
     && draft.editBase === rejected.source && draft.editBase.current?.revision === rejected.revision
     ? rejected.operation : null
-  const afterConflict = (operation: 'save' | 'delete', id: string, sent: string | undefined, epoch: number) => {
-    const source = draft?.editBase
-    if (!sent || !source || source.current?.id !== id || draft?.id !== id
+  const afterConflict = (
+    operation: 'save' | 'delete', attempted: PatchbayPatch, id: string, sent: string | undefined, epoch: number,
+  ) => {
+    const source = attempted.editBase
+    if (!isEpochCurrent(epoch) || !sent || !source || source.current?.id !== id || attempted.id !== id
       || source.current.revision !== sent || latestRef.current.draft?.editBase !== source) return false
     setRejected({ operation, source, id, revision: sent, epoch })
     desk.dropDelete()
@@ -183,7 +186,7 @@ export function usePatchSaves(input: {
         setRefused({ draft, refusals: res.value.refusals })
         return fail(saveRefusalMessage(res.value))
       case 'revision_conflict':
-        if (afterConflict('save', res.value.id, replaced, startEpoch)) {
+        if (afterConflict('save', draft, res.value.id, replaced, startEpoch)) {
           exits.dropMoveIf(move)
           return false
         }
@@ -258,7 +261,7 @@ export function usePatchSaves(input: {
         settleDeleted(res.value.id)
         return
       case 'revision_conflict':
-        if (!afterConflict('delete', res.value.id, base.revision, startEpoch)) {
+        if (!afterConflict('delete', draft, res.value.id, base.revision, startEpoch)) {
           setNotice('저장본이 변경되어 삭제하지 않았습니다. 새로고침 후 다시 확인하세요.')
         } else {
           pushShellToast('저장본이 변경되어 삭제하지 않았습니다. 최신 목록을 확인합니다.', 'error')
@@ -277,5 +280,9 @@ export function usePatchSaves(input: {
     }
   }
 
-  return { save, remove, conflict, walkRefusals: refused !== null && refused.draft === draft ? refused.refusals : [] }
+  return {
+    save, remove, conflict,
+    onWizardConflict: (patch, id, sent, epoch) => { afterConflict('save', patch, id, sent, epoch) },
+    walkRefusals: refused !== null && refused.draft === draft ? refused.refusals : [],
+  }
 }

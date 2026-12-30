@@ -133,6 +133,11 @@ describe('who may change a patch on the rack', () => {
     await choosePatch(other.id)
     expect(q('patchbay-unsaved-save')).toBeNull()
     await click(q('patchbay-unsaved-cancel')!)
+    await click(bar().getByRole('button', { name: '초안 버리기…' }))
+    await act(async () => { fireEvent.keyDown(bar().getByTestId('patchbay-unsaved-cancel'), { key: 'Escape' }) })
+    expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(document.activeElement).toBe(bar().getByRole('button', { name: '초안 버리기…' }))
     const discard = async () => {
       await click(bar().getByRole('button', { name: '초안 버리기…' }))
       expect(document.activeElement).toBe(bar().getByTestId('patchbay-unsaved-cancel'))
@@ -168,18 +173,29 @@ describe('who may change a patch on the rack', () => {
     expect(leavePage()).toBe(true)
   })
 
-  it('refreshes a refused deletion and requires a new confirmation for the new revision', async () => {
+  it.each([true, false])('lets an operator retry the listing after a refused deletion with no local edits (editable %s)', async editable => {
     const first = blankRackSnapshot()
-    const patch = first.patches[0]!
+    const patch = { ...first.patches[0]!,
+      access: { editable, deletable: true, owner: { id: 'user-2', mine: false } } }
     const next = { ...patch, enabled: false, revision: 'newer' }
     const transport = makeMockTransport([])
     vi.mocked(transport.deletePatch).mockResolvedValueOnce(ok({ kind: 'revision_conflict', id: patch.id }))
-    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [next] }))
-    await mountRack(first, { transport })
+    vi.mocked(transport.loadSnapshot)
+      .mockResolvedValueOnce(err({ kind: 'server', status: 503, code: null, message: 'offline', retryable: true }))
+      .mockResolvedValueOnce(ok({ ...first, patches: [next] }))
+    await mountRack({ ...first, patches: [patch] }, { transport })
     const remove = () => act(async () => { fireEvent.click(q('patchbay-delete-btn')!) })
     await remove()
     await remove()
+    await waitFor(() => expect(q('pb-revision-conflict')?.textContent).toContain('읽지 못했습니다'))
+    const recovery = within(q('pb-revision-conflict')!)
+    expect(recovery.getByRole('alert').textContent).toContain('삭제하지 않았습니다')
+    expect(recovery.getAllByRole('button')).toHaveLength(1)
+    expect(q('patchbay-delete-btn')).toBeNull()
+    expect(leavePage()).toBe(false)
+    await act(async () => { fireEvent.click(recovery.getByRole('button', { name: '다시 확인' })) })
     await waitFor(() => expect(powerButton().getAttribute('aria-checked')).toBe('false'))
+    expect(q('pb-revision-conflict')).toBeNull()
     await remove()
     expect(transport.deletePatch).toHaveBeenCalledExactlyOnceWith(patch.id, patch.revision)
     expect(q('patchbay-delete-btn')?.dataset.confirm).toBe('true')
@@ -325,6 +341,22 @@ describe('who may change a patch on the rack', () => {
     expect(leavePage()).toBe(true)
     expect(transport.savePatch).not.toHaveBeenCalled()
     expect(transport.deletePatch).not.toHaveBeenCalled()
+  })
+
+  it('withdraws a refused preset overwrite and rereads without writing twice', async () => {
+    const snapshot = blankRackSnapshot()
+    const starter = shippedPresetTemplates.find(t => t.templateId === 'preset-starter-handoff')!
+    const original = { ...starter.patch, revision: 'seen', access: { editable: true, deletable: true, owner: null } }
+    const { transport } = await mountListening({ ...snapshot, patches: [original] },
+      { current: { ...snapshot, patches: [{ ...original, revision: 'other' }] } })
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'revision_conflict', id: original.id }))
+    const click = (id: string) => act(async () => { fireEvent.click(q(id)!) })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-' + starter.templateId, 'pb-preset-apply',
+      'pb-preset-mode-overwrite', 'pb-preset-sheet-submit']) await click(id)
+    await waitFor(() => expect(transport.loadSnapshot).toHaveBeenCalledTimes(2))
+    expect(transport.savePatch).toHaveBeenCalledExactlyOnceWith(original.id, expect.any(String), false, 'seen')
+    expect(q('pb-preset-mode-overwrite')).toHaveProperty('checked', false)
+    expect(q('pb-revision-conflict')).toBeNull()
   })
 
   it('withdraws a selected preset overwrite when its original leaves the listing', async () => {

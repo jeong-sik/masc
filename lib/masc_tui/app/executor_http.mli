@@ -56,5 +56,3 @@ val post_with_refusals :
     status, or [None] when that status is only an error. *)
 
 val post_mcp_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> method_:string -> tool_name:string option -> path:string -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
-
-val post_ack : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:string -> body:Yojson.Safe.t -> (unit, Masc_tui_store.Msg.http_error) result

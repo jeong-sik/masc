@@ -1630,39 +1630,6 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
     (Cmd_streams.chat_reattach_delay ~acceptance:running ~terminal_seen:false
        ~reattaches:1 stream_idle_timeout)
 
-let test_connector_post_ack () =
-  let snapshot error =
-    `Assoc [ "channel", `String "slack"; "available", `Bool true;
-             "connected", `Bool true; "status", `String "connected";
-             "enabled", `Bool true; "config_state", `String "configured";
-             "error", error ]
-  in
-  let check operation response expected =
-    let connector_path = "/api/v1/gate/connector/" ^ operation in
-    with_loopback_executor ~respond:(fun ~meth ~path ->
-      Alcotest.(check string) "connector request method" "POST" meth;
-      Alcotest.(check string) "connector endpoint" connector_path path;
-      200, response) (fun _ _ exec ->
-      let result =
-        Executor_http.post_ack ~wait:(Cmd.Within 5.) exec ~path:connector_path
-          ~body:(`Assoc [ "channel", `String "slack" ])
-      in
-      match expected, result with
-      | None, Ok () -> ()
-      | Some reason, Error (Msg.Decode_error actual) ->
-          Alcotest.(check string) "server refusal" reason actual
-      | _ -> Alcotest.failf "unexpected acknowledgement for connector %s" operation)
-  in
-  check "bind" (snapshot (`String "")) None;
-  check "unbind" (snapshot (`String "")) None;
-  check "bind" (snapshot (`String "connector unavailable")) (Some "connector unavailable");
-  check "bind" (snapshot (`Assoc [ "message", `String "busy" ]))
-    (Some "operation not acknowledged");
-  check "unbind"
-    (`Assoc [ "ok", `Bool false; "error_code", `String "unavailable";
-              "detail", `String "connector busy" ])
-    (Some "unavailable: connector busy")
-
 let test_ambiguous_http_responses () =
   let calls = ref 0 in
   let decode _ = incr calls; Ok () in
@@ -1891,8 +1858,6 @@ let suites =
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last
       ; Alcotest.test_case "Harness follow-up keeps the last settled read"
             `Quick test_harness_followup_preserves_undrained_sample
-      ; Alcotest.test_case "connector status acknowledges bind and unbind"
-            `Quick test_connector_post_ack
       ; Alcotest.test_case "ambiguous HTTP responses never reach the operation decoder"
             `Quick test_ambiguous_http_responses
       ; Alcotest.test_case "GraphQL FORBIDDEN extensions.code maps to HTTP 403 and latches auth_denied"

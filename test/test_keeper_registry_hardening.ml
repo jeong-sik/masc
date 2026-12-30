@@ -858,8 +858,9 @@ let test_nested_keeper_directives_and_event_intake () =
       check (list string) "child cell follows its own durable commit" nested_payloads
         (List.sort String.compare (post_ids (Atomic.get nested.event_queue)));
       check (list string) "same-name parent queue is unchanged" [] (durable ~base_path:workspace);
-      Masc.Keeper_keepalive.process_directive ~base_path:child_input ~agent_name:name
-        Masc.Keeper_directive.Pause;
+      check bool "the directive reached the captured child lane" true
+        (Masc.Keeper_keepalive.process_directive ~base_path:child_input ~agent_name:name
+           Masc.Keeper_directive.Pause = Masc.Keeper_keepalive.Pause_committed (Pause_applied Paused));
       let observed ~base_path =
         match KR.get ~base_path name with
         | Some entry -> entry

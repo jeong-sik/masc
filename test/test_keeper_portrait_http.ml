@@ -1144,13 +1144,36 @@ let test_directives_bind_full_workspace_before_effects () =
       (Keeper_wake_flag.get foreign.fiber_wakeup);
     (* The matching pair still reaches the existing pause/resume owner path. *)
     let matching = ["expected_workspace", expected base root] in
-    check int "matching pause applies" 200
-      (post ~router ~headers directive (body "pause" matching)).status;
+    let module Reservation = Keeper_lifecycle_reservation in
+    let token =
+      match Reservation.acquire ~base_path:config.base_path ~keeper_name:keeper ~purpose:Paused_work_disposition with
+      | Ok token -> token
+      | Error _ -> fail "could not reserve the test lane"
+    in
+    Fun.protect ~finally:(fun () -> check bool "released lane" true (Reservation.release token = Released)) (fun () ->
+      List.iter (fun action ->
+        check int "another lifecycle writer holds this lane" 409
+          (post ~router ~headers directive (body action matching)).status)
+        [ "pause"; "wakeup" ];
+      check bool "no pause was written under another reservation" true (file_state meta_path = before);
+      match require_ok Fun.id (Keeper_meta_store.read_meta config keeper) with
+      | Some meta -> check bool "reservation protects the owner pause" false meta.paused
+      | None -> fail "missing owner during reservation");
+    let pause = post ~router ~headers directive (body "pause" matching) in
+    check int "matching pause applies" 200 pause.status;
+    let pause = Yojson.Safe.from_string pause.body in
+    check bool "the pause reached the owner" true Yojson.Safe.Util.(pause |> member "committed" |> to_bool);
+    check string "the lane is paused" "paused" Yojson.Safe.Util.(pause |> member "projection" |> to_string);
     let paused () =
       match require_ok Fun.id (Keeper_meta_store.read_meta config keeper) with
       | Some meta -> meta.paused
       | None -> fail "fixture Keeper disappeared" in
     check bool "owner was paused" true (paused ());
+    let denied = post ~router ~headers directive (body "wakeup" matching) in
+    check int "a paused Keeper reports no wake" 409 denied.status;
+    check bool "denial did not signal the lane" false
+      Yojson.Safe.Util.(Yojson.Safe.from_string denied.body |> member "signalled" |> to_bool);
+    check bool "a wake cannot replace a resume" true (paused ());
     let foreign_paused = match Keeper_registry.get ~base_path:foreign_base keeper with
       | Some entry -> entry.meta.paused | None -> fail "foreign Keeper disappeared" in
     check bool "same-name foreign lane was not paused" false foreign_paused;
@@ -1161,12 +1184,97 @@ let test_directives_bind_full_workspace_before_effects () =
       | Some entry -> entry | None -> fail "local Keeper registry entry disappeared" in
     Keeper_wake_flag.set local.fiber_wakeup false;
     Keeper_wake_flag.set foreign.fiber_wakeup false;
-    check int "matching wakeup applies" 200
-      (post ~router ~headers directive (body "wakeup" matching)).status;
+    let wake = post ~router ~headers directive (body "wakeup" matching) in
+    check int "matching wakeup applies" 200 wake.status;
+    check bool "the receipt confirms a signal" true
+      Yojson.Safe.Util.(Yojson.Safe.from_string wake.body |> member "signalled" |> to_bool);
     check bool "wake signal reaches the requested workspace" true
       (Keeper_wake_flag.get local.fiber_wakeup);
+    Keeper_registry.For_testing.unregister ~base_path:config.base_path keeper;
+    let missing = post ~router ~headers directive (body "wakeup" matching) in
+    check int "an unregistered Keeper cannot receive a wake" 404 missing.status;
+    check bool "absence is not a scheduling success" false
+      Yojson.Safe.Util.(Yojson.Safe.from_string missing.body |> member "ok" |> to_bool);
+    let stored = post ~router ~headers directive (body "pause" matching) in
+    check int "can still pause the owner without a lane" 200 stored.status;
+    check string "the response distinguishes a durable pause from a live lane" "unregistered"
+      Yojson.Safe.Util.(Yojson.Safe.from_string stored.body |> member "projection" |> to_string);
+    check bool "owner remains paused until the next resume" true (paused ());
     check bool "same-name foreign lane is never signalled" false
       (Keeper_wake_flag.get foreign.fiber_wakeup)))
+
+let test_pause_keeps_concurrent_phase () =
+  let module Ksm = Keeper_state_machine in
+  let verify (conditions : Ksm.conditions) =
+    with_router ~install_owners:true (fun ~config ~fx router ->
+      let headers = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
+      let base_path = config.Workspace.base_path in
+      let entry = Option.get (Keeper_registry.get ~base_path keeper) in
+      let phase = Ksm.derive_phase conditions in
+      (match Keeper_registry.put_entry ~base_path keeper { entry with phase; conditions } with
+       | Ok () -> ()
+       | Error detail -> fail (Keeper_registry.registry_entry_validation_error_to_string detail));
+      let response = post ~router ~headers ("/api/v1/keepers/" ^ keeper ^ "/directive")
+        (`Assoc ["action", `String "pause"]) in
+      check int "the pause reached the lane" 200 response.status;
+      let body = Yojson.Safe.from_string response.body in
+      check string "the receipt reports the simultaneous phase" (Ksm.phase_to_string phase)
+        Yojson.Safe.Util.(body |> member "projection" |> to_string);
+      let current = Option.get (Keeper_registry.get ~base_path keeper) in
+      check bool "both the owner and lane retained the pause" true
+        (current.meta.paused && current.conditions.operator_paused && current.phase = phase))
+  in
+  verify { Ksm.default_conditions with fiber_alive = true; stop_requested = true };
+  verify { Ksm.default_conditions with restart_requested = true }
+
+(* Hold the registered lane while the owner is joining it. A retry in
+   this interval is the same durable operation as the initial request. *)
+let test_pending_shutdown_is_not_a_second_submission () =
+  with_router ~install_owners:true (fun ~config ~fx router ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx in
+    let base_path = config.Workspace.base_path in
+    let entry = Option.get (Keeper_registry.get ~base_path keeper) in
+    let previous = Keeper_process_switch.get () in
+    Fun.protect ~finally:(fun () -> match previous with
+      | None -> Keeper_process_switch.For_testing.clear ()
+      | Some sw -> Keeper_process_switch.set sw) @@ fun () ->
+    Eio.Switch.run @@ fun sw ->
+    Masc_test_deps.with_server_root_switch ~sw @@ fun () ->
+    Keeper_process_switch.set sw;
+    let gate, release = Eio.Promise.create () in
+    let cleanup _ =
+      let dispatch event = match Keeper_registry.dispatch_event_exact entry event with
+        | Ok _ -> ()
+        | Error error -> fail (Keeper_state_machine.transition_error_to_string error)
+      in
+      dispatch Keeper_state_machine.Stop_requested;
+      dispatch Keeper_state_machine.Drain_complete;
+      match Keeper_registry.resolve_done entry ~source:"pending_shutdown_test" `Stopped with
+      | Done_resolved _ -> Ok ()
+      | Done_already_resolved _ -> Error "terminal delivered twice"
+    in
+    Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) @@ fun () ->
+    (match Keeper_lane.fork ~sw entry.lane ~cleanup
+       ~run:(fun _ -> Eio.Cancel.protect (fun () -> Eio.Promise.await gate)) with
+     | Ok () -> ()
+     | Error error -> fail (Keeper_lane.start_error_to_string error));
+    let stop expected =
+      let response = post ~router ~headers ("/api/v1/keepers/" ^ keeper ^ "/shutdown") (`Assoc []) in
+      check int "shutdown accepted" 200 response.status;
+      let body = Yojson.Safe.from_string response.body in
+      check string "admission of this request" expected
+        Yojson.Safe.Util.(body |> member "shutdown_status" |> to_string);
+      Yojson.Safe.Util.(body |> member "operation_id" |> to_string)
+    in
+    let id = stop "submitted" in
+    check bool "the first lane is still registered" true (Option.is_some (Keeper_registry.get ~base_path keeper));
+    check string "same shutdown operation on retry" id (stop "already_pending");
+    match Keeper_shutdown_store.list_for_keeper ~config ~keeper_name:keeper with
+    | Ok [operation] ->
+      check string "the one committed operation" id
+        (Keeper_shutdown_types.Operation_id.to_string operation.operation_id)
+    | Ok _ -> fail "expected exactly one shutdown record"
+    | Error error -> fail (Keeper_shutdown_store.error_to_string error))
 
 let test_purchase_equip_and_remote_portrait () =
   with_router (fun ~config ~fx router ->
@@ -1525,7 +1633,9 @@ let () =
       ; test_case "historical shop receipts remain scoped to committed purchases" `Quick test_shop_receipt_history
       ; test_case "GET leaves keeper metadata untouched" `Quick test_router_leaves_keeper_metadata_untouched
       ; test_case "Keeper reads are answered on a worker" `Quick test_keeper_reads_are_answered_on_a_worker
-      ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects ]
+      ; test_case "directives bind full workspace before effects" `Quick test_directives_bind_full_workspace_before_effects
+      ; test_case "pause preserves draining and restarting phases" `Quick test_pause_keeps_concurrent_phase
+      ; test_case "a repeated shutdown joins the registered operation" `Quick test_pending_shutdown_is_not_a_second_submission ]
     (* The shared-ledger fixture case runs once under "router-ledger-export"; do not duplicate it here. *)
     (* A suite of its own for the remote TUI consumer: it selects by suite
        name, so a fixture case inserted into "router" can no longer silently

@@ -111,15 +111,6 @@ let request_after_resume ~base_path ~keeper_name =
   log_resume_request ~keeper_name (request ~base_path ~keeper_name)
 ;;
 
-let request_after_resume_for_base_path ~base_path ~keeper_name =
-  let outcome =
-    match Keeper_registry_types.registry_key_for_base_path ~base_path keeper_name with
-    | key -> Ok (request_by_key key)
-    | exception Invalid_argument detail -> Error detail
-  in
-  log_resume_request ~keeper_name outcome
-;;
-
 let await registration =
   Eio.Condition.loop_no_mutex registration.condition (fun () ->
     with_registration registration (fun () ->

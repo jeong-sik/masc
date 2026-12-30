@@ -6,11 +6,23 @@ module StringMap = Set_util.StringMap
 (** Inject the shared Event_bus for keeper snapshot publishing. *)
 val set_bus : Agent_core.Event_bus.t -> unit
 
+type pause_projection =
+  | Pause_applied of Keeper_state_machine.phase
+  | Pause_without_lane
+  | Pause_projection_failed of string
+
+type directive_outcome =
+  | Wake of Keeper_registry.exact_wakeup_outcome
+  | Pause_committed of pause_projection
+  | Pause_reserved
+  | Pause_failed of string
+
 (** Apply one typed runtime directive to a Keeper lane in [base_path].
     Same-named Keepers in other workspaces are never selected. [Wakeup] only
     signals scheduling and never clears an operator pause; paused-work resume
-    belongs to [Keeper_paused_work_resume_transaction]. *)
-val process_directive : base_path:string -> agent_name:string -> Keeper_directive.t -> unit
+    belongs to [Keeper_paused_work_resume_transaction]. A committed pause can
+    outlive its lane. A failed projection is reported separately. *)
+val process_directive : base_path:string -> agent_name:string -> Keeper_directive.t -> directive_outcome
 
 (** Wake up a specific keeper immediately. Used by broadcast notification
     when a [@mention] targets a running keeper.

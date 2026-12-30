@@ -95,29 +95,25 @@ let test_fields_stay_in_order () =
 
 (* keeper_down's two success shapes (lib/keeper/keeper_turn_lifecycle.ml). *)
 let test_shutdown_outcome_reads_the_tool_data () =
-  let outcome =
-    Alcotest.testable
-      (fun fmt -> function
-         | P.Shutdown_submitted -> Format.pp_print_string fmt "submitted"
-         | P.Shutdown_target_absent -> Format.pp_print_string fmt "target_absent")
-      ( = )
-  in
-  let read json = P.shutdown_outcome_of_data (Yojson.Safe.from_string json) in
-  Alcotest.(check (result outcome string))
-    "a name with no Keeper is absent, and nothing is persisted for it"
-    (Ok P.Shutdown_target_absent)
-    (read {|{"name":"ghost","already_absent":true}|});
-  Alcotest.(check (result outcome string))
-    "an accepted operation is a submission"
-    (Ok P.Shutdown_submitted)
-    (read {|{"accepted":true,"operation_id":"op-1"}|});
-  Alcotest.(check (result outcome string))
-    "an operation observed already running is also a submission"
-    (Ok P.Shutdown_submitted)
-    (read {|{"accepted":false,"operation_id":"op-1"}|});
-  Alcotest.(check bool)
-    "data that carries neither is refused, not read as a submission" true
-    (Result.is_error (read {|{"name":"ghost"}|}))
+  let read json = P.shutdown_outcome_of_data ~name:"alpha" json in
+  let id = "shutdown-0416da2c-b84d-4bf1-8fff-3fdbe645baf3" in
+  let submitted accepted = [
+    "accepted", `Bool accepted; "operation_id", `String id; "keeper_name", `String "alpha" ] in
+  let absent = [ "name", `String "alpha"; "already_absent", `Bool true ] in
+  Alcotest.(check bool) "absence is for the named Keeper" true
+    (read (`Assoc absent) = Ok P.Shutdown_target_absent);
+  List.iter (fun fresh ->
+    Alcotest.(check bool) "new and previously accepted operations have distinct receipts" true
+      (match read (`Assoc (submitted fresh)) with
+       | Ok (P.Shutdown_submitted { accepted; _ }) -> Bool.equal accepted fresh
+       | Ok P.Shutdown_target_absent | Error _ -> false)) [true; false];
+  List.iter (fun fields ->
+    Alcotest.(check bool) "ambiguous, foreign or missing operation" true
+      (Result.is_error (read (`Assoc fields))))
+    [ []; [ "name", `String "alpha" ]; [ "name", `String "other"; "already_absent", `Bool true ];
+      [ "accepted", `Bool true ]; absent @ submitted false;
+      [ "accepted", `Bool true; "keeper_name", `String "alpha"; "operation_id", `String "" ];
+      [ "accepted", `Bool true; "keeper_name", `String "other"; "operation_id", `String id ] ]
 
 let () =
   Alcotest.run "keeper_lifecycle_log_line"

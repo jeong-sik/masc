@@ -59,28 +59,38 @@ let lifecycle_log_line ~action ~name ~actor ~duration_ms outcome =
       "keeper lifecycle %s name=%s actor=%s outcome=%s duration_ms=%d%s"
       action name actor outcome_s duration_ms reason_s )
 
+let wake_result = function
+  | Keeper_registry.Exact_wake_signaled -> Ok ()
+  | Exact_wake_missing -> Error (`Not_found, "Keeper has no registered lane to wake")
+  | Exact_wake_replaced -> Error (`Conflict, "Keeper lane changed before the wake")
+  | Exact_wake_not_running phase ->
+    Error (`Conflict, "Keeper lane cannot receive a wake while " ^ Keeper_state_machine.phase_to_string phase)
+  | Exact_wake_lifecycle_denied denial ->
+    Error (`Conflict, "Keeper wake denied: " ^ Keeper_lifecycle_admission.autonomous_denial_to_wire denial)
+  | Exact_wake_lifecycle_reserved _ -> Error (`Conflict, "Keeper lifecycle change in progress")
+
 type shutdown_outcome =
-  | Shutdown_submitted
+  | Shutdown_submitted of { accepted : bool; operation_id : Keeper_shutdown_types.Operation_id.t }
   | Shutdown_target_absent
 
-(* [keeper_down] answers a shutdown it accepted with the operation record
-   ([accepted]) and one for a Keeper with no lane and no metadata with
-   [already_absent]; there is nothing to pause in the second case. Reading the
-   tool's data keeps the handler from guessing from the absence of an owner
-   afterwards, which is what made a shutdown of an unknown name answer
-   "paused-state persist failed after shutdown" (issue #28731). "Absent" is
-   the tool's answer at the time it looked: a create that lands after that
-   look is not paused by this request. A shape that is neither is refused, not
-   read as a submission. *)
-let shutdown_outcome_of_data data =
-  match
-    ( Json_util.get_bool data Keeper_turn_lifecycle.already_absent_field
-    , Json_util.get_bool data Keeper_turn_lifecycle.accepted_field )
-  with
-  | Some true, _ -> Ok Shutdown_target_absent
-  | (Some false | None), Some _ -> Ok Shutdown_submitted
-  | (Some false | None), None ->
-    Error "keeper_down answered neither accepted nor already_absent"
+(* A shutdown is asynchronous. The tool either found no target, created
+   an operation or returned the one already in progress. *)
+let shutdown_outcome_of_data ~name data =
+  let open Result.Syntax in
+  let module Fields = Json_decode_fields in
+  let absent = Json_util.assoc_member_opt Keeper_turn_lifecycle.already_absent_field data in
+  let accepted = Json_util.assoc_member_opt Keeper_turn_lifecycle.accepted_field data in
+  match absent, accepted, Json_util.assoc_member_opt "operation_id" data with
+  | Some (`Bool true), None, None ->
+    let* target = Fields.required_string_field data "name" in
+    if String.equal target name then Ok Shutdown_target_absent
+    else Error "keeper_down absence belongs to another Keeper"
+  | None, Some (`Bool accepted), Some (`String id) ->
+    let* target = Fields.required_string_field data "keeper_name" in
+    let* operation_id = Keeper_shutdown_types.Operation_id.of_string id in
+    if String.equal target name then Ok (Shutdown_submitted { accepted; operation_id })
+    else Error "keeper_down operation belongs to another Keeper"
+  | _ -> Error "keeper_down returned an ambiguous or missing operation"
 
 type boot_preflight =
   | Boot_allowed of Keeper_registry.registry_entry option
@@ -436,25 +446,22 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
               doing so during an active turn creates duplicate fibers and
               contradictory stopped/executing surfaces. Wake an already
               running fiber without changing its pause disposition. *)
-           Keeper_keepalive.process_directive ~base_path:config.base_path
-             ~agent_name:entry.name
-             Keeper_directive.Wakeup;
-           let detail =
-             match Keeper_registry.get ~base_path:config.base_path name with
-             | Some latest -> Keeper_meta_json.meta_to_json latest.meta
-             | None -> Keeper_meta_json.meta_to_json entry.meta
-           in
-           log_lifecycle_result Already_live;
-           Http.Response.json_value ~compress:true ~request:req
-             (`Assoc
-                [
-                  ("ok", `Bool true);
-                  ("action", `String action_wire);
-                  ("name", `String name);
-                  ("already_live", `Bool true);
-                  ("detail", detail);
-                ])
-             reqd
+           (match wake_result (Keeper_registry.wakeup_running_exact ~intent:Reactive_signal entry) with
+            | Error (status, why) ->
+              log_lifecycle_result (Rejected why);
+              respond_error ~status:(status :> Httpun.Status.t) ~request:req ~ok:false reqd why
+            | Ok () ->
+              log_lifecycle_result Already_live;
+              Http.Response.json_value ~compress:true ~request:req
+                (`Assoc
+                   [ "ok", `Bool true
+                   ; "action", `String action_wire
+                   ; "name", `String name
+                   ; "already_live", `Bool true
+                   ; "signalled", `Bool true
+                   ; "detail", Keeper_meta_json.meta_to_json entry.meta
+                   ])
+                reqd)
          | Some _ | None ->
            let operator_registration_ok =
              match action with
@@ -516,12 +523,12 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                  let post_action_result =
                    match action with
                    | Lifecycle_shutdown ->
-                     (match shutdown_outcome_of_data (Tool_result.data result) with
+                     (match shutdown_outcome_of_data ~name (Tool_result.data result) with
                       | Error detail -> Error detail
                       | Ok Shutdown_target_absent -> Ok (Some Shutdown_target_absent)
-                      | Ok Shutdown_submitted ->
+                      | Ok (Shutdown_submitted _ as submitted) ->
                         if persist_keeper_pause ()
-                        then Ok (Some Shutdown_submitted)
+                        then Ok (Some submitted)
                         else Error "paused-state persist failed after shutdown")
                    | Lifecycle_up | Lifecycle_reset | Lifecycle_boot | Lifecycle_clear -> Ok None
                  in
@@ -538,17 +545,21 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                     log_lifecycle_result
                       (match outcome with
                        | Some Shutdown_target_absent -> Already_absent
-                       | Some Shutdown_submitted | None -> Succeeded);
+                       | Some (Shutdown_submitted _) | None -> Succeeded);
                     let create_detail =
                       match action with
                       | Lifecycle_up -> [ ("detail", Tool_result.data result) ]
                       | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear ->
                         []
                     in
-                    let absent_detail =
+                    let shutdown_detail =
                       match outcome with
                       | Some Shutdown_target_absent -> [ ("already_absent", `Bool true) ]
-                      | Some Shutdown_submitted | None -> []
+                      | Some (Shutdown_submitted { accepted; operation_id }) ->
+                        [ "operation_id", `String (Keeper_shutdown_types.Operation_id.to_string operation_id)
+                        ; "shutdown_status", `String (if accepted then "submitted" else "already_pending")
+                        ]
+                      | None -> []
                     in
                     Http.Response.json_value ~compress:true ~request:req
                       (`Assoc
@@ -558,7 +569,7 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                             ("name", `String name);
                           ]
                          @ create_detail
-                         @ absent_detail))
+                         @ shutdown_detail))
                       reqd))
             | Some result ->
               let body = Tool_result.message result in

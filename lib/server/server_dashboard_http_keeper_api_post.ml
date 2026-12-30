@@ -1408,36 +1408,6 @@ let run_resume_owner ~sw ~clock state config ~name request =
           ~name
           ~request)
 
-let persist_directive_pause ~config ~name =
-  match
-    Keeper_owner_registry.apply_meta
-      ~base_path:config.Workspace.base_path
-      ~keeper_name:name
-      (Keeper_owner_reducer.Pause
-         { reason =
-             Keeper_latched_reason.Operator_paused
-               { operator_actor = Keeper_latched_reason.Directive }
-         ; updated_at = Keeper_meta_contract.now_iso ()
-         })
-  with
-  | Ok (Some _) -> Ok ()
-  | Ok None -> Error "owner removed Keeper metadata during pause"
-  | Error error ->
-    let detail = Keeper_owner_registry.command_error_to_string error in
-    Log.Keeper.warn
-      "directive pause: owner command failed for %s: %s"
-      name
-      detail;
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string PausedStatePersistErrors)
-      ~labels:
-        [ ( "phase"
-          , Keeper_paused_state_persist_phase.(to_label Directive) )
-        ; "reason", "owner_command_error"
-        ]
-      ();
-    Error detail
-
 type directive_request_error =
   | Invalid_directive_request of string
   | Directive_workspace_changed
@@ -1517,95 +1487,45 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
     | Ok (Plain_directive plain_directive) ->
       let action_str = plain_directive_action plain_directive in
       let directive = plain_directive_to_keeper_directive plain_directive in
-      let read_result = Keeper_meta_store.read_meta config name in
-      let needs_meta =
-        match plain_directive with
-        | Plain_pause -> true
-        | Plain_wakeup -> false
+      let reply status ok fields =
+        Http.Response.json_value ~status ~compress:true ~request:req
+          (`Assoc (["ok", `Bool ok; "action", `String action_str; "name", `String name] @ fields))
+          reqd
       in
-      let proceed meta_opt =
-        let persist_result =
-          match plain_directive, meta_opt with
-          | Plain_pause, Some _ -> persist_directive_pause ~config ~name
-          | Plain_pause, None | Plain_wakeup, _ -> Ok ()
-        in
-        match persist_result with
-        | Error error ->
-          Http.Response.json_value
-            ~status:`Internal_server_error
-            ~request:req
-            (`Assoc
-               [ "ok", `Bool false
-               ; "action", `String action_str
-               ; "name", `String name
-               ; ( "error"
-                 , `String error )
-               ])
-            reqd
-        | Ok () ->
-          let resolved_agent_name = name in
-          Keeper_keepalive.process_directive ~base_path:config.base_path
-            ~agent_name:resolved_agent_name
-            directive;
-          Http.Response.json_value ~compress:true ~request:req
-            (`Assoc
-               [ "ok", `Bool true
-               ; "action", `String action_str
-               ; "name", `String name
-               ])
-            reqd
+      let pause_error status reason detail =
+        Log.Keeper.warn "directive pause: %s failed for %s: %s" reason name detail;
+        Otel_metric_store.inc_counter
+          Keeper_metrics.(to_string PausedStatePersistErrors)
+          ~labels:[ "phase", Keeper_paused_state_persist_phase.(to_label Directive); "reason", reason ] ();
+        reply status false [ "error", `String detail ]
       in
-      (match read_result, needs_meta with
-       | Error error, true ->
-         Log.Keeper.error
-           "directive %s: read_meta failed for %s: %s"
-           action_str
-           name
-           error;
-         Otel_metric_store.inc_counter
-           Keeper_metrics.(to_string PausedStatePersistErrors)
-           ~labels:
-             [ "phase", Keeper_paused_state_persist_phase.(to_label Directive)
-             ; "reason", "read_meta_error"
-             ]
-           ();
-         Http.Response.json_value ~status:`Internal_server_error ~request:req
-           (`Assoc
-              [ "ok", `Bool false
-              ; "action", `String action_str
-              ; "name", `String name
-              ; "error", `String (Printf.sprintf "read_meta failed: %s" error)
-              ])
-           reqd
-       | Ok None, true ->
-         Log.Keeper.warn
-           "directive %s: keeper meta missing for %s — refusing silent no-op"
-           action_str
-           name;
-         Otel_metric_store.inc_counter
-           Keeper_metrics.(to_string PausedStatePersistErrors)
-           ~labels:
-             [ "phase", Keeper_paused_state_persist_phase.(to_label Directive)
-             ; "reason", "meta_missing"
-             ]
-           ();
-         Http.Response.json_value ~status:`Not_found ~request:req
-           (`Assoc
-              [ "ok", `Bool false
-              ; "action", `String action_str
-              ; "name", `String name
-              ; "error", `String "keeper meta not found"
-              ])
-           reqd
-       | Error error, false ->
-         Log.Keeper.warn
-           "directive %s: read_meta failed for %s (best-effort proceed): %s"
-           action_str
-           name
-           error;
-         proceed None
-       | Ok None, false -> proceed None
-       | Ok (Some meta), _ -> proceed (Some meta))
+      let apply () =
+        match Keeper_keepalive.process_directive ~base_path:config.base_path ~agent_name:name directive with
+        | Wake outcome ->
+          (match Server_dashboard_http_keeper_api_lifecycle_post.wake_result outcome with
+           | Ok () -> reply `OK true [ "signalled", `Bool true ]
+           | Error (status, why) ->
+             reply (status :> Httpun.Status.t) false [ "signalled", `Bool false; "error", `String why ])
+        | Pause_reserved -> reply `Conflict false [ "error", `String "Keeper lifecycle change in progress" ]
+        | Pause_failed detail -> pause_error `Internal_server_error "owner_command_error" detail
+        | Pause_committed projection ->
+          let committed = "committed", `Bool true in
+          match projection with
+          | Pause_applied phase ->
+            reply `OK true [ committed; "projection", `String (Keeper_state_machine.phase_to_string phase) ]
+          | Pause_without_lane -> reply `OK true [ committed; "projection", `String "unregistered" ]
+          | Pause_projection_failed detail ->
+            Log.Keeper.warn "directive pause committed with pending projection for %s: %s" name detail;
+            reply `Accepted false
+              [ committed; "projection", `String committed_followup_failed_projection; "error", `String detail ]
+      in
+      match plain_directive with
+      | Plain_wakeup -> apply ()
+      | Plain_pause ->
+        match Keeper_meta_store.read_meta config name with
+        | Error error -> pause_error `Internal_server_error "read_meta_error" error
+        | Ok None -> pause_error `Not_found "meta_missing" "keeper meta not found"
+        | Ok (Some _) -> apply ()
 
 (* One sentence for one turn. The store rejects an oversized note
    rather than truncating it, and this boundary passes that refusal through

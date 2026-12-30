@@ -47,6 +47,17 @@ let handle_keeper_down ?judged_keeper (ctx : _ context) args : tool_result =
   match parsed_name with
   | Error msg -> tool_result_error ~class_:Tool_result.Policy_rejection msg
   | Ok requested_name ->
+    let request : Keeper_shutdown_prepare_join.request =
+      { actor = ctx.agent_name
+      ; cleanup_intent =
+          { reason =
+              (if get_bool args "remove_meta" false
+               then Keeper_shutdown_types.Operator_stop_remove_meta
+               else Keeper_shutdown_types.Operator_stop_retain_meta)
+          ; remove_session = get_bool args "remove_session" false
+          }
+      }
+    in
     match Keeper_registry.get ~base_path:ctx.config.base_path requested_name with
     | None ->
       (match active_operation ~config:ctx.config requested_name with
@@ -56,6 +67,10 @@ let handle_keeper_down ?judged_keeper (ctx : _ context) args : tool_result =
            requested_name
            detail;
          tool_result_error ~class_:Tool_result.Runtime_failure detail
+       | Ok (Some operation) when
+           not (Keeper_shutdown_types.cleanup_intent_equal request.cleanup_intent operation.cleanup_intent) ->
+         tool_result_error ~class_:Tool_result.Workflow_rejection
+           (Keeper_shutdown_runtime.submit_error_to_string (Existing_operation_intent_mismatch operation))
        | Ok (Some operation) ->
          Log.Keeper.info
            "Keeper shutdown operation observed: keeper=%s operation=%s"
@@ -79,17 +94,6 @@ let handle_keeper_down ?judged_keeper (ctx : _ context) args : tool_result =
             tool_result_error ~class_:Tool_result.Workflow_rejection
               "Keeper metadata exists without a live lane; refusing untracked cleanup"))
     | Some entry ->
-      let request : Keeper_shutdown_prepare_join.request =
-        { actor = ctx.agent_name
-        ; cleanup_intent =
-            { reason =
-                (if get_bool args "remove_meta" false
-                 then Keeper_shutdown_types.Operator_stop_remove_meta
-                 else Keeper_shutdown_types.Operator_stop_retain_meta)
-            ; remove_session = get_bool args "remove_session" false
-            }
-        }
-      in
       (match
          Keeper_shutdown_runtime.submit
            ~config:ctx.config
@@ -102,12 +106,17 @@ let handle_keeper_down ?judged_keeper (ctx : _ context) args : tool_result =
            requested_name
            (Keeper_shutdown_runtime.submit_error_to_string error);
          tool_result_error ~class_:Tool_result.Runtime_failure (Keeper_shutdown_runtime.submit_error_to_string error)
-       | Ok operation ->
+       | Ok submitted ->
+         let accepted, operation = match submitted with
+           | Keeper_shutdown_runtime.New_operation operation -> true, operation
+           | Keeper_shutdown_runtime.Existing_operation operation -> false, operation
+         in
          Log.Keeper.info
-           "Keeper shutdown operation accepted: keeper=%s operation=%s"
+           "Keeper shutdown operation: keeper=%s operation=%s new=%b"
            requested_name
-           (Keeper_shutdown_types.Operation_id.to_string operation.operation_id);
-         tool_result_ok_data (operation_json ~accepted:true operation))
+           (Keeper_shutdown_types.Operation_id.to_string operation.operation_id)
+           accepted;
+         tool_result_ok_data (operation_json ~accepted operation))
 ;;
 
 module For_testing = struct

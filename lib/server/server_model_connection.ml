@@ -44,6 +44,7 @@ type wanted =
 
 type request =
   { expected_revision : Runtime_config_projection.config_source_revision
+  ; connection_id : string option
   ; wanted : wanted
   }
 
@@ -120,6 +121,7 @@ let service_named name =
 ;;
 
 let revision_key = "expected_revision"
+let identity_key = "connection_id"
 let accounts_key = "accounts"
 let changes_key = "changes"
 
@@ -160,7 +162,7 @@ let account ?(beside = []) json =
 ;;
 
 let several json =
-  let* _ = fields ~context:"the request" [ revision_key; accounts_key; changes_key ] json in
+  let* _ = fields ~context:"the request" [ revision_key; identity_key; accounts_key; changes_key ] json in
   let* accounts = Fields.required_list_field json accounts_key in
   let* accounts = Fields.decode_list accounts_key (fun json -> account json) accounts in
   let* changes = Fields.required_member json changes_key in
@@ -178,12 +180,20 @@ let request_of_body body =
   let* body = members body in
   let json = `Assoc body in
   let* expected_revision = expected_revision json in
+  let* connection_id =
+    if List.mem_assoc identity_key body then (
+      let* id = Fields.required_string_field json identity_key in
+      match Random_id.parse_uuid_v7 id with
+      | Ok canonical when String.equal canonical id -> Ok (Some canonical)
+      | Ok _ | Error _ -> Error "connection_id must be a canonical UUIDv7")
+    else Ok None
+  in
   let+ wanted =
     if List.mem_assoc accounts_key body
     then several json
-    else Result.map (fun account -> One account) (account ~beside:[ revision_key ] json)
+    else Result.map (fun account -> One account) (account ~beside:[ revision_key; identity_key ] json)
   in
-  { expected_revision; wanted }
+  { expected_revision; connection_id; wanted }
 ;;
 
 let accounts_and_changes = function
@@ -480,7 +490,7 @@ let in_turn read items =
   |> Result.map List.rev
 ;;
 
-let connect ~base_path ~actor { expected_revision; wanted } =
+let connect ~base_path ~actor { expected_revision; wanted; _ } =
   let accounts, changes = accounts_and_changes wanted in
   let keys = ref [] in
   let forget () = List.iter Keys.remove_uncommitted !keys in

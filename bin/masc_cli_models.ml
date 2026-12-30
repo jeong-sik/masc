@@ -285,7 +285,7 @@ let connect base_path port =
               (print
                  (`Assoc
                      (Answer.saved ~warnings:[] edit
-                      @ Answer.connected request.wanted edit accounts))))))
+                      @ Answer.connected request edit accounts))))))
 ;;
 
 (* --- listed --- *)

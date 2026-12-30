@@ -13,9 +13,10 @@ import { html } from '../../lib/html'
 import './hwp-editor-modal.css'
 import { downloadAttachment, type AttachmentRef } from '../../api/attachments'
 import {
-  fetchOfficeSaves,
+  fetchOfficeEditNews,
   startOfficeEdit,
   type OfficeEdit,
+  type OfficeEditNews,
   type OfficeSave,
 } from '../../api/office-editor'
 import { formatAttachmentBytes } from '../../components/attachments/validation'
@@ -55,8 +56,20 @@ export interface ExcelEditorModalProps {
   readonly fetchImpl?: typeof fetch
 }
 
-function newestCopy(saves: readonly OfficeSave[]): AttachmentRef | null {
-  return saves.flatMap(({ outcome }) => (outcome.kind === 'saved' ? [outcome.copy] : [])).at(-1) ?? null
+const NO_NEWS: OfficeEditNews = { beingEdited: true, saves: [] }
+
+/** The newest content masc has, and why it has no newer one. */
+function kept(saves: readonly OfficeSave[]): {
+  readonly copy: { readonly file: AttachmentRef; readonly editedAt: number } | null
+  readonly missing: string | null
+} {
+  const newest = saves.filter(({ outcome }) => outcome.kind !== 'failed').at(-1)
+  const last = saves.at(-1)
+  return {
+    copy: newest?.outcome.kind === 'saved' ? { file: newest.outcome.copy, editedAt: newest.editedAt } : null,
+    // Saving the same content twice may fail once: nothing is missing then.
+    missing: last?.outcome.kind === 'failed' && last.editedAt !== newest?.editedAt ? last.outcome.detail : null,
+  }
 }
 
 const describeEditorError = (detail: unknown): string =>
@@ -72,16 +85,14 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const [edit, setEdit] = useState<OfficeEdit | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [changed, setChanged] = useState(false)
-  const [saves, setSaves] = useState<readonly OfficeSave[]>([])
-  const [savesError, setSavesError] = useState<string | null>(null)
+  const [news, setNews] = useState(NO_NEWS)
+  const [newsError, setNewsError] = useState<string | null>(null)
   const [post, setPost] = useState<OriginPost>({ kind: 'none' })
   const [epoch] = useState(() => sessionEpoch.peek())
   const dialog = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const { sha256 } = attachment
-  const copy = useMemo(() => newestCopy(saves), [saves])
-  const last = saves.at(-1)
-  const closingFailed = last !== undefined && !last.stillOpen && last.outcome.kind === 'failed'
+  const { copy, missing } = useMemo(() => kept(news.saves), [news])
   const framed = edit !== null && (state.kind === 'opening' || state.kind === 'open')
 
   const close = useEffectEvent(onClose)
@@ -159,11 +170,11 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   }, [edit, framed])
 
   const closing = state.kind === 'closing'
-  const ended = useEffectEvent((read: readonly OfficeSave[]) => {
+  const closingFailed = closing && !news.beingEdited && missing !== null
+  const ended = useEffectEvent((edited: AttachmentRef | null) => {
     setState({ kind: 'closed' })
-    const edited = newestCopy(read)
     if (edited) void publish(edited)
-    else if (read.at(-1)?.outcome.kind === 'unchanged') onClose()
+    else onClose()
   })
 
   // The editor tells masc about a save, not this window, so ask masc.
@@ -172,15 +183,16 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
     const controller = new AbortController()
     let timer = 0
     const read = async () => {
-      const answer = await fetchOfficeSaves(edit, { signal: controller.signal, fetchImpl })
+      const answer = await fetchOfficeEditNews(edit, { signal: controller.signal, fetchImpl })
       if (controller.signal.aborted) return
-      setSavesError(answer.ok ? null : answer.error.message)
+      setNewsError(answer.ok ? null : answer.error.message)
       if (answer.ok) {
-        setSaves(answer.value)
-        // The editor sends the closing save again when masc could not take it.
-        const newest = answer.value.at(-1)
-        if (newest && !newest.stillOpen && newest.outcome.kind !== 'failed') {
-          ended(answer.value)
+        setNews(answer.value)
+        // While the frame is there the editor may come back from a lost
+        // connection. It sends the closing save again when masc could not take it.
+        const now = kept(answer.value.saves)
+        if (closing && !answer.value.beingEdited && now.missing === null) {
+          ended(now.copy?.file ?? null)
           return
         }
       }
@@ -214,8 +226,8 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const retry = () => {
     setEdit(null)
     setChanged(false)
-    setSaves([])
-    setSavesError(null)
+    setNews(NO_NEWS)
+    setNewsError(null)
     setState({ kind: 'starting' })
     setAttempt((n) => n + 1)
   }
@@ -247,38 +259,38 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
           </div>
         </header>
 
-        ${(last || savesError) && html`
+        ${(copy || missing !== null || newsError) && html`
           <div className="hem-status-bar">
-            ${last?.outcome.kind === 'failed' && html`
+            ${missing !== null && html`
               <div className="hem-banner hem-banner--err" role="alert" data-testid="excel-editor-save-error">
                 <div className="hem-banner-copy">
                   <div className="hem-banner-title">저장하지 못했습니다</div>
-                  <div className="hem-banner-detail">${last.outcome.detail}</div>
+                  <div className="hem-banner-detail">${missing}</div>
                 </div>
               </div>
             `}
-            ${savesError && html`
+            ${newsError && html`
               <div className="hem-banner hem-banner--err" role="alert">
                 <div className="hem-banner-copy">
                   <div className="hem-banner-title">저장됐는지 확인하지 못했습니다. 다시 확인하고 있습니다</div>
-                  <div className="hem-banner-detail">${savesError}</div>
+                  <div className="hem-banner-detail">${newsError}</div>
                 </div>
               </div>
             `}
-            ${copy && last && html`
+            ${copy && html`
               <div className="hem-banner hem-banner--ok" role="status" data-testid="excel-editor-saved">
                 <div className="hem-banner-copy">
-                  <div className="hem-banner-title">새 첨부로 저장됨 · ${copy.filename ?? copy.attachment_id}</div>
+                  <div className="hem-banner-title">새 첨부로 저장됨 · ${copy.file.filename ?? copy.file.attachment_id}</div>
                   <div className="hem-banner-detail">
-                    ${formatDateTimeKo(last.at, true)} · ${formatAttachmentBytes(copy.bytes)}
+                    ${formatDateTimeKo(copy.editedAt, true)}까지 고친 내용 · ${formatAttachmentBytes(copy.file.bytes)}
                     ${post.kind === 'posting' ? ' · 원글에 올리는 중…' : post.kind === 'posted' ? ' · 원글에 올렸습니다' : ''}
                   </div>
                   ${post.kind === 'failed' && html`<div className="hem-banner-detail">원글에 올리지 못했습니다: ${post.detail}</div>`}
                 </div>
                 <div className="hem-banner-actions">
-                  <button type="button" className="hem-btn" onClick=${() => void download(copy)}>편집본 다운로드</button>
+                  <button type="button" className="hem-btn" onClick=${() => void download(copy.file)}>편집본 다운로드</button>
                   ${post.kind === 'failed' && html`
-                    <button type="button" className="hem-btn" onClick=${() => void publish(copy)}>다시 올리기</button>
+                    <button type="button" className="hem-btn" onClick=${() => void publish(copy.file)}>다시 올리기</button>
                   `}
                 </div>
               </div>

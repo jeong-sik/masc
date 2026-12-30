@@ -937,7 +937,7 @@ let with_kimi_code_home dir f =
 ;;
 
 let compaction_name = function
-  | Runtime_acp_client.Not_compacted -> "not compacted"
+  | Runtime_acp_client.No_compaction_observed -> "not compacted"
   | Runtime_acp_client.Compacted -> "compacted"
   | Runtime_acp_client.Compaction_unknown unknown ->
     "unknown: " ^ Runtime_acp_client.compaction_unknown_to_string unknown
@@ -1009,11 +1009,10 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
               "a compaction during a failed prompt counts at the next one"
               "compacted"
               (compaction_name (prompt ~prior:70000 "carry on used=80000"));
-            check
-              string
-              "a drop in the count still counts"
-              "compacted"
-              (compaction_name (prompt ~prior:80000 "carry on used=30000"));
+            (match prompt ~prior:80000 "carry on used=30000" with
+             | Runtime_acp_client.Compaction_unknown Runtime_acp_client.Occupancy_decreased -> ()
+             | other ->
+               failf "a fall alone cannot prove compaction: %s" (compaction_name other));
             (match
                Runtime_acp_client.prompt
                  client

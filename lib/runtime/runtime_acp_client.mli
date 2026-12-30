@@ -28,24 +28,21 @@ type usage_source =
 
 (** Why {!prompt} cannot tell whether the host compacted its session. *)
 type compaction_unknown =
+  | Occupancy_decreased
+      (** The session may have lost held inputs. A smaller count alone
+          cannot distinguish compaction from another context change. *)
   | Muse_journal_unreadable of Runtime_muse_session_log.error
   | Kimi_session_record_unreadable of Runtime_kimi_session_log.error
 
 val compaction_unknown_to_string : compaction_unknown -> string
 
-(** Whether the host shrank the session during the prompt, so that it no
-    longer holds what was sent before as it was sent. *)
+(** What the host reported about compaction during the prompt. *)
 type context_compaction =
-  | Not_compacted
+  | No_compaction_observed
   | Compacted
-      (** A Muse prompt says so in its journal: a
-          [context_compaction_installed] record of its runs. Over ACP, a counted
-          [usage_update.used] lower than the one before it, the first compared
-          with [prior_context_used]. A Kimi Code prompt also says so when its
-          session record gained a [full_compaction.begin] or a
-          [context.apply_compaction] record. *)
+      (** The Muse or Kimi Code session journal recorded a compaction. *)
   | Compaction_unknown of compaction_unknown
-      (** The record that would say it could not be read. *)
+      (** Context retention cannot be established. *)
 
 type prompt_result =
   { session_id : string

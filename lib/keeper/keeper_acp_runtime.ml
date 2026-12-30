@@ -892,10 +892,10 @@ let run_without_lifecycle
         in
         Ok (prompted (Stopped { stop; compaction }))
       | Exchange.Answered answer ->
-        let usage = Keeper_acp_usage.api_usage_of_acp_usage ~driver:config.driver answer.usage in
+        let reading = Keeper_acp_usage.measurement ~driver:config.driver answer.usage in
         stream.finish
           ~stop_reason:(Keeper_acp_usage.stop_reason_of_acp_stop_reason answer.stop_reason)
-          ~usage:(if Keeper_acp_usage.usage_is_nonzero usage then Some usage else None);
+          ~usage:(Option.map (fun r -> r.Keeper_acp_usage.usage) reading);
         let context_used = Keeper_acp_usage.effective_context_used answer.usage in
         Session.completed session context_used;
         (* A compaction masc could not rule out counts as one: the session may
@@ -1021,8 +1021,7 @@ let run_without_lifecycle
       | Some detail -> Error (Keeper_acp_error.internal_error detail)
     in
     let position = position_of_input transmitted in
-    let usage = Keeper_acp_usage.api_usage_of_acp_usage ~driver:config.driver answer.usage in
-    let nonzero_usage = Keeper_acp_usage.usage_is_nonzero usage in
+    let reading = Keeper_acp_usage.measurement ~driver:config.driver answer.usage in
     Keeper_acp_usage.log_usage_source ~keeper_name ~turn_id answer.usage_source;
     Option.iter
       (fun report ->
@@ -1034,7 +1033,6 @@ let run_without_lifecycle
               ~model
               ~conversation_id:session_id
               ~position
-              ~vendor_total_tokens:(Some answer.usage.total_tokens)
               answer.usage))
       on_usage_report;
     let+ result =
@@ -1051,11 +1049,8 @@ let run_without_lifecycle
              | Fresh -> false)
         ; stop_reason = Keeper_acp_usage.stop_reason_of_acp_stop_reason answer.stop_reason
         ; content = content_of_answer answer
-        ; usage = (if nonzero_usage then Some usage else None)
-        ; cache =
-            (if nonzero_usage
-             then Some (Keeper_acp_usage.reported_cache_usage_of_acp_usage answer.usage)
-             else None)
+        ; usage = Option.map (fun r -> r.Keeper_acp_usage.usage) reading
+        ; cache = Option.map (fun r -> r.Keeper_acp_usage.cache) reading
         ; usage_scope = Keeper_acp_usage.usage_scope_of_driver config.driver
         ; request_context = Keeper_acp_usage.held_context_of_usage answer.usage
         ; opening_request = None
@@ -1068,16 +1063,16 @@ let run_without_lifecycle
       ~tool_calls_json:tool_calls
       ~assistant_output:answer.text
       ~usage_json:
-        (if nonzero_usage
-         then
+        (match reading with
+         | Some { usage; cache } ->
            `Assoc
              [ "input_tokens", `Int usage.input_tokens
              ; "output_tokens", `Int usage.output_tokens
-             ; "cache_creation_input_tokens", `Int usage.cache_creation_input_tokens
-             ; "cache_read_input_tokens", `Int usage.cache_read_input_tokens
-             ; "total_tokens", `Int answer.usage.total_tokens
+             ; "cache_creation_input_tokens", Json_encode.int_opt cache.cache_creation_input_tokens
+             ; "cache_read_input_tokens", Json_encode.int_opt cache.cache_read_input_tokens
+             ; "total_tokens", Json_encode.int_opt answer.usage.total_tokens
              ]
-         else `Assoc [])
+         | None -> `Assoc [])
       ~after_append:(fun () -> Option.iter compact_for_rollover rollover);
     (match rollover with
      | None -> clear_spent_rollover_marker ()
@@ -1337,8 +1332,6 @@ module For_testing = struct
   let declared_skills_dirs = Keeper_acp_host.declared_skills_dirs
   let session_failure_of_acp_error = Keeper_acp_error.session_failure_of_acp_error
   let classify_prompt_error = Keeper_acp_error.classify_prompt_error
-  let api_usage_of_acp_usage = Keeper_acp_usage.api_usage_of_acp_usage
-  let usage_is_nonzero = Keeper_acp_usage.usage_is_nonzero
   let effective_context_used = Keeper_acp_usage.effective_context_used
   let held_context_of_usage = Keeper_acp_usage.held_context_of_usage
   let stop_reason_of_acp_stop_reason = Keeper_acp_usage.stop_reason_of_acp_stop_reason

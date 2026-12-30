@@ -391,14 +391,14 @@ let test_acp_session_owns_its_context () =
   check bool "the stopped prompt supplies the comparison count" true (fell old);
   List.iter (fun (outcome, expected) ->
     check bool "settlement clears uncertain or compacted context" expected (clears old outcome))
-    [ Some Not_compacted, false; Some Compacted, true; None, true
+    [ Some No_compaction_observed, false; Some Compacted, true; None, true
     ; Some (Compaction_unknown (Kimi_session_record_unreadable Runtime_kimi_session_log.Home_unavailable)), true ];
   Session.stopped old None;
   Session.observe_latest old (Some {held_tokens = 70944; window_tokens = None});
   Session.completed old None;
   check (option int) "an old frame cannot restore a lost count" None (prior old);
   check bool "a kept session that lost the count clears held context" true
-    (clears old (Some Not_compacted));
+    (clears old (Some No_compaction_observed));
   Session.completed old (Some 8939);
   Session.completed old None;
   check (option int) "a completed prompt retains the latest known count" (Some 8939) (prior old);
@@ -445,10 +445,10 @@ let test_acp_session_owns_its_context () =
   Session.observe_latest replayed (Some {held_tokens = 173; window_tokens = None});
   reject_start ();
   let lost = resume "old" None in
-  check bool "same ID retains uncertainty after its Gate stop" true (clears lost (Some Not_compacted));
+  check bool "same ID retains uncertainty after its Gate stop" true (clears lost (Some No_compaction_observed));
   let other = resume "replacement" None in
   check bool "another ID starts without the previous Gate uncertainty" false
-    (clears other (Some Not_compacted));
+    (clears other (Some No_compaction_observed));
   Session.completed other (Some 212);
   let returning = resume "old" None in
   check (option int) "another ID cannot supply the comparison count" None (prior returning);
@@ -844,14 +844,14 @@ let test_vibe_310_config_options_and_permission_hardening () =
   check bool "unknown native tool kind is DENIED even with masc prefix" false
     (allow ~driver:Kimi_code ~policy:read_and_mcp ~title:"mcp__masc__masc_probe_ping"
        ~kind:(Some (Tool_unknown "browser_eval")));
-  (* Negative usage values are clamped to non-negative *)
+  (* A negative counter cannot serve as a zero measurement *)
   let neg_usage =
     `Assoc
       [ "usage", `Assoc [ "inputTokens", `Int (-50); "outputTokens", `Int (-10); "totalTokens", `Int (-60) ] ]
     |> parse_prompt_usage
   in
-  check int "negative inputTokens clamped to 0" 0 neg_usage.input_tokens;
-  check int "negative outputTokens clamped to 0" 0 neg_usage.output_tokens;
+  check (option int) "negative input omitted" None neg_usage.input_tokens;
+  check (option int) "negative output omitted" None neg_usage.output_tokens;
   (* #47538: a cache count the result leaves out stays unreported. *)
   check (option int) "absent cachedReadTokens stays unreported" None
     neg_usage.cached_read_tokens;

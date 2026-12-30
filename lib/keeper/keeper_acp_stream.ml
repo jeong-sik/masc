@@ -246,7 +246,7 @@ let make_stream_projection
     ; receipts
     }
   in
-  let report_usage raw ~vendor_total_tokens =
+  let report_usage raw =
     Option.iter
       (fun report ->
          Keeper_acp_usage.client_usage_report
@@ -256,7 +256,6 @@ let make_stream_projection
            ~model
            ~conversation_id:session_id
            ~position
-           ~vendor_total_tokens
            raw
          |> Option.iter report)
       on_usage_report
@@ -315,14 +314,13 @@ let make_stream_projection
         ; size = _
         } ->
       report_usage
-        ~vendor_total_tokens:total_tokens
         { Runtime_acp_usage.empty_usage with
-          input_tokens
-        ; output_tokens
+          input_tokens = Some input_tokens
+        ; output_tokens = Some output_tokens
         ; cached_read_tokens = cached_tokens
         ; cached_write_tokens
-        ; thought_tokens = Option.value thought_tokens ~default:0
-        ; total_tokens = Option.value total_tokens ~default:0
+        ; thought_tokens
+        ; total_tokens
         }
     | Usage_updated _ -> ()
     | Tool_call_started { tool_call_id = call_id; title; kind = _; status; raw_input; identity }

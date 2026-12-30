@@ -452,26 +452,14 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
    | ( Recovery (Input_rejected Bootstrap_floor_exceeded)
      , Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _) ) -> ()
    | _ -> fail "expected clean pre-activity overflow to enter shrink ladder with ContextOverflow");
-  (* 4. usage_is_nonzero & effective_context_used *)
-  let zero_api_usage =
-    Keeper_acp_runtime.For_testing.api_usage_of_acp_usage
-      ~driver:Antigravity
-      Runtime_acp_usage.empty_usage
-  in
-  check bool "zero usage is not nonzero" false
-    (Keeper_acp_runtime.For_testing.usage_is_nonzero zero_api_usage);
+  (* A measured input does not tell us the session occupancy. *)
   let agy_usage_no_ctx : Runtime_acp_usage.usage =
     { Runtime_acp_usage.empty_usage with
-      input_tokens = 12000
+      input_tokens = Some 12000
     ; cached_read_tokens = Some 38000
-    ; output_tokens = 400
+    ; output_tokens = Some 400
     }
   in
-  check bool "nonzero usage detected" true
-    (Keeper_acp_runtime.For_testing.usage_is_nonzero
-       (Keeper_acp_runtime.For_testing.api_usage_of_acp_usage
-          ~driver:Antigravity
-          agy_usage_no_ctx));
   check (option int) "the turn's summed input is no size for the rollover" None
     (Keeper_acp_runtime.For_testing.effective_context_used agy_usage_no_ctx);
   check (option int) "effective_context_used reads usage_update.used"
@@ -596,7 +584,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
       ~allowed_tool_names:[ "masc_probe_ping" ]
       ()
   in
-  (* Zero-token Usage_updated must NOT emit on_usage_report *)
+  (* An explicit zero has a different meaning from an absent report. *)
   on_acp_event
     (Runtime_acp_protocol.Usage_updated
        { used = Some 0
@@ -608,7 +596,12 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
        ; thought_tokens = Some 0
        ; total_tokens = Some 0
        });
-  check int "zero usage suppressed" 0 (List.length !usage_reports_rev);
+  (match !usage_reports_rev with
+   | [{ Keeper_client_usage_report.count = Running_count counts; _ }] ->
+     check (option int) "explicit zero read" (Some 0) counts.cache_read_input_tokens;
+     check int "explicit zero input" 0 counts.input_tokens
+   | _ -> fail "expected an explicit usage report");
+  usage_reports_rev := [];
   (* Nonzero Usage_updated emits report *)
   on_acp_event
     (Runtime_acp_protocol.Usage_updated

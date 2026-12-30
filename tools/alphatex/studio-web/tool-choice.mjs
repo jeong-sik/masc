@@ -60,7 +60,7 @@ const everyTool = Object.fromEntries(tools.map(({ id }) => [id, true]))
 
 // `kept` reads and writes what was chosen, by the id of the button.
 export function toolChoice(menu, root, kept) {
-  menu.innerHTML = `<summary aria-keyshortcuts="Alt+F10" title="악보 둘레에 보일 버튼 고르기 · Alt+F10">버튼 꺼내기</summary><div>
+  menu.innerHTML = `<summary aria-keyshortcuts="Alt+F10" title="악보 둘레에 보일 버튼 고르기 · Alt+F10">버튼 꺼내기</summary><div tabindex="-1">
     <p>고른 버튼만 악보 둘레에 보입니다. 넣어 둔 것도 단축키는 듣습니다.</p>
     <div class="ms-shelf">${groups.map(([title, tools]) => `<fieldset><legend>${title}</legend>${tools.map(({ id, name }) =>
       `<label><input type="checkbox" value="${id}">${name}</label>`).join('')}</fieldset>`).join('')}</div>
@@ -85,6 +85,15 @@ export function toolChoice(menu, root, kept) {
   menu.querySelector('[data-shelf=every]').onclick = () => choose(everyTool)
   menu.querySelector('[data-shelf=first]').onclick = () => choose({})
   const trigger = menu.querySelector('summary')
+  // A touch followed by a shortcut need not set :focus-visible. Also,
+  // focus alone can leave half the button beyond the end of a short row.
+  function focusByKey() {
+    trigger.classList.add('ms-key-focus')
+    trigger.focus({ preventScroll: true })
+    if (document.activeElement !== trigger) trigger.classList.remove('ms-key-focus')
+    else trigger.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  trigger.addEventListener('blur', () => trigger.classList.remove('ms-key-focus'))
   // In WebKit a mouse close can leave backward Tab on the summary.
   // Put focus there before the panel disappears. Click still toggles it.
   trigger.addEventListener('mousedown', event => {
@@ -96,7 +105,7 @@ export function toolChoice(menu, root, kept) {
     if (event.key !== 'Escape' || !menu.open) return
     event.preventDefault()
     menu.open = false
-    trigger.focus()
+    focusByKey()
   })
   draw()
 
@@ -116,11 +125,13 @@ export function toolChoice(menu, root, kept) {
   transport.addEventListener('keydown', event => {
     if (!returnTo || event.defaultPrevented || event.isComposing || event.repeat ||
         event.key !== 'Escape' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
-        !event.target.matches('button, summary') || event.target.closest('.ms-popover[open]')) return
+        !event.target.matches('button, summary, input[type=range]') || event.target.closest('.ms-popover[open]')) return
     const { editor, top, left } = returnTo
     returnTo = undefined
-    if (!root.contains(editor) || editor.closest('[hidden], [inert]')) return
+    // A switch to the original score can hide the editor during a visit.
+    // Consume this Escape even then so it cannot also clear the selection.
     event.preventDefault()
+    if (!root.contains(editor) || editor.closest('[hidden], [inert]')) return
     editor.focus({ preventScroll: true })
     pane.scrollTop = top
     transport.scrollLeft = left
@@ -129,7 +140,7 @@ export function toolChoice(menu, root, kept) {
     // The transport scrolls sideways on a phone. Focusing its last button
     // can also scroll the editor out of the document below it.
     const top = pane.scrollTop, left = transport.scrollLeft
-    trigger.focus()
+    focusByKey()
     if (document.activeElement === trigger) returnTo = { editor, top, left }
   }
 }

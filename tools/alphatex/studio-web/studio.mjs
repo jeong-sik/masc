@@ -3230,7 +3230,7 @@ export function mountStudio(host, bridge) {
   listen(ui.redo, () => undo(future, past))
   // Space presses the button the keyboard went to. On one that was clicked, Space plays.
   let byKeyboard = false
-  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
+  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible, .ms-key-focus') }
   const releaseKey = e => e.target.classList.remove('ms-key-focus')
   // Firefox can still report pointer focus when Enter activates a focused toggle.
   // Know how it was pressed before turning it off can take it and its focus away.

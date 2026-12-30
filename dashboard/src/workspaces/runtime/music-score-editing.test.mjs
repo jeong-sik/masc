@@ -540,13 +540,27 @@ it('visits the transport from a picked note in either editor and comes back with
     key('Escape')
     expect(menu.open).toBe(false)
     expect(document.activeElement).toBe(trigger)
-    field('play').focus()
+    field(view === 'score' ? 'play' : 'seek').focus()
     key('Escape')
     expect(document.activeElement).toBe(editor)
     expect(field('pitch').valueAsNumber).toBe(67)
     expect(field('apply').disabled).toBe(false)
     expect(field('undo').disabled).toBe(true)
   }
+})
+
+it('keeps the note if the original score has hidden the editor during the visit', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 67)])])
+  press(host, 'a')
+  const paper = field('paper')
+  paper.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', altKey: true, bubbles: true, cancelable: true }))
+  const button = field('toolChoice').querySelector('summary')
+  expect(document.activeElement).toBe(button)
+  paper.hidden = true
+  expect(button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))).toBe(false)
+  expect(document.activeElement).toBe(button)
+  expect(field('pitch').valueAsNumber).toBe(67)
+  expect(field('apply').disabled).toBe(false)
 })
 
 it('leaves an input, a drag and an ordinary button visit alone', async () => {

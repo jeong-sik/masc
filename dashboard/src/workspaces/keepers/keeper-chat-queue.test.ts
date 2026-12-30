@@ -263,6 +263,44 @@ describe('the queue of a Keeper chat', () => {
     }
   })
 
+  it.each([
+    { button: '맨 앞으로', patch: { request_id: 'another' }, acknowledged: false },
+    { button: '맨 앞으로', patch: { prioritized: false }, acknowledged: false },
+    { button: '맨 앞으로', patch: { signalled: true }, acknowledged: false },
+    { button: '맨 앞으로', patch: { keeper_name: 'other' }, acknowledged: false },
+    { button: '맨 앞으로', patch: {}, acknowledged: true },
+    { button: '뒤로', patch: { mutation: 'cancel' }, acknowledged: false },
+    { button: '뒤로', patch: { state: 'Running' }, acknowledged: false },
+    { button: '뒤로', patch: {}, acknowledged: true },
+  ])('checks $button against the submitted operation and rereads without replaying %j', async ({ button, patch, acknowledged }) => {
+    const keeper = makeRosterKeeper()
+    const writes: string[] = []
+    const queue = queuedOperations([1, 2])
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(String(input), 'http://localhost')
+      if (pathname.endsWith('/chat/operations')) {
+        return Response.json(searchParams.has('after_sequence') || writes.length ? queuedOperations() : queue)
+      }
+      if (pathname.endsWith('/turn/run-next')) {
+        writes.push(JSON.parse(String(init?.body)).request_id)
+        return Response.json({
+          keeper_name: keeper.name, prioritized: true, request_id: 'queued-1', signalled: false, detail: 'queued', ...patch,
+        })
+      }
+      if (pathname.endsWith('/queued-1/move-to-end')) {
+        writes.push('queued-1')
+        return Response.json({ ...queue.operations[0], keeper_name: keeper.name, mutation: 'move_to_end', sequence: '3', ...patch })
+      }
+      return Response.json({ messages: [], has_more: false, next_cursor: null })
+    })
+    const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    fireEvent.click(await chat.findByTestId('chat-queue-toggle'))
+    fireEvent.click(chat.getAllByRole('button', { name: button })[0]!)
+    await waitFor(() => expect(chat.queryByTestId('chat-queue-toggle')).toBeNull())
+    expect(writes).toEqual(['queued-1'])
+    expect(chat.queryByTestId('chat-queue-mutation-error') !== null).toBe(!acknowledged)
+  })
+
   it('allows queueing follow-up messages mid-stream, bare /btw, and run-next on queued items', async () => {
     const streamCalls: Record<string, unknown>[] = []
     const runNextCalls: Record<string, unknown>[] = []
@@ -289,7 +327,10 @@ describe('the queue of a Keeper chat', () => {
       }
       if (url.includes('/api/v1/keepers/turn/run-next')) {
         runNextCalls.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
-        return new Response(JSON.stringify({ ok: true }), {
+        return new Response(JSON.stringify({
+          keeper_name: 'code-reviewer-sister', request_id: 'queued-1',
+          prioritized: true, signalled: false, detail: 'queued with priority',
+        }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -330,7 +371,7 @@ describe('the queue of a Keeper chat', () => {
 
     // 1. Expand default-collapsed queue strip, then run-next triggers POST /api/v1/keepers/turn/run-next
     fireEvent.click(await findByTestId('chat-queue-toggle'))
-    const runNextBtn = await findByRole('button', { name: '지금 실행' })
+    const runNextBtn = await findByRole('button', { name: '맨 앞으로' })
     fireEvent.click(runNextBtn)
     await waitFor(() => expect(runNextCalls.length).toBe(1))
     expect(runNextCalls[0]).toEqual({ name: 'code-reviewer-sister', request_id: 'queued-1' })

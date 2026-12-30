@@ -85,6 +85,7 @@ function serve(
   lookUp: (operationId: string) => object = () => ({}),
   queue: Waiting[] = [],
   messages: readonly object[] = [],
+  answerCancel?: (id: string) => Response,
 ) {
   const posted: Posted[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -102,7 +103,11 @@ function serve(
     const cancelled = pathname.match(/\/chat\/operations\/([^/]+)\/cancel$/)?.[1]
     if (cancelled) {
       queue.splice(queue.findIndex(({ id }) => id === cancelled), 1)
-      return Response.json({ operation_id: cancelled, state: 'Cancelled' })
+      if (answerCancel) return answerCancel(cancelled)
+      return Response.json({
+        schema: 'masc.keeper_chat_operation.v1', keeper_name: KEEPER, mutation: 'cancel',
+        operation_id: cancelled, state: 'Cancelled', completed_at: 2,
+      })
     }
     if (pathname === '/api/v1/keepers/chat/stream') {
       const message = JSON.parse(String(init?.body)) as Posted
@@ -351,6 +356,34 @@ describe('a side question that is being written', () => {
 
 describe('a waiting message that is cancelled', () => {
   const ME = makeSignedInSession().accountId
+
+  it.each([{}, { keeper_name: 'other' }, { operation_id: 'different' }, { mutation: 'move_to_end' },
+    { state: 'Queued' }, { ok: false }, { completed_at: null }, { error: 'store busy' },
+  ])('does not turn an unconfirmed cancellation into a new draft %j', async (patch) => {
+    const queue: Waiting[] = []
+    const answerCancel = vi.fn((id: string) => Response.json(Object.keys(patch).length === 0 ? patch : {
+      schema: 'masc.keeper_chat_operation.v1', keeper_name: KEEPER, mutation: 'cancel',
+      operation_id: id, state: 'Cancelled', completed_at: 2, ...patch,
+    }))
+    const posts = serve([running, (message, signal) => {
+      queue.push({ id: message.request_id, message: message.message, writer: ME })
+      return queued(message, signal)
+    }], undefined, queue, [], answerCancel)
+    open()
+    send('first turn')
+    await delivered()
+    send('queued message')
+    await openWaiting()
+    fireEvent.click(await screen.findByRole('button', { name: '취소' }))
+    await screen.findByTestId('chat-queue-mutation-error')
+    // The next queue read is empty. Absence cannot establish how the message left.
+    await waitFor(() => expect(screen.queryByTestId('chat-queue-toggle')).toBeNull())
+    expect(screen.getByTestId('chat-queue-mutation-error')).toBeTruthy()
+    expect(answerCancel).toHaveBeenCalledTimes(1)
+    expect(rowOf('queued message')).toBeDefined()
+    expect(box().value).toBe('')
+    expect(posts).toHaveLength(2)
+  })
   const FILE = `att_${'a'.repeat(64)}`
   const NOTE = { id: FILE, data: `/api/v1/attachments/${FILE}`, mime_type: 'text/plain', name: 'note.txt', size: 13 }
 

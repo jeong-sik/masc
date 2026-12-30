@@ -2,8 +2,7 @@
  * Collapsible, high-density Keeper chat queue strip (`Option A` + Pattern Atlas).
  *
  * Patterns applied (`ui-pattern-atlas.pages.dev` & `design-system/SPEC.md §5.8`):
- * - Disclosure summary strip: expanded for 1..3 items, auto-collapsed to a 1-line
- *   next-up summary bar for 4+ items so long queues never swallow the transcript.
+ * - The queue starts collapsed. Only the reader opens the list or a detail.
  * - Scroll shadows (`.ap-scroll-shadow`) on the expanded list viewport.
  * - Non-crushing single-line rows: message takes `flex: 1 1 0; min-width: 0`,
  *   right-side wait age + nowrap action cluster take `flex-shrink: 0`.
@@ -18,9 +17,6 @@ import { formatElapsedCompact } from './chat-blocks'
 import { useNowMs } from './turn-elapsed'
 import type { QueuedChatOperation } from './types'
 import type { ChatMark } from './use-chat-landmark'
-
-/** Queues with this many or more entries start collapsed to a 1-line summary bar. */
-export const QUEUE_AUTO_COLLAPSE_COUNT = 1
 
 export interface KeeperChatQueueStripProps {
   readonly mark?: ChatMark
@@ -88,11 +84,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
   const liveNowMs = useNowMs(explicitNowUnix === undefined && queuedOps.length > 0)
   const nowUnix = explicitNowUnix ?? (liveNowMs / 1000)
 
-  // Latch initial auto-collapse decision on 0 -> N queue arrival so live 3 -> 4
-  // arrivals never yank an open list/detail drawer out from under the operator.
-  const [expandedState, setExpandedState] = useState<boolean | null>(() =>
-    queuedOps.length > 0 ? queuedOps.length < QUEUE_AUTO_COLLAPSE_COUNT : null,
-  )
+  const [expandedState, setExpandedState] = useState(false)
   const [expandedOpId, setExpandedOpId] = useState<string | null>(null)
   const [copyFeedback, setCopyFeedback] = useState<{ readonly key: string; readonly ok: boolean } | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -113,19 +105,17 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
   useEffect(() => {
     if (prevKeeperRef.current === keeperName) return
     prevKeeperRef.current = keeperName
-    setExpandedState(null)
+    setExpandedState(false)
     setExpandedOpId(null)
     detailIdsByOpRef.current.clear()
   }, [keeperName])
 
   useEffect(() => {
     if (queuedOps.length === 0) {
-      setExpandedState(null)
+      setExpandedState(false)
       setExpandedOpId(null)
       return
     }
-    const defaultExpanded = queuedOps.length < QUEUE_AUTO_COLLAPSE_COUNT
-    setExpandedState((cur) => (cur === null ? defaultExpanded : cur))
     if (expandedOpId !== null && !queuedOps.some((op) => op.operationId === expandedOpId)) {
       setExpandedOpId(null)
     }
@@ -139,10 +129,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
     }
   }, [])
 
-  const isExpanded = queuedOps.length > 0 && (
-    expandedOpId !== null
-    || (expandedState ?? queuedOps.length < QUEUE_AUTO_COLLAPSE_COUNT)
-  )
+  const isExpanded = queuedOps.length > 0 && (expandedOpId !== null || expandedState)
 
   const oldestCreatedAt = useMemo(() => {
     let oldest = Infinity
@@ -322,7 +309,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                         disabled=${queueBusy}
                         onClick=${() => onRunNext(op.operationId)}
                       >
-                        지금 실행
+                        맨 앞으로
                       </button>
                     `}
                     ${canMoveBack && html`

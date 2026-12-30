@@ -321,7 +321,7 @@ let handle_keeper_run_next state ~actor request reqd =
                 result.interrupt_error in
             respond_json_value_with_cors ~status:`OK request reqd
               (Server_keeper_chat_public_error.prioritized_operation_json
-                 ~request_id ~signalled:result.signalled ~interrupt_error))
+                 ~keeper_name:name ~request_id ~signalled:result.signalled ~interrupt_error))
 ;;
 
 let handle_keeper_turn_interrupt ~actor state request reqd =

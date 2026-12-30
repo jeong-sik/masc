@@ -1047,7 +1047,7 @@ let test_run_next_overtakes_the_queue_read_out () =
     Update.step ~now:t2 reading
       (Msg.Http_reply
          { epoch = reading.epoch;
-           reply = Msg.Reply_keeper_run_next { keeper = "alpha"; request_id = "req-1"; result = Ok () } })
+           reply = Msg.Reply_keeper_run_next { keeper = "alpha"; request_id = "req-1"; result = Ok Wire_keeper_control.Prioritized } })
   in
   Alcotest.(check bool) "run-next reads the queue again" true
     (List.mem

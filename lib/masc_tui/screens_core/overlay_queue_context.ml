@@ -95,8 +95,8 @@ let card_spec (model : Model.t) =
   in
   let keys =
     if Option.is_some (Queue_drawer_work.run_next model) then
-      Say.make ~ko:"[n] 지금 실행 · [↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
-        ~en:"[n] Run next · [↑↓] Scroll · [ / ]·Tab Tabs · [Esc] Close"
+      Say.make ~ko:"[n] 맨 앞으로 · [↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
+        ~en:"[n] Prioritize · [↑↓] Scroll · [ / ]·Tab Tabs · [Esc] Close"
     else
       Say.make ~ko:"[↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
         ~en:"[↑↓] Scroll · [ / ]·Tab Tabs · [Esc] Close"

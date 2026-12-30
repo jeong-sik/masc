@@ -129,6 +129,11 @@ module For_testing : sig
     redaction:Keeper_secret_redaction.t -> Keeper_owner.Chat_operation.t -> Yojson.Safe.t
   (** The HTTP operation projection, including source redaction provenance. *)
 
+  val public_mutation_json :
+    redaction:Keeper_secret_redaction.t -> mutation_route -> Keeper_owner.Chat_operation.t -> Yojson.Safe.t
+  (** The returned operation is from the updated store. The mutation and
+      Keeper distinguish moving a message from merely reading its state. *)
+
   val absent_operation_response :
     keeper_name:string -> Keeper_owner.Chat_operation.Operation_id.t -> Httpun.Status.t * Yojson.Safe.t
   val invalid_input_response : string -> Httpun.Status.t * Yojson.Safe.t

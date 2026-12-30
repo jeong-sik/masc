@@ -61,7 +61,7 @@ let failure_fields error =
   ]
 ;;
 
-let prioritized_operation_json ~request_id ~signalled ~interrupt_error =
+let prioritized_operation_json ~keeper_name ~request_id ~signalled ~interrupt_error =
   let detail, error_fields = match interrupt_error with
     | Some error -> error.message,
         [ "error_code", `String error.code
@@ -72,6 +72,6 @@ let prioritized_operation_json ~request_id ~signalled ~interrupt_error =
        else "queued with priority; no matching observed turn was interrupted"), []
   in
   `Assoc
-    ([ "request_id", `String request_id; "prioritized", `Bool true
+    ([ "keeper_name", `String keeper_name; "request_id", `String request_id; "prioritized", `Bool true
      ; "signalled", `Bool signalled; "detail", `String detail ] @ error_fields)
 ;;

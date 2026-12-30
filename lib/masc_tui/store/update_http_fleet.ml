@@ -283,7 +283,7 @@ let turn_interrupt ~now ~keeper ~(target : Cmd.keeper_turn_interrupt_target)
             Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns };
           ] )
 
-let keeper_run_next ~now ~keeper (result : (unit, Msg.http_error) result) (m : Model.t) =
+let keeper_run_next ~now ~keeper (result : (Wire_keeper_control.priority_receipt, Msg.http_error) result) (m : Model.t) =
   let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
   let refresh_req = Cmd.Get_chat_queue { keeper } in
   let read =
@@ -295,14 +295,31 @@ let keeper_run_next ~now ~keeper (result : (unit, Msg.http_error) result) (m : M
   let refresh = Cmd.Http_get { epoch = m.epoch; req = refresh_req } in
   let next = { m with fleet } in
   (match result with
-   | Ok () ->
-       ( Model.with_toast ~now ~level:Model.Toast_info
-           (Say.make ~ko:"대기 메시지를 맨 앞으로 올렸습니다"
-              ~en:"Queued message moved to the front")
-           next
+   | Ok receipt ->
+       let level, notice =
+         match receipt with
+         | Wire_keeper_control.Prioritized ->
+             Model.Toast_info, Say.make ~ko:"대기열 맨 앞으로 이동 · 현재 턴은 중단하지 않았습니다"
+               ~en:"Moved to the front of the queue · no turn interrupted"
+         | Interrupt_signalled ->
+             Model.Toast_info, Say.make ~ko:"대기열 맨 앞으로 이동 · 중단 신호 전달, 턴 종료 대기"
+               ~en:"Moved to the front of the queue · interrupt sent, waiting for the turn to settle"
+         | Interrupt_failed { incident_id } ->
+             let id = Chat_secrets.scrub_secrets_in_text incident_id |> Text_util.sanitize_single_line in
+             Model.Toast_warning, Say.make ~ko:("대기열 맨 앞으로 이동 · 현재 턴 중단 실패 · " ^ id)
+               ~en:("Moved to the front of the queue · interrupt failed · " ^ id)
+       in
+       ( Model.with_toast ~now ~level notice next
        , [ refresh; Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns } ] )
    | Error err ->
        let next, cmds = Update_incident.record_http_incident ~now ~source:(Health.Source_keeper keeper)
-           ~context:(Say.make ~ko:"대기 메시지 우선 실행" ~en:"Run queued message next") err next in
-       (Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next,
-        refresh :: cmds))
+           ~context:(Say.make ~ko:"대기 메시지 우선순위 변경" ~en:"Prioritize queued message") err next in
+       let level, notice, reads = match Msg.write_outcome err with
+         | Msg.Write_refused -> Model.Toast_error, Msg.http_error_summary err, [refresh]
+         | Msg.Write_unknown ->
+             Model.Toast_warning,
+             Say.make ~ko:"우선순위 변경 미확인 · 대기열과 현재 턴을 확인하세요"
+               ~en:"Priority unconfirmed · check the queue and current turn",
+             [refresh; Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns }]
+       in
+       Model.with_toast ~now ~level notice next, reads @ cmds)

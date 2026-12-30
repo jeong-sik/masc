@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 open Test_app_writes

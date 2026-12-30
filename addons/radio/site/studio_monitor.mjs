@@ -211,7 +211,7 @@ export function outputMonitor(t) {
       $("level-" + id).textContent = !reading ? "" : level === null ? t("Silent", "무음") : level.toFixed(1);
     });
     const low = reading?.low;
-    const message = low ? channels[low] + t(" below −60 dBFS", " −60 dBFS 미만") : "";
+    const message = low ? channels[low] + t(" input below −60 dBFS", " 입력이 −60 dBFS 미만입니다") : "";
     const banner = $("low-input");
     if (banner.textContent !== message) banner.textContent = message;
     const last = reading?.last_low;
@@ -227,8 +227,8 @@ export function outputMonitor(t) {
     $("delivery").hidden = !data;
     const output = data?.output;
     history(output);
-    stereoInput(output);
     $("hls").hidden = !output;
+    stereoInput(output);
     const links = output?.playlists;
     $("hls-links").hidden = !links;
     for (const name of ["tv", "radio"]) {

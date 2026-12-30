@@ -1,6 +1,7 @@
 (** Preference changes all edit the same runtime.toml. Preview them locally,
     send one at a time, and keep at most one waiting choice per field. *)
 
+open Masc_tui_core
 open Masc_tui_protocol
 
 type t
@@ -9,11 +10,22 @@ type submission = private { id : int; change : Wire_config.tui_preference_change
 val empty : t
 val busy : t -> bool
 val generation : t -> int
-val awaiting_board_sort : t -> bool
-(** Whether an accepted read needs to reconcile a board sort chosen for persistence. *)
 val accepts_read : generation:int -> t -> bool
 
-val choose : Wire_config.tui_preference_change -> t -> t * submission option
+type board_preview = No_preview | Saving of Wire_board.board_sort | Local_choice
+type preview = {
+  prior_theme : Theme.preset option;
+  prior_language : Say.lang option;
+  board : board_preview;
+}
+
+val choose :
+  theme:Theme.preset -> lang:Say.lang -> sort:Wire_board.board_sort ->
+  Wire_config.tui_preference_change -> t -> t * submission option
+
+val choose_local_sort : t -> t
+(** A Board shortcut supersedes any waiting Settings preview on screen.
+    It never creates a preference write. *)
 
 type confirmation = {
   disk_unconfirmed : bool;
@@ -32,6 +44,6 @@ val settle :
 (** Ignore old answers. If a write cannot be confirmed, stop the queue
     and read the file again before making any claims about its contents. *)
 
-val observe : Wire_config.tui_preferences -> t -> t * bool
+val observe : Wire_config.tui_preferences -> t -> t * bool * preview
 (** For an accepted read, return whether it still matches the confirmed changes.
     Each expectation is consumed by the first observation after the write. *)

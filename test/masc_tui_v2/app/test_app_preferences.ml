@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_protocol
 open Masc_tui_store
 
@@ -140,7 +141,7 @@ let test_unknown () =
      && saves commands = [] && reports Model.Toast_info local
      && not (Preference_writes.busy local.config.preference_writes))
 
-let test_board_sort_recovery () =
+let test_queued_board_sort () =
   let recent = Wire_board.board_sort_to_string Wire_board.Sort_recent in
   let base = read ~board_sort:recent (admin ()) 0 Say.Lang_ko in
   let choose m = Update_preference.choose ~now (Board_sort Wire_board.Sort_hot) m in
@@ -154,8 +155,6 @@ let test_board_sort_recovery () =
        && recovered.knowledge.board_sort_by = Wire_board.Sort_recent
        && recovered.config.saved_board_sort = Some Wire_board.Sort_recent)
   in
-  let pending, first = choose base in
-  check pending first;
   let saving, first = language base Say.Lang_en in
   let queued, _ = choose saving in
   check queued first;
@@ -165,6 +164,29 @@ let test_board_sort_recovery () =
   let reread = read ~board_sort:recent local 0 Say.Lang_ko in
   Alcotest.(check bool) "the same server value preserves a session-only choice" true
     (saves commands = [] && reread.knowledge.board_sort_by = Wire_board.Sort_hot)
+
+let test_recovery_read () =
+  let m = read ~board_sort:"updated" (admin ()) 0 Say.Lang_ko in
+  let m = { m with nav = { m.nav with workspace = Nav.Knowledge };
+                   knowledge = Knowledge_store.set_tab Nav.Knowledge_board m.knowledge } in
+  let pending, commands = Update_preference.choose ~now (Board_sort Wire_board.Sort_hot) m in
+  Test_app_writes.with_writes ~status:403 @@ fun post ->
+  let _, refused, commands = post pending (Cmd.Post_tui_preference (only commands))
+    (`Assoc [ "error", `String "refused" ]) in
+  let generation = refresh commands in
+  let restored = read ~board_sort:"updated" refused generation Say.Lang_ko in
+  Alcotest.(check bool) "reading the same saved order rolls back a refused preview" true
+    (reports Model.Toast_warning refused && restored.knowledge.board_sort_by = Wire_board.Sort_updated
+     && restored.config.saved_board_sort = Some Wire_board.Sort_updated);
+  let unset = read refused generation Say.Lang_ko in
+  Alcotest.(check bool) "without a saved key recover the order from before the preview" true
+    (unset.knowledge.board_sort_by = Wire_board.Sort_updated && unset.config.saved_board_sort = None);
+  let local, _ = Update.execute_action ~now refused Keymap.Cycle_sort_or_speak in
+  let after = read ~board_sort:"recent" local generation Say.Lang_ko in
+  Alcotest.(check bool) "a newer Board shortcut remains local when the read returns" true
+    (local.knowledge.board_sort_by = Wire_board.Sort_trending
+     && after.knowledge.board_sort_by = local.knowledge.board_sort_by
+     && after.config.saved_board_sort = Some Wire_board.Sort_recent)
 
 let test_unknown_language () =
   let m = admin () in
@@ -181,6 +203,7 @@ let suites =
   [ "preferences",
     [ Alcotest.test_case "Matching changes, commit evidence and warnings" `Quick test_receipts;
       Alcotest.test_case "Rapid changes and delayed reads" `Quick test_ordering;
+      Alcotest.test_case "Recovery read respects local Board choices" `Quick test_recovery_read;
       Alcotest.test_case "No guessed language" `Quick test_unknown_language;
-      Alcotest.test_case "Failed board sort reconciles its preview" `Quick test_board_sort_recovery;
+      Alcotest.test_case "Queued and local Board choices" `Quick test_queued_board_sort;
       Alcotest.test_case "Lost response, session change and local preview" `Quick test_unknown ] ]

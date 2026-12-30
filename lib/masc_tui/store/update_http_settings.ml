@@ -78,7 +78,7 @@ let tui_preferences ~now ~generation
   if not (Preference_writes.accepts_read ~generation m.config.preference_writes) then m, []
   else match result with
   | Ok prefs ->
-      let preference_writes, as_confirmed =
+      let preference_writes, as_confirmed, preview =
         Preference_writes.observe prefs m.config.preference_writes
       in
       let config =
@@ -86,31 +86,29 @@ let tui_preferences ~now ~generation
       in
       let lang =
         if m.cli_lang_override then m.lang
-        else match prefs.language with Some l -> l | None -> m.lang
+        else Option.value prefs.language ~default:(Option.value preview.prior_language ~default:m.lang)
       in
       let theme_preset =
         if m.cli_theme_override then m.theme_preset
         else
-          match prefs.theme with
-          | Some name -> (
-              match Theme.preset_of_name name with
-              | Some p -> p
-              | None -> m.theme_preset)
-          | None -> m.theme_preset
+          Option.bind prefs.theme Theme.preset_of_name
+          |> Option.value ~default:(Option.value preview.prior_theme ~default:m.theme_preset)
       in
-      let board_sort =
-        if Preference_writes.awaiting_board_sort m.config.preference_writes then
-          Some (Option.value config.saved_board_sort ~default:Wire_board.Sort_recent)
-        else if Option.equal Wire_board.equal_board_sort config.saved_board_sort
-                  m.config.saved_board_sort then
-          None
-        else config.saved_board_sort
+      let apply_sort sort =
+        if Wire_board.equal_board_sort sort m.knowledge.board_sort_by then m.knowledge
+        else Knowledge_board_store.set_board_sort sort m.knowledge
       in
       let knowledge =
-        match board_sort with
-        | Some sort_by when not (Wire_board.equal_board_sort sort_by m.knowledge.board_sort_by) ->
-            Knowledge_board_store.set_board_sort sort_by m.knowledge
-        | Some _ | None -> m.knowledge
+        match preview.board, config.saved_board_sort with
+        | Preference_writes.Saving previous, saved ->
+            (* The old value is still authoritative after a refused write.
+               If the server has no key, restore the pre-edit order. *)
+            apply_sort (Option.value saved ~default:previous)
+        | Local_choice, _ -> m.knowledge
+        | No_preview, Some sort
+          when not (Option.equal Wire_board.equal_board_sort (Some sort) m.config.saved_board_sort) ->
+            apply_sort sort
+        | No_preview, (Some _ | None) -> m.knowledge
       in
       let config =
         Config_store.sync_live_tui_values ~theme_preset ~lang

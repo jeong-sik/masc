@@ -34,7 +34,10 @@ let choose ~now choice m =
   if not (Rbac.can_admin next.auth_session) then
     show (Say.make ~ko:"이 세션에만 적용됩니다" ~en:"For this session only") { next with config }, []
   else
-    let preference_writes, send = Preference_writes.choose change config.preference_writes in
+    let preference_writes, send =
+      Preference_writes.choose ~theme:m.theme_preset ~lang:m.lang ~sort:m.knowledge.board_sort_by
+        change config.preference_writes
+    in
     let next = { next with config = { config with preference_writes } } in
     match send with
     | None -> show (Say.make ~ko:"저장 대기 중" ~en:"Queued to save") next, []

@@ -151,7 +151,7 @@ async def capture(air, now: float, *, tomorrow=False) -> Edition:
 # Only airtime credits describe what played. Do not recover a missing credit
 # from mutable search metadata or export private paths, requests or receipts.
 _AIR = """
-    SELECT s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill,
+    SELECT s.channel, s.kind, s.status, s.speaker_name, s.title, s.started_at, s.ends_at, s.station_fill, s.is_panel,
            CASE WHEN s.status='finished' AND s.ends_at<=:cut AND s.kind='voice'
                      AND s.duration>0 AND s.ends_at>=s.started_at+s.duration THEN s.text END words,
            c.artist, c.title song, t.source, t.url, s.track_id, p.category,
@@ -220,15 +220,15 @@ def ledger(db, edition: Edition, *, observed=None) -> tuple[list[dict], list[dic
 
 def _carry_in(db, edition):
     # Only the interval crosses the date boundary. Its words, song credit
-    # and start count stay on the day it began.
-    for channel in edition.station.channels:
-        row = db.execute(
-            """SELECT s.channel, s.kind, s.station_fill, s.started_at, s.ends_at, p.category
-                 FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
-                WHERE s.channel=? AND s.started_at<? AND s.status IN ('finished','playing','skipped')
-                ORDER BY s.started_at DESC LIMIT 1""", (channel, edition.start),
-        ).fetchone()
-        if row and row["ends_at"] > edition.start:
+    # and start count stay on the day it began. A clock correction can
+    # leave an earlier start extending beyond a later, shorter one.
+    for row in db.execute(
+        """SELECT s.channel, s.kind, s.station_fill, s.is_panel, s.started_at, s.ends_at, p.category
+             FROM segments s LEFT JOIN station_plays p ON p.segment_id=s.id
+            WHERE s.started_at<? AND s.ends_at>? AND s.status IN ('finished','playing','skipped')""",
+        (edition.start, edition.start),
+    ):
+        if row["channel"] in edition.station.channels:
             yield dict(row)
 
 
@@ -300,11 +300,6 @@ def _programme_notes(db, edition, home):
         versions.append((row["key"], version))
         programmes.append({**row, "note": note or {}, "version": version if note else None})
     return replace(edition, programmes=programmes), versions
-
-
-def _briefs(db, edition, home):
-    book, versions = _programme_notes(db, edition, home)
-    return replace(book, carry=tuple(_carry_in(db, edition))), versions
 
 
 def _load(path):
@@ -411,13 +406,14 @@ def publish(home: Path, database: Path, edition: Edition, *, current: bool, obse
     # after compression. A withdrawal can arrive while the page is rendering.
     for _ in range(2):
         with reader(database) as db:
-            book, versions = _briefs(db, edition, home)
+            book, versions = _programme_notes(db, edition, home)
+            book = replace(book, carry=tuple(_carry_in(db, edition)))
             signature = _signature(db, edition.day, edition.start, edition.end)
             air, reviews = ledger(db, edition, observed=observed)
         page: Publication = render(book, air, reviews, days)
         with reader(database) as db:
             if (signature[2] == _recalls(db, edition.start, edition.end)
-                    and versions == _briefs(db, edition, home)[1]):
+                    and versions == _programme_notes(db, edition, home)[1]):
                 break
     else:
         raise ValueError("Copy changed during publication")

@@ -801,6 +801,16 @@ separates assignments, newsroom leads, review time, completed conversations,
 aired copy, song starts and credited introductions. A gap in the station log
 cannot establish what a listener heard through the independent receiver.
 
+Use **송출 기록 공백** to find the longest continuous gaps in each programme,
+including readings. An announcement between two gaps separates them. Each
+card covers the elapsed part of the effective schedule and lists gaps of
+at least one second. The total and the ZIP's `unlogged.csv` include shorter
+joins. The CSV carries local dates, UTC offsets and the kinds of recordings
+on either side. A gap stops at the next start, programme end or observation
+time. The clock assigns end times at start and can adjust them on a cut.
+The report counts overlapping intervals once. **진행 공백** still groups
+announcements and uncovered time between presenter turns and regular songs.
+
 Choose **내일의 방송 준비실** or open `daily-studio/tomorrow.html` for the next
 local date. Review each channel's lineup, planned presenters, guest candidates
 and current production notes. The second tab lists hosted slots without a valid

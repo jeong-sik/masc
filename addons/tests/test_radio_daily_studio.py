@@ -1,6 +1,7 @@
 """Daily desk smoke tests use a real station database, a fake clock and no network."""
 import asyncio
 import csv
+from datetime import datetime
 from io import StringIO
 import json
 from pathlib import Path
@@ -230,13 +231,55 @@ class DailyTests(NewsDeskCase):
     async def test_intervals_separate_played_spots_from_unaccounted_time(self):
         self.enable()
         self.finish(self.start(text="질문 드릴게요."))
+        self.clock.advance(11.5)
         self.finish(self.start(kind=SegmentKind.SPOT, title="안내", speaker="station"))
-        self.clock.advance(25)
+        self.clock.advance(13.5)
         self.finish(self.start(text="다음은 신청곡입니다."))
+        self.clock.advance(.125)
         await self.refresh()
         gap, = [row for row in self.csv("intervals")[1:] if row[0] == "main" and row[2] == "18:10:08"]
         self.assertEqual([float(s) for s in gap[4:7]], [33, 8, 25])
         self.assertEqual(gap[3], "18:10:41")
+        # One break in the presenter's programme contains two distinct gaps.
+        # The other channel has its own schedule and never started.
+        self.assertEqual(self.unlogged("main"), [(0, 600, 600), (608, 619.5, 11.5),
+                                                 (627.5, 641, 13.5), (649, 649.125, .125)])
+        self.assertEqual(self.unlogged("lounge"), [(0, 649.125, 649.125)])
+
+    def unlogged(self, channel, start=None, day=None):
+        origin = self.slot["slot_start"] if start is None else start
+        return sorted((datetime.fromisoformat(row[2]).timestamp() - origin,
+                       datetime.fromisoformat(row[3]).timestamp() - origin, float(row[4]))
+                      for row in self.csv("unlogged", day)[1:] if row[0] == channel)
+
+    async def test_gaps_follow_the_union_after_a_clock_correction_and_an_immediate_skip(self):
+        self.enable()
+        self.finish(self.start(kind=SegmentKind.SPOT, speaker="station", seconds=30), 30)
+        self.clock.advance(-24)
+        self.finish(self.start(text="아직 방송국 안내와 시간이 겹칩니다."))
+        self.clock.advance(20)
+        cut = self.start(text="재생되지 않은 문장")
+        self.store.finish_segment(cut, SegmentStatus.SKIPPED, self.clock())
+        self.clock.advance(3)
+        self.start(text="지금 재생 중입니다.")
+        self.clock.advance(1)
+        await self.refresh()
+        self.assertEqual(self.unlogged("main"), [(0, 600, 600), (630, 637, 7)])
+        self.assertEqual(sum(float(r[6]) for r in self.csv("intervals") if r[0] == "main"), 607)
+
+    async def test_midnight_carries_the_furthest_end_without_counting_either_start_twice(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("start_hour = 18", "start_hour = 0"))
+        self.cfg.reload_strict()
+        midnight = self.cfg.station.broadcast_day(self.clock())[1]
+        self.clock.advance(midnight - self.clock() - 5)
+        self.finish(self.start(text="자정을 넘는 멘트입니다.", seconds=16), 16)
+        self.clock.advance(-14)
+        self.finish(self.start(kind=SegmentKind.SPOT, speaker="station"))
+        self.clock.advance(8)
+        today = await self.refresh()
+        self.assertEqual(self.unlogged("main", midnight, today.day), [(11, 13, 2)])
+        self.assertFalse(self.csv("air", today.day)[1:])
 
     async def test_damaged_yesterday_does_not_block_new_day(self):
         self.enable()
@@ -313,6 +356,7 @@ class DailyTests(NewsDeskCase):
                          [("18:00", "20:00", "먼저 진행한 회차"), ("20:00", "21:00", "변경된 회차")])
         self.assertEqual(main[1][-1], f"{planned_hour}:00")
         self.assertEqual(sum(float(r[4]) for r in self.csv("intervals") if r[0] == "main"), 3 * 3600)
+        self.assertEqual(self.unlogged("main"), [(0, 7200, 7200), (7200, 10800, 3600)])
 
     async def test_closure_waits_for_earlier_speech_across_a_midnight_clock_correction(self):
         self.enable()
@@ -840,7 +884,6 @@ class DailyTests(NewsDeskCase):
         self.assertNotIn("회수한 메모", preview.read_text())
 
     async def test_tomorrow_uses_the_following_local_day_after_the_autumn_clock_change(self):
-        from datetime import datetime
         self.enable()
         self.station.write_text(self.schedule.replace("Asia/Seoul", "America/New_York"))
         self.cfg.reload_strict()
@@ -852,8 +895,6 @@ class DailyTests(NewsDeskCase):
         self.assertIn("긴 일요일 다음 월요일", (self.output / "tomorrow.html").read_text())
 
     async def test_skipped_midnight_keeps_the_programme_hour_and_its_brief(self):
-        from datetime import datetime
-
         self.enable()
         self.station.write_text(self.schedule.replace("Asia/Seoul", "America/Santiago"))
         self.cfg.reload_strict()
@@ -873,13 +914,26 @@ class DailyTests(NewsDeskCase):
         self.station.write_text(self.schedule.replace("Asia/Seoul", "America/New_York"))
         self.cfg.reload_strict()
         # The clock changes twice in 2026. A local day is not always 86400 seconds.
-        from datetime import datetime
         for day, hours in (("2026-03-08", 23), ("2026-11-01", 25)):
             tz = self.cfg.station.tz()
             ts = datetime.fromisoformat(day + "T12:00:00").replace(tzinfo=tz).timestamp()
             edition = await daily_studio.capture(self.air, ts)
             self.assertEqual(edition.end - edition.start, hours * 3600)
             self.assertEqual(day, edition.day)
+
+    async def test_unlogged_time_distinguishes_both_occurrences_of_the_same_local_minute(self):
+        self.enable()
+        self.station.write_text(self.schedule.replace("Asia/Seoul", "America/New_York")
+                               .replace("start_hour = 18", "start_hour = 0"))
+        self.cfg.reload_strict()
+        first = datetime(2026, 11, 1, 1, 15, tzinfo=self.cfg.station.tz())
+        self.clock.now = first.timestamp()
+        self.finish(self.start(text="첫 번째 한 시입니다."))
+        self.clock.now = first.replace(fold=1).timestamp()
+        self.finish(self.start(text="다시 한 시입니다."))
+        today = await self.refresh()
+        self.assertEqual(self.unlogged("main", today.start, today.day),
+                         [(0, 4500, 4500), (4508, 8100, 3592)])
 
     def test_enabled_rejects_nonfinite_json_constants(self):
         for token in ("NaN", "Infinity", "-Infinity"):

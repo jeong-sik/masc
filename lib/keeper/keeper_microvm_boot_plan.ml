@@ -145,6 +145,10 @@ type invalid_plan =
       { path : string
       ; problem : socket_path_problem
       }
+  | Invalid_policy_socket of
+      { path : string
+      ; problem : socket_path_problem
+      }
   | Invalid_environment_key of string
   | Invalid_label_key of string
   | Reserved_plan_label of string
@@ -199,6 +203,11 @@ let plan_errors (plan : t) =
       (List.map (fun socket -> socket.host_path) plan.published_sockets)
   @ duplicate_errors (fun path -> Duplicate_published_socket path)
       (List.map (fun socket -> socket.guest_path) plan.published_sockets)
+  @ (match plan.network with
+     | Network_none | Network_inherit -> []
+     | Network_policy {socket} ->
+       List.map (fun problem -> Invalid_policy_socket {path = socket; problem})
+         (socket_path_problems ~limit:host_socket_path_limit socket))
   @ List.filter_map (fun key -> if valid_key key then None else Some (Invalid_environment_key key)) environment_keys
   @ List.filter_map (fun key -> if valid_key key then None else Some (Invalid_label_key key)) label_keys
   @ List.filter_map (fun key ->
@@ -219,6 +228,11 @@ let validate_boot ~plan ~lifecycle_labels ~execution_environment =
          if List.mem_assoc key plan.environment
          then Some (Execution_environment_collision key) else None) execution_environment)
 
+let socket_path_problem_message = function
+  | Not_absolute -> "is not absolute"
+  | Contains_colon -> "contains ':'"
+  | Too_long {bytes; limit} -> Printf.sprintf "is %d bytes, over %d" bytes limit
+
 let invalid_plan_message = function
   | Missing_executable -> "command requires a nonempty executable"
   | Duplicate_environment_key key -> Printf.sprintf "duplicate environment key %S" key
@@ -232,11 +246,9 @@ let invalid_plan_message = function
     "capabilities are given back only after drop_all_capabilities"
   | Duplicate_published_socket path -> Printf.sprintf "duplicate published socket path %S" path
   | Invalid_published_socket {path; problem} ->
-    Printf.sprintf "published socket path %S %s" path
-      (match problem with
-       | Not_absolute -> "is not absolute"
-       | Contains_colon -> "contains ':'"
-       | Too_long {bytes; limit} -> Printf.sprintf "is %d bytes, over %d" bytes limit)
+    Printf.sprintf "published socket path %S %s" path (socket_path_problem_message problem)
+  | Invalid_policy_socket {path; problem} ->
+    Printf.sprintf "policy socket path %S %s" path (socket_path_problem_message problem)
   | Invalid_environment_key key -> Printf.sprintf "invalid environment key %S" key
   | Invalid_label_key key -> Printf.sprintf "invalid label key %S" key
   | Reserved_plan_label key -> Printf.sprintf "reserved stable-plan label %S" key

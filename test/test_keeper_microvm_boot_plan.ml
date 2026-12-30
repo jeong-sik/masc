@@ -471,6 +471,8 @@ let test_duplicate_grants_are_refused () =
     ; Plan.Invalid_published_socket
         {path = long_host_path; problem = Plan.Too_long {bytes = 104; limit = 103}},
       {agent_plan with published_sockets = [{agent_socket with host_path = long_host_path}]}
+    ; Plan.Invalid_policy_socket {path = "/host/a:b.sock"; problem = Plan.Contains_colon},
+      {agent_plan with network = Plan.Network_policy {socket = "/host/a:b.sock"}}
     ; Plan.Duplicate_published_socket agent_socket.host_path,
       {agent_plan with published_sockets =
         [agent_socket; {agent_socket with guest_path = "/run/masc-agent/other.sock"}]}

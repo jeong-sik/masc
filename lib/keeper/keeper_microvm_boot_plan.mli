@@ -77,6 +77,10 @@ type invalid_plan =
       { path : string
       ; problem : socket_path_problem
       }
+  | Invalid_policy_socket of
+      { path : string
+      ; problem : socket_path_problem
+      }
   | Invalid_environment_key of string
   | Invalid_label_key of string
   | Reserved_plan_label of string

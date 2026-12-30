@@ -519,6 +519,20 @@ let test_the_network_policy_is_spelled_per_runtime () =
       (Astring.String.is_infix ~affix:"inherit" detail)
 ;;
 
+(* Neither runtime has a measured way to leave only the proxy reachable. A
+   guest booted anyway would run with a network its Keeper was told is
+   limited. *)
+let test_a_runtime_without_a_measured_policy_network_refuses_it () =
+  List.iter
+    (fun (name, backend) ->
+      match
+        Microvm.network_args_for backend ~dns:(Some "1.1.1.1") Profile.Network_policy
+      with
+      | Error (_ : string) -> ()
+      | Ok args -> Alcotest.failf "%s was handed %s" name (String.concat " " args))
+    [ "nerdctl", Backend.Nerdctl_kata; "msb", Backend.Microsandbox ]
+;;
+
 (* No runtime may emit a token another runtime's CLI rejects. Apple's and
    nerdctl's [--network] is exactly such a token for msb, so the closed mode
    is checked to be spelled differently rather than merely non-empty. *)
@@ -888,6 +902,8 @@ let () =
             `Quick test_the_shim_prefix_refuses_where_the_identity_cannot_be_named
         ; Alcotest.test_case "the network policy is spelled per runtime" `Quick
             test_the_network_policy_is_spelled_per_runtime
+        ; Alcotest.test_case "a runtime without a measured policy network refuses it" `Quick
+            test_a_runtime_without_a_measured_policy_network_refuses_it
         ; Alcotest.test_case "no runtime borrows another's network spelling"
             `Quick test_no_runtime_borrows_anothers_network_spelling
         ] )

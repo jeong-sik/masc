@@ -81,7 +81,8 @@ type client_stream =
   | Raw  (** as sent; a send-half-close ends them *)
   | Blocks
       (** in {!Exec_ssh_protocol.Relay.input_block_header_bytes} blocks; a
-          zero-length one ends them *)
+          zero-length one ends them, and a connection that is over before it
+          and before the end of the reply resets the one upstream *)
 
 module For_testing : sig
   val address_failed_to_answer : exn -> bool

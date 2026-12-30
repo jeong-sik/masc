@@ -346,12 +346,35 @@ let test_a_blocks_end_reaches_upstream_and_the_reply_still_arrives () =
         Eio.Resource.close server))
 ;;
 
-let test_a_client_gone_inside_a_block_ends_the_upload () =
-  with_block_tunnel (fun ~client ~reader:_ ~server ->
-    Eio.Flow.copy_string (String.sub (block (String.make 100 'x')) 0 12) client;
+(* Upstream must not take what came before the cut for a whole upload. *)
+let test_a_client_gone_before_its_end_resets_upstream () =
+  let whole = block (String.make 100 'x') in
+  List.iter
+    (fun (place, sent) ->
+      with_block_tunnel (fun ~client ~reader:_ ~server ->
+        Eio.Flow.copy_string sent client;
+        Eio.Resource.close client;
+        match Eio.Buf_read.(of_flow server ~max_size:4096 |> take_all) with
+        | received ->
+          failf "cut %s: upstream read an end after %d bytes" place (String.length received)
+        | exception Eio.Io _ -> ()))
+    [ "inside a block", String.sub whole 0 12
+    ; "inside a length", String.sub whole 0 1
+    ; "after a block", whole
+    ]
+;;
+
+(* The guest's relay stops at the end of the reply and sends no end of its own. *)
+let test_a_client_gone_after_the_reply_ends_upstream_normally () =
+  with_block_tunnel (fun ~client ~reader ~server ->
+    Eio.Flow.copy_string (block "request") client;
+    let received = Eio.Buf_read.of_flow server ~max_size:4096 in
+    check string "upstream reads the request" "request" (Eio.Buf_read.take 7 received);
+    Eio.Flow.copy_string "reply" server;
+    Eio.Flow.shutdown server `Send;
+    check string "the client has the whole reply" "reply" (Eio.Buf_read.take_all reader);
     Eio.Resource.close client;
-    check string "upstream gets what arrived, then the end" (String.make 10 'x')
-      Eio.Buf_read.(of_flow server ~max_size:4096 |> take_all))
+    check string "upstream reads an end and no reset" "" (Eio.Buf_read.take_all received))
 ;;
 
 let single_refusal = function
@@ -852,8 +875,10 @@ let () =
             test_an_admitted_request_tunnels_both_ways
         ; test_case "a block client's end reaches upstream and the reply still arrives" `Quick
             test_a_blocks_end_reaches_upstream_and_the_reply_still_arrives
-        ; test_case "a client gone inside a block ends the upload" `Quick
-            test_a_client_gone_inside_a_block_ends_the_upload
+        ; test_case "a client gone before its end resets upstream" `Quick
+            test_a_client_gone_before_its_end_resets_upstream
+        ; test_case "a client gone after the reply ends upstream normally" `Quick
+            test_a_client_gone_after_the_reply_ends_upstream_normally
         ] )
     ; ( "evidence"
       , [ test_case "every request produces one event naming its keeper" `Quick

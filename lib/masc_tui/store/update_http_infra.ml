@@ -394,26 +394,42 @@ let workspace_file ~now
       in
       ({ m with infra }, [])
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               let x =
-                 match scope with
-                 | Wire_infra.Ws_keeper keeper ->
-                     Infra_store.fail_file_peek ~keeper ~path ~failure:(settle_failed_read) x
-                 | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> x
-               in
-               if Wire_infra.equal_workspace_scope scope x.code.scope
-                  && Option.equal String.equal (Some path) x.code.active_file_path
-               then
-                 { x with
-                   code =
-                     { x.code with open_file = settle_failed_read x.code.open_file }
-                 }
-               else x)))
-        ~source:Health.Source_client_http ~ko:"파일 내용 조회" ~en:"File read"
-        err m
+      let matches_peek =
+        match scope, m.infra.file_peek with
+        | Wire_infra.Ws_keeper keeper, Some (r : Infra_store.file_peek_read) ->
+            String.equal r.peek_keeper keeper && String.equal r.peek_path path
+        | (Wire_infra.Ws_keeper _ | Wire_infra.Ws_project | Wire_infra.Ws_repo _),
+          (Some _ | None) ->
+            false
+      in
+      let matches_code =
+        Wire_infra.equal_workspace_scope scope m.infra.code.scope
+        && Option.equal String.equal (Some path) m.infra.code.active_file_path
+      in
+      if not (matches_peek || matches_code) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"파일 내용 조회" ~en:"File read" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 let x =
+                   match scope with
+                   | Wire_infra.Ws_keeper keeper ->
+                       Infra_store.fail_file_peek ~keeper ~path ~failure:(settle_failed_read) x
+                   | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> x
+                 in
+                 if Wire_infra.equal_workspace_scope scope x.code.scope
+                    && Option.equal String.equal (Some path) x.code.active_file_path
+                 then
+                   { x with
+                     code =
+                       { x.code with open_file = settle_failed_read x.code.open_file }
+                   }
+                 else x)))
+          ~source:Health.Source_client_http ~ko:"파일 내용 조회" ~en:"File read"
+          err m
 
 let git_branches ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -557,9 +573,10 @@ let lsp_question ~now
             Infra_store.apply_lsp_answer ~observed_at:now ~attempt answer m.infra;
         }
       , [] )
-  | Error _
+  | Error err
     when not (Infra_store.lsp_attempt_is_current attempt m.infra) ->
-      (m, [])
+      Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+        ~ko:"언어 서버 질문" ~en:"Language server question" err m
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
@@ -616,16 +633,18 @@ let git_diff ~now
         }
       , [] )
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               if not (Infra_store.git_diff_target_matches ~scope ~path x) then x
-               else
+      if not (Infra_store.git_diff_target_matches ~scope ~path m.infra) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Git diff 조회" ~en:"Git diff fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
                  {
                    x with
                    code =
                      { x.code with git_diff = settle_failed_read x.code.git_diff };
                  })))
-        ~source:Health.Source_client_http ~ko:"Git diff 조회"
-        ~en:"Git diff fetch" err m
+          ~source:Health.Source_client_http ~ko:"Git diff 조회"
+          ~en:"Git diff fetch" err m

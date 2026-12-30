@@ -2,6 +2,7 @@
 open Masc_tui_core
 
 val recipients :
+  now:Clock.Mono.t ->
   modal_submission_id:int ->
   (Masc_tui_protocol.Wire_board.Direct.preview, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

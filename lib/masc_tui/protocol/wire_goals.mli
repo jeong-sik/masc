@@ -103,8 +103,6 @@ type mcp_tool_ack = Accepted | Refused of string
 val decode_mcp_tool_call_ack : Yojson.Safe.t -> (mcp_tool_ack, string) result
 (** Distinguish a tool or JSON-RPC refusal from a malformed reply. *)
 
-val nonblank_opt : string option -> string option
-
 val map_graphql_goal : Planning_graphql_t.goal -> (goal, string) result
 
 val string_of_unavailable_reason : Planning_graphql_t.goal_unavailable_reason_kind -> string

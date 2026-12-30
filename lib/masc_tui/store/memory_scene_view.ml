@@ -136,28 +136,36 @@ let refused_before_dispatch m request (state : Work.scene_result) reason =
     | None -> None in
   update m request {state with phase = Work.Scene_error reason; shown = None; attempt} []
 
-let failed m request (state : Work.scene_result) error =
-  let stop phase = update m request {state with phase; shown = None} [] in
-  match error_code error with
-  | Some "scene_changed" ->
-      let m, _ = stop (Loading_scene Checking) in
-      refresh m
-  | Some "scene_moment_retired" when Option.is_some request.moment && not state.rebased_after_eviction ->
-      let m, _ = stop (Loading_scene Checking) in
-      read ~new_moment:true ~recover_eviction:true m
-  | Some "generation_outcome_unknown" -> stop Work.Uncertain_scene
-  | Some "provider_account_busy" ->
-      (* Admission refused the account call before the renderer could reserve it. *)
-      refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
-        ~en:"The image generation account is busy.")
-  | Some "generator_temporarily_unavailable" ->
-      refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 모델이 잠시 요청을 받을 수 없습니다."
-        ~en:"The image model is temporarily unable to take requests.")
-  | Some ("generator_unavailable" | "personal_generator_unavailable") ->
-      let phase = Work.Scene_error (Say.make ~ko:"사용할 수 있는 이미지 생성 모델이 없습니다."
-        ~en:"No image generation model is available.") in
-      update m {request with moment = None} {initial with phase} []
-  | Some _ | None -> stop (Work.Scene_error (Msg.http_error_summary error))
+let failed ~now ~ko ~en m request (state : Work.scene_result) error =
+  let next, cmds =
+    let stop phase = update m request {state with phase; shown = None} [] in
+    match error_code error with
+    | Some "scene_changed" ->
+        let m, _ = stop (Loading_scene Checking) in
+        refresh m
+    | Some "scene_moment_retired" when Option.is_some request.moment && not state.rebased_after_eviction ->
+        let m, _ = stop (Loading_scene Checking) in
+        read ~new_moment:true ~recover_eviction:true m
+    | Some "generation_outcome_unknown" -> stop Work.Uncertain_scene
+    | Some "provider_account_busy" ->
+        (* Admission refused the account call before the renderer could reserve it. *)
+        refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
+          ~en:"The image generation account is busy.")
+    | Some "generator_temporarily_unavailable" ->
+        refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 모델이 잠시 요청을 받을 수 없습니다."
+          ~en:"The image model is temporarily unable to take requests.")
+    | Some ("generator_unavailable" | "personal_generator_unavailable") ->
+        let phase = Work.Scene_error (Say.make ~ko:"사용할 수 있는 이미지 생성 모델이 없습니다."
+          ~en:"No image generation model is available.") in
+        update m {request with moment = None} {initial with phase} []
+    | Some _ | None -> stop (Work.Scene_error (Msg.http_error_summary error))
+  in
+  let next, inc_cmds =
+    Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+      ~context:(Say.make ~ko ~en) error next
+  in
+  let cmds = if Epoch.equal next.epoch m.epoch then cmds else [] in
+  (next, inc_cmds @ cmds)
 
 let waiting ~now m request (state : Work.scene_result) revision attempt =
   update m request {state with attempt = Some attempt;
@@ -167,18 +175,23 @@ let metadata ~now m request result =
   match current m request with
   | Some ({phase = Work.Loading_scene ((Checking | Rechecking _ | Drawing _) as stage); _} as state) ->
       (match result with
-       | Error error ->
+       | Error (Msg.Workspace_mismatch _ as err) ->
+           Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+             ~context:(Say.make ~ko:"기억 풍경 조회" ~en:"Memory scene fetch") err m
+       | Error ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as error) ->
            (match stage with
             | Drawing revision ->
                 (match error with
                  | Msg.Transport _ -> waiting ~now m request state revision (Submitted revision)
                  | Http_error _ when error_code error = Some "generation_in_progress" -> waiting ~now m request state revision (Competing revision)
-                 | Http_error _ | Decode_error _ | Workspace_mismatch _ -> failed m request state error)
-            | Checking | Rechecking _ | Fetching_image _ -> failed m request state error)
+                 | Http_error _ | Decode_error _ | Workspace_mismatch _ ->
+                     failed ~now ~ko:"기억 풍경 조회" ~en:"Memory scene fetch" m request state error)
+            | Checking | Rechecking _ | Fetching_image _ ->
+                failed ~now ~ko:"기억 풍경 조회" ~en:"Memory scene fetch" m request state error)
        | Ok Wire.Scene_empty -> update m {request with moment = None} {initial with phase = Empty_scene} []
        | Ok ((Scene_missing edition | Scene_working edition | Scene_ready edition | Scene_unknown edition) as reply) ->
            if Option.exists ((<>) edition.moment_ms) request.moment then
-             failed m request state (Msg.Decode_error "scene moment mismatch")
+             failed ~now ~ko:"기억 풍경 조회" ~en:"Memory scene fetch" m request state (Msg.Decode_error "scene moment mismatch")
            else
              let shown = match state.shown with
                | Some frame when String.equal frame.edition.source_revision edition.source_revision -> Some frame
@@ -235,13 +248,27 @@ let metadata ~now m request result =
                             ~en:"Permission to paint this memory is required")) []
                       | Drawing _ | Fetching_image _ -> advance Uncertain_scene []))
   | Some {phase = Loading_scene (Fetching_image _) | Painted_scene | Empty_scene
-          | Scene_error _ | Other_painter _ | Retryable_scene | Uncertain_scene; _} | None -> m, []
+          | Scene_error _ | Other_painter _ | Retryable_scene | Uncertain_scene; _} | None ->
+      (match result with
+       | Ok _ -> (m, [])
+       | Error err ->
+           Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+             ~ko:"기억 풍경 조회" ~en:"Memory scene fetch" err m)
 
-let image m request revision result =
+let image ~now m request revision result =
   match current m request with
   | Some ({phase = Work.Loading_scene (Fetching_image edition); _} as state) when String.equal revision edition.revision ->
       (match result with
        | Ok pixels -> update m request {state with phase = Painted_scene; shown = Some {edition; pixels}} []
-       | Error err -> failed m request state err)
+       | Error (Msg.Workspace_mismatch _ as err) ->
+           Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+             ~context:(Say.make ~ko:"기억 풍경 이미지 조회" ~en:"Memory scene image fetch") err m
+       | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) as err) ->
+           failed ~now ~ko:"기억 풍경 이미지 조회" ~en:"Memory scene image fetch" m request state err)
   | Some {phase = Loading_scene (Checking | Rechecking _ | Drawing _ | Fetching_image _)
-          | Painted_scene | Empty_scene | Scene_error _ | Other_painter _ | Retryable_scene | Uncertain_scene; _} | None -> m, []
+          | Painted_scene | Empty_scene | Scene_error _ | Other_painter _ | Retryable_scene | Uncertain_scene; _} | None ->
+      (match result with
+       | Ok _ -> (m, [])
+       | Error err ->
+           Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+             ~ko:"기억 풍경 이미지 조회" ~en:"Memory scene image fetch" err m)

@@ -256,13 +256,11 @@ let decode_chat_role json =
   | "request_failure" -> Ok Role_request_failure
   | other -> Error (Printf.sprintf "unknown role value %S" other)
 
+let json_nonblank_opt = function
+  | Some (`String s) -> nonblank_text s
+  | Some _ | None -> None
+
 let extract_history_thinking (json : Yojson.Safe.t) : history_thinking option =
-  let nonblank_opt = function
-    | Some (`String s) ->
-        let trimmed = String.trim s in
-        if String.equal trimmed "" then None else Some trimmed
-    | Some _ | None -> None
-  in
   let push_unique rev_acc s =
     if List.exists (String.equal s) rev_acc then rev_acc else s :: rev_acc
   in
@@ -271,13 +269,13 @@ let extract_history_thinking (json : Yojson.Safe.t) : history_thinking option =
       let rev_parts = ref [] in
       let redacted = ref false in
       let push s = rev_parts := push_unique !rev_parts s in
-      (match nonblank_opt (List.assoc_opt "thinking" fields) with
+      (match json_nonblank_opt (List.assoc_opt "thinking" fields) with
       | Some s -> push s
       | None -> (
-          match nonblank_opt (List.assoc_opt "reasoning" fields) with
+          match json_nonblank_opt (List.assoc_opt "reasoning" fields) with
           | Some s -> push s
           | None -> (
-              match nonblank_opt (List.assoc_opt "reasoning_content" fields) with
+              match json_nonblank_opt (List.assoc_opt "reasoning_content" fields) with
               | Some s -> push s
               | None -> ())));
       (match List.assoc_opt "blocks" fields with
@@ -290,7 +288,7 @@ let extract_history_thinking (json : Yojson.Safe.t) : history_thinking option =
                       match List.assoc_opt "redacted" bfields with
                       | Some (`Bool true) -> redacted := true
                       | Some (`Bool false) | None -> (
-                          match nonblank_opt (List.assoc_opt "content" bfields) with
+                          match json_nonblank_opt (List.assoc_opt "content" bfields) with
                           | Some s -> push s
                           | None -> ())
                       | Some _ -> ())
@@ -305,14 +303,14 @@ let extract_history_thinking (json : Yojson.Safe.t) : history_thinking option =
                                       match List.assoc_opt "content_withheld" sfields with
                                       | Some (`Bool true) -> redacted := true
                                       | Some (`Bool false) | None -> (
-                                          match nonblank_opt (List.assoc_opt "text" sfields) with
+                                          match json_nonblank_opt (List.assoc_opt "text" sfields) with
                                           | Some s -> push s
                                           | None -> ())
                                       | Some _ -> ())
                                   | Some (`String "reason") -> (
                                       match
-                                        nonblank_opt (List.assoc_opt "text" sfields),
-                                        nonblank_opt (List.assoc_opt "detail" sfields)
+                                        json_nonblank_opt (List.assoc_opt "text" sfields),
+                                        json_nonblank_opt (List.assoc_opt "detail" sfields)
                                       with
                                       | Some t, Some d -> push (t ^ "\n" ^ d)
                                       | Some t, None -> push t
@@ -442,12 +440,6 @@ let trace_tool_status_of_string raw =
   | _ -> None
 
 let extract_trace_tools (json : Yojson.Safe.t) : trace_tool_step list =
-  let nonblank_opt = function
-    | Some (`String s) ->
-        let trimmed = String.trim s in
-        if String.equal trimmed "" then None else Some trimmed
-    | Some _ | None -> None
-  in
   let payload_opt = function
     | None | Some `Null -> None
     | Some (`String s) ->
@@ -472,25 +464,25 @@ let extract_trace_tools (json : Yojson.Safe.t) : trace_tool_step list =
                               | `Assoc sfields -> (
                                   match List.assoc_opt "kind" sfields with
                                   | Some (`String "tool") -> (
-                                      match nonblank_opt (List.assoc_opt "name" sfields) with
+                                      match json_nonblank_opt (List.assoc_opt "name" sfields) with
                                       | None -> ()
                                       | Some name ->
                                           let tool_call_id =
                                             first_some
-                                              (nonblank_opt (List.assoc_opt "tool_call_id" sfields))
-                                              (nonblank_opt (List.assoc_opt "toolCallId" sfields))
+                                              (json_nonblank_opt (List.assoc_opt "tool_call_id" sfields))
+                                              (json_nonblank_opt (List.assoc_opt "toolCallId" sfields))
                                           in
                                           let execution_id =
                                             first_some
-                                              (nonblank_opt (List.assoc_opt "execution_id" sfields))
-                                              (nonblank_opt (List.assoc_opt "executionId" sfields))
+                                              (json_nonblank_opt (List.assoc_opt "execution_id" sfields))
+                                              (json_nonblank_opt (List.assoc_opt "executionId" sfields))
                                           in
                                           let status =
                                             Option.bind
-                                              (nonblank_opt (List.assoc_opt "status" sfields))
+                                              (json_nonblank_opt (List.assoc_opt "status" sfields))
                                               trace_tool_status_of_string
                                           in
-                                          let dur = nonblank_opt (List.assoc_opt "dur" sfields) in
+                                          let dur = json_nonblank_opt (List.assoc_opt "dur" sfields) in
                                           let args = payload_opt (List.assoc_opt "args" sfields) in
                                           let result = payload_opt (List.assoc_opt "result" sfields) in
                                           rev_steps :=

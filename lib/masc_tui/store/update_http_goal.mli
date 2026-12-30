@@ -2,9 +2,11 @@
 
     Each function takes the payload of one [Msg.http_reply] constructor and is
     named after it without the [Reply_] prefix. *)
+open Masc_tui_core
 open Masc_tui_protocol
 
 val goal_confirmation :
+  now:Clock.Mono.t ->
   goal_id:string ->
   (Wire_goal_confirmation.standing, Msg.http_error) result ->
   Model.t ->

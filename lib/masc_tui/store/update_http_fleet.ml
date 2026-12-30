@@ -113,7 +113,10 @@ let keepers_roster ~now ~(started_at : Clock.Mono.t)
       result)
     (m : Model.t) =
   match result with
-  | _ when not (Fleet_roster.current_roster_read ~started_at m.fleet) -> (m, [])
+  | Ok _ when not (Fleet_roster.current_roster_read ~started_at m.fleet) -> (m, [])
+  | Error err when not (Fleet_roster.current_roster_read ~started_at m.fleet) ->
+      Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+        ~ko:"Keeper 목록 조회" ~en:"Keepers roster fetch" err m
   | Ok (roster, extras, observer_instance_id) ->
       (match expected_keeper_observer m, observer_instance_id with
        | Some previous, Some observed when not (String.equal previous observed) ->
@@ -145,12 +148,18 @@ let keeper_row ~now ~keeper ~observer_instance_id ~(started_at : Clock.Mono.t)
        Msg.http_error)
       result)
     (m : Model.t) =
+  let stale =
+    not (Option.equal String.equal (Some observer_instance_id)
+           (Fleet_roster.roster_observer_instance_id m.fleet))
+    || Option.exists (fun current -> not (String.equal observer_instance_id current))
+         m.server_identity.observer_instance_id
+    || not (Fleet_roster.current_keeper_row_read ~keeper ~started_at m.fleet)
+  in
   match result with
-  | _ when not (Option.equal String.equal (Some observer_instance_id)
-                  (Fleet_roster.roster_observer_instance_id m.fleet))
-           || Option.exists (fun current -> not (String.equal observer_instance_id current))
-                m.server_identity.observer_instance_id -> (m, [])
-  | _ when not (Fleet_roster.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
+  | Ok _ when stale -> (m, [])
+  | Error err when stale ->
+      Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+        ~ko:"Keeper 행 조회" ~en:"Keeper row fetch" err m
   | Ok row ->
       roster_updated m (Fleet_roster.observe_keeper_row ~keeper ~started_at row m.fleet)
   | Error err ->
@@ -168,7 +177,10 @@ let keeper_turns ~now ~(started_at : Clock.Mono.t)
       result)
     (m : Model.t) =
   match result with
-  | _ when not (Fleet_turns.current_turns_scope ~started_at m.fleet) -> (m, [])
+  | Ok _ when not (Fleet_turns.current_turns_scope ~started_at m.fleet) -> (m, [])
+  | Error err when not (Fleet_turns.current_turns_scope ~started_at m.fleet) ->
+      Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+        ~ko:"Keeper 턴 상태 조회" ~en:"Keeper turns fetch" err m
   | Ok (rows, observer_instance_id) ->
       let expected =
         match expected_keeper_observer m with
@@ -270,18 +282,21 @@ let turn_interrupt ~now ~keeper ~(target : Cmd.keeper_turn_interrupt_target)
           ~context:(Say.make ~ko:"턴 중단 요청" ~en:"Turn interrupt")
           err m
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , inc_cmds
-        @ [
-            Cmd.Http_get
-              {
-                epoch = next.epoch;
-                req =
-                  Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None };
-              };
-            Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns };
-          ] )
+      (match err with
+      | Msg.Workspace_mismatch _ -> (next, inc_cmds)
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (Msg.http_error_summary err) next
+          , inc_cmds
+            @ [
+                Cmd.Http_get
+                  {
+                    epoch = next.epoch;
+                    req =
+                      Cmd.Get_chat_history { keeper; limit = Some 80; cursor = None };
+                  };
+                Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns };
+              ] ))
 
 let keeper_run_next ~now ~keeper (result : (Wire_keeper_control.priority_receipt, Msg.http_error) result) (m : Model.t) =
   let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in

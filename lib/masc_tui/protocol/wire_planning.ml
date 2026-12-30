@@ -92,7 +92,7 @@ let decode_planning_graphql json =
         Wire_goals.string_of_unavailable_reason u.Planning_graphql_t.reason
       in
       let field_s =
-        match Wire_goals.nonblank_opt u.Planning_graphql_t.field with
+        match Wire_common.nonblank_opt_str u.Planning_graphql_t.field with
         | Some f -> Printf.sprintf ", field=%s" f
         | None -> ""
       in

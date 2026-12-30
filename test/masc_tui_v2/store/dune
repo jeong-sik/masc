@@ -375,3 +375,14 @@
   masc_tui_store
   masc_tui_ui
   alcotest))
+
+(test
+ (name test_tui_ssot_round5)
+ (modules test_tui_ssot_round5)
+ (libraries
+  masc.keeper_portrait
+  masc_tui_core
+  masc_tui_protocol
+  masc_tui_store
+  yojson
+  alcotest))

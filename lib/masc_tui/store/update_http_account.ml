@@ -95,8 +95,12 @@ let auth_whoami ~now
 let auth_provider_accounts ~now
     (reply : int * (Wire_account.provider_accounts_snapshot, Msg.http_error) result) (m : Model.t) =
   match reply with
-  | generation, _ when generation <> m.account.provider_accounts_generation ->
+  | generation, Ok _ when generation <> m.account.provider_accounts_generation ->
       m, []
+  | generation, Error err when generation <> m.account.provider_accounts_generation ->
+      Update_reply_failure.stale_err_reply ~now
+        ~source:(Health.Source_runtime "provider_accounts")
+        ~ko:"내 계정 조회" ~en:"Your accounts fetch" err m
   | _, Ok snap ->
       ( {
           m with
@@ -133,8 +137,12 @@ let auth_provider_accounts ~now
 let auth_integrations ~now
     (reply : int * (Wire_account.person_integrations_snapshot, Msg.http_error) result) (m : Model.t) =
   match reply with
-  | generation, _ when generation <> m.account.integrations_generation ->
+  | generation, Ok _ when generation <> m.account.integrations_generation ->
       m, []
+  | generation, Error err when generation <> m.account.integrations_generation ->
+      Update_reply_failure.stale_err_reply ~now
+        ~source:(Health.Source_runtime "integrations")
+        ~ko:"연동 목록 조회" ~en:"Integrations fetch" err m
   | _, Ok snap ->
       ( {
           m with
@@ -171,7 +179,16 @@ let setup_account_verify ~now ~(request : Account_store.verification_request)
       Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved } ]
   in
   match decision with
-  | Account_store.Ignore -> m, []
+  | Account_store.Ignore ->
+      (match result with
+      | Ok _ -> m, []
+      | Error err ->
+          let provider_account_id = request.subject.provider_account_id in
+          Update_reply_failure.stale_err_reply ~now
+            ~source:(Health.Source_runtime "provider_verify")
+            ~ko:("계정 검증: " ^ provider_account_id)
+            ~en:("Check account: " ^ provider_account_id)
+            err m)
   | Account_store.Refresh -> m, refresh ()
   | Account_store.Present ->
     let provider_account_id = request.subject.provider_account_id in
@@ -213,9 +230,12 @@ let setup_account_verify ~now ~(request : Account_store.verification_request)
                  ~en:("Check account: " ^ provider_account_id))
             err m
         in
-        ( Model.with_toast ~now ~level:Model.Toast_error
-            (Msg.http_error_summary err) next
-        , cmds ))
+        (match err with
+        | Msg.Workspace_mismatch _ -> (next, cmds)
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+            ( Model.with_toast ~now ~level:Model.Toast_error
+                (Msg.http_error_summary err) next
+            , cmds )))
 
 let ma_setup_account_key_register ~now ~integration_id
     (result : (Wire_account.key_register_response, Msg.http_error) result) (m : Model.t) =
@@ -446,8 +466,12 @@ let setup_inventory ~now
 let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
     (result : (Wire_setup_login.setup_login_receipt, Msg.http_error) result) (m : Model.t) =
   match result with
-  | _ when not (setup_login_reply_is_current origin m.runtime) ->
+  | Ok _ when not (setup_login_reply_is_current origin m.runtime) ->
       (m, [])
+  | Error err when not (setup_login_reply_is_current origin m.runtime) ->
+      Update_reply_failure.stale_err_reply ~now
+        ~source:(Health.Source_runtime "setup_login")
+        ~ko:"계정 로그인" ~en:"Account login" err m
   | Ok receipt ->
       let runtime = Runtime_accounts_store.apply_setup_login_receipt receipt m.runtime in
       let login_status =
@@ -519,22 +543,33 @@ let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
           ~context:(Say.make ~ko:"계정 로그인" ~en:"Account login")
           err m
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Msg.http_error_summary err) next
-      , cmds )
+      (match err with
+      | Msg.Workspace_mismatch _ -> (next, cmds)
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (Msg.http_error_summary err) next
+          , cmds ))
 
 let setup_login_interrupted ~now ~attempt ~login_id
     ~(error : Msg.http_error) (m : Model.t) =
-  if not (Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime) then (m, [])
+  let context = Say.make ~ko:"계정 로그인 스트림 중단" ~en:"Account login stream interrupted" in
+  if not (Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime) then
+    Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_runtime "setup_login")
+      ~ko:context.ko ~en:context.en error m
   else
     let next = Update_session.close_setup_login_input ~login_id m in
-    if not (Runtime_accounts_store.is_setup_login ~login_id m.runtime) && next == m then (m, [])
+    if not (Runtime_accounts_store.is_setup_login ~login_id m.runtime) && next == m then
+      Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_runtime "setup_login")
+        ~ko:context.ko ~en:context.en error m
     else
       let runtime = Runtime_accounts_store.mark_setup_login_input_ready false next.runtime in
-      let context = Say.make ~ko:"계정 로그인 스트림 중단" ~en:"Account login stream interrupted" in
       let next, cmds =
         Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "setup_login")
           ~context error { next with runtime }
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
+      (match error with
+      | Msg.Workspace_mismatch _ -> (next, cmds)
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next
+          , cmds ))

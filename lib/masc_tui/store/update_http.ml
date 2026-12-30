@@ -1,7 +1,7 @@
 let apply_http_reply ~now (m : Model.t) reply =
   match reply with
   | Msg.Reply_discord_reply { request; workspace; result } ->
-      Update_http_chat.discord_reply ~request ~workspace result m
+      Update_http_chat.discord_reply ~now ~request ~workspace result m
   | Msg.Reply_auth_whoami result ->
       Update_http_account.auth_whoami ~now result m
   | Msg.Reply_auth_provider_accounts (generation, result) ->
@@ -77,9 +77,9 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_shop_receipts { target; generation; before_seq; result } ->
       Update_http_work.shop_receipts ~now ~target ~generation ~before_seq result m
   | Msg.Reply_memory_scene (request, result) -> Memory_scene_view.metadata ~now m request result
-  | Msg.Reply_memory_scene_image (request, revision, result) -> Memory_scene_view.image m request revision result
+  | Msg.Reply_memory_scene_image (request, revision, result) -> Memory_scene_view.image ~now m request revision result
   | Msg.Reply_machine_screen (subscription, result) ->
-      Update_http_lanes.machine_screen (subscription, result) m
+      Update_http_lanes.machine_screen ~now (subscription, result) m
   | Msg.Reply_keeper_items { target; generation; result } ->
       Update_http_work.keeper_items ~now ~target ~generation result m
   | Msg.Reply_candle_ledger result ->
@@ -262,7 +262,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_config_patch { submission; result } ->
       Update_http_settings.config_patch ~now ~submission result m
   | Msg.Reply_board_recipients { modal_submission_id; result } ->
-      Update_board_mutation.recipients ~modal_submission_id result m
+      Update_board_mutation.recipients ~now ~modal_submission_id result m
   | Msg.Reply_board_direct { modal_submission_id; result } ->
       Update_board_mutation.direct ~now ~modal_submission_id result m
   | Msg.Reply_board_create { modal_submission_id; result } ->
@@ -401,7 +401,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_goal_transition { goal_id; modal_submission_id; result } ->
       Update_action_ack.goal_transition ~now ~goal_id ~modal_submission_id result m
   | Msg.Reply_goal_confirmation { goal_id; result } ->
-      Update_http_goal.goal_confirmation ~goal_id result m
+      Update_http_goal.goal_confirmation ~now ~goal_id result m
   | Msg.Reply_lane_addon_declaration { source_path; read_id; result } ->
       Update_http_lanes.lane_addon_declaration ~now ~read_id ~source_path result m
   | Msg.Reply_lane_addon_declaration_saved { file_name; submission_id; result } ->

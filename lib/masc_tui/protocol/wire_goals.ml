@@ -75,12 +75,6 @@ let format_measure_float f =
     Printf.sprintf "%.0f" f
   else Printf.sprintf "%.6g" f
 
-let nonblank_opt = function
-  | None -> None
-  | Some s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then None else Some trimmed
-
 let require_nonblank_str field s =
   let trimmed = String.trim s in
   if String.equal trimmed "" then
@@ -146,7 +140,7 @@ let map_graphql_measure : Planning_graphql_t.goal_measure -> (string, string) re
 
 let map_graphql_criterion_review (cr : Planning_graphql_t.goal_criterion_review) =
   let first_note primary fallback =
-    match nonblank_opt primary with
+    match nonblank_opt_str primary with
     | Some s -> s
     | None -> fallback
   in
@@ -184,7 +178,7 @@ let map_graphql_proof (result : Planning_graphql_t.goal_verification_result) =
       | GoalCompletionIdle { idle = false } -> Proof_unreadable "ledger did not confirm idle"
       | GoalProofPending pending -> observed pending.request_id
       | GoalProofRefuted refused ->
-          (match nonblank_opt refused.reason with
+          (match nonblank_opt_str refused.reason with
            | Some reason -> observed ~refusal:reason refused.verdict.request_id
            | None -> Proof_unreadable "the refused proof names no reason")
       | GoalProofProven proof -> observed proof.verdict.request_id
@@ -235,7 +229,7 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
   let* title = require_nonblank_str "title" g.Planning_graphql_t.title in
   let* phase = map_graphql_goal_phase g.Planning_graphql_t.phase in
   let* measure = map_graphql_measure g.Planning_graphql_t.measure in
-  let criterion_revision = nonblank_opt (Some g.Planning_graphql_t.criterion_revision) in
+  let criterion_revision = nonblank_opt_str (Some g.Planning_graphql_t.criterion_revision) in
   let* procedure =
     require_nonblank_str "procedure" g.Planning_graphql_t.procedure
   in
@@ -246,18 +240,18 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
       title;
       phase;
       priority = g.Planning_graphql_t.priority;
-      due_date = nonblank_opt g.Planning_graphql_t.due_date;
+      due_date = nonblank_opt_str g.Planning_graphql_t.due_date;
       measure;
       measurement = map_measurement ~revision:criterion_revision g.measurement;
       procedure;
       criterion_revision;
       criterion_verdict =
         map_graphql_criterion_review g.Planning_graphql_t.criterion_review;
-      last_review_note = nonblank_opt g.Planning_graphql_t.last_review_note;
-      last_review_at = nonblank_opt g.Planning_graphql_t.last_review_at;
+      last_review_note = nonblank_opt_str g.Planning_graphql_t.last_review_note;
+      last_review_at = nonblank_opt_str g.Planning_graphql_t.last_review_at;
       proof = map_graphql_proof g.Planning_graphql_t.verification;
-      created_at = nonblank_opt (Some g.Planning_graphql_t.created_at);
-      updated_at = nonblank_opt (Some g.Planning_graphql_t.updated_at);
+      created_at = nonblank_opt_str (Some g.Planning_graphql_t.created_at);
+      updated_at = nonblank_opt_str (Some g.Planning_graphql_t.updated_at);
       linked_task_count = Observed.unreported;
     }
 

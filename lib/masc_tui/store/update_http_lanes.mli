@@ -7,6 +7,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 val machine_screen :
+  now:Clock.Mono.t ->
   (Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result) ->
   Model.t ->
   Model.t * Cmd.t list

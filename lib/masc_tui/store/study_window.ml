@@ -167,12 +167,19 @@ let receive_check ~now result (modal : Model.ask_modal) (m : Model.t) =
       { next with ask_modal; runtime = { next.runtime with study_session } }, cmds
 
 let receive ~now ~generation result (m : Model.t) =
+  let stale () =
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_runtime "study")
+          ~ko:"풀이 기록 조회" ~en:"Study results" err m
+  in
   let session = m.runtime.study_session in
-  if generation <> session.request.generation || session.read = Idle then m, []
+  if generation <> session.request.generation || session.read = Idle then stale ()
   else match m.ask_modal with
   | Some modal when recovery m = Checking -> receive_check ~now result modal m
-  | Some _ -> m, []
-  | None when not (active m) -> m, []
+  | Some _ -> stale ()
+  | None when not (active m) -> stale ()
   | None ->
     let next, cmds = apply m
       (Study_session.receive ~generation (Result.map_error failure result) session) in

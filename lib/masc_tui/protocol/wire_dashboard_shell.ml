@@ -53,12 +53,6 @@ let shell_nonneg_int ~field value =
     Error (Printf.sprintf "field %S must be >= 0, got %d" field value)
   else Ok value
 
-let shell_opt_nonblank = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let shell_opt_observed_int ~observed_at = function
   | None -> Observed.absent
   | Some n -> Observed.known ~observed_at n
@@ -160,8 +154,8 @@ let decode_dashboard_shell ~observed_at json =
   in
   let shell = root.Dashboard_shell_graphql_t.dashboard_shell in
   let* generated_at_ts = parse_rfc3339_unix shell.generated_at in
-  let project = shell_opt_nonblank (Some shell.status.project) in
-  let version = shell_opt_nonblank shell.status.version in
+  let project = nonblank_text shell.status.project in
+  let version = nonblank_opt_str shell.status.version in
   let* scorecard_24h =
     decode_dashboard_shell_scorecard ~observed_at shell.scorecard_24h
   in

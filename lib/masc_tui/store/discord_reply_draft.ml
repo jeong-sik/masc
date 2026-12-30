@@ -52,28 +52,29 @@ let discord_reply_fields attempt (modal : Model.inline_modal_state) =
    starts, so the reply waits for it. *)
 let attach_to_discord_reply ~now (m : Model.t) (modal : Model.inline_modal_state)
     ~name ~upload =
-  let started =
-    Option.bind (discord_reply_form m modal.kind) (fun (target, workspace) ->
-        Discord_reply_store.begin_upload ~epoch:m.epoch ~workspace target ~name
-          m.discord_replies)
-  in
-  match started with
-  | None ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Say.make ~ko:"지금은 이 답장에 파일을 붙일 수 없습니다"
-             ~en:"This reply takes no file now")
-          m
-      , [] )
-  | Some (discord_replies, upload_id) ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make
-             ~ko:(Printf.sprintf "첨부 업로드 중: %s…" name)
-             ~en:(Printf.sprintf "Uploading attachment: %s…" name))
-          { m with
-            discord_replies
-          ; inline_modal = Some { modal with error = None }
-          }
-      , [ upload (Cmd.Upload_for_discord_reply { upload_id }) ] )
+  Notice.if_allowed ~now Rbac.Workspace_write m (fun m ->
+    let started =
+      Option.bind (discord_reply_form m modal.kind) (fun (target, workspace) ->
+          Discord_reply_store.begin_upload ~epoch:m.epoch ~workspace target ~name
+            m.discord_replies)
+    in
+    match started with
+    | None ->
+        ( Model.with_toast ~now ~level:Model.Toast_warning
+            (Say.make ~ko:"지금은 이 답장에 파일을 붙일 수 없습니다"
+               ~en:"This reply takes no file now")
+            m
+        , [] )
+    | Some (discord_replies, upload_id) ->
+        ( Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make
+               ~ko:(Printf.sprintf "첨부 업로드 중: %s…" name)
+               ~en:(Printf.sprintf "Uploading attachment: %s…" name))
+            { m with
+              discord_replies
+            ; inline_modal = Some { modal with error = None }
+            }
+        , [ upload (Cmd.Upload_for_discord_reply { upload_id }) ] ))
 
 (* An upload fills only the form file that waits for it. When no file does, the
    result is dropped. *)

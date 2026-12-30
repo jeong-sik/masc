@@ -320,10 +320,6 @@ let decode_wiki_log_entry (row : Wiki_log_graphql_t.entry) =
   let* action = nonblank "action" row.action in
   let* revision = nonnegative "revision" row.revision in
   let* page = nonblank "page" row.page in
-  let present = function
-    | Some v when not (String.equal (String.trim v) "") -> Some v
-    | Some _ | None -> None
-  in
   Ok
     {
       idx;
@@ -331,8 +327,8 @@ let decode_wiki_log_entry (row : Wiki_log_graphql_t.entry) =
       action;
       revision;
       page;
-      author = present row.author;
-      note = present row.note;
+      author = Wire_common.nonblank_opt_str row.author;
+      note = Wire_common.nonblank_opt_str row.note;
     }
 
 let decode_wiki_log json =
@@ -522,12 +518,6 @@ let decode_wiki_lint_count_list ~what ~duplicates
   Ok counts
 
 let decode_wiki_lint_finding_row ~rows (row : Wiki_lint_graphql_t.finding) =
-  let blank_is_absent = function
-    | None -> None
-    | Some text ->
-        let trimmed = String.trim text in
-        if String.equal trimmed "" then None else Some trimmed
-  in
   let* subject =
     match String.trim row.subject with
     | "" -> Error (rows ^ "[].subject must not be blank")
@@ -537,12 +527,12 @@ let decode_wiki_lint_finding_row ~rows (row : Wiki_lint_graphql_t.finding) =
     {
       kind = wiki_lint_kind_of_graphql row.kind;
       subject;
-      page = blank_is_absent row.page;
-      file = blank_is_absent row.file;
+      page = Wire_common.nonblank_opt_str row.page;
+      file = Wire_common.nonblank_opt_str row.file;
       line = row.line;
-      target = blank_is_absent row.target;
-      form = blank_is_absent row.form;
-      reason = blank_is_absent row.reason;
+      target = Wire_common.nonblank_opt_str row.target;
+      form = Wire_common.nonblank_opt_str row.form;
+      reason = Wire_common.nonblank_opt_str row.reason;
       log_revision = row.log_revision;
       page_revision = row.page_revision;
       missing_revision = row.missing_revision;

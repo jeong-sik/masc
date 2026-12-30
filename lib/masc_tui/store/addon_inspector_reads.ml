@@ -129,33 +129,61 @@ let current (m : Model.t) started_at slot =
      | Observed.Absent | Observed.Unreported | Observed.Failed _
      | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ } -> false
 
-let settle ~now ~request result slot =
-  let answer = match result with
-    | Ok data -> Observed.answer ~observed_at:now data
-    | Error err -> Observed.answer_failed (Msg.read_failure ~request ~at:now err)
-  in
-  Observed.settle answer slot
-
 let impact ~now ~target ~started_at result (m : Model.t) =
   match m.runtime.addon_detail with
   | Some (Impact (held, slot))
     when m.runtime.addon_view = Installations && current m started_at slot
          && Wire_addon_impact.equal_target held target
-         && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime) ->
-      let request = Say.make ~ko:"설치 영향 조회" ~en:"Add-on impact" in
-      let addon_detail =
-        if Observed.noticed slot then None
-        else Some (Runtime_state.Impact (target, settle ~now ~request result slot))
-      in
-      { m with runtime = { m.runtime with addon_detail } }, []
-  | Some (Impact _ | Journal _) | None -> m, []
+         && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime) -> (
+      match result with
+      | Ok data ->
+          let addon_detail =
+            if Observed.noticed slot then None
+            else Some (Runtime_state.Impact (target, Observed.settle (Observed.answer ~observed_at:now data) slot))
+          in
+          ({ m with runtime = { m.runtime with addon_detail } }, [])
+      | Error err ->
+          Update_reply_failure.read_err_reply ~now
+            ~fail:(fun { settle_failed_read } (model : Model.t) ->
+              let addon_detail =
+                if Observed.noticed slot then None
+                else Some (Runtime_state.Impact (target, settle_failed_read slot))
+              in
+              { model with runtime = { model.runtime with addon_detail } })
+            ~source:(Health.Source_runtime "addon_impact")
+            ~ko:"설치 영향 조회" ~en:"Add-on impact" err m)
+  | Some (Impact _ | Journal _) | None -> (
+      match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now
+            ~source:(Health.Source_runtime "addon_impact")
+            ~ko:"설치 영향 조회" ~en:"Add-on impact" err m)
 
 let logs ~now ~target ~started_at result (m : Model.t) =
   match m.runtime.addon_detail with
   | Some (Journal (held, slot))
     when Rbac.is_allowed m.auth_session Rbac.Admin_only && current m started_at slot
-         && target = held && Runtime_addon_rows.log_target m.runtime = Some target ->
-      let request = Say.make ~ko:"설치별 로그 조회" ~en:"Installation logs" in
-      let addon_detail = Some (Runtime_state.Journal (target, settle ~now ~request result slot)) in
-      { m with runtime = { m.runtime with addon_detail } }, []
-  | Some (Impact _ | Journal _) | None -> m, []
+         && target = held && Runtime_addon_rows.log_target m.runtime = Some target -> (
+      match result with
+      | Ok data ->
+          let addon_detail =
+            Some (Runtime_state.Journal (target, Observed.settle (Observed.answer ~observed_at:now data) slot))
+          in
+          ({ m with runtime = { m.runtime with addon_detail } }, [])
+      | Error err ->
+          Update_reply_failure.read_err_reply ~now
+            ~fail:(fun { settle_failed_read } (model : Model.t) ->
+              let addon_detail =
+                Some (Runtime_state.Journal (target, settle_failed_read slot))
+              in
+              { model with runtime = { model.runtime with addon_detail } })
+            ~source:(Health.Source_runtime "addon_logs")
+            ~ko:"설치별 로그 조회" ~en:"Installation logs" err m)
+  | Some (Impact _ | Journal _) | None -> (
+      match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now
+            ~source:(Health.Source_runtime "addon_logs")
+            ~ko:"설치별 로그 조회" ~en:"Installation logs" err m)

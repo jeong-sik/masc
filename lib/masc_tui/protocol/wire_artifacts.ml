@@ -99,12 +99,8 @@ let artifact_extension = function
   | `Html -> ".html"
   | `Markdown -> ".md"
 
-let gql_artifact_nonblank_opt raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then None else Some trimmed
-
 let gql_artifact_require_nonblank ~field raw =
-  match gql_artifact_nonblank_opt raw with
+  match nonblank_text raw with
   | Some v -> Ok v
   | None -> Error (Printf.sprintf "field %S must not be blank" field)
 
@@ -151,7 +147,7 @@ let decode_gql_artifact_detail_summary
 let decode_gql_artifact_revision
     (row : Published_artifact_graphql_t.published_artifact_revision) =
   let* created_at_unix =
-    match gql_artifact_nonblank_opt row.rev_created_at with
+    match nonblank_text row.rev_created_at with
     | None -> Ok None
     | Some raw ->
         let* ts = parse_rfc3339_unix raw in
@@ -169,7 +165,7 @@ let decode_gql_artifact_revision
            row.rev_body.bytes)
   in
   let mime_type =
-    Option.value (gql_artifact_nonblank_opt row.rev_body.mime)
+    Option.value (nonblank_text row.rev_body.mime)
       ~default:"text/plain"
   in
   let format =
@@ -181,18 +177,18 @@ let decode_gql_artifact_revision
   Ok
     {
       revision = row.rev_revision;
-      title = Option.value (gql_artifact_nonblank_opt row.rev_title) ~default:"";
+      title = Option.value (nonblank_text row.rev_title) ~default:"";
       summary = row.rev_summary;
       format;
       author =
-        Option.value (gql_artifact_nonblank_opt row.rev_author) ~default:"";
+        Option.value (nonblank_text row.rev_author) ~default:"";
       created_at_unix;
       sha256;
       bytes = row.rev_body.bytes;
       mime_type;
       preview = Some row.rev_body.preview;
-      task_id = Option.bind row.task_id gql_artifact_nonblank_opt;
-      goal_id = Option.bind row.goal_id gql_artifact_nonblank_opt;
+      task_id = nonblank_opt_str row.task_id;
+      goal_id = nonblank_opt_str row.goal_id;
     }
 
 type 'a artifact_read = Artifact_loaded of 'a | Artifact_store_unavailable of string

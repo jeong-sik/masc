@@ -12,15 +12,11 @@ type vote = Recorded | Already_voted
 
 type deletion = Deleted | Persistence_pending | Decision_pending
 
-let nonblank value =
-  let text = String.trim value in
-  if String.equal text "" then None else Some text
-
 let published data =
   let* id = required_nonblank_string data "id" in
   let* _ = required_nonblank_string data "author" in
   let* unresolved = required_string_list data "unresolved" in
-  if List.exists (fun name -> Option.is_none (nonblank name)) unresolved then
+  if List.exists (fun name -> Option.is_none (nonblank_text name)) unresolved then
     Error "Invalid unresolved Board recipient"
   else Ok (Published { id; unresolved })
 
@@ -30,14 +26,14 @@ let post ~title ~body ~hearth ~attachment_ids json =
   let* () = require_string_value data "title" (String.trim title) in
   let* () = require_string_value data "body_sha256" (Agent_core_sha256.hex (String.trim body)) in
   let* received = optional_string_field data "hearth" in
-  let expected = Option.bind hearth nonblank |> Option.map String.lowercase_ascii in
+  let expected = nonblank_opt_str hearth |> Option.map String.lowercase_ascii in
   let* files =
     if has_field data "attachment_ids" then required_string_list data "attachment_ids"
     else Ok []
   in
   (* The server promotes each upload once, preserving the first occurrence. *)
   let expected_files =
-    List.filter_map nonblank attachment_ids
+    List.filter_map nonblank_text attachment_ids
     |> List.fold_left (fun seen id -> if List.mem id seen then seen else id :: seen) []
     |> List.rev
   in

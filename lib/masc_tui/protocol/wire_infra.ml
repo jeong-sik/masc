@@ -449,12 +449,6 @@ let sb_nonblank ?at ~field s =
     Error (Printf.sprintf "sandbox.%s must not be blank" (sb_field at field))
   else Ok trimmed
 
-let sb_nonblank_opt = function
-  | None -> None
-  | Some s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then None else Some trimmed
-
 let sb_nonneg_int ?at ~field n =
   if n >= 0 then Ok n
   else Error (Printf.sprintf "sandbox.%s must be non-negative: %d" (sb_field at field) n)
@@ -504,7 +498,7 @@ module Sandbox = struct
     | G.Pk_stale -> Ok (Probe_stale ts)
     | G.Pk_error ->
         let detail =
-          match sb_nonblank_opt ps.probe_error with
+          match nonblank_opt_str ps.probe_error with
           | Some d -> d
           | None -> "sandbox probe error"
         in
@@ -512,11 +506,11 @@ module Sandbox = struct
 
   let decode_socket = function
     | G.SandboxSocketPresent s ->
-        Ok (Socket_present { path_basename = sb_nonblank_opt (Some s.present_basename) })
+        Ok (Socket_present { path_basename = nonblank_text s.present_basename })
     | G.SandboxSocketAbsent s ->
-        Ok (Socket_absent { path_basename = sb_nonblank_opt (Some s.absent_basename) })
+        Ok (Socket_absent { path_basename = nonblank_text s.absent_basename })
     | G.SandboxSocketNonSocket s ->
-        Ok (Socket_non_socket { file_kind = sb_nonblank_opt (Some s.file_kind) })
+        Ok (Socket_non_socket { file_kind = nonblank_text s.file_kind })
     | G.SandboxSocketUnreadable s ->
         let _ : bool = s.unreadable in
         Ok (Socket_unreadable { detail = None })
@@ -533,14 +527,14 @@ module Sandbox = struct
           (Shim_mismatch
              {
                shim_identity;
-               server_identity = sb_nonblank_opt s.server_identity;
+               server_identity = nonblank_opt_str s.server_identity;
              })
     | G.SandboxShimUndeclared s ->
         let _ : bool = s.undeclared in
         Ok Shim_undeclared
     | G.SandboxShimUnavailable s ->
         let detail =
-          match sb_nonblank_opt (Some s.shim_detail) with
+          match nonblank_text s.shim_detail with
           | Some d -> d
           | None -> "unavailable"
         in
@@ -552,7 +546,7 @@ module Sandbox = struct
         Ok (Volume_declared name)
     | G.SandboxWorkVolumeInvalid v ->
         let detail =
-          match sb_nonblank_opt (Some v.vol_detail) with
+          match nonblank_text v.vol_detail with
           | Some d -> d
           | None -> "invalid volume"
         in
@@ -749,7 +743,7 @@ module Sandbox = struct
         keeper;
         backend;
         binding_state = u.binding_state;
-        remote_endpoint = sb_nonblank_opt u.remote_endpoint;
+        remote_endpoint = nonblank_opt_str u.remote_endpoint;
         metrics_24h;
       }
 
@@ -791,7 +785,7 @@ let decode_sandboxes_fleet_read ~observed_at json =
       Ok Sandboxes_fleet_pending
   | Sandboxes_graphql_t.SandboxFleetUnavailable u ->
       let message =
-        match sb_nonblank_opt (Some u.fleet_unavail_message) with
+        match nonblank_text u.fleet_unavail_message with
         | Some m -> m
         | None -> "sandboxes unavailable"
       in
@@ -927,7 +921,7 @@ let decode_keeper_sandbox_read ~observed_at json =
            { keeper = i.inv_keeper; message = i.inv_message })
   | Sandboxes_graphql_t.KeeperSandboxUnavailable u ->
       let message =
-        match sb_nonblank_opt (Some u.ks_unavail_message) with
+        match nonblank_text u.ks_unavail_message with
         | Some m -> m
         | None -> "keeper sandbox unavailable"
       in
@@ -1052,12 +1046,6 @@ let decode_repository (row : Repositories_graphql_t.repository) =
     if String.equal trimmed "" then Error (field ^ " must not be blank")
     else Ok trimmed
   in
-  let nonblank = function
-    | None -> None
-    | Some value ->
-        let trimmed = String.trim value in
-        if String.equal trimmed "" then None else Some trimmed
-  in
   let* id = require "repositoryId" row.repository_id in
   let* name = require "name" row.name in
   let* status =
@@ -1066,7 +1054,7 @@ let decode_repository (row : Repositories_graphql_t.repository) =
     | Repositories_graphql_t.PAUSED -> Ok Repo_paused
     | Repositories_graphql_t.CLONING -> Ok Repo_cloning
     | Repositories_graphql_t.ERROR -> (
-        match nonblank row.error_message with
+        match nonblank_opt_str row.error_message with
         | Some message -> Ok (Repo_error message)
         | None -> Error "status ERROR carries no errorMessage")
   in
@@ -1074,7 +1062,7 @@ let decode_repository (row : Repositories_graphql_t.repository) =
     {
       id;
       name;
-      codebase = nonblank row.codebase;
+      codebase = nonblank_opt_str row.codebase;
       url = row.url;
       resolved_local_path = row.resolved_local_path;
       default_branch = row.default_branch;
@@ -2200,13 +2188,6 @@ let pulls_token_file_error_text
   | CONTROL_CHARACTER -> "control_character"
   | JSON_DOCUMENT -> "json_document"
 
-(* A blank text carries nothing the screen can show. *)
-let nonblank_text (text : string) : string option =
-  if String.equal (String.trim text) "" then None else Some text
-
-let nonblank_text_opt (text : string option) : string option =
-  Option.bind text nonblank_text
-
 let decode_pull_row (row : Repository_pulls_graphql_t.pull_request) :
     (repository_pull_row, string) result =
   if String.equal (String.trim row.repo_slug) "" then
@@ -2220,9 +2201,9 @@ let decode_pull_row (row : Repository_pulls_graphql_t.pull_request) :
         checks = row.checks;
         review = row.review;
         mergeable = row.mergeable;
-        author = nonblank_text_opt row.author;
-        keeper = nonblank_text_opt row.keeper;
-        title = nonblank_text_opt row.title;
+        author = nonblank_opt_str row.author;
+        keeper = nonblank_opt_str row.keeper;
+        title = nonblank_opt_str row.title;
         head_review = row.head_review;
         head_approved = row.head_approved;
       }
@@ -2274,7 +2255,7 @@ let decode_repository_pulls_entry
     Ok
       {
         repository_id = entry.repository_id;
-        slug = nonblank_text_opt entry.slug;
+        slug = nonblank_opt_str entry.slug;
         state;
       }
 
@@ -2311,7 +2292,7 @@ let decode_repository_pulls json =
   Ok
     {
       reader_problem;
-      repositories_error = nonblank_text_opt pulls.repositories_error;
+      repositories_error = nonblank_opt_str pulls.repositories_error;
       entries;
     }
 

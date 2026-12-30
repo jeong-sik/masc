@@ -119,31 +119,34 @@ let apply_paste ~now (m : Model.t) text =
             }
           , [] )
         else
-          match Wire_attachment.resolve_local_media_file text with
-          | Some path ->
-              let keeper = Model.target_keeper_key m in
-              let drafts =
-                m.drafts
-                |> Drafts.set_active_keeper keeper
-                |> Drafts.set_focus true
-                |> Drafts.inc_uploading ~keeper
-              in
-              let fname = Filename.basename path in
-              ( Model.with_toast ~now ~level:Model.Toast_info
-                  (Say.make
-                     ~ko:(Printf.sprintf "첨부 업로드 중: %s…" fname)
-                     ~en:(Printf.sprintf "Uploading attachment: %s…" fname))
-                  { m with drafts }
-              , [
-                  Cmd.Upload_attachment_file
-                    {
-                      epoch = m.epoch;
-                      target = Cmd.Upload_for_keeper keeper;
-                      path;
-                    };
-                ] )
-          | None ->
-              let drafts =
-                m.drafts |> Drafts.set_focus true |> Drafts.insert_text text
-              in
-              ({ m with drafts }, [])
+          Notice.if_allowed ~now Rbac.Workspace_write m (fun m ->
+            if Model.is_personal_keepers_mode m then (m, [])
+            else
+              match Wire_attachment.resolve_local_media_file text with
+              | Some path ->
+                  let keeper = Model.target_keeper_key m in
+                  let drafts =
+                    m.drafts
+                    |> Drafts.set_active_keeper keeper
+                    |> Drafts.set_focus true
+                    |> Drafts.inc_uploading ~keeper
+                  in
+                  let fname = Filename.basename path in
+                  ( Model.with_toast ~now ~level:Model.Toast_info
+                      (Say.make
+                         ~ko:(Printf.sprintf "첨부 업로드 중: %s…" fname)
+                         ~en:(Printf.sprintf "Uploading attachment: %s…" fname))
+                      { m with drafts }
+                  , [
+                      Cmd.Upload_attachment_file
+                        {
+                          epoch = m.epoch;
+                          target = Cmd.Upload_for_keeper keeper;
+                          path;
+                        };
+                    ] )
+              | None ->
+                  let drafts =
+                    m.drafts |> Drafts.set_focus true |> Drafts.insert_text text
+                  in
+                  ({ m with drafts }, []))

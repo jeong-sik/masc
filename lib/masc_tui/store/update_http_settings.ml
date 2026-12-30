@@ -86,7 +86,10 @@ let config_schema ~now ~(target : Wire_config.config_target) ~(meta : (string * 
                  { x with schema = settle_failed_read x.schema })))
           ~source:Health.Source_client_http ~ko:"설정 스키마 조회"
           ~en:"Config schema fetch" err m
-      else (m, [])
+      else
+        Update_reply_failure.stale_err_reply ~now
+          ~source:Health.Source_client_http ~ko:"설정 스키마 조회"
+          ~en:"Config schema fetch" err m
 
 let invalid_field = function
   | Msg.Http_error { status = 422; api_error = Some { code; field; _ }; _ }
@@ -130,7 +133,11 @@ let config_patch ~now ~(submission : Cmd.config_submission)
   in
   let matches_current = same_draft && Config_store.equal_config_target target m.config.target in
   match result with
-  | Ok _ | Error _ when dry_run && not matches_current -> m, []
+  | Ok _ when dry_run && not matches_current -> m, []
+  | Error err when dry_run && not matches_current ->
+      let ctx = label (Say.make ~ko:"설정 미리보기" ~en:"Config dry-run") in
+      Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+        ~ko:ctx.ko ~en:ctx.en err m
   | Ok resp ->
       let config =
         if same_draft then Config_store.apply_patch_response ~target ~dry_run ~ops resp m.config
@@ -176,9 +183,12 @@ let config_patch ~now ~(submission : Cmd.config_submission)
                else Say.make ~ko:"설정 저장" ~en:"Config save"))
           err (focus_creation_error submission.patch field { m with config })
       in
-      ( Model.with_toast ~now ~level:Model.Toast_error
-          (label (Msg.http_error_summary err)) next
-      , cmds )
+      (match err with
+      | Msg.Workspace_mismatch _ -> (next, cmds)
+      | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+          ( Model.with_toast ~now ~level:Model.Toast_error
+              (label (Msg.http_error_summary err)) next
+          , cmds ))
 
 let skill_editor_sources ~now
     (result : (string list, Msg.http_error) result) (m : Model.t) =
@@ -415,7 +425,10 @@ let preset_detail ~now ~name
         | Some p -> String.equal p.name name
         | None -> Option.equal String.equal m.runtime.pending_preset_select (Some name)
       in
-      if not matches_selected then (m, [])
+      if not matches_selected then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:("프리셋 상세 조회: " ^ name)
+          ~en:("Preset detail fetch: " ^ name) err m
       else
         let clean_err =
           Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)

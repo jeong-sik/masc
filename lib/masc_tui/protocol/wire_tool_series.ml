@@ -46,12 +46,6 @@ type summary = {
   series : series;
 }
 
-let normalized_tool_filter = function
-  | Some t ->
-      let trimmed = String.trim t in
-      if String.equal trimmed "" then None else Some trimmed
-  | None -> None
-
 let path ~bucket ~since_hours ?tool () =
   let width =
     match bucket with
@@ -59,7 +53,7 @@ let path ~bucket ~since_hours ?tool () =
     | `Day -> Tool_series_summary_graphql_t.Width_day
   in
   Tool_series_summary_graphql_query.get_path ~bucket:width
-    ~since_hours:(max 1 since_hours) ~tool_name:(normalized_tool_filter tool)
+    ~since_hours:(max 1 since_hours) ~tool_name:(nonblank_opt_str tool)
 
 let valid_counts ~calls ~failures ~deferred =
   calls >= 0 && failures >= 0 && deferred >= 0 && deferred <= calls
@@ -171,7 +165,7 @@ let decode_graphql ~bucket_width ?tool_filter json =
         Error ("tool series GraphQL decode failed: " ^ msg)
     | root ->
         summary ~bucket_width ~utc_offset_min:0
-          ~tool_filter:(normalized_tool_filter tool_filter)
+          ~tool_filter:(nonblank_opt_str tool_filter)
           ~generated_at:root.tool_series.generated_at ~total:root.tool_series.total
           ~decode:Result.ok root.tool_series.buckets
 

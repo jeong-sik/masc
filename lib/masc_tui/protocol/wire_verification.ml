@@ -123,14 +123,6 @@ let nonblank_text ~what raw =
     Error (Printf.sprintf "verification request %s must not be blank" what)
   else Ok trimmed
 
-(* A blank text is no text: the server fills a field it has nothing to say
-   about with the empty string. *)
-let optional_text = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let decode_verification_request (r : Verification_requests_graphql_t.request) =
   let* request_id = nonblank_text ~what:"requestId" r.request_id in
   let* task_id = nonblank_text ~what:"taskId" r.task_id in
@@ -160,9 +152,9 @@ let decode_verification_request (r : Verification_requests_graphql_t.request) =
       required_artifacts = r.required_artifacts;
       submitted_evidence =
         submitted_evidence_of_graphql
-          ~error:(optional_text r.submitted_evidence_error)
+          ~error:(nonblank_opt_str r.submitted_evidence_error)
           r.submitted_evidence;
-      evidence_projection_error = optional_text r.evidence_projection_error;
+      evidence_projection_error = nonblank_opt_str r.evidence_projection_error;
       review_observation;
     }
 
@@ -199,12 +191,12 @@ let decode_verification_snapshot json =
   in
   let page = root.verification_requests in
   let backlog_issue =
-    match optional_text page.backlog_error with
+    match nonblank_opt_str page.backlog_error with
     | Some reason -> Some (Backlog_unreadable reason)
     | None ->
         Option.map
           (fun reason -> Backlog_recovered reason)
-          (optional_text page.backlog_recovery)
+          (nonblank_opt_str page.backlog_recovery)
   in
   let* requests =
     decode_list "requests" decode_verification_request page.requests
@@ -513,16 +505,8 @@ type verification_rocq = {
   updated_at : string;
 }
 
-(* A blank text is no text: the server fills a field it has nothing to say
-   about with the empty string. *)
-let evidence_optional_text = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let evidence_nonblank_text ~what raw =
-  match evidence_optional_text (Some raw) with
+  match Wire_common.nonblank_text raw with
   | Some text -> Ok text
   | None -> Error (Printf.sprintf "verification evidence %s must not be blank" what)
 
@@ -549,7 +533,7 @@ let unreadable_detail (u : Verification_evidence_graphql_t.evidence_unreadable) 
   | ( Code_missing | Code_not_regular_file | Code_outside_worker_playground
     | Code_invalid_utf8 | Code_symbolic_link | Code_changed_during_read
     | Code_read_error | Code_too_large | Code_storage_failed ), _, _ ->
-      evidence_optional_text u.detail
+      nonblank_opt_str u.detail
 
 (* What a reader needs to know before weighing the run's outcome. *)
 let submitted_files_line (c : Verification_evidence_graphql_t.evidence_check) =
@@ -574,14 +558,14 @@ let verification_evidence_item_of_graphql
       Verif_ev_stored_body { reference; bytes; sha256 }
   | VerificationEvidenceBinary { reference; bytes; sha256; format; body } ->
       Verif_ev_binary
-        { reference; bytes; sha256; format; body = evidence_optional_text body }
+        { reference; bytes; sha256; format; body = nonblank_opt_str body }
   | VerificationEvidenceCheck ({ reference; run; _ } as check) ->
       Verif_ev_check { reference; run; files = submitted_files_line check }
   | VerificationEvidenceCollaboration { reference; content; sha256 } ->
       Verif_ev_collab { reference; content; sha256 }
   | VerificationEvidenceUnreadable u ->
       Verif_ev_unreadable
-        { reference = evidence_optional_text (Some u.reference)
+        { reference = Wire_common.nonblank_text u.reference
         ; code = unreadable_code_word u.code
         ; detail = unreadable_detail u
         }
@@ -612,12 +596,12 @@ let decode_verification_evidence json =
     | VerificationEvidenceAvailable { items } ->
         (true, None, List.map verification_evidence_item_of_graphql items)
     | VerificationEvidenceUnavailable { reason } ->
-        (false, evidence_optional_text (Some reason), [])
+        (false, Wire_common.nonblank_text reason, [])
   in
   Ok
     { task_id
     ; verification_id
-    ; producer = evidence_optional_text evidence.producer
+    ; producer = nonblank_opt_str evidence.producer
     ; authority_kind =
         (match evidence.authority_kind with
          | Verification_evidence_graphql_t.Authority_system_llm_agent ->

@@ -163,12 +163,6 @@ let sched_nonblank ~field raw =
     Error (Printf.sprintf "field %S must not be blank" field)
   else Ok trimmed
 
-let sched_opt_nonblank = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let sched_nonneg_int ~field value =
   if value < 0 then
     Error (Printf.sprintf "field %S must not be negative" field)
@@ -213,7 +207,7 @@ let make_schedule_reaction ~prefix ~stage ~outcome ~turn_started_at
       turn_finished_at;
       acked_at;
       cancelled_at;
-      reason = sched_opt_nonblank reason;
+      reason = Wire_common.nonblank_opt_str reason;
     }
 
 let make_schedule_run ~prefix ~due_at ~started_at ~finished_at ~dispatch
@@ -266,7 +260,7 @@ let make_schedule_row ~prefix ~schedule_instance_id ~schedule_id ~status ~source
       requested_at = Some requested_at;
       created_at;
       edited_at;
-      scheduled_by = sched_opt_nonblank (Some scheduled_by_id);
+      scheduled_by = Wire_common.nonblank_opt_str (Some scheduled_by_id);
       payload_text;
       last_run;
       queue;
@@ -292,11 +286,11 @@ let make_schedule_row ~prefix ~schedule_instance_id ~schedule_id ~status ~source
       next_due_at_unix;
       recurrence_kind;
       recurrence_summary;
-      payload_kind = sched_opt_nonblank payload_kind;
+      payload_kind = Wire_common.nonblank_opt_str payload_kind;
       payload_support;
-      payload_target = sched_opt_nonblank payload_target;
-      payload_keeper_name = sched_opt_nonblank payload_keeper_name;
-      payload_summary = sched_opt_nonblank payload_summary;
+      payload_target = Wire_common.nonblank_opt_str payload_target;
+      payload_keeper_name = Wire_common.nonblank_opt_str payload_keeper_name;
+      payload_summary = Wire_common.nonblank_opt_str payload_summary;
       last_wake_unix;
       last_disposition;
       observation = Some observation;
@@ -433,7 +427,7 @@ let decode_page_schedule_wake
   make_schedule_run ~prefix:"scheduledAutomation.requests[].lastWake"
     ~due_at:w.due_at ~started_at:w.started_at ~finished_at:w.finished_at
     ~dispatch:
-      (page_wake_disposition ~error:(sched_opt_nonblank w.error) w.status)
+      (page_wake_disposition ~error:(Wire_common.nonblank_opt_str w.error) w.status)
     ~reaction
 
 let decode_page_schedule_row
@@ -510,7 +504,7 @@ let decode_schedule_page json =
       Ok
         {
           rows;
-          next_cursor = sched_opt_nonblank page.next_cursor;
+          next_cursor = Wire_common.nonblank_opt_str page.next_cursor;
           total = Some total;
           active = Some active;
           due = Some due;
@@ -668,7 +662,7 @@ let decode_detail_schedule_wake ~prefix
   make_schedule_run ~prefix ~due_at:w.due_at ~started_at:w.started_at
     ~finished_at:w.finished_at
     ~dispatch:
-      (detail_wake_disposition ~error:(sched_opt_nonblank w.error) w.status)
+      (detail_wake_disposition ~error:(Wire_common.nonblank_opt_str w.error) w.status)
     ~reaction
 
 let decode_detail_schedule_row

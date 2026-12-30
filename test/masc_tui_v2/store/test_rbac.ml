@@ -1767,6 +1767,236 @@ let test_slash_addon_status_rbac () =
     (Rbac.Denied Rbac.Requires_worker_or_admin)
     (Rbac_policy.decide_get Rbac.player_session req)
 
+let test_paste_and_upload_rbac_guards () =
+  let ctrl_v =
+    char_key ~mods:{ Keymap.Input.no_mods with ctrl = true } "v"
+  in
+  let has_upload_cmd cmds =
+    List.exists
+      (function
+        | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ -> true
+        | _ -> false)
+      cmds
+  in
+  let is_warning_toast (m : Model.t) =
+    match m.toast with
+    | Some { level = Model.Toast_warning; _ } -> true
+    | Some { level = Model.Toast_info | Model.Toast_success | Model.Toast_error; _ }
+    | None ->
+        false
+  in
+  let tmp_png = Filename.temp_file "masc_tui_rbac_paste_" ".png" in
+  Fun.protect
+    ~finally:(fun () -> if Sys.file_exists tmp_png then Sys.remove tmp_png)
+    (fun () ->
+      Out_channel.with_open_bin tmp_png (fun oc ->
+          Out_channel.output_string oc "\x89PNG\r\n\x1a\n");
+      let signed_out =
+        Rbac.Signed_out
+          {
+            auth_methods = Rbac.default_auth_methods;
+            reason = Rbac.Signed_out (Some "expired");
+          }
+      in
+      (* 1. Non-Workspace_write sessions cannot paste text, paste media files, or Ctrl+V *)
+      List.iter
+        (fun (label, session) ->
+          let m0 =
+            let base =
+              Model.initial ~auth_session:session ~cols:120 ~rows:36 ()
+            in
+            {
+              base with
+              nav = { base.nav with workspace = Nav.Keepers };
+              drafts = Drafts.set_active_keeper "alpha" base.drafts;
+            }
+          in
+          let m_img, cmds_img =
+            Update.step ~now:t0 m0 (Msg.Paste_text tmp_png)
+          in
+          Alcotest.(check bool) (label ^ ": media paste shows warning denial toast") true
+            (is_warning_toast m_img);
+          Alcotest.(check bool) (label ^ ": media paste emits no upload cmd") false
+            (has_upload_cmd cmds_img);
+          Alcotest.(check int) (label ^ ": media paste keeps uploading_count = 0") 0
+            (Drafts.draft_for ~keeper:"alpha" m_img.drafts).uploading_count;
+          Alcotest.(check bool) (label ^ ": media paste keeps drafts unfocused") false
+            (Drafts.is_focused m_img.drafts);
+
+          let m_txt, cmds_txt =
+            Update.step ~now:t0 m0 (Msg.Paste_text "unauthorized text")
+          in
+          Alcotest.(check bool) (label ^ ": plain paste shows warning denial toast") true
+            (is_warning_toast m_txt);
+          Alcotest.(check int) (label ^ ": plain paste emits 0 cmds") 0
+            (List.length cmds_txt);
+          Alcotest.(check bool) (label ^ ": plain paste keeps drafts unfocused") false
+            (Drafts.is_focused m_txt.drafts);
+          Alcotest.(check string) (label ^ ": plain paste leaves draft text empty") ""
+            (Drafts.draft_for ~keeper:"alpha" m_txt.drafts).text;
+
+          let m_focused = { m0 with drafts = Drafts.set_focus true m0.drafts } in
+          let m_cv, cmds_cv =
+            Update.step ~now:t0 m_focused (Msg.Key_event ctrl_v)
+          in
+          Alcotest.(check bool) (label ^ ": Ctrl+V shows warning denial toast") true
+            (is_warning_toast m_cv);
+          Alcotest.(check bool) (label ^ ": Ctrl+V emits no clipboard upload cmd") false
+            (has_upload_cmd cmds_cv);
+          Alcotest.(check int) (label ^ ": Ctrl+V keeps uploading_count = 0") 0
+            (Drafts.draft_for ~keeper:"alpha" m_cv.drafts).uploading_count)
+        [
+          ("player_session", Rbac.player_session);
+          ("signed_out", signed_out);
+          ("probing_health", Rbac.Probing_health);
+        ];
+
+      (* 2. Personal_keepers mode paste / Ctrl+V must not focus or mutate workspace draft *)
+      let m_personal =
+        let base =
+          Model.initial ~auth_session:Rbac.worker_session ~cols:120 ~rows:36 ()
+        in
+        {
+          base with
+          nav = { base.nav with workspace = Nav.Keepers };
+          fleet = { base.fleet with fleet_mode = Nav.Fleet_personal };
+          drafts = Drafts.set_active_keeper "alpha" base.drafts;
+        }
+      in
+      let m_pk_txt, cmds_pk_txt =
+        Update.step ~now:t0 m_personal (Msg.Paste_text "do not leak to fleet")
+      in
+      Alcotest.(check bool) "Personal_keepers plain paste keeps drafts unfocused" false
+        (Drafts.is_focused m_pk_txt.drafts);
+      Alcotest.(check string) "Personal_keepers plain paste leaves workspace draft empty" ""
+        (Drafts.draft_for ~keeper:"alpha" m_pk_txt.drafts).text;
+      Alcotest.(check int) "Personal_keepers plain paste emits 0 cmds" 0
+        (List.length cmds_pk_txt);
+      let m_pk_img, cmds_pk_img =
+        Update.step ~now:t0 m_personal (Msg.Paste_text tmp_png)
+      in
+      Alcotest.(check int) "Personal_keepers media paste keeps uploading_count = 0" 0
+        (Drafts.draft_for ~keeper:"alpha" m_pk_img.drafts).uploading_count;
+      Alcotest.(check bool) "Personal_keepers media paste emits no upload cmd" false
+        (has_upload_cmd cmds_pk_img);
+      let m_pk_cv, cmds_pk_cv =
+        Update.step ~now:t0
+          { m_personal with drafts = Drafts.set_focus true m_personal.drafts }
+          (Msg.Key_event ctrl_v)
+      in
+      Alcotest.(check int) "Personal_keepers Ctrl+V keeps uploading_count = 0" 0
+        (Drafts.draft_for ~keeper:"alpha" m_pk_cv.drafts).uploading_count;
+      Alcotest.(check bool) "Personal_keepers Ctrl+V emits no clipboard upload cmd" false
+        (has_upload_cmd cmds_pk_cv);
+
+      (* 3. Defensive modal upload guards after permission downgrade: Board_new_post & Discord_reply_form *)
+      let m_board_open, _ =
+        Nav_forms.open_inline_modal
+          (Model.initial ~auth_session:Rbac.worker_session ~cols:120 ~rows:36 ())
+          Nav.Board_new_post
+      in
+      let m_board_demoted =
+        { m_board_open with auth_session = Rbac.player_session }
+      in
+      let pending_board_uploads (m : Model.t) =
+        match m.inline_modal with
+        | Some { board_draft = Model.Workspace_post att; _ } ->
+            List.length att.pending_uploads
+        | Some { board_draft = Model.Direct_draft | Model.Direct_review _ | Model.Attachment_conflict _; _ }
+        | None ->
+            0
+      in
+      let m_b_paste, cmds_b_paste =
+        Update.step ~now:t0 m_board_demoted (Msg.Paste_text tmp_png)
+      in
+      Alcotest.(check bool) "demoted Board_new_post paste shows warning denial toast" true
+        (is_warning_toast m_b_paste);
+      Alcotest.(check int) "demoted Board_new_post paste leaves pending_uploads = 0" 0
+        (pending_board_uploads m_b_paste);
+      Alcotest.(check bool) "demoted Board_new_post paste emits no upload cmd" false
+        (has_upload_cmd cmds_b_paste);
+      let m_b_cv, cmds_b_cv =
+        Update.step ~now:t0 m_board_demoted (Msg.Key_event ctrl_v)
+      in
+      Alcotest.(check bool) "demoted Board_new_post Ctrl+V shows warning denial toast" true
+        (is_warning_toast m_b_cv);
+      Alcotest.(check int) "demoted Board_new_post Ctrl+V leaves pending_uploads = 0" 0
+        (pending_board_uploads m_b_cv);
+      Alcotest.(check bool) "demoted Board_new_post Ctrl+V emits no upload cmd" false
+        (has_upload_cmd cmds_b_cv);
+
+      let ws_id : Wire_common.workspace_identity =
+        {
+          instance_id = Some "inst-rbac";
+          base_path = "/tmp/ws-rbac";
+          masc_root = "/tmp/ws-rbac/.masc";
+          workspace_sha256 = None;
+        }
+      in
+      let d_ws : Wire_common.expected_workspace =
+        { base_path = ws_id.base_path; masc_root = ws_id.masc_root }
+      in
+      let d_target : Wire_discord_reply.target =
+        {
+          keeper = "alpha";
+          chat_id = "c-1";
+          origin =
+            {
+              guild_id = Some "g-1";
+              channel_id = "ch-1";
+              original_message_id = "m-1";
+            };
+        }
+      in
+      let d_kind =
+        Nav.Discord_reply_form
+          {
+            keeper = d_target.keeper;
+            chat_id = d_target.chat_id;
+            guild_id = d_target.origin.guild_id;
+            channel_id = d_target.origin.channel_id;
+            message_id = d_target.origin.original_message_id;
+            workspace_base_path = d_ws.base_path;
+            workspace_masc_root = d_ws.masc_root;
+          }
+      in
+      let m_discord_open, _ =
+        let base =
+          Model.initial ~auth_session:Rbac.worker_session ~cols:120 ~rows:36 ()
+        in
+        let base =
+          {
+            base with
+            server_identity = { base.server_identity with workspace = Some ws_id };
+            discord_replies =
+              Discord_reply_store.open_form ~epoch:base.epoch ~workspace:d_ws
+                d_target base.discord_replies;
+          }
+        in
+        Nav_forms.open_inline_modal base d_kind
+      in
+      let m_discord_demoted =
+        { m_discord_open with auth_session = Rbac.player_session }
+      in
+      let m_d_paste, cmds_d_paste =
+        Update.step ~now:t0 m_discord_demoted (Msg.Paste_text tmp_png)
+      in
+      Alcotest.(check bool) "demoted Discord_reply paste shows warning denial toast" true
+        (is_warning_toast m_d_paste);
+      Alcotest.(check int) "demoted Discord_reply paste adds 0 files" 0
+        (List.length (Discord_reply_draft.discord_reply_files m_d_paste d_kind));
+      Alcotest.(check bool) "demoted Discord_reply paste emits no upload cmd" false
+        (has_upload_cmd cmds_d_paste);
+      let m_d_cv, cmds_d_cv =
+        Update.step ~now:t0 m_discord_demoted (Msg.Key_event ctrl_v)
+      in
+      Alcotest.(check bool) "demoted Discord_reply Ctrl+V shows warning denial toast" true
+        (is_warning_toast m_d_cv);
+      Alcotest.(check int) "demoted Discord_reply Ctrl+V adds 0 files" 0
+        (List.length (Discord_reply_draft.discord_reply_files m_d_cv d_kind));
+      Alcotest.(check bool) "demoted Discord_reply Ctrl+V emits no upload cmd" false
+        (has_upload_cmd cmds_d_cv))
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1785,6 +2015,9 @@ let () =
             test_streams_and_d4_elevations;
           Alcotest.test_case "/addon status slash & GET RBAC (Workspace_read)"
             `Quick test_slash_addon_status_rbac;
+          Alcotest.test_case
+            "Paste, Ctrl+V, Personal_keepers, and modal upload RBAC guards"
+            `Quick test_paste_and_upload_rbac_guards;
         ] );
       ( "bootstrap_and_lifecycle"
       , [

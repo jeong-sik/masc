@@ -210,6 +210,4 @@ val encode_schedule_create : schedule_create_request -> Yojson.Safe.t
 
 val sched_nonblank : field:string -> string -> (string, string) result
 
-val sched_opt_nonblank : string option -> string option
-
 val sched_finite_float : field:string -> float -> (float, string) result

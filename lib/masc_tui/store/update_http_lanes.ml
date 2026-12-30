@@ -10,20 +10,59 @@ let addon_preview_matches_active (m : Model.t) manifest_path =
       String.equal cur manifest_path
   | Some (Wire_lane_addon_packages.Catalog_issue _) | None -> false
 
-let machine_screen (reply : Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result) (m : Model.t) =
+let machine_screen ~now (reply : Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, Msg.http_error) result) (m : Model.t) =
   match reply with
   | subscription, result ->
-      let runtime, read =
-        Runtime_addons_store.apply_machine_screen ~subscription
-          (Result.map_error Msg.http_error_detail result) m.runtime
+      let matches_view =
+        match m.runtime.machine_view with
+        | Some view ->
+            Wire_machine_stream.equal_subscription subscription view.Runtime_state.subscription
+        | None -> false
       in
-      if runtime == m.runtime then (m, [])
+      if not matches_view then
+        match result with
+        | Ok _ -> (m, [])
+        | Error err ->
+            Update_reply_failure.stale_err_reply ~now
+              ~source:(Health.Source_runtime "machine_screen")
+              ~ko:"머신 화면 조회" ~en:"Machine screen fetch" err m
       else
-        ( { m with runtime },
-          match read with
-          | Some subscription ->
-              [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_machine_screen subscription } ]
-          | None -> [] )
+        match result with
+        | Ok _ ->
+            let runtime, read =
+              Runtime_addons_store.apply_machine_screen ~subscription
+                (Result.map_error Msg.http_error_detail result) m.runtime
+            in
+            let cmds =
+              match read with
+              | Some subscription ->
+                  [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_machine_screen subscription } ]
+              | None -> []
+            in
+            ({ m with runtime }, cmds)
+        | Error (Msg.Workspace_mismatch _ as err) ->
+            Update_incident.record_http_incident ~now
+              ~source:(Health.Source_runtime "machine_screen")
+              ~context:(Say.make ~ko:"머신 화면 조회" ~en:"Machine screen fetch")
+              err m
+        | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) as err) ->
+            let runtime, read =
+              Runtime_addons_store.apply_machine_screen ~subscription
+                (Error (Msg.http_error_detail err)) m.runtime
+            in
+            let next, inc_cmds =
+              Update_incident.record_http_incident ~now
+                ~source:(Health.Source_runtime "machine_screen")
+                ~context:(Say.make ~ko:"머신 화면 조회" ~en:"Machine screen fetch")
+                err { m with runtime }
+            in
+            let read_cmds =
+              match read with
+              | Some subscription when Epoch.equal next.epoch m.epoch ->
+                  [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_machine_screen subscription } ]
+              | Some _ | None -> []
+            in
+            (next, inc_cmds @ read_cmds)
 
 let connectors ~now
     (result : (Wire_connectors.connector_row list, Msg.http_error) result) (m : Model.t) =
@@ -87,7 +126,13 @@ let browser_tabs ~now ~client_id ~generation
     | Some cl -> String.equal cl.client_id client_id
     | None -> false
   in
-  if not (selected && Option.exists (Int.equal generation) pending) then m, []
+  if not (selected && Option.exists (Int.equal generation) pending) then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_runtime "browser_tabs")
+          ~ko:"브라우저 탭 목록 조회" ~en:"Browser tabs fetch" err m
   else
     match result with
     | Ok resp ->
@@ -102,16 +147,22 @@ let browser_tabs ~now ~client_id ~generation
           | Msg.Http_error { status; _ } -> status >= 500 || status = 429
           | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
         in
-        let runtime =
-          Runtime_browser_store.mark_browser_tabs_failed ~at:now ~client_id
-            ~reason:(Msg.http_error_detail err) ~retryable m.runtime
-        in
-        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "browser_tabs")
-          ~context:(Say.make ~ko:"브라우저 탭 목록 조회" ~en:"Browser tabs fetch")
-          err { m with runtime }
+        Update_reply_failure.err_reply ~now
+          ~fail:
+            (on_runtime
+               (Runtime_browser_store.mark_browser_tabs_failed ~at:now ~client_id
+                  ~reason:(Msg.http_error_detail err) ~retryable))
+          ~source:(Health.Source_runtime "browser_tabs")
+          ~ko:"브라우저 탭 목록 조회" ~en:"Browser tabs fetch" err m
 
 let addon_history ~now result (m : Model.t) =
-  if Runtime_state.without_logs m.runtime.addon_view <> History || not (Addon_inspector_reads.visible m) then m, []
+  if Runtime_state.without_logs m.runtime.addon_view <> History || not (Addon_inspector_reads.visible m) then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_runtime "addon_history")
+          ~ko:"Add-on 지난 실행 조회" ~en:"Add-on history" err m
   else
     match result with
     | Ok snap ->
@@ -470,22 +521,27 @@ let lane_addon_declaration ~now ~read_id ~source_path
           }
         , [] )
   | Error err ->
-      let runtime =
-        if current then { m.runtime with pending_addon_decl_path = None }
-        else m.runtime
-      in
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
-          ~context:
-            (Say.make ~ko:("Add-on 선언 읽기: " ^ source_path)
-               ~en:("Read addon declaration: " ^ source_path))
-          err { m with runtime }
-      in
-      if current then
-        ( Model.with_toast ~now ~level:Model.Toast_error
-            (Msg.http_error_summary err) next
-        , cmds )
-      else (next, cmds)
+      if not current then
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_runtime "addons")
+          ~ko:("Add-on 선언 읽기: " ^ source_path)
+          ~en:("Read addon declaration: " ^ source_path)
+          err m
+      else
+        let next, cmds =
+          Update_reply_failure.err_reply ~now
+            ~fail:(on_runtime (fun rt -> { rt with pending_addon_decl_path = None }))
+            ~source:(Health.Source_runtime "addons")
+            ~ko:("Add-on 선언 읽기: " ^ source_path)
+            ~en:("Read addon declaration: " ^ source_path)
+            err m
+        in
+        (match err with
+        | Msg.Workspace_mismatch _ -> (next, cmds)
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
+            ( Model.with_toast ~now ~level:Model.Toast_error
+                (Msg.http_error_summary err) next
+            , cmds ))
 
 let lane_addon_slice ~now
     (result : (Wire_lane_addons.addon_slice_snapshot, Msg.http_error) result) (m : Model.t) =

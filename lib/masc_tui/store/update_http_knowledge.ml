@@ -10,7 +10,13 @@ let shows_filter filter (m : Model.t) =
 let board_feed ~now ~filter
     (result : (Wire_board.board_feed, Msg.http_error) result)
     (m : Model.t) =
-  if not (shows_filter filter m) then (m, []) else
+  if not (shows_filter filter m) then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Board 피드 조회" ~en:"Board feed fetch" err m
+  else
   match result with
   | Ok feed ->
       let next0 =
@@ -80,7 +86,13 @@ let board_thread ~now
       Knowledge_board_store.board_detail_post_id m.knowledge
     else Knowledge_state.active_thread_id m.knowledge
   in
-  if not (Option.equal String.equal expected (Some post_id)) then (m, []) else
+  if not (Option.equal String.equal expected (Some post_id)) then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Board 스레드 조회" ~en:"Board thread fetch" err m
+  else
   let result =
     match result with
     | Ok (tp, _) when not (String.equal post_id tp.Wire_board.id) ->
@@ -274,7 +286,9 @@ let wiki_search ~now
         || Option.is_some
              (Knowledge_documents_store.wiki_search_matching_query m.knowledge)
       in
-      if already_has_fresh_match then (m, [])
+      if already_has_fresh_match then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Wiki 검색" ~en:"Wiki search" err m
       else
         Update_reply_failure.read_err_reply ~now
           ~fail:
@@ -356,15 +370,17 @@ let artifacts ~now
       in
       (next, detail_cmds)
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_state.t) ->
-               if generation = x.artifact_list_generation then
-                 { x with artifacts = settle_failed_read x.artifacts }
-               else x)))
-        ~source:Health.Source_client_http ~ko:"산출물 목록 조회"
-        ~en:"Artifacts fetch" err m
+      if generation <> m.knowledge.artifact_list_generation then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"산출물 목록 조회" ~en:"Artifacts fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_knowledge (fun (x : Knowledge_state.t) ->
+                 { x with artifacts = settle_failed_read x.artifacts })))
+          ~source:Health.Source_client_http ~ko:"산출물 목록 조회"
+          ~en:"Artifacts fetch" err m
 
 let artifact_detail ~now ~(id : string) ~requested_at
     (result : (Wire_artifacts.published_artifact_detail, Msg.http_error) result)
@@ -393,14 +409,18 @@ let artifact_detail ~now ~(id : string) ~requested_at
           else Knowledge_documents_store.apply_earlier_artifact_body
         in
         ({ m with knowledge = apply ~observed_at:now detail m.knowledge }, [])
-  | Error _ when not can_refresh_share -> (m, [])
+  | Error err when not can_refresh_share ->
+      Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+        ~ko:"산출물 본문 조회" ~en:"Artifact detail fetch" err m
   | Error err ->
       let matches_active =
         match Knowledge_documents_store.selected_artifact m.knowledge with
         | Some sel -> String.equal sel.id id
         | None -> false
       in
-      if not matches_active then (m, [])
+      if not matches_active then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"산출물 본문 조회" ~en:"Artifact detail fetch" err m
       else
         let retryable =
           match err with
@@ -408,13 +428,13 @@ let artifact_detail ~now ~(id : string) ~requested_at
           | Msg.Http_error { status; _ } -> status >= 500 || status = 429
           | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
         in
-        let knowledge =
-          Knowledge_documents_store.mark_artifact_detail_failed ~target:id ~at:now
-            ~reason:(Msg.http_error_detail err) ~retryable m.knowledge
-        in
-        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-          ~context:(Say.make ~ko:"산출물 본문 조회" ~en:"Artifact detail fetch")
-          err { m with knowledge }
+        Update_reply_failure.err_reply ~now
+          ~fail:
+            (on_knowledge
+               (Knowledge_documents_store.mark_artifact_detail_failed ~target:id
+                  ~at:now ~reason:(Msg.http_error_detail err) ~retryable))
+          ~source:Health.Source_client_http ~ko:"산출물 본문 조회"
+          ~en:"Artifact detail fetch" err m
 
 let artifact_checks ~now
     (result : (Wire_artifacts.artifact_check_listing, Msg.http_error) result)

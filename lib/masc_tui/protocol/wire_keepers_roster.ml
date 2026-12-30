@@ -205,7 +205,7 @@ let decode_gql_context_reading ~observed_at
         decode_gql_optional_finite_float ~field:"contextRatio" ctx.context_ratio
       in
       let* measured_at_unix =
-        match Option.bind ctx.observed_at gql_nonblank_opt with
+        match Option.bind ctx.observed_at nonblank_text with
         | None -> Ok None
         | Some ts_raw ->
             let* ts = parse_rfc3339_unix ts_raw in
@@ -243,7 +243,7 @@ let decode_gql_context_reading ~observed_at
 
 let keeper_runtime_of_gql (row : Keepers_roster_graphql_t.keeper_roster_ready) =
   match
-    ( Option.bind row.runtime_id gql_nonblank_opt
+    ( Option.bind row.runtime_id nonblank_text
     , row.runtime_path_rest.path_rest_status )
   with
   | Some runtime_id, _ -> Runs_on runtime_id
@@ -254,7 +254,7 @@ let keeper_runtime_of_gql (row : Keepers_roster_graphql_t.keeper_roster_ready) =
 
 let decode_gql_keeper_summary ~observed_at ~name
     (row : Keepers_roster_graphql_t.keeper_roster_ready) =
-  let group = Option.bind row.group gql_nonblank_opt in
+  let group = Option.bind row.group nonblank_text in
   let* base_health =
     match keeper_health_of_string row.health with
     | Some h -> Ok h
@@ -332,7 +332,7 @@ let parse_candle_balance_milli_opt raw_opt =
 let member_extras (member : Keepers_roster_graphql_t.keeper_roster_member) =
   let* name = gql_require_nonblank ~field:"name" member.member_name in
   let profile (meta : Keepers_roster_graphql_t.keeper_brief_meta) =
-    Option.map sandbox_profile_of_string (gql_nonblank_opt meta.sandbox_profile)
+    Option.map sandbox_profile_of_string (nonblank_text meta.sandbox_profile)
   in
   let fields ?sandbox_profile ?pulse ?diagnostics balance =
     Ok (name, { sandbox_profile; balance_milli = parse_candle_balance_milli_opt balance;
@@ -364,7 +364,7 @@ let decode_gql_roster_member ~observed_at
              {
                name;
                requirements;
-               boot_refusal = Option.bind d.declared_boot_refusal gql_nonblank_opt;
+               boot_refusal = Option.bind d.declared_boot_refusal nonblank_text;
              })
     | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
         Ok
@@ -468,7 +468,7 @@ let decode_keepers_roster_snapshot ~observed_at json =
   Ok
     ( roster_of_rows rows,
       Result.to_option (roster_extras page extras),
-      gql_nonblank_opt page.observer_instance_id )
+      nonblank_text page.observer_instance_id )
 
 let decode_keepers_roster ~observed_at json =
   let* roster, _, _ = decode_keepers_roster_snapshot ~observed_at json in
@@ -477,7 +477,7 @@ let decode_keepers_roster ~observed_at json =
 let roster_observer_instance_id json =
   match decode_keepers_roster_root json with
   | Ok root ->
-      gql_nonblank_opt
+      nonblank_text
         root.Keepers_roster_graphql_t.keepers.observer_instance_id
   | Error _ -> None
 
@@ -488,7 +488,7 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
     gql_require_nonblank ~field:"observerInstanceId" page.observer_instance_id
   in
   let* name =
-    match Option.bind page.page_name gql_nonblank_opt with
+    match Option.bind page.page_name nonblank_text with
     | Some n -> Ok n
     | None -> Error "field \"name\" must not be blank"
   in

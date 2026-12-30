@@ -576,7 +576,7 @@ let decode_gql_open_activity = function
         gql_require_finite_float ~field:"sinceUnix" t.tool_since_unix
       in
       let* name = gql_require_nonblank ~field:"name" t.tool_name in
-      let tool_use_id = Option.bind t.tool_use_id gql_nonblank_opt in
+      let tool_use_id = Option.bind t.tool_use_id nonblank_text in
       let stage =
         match t.tool_stage with
         | Keeper_turns_graphql_t.Stage_requested -> Tool_requested
@@ -593,7 +593,7 @@ let decode_gql_open_activity = function
           t.tool_cohort
       in
       let* reach =
-        match Option.bind t.tool_reach gql_nonblank_opt with
+        match Option.bind t.tool_reach nonblank_text with
         | None -> Ok None
         | Some raw -> (
             match turn_tool_reach_of_string raw with
@@ -632,7 +632,7 @@ let decode_gql_turn_preview (p : Keeper_turns_graphql_t.keeper_turn_preview) =
     Option.map
       (fun (w : Keeper_turns_graphql_t.keeper_turn_work_context) ->
         {
-          task_id = Option.bind w.work_task_id gql_nonblank_opt;
+          task_id = Option.bind w.work_task_id nonblank_text;
           start_reasons = List.map start_reason_of_string w.start_reasons;
         })
       p.work_context
@@ -645,8 +645,8 @@ let decode_gql_turn_preview (p : Keeper_turns_graphql_t.keeper_turn_preview) =
       status_text = p.status_text;
       activity = turn_activity_of_gql p.activity;
       text_tail = p.text_tail;
-      last_tool = Option.bind p.last_tool gql_nonblank_opt;
-      last_failure = Option.bind p.last_failure gql_nonblank_opt;
+      last_tool = Option.bind p.last_tool nonblank_text;
+      last_failure = Option.bind p.last_failure nonblank_text;
       updated_at_unix;
       revision = Some p.revision;
       preparation;
@@ -678,7 +678,7 @@ let decode_gql_active_turn (t : Keeper_turns_graphql_t.keeper_active_turn) =
   Ok
     {
       lane = turn_lane_of_gql t.lane;
-      turn_ref = Option.bind t.turn_ref gql_nonblank_opt;
+      turn_ref = Option.bind t.turn_ref nonblank_text;
       started_at_unix;
       interrupt_token = t.interrupt_token;
       preview_observed_through;
@@ -690,7 +690,7 @@ let decode_gql_keeper_turn_entry = function
       let* keeper_name =
         gql_require_nonblank ~field:"keeperName" row.ready_keeper_name
       in
-      let chat_control_token = gql_nonblank_opt row.chat_control_token in
+      let chat_control_token = nonblank_text row.chat_control_token in
       let* state =
         match row.turn with
         | None -> Ok Turn_idle
@@ -730,6 +730,6 @@ let decode_keeper_turns json =
 let keeper_turns_observer_instance_id json =
   match decode_keeper_turns_root json with
   | Ok root ->
-      gql_nonblank_opt
+      nonblank_text
         root.Keeper_turns_graphql_t.keeper_turns.observer_instance_id
   | Error _ -> None

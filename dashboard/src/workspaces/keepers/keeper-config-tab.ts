@@ -1046,13 +1046,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         `)}
                         ${accountAction && html`
                           <button
+                            ref=${addAccountOpener}
                             type="button"
                             className="btn-ghost"
                             aria-label=${`${prov.provider_label} ${accountAction}`}
                             aria-expanded=${accountForms.has(prov.provider)}
                             aria-controls=${accountForms.has(prov.provider) ? addAccountFormId : undefined}
-                            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-                              addAccountOpener.current = event.currentTarget
+                            onClick=${() => {
                               if (accountForms.has(prov.provider)) closeAccountForm(prov.provider)
                               else openAccountForm(prov.provider)
                             }}
@@ -1084,6 +1084,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         `}
                         ${prov.login_kept_here && html`
                           <button
+                            ref=${oauthFocus.formButton}
                             type="button"
                             className=${promptSetup ? 'btn-primary' : 'btn-ghost'}
                             disabled=${clientLocked}

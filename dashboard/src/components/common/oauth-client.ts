@@ -104,6 +104,8 @@ export function emptyOAuthClientFields() {
 export function useOAuthFocus(providers: readonly unknown[] | null, openForms: string) {
   const heading = useRef<HTMLHeadingElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
+  /** The button of the app form of the service that is shown. */
+  const formButton = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const beforeRefresh = useRef<HTMLElement | null>(null)
   const capture = useCallback(() => {
@@ -125,7 +127,8 @@ export function useOAuthFocus(providers: readonly unknown[] | null, openForms: s
     // A form that closed may leave another one in sight, whose reader is not to be moved to its first field.
     if (entering.current) input.current?.focus()
     else if (restore.current) {
-      const button = opener.current
+      // Another service looked at in between drew the opener anew.
+      const button = opener.current?.isConnected ? opener.current : formButton.current
       const active = document.activeElement
       const usable = button?.isConnected === true && !button.disabled
       // The pane around the form may have taken the focus when the form went. The button in it is nearer.
@@ -145,7 +148,7 @@ export function useOAuthFocus(providers: readonly unknown[] | null, openForms: s
   const restoreAfterSave = () => {
     if (input.current?.form?.contains(document.activeElement)) restoreOnClose()
   }
-  return { heading, input, capture, enter, restoreOnClose, restoreAfterSave }
+  return { heading, formButton, input, capture, enter, restoreOnClose, restoreAfterSave }
 }
 
 /** Whether a guide draws the callback address itself, so its form need not show it again. */

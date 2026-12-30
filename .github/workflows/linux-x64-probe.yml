@@ -4732,14 +4732,15 @@ jobs:
 
   radio-opening:
     if: inputs.target == 'radio-opening'
-    name: Play five broadcasts and forty blind readings, check caption seeks and match video and radio positions
+    name: Read the eight scene audition with the same voice and seek offline
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 22
     permissions:
       contents: read
       actions: read
     env:
       SOURCE: ${{ inputs.candidate_sha }}
+      ORIGINAL: ${{ inputs.radio_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -4754,40 +4755,52 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-      - name: Reconstruct the listening set from the original captures
+      - name: Render the three runtime variants and a desk edit for eight Korean situations
         env:
-          GH_TOKEN: ${{ github.token }}
+          OPENBLAS_NUM_THREADS: '1'
         run: |
           set -euo pipefail
+          umask 077
           OUT="$RUNNER_TEMP/proof"
           mkdir "$OUT"
+          [[ "$ORIGINAL" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$ORIGINAL" = "$SOURCE"
           printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
-          python3 -B -u driver/scripts/ci/radio_endurance/festival.py
-      - name: Install the three desktop engines with the locked dependencies
+          echo "$ORIGINAL" > "$OUT/base.txt"
+          sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg espeak-ng
+          ffmpeg -version > "$OUT/ffmpeg.txt"
+          python3 -m venv "$RUNNER_TEMP/radio"
+          PY="$RUNNER_TEMP/radio/bin/python"
+          "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          export HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DOWNLOAD_TIMEOUT=90
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: supertonic==1.3.1
+          "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
+          "$RUNNER_TEMP/radio/bin/python" - <<'PY'
+          from huggingface_hub import snapshot_download
+          from pathlib import Path
+          import os
+          dst=Path(os.environ["RUNNER_TEMP"])/"model"
+          version="3cadd1ee6394adea1bd021217a0e650ede09a323"
+          snapshot_download("Supertone/supertonic-3",revision=version,local_dir=dst,max_workers=2,
+              allow_patterns=["LICENSE","config.json","onnx/*","voice_styles/*.json"])
+          (dst.parent/"proof"/"model.txt").write_text("Supertone/supertonic-3 "+version+"\n")
+          PY
+          "$PY" -B -u driver/scripts/ci/radio_endurance/final_read.py "$OUT" 2>&1 | tee "$OUT/listen.txt"
+      - name: Exercise playback and reveal the scripts in one isolated browser
         run: |
           set -euo pipefail
+          umask 077
           OUT="$RUNNER_TEMP/proof"
           cd dashboard
           corepack enable && corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install --with-deps chromium firefox webkit
-          { node --version; pnpm exec playwright --version; } > "$OUT/environment.txt"
-          sudo timeout 180 apt-get -qq install -y --no-install-recommends fonts-noto-cjk ffmpeg pulseaudio pulseaudio-utils
-          ffmpeg -version >> "$OUT/environment.txt"
-      - name: Open each local file and seek to the second half
-        run: |
-          set -euo pipefail
-          OUT="$RUNNER_TEMP/proof"
-          cd dashboard
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=room_monitor channels=2 rate=48000
-          pactl set-default-sink room_monitor
-          export PULSE_SINK=room_monitor
-          pactl list short sinks >> "$OUT/environment.txt"
-          cp ../driver/scripts/ci/radio_endurance/festival.cjs .proof.cjs
-          node .proof.cjs "$OUT" "$RUNNER_TEMP/local-radio" 2>&1 | tee "$OUT/log.txt"
-      - name: Save the listening checks and six views
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright --version >> "$OUT/environment.txt"
+          cp ../driver/scripts/ci/radio_endurance/final_read.cjs .reading-proof.cjs
+          node .reading-proof.cjs "$OUT"
+      - name: Save the readings and offline checks
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -4795,7 +4808,6 @@ jobs:
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error
-
 
   radio-release:
     if: inputs.target == 'radio-release'

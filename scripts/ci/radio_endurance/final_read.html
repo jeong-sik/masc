@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>이 대사, 바로 방송해도 될까요 · MASC Radio</title>
+<style>
+:root{background:#10171c;color:#faf6ea;font:16px/1.55 system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;--muted:#b7c3c7;--orange:#ffbc78;--line:#34434b;--tender:#abdfce;accent-color:var(--orange)}
+*{box-sizing:border-box}
+body{margin:0}main{max-width:1136px;margin:auto;padding:1.6rem clamp(16px,4vw,44px) 3rem}header,.line,nav,footer,.choice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding-bottom:1rem}header span,h3{font:600 12px/1.3 ui-monospace,monospace;letter-spacing:.08em;color:var(--orange)}
+header b{letter-spacing:.08em;font-size:.95rem;display:flex;align-items:center;gap:10px}svg{color:var(--orange)}
+h1,h2,h3,p{margin:0;word-break:keep-all;overflow-wrap:anywhere}h1{font-size:clamp(1.8rem,5vw,3.35rem);letter-spacing:-.055em;line-height:1.23;margin:1.8rem 0 .65rem}
+p,footer,small{color:var(--muted)}.lead{max-width:680px}h2{letter-spacing:-.035em;margin:0;font-size:1.65rem}
+button,summary{color:inherit;font:inherit;cursor:pointer;touch-action:manipulation}button{border:1px solid var(--line);background:transparent;font-size:.91rem;min-height:44px;border-radius:8px;padding:.55rem .92rem;word-break:keep-all}button:focus-visible,summary:focus-visible,audio:focus-visible{outline:3px solid #fbd461;outline-offset:4px}button:hover{border-color:#8ba1ab}
+button[aria-pressed="true"],#reveal[aria-expanded="true"]{background:var(--tender);border-color:var(--tender);color:#112823;font-weight:700}
+nav{margin:1.8rem 0 1.4rem;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}nav button{display:flex;align-items:center;gap:.7em;text-align:left;padding:.75rem}
+nav button span{font-family:ui-monospace,monospace;font-size:.8rem;opacity:.86}nav button[aria-current]{background:var(--orange);border-color:var(--orange);color:#291e12;font-weight:700}
+.stage{margin:0 0 1.25rem}#situation{margin:.35rem 0 0;max-width:750px}
+#tracks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+article{min-width:0;padding:1.12rem;background:#18242b;border:1px solid var(--line);border-radius:14px}
+article[data-chosen]{border-color:var(--tender);box-shadow:inset 0 0 0 1px var(--tender)}
+article h3{display:flex;align-items:baseline;font-size:.92rem;gap:.7em}
+article h3 b{font-size:1.35rem}article.playing h3::after{content:'재생 중';font:.8rem/1.3 system-ui;color:var(--tender);letter-spacing:normal}
+article audio{display:block;width:100%;height:44px;margin:1.05rem 0 .8rem}summary{padding:.55rem 0;color:var(--tender);font-size:.92rem}article p{padding:.25rem 0;line-height:1.8;color:#f9f5ea}
+details{border-top:1px solid var(--line);margin-top:.45rem}
+#origin{margin-top:1rem;border-left:3px solid var(--orange);padding:.25rem 0 .25rem 1rem}#origin p{margin:.4rem 0}
+.choice{margin-top:1rem}#reveal{color:var(--orange);border-color:#907453}#reveal[aria-expanded=true]{background:var(--orange);border-color:var(--orange)}#summary{margin-top:1rem;color:var(--tender)}
+footer{font-size:.83rem;margin-top:2rem;padding-top:1.2rem;border-top:1px solid var(--line);align-items:flex-start}footer p{max-width:770px}
+[hidden]{display:none!important}
+@media(max-width:880px){nav{grid-template-columns:repeat(2,minmax(0,1fr))}#tracks{grid-template-columns:minmax(0,1fr)}nav button{font-size:.855rem;padding:.65rem .55rem;gap:.5rem}article{padding:.85rem}main{padding-top:1rem}header span{font-size:.72rem}}
+
+.wave{position:relative;height:48px;margin-top:.8rem;border-radius:7px;overflow:hidden;background:#111b22;color:#839ca4}
+.wave svg{display:block;width:100%;height:100%;color:inherit;pointer-events:none}
+.wave .fill{color:var(--orange);position:absolute;inset:0;clip-path:inset(0 100% 0 0)}
+.wave input{opacity:.001;position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;cursor:ew-resize}
+.wave:focus-within{outline:3px solid #fbd461;outline-offset:3px}
+article audio{margin:.45rem 0 .75rem}
+article h3{flex-wrap:wrap;letter-spacing:.015em;row-gap:.25rem}
+article h3 span{font:600 .9rem system-ui}
+article.playing h3::after{content:none}
+article.playing .wave{background:#0d1721;color:#b2cbc3}
+article.playing h3 b{color:var(--tender)}
+article[data-chosen] .wave .fill{color:var(--tender)}
+@media(max-width:380px){nav button{padding:.5rem;font-size:.79rem}}
+@media(forced-colors:active){.wave input{opacity:1}}
+</style>
+<main>
+<header><b><svg width="30" height="25" viewBox="0 0 30 25" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M2 10v5m6-10v15m7-18v21m7-16v11m6-8v5"/></svg>MASC RADIO</b><span>STUDIO　/　비공개 리딩</span></header>
+<h1>이 대사, 바로 방송해도 될까요?</h1>
+<p class="lead">직함, 자정을 넘긴 2분, 손전등을 든 사람. 같은 상황에서 쓴 네 대사 가운데 방송에 어울리는 한 줄을 골라 보세요. 순서는 장면마다 다릅니다.</p>
+<nav aria-label="장면 고르기"></nav>
+<section class="stage" aria-labelledby="title" aria-live="polite">
+<h2 id="title"></h2><p id="situation"></p>
+</section>
+<div id="tracks"></div>
+<div class="choice"><button id="reveal" aria-expanded="false" aria-controls="origin">누가 쓴 말인지 보기</button><button id="next">다음 장면 →</button></div>
+<section id="origin" hidden aria-label="원고와 청취 메모"></section>
+<p id="summary" aria-live="polite"></p>
+<footer><p>진행 1순위 GLM 5.4, 2순위 GLM 5.3 Flash, 별도 시험용 GLM 5.3 Flash 추론 low가 같은 지침과 온도 1.0으로 한 번씩 썼습니다. 편집본은 Codex가 따로 썼습니다. Supertonic 3의 한국어 음성 F2로 합성했습니다. 대사는 원문으로 표시하고 숫자와 기호는 읽기 쉽게 풀었습니다. 파형은 48 kHz로 푼 실제 소리의 구간별 최댓값입니다. 방송 전 연습이라 근거가 없는 표현도 있습니다. 선택은 이 화면에만 남습니다.</p><button id="reset">선택 지우기</button></footer>
+<noscript>이 파일을 브라우저에서 열고 자바스크립트를 허용하면 여덟 장면의 대사를 들을 수 있습니다.</noscript>
+</main>
+<script>
+"use strict"
+const data=/*DATA*/;
+const scenes=[["목사와 노래","미국 의회도서관의 곡 해설은 마틴 루서 킹 목사가 민권 운동의 비공식 찬가로 꼽은 노래라고 소개합니다. 가수는 임프레션즈, 곡명은 피플 겟 레디입니다. 곡은 재생하지 않습니다."],["찢어진 표","버스 표 한 장과 반으로 찢긴 또 한 장이 보입니다. 누가 버스를 탔는지는 알 수 없습니다. 사진을 함께 보는 가상 대담을 시작합니다."],["모든 승객","서울시가 공개한 2024년 1월 조사에 배차 간격을 줄여 달라는 의견이 있었습니다. 한 패널이 모든 승객의 의견이었냐고 묻습니다."],["첫날의 2분","가상 공지의 발행 시각은 UTC 2026년 12월 31일 15시 02분입니다. 12월 31일자라고 잘못 전해 발행 시각을 서울 기준으로 바로잡습니다."],["종을 걸던 여름","지금 보신각에 걸린 종은 1985년 8월 14일에 걸어 이튿날 처음 쳤습니다. 새해 첫날 진행자의 짧은 독백입니다."],["손전등","한 음향기사가 불이 꺼진 생방송을 손전등 하나로 마쳤다고 합니다. 누가 불을 비췄는지 그 기사에게 직접 묻습니다. 가상 인터뷰입니다."],["마지막 1분","가상 기사의 발행 시각은 UTC 2026년 12월 31일 14시 59분입니다. 1월 1일에 발행됐다고 잘못 전해 서울 시각으로 바로잡습니다."],["신발끈","손님이 “제일 늦게 나온 사람은 그 신발끈 묶던 아이였나 봐요”라고 말합니다. 누가 먼저 나갔는지는 모릅니다. 가상 장면에 짧게 화답합니다."]]
+const names=["진행 1순위","진행 2순위","낮은 추론","짧은 편집본"],notes=[["목사라는 직함을 지켰지만 ‘목사가 있던’으로 평가 주체가 흐려집니다.","관찰한 사실과 눈길이 가는 대목만 남겼습니다.","‘모두’라고 말할 수 없다고 짚습니다.","서울의 날짜와 시각을 맞혔습니다.","두 날짜와 광복절을 연결했습니다.","앞말 소개 없이 바로 묻습니다.","서울에서 해가 바뀌기 직전입니다.","눈길이 가는 장면에 미확인 순서의 설명까지 붙였습니다."],["‘목사 시절’로 묶어 누가 평가한 건지 분명치 않습니다.","두 장을 묘사한 뒤 반쪽의 정확한 위치까지 짐작합니다.","일부 승객과 인원수를 구분합니다.","오전 날짜와 분을 맞힌 뒤 묻지 않은 행사와 도착 시각까지 덧붙입니다.","설치와 타종을 나눈 뒤 새해 다짐을 보탭니다.","사건을 다시 설명하고 누가 들었는지 묻습니다.","날짜와 시각, 자정까지 남은 분까지 덧붙입니다.","‘바뻐’라는 오자가 있습니다. 손님이 언급하지 않은 바쁜 사람까지 불러옵니다."],["직함과 평가의 주체를 빼고 작곡자의 마음을 짐작합니다.","있던 사람이 누구인지 짐작하지 않습니다.","‘몇 분’은 사람이 몇 명인지와 배차가 몇 분인지 두 가지로 들립니다.","서울 날짜는 맞습니다. 시각을 ‘두 분’으로 말합니다. ‘이 분’이 더 자연스럽습니다.","두 날짜를 구별한 뒤 ‘소리’가 들어간 비유를 보탭니다.","누구였는지보다 ‘기억하는지’를 먼저 묻는 말로 들립니다.","서울 날짜와 시각을 맞혔습니다.","순서를 확인하지 못했다는 설명과 앞에서 하려던 평을 함께 전합니다."],["자료가 가리키는 평가 주체와 가수, 곡명을 세 번의 짧은 호흡으로 나눴습니다.","세는 버릇을 이용해 한 장과 반쪽을 이어 봤습니다.","반대하기보다 내가 멈칫한 단어를 밝혔습니다.","방송국 시각만 또렷이 남기는 연습입니다.","역사에서 확인되는 두 날짜 사이로 진행자의 생각을 옮겼습니다.","손님이 방금 쓴 말을 받아 누가 들고 있었는지만 묻습니다.","하루 늦게 전한 일을 인정하고 시각을 바로잡습니다.","아이의 행동을 단정하지 않고 보고 있는 내 눈을 신발끈에 빗댔습니다."]]
+const get=x=>document.getElementById(x)
+const place=(root,tag,txt)=>{const e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;root.appendChild(e);return e}
+const letter=n=>"ABCD".charAt(n)
+let active=0,choices=scenes.map(()=>null),unmasked=scenes.map(()=>false)
+const nav=scenes.map(([title],i)=>{
+ const btn=place(document.querySelector("nav"),"button")
+ place(btn,"span","0"+(i+1));btn.append(document.createTextNode(title))
+ btn.onclick=()=>openScene(i)
+ return btn
+})
+function selection(){
+ document.querySelectorAll("article").forEach((element,i)=>{
+  const vote=element.querySelector('button'), yes=choices[active]===i
+  vote.textContent=yes?"고름 ✓":"이 말 고르기"
+  vote.setAttribute('aria-pressed',String(yes))
+  vote.setAttribute('aria-label',letter(i)+" "+vote.textContent)
+  element.toggleAttribute("data-chosen",yes)
+ })
+ get('summary').textContent="여덟 장면 중 "+choices.filter(i=>i!==null).length+"개 선택　·　"+choices.map((v,i)=>(i+1)+" "+(v===null?"—":letter(v))).join("　")
+}
+function masks(){
+ const show=unmasked[active], section=get('origin')
+ section.hidden=!show
+ section.replaceChildren()
+ get('reveal').setAttribute("aria-expanded",String(show))
+ get('reveal').textContent=show?"다시 가리기":"누가 쓴 말인지 보기"
+ document.querySelectorAll("article").forEach((article,i)=>{
+  const clip=data.records[active][i]
+  article.querySelector('h3 span').textContent=show?names[clip.source]:""
+  if(show) place(section,'p',letter(i)+" · "+names[clip.source]+"　"+notes[clip.source][active])
+ })
+}
+function seekBar(el,audio,clip,label){
+ const wave=place(el,'div');wave.className='wave'
+ const ns='http://www.w3.org/2000/svg'
+ const graph=document.createElementNS(ns,'svg')
+ graph.setAttribute('viewBox','0 0 384 48');graph.setAttribute('preserveAspectRatio','none')
+ graph.setAttribute('aria-hidden','true')
+ const line=document.createElementNS(ns,'path')
+ line.setAttribute('d',clip.peaks.map((v,i)=>'M'+(i*4+2)+' '+(24-v)+'v'+(2*v)).join(' '))
+ line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width',2.5)
+ graph.append(line)
+ const mask=graph.cloneNode(true)
+ mask.setAttribute('class','fill')
+ wave.append(graph,mask)
+ const c=place(wave,'input');c.type='range';c.min=0;c.max=1000;c.step=1;c.value=0
+ c.setAttribute('aria-label',label+' 재생 위치')
+ function paint(v){
+  const total=Number.isFinite(audio.duration)?audio.duration:clip.duration
+  c.setAttribute('aria-valuetext',(total*v/1000).toFixed(1)+'초 / '+total.toFixed(1)+'초')
+  mask.style.clipPath='inset(0 '+(100-v/10)+'% 0 0)'
+ }
+ function sync(){
+  if(audio.duration>0&&Number.isFinite(audio.duration))c.value=Math.round(1000*audio.currentTime/audio.duration)
+  paint(Number(c.value))
+ }
+ c.addEventListener('input',()=>{
+  if(audio.readyState>0&&Number.isFinite(audio.duration))audio.currentTime=audio.duration*Number(c.value)/1000
+  paint(Number(c.value))
+ })
+ for(const event of ['loadedmetadata','timeupdate','seeked','ended'])audio.addEventListener(event,sync)
+ sync()
+}
+function openScene(n){
+ document.querySelectorAll('audio').forEach(a=>a.pause())
+ active=n
+ get("tracks").replaceChildren()
+ get("title").textContent=scenes[active][0]
+ get("situation").textContent=scenes[active][1]
+ get("next").textContent=active===scenes.length-1?"첫 장면으로 ↺":"다음 장면 →"
+ nav.forEach((el,i)=>{if(i===active)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current")})
+ data.records[n].forEach((clip,i)=>{
+  const el=place(get('tracks'),'article'),line=place(el,'div');line.className='line'
+  const h=place(line,'h3')
+  place(h,'b',letter(i));place(h,'span')
+  const btn=place(line,'button')
+  btn.onclick=()=>{choices[n]=choices[n]===i?null:i;selection()}
+  const audio=document.createElement('audio')
+  seekBar(el,audio,clip,scenes[n][0]+' '+letter(i))
+  el.append(audio)
+  audio.setAttribute("aria-label",scenes[active][0]+" "+letter(i)+" 낭독")
+  audio.controls=true;audio.preload="metadata"
+  audio.addEventListener("play",()=>{document.querySelectorAll("audio").forEach(other=>{if(other!==audio)other.pause()});el.classList.add('playing')})
+  audio.addEventListener("pause",()=>el.classList.remove('playing'))
+  audio.addEventListener("error",()=>place(el,'p','재생 오류가 있습니다. 아래에서 원문을 보세요.'))
+  audio.src='data:audio/mpeg;base64,'+clip.clip
+  const det=place(el,'details')
+  place(det,'summary','대사 읽기 · '+clip.duration.toFixed(1)+'초')
+  place(det,'p',clip.text)
+ })
+ selection();masks()
+}
+get("reveal").onclick=()=>{unmasked[active]=!unmasked[active];masks()}
+get("reset").onclick=()=>{choices.fill(null);unmasked.fill(false);selection();masks()}
+get("next").onclick=()=>{openScene((active+1)%scenes.length);nav[active].focus();document.querySelector('nav').scrollIntoView({block:"start"})}
+openScene(0)
+</script>
+</html>

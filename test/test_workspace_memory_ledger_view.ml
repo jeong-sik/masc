@@ -180,6 +180,12 @@ let test_index_failure_preserves_matching_without_filler () = with_base (fun bas
     (List.sort String.compare expected) (List.sort String.compare (texts indexed));
   Alcotest.(check int) "term coverage follows the read scope" (List.length expected)
     (indexed |> member "all_terms_count" |> to_int);
+  let longer = View.search ~reads_keeper:reads_all ~base_path ~query:"ci CI deploy"
+      ~limit:5 |> require in
+  let partial = longer |> member "matches" |> to_list
+      |> List.find (fun row -> row |> member "text" |> to_string = "CI unrelated checks.") in
+  Alcotest.(check (list string)) "the Curator reports only the literal term in its claim"
+    [ "ci" ] (partial |> member "matched_terms" |> to_list |> List.map to_string);
   Alcotest.(check (list string)) "literal then all-term matches retain store order"
     expected (texts result);
   Alcotest.(check int) "partial and unrelated matches do not fill the result" 4

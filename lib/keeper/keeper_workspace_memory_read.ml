@@ -219,12 +219,18 @@ let handle ~keeper_name ~base_path ~args =
     | Error _ -> failure ~failure_class:Tool_result.Dependency_unavailable
         "Cannot confirm access to this shared memory view."
 
+type captured_hit =
+  { position : int
+  ; fact : World_memory_fact_history.captured
+  ; matched_terms : Workspace_memory_terms.evidence
+  }
+
 type captured =
   | By_id of World_memory_fact_history.captured
   | Search_page of
       { query : string
       ; all_terms_count : int option
-      ; facts : (int * World_memory_fact_history.captured) list
+      ; facts : captured_hit list
       }
 
 let captured ~input ~payload =
@@ -245,17 +251,21 @@ let captured ~input ~payload =
     then Some {World_memory_fact_history.fact_id; claim; revision; updated_seq}
     else None
   in
-  let rec page seen facts = function
+  let rec page terms complete seen facts = function
     | [] -> if facts = [] then None else Some (List.rev facts)
     | (position, item) :: rest ->
       let* row = fields item in
       let* kind = Option.bind (text "entry_type" row) World.fts_entry_kind_of_string in
+      let partial = Option.fold ~none:false ~some:(fun n -> position >= n) complete in
+      let* matched_terms = Workspace_memory_terms.recorded terms ~partial row in
       match kind with
-      | Fts_indexed _ -> page seen facts rest
+      | Fts_indexed _ -> page terms complete seen facts rest
       | Fts_world_fact ->
         let* hit = fact ~id:"target_id" ~body:"body" row in
         if Set_util.StringSet.mem hit.fact_id seen then None
-        else page (Set_util.StringSet.add hit.fact_id seen) ((position, hit) :: facts) rest
+        else
+          let row = { position; fact = hit; matched_terms } in
+          page terms complete (Set_util.StringSet.add hit.fact_id seen) (row :: facts) rest
   in
   let* result = fields payload in
   let* memory = nested "workspace_memory" result in
@@ -283,7 +293,10 @@ let captured ~input ~payload =
            | Some (`Bool false), Some (`Int n) when n >= 0 && n <= total -> Some (Some n)
            | _ -> None
          in
-         let* facts = page Set_util.StringSet.empty [] (List.mapi (fun i row -> i, row) rows) in
+         let* facts =
+           page (Workspace_memory_terms.world query) all_terms_count
+             Set_util.StringSet.empty [] (List.mapi (fun i row -> i, row) rows)
+         in
          Some (Search_page {query; all_terms_count; facts})
        | _ -> None)
     | None | Some (Inventory | Index | Conflicts | Briefing) -> None

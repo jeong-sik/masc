@@ -304,6 +304,9 @@ type search_hit =
   ; title : string
   ; body : string
   ; score : float
+  ; matched_terms : Workspace_memory_terms.evidence
+      (** The query's literal matches on a partial hit. Omitted on complete
+          hits and when the query was shortened. *)
   }
 
 val search_hit_fields : search_hit -> (string * Yojson.Safe.t) list

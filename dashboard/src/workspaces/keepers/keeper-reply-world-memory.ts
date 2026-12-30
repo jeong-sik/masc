@@ -57,7 +57,10 @@ export function capturedWorldFact(block: Record<string, unknown>, toolText: unkn
 export interface CapturedWorldPage {
   readonly query: string
   readonly allTermsCount: number | null
-  readonly facts: readonly (CapturedWorldFact & { readonly position: number })[]
+  readonly facts: readonly (CapturedWorldFact & {
+    readonly position: number
+    readonly matchedTerms: readonly string[] | undefined
+  })[]
 }
 
 // Only offer a comparison here. The server checks the actual assistant call
@@ -87,6 +90,9 @@ export function capturedWorldPage(
   const seen = new Set<string>()
   for (const [position, hit] of page.matches.entries()) {
     if (!isRecord(hit)) return null
+    const terms = hit.matched_terms
+    if (terms !== undefined && (all === null || position < all || !Array.isArray(terms)
+      || !terms.every((word: unknown) => typeof word === 'string' && word.length !== 0))) return null
     if (hit.entry_type !== 'world_fact') continue
     if (hit.lifecycle !== 'working' && hit.lifecycle !== 'consolidated' && hit.lifecycle !== 'canonical') return null
     const fact = decodeWorldFact({
@@ -94,15 +100,23 @@ export function capturedWorldPage(
     })
     if (fact === null || seen.has(fact.factId)) return null
     seen.add(fact.factId)
-    facts.push({ ...fact, position })
+    facts.push({ ...fact, position, matchedTerms: terms })
   }
   return facts.length === 0 ? null : { query: page.query, facts, allTermsCount: all }
+}
+
+function sameTerms(expected: readonly string[] | undefined, raw: unknown): boolean {
+  if (expected === undefined) return raw === undefined
+  return Array.isArray(raw) && raw.length === expected.length && expected.every((term, i) => raw[i] === term)
 }
 
 function matchLabel(page: CapturedWorldPage, index: number): string {
   const hit = page.facts[index]
   if (hit === undefined || page.allTermsCount === null) return '검색어가 잘려 전체 일치 여부 미확인'
-  return hit.position < page.allTermsCount ? '제목·본문·분류에서 모든 검색어 일치' : '검색어 일부 일치'
+  if (hit.position < page.allTermsCount) return '제목·본문·분류에서 모든 검색어 일치'
+  if (hit.matchedTerms === undefined) return '검색어 일부 일치'
+  if (hit.matchedTerms.length === 0) return '색인 일치 · 그대로 일치한 검색어 없음'
+  return `검색어 일부 일치 · ${hit.matchedTerms.join(' · ')}`
 }
 
 type ReplyLocation = Pick<CapturedReply, 'keeper' | 'turnRef' | 'replyId'>
@@ -147,7 +161,8 @@ function decodeEvidence(raw: unknown, turnRef: string, replyId: string | undefin
       if (source.kind === 'search') {
         const hit = source.facts[index]
         if (rawFact.selection_use !== undefined || hit === undefined ||
-          hit.claim !== fact.claim || hit.position !== rawFact.position) throw mismatch()
+          hit.claim !== fact.claim || hit.position !== rawFact.position ||
+          !sameTerms(hit.matchedTerms, rawFact.matched_terms)) throw mismatch()
         return { ...fact, selectionUse: undefined }
       }
       const use = rawFact.selection_use

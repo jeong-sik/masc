@@ -124,32 +124,12 @@ let reconcile db ({shared_facts = facts; resources = entries} : World_memory_row
 
 let replace_entry db entry = replace db (Resource entry)
 
-let max_query_bytes = 2_048
-let max_words = 16
+module Terms = Workspace_memory_terms
+
+let max_query_bytes = Terms.max_query_bytes
+let max_words = Terms.max_words
 let max_limit = 200
 let default_limit = 5
-
-let sanitized raw =
-  String_util.utf8_safe ~max_bytes:max_query_bytes ~suffix:"" raw
-  |> String_util.to_string
-  |> String.map (fun c -> if Char.code c < 0x20 || Char.code c = 0x7f then ' ' else c)
-  |> String.trim
-;;
-
-(* Words that differ in case only find the same rows. *)
-let distinct_words query =
-  let (_ : Set_util.StringSet.t), words =
-    List.fold_left
-      (fun (seen, words) word ->
-         let key = String.lowercase_ascii word in
-         if Set_util.StringSet.mem key seen
-         then seen, words
-         else Set_util.StringSet.add key seen, word :: words)
-      (Set_util.StringSet.empty, [])
-      (String_util.query_tokens query)
-  in
-  List.rev words
-;;
 
 (* A miss still contributes to the number and average length of the
    documents in FTS5. Include it when establishing the reader's corpus,
@@ -157,20 +137,42 @@ let distinct_words query =
 let statement = Fts5_query.scored_documents ~table:"world_memory_fts" ~select:select_document
 ;;
 
-let compare_hits (a : search_hit) (b : search_hit) =
-  match Float.compare a.score b.score with
-  | 0 ->
-    (match String.compare a.target_id b.target_id with
-     | 0 -> Stdlib.compare a.entry_type b.entry_type
-     | order -> order)
-  | order -> order
-;;
-
 type hit =
   | Fact_hit of search_hit * world_fact
   | Resource_hit of search_hit
 
-let row = function Fact_hit (hit, _) | Resource_hit hit -> hit
+type ranked =
+  { row : document
+  ; subject : subject
+  ; score : float
+  ; complete : bool
+  }
+
+let compare_hits a b =
+  match Float.compare a.score b.score with
+  | 0 ->
+    (match String.compare a.row.id b.row.id with
+     | 0 -> Stdlib.compare a.row.kind b.row.kind
+     | order -> order)
+  | order -> order
+;;
+
+let searchable (row : document) = row.title ^ " " ^ row.body ^ " " ^ row.facets
+
+(* Materialize query words only for the partial hits on this page.
+   Both decisions use the same visible document, after the read closes. *)
+let project query { row; subject; score; complete } =
+  let matched_terms =
+    if complete then Terms.Omitted else Terms.partial query ~text:(searchable row)
+  in
+  let hit =
+    { entry_type = row.kind; target_id = row.id; title = row.title; body = row.body
+    ; score; matched_terms }
+  in
+  match subject with
+  | Shared_fact fact -> Fact_hit (hit, fact)
+  | Resource _ -> Resource_hit hit
+;;
 
 let visible_subject ~reads_keeper db =
   let module Map = Set_util.StringMap in
@@ -263,17 +265,13 @@ let rank words terms (documents, ranking) =
     | `Scored scores -> Ok scores
   in
   let scan = Fts5_query.scan words in
-  Hashtbl.iter (fun key ({kind = entry_type; id = target_id; title; body; facets}, subject) ->
+  Hashtbl.iter (fun key (row, subject) ->
     let full_text = Hashtbl.find_opt scores key in
     if Option.is_some full_text || words.short <> [] then (
-      let searchable = title ^ " " ^ body ^ " " ^ facets in
-      Fts5_query.observe scan ~full_text ~text:searchable (fun () ->
-        let covers = List.for_all (String_util.contains_query_term_ci searchable) terms in
-        fun ~score ->
-          let hit = { entry_type; target_id; title; body; score } in
-          match subject with
-          | Shared_fact fact -> covers, Fact_hit (hit, fact)
-          | Resource _ -> covers, Resource_hit hit)))
+      let text = searchable row in
+      Fts5_query.observe scan ~full_text ~text (fun () ->
+        let complete = List.for_all (String_util.contains_query_term_ci text) terms in
+        fun ~score -> { row; subject; score; complete })))
     documents;
   Fts5_query.scored scan ~make:(fun finish ~score -> finish ~score)
 ;;
@@ -285,10 +283,9 @@ type page =
   }
 
 let find ~reads_keeper ~base_path ~query ~limit =
-  let all = distinct_words (sanitized query) in
-  let shortened = String.length query > max_query_bytes || List.length all > max_words in
-  let terms = List.take max_words all in
-  let count n = if shortened then None else Some n in
+  let query = Terms.world query in
+  let terms = query.words in
+  let count n = if query.shortened then None else Some n in
   match Fts5_query.words terms with
   | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
   | Some words ->
@@ -303,9 +300,10 @@ let find ~reads_keeper ~base_path ~query ~limit =
          would just run inline at its I/O weight. *)
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         let+ hits = rank words terms corpus in
-        let complete, partial = List.partition fst hits in
-        let ranked rows = List.map snd rows |> List.sort (fun a b -> compare_hits (row a) (row b)) in
-        { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
+        let complete, partial = List.partition (fun row -> row.complete) hits in
+        let ranked = List.sort compare_hits complete @ List.sort compare_hits partial in
+        let selected = List.take (Int.max 0 (Int.min max_limit limit)) ranked in
+        { hits = List.map (project query) selected
         ; total_matches = List.length hits
         ; all_terms_count = count (List.length complete)
         })

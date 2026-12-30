@@ -307,13 +307,20 @@ let search_with_rank ~rank ~reads_keeper ~base_path ~query ~limit =
       | Complete -> complete @ ranked.fragments, false
       | Index_unavailable -> complete, true
     in
-    let matches = List.take limit selected |> List.map (fun (kind, row) ->
-      `Assoc ["kind", `String kind; "id", member "id" row; "text", member "text" row]) in
+    let coverage = Workspace_memory_terms.curator query in
+    let complete_count = List.length complete in
+    let matches = List.take limit selected |> List.mapi (fun position ((kind, row) as item) ->
+      let terms =
+        if position < complete_count then Workspace_memory_terms.Omitted
+        else Workspace_memory_terms.partial coverage ~text:(claim_of item)
+      in
+      `Assoc (["kind", `String kind; "id", member "id" row; "text", member "text" row]
+              @ Workspace_memory_terms.fields terms)) in
     Ok (`Assoc ["status", member "status" snapshot;
       "semantic_verification", `String "not_performed";
       "ledger_sha256", member "ledger_sha256" snapshot;
       "query", `String query; "total_matches", `Int (List.length selected);
-      "all_terms_count", `Int (List.length complete);
+      "all_terms_count", `Int complete_count;
       "ranking_unavailable", `Bool ranking_unavailable;
       "query_truncated", `Bool false;
       "truncated", `Bool (List.length selected > List.length matches);

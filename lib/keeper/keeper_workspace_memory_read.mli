@@ -20,12 +20,19 @@ val handle
     {!World_memory_types.scrub_fact} shows the Keeper the source fact ids
     of its own proposals only. *)
 
+type captured_hit =
+  { position : int
+  ; fact : World_memory_fact_history.captured
+  ; matched_terms : Workspace_memory_terms.evidence
+      (** Literal query terms as recorded for this partial World hit. *)
+  }
+
 type captured =
   | By_id of World_memory_fact_history.captured
   | Search_page of
       { query : string
       ; all_terms_count : int option
-      ; facts : (int * World_memory_fact_history.captured) list
+      ; facts : captured_hit list
       }
 
 val captured : input:Yojson.Safe.t -> payload:Yojson.Safe.t -> captured option

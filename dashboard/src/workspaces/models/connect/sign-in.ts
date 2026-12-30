@@ -2,8 +2,8 @@
  * Signs in with the program of a service, `POST /api/v1/setup/host-accounts/login`: a new login for a service, or
  * again for an account that is here. `core/setup-login-stream.ts` starts one for an account only.
  *
- * The program opens its page in the browser of the computer the server runs on, so a person who is elsewhere needs the
- * link. The address and the code come as events of their own; nothing is picked out of what the program writes.
+ * The server sends a login address and a code as separate events. Neither confirms that a page opened.
+ * Output and terminal text are for display only.
  */
 
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'

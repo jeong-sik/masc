@@ -113,7 +113,7 @@ let dispatch
   | Error _ as error -> error
   | Ok () ->
     Ok
-      (Masc_exec.Exec_dispatch.dispatch
+      (Masc_exec.Exec_dispatch.dispatch_observed
          ?base_host_env
          ?timeout_sec
          ?stdin_content

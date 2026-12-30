@@ -13,6 +13,7 @@
   ; The proved runtime standing the Quotas now tab shows (runtime_standing.ml).
   masc.runtime_standing_laws
   masc.runtime_verification_contract
+  (re_export masc.runtime_commit_wire)
   masc.apple_keychain
   masc.watched_work
   masc.wire_line

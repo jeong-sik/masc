@@ -489,18 +489,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
     (List.map
        (fun (l : Wire_runtime_resolved.failover_lane) -> (l.id, l.runtime_ids))
        res.lanes);
-  (* 5. Runtime config text, setup inventory & keyring_host receipt *)
-  let raw_json =
-    parse_json
-      {|{"data":{"runtimeConfigRaw":{
-        "path": "/p/runtime.toml",
-        "sourceRevision": "sha-rev-99",
-        "sourceText": "[runtime]\ndefault = \"primary\"\n"
-      }}}|}
-  in
-  let raw = expect_ok "runtime_config_raw_source"
-      (Wire_runtime_config.decode_runtime_config_raw_source raw_json) in
-  Alcotest.(check string) "raw revision" "sha-rev-99" raw.revision;
+  (* 5. Setup inventory & keyring_host receipt *)
   let inv_json =
     parse_json
       {|{"data": {"setupInventory": {
@@ -546,9 +535,64 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
   Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account;
   Alcotest.(check (option string)) "account_ref None" None recp.account_ref
 
+let test_runtime_editor_source_and_receipt () =
+  let module R = Runtime_commit_wire in
+  let module W = Wire_runtime_config in
+  let path = "/p/runtime.toml" and text = "[runtime]\ndefault = \"primary\"\n" in
+  let revision = R.config_source_revision_of_text text in
+  let hex = R.config_source_revision_to_string revision in
+  let read source_text =
+    W.decode_runtime_config_raw_source
+      (`Assoc [ "data", `Assoc [ "runtimeConfigRaw", `Assoc
+        [ "path", `String path; "sourceRevision", `String hex; "sourceText", `String source_text ] ] ])
+  in
+  let source = expect_ok "source" (read text) in
+  ignore (expect_err "changed bytes in read" (read (String.trim text)));
+  let write = W.encode_runtime_edit source ~text:"# revised\n" in
+  let sent key = expect_ok key (Wire_common.required_nonblank_string write key) in
+  Alcotest.(check string) "editor base revision" hex (sent "expected_source_revision");
+  Alcotest.(check string) "editor base path" path (sent "expected_source_path");
+  let commit ?(revision = revision) ?(warnings = []) durability =
+    R.Commit.make ~source_revision:revision ~order:(R.next_config_commit_order None)
+      ~durability ~lock_warnings:warnings |> R.Commit.to_yojson
+  in
+  let decode ?(expected = text) ?(saved_path = path) ?(source_text = text)
+      ?(source_revision = hex) ?(extra = []) commit =
+    W.decode_runtime_edit_commit ~path ~text:expected
+      (`Assoc
+         ([ "ok", `Bool true; "state", `String "committed"; "path", `String saved_path
+          ; "source_text", `String source_text; "source_revision", `String source_revision
+          ; "commit", commit ] @ extra))
+  in
+  let durable = commit R.Durable in
+  let refuse test result = ignore (expect_err test result) in
+  let saved test expected result =
+    Alcotest.(check bool) test true (expect_ok test result = expected)
+  in
+  saved "exact durable save" W.Durable (decode durable);
+  saved "lock warning" W.Durable_with_warnings
+    (decode (commit ~warnings:[ R.Config_lock_release_unconfirmed "release failed" ] R.Durable));
+  saved "uncertain write" W.Durability_unconfirmed
+    (decode (commit (R.Durability_unconfirmed { detail = "sync failed" })));
+  refuse "older valid save" (decode ~expected:"# revised\n" durable);
+  refuse "rewritten text" (decode ~source_text:(String.trim text) durable);
+  refuse "changed path" (decode ~saved_path:(path ^ " ") durable);
+  refuse "commit from another file revision"
+    (decode (commit ~revision:(R.config_source_revision_of_text "other") R.Durable));
+  refuse "contradictory error" (decode ~extra:[ "error", `String "denied" ] durable);
+  refuse "two matching revisions for different bytes"
+    (decode ~source_revision:(R.config_source_revision_to_string (R.config_source_revision_of_text "other"))
+       (commit ~revision:(R.config_source_revision_of_text "other") R.Durable));
+  let fields = Yojson.Safe.Util.to_assoc durable in
+  refuse "missing warnings" (decode (`Assoc (List.remove_assoc "warnings" fields)));
+  refuse "malformed order"
+    (decode (`Assoc (("order", `String "01") :: List.remove_assoc "order" fields)))
+
 let suites =
   [ ( "settings"
-    , [ Alcotest.test_case "wire_config" `Quick test_wire_config
+    , [ Alcotest.test_case "runtime editor verifies the submitted bytes and commit" `Quick
+            test_runtime_editor_source_and_receipt
+      ; Alcotest.test_case "wire_config" `Quick test_wire_config
       ; Alcotest.test_case "round3_wire_config_unset_sentinels" `Quick
             test_round3_wire_config_unset_sentinels
       ; Alcotest.test_case "Settings leaves models to the Models screen" `Quick

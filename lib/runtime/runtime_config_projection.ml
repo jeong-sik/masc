@@ -1,8 +1,7 @@
 open Runtime_config_error
 open Result.Syntax
 
-type config_source_revision = Config_source_revision of Agent_core_sha256.t
-type config_commit_order = Config_commit_order of int64
+include Runtime_commit_wire
 
 type config_observation =
   { path : string
@@ -13,10 +12,6 @@ type config_observation =
 type config_edit_error =
   | Config_source_conflict of config_observation
   | Config_edit_failed of string
-
-type config_durability =
-  | Durable
-  | Durability_unconfirmed of { detail : string }
 
 type config_commit_error =
   | Config_commit_refused of string
@@ -44,9 +39,6 @@ type config_commit_receipt =
   ; lock_warnings : config_lock_warning list
   ; exact_output_registry : exact_output_registry_application
   }
-
-and config_lock_warning =
-  | Config_lock_release_unconfirmed of string
 
 type keeper_assignment_state =
   | Assignment_missing
@@ -84,20 +76,7 @@ type keeper_removal =
   ; endpoint_removal : keeper_endpoint_removal
   }
 
-let config_source_revision_to_string (Config_source_revision digest) = Agent_core_sha256.to_hex digest
-
-let config_source_revision_of_hex text =
-  Agent_core_sha256.of_hex text |> Result.map (fun digest -> Config_source_revision digest)
-
-let equal_config_source_revision (Config_source_revision left) (Config_source_revision right) =
-  Agent_core_sha256.equal left right
-
-let config_commit_order_to_string (Config_commit_order order) = Int64.to_string order
-let compare_config_commit_order (Config_commit_order left) (Config_commit_order right) =
-  Int64.compare left right
-;;
-
-let runtime_config_commit_order = ref Int64.zero
+let runtime_config_commit_order = ref None
 let runtime_config_commit_order_mu = Stdlib.Mutex.create ()
 
 let committed_receipt ~observation ~durability ~exact_output_registry =
@@ -106,12 +85,13 @@ let committed_receipt ~observation ~durability ~exact_output_registry =
        The file lock is path-scoped, so distinct config paths can commit on
        different domains and must synchronize this shared sequence here. *)
     Stdlib.Mutex.protect runtime_config_commit_order_mu (fun () ->
-      runtime_config_commit_order := Int64.succ !runtime_config_commit_order;
-      !runtime_config_commit_order)
+      let next = next_config_commit_order !runtime_config_commit_order in
+      runtime_config_commit_order := Some next;
+      next)
   in
   { observation
   ; durability
-  ; order = Config_commit_order order
+  ; order
   ; lock_warnings = []
   ; exact_output_registry
   }
@@ -121,165 +101,14 @@ let attach_lock_warnings warnings receipt =
   { receipt with lock_warnings = receipt.lock_warnings @ warnings }
 ;;
 
-let lock_release_unconfirmed_code = "runtime_config_lock_release_unconfirmed"
-
-let config_lock_warning_code = function
-  | Config_lock_release_unconfirmed _ -> lock_release_unconfirmed_code
-;;
-
-let config_lock_warning_to_yojson warning =
-  match warning with
-  | Config_lock_release_unconfirmed detail ->
-    `Assoc
-      [ "code", `String (config_lock_warning_code warning)
-      ; "detail", `String detail
-      ]
-;;
-
-(* The fields of one answer object, refused when a name is missing, repeated
-   or unknown: the server writes exactly [expected]. The answer is a lookup
-   into fields that passed that check. *)
-let exact_wire_fields ~what expected = function
-  | `Assoc fields ->
-    if List.sort String.compare (List.map fst fields)
-       = List.sort String.compare expected
-    then
-      Ok
-        (fun name ->
-          match List.assoc_opt name fields with
-          | Some value -> Ok value
-          | None -> Error (Printf.sprintf "%s has no %s" what name))
-    else Error (what ^ " has missing, repeated or unknown fields")
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error (what ^ " must be an object")
-;;
-
-let wire_detail ~what = function
-  | `String detail when String.trim detail <> "" -> Ok detail
-  | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-    Error (what ^ " must be a non-blank string")
-;;
-
-let config_lock_warning_of_yojson json =
-  let* field = exact_wire_fields ~what:"a runtime.toml lock warning" [ "code"; "detail" ] json in
-  let* code = field "code" in
-  let* detail = field "detail" in
-  match code with
-  | `String code when String.equal code lock_release_unconfirmed_code ->
-    let* detail = wire_detail ~what:"a lock warning detail" detail in
-    Ok (Config_lock_release_unconfirmed detail)
-  | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-    Error "a runtime.toml lock warning names an unknown code"
-;;
-
-(* The [commit] object of every runtime.toml write answer. The server writes
-   it here and the TUI and the CLI read it back here, so a field added on one
-   side cannot be missed on the other (#53658). *)
 module Config_commit_wire = struct
-  type t =
-    { source_revision : config_source_revision
-    ; order : config_commit_order
-    ; durability : config_durability
-    ; lock_warnings : config_lock_warning list
-    }
+  include Runtime_commit_wire.Commit
 
   let of_receipt
         ({ observation; durability; order; lock_warnings
-         ; exact_output_registry = _ } : config_commit_receipt) : t
+         ; exact_output_registry = _ } : config_commit_receipt)
     =
-    { source_revision = observation.source_revision
-    ; order
-    ; durability
-    ; lock_warnings
-    }
-  ;;
-
-  let attach_lock_warnings warnings t = { t with lock_warnings = t.lock_warnings @ warnings }
-
-  let field_names =
-    [ "source_revision"; "order"; "durability"; "durability_detail"; "warnings" ]
-  ;;
-
-  let to_yojson t =
-    `Assoc
-      [ "source_revision", `String (config_source_revision_to_string t.source_revision)
-      ; "order", `String (config_commit_order_to_string t.order)
-      ; ( "durability"
-        , `String
-            (match t.durability with
-             | Durable -> "durable"
-             | Durability_unconfirmed _ -> "unconfirmed") )
-      ; ( "durability_detail"
-        , (match t.durability with
-           | Durable -> `Null
-           | Durability_unconfirmed { detail } -> `String detail) )
-      ; "warnings", `List (List.map config_lock_warning_to_yojson t.lock_warnings)
-      ]
-  ;;
-
-  (* The server mints a revision only as a SHA-256 of the text and an order
-     only by counting up from one, and writes the order in decimal; anything
-     else did not come from {!to_yojson}. *)
-  let source_revision_of_yojson =
-    let refused = "the commit source_revision must be lowercase SHA-256 hex" in
-    function
-    | `String revision ->
-      config_source_revision_of_hex revision
-      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> refused)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ -> Error refused
-  ;;
-
-  let order_of_yojson = function
-    | `String text ->
-      (match Int64.of_string_opt text with
-       | Some order
-         when Int64.compare order Int64.zero > 0
-              && String.equal (Int64.to_string order) text -> Ok (Config_commit_order order)
-       | Some _ | None -> Error "the commit order must be a positive decimal int64")
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-      Error "the commit order must be a string"
-  ;;
-
-  let durability_of_yojson ~durability ~detail =
-    match durability with
-    | `String "durable" ->
-      (match detail with
-       | `Null -> Ok Durable
-       | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-         Error "a durable commit carries no durability_detail")
-    | `String "unconfirmed" ->
-      let* detail = wire_detail ~what:"an unconfirmed commit's durability_detail" detail in
-      Ok (Durability_unconfirmed { detail })
-    | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-      Error "the commit durability is neither durable nor unconfirmed"
-  ;;
-
-  let list_of_yojson ~what decode = function
-    | `List rows ->
-      List.fold_right
-        (fun row acc ->
-           let* rest = acc in
-           let* value = decode row in
-           Ok (value :: rest))
-        rows
-        (Ok [])
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-      Error (what ^ " must be a list")
-  ;;
-
-  let of_yojson json =
-    let* field = exact_wire_fields ~what:"the runtime.toml commit" field_names json in
-    let* source_revision = Result.bind (field "source_revision") source_revision_of_yojson in
-    let* order = Result.bind (field "order") order_of_yojson in
-    let* durability_json = field "durability" in
-    let* detail_json = field "durability_detail" in
-    let* durability = durability_of_yojson ~durability:durability_json ~detail:detail_json in
-    let* lock_warnings =
-      Result.bind
-        (field "warnings")
-        (list_of_yojson ~what:"the commit warnings" config_lock_warning_of_yojson)
-    in
-    Ok { source_revision; order; durability; lock_warnings }
+    make ~source_revision:observation.source_revision ~order ~durability ~lock_warnings
   ;;
 end
 
@@ -376,10 +205,6 @@ let keeper_assignment_revision_of_yojson = function
     else Ok (Runtime_config_present { source_revision; assignment })
   | _ -> Error "runtime assignment revision must be an object"
 ;;
-
-let config_source_revision_of_text source_text =
-  Config_source_revision
-    (Agent_core_sha256.digest_string ("runtime_config_source\x00" ^ source_text))
 
 let config_observation ~path source_text =
   { path; source_text; source_revision = config_source_revision_of_text source_text }

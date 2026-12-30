@@ -242,7 +242,7 @@ let execute_runtime_editor t ~epoch ~ko =
           let body = Wire_runtime_config.encode_runtime_edit source ~text |> Yojson.Safe.to_string in
           let receipt =
             match Http_client.post_raw ~io:t.Executor_state.io ~clock:t.Executor_state.clock ~content_type:"application/json" ~body endpoint ~path with
-            | Ok raw -> Executor_http.decode_raw_json t ~decode:(Wire_runtime_config.decode_runtime_edit_commit ~path:source.path) raw
+            | Ok raw -> Executor_http.decode_raw_json t ~decode:(Wire_runtime_config.decode_runtime_edit_commit ~path:source.path ~text) raw
             | Error failure -> Error (Executor_http.msg_error_of_http failure)
           in
           (* A conflict response contains the server source. Only the recovery
@@ -256,6 +256,11 @@ let execute_runtime_editor t ~epoch ~ko =
               Atomic.set t.Executor_state.runtime_editor_draft None;
               notify ~ack_scope:Msg.Ack_refresh_view
                 (Say.make ~ko:"런타임 설정을 저장했습니다" ~en:"Runtime configuration saved") (Ok ())
+          | Ok Wire_runtime_config.Durable_with_warnings ->
+              Atomic.set t.Executor_state.runtime_editor_draft None;
+              notify ~ack_scope:Msg.Ack_refresh_view
+                (Say.make ~ko:"런타임 설정 저장됨 · 파일 잠금 해제 미확인"
+                   ~en:"Runtime configuration saved · File unlock unconfirmed") (Ok ())
           | Ok Wire_runtime_config.Durability_unconfirmed ->
               notify (Say.make ~ko:"디스크 저장 미확인 · Ctrl+E로 확인" ~en:"Runtime durability unconfirmed · Check with Ctrl+E")
                 (error (if ko then "Ctrl+E로 서버 원문과 초안을 다시 확인하세요." else "Press Ctrl+E to compare the server source and your draft."))
@@ -282,7 +287,7 @@ let execute_runtime_editor t ~epoch ~ko =
             match Atomic.get t.Executor_state.runtime_editor_draft with
             | Some draft when Executor_state.same_editor_workspace draft.Executor_state.endpoint endpoint
                               && String.equal draft.Executor_state.source.path source.path ->
-                if String.equal draft.Executor_state.source.revision source.revision
+                if Runtime_commit_wire.equal_config_source_revision draft.Executor_state.source.revision source.revision
                 then draft.Executor_state.text, None
                 else if String.equal draft.Executor_state.text source.text
                 then (Atomic.set t.Executor_state.runtime_editor_draft None; source.text, None)

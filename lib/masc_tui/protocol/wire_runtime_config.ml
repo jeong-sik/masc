@@ -7,27 +7,26 @@ let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
 
 type runtime_edit_source = {
   path : string;
-  revision : string;
+  revision : Runtime_commit_wire.config_source_revision;
   text : string;
 }
 
-let decode_runtime_edit_source json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* ok = required_bool_field body "ok" in
-  let* path = required_nonblank_string body "path" in
-  let* revision = required_nonblank_string body "source_revision" in
-  match ok, member "source_text" body with
-  | true, `String text -> Ok { path; revision; text }
-  | _ -> Error "Expected the current runtime.toml source"
+let source_for_revision ~path ~text ~hex =
+  let revision = Runtime_commit_wire.config_source_revision_of_text text in
+  if String.equal (String.trim path) "" || String.contains path '\000' then
+    Error "Expected a runtime configuration path"
+  else if String.equal (Runtime_commit_wire.config_source_revision_to_string revision) hex
+  then Ok { path; text; revision }
+  else Error "Runtime configuration revision does not identify the source"
 
 let encode_runtime_edit source ~text =
   `Assoc
     [ "source_text", `String text
     ; "expected_source_path", `String source.path
-    ; "expected_source_revision", `String source.revision
+    ; "expected_source_revision", `String (Runtime_commit_wire.config_source_revision_to_string source.revision)
     ]
 
-type runtime_edit_commit = Durable | Durability_unconfirmed
+type runtime_edit_commit = Durable | Durable_with_warnings | Durability_unconfirmed
 
 let decode_runtime_config_raw_source json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
@@ -43,25 +42,23 @@ let decode_runtime_config_raw_source json =
         Error ("runtimeConfigRaw GraphQL JSON error: " ^ msg)
   in
   let raw = root.Runtime_config_raw_graphql_t.runtime_config_raw in
-  let path = String.trim raw.path in
-  let revision = String.trim raw.source_revision in
-  if String.equal path "" then Error "runtimeConfigRaw.path must not be blank"
-  else if String.equal revision "" then
-    Error "runtimeConfigRaw.sourceRevision must not be blank"
-  else Ok { path; revision; text = raw.source_text }
+  source_for_revision ~path:raw.path ~text:raw.source_text ~hex:raw.source_revision
 
-let decode_runtime_edit_commit ~path json =
-  let* source = decode_runtime_edit_source json in
+let decode_runtime_edit_commit ~path ~text json =
   let* _, body = unwrap_v2_or_raw json in
-  let* commit = match member "commit" body with
-    | `Assoc _ as commit -> Ok commit
-    | _ -> Error "Expected a runtime configuration commit receipt"
-  in
-  let* revision = required_nonblank_string commit "source_revision" in
-  if not (String.equal path source.path && String.equal revision source.revision)
-  then Error "Runtime commit does not match the source"
+  let* () = require_write_ok body in
+  let* () = require_string_value body "state" "committed" in
+  let* () = require_string_value body "path" path in
+  let* saved = required_string_field body "source_text" in
+  if not (String.equal text saved) then Error "Runtime commit changed the submitted text"
   else
-    match member "state" body, member "durability" commit with
-    | `String "committed", `String "durable" -> Ok Durable
-    | `String "committed", `String "unconfirmed" -> Ok Durability_unconfirmed
-    | _ -> Error "Expected a runtime configuration commit receipt"
+    let* hex = required_string_field body "source_revision" in
+    let* source = source_for_revision ~path ~text ~hex in
+    let* receipt = Runtime_commit_wire.Commit.of_yojson (member "commit" body) in
+    if not (Runtime_commit_wire.equal_config_source_revision receipt.source_revision source.revision)
+    then Error "Runtime commit does not match the source"
+    else
+      match receipt.durability, receipt.lock_warnings with
+      | Runtime_commit_wire.Durable, [] -> Ok Durable
+      | Runtime_commit_wire.Durable, _ :: _ -> Ok Durable_with_warnings
+      | Runtime_commit_wire.Durability_unconfirmed _, _ -> Ok Durability_unconfirmed

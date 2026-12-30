@@ -1,9 +1,8 @@
+type config_source_revision = Runtime_commit_wire.config_source_revision =
+  private Config_source_revision of Agent_core_sha256.t
 
-
-
-type config_source_revision = private Config_source_revision of Agent_core_sha256.t
-
-type config_commit_order = private Config_commit_order of int64
+type config_commit_order = Runtime_commit_wire.config_commit_order =
+  private Config_commit_order of int64
 
 type config_observation = private
   { path : string
@@ -15,7 +14,7 @@ type config_edit_error =
   | Config_source_conflict of config_observation
   | Config_edit_failed of string
 
-type config_durability =
+type config_durability = Runtime_commit_wire.config_durability =
   | Durable
   | Durability_unconfirmed of { detail : string }
 
@@ -60,7 +59,7 @@ type config_commit_receipt = private
   ; exact_output_registry : exact_output_registry_application
   }
 
-and config_lock_warning =
+and config_lock_warning = Runtime_commit_wire.config_lock_warning =
   | Config_lock_release_unconfirmed of string
 
 type keeper_assignment_state =
@@ -145,7 +144,7 @@ val config_lock_warning_of_yojson : Yojson.Safe.t -> (config_lock_warning, strin
     commit's identity, durability and lock warnings, without the
     configuration text. *)
 module Config_commit_wire : sig
-  type t = private
+  type t = Runtime_commit_wire.Commit.t = private
     { source_revision : config_source_revision
     ; order : config_commit_order
     ; durability : config_durability

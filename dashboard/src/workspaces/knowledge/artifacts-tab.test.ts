@@ -794,7 +794,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
           return Promise.resolve(
             jsonResponse(
               {
-                status: 'imported',
+                status: 'imported', import_id: importRequests[0]!.import_id,
                 source_attachment_id: srcAttId,
                 source_format: 'docx',
                 artifact: makeArtifactSummary(importedId, '가져온 설계서', 'markdown'),
@@ -852,7 +852,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       expect(view.queryByTestId('artifact-draft-editor')).not.toBeNull()
       expect((view.getByTestId(`draft-block-input-${blockId}`) as HTMLTextAreaElement).value).toBe('Imported paragraph')
     })
-    expect(importRequests).toEqual([{ attachment_id: srcAttId, title: '가져온 설계서' }])
+    expect(importRequests).toEqual([{ attachment_id: srcAttId, title: '가져온 설계서', import_id: expect.any(String) }])
   })
 
   it('retries draft opening by published identity without another import request', async () => {
@@ -860,7 +860,9 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     const attachmentId = `att_${'5'.repeat(64)}`
     const artifactId = `artifact-${'5'.repeat(32)}`
     const artifact = makeArtifactSummary(artifactId, '이미 발행된 설계서', 'markdown')
-    const imports = vi.fn(() => jsonResponse({
+    const imports = vi.fn((init: RequestInit) => jsonResponse({
+      import_status: 'published', import_id: JSON.parse(String(init.body)).import_id,
+      source_attachment_id: attachmentId, source_format: 'docx',
       error: 'Shared draft storage is unavailable.',
       code: 'draft_unavailable',
       artifact_id: artifactId,
@@ -870,7 +872,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     const openDraft = vi.fn((_payload: unknown) => jsonResponse({ error: 'Draft still unavailable.' }, 503))
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST') return imports()
+      if (url.endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST') return imports(init)
       if (url.endsWith('/api/v1/artifact-drafts') && init?.method === 'POST') {
         return openDraft(JSON.parse(String(init.body)))
       }
@@ -970,7 +972,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
           return Promise.resolve(
             jsonResponse(
               {
-                status: 'imported',
+                status: 'imported', import_id: JSON.parse(String(init?.body)).import_id,
                 source_attachment_id: srcAttId,
                 source_format: 'docx',
                 artifact: summary,

@@ -975,7 +975,7 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
       if (url.endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST') {
         return new Response(
           JSON.stringify({
-            status: 'imported',
+            status: 'imported', import_id: JSON.parse(String(init.body)).import_id,
             source_attachment_id: ATT_ID,
             source_format: 'docx',
             artifact: {
@@ -1030,16 +1030,22 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     resetRouterForTests('/knowledge/wiki')
     setLocalAdmin('admin-tok')
     const artifactId = `artifact-${'4'.repeat(32)}`
-    const importRequest = vi.fn(() => new Response(JSON.stringify({
+    const importRequest = vi.fn((init: RequestInit) => new Response(JSON.stringify({
+      import_status: 'published', import_id: JSON.parse(String(init.body)).import_id,
+      source_attachment_id: ATT_ID, source_format: 'docx',
       error: 'Shared draft storage is unavailable.',
       code: 'draft_unavailable',
       artifact_id: artifactId,
       revision: 1,
-      artifact: { id: artifactId, revision: 1, title: '발행된 설계서', format: 'markdown' },
+      artifact: {
+        id: artifactId, revision: 1, title: 'architecture-plan', format: 'markdown',
+        author: 'operator', summary: 'Imported document', created_at: '2026-12-02T02:00:00Z',
+        body: { _blob: { sha256: 'a'.repeat(64), bytes: 64 } }, task_id: null, goal_id: null,
+      },
     }), { status: 503, headers: { 'Content-Type': 'application/json' } }))
     const fetchMock = vi.fn<typeof fetch>(async (input, init) =>
       String(input).endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST'
-        ? importRequest()
+        ? importRequest(init)
         : new Response(null, { status: 404 }),
     )
 

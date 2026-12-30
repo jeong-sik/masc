@@ -338,13 +338,16 @@ function applyDocumentPrefs(): void {
   root.style.setProperty('--ui-font-family', UI_FONT_MAP[prefs.uiFont])
   root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
 
-  // The installed app starts with the manifest's default. Once CSS is
-  // present the browser bar follows the same surface as the document.
+  syncBrowserBar()
+}
+
+/** The installed app starts with the manifest's default. Once CSS is
+ * present the browser bar follows the same surface as the document. */
+function syncBrowserBar(): void {
   const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-  if (chrome) {
-    const surface = getComputedStyle(root).getPropertyValue('--bg-0').trim()
-    if (surface && surface !== chrome.content) chrome.content = surface
-  }
+  if (!chrome) return
+  const surface = getComputedStyle(document.documentElement).getPropertyValue('--bg-0').trim()
+  if (surface && surface !== chrome.content) chrome.content = surface
 }
 
 export function updateUserPrefs(patch: Partial<UserPrefs>): UserPrefs {
@@ -471,8 +474,11 @@ export function initUserPrefs(): () => void {
   const queries = [scheme, high, forced, reduce]
   for (const query of queries) query?.addEventListener('change', syncDisplay)
   const disposeEffect = effect(applyDocumentPrefs)
+  // Safari can run this module before the style sheet has loaded.
+  window.addEventListener('load', syncBrowserBar)
   return () => {
     disposeEffect()
+    window.removeEventListener('load', syncBrowserBar)
     window.removeEventListener('storage', receivePreferences)
     for (const query of queries) query?.removeEventListener('change', syncDisplay)
   }

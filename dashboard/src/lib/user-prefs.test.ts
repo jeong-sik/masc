@@ -88,6 +88,26 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(sanitized.noiseSuppression).toBe(true)
   })
 
+  it('gives the browser bar the page colour when the style sheet loads after the start', () => {
+    const bar = document.createElement('meta')
+    bar.name = 'theme-color'
+    bar.content = '#0b121a'
+    const sheet = document.createElement('style')
+    sheet.textContent = ':root { --bg-0: #071d22; }'
+    document.head.append(bar)
+    const dispose = initUserPrefs()
+    try {
+      expect(bar.content).toBe('#0b121a')
+      document.head.append(sheet)
+      window.dispatchEvent(new Event('load'))
+      expect(bar.content).toBe('#071d22')
+    } finally {
+      dispose()
+      bar.remove()
+      sheet.remove()
+    }
+  })
+
   it('applies dataset attributes and CSS variables onto documentElement', () => {
     const dispose = initUserPrefs()
     try {

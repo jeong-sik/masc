@@ -763,12 +763,20 @@ let tool_counts names =
         if String.equal seen name then seen, count + 1 else seen, count) counts
     else (name, 1) :: counts) [] names)
 
-let by_address_text ~receipt_count ~tool_counts ~artifact_reader_available reference =
+let by_address_text ~receipt_count ~tool_counts ~artifact_reader_available
+    (reference : Tool_output.artifact_ref) =
   let reading =
     if artifact_reader_available then
+      let maximum = Masc_exec.Exec_dispatch.max_sandbox_stdin_bytes in
+      let limit =
+        if reference.bytes > maximum then
+          Printf.sprintf "This receipt set exceeds the %d-byte limit for Execute.stdin_result. \
+            Use offset for pages. A filter takes no offset or max_bytes.\n" maximum
+        else ""
+      in
       Printf.sprintf "Before calling one of these tools again, read the receipts with %s \
         using that sha256 and following next_offset. They are the text this request \
-        would otherwise carry inline.\n" Keeper_runtime_schemas_toml.artifact_read.name
+        would otherwise carry inline.\n%s" Keeper_runtime_schemas_toml.artifact_read.name limit
     else "This request has no artifact reader, so it cannot read the receipts. \
       Check the current state before calling one of these tools again.\n" in
   String.concat ""

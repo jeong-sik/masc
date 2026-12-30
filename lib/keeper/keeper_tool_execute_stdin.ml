@@ -4,10 +4,9 @@ type t =
   }
 
 type refusal =
-  { class_ : Tool_result.tool_failure_class
-  ; code : string
-  ; message : string
-  }
+  | Missing
+  | Unreadable of Tool_result.tool_failure_class * string
+  | Too_large of { sha256 : Agent_core_sha256.t; actual : int; maximum : int }
 
 (* The store keeps bytes under their hash and no media type. *)
 let mime = "application/octet-stream"
@@ -21,8 +20,6 @@ let fetch ~base_path sha256 =
       ~max_bytes:Masc_exec.Exec_dispatch.max_sandbox_stdin_bytes)
 ;;
 
-let unreadable ~class_ message = { class_; code = "stored_result_unreadable"; message }
-
 let stored ~base_path sha256 =
   match fetch ~base_path sha256 with
   | Ok (Some content) ->
@@ -33,37 +30,18 @@ let stored ~base_path sha256 =
       ~mime
     |> Result.map (fun reference -> { content; reference })
     |> Result.map_error (fun error ->
-      unreadable
-        ~class_:Tool_result.Policy_rejection
-        (Tool_output.make_error_to_string error))
-  | Ok None ->
-    Error
-      { class_ = Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Absent
-      ; code = "stored_result_not_found"
-      ; message =
-          "No stored result has this sha256. Copy the value a result's marker writes as \
-           sha256=, not its answer_sha256=."
-      }
+      Unreadable (Tool_result.Policy_rejection, Tool_output.make_error_to_string error))
+  | Ok None -> Error Missing
   | Error (Tool_blob_store.Too_large { actual; maximum; path = _ }) ->
-    Error
-      { class_ = Tool_result.Policy_rejection
-      ; code = "stored_result_too_large"
-      ; message =
-          Printf.sprintf
-            "The stored result has %d bytes and a command reads at most %d from its \
-             standard input. Read the part you need with keeper_artifact_read."
-            actual
-            maximum
-      }
+    Error (Too_large { sha256; actual; maximum })
   | Error
       (( Tool_blob_store.Owned_read_failed _
        | Tool_blob_store.Invalid_max_bytes _
        | Tool_blob_store.Integrity_mismatch _ ) as error) ->
     Error
-      (unreadable
-         ~class_:
-           (Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable)
-         (Tool_blob_store.fetch_error_to_string error))
+      (Unreadable
+         ( Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Unreadable
+         , Tool_blob_store.fetch_error_to_string error ))
 ;;
 
 let read ~base_path = function

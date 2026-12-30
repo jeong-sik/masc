@@ -104,6 +104,11 @@ let judged ~without ~preferred reference songs =
    with the [preferred] code is taken. *)
 let same ?(without = []) ?preferred reference songs = Option.map fst (judged ~without ~preferred reference songs)
 
+(* The same, unless only the core of a name or a swapped credit speaks for it. *)
+let surely_same ~without ~preferred reference songs = match judged ~without ~preferred reference songs with
+  | Some (found, (Tier_isrc | Tier_1)) -> Some found
+  | Some (_, (Tier_swapped | Tier_2)) | None -> None
+
 (* A search under one name after another, until a song surely is the recording.
    When none is, the best of all songs that were found has to do. *)
 type hunt = {
@@ -118,10 +123,7 @@ let step trouble ?(without = []) ~preferred reference hunt name = match hunt.sur
   | Some _ -> hunt
   | None ->
     let songs = heard trouble (hunt.ask name) in
-    let sure = match judged ~without ~preferred reference songs with
-      | Some (found, (Tier_isrc | Tier_1)) -> Some found
-      | Some (_, (Tier_swapped | Tier_2)) | None -> None in
-    { hunt with seen = hunt.seen @ songs; sure }
+    { hunt with seen = hunt.seen @ songs; sure = surely_same ~without ~preferred reference songs }
 
 let caught ?without ?preferred reference hunt = match hunt.sure with
   | Some _ as sure -> sure
@@ -223,7 +225,8 @@ let of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (reference :
         (Option.to_list on_apple @ Option.to_list on_spotify) in
   let video = Option.bind videos (fun find ->
     let name = String.concat " " [ reference.artist; reference.title; "Topic" ] in
-    same ~without:unavailable reference (heard trouble (find name))) in
+    (* Uploads have no code, and another live take can share the core of a name. *)
+    surely_same ~without:unavailable ~preferred:None reference (heard trouble (find name))) in
   by_code @ Option.to_list video
 
 type linked = {
@@ -243,7 +246,8 @@ let keep db trouble ~by ~at ~code id (known : Track.t list) others =
     | [], true -> Laws.Linked
     | [], false -> Laws.Alone in
   Database.transaction db (fun db ->
-    let* () = Masc_result_list.iter (fun (found : Answers.t) -> Tracks.add db found.song ~by ~at) others in
+    let* () = Masc_result_list.iter (fun (found : Answers.t) ->
+      Tracks.add ~youtube_explicit_credit:found.youtube_explicit_credit db found.song ~by ~at) others in
     let* () = if has_others then Result.map ignore (Recordings.link db key ids ~at) else Ok () in
     Masc_result_list.iter (fun id -> Recordings.asked db id outcome ~at) ids)
 
@@ -278,7 +282,8 @@ let link_known db services ~country ~unavailable ~by ~now (song : Tracks.kept) (
     let* about, code = match own with
       | None -> Ok (song.about, code)
       | Some own ->
-        let* song = Database.transaction db (fun db -> Tracks.add db own.song ~by ~at:(now ())) in
+        let* song = Database.transaction db (fun db ->
+          Tracks.add ~youtube_explicit_credit:own.youtube_explicit_credit db own.song ~by ~at:(now ())) in
         Ok (song.about, isrc own) in
     let others =
       of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (with_code code (as_reference song.id about)) in

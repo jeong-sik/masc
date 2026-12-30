@@ -11,7 +11,7 @@ open Result.Syntax
 let or_null shown = Option.fold ~none:`Null ~some:shown
 let words text = `String text
 
-let found ({ song; upload } : Answers.t) =
+let found ({ song; upload; _ } : Answers.t) =
   let about = song.about in
   `List
     [ words (Track.to_string song.place.id); words about.de_artist; words about.de_title; `Int about.de_seconds;

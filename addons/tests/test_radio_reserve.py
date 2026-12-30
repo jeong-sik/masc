@@ -1,4 +1,5 @@
 """End-to-end emergency music tests with an isolated schedule, reviewer and station voice."""
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -11,8 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, RequestStatus, SegmentStatus, TrackSource
+from reserve_music import Recording, _introduction_credit
 from script_desk import Verdict
-from search import TrackSearcher
+from search import TrackSearcher, _read_upload, _youtube_row
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -106,7 +108,7 @@ class EmergencyMusic(ReserveStation):
         self.assertIsNone(await self.reserve_status())
         await self.history()
         free = {"min_seconds": 180, "reviewed_and_aired": 1, "held": 0, "too_short": 0,
-                "unavailable_source": 0, "available": 1}
+                "unavailable_source": 0, "missing_introduction_credit": 0, "available": 1}
         self.assertEqual(await self.reserve_status(), free)
         self.assertEqual(await self.reserve_status(discussion=True), free)
         self.assertIsNone(await self.reserve_status("guest-c"))
@@ -888,6 +890,111 @@ sha256="{digest}"
         self.assertIn("가수 하늘, 먼 바다", intro["text"])
         self.assertIn(credit["note"], intro["text"])
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+
+    async def test_station_introduction_strips_upload_packaging(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Mariya Takeuchi「September」▼Concert tickets on sale▼See the description",
+            title="Exit Music (For A Film) (Live in London) (Official Lyric Video) lyrics",
+            channel="Example Records",
+        )
+        await self.history()
+        await self.gap()
+        intro = await self.boundary()
+        self.assertIn("Mariya Takeuchi, Exit Music (For A Film) (Live in London).", intro["text"])
+
+    def test_introduction_removes_only_what_an_upload_says_of_itself(self):
+        song = Recording("test", TrackSource.YOUTUBE, "A ▼ B", "", 221, 0, None, "script", 1, "Example Records")
+        for title, said in (
+            ("Audio", "Audio"),
+            ("Live Audio", "Live Audio"),
+            ("Wrong Lyrics", "Wrong Lyrics"),
+            ("A ▼ B", "A ▼ B"),
+            ("The (Audio) Sessions", "The (Audio) Sessions"),
+            ("Run Away With Me (Official Lyric Video)", "Run Away With Me"),
+            ("Exit Music (For A Film) lyrics", "Exit Music (For A Film)"),
+            ("September (Live) (Official Video) [Audio]", "September (Live)"),
+            ("September - Official Audio", "September"),
+            ("September OFFICIAL VIDEO", "September"),
+            ("(Official Video)", None),
+        ):
+            with self.subTest(title=title):
+                credit = _introduction_credit(replace(song, title=title), None)
+                self.assertEqual(credit and (credit.artist, credit.title), said and ("A ▼ B", said))
+
+    async def test_station_announces_an_artists_own_channel_that_a_catalogue_credits(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Mariya Takeuchi", title="September (Official Audio)", channel="Mariya Takeuchi",
+        )
+        await self.history()
+        self.assertEqual((await self.reserve_status())["missing_introduction_credit"], 1)
+        for number, artist in enumerate(("Somebody Else", "MARIYA  Takeuchi")):
+            other = self.store.upsert_track(
+                track_id=f"apple:100000000{number}", source=TrackSource.APPLE_MUSIC, seconds=221,
+                artist=artist, title="September",
+            )
+            self.store.link_recordings("track:september", [self.track["id"], other["id"]])
+            status = await self.reserve_status()
+            self.assertEqual((status["missing_introduction_credit"], status["available"]), (1 - number, number))
+        await self.gap()
+        self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
+
+    async def test_station_announces_an_explicit_upload_credit_without_catalogue(self):
+        upload = _read_upload({
+            "title": "September (Official Audio)", "channel": "Mariya Takeuchi",
+            "artist": "Mariya Takeuchi", "track": "September",
+        })
+        candidate = _youtube_row(self.track["id"], upload, upload.credit, 221)
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.track, = search._commit_youtube_candidates([candidate], None)
+        await self.history()
+        status = await self.reserve_status()
+        self.assertEqual((status["missing_introduction_credit"], status["available"]), (0, 1))
+        await self.gap()
+        self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
+
+    async def test_legacy_catalog_edit_does_not_inherit_an_explicit_credit(self):
+        self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Mariya Takeuchi", title="September", channel="Example Records",
+            youtube_explicit_credit=True,
+        )
+        # Old writers update the catalog without touching the new column.
+        with self.store.transaction():
+            self.store.db.execute(
+                "UPDATE tracks SET artist = ?, title = ? WHERE id = ?",
+                ("Example Records", "Changed Song", self.track["id"]),
+            )
+        self.track = self.store.get_track(self.track["id"])
+        await self.history()
+        status = await self.reserve_status()
+        self.assertEqual((status["missing_introduction_credit"], status["available"]), (1, 0))
+
+    async def test_station_does_not_announce_a_channel_fallback(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Example Records", title="September (Official Audio)",
+            channel="Example Records",
+        )
+        await self.history()
+        await self.gap()
+        self.assertIsNone(self.air.reserve.hint(self.air, "main", self.now))
+        self.assertEqual((await self.boundary())["title"], "bumper")
+
+    async def test_station_uses_a_matching_credit_for_a_channel_fallback(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Example Records", title="September (Official Audio)",
+            channel="Example Records",
+        )
+        await self.history()
+        self.configure(credits={self.track["id"]: {
+            "match": "Example Records - September (Official Audio)",
+            "artist": "Mariya Takeuchi", "title": "September",
+        }})
+        await self.gap()
+        self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
 
     async def test_changed_catalog_label_cannot_speak_a_stale_credit(self):
         await self.history()

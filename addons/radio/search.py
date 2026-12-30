@@ -347,6 +347,7 @@ def _youtube_row(vid: str, upload: Upload, credit: tuple[str, str], seconds: int
             "album": plain(upload.album, 180) if upload.album else "",
             "release_year": upload.release_year,
             "raw_title": upload.title,
+            "youtube_explicit_credit": upload.credit is not None,
         }
     except ValueError:
         return None
@@ -754,6 +755,7 @@ class TrackSearcher:
                         channel=cand.get("channel") or "",
                         album=cand.get("album") or "",
                         release_year=cand.get("release_year"),
+                        youtube_explicit_credit=cand.get("youtube_explicit_credit") is True,
                         tags=["youtube", "search"],
                         added_by=actor,
                     )
@@ -1712,7 +1714,7 @@ class TrackSearcher:
                             decider, reference, videos.rows, excluded_ids=unavailable_youtube)
                         if same is None:
                             had_error = True
-                        elif same.row is not None:
+                        elif same.row is not None and same.tier in _FIRST_TIERS:
                             saved = self._commit_youtube_candidates([same.row], actor)
                             if saved:
                                 bundle_ids.append(saved[0]["id"])

@@ -49,6 +49,7 @@ class TracksStoreMixin(StoreSession):
         d = dict(row)
         # Older catalogs cached unverified matches. Never promote them to a recording grant.
         d.pop("fallback_video", None)
+        d.pop("youtube_credit_names", None)
         try:
             d["tags"] = json.loads(d.pop("tags_json") or "[]")
         except json.JSONDecodeError:
@@ -72,6 +73,7 @@ class TracksStoreMixin(StoreSession):
         isrc: str | None = None,
         album: str = "",
         release_year: int | None = None,
+        youtube_explicit_credit: bool = False,
         now: float | None = None,
     ) -> dict:
         if not isinstance(source, TrackSource):
@@ -138,8 +140,10 @@ class TracksStoreMixin(StoreSession):
                 """
                 INSERT INTO tracks(
                     id, source, artist, title, seconds, channel, url,
-                    local_path, tags_json, added_by, added_at, isrc, album, release_year
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    local_path, tags_json, added_by, added_at, isrc, album, release_year,
+                    youtube_credit_names
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    CASE WHEN ? THEN json_array(?, ?) ELSE '' END)
                 ON CONFLICT(id) DO UPDATE SET
                     artist = excluded.artist,
                     title = excluded.title,
@@ -150,7 +154,13 @@ class TracksStoreMixin(StoreSession):
                     tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END,
                     isrc = COALESCE(excluded.isrc, tracks.isrc),
                     album = CASE WHEN excluded.album != '' THEN excluded.album ELSE tracks.album END,
-                    release_year = COALESCE(excluded.release_year, tracks.release_year)
+                    release_year = COALESCE(excluded.release_year, tracks.release_year),
+                    youtube_credit_names = CASE
+                        WHEN excluded.youtube_credit_names != '' THEN excluded.youtube_credit_names
+                        WHEN excluded.artist = tracks.artist AND excluded.title = tracks.title
+                            THEN tracks.youtube_credit_names
+                        ELSE ''
+                    END
                 -- Queued and playing segments resolve the catalog by ID. Keep
                 -- their recording stable until every channel has released it.
                 WHERE NOT EXISTS (
@@ -163,6 +173,7 @@ class TracksStoreMixin(StoreSession):
                     clean_channel, clean_url, clean_local,
                     json.dumps(clean_tags, ensure_ascii=False), clean_added_by, ts,
                     clean_isrc, clean_album, clean_year,
+                    int(source == TrackSource.YOUTUBE and youtube_explicit_credit), clean_artist, clean_title,
                 ),
             )
         return self.get_track(clean_id)

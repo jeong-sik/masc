@@ -3,6 +3,7 @@
 type t = {
   song : Radio_store.Tracks.song;
   upload : string option;  (** The whole title of a video. *)
+  youtube_explicit_credit : bool;
 }
 (** A playable song whose length the service gave. A part of an answer that
     names no playable song is left out: one without an id of its service, an
@@ -20,6 +21,7 @@ type page = {
   year : int option;
   tags : string list;
   upload : string option;
+  youtube_explicit_credit : bool;
 }
 (** A song page described by oEmbed and optionally measured by yt-dlp. [seconds]
     is [None] when nobody read its length, and may otherwise be outside 45 to

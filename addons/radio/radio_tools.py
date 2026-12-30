@@ -185,7 +185,7 @@ TOOL_SPECS = {
         "pending_request_count includes older mail awaiting a reply. next_break.request_holds_fill means a "
         "request takes priority over station fill. Check radio_scripts to identify a booked song. "
         "channel.music_reserve counts previously reviewed and aired recordings left after rotation, "
-        "minimum duration and source checks. Check its private curation on reserve_needed or reserve_offer. "
+        "minimum duration, artist credit and source checks. Check its private curation on reserve_needed or reserve_offer. "
         "As the assigned brief editor, open each my_day_plans[].suggested_call in full status to resume "
         "tomorrow's missing briefs across channels, even after a day_plan notice was delivered. "
         "When returning from a guest, check curation.offer even without a separate cue. "

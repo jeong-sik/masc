@@ -107,6 +107,26 @@ def card(channel, tag, title, context, body, *, opened=False, audio=""):
     return (channel, tag, title, context, body, opened, audio)
 
 
+def _gaps(timeline, channel, start, end):
+    """Complement of the union of the channel's positive intervals, within one programme."""
+    through, previous = start, "편성 시작"
+    for item in timeline:
+        begin, finish = item["started_at"], item["ends_at"]
+        if begin >= end:
+            break
+        if item["channel"] != channel or finish <= through:
+            continue
+        kind = item["category"] or item["kind"]
+        label = "패널 답변" if item.get("is_panel") else CATEGORIES.get(kind, kind)
+        if begin > through:
+            yield through, begin, previous, label
+        through, previous = finish, label
+        if through >= end:
+            return
+    if through < end:
+        yield through, end, previous, None
+
+
 class Book:
     def __init__(self, edition):
         self.edition = edition
@@ -303,11 +323,50 @@ class Book:
         self.section("breaks", "광고와 코너", "오늘 사용 기간이 겹치는 소재입니다. 원본은 방송국 기기에서만 미리 들을 수 있습니다.",
                      cards, ("채널", "종류", "제목", "길이(초)", "시각", "사용 종료", "같은 제목 시작 횟수", "소재"), rows)
 
-    def intervals(self, air):
+    def unlogged(self, timeline):
+        cards, rows = [], []
+        for slot in self.edition.programmes:
+            channel = slot["channel"]
+            start = slot.get("from", slot["start"])
+            end = min(slot["end"], self.edition.at)
+            if end <= start:
+                continue
+            gaps = sorted(_gaps(timeline, channel, start, end), key=lambda g: g[0] - g[1])
+            total = sum(b - a for a, b, _, _ in gaps)
+            longest = gaps[0][1] - gaps[0][0] if gaps else 0
+            ongoing = end < slot["end"]
+            # A local hour can occur twice in the same programme.
+            offset = self.when(start, "%z") != self.when(end, "%z")
+            pattern = "%H:%M:%S %z" if offset else "%H:%M:%S"
+            finish = "24:00:00" if end == self.edition.end else self.when(end, pattern)
+            summary = (f"{self.when(start, pattern)} – {finish}"
+                       f" · 누적 {total:.3f}초 · 최장 {longest:.3f}초" + (" · 집계 중" if ongoing else ""))
+            body = paragraph("집계 시간", f"{end - start:.3f}초 중 송출 기록 {end - start - total:.3f}초")
+            for a, b, before, after in gaps:
+                stop = after or ("집계 시각" if ongoing else "편성 끝")
+                left, right = (datetime.fromtimestamp(t, self.tz) for t in (a, b))
+                rows.append([channel, slot["title"], left.isoformat(), right.isoformat(),
+                             round(b - a, 6), before, stop])
+                if b - a >= 1:
+                    # Keep the date attached until ZoneInfo resolves the UTC offset.
+                    clocks = " – ".join(
+                        t.isoformat(timespec="milliseconds").split("T", 1)[1]
+                        if offset else t.time().isoformat(timespec="milliseconds")
+                        for t in (left, right)
+                    )
+                    body += paragraph(f"{clocks} · {b - a:.3f}초", f"{before} → {stop}")
+            cards.append((longest, card(channel, self.when(start, "%H:%M"), slot["title"], summary, body)))
+        cards.sort(key=lambda pair: -pair[0])
+        self.section("unlogged", "송출 기록 공백",
+                     "편성별로 기록이 가장 오래 비었던 순서입니다. 중간에 안내 한 건이라도 나갔다면 구간을 나눕니다. "
+                     "기록으로 청취 기기의 무음을 판단할 수 없습니다. 1초 미만도 누적하며 ZIP의 unlogged.csv에 남깁니다.",
+                     [item for _, item in cards],
+                     ("채널", "방송", "시작", "종료", "기록 없음(초)", "직전", "직후 또는 집계 경계"), rows)
+
+    def intervals(self, timeline):
         # The receiver has its own continuity audio. A hole in the station
         # ledger alone cannot tell us what the listener heard.
         periods = []
-        timeline = sorted([*self.edition.carry, *air], key=lambda row: row["started_at"])
         for slot in self.edition.programmes:
             channel, left = slot["channel"], slot.get("from", slot["start"])
             right = min(slot["end"], self.edition.at)
@@ -324,7 +383,9 @@ class Book:
                 if gap_end > left:
                     periods.append((left, gap_end, slot, interludes))
                 left = min(right, item["ends_at"])
-                interludes = []
+                # A clock correction can place the voice inside a longer
+                # station clip. Its remaining time covers the following gap.
+                interludes = [spot for spot in interludes if spot["ends_at"] > left]
             if right > left:
                 periods.append((left, right, slot, interludes))
         cards, rows = [], []
@@ -392,7 +453,11 @@ def render(edition, air, reviews, days) -> Publication:
     pairs, songs = book.playback(air)
     book.review(reviews)
     book.materials(air)
-    book.intervals(air)
+    timeline = sorted((row for row in (*edition.carry, *air)
+                       if row["ends_at"] is not None and row["ends_at"] > row["started_at"]),
+                      key=lambda row: row["started_at"])
+    book.intervals(timeline)
+    book.unlogged(timeline)
     book.log(air)
     stats = (("시간대", len(edition.programmes)), ("취재 후보·추천", len(edition.headlines)),
              ("완료한 문답", pairs), ("시작한 곡", songs))

@@ -10,11 +10,14 @@ test('the board has every element with what it lies in, and only measured boxes 
     mark: 'e4', within: 'e3', tag: 'i', x: 40.5, y: 22, w: 20.2, h: 18,
     reads: 'VS', words: 'VS', ink: '#b6c8df', family: 'system-ui', size: 16, weight: 800,
   }
+  const bare = (within: string) => ({ attributes: {}, bare: { within } })
   const kept = {
+    names: {},
     nodes: [page, { ...page, mark: 'sibling', w: 100 }, { ...letters, mark: 'e2', within: 'e1', tag: 'h1', words: '', reads: '' }, letters],
     built: { places: { e2: { part: 'teams', given: { private: 'leave this here' } } } },
     worn: {
-      looks: { e3: { bare: { within: 'e2' } }, e4: { dress: 0, attributes: { href: 'https://example.org' } } },
+      rules: [],
+      looks: { e3: bare('e2'), e4: { dress: 0, attributes: { href: 'https://example.org' } } },
       dresses: [{ style: { 'font-style': 'italic', 'background-image': 'url(hidden)' } }],
     },
   }
@@ -42,10 +45,10 @@ test('the board has every element with what it lies in, and only measured boxes 
   const nobody = await ask({ ask: 'named', facts, mark: 'e9' })
   assert.ok('no' in nobody && nobody.no.why === 'no_place')
   // Nobody could follow these outwards.
-  const looks = { e5: { bare: { within: 'e6' } }, e6: { bare: { within: 'e5' } } }
+  const looks = { e5: bare('e6'), e6: bare('e5') }
   for (const broken of [
     { ...kept, nodes: [{ ...letters, within: 'e4' }] },
-    { ...kept, nodes: [letters, page], worn: { ...kept.worn, looks: { e3: { bare: { within: 'e1' } } } } },
+    { ...kept, nodes: [letters, page], worn: { ...kept.worn, looks: { e3: bare('e1') } } },
     { ...kept, nodes: [{ ...letters, within: 'e5' }], worn: { ...kept.worn, looks } },
   ]) {
     const bad = await ask({ ask: 'measured', facts: await drawn.put(JSON.stringify(broken)) })

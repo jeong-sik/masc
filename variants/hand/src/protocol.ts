@@ -15,7 +15,7 @@ import type { Sort } from './foundation.ts'
 import type { Loss } from './loss.ts'
 import type { Share } from './share.ts'
 
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 
 /** The SHA-256 of some bytes, in 64 small hex digits. */
 export type Sha = string
@@ -100,6 +100,41 @@ export interface ReadFrames { readonly ask: 'frames'; readonly frames: readonly 
 /** The markup of an element of a sheet, or of one that a part draws there, such as e12/e3. */
 export interface ReadElement { readonly ask: 'element'; readonly sheet: Sha; readonly parts: readonly Piece[]; readonly mark: string }
 
+/** In px: top, right, bottom, left. */
+export type Sides = readonly [top: number, right: number, bottom: number, left: number]
+/** So many px, as much as what it holds needs, or all that there is for it where it stands. */
+export type Extent = number | 'hug' | 'fill'
+
+/** The screens from so many px on, and those below so many. */
+export interface Widths { readonly from?: number; readonly below?: number }
+
+/**
+ * What a person gives an element by hand. A colour is a name of the foundation
+ * or `#1a2b3c`, and a size of letters is such a name or a number of px.
+ */
+export interface Given {
+  /** So many px from where it lies. What is around it stays where it is. */
+  readonly moved?: { readonly x: number; readonly y: number }
+  readonly width?: Extent
+  readonly height?: Extent
+  /** Between its edge and what it holds. */
+  readonly pads?: Sides
+  /** In px, between the things that it sets in a row, a column or a grid. */
+  readonly gap?: number
+  readonly radius?: number
+  /** From 0 to 1. */
+  readonly opacity?: number
+  readonly ground?: string
+  readonly ink?: string
+  readonly size?: string | number
+  readonly weight?: number
+  /** The height of its lines, by the size of its letters. */
+  readonly lead?: number
+  /** Between its letters, in em. */
+  readonly tracking?: number
+  readonly align?: 'start' | 'center' | 'end'
+}
+
 /** One change of the sheet or of a part. All of them are made, or none. */
 export type SheetEdit =
   /** Exact text that stands once in `in`: an element such as e12, a part, or the whole sheet. */
@@ -107,6 +142,12 @@ export type SheetEdit =
   | { readonly put: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
   | { readonly move: string; readonly where: 'before' | 'after' | 'first' | 'last'; readonly of: string }
   | { readonly remove: string }
+  /**
+   * `of` is a mark of the drawing. Where a part stands, that place of it alone is given this, or the part itself with `every`.
+   * What lies inside a part is the same at every place of it. It holds on all screens, or on some widths `only`.
+   * `facts` are those of the drawing that the person had before them: how a thing is moved or widened depends on how it lies.
+   */
+  | { readonly give: Given; readonly of: string; readonly facts: Sha; readonly every?: true; readonly only?: Widths }
 /** Without an edit the texts come back as they are, and every mark stands for itself. */
 export interface EditSheet {
   readonly ask: 'edit'
@@ -119,6 +160,16 @@ export interface EditSheet {
    * there is none, and where its names cannot be put in order.
    */
   readonly decided?: Required<Pick<Draft, 'foundation' | 'order'>>
+}
+
+/** What the page comes to at one frame with these changes. Nothing is kept but the picture. */
+export interface Try {
+  readonly ask: 'try'
+  readonly draft: Draft
+  readonly frame: string
+  /** Of the draft as it is, at this frame. */
+  readonly facts: Sha
+  readonly edits: readonly SheetEdit[]
 }
 
 /** Brings the fonts of a draft into the folder. No other question reaches the network. */
@@ -211,7 +262,7 @@ export interface Lift {
   readonly lang: string
 }
 
-export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | FetchFonts | DrawDraft | Differ | Place | Named | Measured | Look | Beside | Carry | Lift
+export type Question = Hello | ReadFoundation | ReadChanges | ReadFrames | ReadElement | EditSheet | Try | FetchFonts | DrawDraft | Differ | Place | Named | Measured | Look | Beside | Carry | Lift
 export type Ask = Question['ask']
 
 // -- Answers. --
@@ -297,13 +348,48 @@ export interface MeasuredElement {
   readonly width: number
   readonly height: number
   readonly fill?: string
+  /** The name of the foundation that this colour has. */
+  readonly ground?: string
   readonly font?: {
     readonly family: string
     readonly size: number
     readonly weight: number
     readonly style?: string
     readonly ink?: string
+    /** The names of its size and of its colour. */
+    readonly named?: { readonly size?: string; readonly ink?: string }
+    readonly lead?: number
+    readonly tracking?: number
+    readonly align?: 'start' | 'center' | 'end' | 'justify'
   }
+  /** How it takes its room. None for a drawing in which that was not measured. */
+  readonly room?: {
+    /** None for one that stands in a line of words, which gives it neither. */
+    readonly width?: Taken
+    readonly height?: Taken
+    /** It lies out of the row, the column or the text that it is written in. */
+    readonly free?: true
+    /** What sets it beside others, where something does. */
+    readonly among?: 'row' | 'column' | 'grid'
+    /** None where it keeps nothing free. */
+    readonly pads?: Sides
+    /** In px. None for corners that are not round, and for those that are not round alike. */
+    readonly radius?: number
+    readonly opacity?: number
+    /** How it sets what it holds, and how far apart. */
+    readonly sets?: { readonly as: 'row' | 'column' | 'grid'; readonly gap: number }
+  }
+}
+
+/** What an element was asked for along one side: a number of px, what it holds, all that there is, or a share of that. */
+export type Taken = 'fixed' | 'hug' | 'fill' | 'share'
+
+/** What a drawing has, and the names of its foundation that somebody can give to it, as they are there. */
+export interface Measurements {
+  readonly elements: readonly MeasuredElement[]
+  readonly colours: readonly { readonly name: string; readonly is: string }[]
+  /** Of letters, in px. */
+  readonly sizes: readonly { readonly name: string; readonly px: number }[]
 }
 
 export interface Answers {
@@ -329,6 +415,8 @@ export interface Answers {
     readonly marks: readonly (readonly [string, string])[]
     readonly edited: readonly string[]
   }
+  /** The marks are those of the draft that was given, also where a change moved something. What a change adds has none of them, and is left out. */
+  readonly try: Measurements & { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly fonts: { readonly missing: readonly { readonly family: string; readonly why: string }[] }
   readonly draw: Drawn
   readonly differ: { readonly changes: readonly Changed[]; /** What is the same to the pixel, a line each. */ readonly same: readonly string[] }
@@ -337,7 +425,7 @@ export interface Answers {
   /** What to say of it, as `place` does, and where it lies, in CSS pixels of the page. */
   readonly named: { readonly say: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   /** In the order of the page: an element comes after what it lies in. */
-  readonly measured: { readonly elements: readonly MeasuredElement[] }
+  readonly measured: Measurements
   readonly look: { readonly picture: Sha; readonly width: number; readonly height: number; /** What is on the picture, a line each. */ readonly say: readonly string[] }
   readonly beside: { readonly picture: Sha; readonly width: number; readonly height: number }
   readonly carry: { readonly tar: Sha; readonly bytes: number; readonly files: readonly { readonly name: string; readonly bytes: number }[]; readonly lost: readonly Loss[] }

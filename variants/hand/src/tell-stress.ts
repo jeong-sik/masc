@@ -41,7 +41,7 @@ export function changed(done: Done): string {
 /** Where somebody who finds nothing does not hear that nothing is there. */
 export function tellMute(done: Done): string[] {
   const mute = done.stress === 'empty' ? done.lists.filter(l => !l.says) : []
-  return mute.length ? [`no words say so when nothing is in ${some(mute.map(l => l.at))}, where that can happen; a rule with :empty or :has() can bring some`] : []
+  return mute.length ? [`no new message appeared in or near ${some(mute.map(l => l.at))} when emptied, or in a description linked to it`] : []
 }
 /** And where they do, in which words. */
 const tellSaid = (done: Done): string[] =>

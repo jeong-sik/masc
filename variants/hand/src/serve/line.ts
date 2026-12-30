@@ -29,6 +29,7 @@ function answered(by: Answerer, question: Exclude<Question, Hello>): Promise<Ans
     case 'frames': return by.frames(question)
     case 'element': return by.element(question)
     case 'edit': return by.edit(question)
+    case 'try': return by.try(question)
     case 'fonts': return by.fonts(question)
     case 'draw': return by.draw(question)
     case 'differ': return by.differ(question)

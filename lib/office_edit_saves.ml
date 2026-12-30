@@ -16,6 +16,7 @@ type event =
 
 type t =
   { being_edited : bool
+  ; closings : int
   ; saves : save list
   }
 

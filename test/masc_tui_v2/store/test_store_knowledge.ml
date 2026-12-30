@@ -1178,18 +1178,23 @@ let test_board_closes_during_reply () =
       epoch = posted.epoch; reply = board_form_reply post_cmds (Error error) })
   in
   let check_comments = Alcotest.(check (list (triple string (option string) string))) in
-  let reason = Msg.Decode_error "generic refusal" in
+  let reason = Msg.Decode_error "unusable confirmation" in
   let declined, reads = reject posted reason in
   let warned (m : Model.t) =
     Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) m.toast in
   Alcotest.(check bool) "decoding an unreadable reply warns that the comment is unconfirmed" true
     (warned declined);
+  let unconfirmed =
+    match declined.toast with
+    | Some toast -> Say.resolve declined.lang toast.message
+    | None -> Alcotest.fail "missing unconfirmed comment warning"
+  in
   let unknown_post, _ = Update.step ~now:t2 posted (Msg.Http_reply {
     epoch = posted.epoch;
     reply = Msg.Reply_board_create { modal_submission_id = 0;
       result = Ok Wire_board_mutation.Post_unconfirmed } }) in
   Alcotest.(check bool) "a server-reported unknown publication is a warning" true (warned unknown_post);
-  Alcotest.(check (list string)) "a refused reply reads its own post once"
+  Alcotest.(check (list string)) "an unconfirmed comment reads its own post once"
     [closed.id] (thread_reads reads);
   check_comments "the failed send is never replayed" [] (comments reads);
   let impatient, during = send declined in
@@ -1238,8 +1243,8 @@ let test_board_closes_during_reply () =
        Alcotest.(check bool) "the same draft can be edited" false modal.submitting;
        Alcotest.(check string) "the draft survives the read" "ok"
          (Modal_form.modal_field_value ~key:"content" modal);
-       Alcotest.(check (option string)) "the last failure survives the read"
-         (Some (Msg.http_error_detail reason)) modal.error);
+       Alcotest.(check (option string)) "the warning survives the read even after the toast changes"
+         (Some unconfirmed) modal.error);
   let checking, check_cmds = send now_closed in
   check_comments "Enter while closed does not write" [] (comments check_cmds);
   Alcotest.(check (list string)) "Enter checks for reopening" [closed.id] (thread_reads check_cmds);

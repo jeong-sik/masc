@@ -924,6 +924,15 @@ let test_work_and_board_crud_requests_and_guards () =
   check_replaced_board_form ~now:t1
     ~kind:(Nav.Board_delete_post { post_id = "post-42"; title = sample_post.title })
     ~input:"delete" m_bdel_submitting bdel_cmds;
+  let _, uncertain_cmds =
+    Update.step ~now:t1 m_bdel_submitting
+      (Msg.Http_reply { epoch = m_bdel_submitting.epoch;
+          reply = board_form_reply bdel_cmds (Error (Msg.Decode_error "missing deletion receipt")) })
+  in
+  Alcotest.(check bool) "an unconfirmed deletion checks the feed without repeating the write" true
+    (List.exists (function Cmd.Http_get { req = Cmd.Get_board_feed _; _ } -> true | _ -> false)
+       uncertain_cmds
+     && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) uncertain_cmds));
   let m_bdeleted, bdeleted_cmds =
     Update.step ~now:t1 m_bdel_submitting
       (Msg.Http_reply

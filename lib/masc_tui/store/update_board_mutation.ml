@@ -348,5 +348,20 @@ let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
       in
       next, [refresh_feed next]
   | Error err ->
-      settle_form Delete ~post_id ~modal_submission_id (Error (Msg.http_error_detail err)) m
-      |> failed ~now ~context:(Say.make ~ko:"게시글 삭제" ~en:"Delete board post") err
+      let context = Say.make ~ko:"게시글 삭제" ~en:"Delete board post" in
+      match Msg.write_outcome err with
+      | Msg.Write_refused ->
+          settle_form Delete ~post_id ~modal_submission_id (Error (Msg.http_error_detail err)) m
+          |> failed ~now ~context err
+      | Msg.Write_unknown ->
+          let notice = Say.make ~ko:"게시글 삭제 미확인 · 다시 요청하기 전에 게시판을 확인하세요"
+              ~en:"Deletion unconfirmed · check the board before resubmitting" in
+          let settled = settle_if_pending Delete ~post_id ~modal_submission_id
+              (Error (Say.resolve m.lang notice)) m in
+          let next, cmds = Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+              ~context err (Option.value settled ~default:m) in
+          let next = Model.with_toast ~now ~level:Model.Toast_warning notice next in
+          match settled with
+          | None -> next, cmds
+          | Some _ ->
+              read_visible_post ~after_write:true ~now ~post_id (next, refresh_feed next :: cmds)

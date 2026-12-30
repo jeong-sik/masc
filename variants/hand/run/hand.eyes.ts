@@ -29,7 +29,7 @@ test('a page before and after', { timeout: 280_000 }, async t => {
     const row = pick('a row', e => e.room?.sets?.as === 'row' && e.room.sets.gap > 0)
     const wishes: readonly (readonly [MeasuredElement | undefined, Given])[] = [
       [button, { width: 'fill', radius: 12, ground: '#0b5f8a', ink: '#ffffff', align: 'center' }],
-      [title, { size: 30, lead: 38, align: 'center' }],
+      [title, { size: 30, lead: 1.27, align: 'center' }],
       [words, { moved: { x: 24, y: -10 }, opacity: 0.6 }],
       [row, { gap: 4 }],
     ]

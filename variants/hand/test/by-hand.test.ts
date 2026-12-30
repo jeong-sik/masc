@@ -84,7 +84,7 @@ const finder = (all: readonly MeasuredElement[]) => (name: string): MeasuredElem
 const near = (is: number, wanted: number, what: string) => { assert.ok(Math.abs(is - wanted) < 0.3, `${what} is ${is}, and not ${wanted}`) }
 
 test('an element comes out as a person gave it, whatever its author wrote', PATIENT, async t => {
-  const { told, hello, draft, drawn } = await start(t)
+  const { told, hello, draft, kept, drawn } = await start(t)
   await hello()
   const foundation = await told({ ask: 'read', text: 'foundation a\ncolour\n  ink = #222222\n  crust = #8a4b1f\n  loaf = #8a4b1f\nscale\n  title.size = 31px' })
   const page = { ...await draft(PAGE), foundation, order: ['ink', 'crust', 'loaf', 'title.size'] }, look = async (draft: typeof page) => (await told({ ask: 'draw', draft, frames: ['390'], brief: '' })).frames[0]!.facts
@@ -122,7 +122,7 @@ test('an element comes out as a person gave it, whatever its author wrote', PATI
 
   // What was tried is what comes of it.
   const made = await told({ ask: 'edit', sheet: page.sheet, parts: [], edits })
-  assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, ...await draft(made.sheet) }) })).elements, tried.elements)
+  assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, sheet: await kept.put(made.sheet) }) })).elements, tried.elements)
   assert.ok(await drawn.get(tried.picture))
 
   // An element keeps its mark while something is tried, also behind something new.

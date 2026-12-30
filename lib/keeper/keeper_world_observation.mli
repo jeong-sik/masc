@@ -107,7 +107,7 @@ type pending_board_event_kind =
           copy. *)
   | Work_event of {
       sentence : string;
-      outcome : string option;
+      outcome : Keeper_event_queue.work_outcome option;
       received : quoted_webhook option;
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
@@ -116,8 +116,8 @@ type pending_board_event_kind =
           ended ({!Keeper_event_queue.Check_run_finished}, whose [wake] is
           [Now] and whose [outcome] is absent). The row is the one sentence
           about the Work: which Task or Goal, what changed, who did it, and
-          [outcome] when the event is an end that came with words: what a
-          deliberation concluded, or the reason a check ended with. [received]
+          [outcome] for a deliberation (subject, status and optional text)
+          or a check that supplied a reason. [received]
           is what [masc_lane_evidence] answers for the webhook the sentence
           names. Only a [masc_v1] webhook has it; it is absent when this Keeper
           may not read that webhook, when

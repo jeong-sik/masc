@@ -62,6 +62,24 @@ type board_stimulus = {
   audience : board_audience;
 }
 
+type deliberation_status = Settled | Degraded
+
+type work_outcome =
+  | Outcome_text of string
+  | Deliberation of {
+      subject : string;
+      status : deliberation_status;
+      text : string option;
+    }
+
+let work_outcome_text = function
+  | Outcome_text text -> Some text
+  | Deliberation { text; _ } -> text
+
+let deliberation_status_name = function
+  | Settled -> "settled"
+  | Degraded -> "degraded"
+
 type stimulus_payload =
   | Board_signal of board_stimulus
   | Board_routing_pending of board_stimulus
@@ -132,9 +150,8 @@ and patchbay_event = {
      from the English [pe_sentence] the Keeper reads. [None] for rows written
      before this field existed or constructed without one. Not part of the
      row's identity. *)
-  pe_outcome : string option;
-  (* What a deliberation concluded, or the reason a check ended with, when
-     the event is that end. Not part of the row's identity. *)
+  pe_outcome : work_outcome option;
+  (* A deliberation result or text accompanying the work. Not an identity. *)
   pe_receiver_admitted : bool;
   (* The patch whose cable delivered the row had authority at this Keeper:
      an operator patch, or a person's patch at that person's own Keeper. A

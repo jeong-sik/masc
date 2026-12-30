@@ -52,6 +52,20 @@ let format_prompt_row fields =
   |> ( ^ ) "- "
 ;;
 
+let work_outcome_fields (outcome : Keeper_event_queue.work_outcome) =
+  let fields =
+    match outcome with
+    | Outcome_text _ -> []
+    | Deliberation { subject; status; text = _ } ->
+      [ "deliberation_subject", subject
+      ; "deliberation_status", Keeper_event_queue.deliberation_status_name status
+      ]
+  in
+  match Keeper_event_queue.work_outcome_text outcome with
+  | None -> fields
+  | Some text -> fields @ [ "outcome", text ]
+;;
+
 let approval_observation_fields
       (approval : Keeper_world_observation.pending_approval_observation)
   =

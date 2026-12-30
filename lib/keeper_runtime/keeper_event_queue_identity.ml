@@ -115,6 +115,18 @@ let compare_board_attention_admission left right =
 
 let compare_chain cmp next = if cmp <> 0 then cmp else next ()
 
+let compare_work_outcome left right =
+  match left, right with
+  | Outcome_text l, Outcome_text r -> String.compare l r
+  | Outcome_text _, Deliberation _ -> -1
+  | Deliberation _, Outcome_text _ -> 1
+  | Deliberation l, Deliberation r ->
+    compare_chain (String.compare l.subject r.subject) (fun () ->
+      match l.status, r.status with
+      | Settled, Degraded -> -1
+      | Degraded, Settled -> 1
+      | Settled, Settled | Degraded, Degraded -> Option.compare String.compare l.text r.text)
+
 let board_reaction_target_type_rank = function
   | Reaction_post -> 0
   | Reaction_comment -> 1
@@ -524,7 +536,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
                 (Option.compare String.compare l.pe_operator_summary r.pe_operator_summary)
                 (fun () ->
                    compare_chain
-                     (Option.compare String.compare l.pe_outcome r.pe_outcome)
+                     (Option.compare compare_work_outcome l.pe_outcome r.pe_outcome)
                      (fun () ->
                         compare_chain
                           (Bool.compare l.pe_receiver_admitted r.pe_receiver_admitted)

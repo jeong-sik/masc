@@ -104,6 +104,24 @@ type board_stimulus = {
     the post's current audience. Decoding a row without an [audience] is an
     error. *)
 
+type deliberation_status = Settled | Degraded
+
+type work_outcome =
+  | Outcome_text of string
+  | Deliberation of {
+      subject : string;
+      status : deliberation_status;
+      text : string option;
+    }
+(** The subject and status are facts from the routed event. [subject] is
+    opaque, and [Settled] says only that a deliberation reached an answer.
+    [Outcome_text] carries words with no such attribution. *)
+
+val work_outcome_text : work_outcome -> string option
+(** The words delivered alongside a result, if any. *)
+
+val deliberation_status_name : deliberation_status -> string
+
 type stimulus_payload =
   | Board_signal of board_stimulus
   | Board_routing_pending of board_stimulus
@@ -317,7 +335,7 @@ and patchbay_event = {
   pe_event_id : string;
   pe_sentence : string;
   pe_operator_summary : string option;
-  pe_outcome : string option;
+  pe_outcome : work_outcome option;
   pe_receiver_admitted : bool;
   pe_cue : patchbay_cue option;
 }
@@ -330,11 +348,10 @@ and patchbay_event = {
     in the waiting inventory, kept apart from [pe_sentence] so Keeper prompts
     stay unchanged; [None] falls back to [pe_sentence]. It is not part of the
     identity.
-    [pe_outcome] is what a deliberation concluded when the event is its end,
-    and the reason a group check run ended with when the event is its end and
-    it has one. It is [None] for any other event. A model or a check wrote it
-    and it can run long, so it is kept apart from the sentence: a list of
-    waiting rows shows the sentence alone. It is not part of the identity.
+    [pe_outcome] carries a deliberation's subject and status separately from
+    its answer or failure text. A group check can carry its reason as text
+    alone. [None] means no outcome was supplied. Waiting lists still show the
+    sentence alone. Neither the outcome nor the wording is an identity.
     [pe_receiver_admitted] is true when the patch whose cable delivered the
     row had authority at this Keeper: an operator patch, or a person's patch
     at that person's own Keeper. The patchbay's admission law decides it

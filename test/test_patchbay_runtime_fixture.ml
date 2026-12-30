@@ -138,7 +138,8 @@ let check_told label expected ~base_path keeper_name =
           (fun stimulus ->
             Option.map
               (fun (event : Keeper_event_queue.patchbay_event) ->
-                (event.pe_event_id, (event.pe_sentence, event.pe_outcome)))
+                ( event.pe_event_id
+                , (event.pe_sentence, Option.bind event.pe_outcome Keeper_event_queue.work_outcome_text) ))
               (Keeper_event_queue.patchbay_event stimulus))
           (Keeper_event_queue.to_list queue)
   in

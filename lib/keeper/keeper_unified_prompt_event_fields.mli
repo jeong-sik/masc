@@ -1,5 +1,9 @@
 (** Pure field selection, quoting and grouping; no prompt catalog or observation acquisition. *)
 val format_prompt_row : (string * string) list -> string
+val work_outcome_fields : Keeper_event_queue.work_outcome -> (string * string) list
+(** Subject and status come only from the delivered deliberation. An
+    unclassified outcome contributes only the text of the outcome. *)
+
 val event_reference : Keeper_world_observation.pending_board_event -> string * string
 (** Only events backed by a Board post supply a [post_id] to the model.
     Other rows retain their correlation key as [event_id]. The queue keeps

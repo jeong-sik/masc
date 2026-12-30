@@ -123,13 +123,14 @@ let started connected request reqd (meta : Attachment_store.meta) =
       ])
 ;;
 
-let start_edit state request reqd =
+(* The workbook a member names by its digest at the end of the path, when it may
+   be opened for editing. *)
+let with_workbook ~prefix state request reqd use =
   when_connected (connection_for_dashboard ()) request reqd (fun connected ->
-    let store =
-      Attachment_store.create ~base_path:(Mcp_server.workspace_config state).base_path
-    in
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    let store = Attachment_store.create ~base_path in
     let path = Http.Request.path request in
-    let start = String.length edits_prefix in
+    let start = String.length prefix in
     match Agent_core_sha256.of_hex (String.sub path start (String.length path - start)) with
     | Error (_ : Agent_core_sha256.hex_error) ->
       refuse request reqd `Bad_request "name the attachment by its SHA-256 digest"
@@ -146,8 +147,70 @@ let start_edit state request reqd =
           | Ok false -> refuse request reqd `Forbidden "this attachment is not yours to read"
           | Ok true ->
             (match opens_for_editing meta with
-             | Ok () -> started connected request reqd meta
+             | Ok () -> use connected ~base_path meta
              | Error (status, detail) -> refuse request reqd status detail))))
+;;
+
+let start_edit state request reqd =
+  with_workbook ~prefix:edits_prefix state request reqd (fun connected ~base_path:_ meta ->
+    started connected request reqd meta)
+;;
+
+let with_bytes ~base_path ~sha256 request reqd use =
+  match
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
+      Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path) ~sha256)
+  with
+  | Error error -> unreadable request reqd error
+  | Ok None -> refuse request reqd `Not_found "attachment not found"
+  | Ok (Some bytes) -> use bytes
+;;
+
+let described_losses ({ features; gone } : Document_renderer.workbook_losses) =
+  let texts values = `List (List.map (fun value -> `String value) values) in
+  let loss ({ feature; had; lost; examples } : Document_renderer.workbook_loss) =
+    `Assoc
+      [ "feature", `String (Workbook_feature.to_string feature)
+      ; "had", `Int had
+      ; "lost", `Int lost
+      ; "examples", `List (List.map texts examples)
+      ]
+  in
+  `Assoc [ "features", `List (List.map loss features); "gone", texts gone ]
+;;
+
+let try_a_save state request reqd =
+  with_workbook
+    ~prefix:Office_editor.Trial.prefix
+    state
+    request
+    reqd
+    (fun { editor; masc; secret } ~base_path (meta : Attachment_store.meta) ->
+       with_bytes ~base_path ~sha256:meta.sha256 request reqd (fun before ->
+         match
+           Server_office_editor_client.losses
+             ~secret
+             ~editor
+             ~masc
+             ~base_path
+             ~document:meta.sha256
+             ~before
+             ()
+         with
+         | Ok losses -> answer request reqd (described_losses losses)
+         | Error (Server_office_editor_client.Not_saved detail) ->
+           Log.Server.warn "a workbook was not saved for a trial: %s" detail;
+           refuse request reqd `Service_unavailable detail
+         | Error (Server_office_editor_client.Not_compared error) ->
+           let status, json =
+             Server_refusal.to_status_and_json
+               (match error with
+                | Document_renderer.Export_refused reason ->
+                  Server_document_renderer_refusal.refused reason
+                | Document_renderer.Export_unavailable reason ->
+                  Server_document_renderer_refusal.unavailable reason)
+           in
+           answer ~status request reqd json))
 ;;
 
 (* What the editor's server asks for, by the ticket in the address. *)
@@ -168,6 +231,19 @@ let not_admitted request reqd refusal =
 
 let authorization request = Http.Request.header request "authorization"
 
+let hand_over ~content_type bytes reqd =
+  Http.Response.bytes
+    ~content_type
+    ~headers:[ "cache-control", "no-store"; "x-content-type-options", "nosniff" ]
+    bytes
+    reqd
+;;
+
+let hand_over_workbook ~base_path ~sha256 request reqd =
+  with_bytes ~base_path ~sha256 request reqd (fun bytes ->
+    hand_over ~content_type:(Document_format.wire_mime Document_format.Xlsx) bytes reqd)
+;;
+
 let serve_document request reqd =
   with_ticket
     ~prefix:Office_editor.documents_prefix
@@ -178,21 +254,43 @@ let serve_document request reqd =
          Office_editor.admit_read ~secret ~masc ~authorization:(authorization request) ~ticket
        with
        | Error refusal -> not_admitted request reqd refusal
-       | Ok { document; _ } ->
-         (match
-            Systhread_host.run ~label:__FUNCTION__ (fun () ->
-              Attachment_store.get_bytes_by_sha256
-                (Attachment_store.create ~base_path)
-                ~sha256:document)
-          with
-          | Error error -> unreadable request reqd error
-          | Ok None -> refuse request reqd `Not_found "attachment not found"
-          | Ok (Some bytes) ->
-            Http.Response.bytes
-              ~content_type:(Document_format.wire_mime Document_format.Xlsx)
-              ~headers:[ "cache-control", "no-store"; "x-content-type-options", "nosniff" ]
-              bytes
-              reqd))
+       | Ok { document; _ } -> hand_over_workbook ~base_path ~sha256:document request reqd)
+;;
+
+let serve_trial request reqd =
+  let running =
+    Option.bind
+      (Office_editor.Trial.file_at request.Httpun.Request.target)
+      (fun (name, file) ->
+         Server_office_editor_client.workbook_of_trial name
+         |> Option.map (fun sha256 -> name, file, sha256))
+  in
+  match running, Server_auth.current_server_state () with
+  | None, (Some _ | None) -> refuse request reqd `Not_found "no such trial runs"
+  | Some _, None -> refuse request reqd `Service_unavailable "workspace unavailable"
+  | Some (name, file, sha256), Some state ->
+    when_connected (connection ()) request reqd (fun { secret; masc; editor = _ } ->
+      match file with
+      | Office_editor.Trial.Workbook ->
+        hand_over_workbook
+          ~base_path:(Mcp_server.workspace_config state).base_path
+          ~sha256
+          request
+          reqd
+      | Office_editor.Trial.Script ->
+        (match
+           Office_editor.Trial.admit_script
+             ~secret
+             ~masc
+             ~authorization:(authorization request)
+             name
+         with
+         | Error refusal -> not_admitted request reqd refusal
+         | Ok () ->
+           hand_over
+             ~content_type:"text/plain; charset=utf-8"
+             (Office_editor.Trial.script ~masc name)
+             reqd))
 ;;
 
 (* A copy that cannot be read says so in its own place and hides no other. *)
@@ -245,8 +343,6 @@ let list_saves state request reqd =
          | Ok saves -> answer request reqd saves))
 ;;
 
-let http_ok = 200
-
 (* Beside the original in a list of files, the copy is told by its name. *)
 let edited_title title =
   let extension = Filename.extension title in
@@ -256,21 +352,9 @@ let edited_title title =
 (* The saved file, as a new attachment, kept as long as an uploaded one: a
    person edited it. The original's own bytes are no edited copy. *)
 let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
-  match
-    (* The time limit holds only with a clock. *)
-    Result.bind (Eio_context.get_clock ()) (fun clock ->
-      Masc_http_client.get_response_sync
-        ~clock
-        ~timeout_sec:Masc_http_client.default_request_timeout_sec
-        ~max_body_bytes:(Attachment_store.max_bytes ())
-        ~url:(Uri.to_string file)
-        ~headers:[]
-        ())
-  with
-  | Error detail -> Office_edit_saves.Failed ("the editor did not hand over the file: " ^ detail)
-  | Ok { Masc_http_client.status; body = _; headers = _ } when status <> http_ok ->
-    Office_edit_saves.Failed (Printf.sprintf "the editor answered %d for the saved file" status)
-  | Ok { Masc_http_client.body; status = _; headers = _ } ->
+  match Server_office_editor_client.saved_file file with
+  | Error detail -> Office_edit_saves.Failed detail
+  | Ok body ->
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
       if Agent_core_sha256.equal (Agent_core_sha256.digest_string body) edit.document
       then Office_edit_saves.Unchanged
@@ -377,10 +461,15 @@ let add_routes router =
        (Server_route.Permission Attachments.upload_permission)
        edits_prefix
        start_edit
+  |> Server_route.prefix_post
+       (Server_route.Permission Attachments.upload_permission)
+       Office_editor.Trial.prefix
+       try_a_save
   |> Server_route.prefix_get
        (Server_route.Permission Attachments.read_permission)
        Office_editor.saves_prefix
        list_saves
   |> Server_route.prefix_get from_the_editor Office_editor.documents_prefix serve_document
+  |> Server_route.prefix_get from_the_editor Office_editor.Trial.prefix serve_trial
   |> Server_route.prefix_post from_the_editor Office_editor.saves_prefix receive_save
 ;;

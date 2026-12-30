@@ -529,6 +529,15 @@ export interface LaneAddonReadingSpec {
   readonly format: 'text' | 'number' | 'boolean' | 'json' | 'url'
 }
 
+/** HTTP responses observed while resolving one Add-on model request.
+ * Earlier servers report only the job and the rate limit flag. */
+export interface LaneAddonModelAttempt {
+  readonly job: string
+  readonly http_429_observed: boolean
+  readonly http_401_observed?: boolean
+  readonly http_403_observed?: boolean
+}
+
 export interface LaneAddonInstanceRow {
   readonly package?: {
     readonly id?: string
@@ -586,7 +595,7 @@ export interface LaneAddonInstanceRow {
       readonly request_id: string
       readonly reason: Record<string, unknown>
       /** This attempt only. Absent on earlier servers and before lane resolution. */
-      readonly model?: { readonly job: string; readonly http_429_observed: boolean }
+      readonly model?: LaneAddonModelAttempt
     }[]
     readonly issue?: Record<string, unknown> | null
   }

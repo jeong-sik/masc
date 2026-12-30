@@ -4,7 +4,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { AddonHostStatus } from './addon-host-status'
-import type { LaneAddonInstanceRow } from './types'
+import type { LaneAddonInstanceRow, LaneAddonModelAttempt } from './types'
 
 afterEach(() => {
   cleanup()
@@ -132,7 +132,9 @@ it('keeps simultaneous HTTP refusals with the current installation, attempt and 
     <${AddonHostStatus} instance=${{ ...entry, ...override, host_requests: {
       waiting: [{ request_id: 'original', reason, model }, timed],
     } }} refresh=${refresh} />`
-  const actual = { job: 'installed/grade', http_429_observed: true, http_401_observed: true, http_403_observed: false }
+  const actual = {
+    job: 'installed/grade', http_429_observed: true, http_401_observed: true, http_403_observed: false,
+  } satisfies LaneAddonModelAttempt
   const view = render(draw(actual))
   const groupFor = (id: string) => screen.getByText(id).closest('details')!
   const expand = (id = 'original') => {
@@ -158,7 +160,7 @@ it('keeps simultaneous HTTP refusals with the current installation, attempt and 
   expect(expand().getByRole('link').getAttribute('href')).toBe('#/models?job=installed%2Fauthor')
   expect(expand().getByText(/HTTP 403/)).toBeTruthy()
   expect(screen.queryByText(/HTTP (401|429)/)).toBeNull()
-  view.rerender(draw({ job: 'installed/grade', http_429_observed: true }))
+  view.rerender(draw({ job: 'installed/grade', http_429_observed: true } satisfies LaneAddonModelAttempt))
   expect(expand().getByText(/HTTP 429/)).toBeTruthy()
   expect(screen.queryByText(/HTTP (401|403)/)).toBeNull()
   for (const model of [undefined, { ...actual, job: 'other/grade' }, { ...actual, job: 'installed/missing' }]) {

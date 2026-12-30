@@ -3,7 +3,7 @@
  * authoring across live Dashboard Markdown editors (`WikiTab`, `ArtifactsTab`, `TasksTab`).
  *
  * Delegates binary transport directly to `uploadAttachment` (`POST /api/v1/attachments`),
- * maintains a per-file multi-upload queue (`pending | uploading | done | error`) with
+ * keeps uploads distinct from their insertion into the current document, with
  * retry/cancel/clear controls, and inserts canonical Markdown at the cursor while
  * owning clipboard paste, drag-and-drop, file picker upload, client-side raster/SVG
  * pre-validation, and synchronous `draftKey`/`disabled` abort fences.
@@ -62,7 +62,11 @@ export const WORKSPACE_DOCUMENT_MEDIA_ACCEPT = [
   ...WORKSPACE_DOCUMENT_EXTENSIONS,
 ].join(',')
 
-export type UploadQueueItemStatus = 'pending' | 'uploading' | 'done' | 'error'
+export type UploadQueueItemStatus =
+  | 'pending' | 'uploading' | 'inserting' | 'done'
+  | 'error' | 'rejected' | 'storage_unknown' | 'insertion_unknown' | 'not_sent' | 'interrupted'
+
+export type AttachmentInsertion = 'saved' | 'conflict' | 'error'
 
 export interface UploadQueueItem {
   readonly id: string
@@ -85,7 +89,7 @@ export interface UseWorkspaceMediaComposerOptions {
   readonly draftKey: string
   readonly disabled?: boolean
   readonly acceptDocuments?: boolean
-  readonly onUploadedAttachment?: (att: AttachmentRef, file: File) => void | Promise<void>
+  readonly onUploadedAttachment?: (att: AttachmentRef, file: File) => Promise<AttachmentInsertion>
   readonly textareaRef?: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -380,6 +384,10 @@ export function useWorkspaceMediaComposer({
     uploadingRef.current = true
     setUploadError(null)
 
+    // Replacing the visible batch also replaces its retry set.
+    failedFilesRef.current.clear()
+    const ownsQueue = () => uploadAbortRef.current === ctrl && mountedRef.current
+      && isEpochCurrent(startEpoch) && draftKeyRef.current === startDraftKey
     const queuedEntries = files.map((file) => {
       const id = `uq-${++queueSeqRef.current}`
       const item: UploadQueueItem = {
@@ -396,19 +404,12 @@ export function useWorkspaceMediaComposer({
     let uploadedCount = 0
     try {
       for (let i = 0; i < queuedEntries.length; i += 1) {
-        if (
-          ctrl.signal.aborted
-          || !mountedRef.current
-          || !isEpochCurrent(startEpoch)
-          || draftKeyRef.current !== startDraftKey
-        ) {
-          break
-        }
+        if (ctrl.signal.aborted || !ownsQueue()) break
         setUploadProgress({ current: i + 1, total: queuedEntries.length })
         const entry = queuedEntries[i]!
         const validated = validateInlineUploadFile(entry.file, acceptDocumentsRef.current)
         if (!validated.ok) {
-          updateQueueItem(entry.id, { status: 'error', error: validated.message })
+          updateQueueItem(entry.id, { status: 'rejected', error: validated.message })
           setUploadError(validated.message)
           pushShellToast(validated.message, 'error')
           continue
@@ -419,34 +420,55 @@ export function useWorkspaceMediaComposer({
           filename: entry.file.name,
           signal: ctrl.signal,
         })
-        if (
-          ctrl.signal.aborted
-          || !mountedRef.current
-          || !isEpochCurrent(startEpoch)
-          || draftKeyRef.current !== startDraftKey
-        ) {
-          break
-        }
+        if (ctrl.signal.aborted || !ownsQueue()) break
         if (res.ok) {
-          failedFilesRef.current.delete(entry.id)
-          updateQueueItem(entry.id, { status: 'done', mime: res.value.mime_type, attachment: res.value })
-          if (onUploadedAttachmentRef.current) {
-            await onUploadedAttachmentRef.current(res.value, entry.file)
+          const stored = { mime: res.value.mime_type, attachment: res.value }
+          const insert = onUploadedAttachmentRef.current
+          if (insert) {
+            updateQueueItem(entry.id, { ...stored, status: 'inserting' })
+            let result: AttachmentInsertion
+            try {
+              result = await insert(res.value, entry.file)
+            } catch {
+              result = 'error'
+            }
+            if (!ownsQueue()) break
+            if (result !== 'saved') {
+              const error = result === 'conflict'
+                ? '파일은 저장했습니다. 초안의 충돌을 해결한 뒤 본문에 첨부됐는지 확인하세요.'
+                : '파일은 저장했지만 본문 반영을 확인하지 못했습니다. 문서를 다시 읽어 확인하세요.'
+              updateQueueItem(entry.id, { status: 'insertion_unknown', error })
+              setUploadError(error)
+              pushShellToast(error, 'warning')
+              break
+            }
           } else {
             const prefix = uploadedCount > 0 ? '\n' : ''
             insertSnippet(prefix + formatUploadedAttachmentMarkdown(res.value, entry.file))
           }
+          updateQueueItem(entry.id, { ...stored, status: 'done' })
           uploadedCount += 1
         } else {
           if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') break
-          failedFilesRef.current.set(entry.id, entry.file)
-          updateQueueItem(entry.id, { status: 'error', error: res.error.message })
-          const message = `${entry.item.filename} 업로드 실패: ${res.error.message}`
+          // A malformed success or lost reply can follow storage. Keep the
+          // uncertainty visible, without offering to transmit those bytes again.
+          const uncertain = res.error.kind === 'decode' || res.error.kind === 'network' || res.error.kind === 'timeout'
+          const status = uncertain ? 'storage_unknown' : res.error.retryable ? 'error' : 'rejected'
+          if (status === 'error') failedFilesRef.current.set(entry.id, entry.file)
+          updateQueueItem(entry.id, { status, error: res.error.message })
+          const message = `${entry.item.filename} · ${res.error.message}`
           setUploadError(message)
           pushShellToast(message, 'error')
         }
       }
     } finally {
+      if (ownsQueue()) {
+        setUploadQueue(items => items.map((item): UploadQueueItem => {
+          if (item.status === 'pending') return { ...item, status: 'not_sent' }
+          if (item.status === 'uploading') return { ...item, status: 'interrupted' }
+          return item
+        }))
+      }
       if (uploadAbortRef.current === ctrl) {
         uploadAbortRef.current = null
         uploadingRef.current = false
@@ -455,7 +477,8 @@ export function useWorkspaceMediaComposer({
         }
       }
       if (
-        uploadedCount > 0
+        uploadedCount === queuedEntries.length
+        && uploadedCount > 0
         && mountedRef.current
         && !ctrl.signal.aborted
         && isEpochCurrent(startEpoch)
@@ -472,6 +495,7 @@ export function useWorkspaceMediaComposer({
   }, [insertSnippet, updateQueueItem])
 
   const retryFailedUploads = useCallback(async () => {
+    if (uploadingRef.current || disabledRef.current) return
     const files = Array.from(failedFilesRef.current.values())
     if (files.length === 0) return
     failedFilesRef.current.clear()

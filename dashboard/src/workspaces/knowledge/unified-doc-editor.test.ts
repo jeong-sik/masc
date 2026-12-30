@@ -420,12 +420,15 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     expect(savePayloads[0]!.expected).toBe(0)
   })
 
-  it('uploads multiple files sequentially into draft blocks without aborting file 2 while file 1 saves', async () => {
+  it.each([
+    'saved', 'conflict', 'error status', 'accepted only', 'different file',
+    'missing after save', 'different generation', 'refresh failed', 'second save failed',
+  ])('continues a multi-file draft only from a confirmed insertion (%s)', async (outcome) => {
     const b1 = generateUuidV7()
     const gen = generateUuidV7()
     const target = { artifact_id: ART_ID, generation: gen }
     let currentRev = 0
-    const blocks = [
+    const blocks: Record<string, unknown>[] = [
       {
         id: b1,
         parent: null,
@@ -468,22 +471,42 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
         const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
         savePayloads.push(parsed)
+        const [op] = parsed.ops as [{ id: string; body: { attachment: string; caption: string } }]
         currentRev += 1
-        return Promise.resolve(
-          jsonResponse({
-            status: 'saved',
-            rev: currentRev,
-            blocks,
-            merged: [],
-            next_request_id: generateUuidV7(),
-          }),
-        )
+        if (outcome === 'conflict') {
+          return Promise.resolve(jsonResponse({
+            status: 'conflict', current_rev: currentRev, merged: [],
+            conflicts: [{ block: op.id, reason: { kind: 'anchor_gone' } }],
+          }, 409))
+        }
+        const inserted = {
+          id: op.id,
+          parent: null,
+          body: {
+            kind: 'media',
+            attachment: op.body.attachment,
+            caption: [{ kind: 'text', text: op.body.caption }],
+          },
+          rev: currentRev,
+          edited_by: 'operator',
+          edited_at: '2026-12-01T10:01:00Z',
+        }
+        if (outcome !== 'missing after save') blocks.push(inserted)
+        const changed = outcome === 'different file'
+          ? { ...inserted, body: { ...inserted.body, attachment: 'att_' + 'f'.repeat(64) } }
+          : inserted
+        const failed = outcome === 'error status' || (outcome === 'second save failed' && currentRev === 2)
+        return Promise.resolve(jsonResponse({
+          status: 'saved', target, request: parsed.request, expected: parsed.expected,
+          rev: currentRev, blocks: [changed], merged: [], next_request_id: generateUuidV7(),
+        }, failed ? 503 : outcome === 'accepted only' ? 202 : 200))
       }
       if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+        if (outcome === 'refresh failed') return Promise.resolve(jsonResponse({}, 403))
         return Promise.resolve(
           jsonResponse({
             mode: 'full',
-            target,
+            target: outcome === 'different generation' ? { ...target, generation: generateUuidV7() } : target,
             base_publication: 1,
             base_sha256: 'a'.repeat(64),
             rev: currentRev,
@@ -518,12 +541,25 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     Object.defineProperty(inputEl, 'files', { value: [f1, f2], configurable: true })
     inputEl.dispatchEvent(new Event('change', { bubbles: true }))
 
-    await waitFor(() => {
-      expect(uploadCount).toBe(2)
-      expect(savePayloads.length).toBe(2)
+    await waitFor(() => expect(view.getByTestId('upload-queue-clear')).toBeTruthy())
+    const states = within(view.getByTestId('upload-queue')).getAllByRole('listitem')
+      .map((row) => row.dataset.status)
+    const secondSent = outcome === 'saved' || outcome === 'second save failed'
+    expect(states).toEqual(secondSent
+      ? ['done', outcome === 'saved' ? 'done' : 'insertion_unknown']
+      : ['insertion_unknown', 'not_sent'])
+    expect(view.queryByTestId('upload-queue-retry')).toBeNull()
+    expect(uploadCount).toBe(secondSent ? 2 : 1)
+    expect(savePayloads).toHaveLength(uploadCount)
+    expect(savePayloads[0]).toMatchObject({
+      expected: 0, ops: [{ op: 'insert', at: { after: b1 }, body: { attachment: 'att_' + '1'.repeat(64) } }],
     })
-    expect(savePayloads[0]!.expected).toBe(0)
-    expect(savePayloads[1]!.expected).toBe(1)
+    if (secondSent) {
+      const [first] = savePayloads[0]!.ops as [{ id: string }]
+      expect(savePayloads[1]).toMatchObject({
+        expected: 1, ops: [{ op: 'insert', at: { after: first.id }, body: { attachment: 'att_' + '2'.repeat(64) } }],
+      })
+    }
   })
 
   it('preserves keystrokes typed while a save is in flight and advances baseRev on completion', async () => {

@@ -1290,11 +1290,17 @@ export async function saveArtifactDraft(
     'POST',
     `/api/v1/artifact-drafts/${encodeURIComponent(artifactId)}/saves`,
     body,
-    { signal },
+    {
+      signal,
+      decode: (raw, status) => {
+        if (status !== 200) throw new Error('초안 저장 완료 응답을 확인할 수 없습니다.')
+        return raw
+      },
+    },
   )
   if (!res.ok) {
     const decodedConflict = res.error.body !== undefined ? decodeDraftSaveResult(res.error.body) : null
-    if (decodedConflict) return ok(decodedConflict)
+    if (decodedConflict && decodedConflict.status !== 'saved') return ok(decodedConflict)
     return res
   }
   const decoded = decodeDraftSaveResult(res.value)

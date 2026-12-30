@@ -39,26 +39,28 @@ let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?
 
 let check_response_scope input schema =
   let properties = Json.member "properties" schema in
-  let sources = Json.member "sources" properties in
-  let items = Json.member "items" sources in
   let absent node keys =
     List.iter (fun key -> check bool ("schema omits " ^ key) false
       (List.mem_assoc key (Json.to_assoc node))) keys
   in
   let check_citations () =
+    let sources = Json.member "sources" properties in
     check string "sources are an array" "array" (field "type" sources);
+    let items = Json.member "items" sources in
     check string "positions are integers" "integer" (field "type" items);
     absent sources [ "uniqueItems"; "contains"; "minItems"; "maxItems" ];
-    absent items [ "minimum"; "maximum" ]
+    absent items [ "minimum"; "maximum" ];
+    items
   in
   match field "stage" input with
-  | "select" -> check_citations ()
+  | "select" -> ignore (check_citations ())
   | "narrate" ->
-    check_citations ();
+    let items = check_citations () in
     absent (Json.member "text" properties) [ "minLength" ];
     let seen = List.sort Int.compare (numbers "evidence" input) in
     check (list int) "only records sent to this narrator" seen (ids "enum" items)
   | "review" ->
+    absent properties [ "sources"; "text" ];
     check (list string) "the only review outcomes" ["supported"; "unsupported"; "insufficient"]
       (Json.filter_string (entries "enum" (Json.member "verdict" properties)))
   | _ -> fail "unexpected stage"

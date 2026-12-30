@@ -1239,7 +1239,7 @@ let test_turn_collaboration ~long () =
   List.iter (attach ws) ["alpha"; "beta"; "private"];
   let returned keeper operation = Turn_log.Delegate { operation; keeper } in
   let open_selected = open_turn ws "alpha" ~stimuli:[returned "beta" "previous"] 1 in
-  let submit ?(existing = false) ?(long = false) ?acknowledged name target operation =
+  let submit ?(number = 1) ?(existing = false) ?(long = false) ?acknowledged name target operation =
     let state = Keeper_chat_operation.state_to_string Queued in
     let fields = ["operation_id", `String operation; "state", `String state;
       "queued_count", `Int 1; "existing", `Bool existing] in
@@ -1252,7 +1252,7 @@ let test_turn_collaboration ~long () =
       ~input:(`Assoc ["target", `String target; "prompt", `String prompt])
       ~output_text:(Yojson.Safe.to_string (`Assoc fields))
       ~duration_ms:1.0 ~wire_outcome:Tool_result.Ok ~disposition:(Tool_result.Completed ())
-      ~trace_id:(trace "alpha") ~keeper_turn_id:1 ()
+      ~trace_id:(trace "alpha") ~keeper_turn_id:number ()
   in
   submit ~long ?acknowledged:(if long then Some "beta" else None)
     "masc_keeper_delegate" "beta" "delegated";
@@ -1273,9 +1273,41 @@ let test_turn_collaboration ~long () =
     let opened = open_turn ws "alpha" ~stimuli number in
     close_turn ws "alpha" ~opened ~closes:number ()
   in
-  finish 2 [returned "beta" "another"; returned "private" "delegated"];
+  let read ?(number = 1) reads_keeper =
+    let turn = Ids.Turn_ref.to_string (turn_ref "alpha" number) in
+    query ws ~reads_keeper ~variables:["turn", `String turn]
+      {|query Inspect($turn:String!) {
+        keeperTurnCollaboration(keeperName: "alpha", turnRef: $turn) {
+          partial branches { relation peer operationRef state execution { turnRef }
+            returns { turnRef } }
+        }
+      }|} |> answered "collaboration" |> member "keeperTurnCollaboration"
+  in
+  let visible keeper = not (String.equal keeper "private") in
+  let branches data = member "branches" data |> Yojson.Safe.Util.to_list in
+  let interrupted = open_turn ws "alpha" ~stimuli:[returned "beta" "delegated"] 2 in
+  submit ~number:2 "masc_keeper_delegate" "beta" "sent-before-stop";
+  Ledger.flush_now ();
+  let outcome = if long then Turn_log.Process_exited else Turn_log.Cancelled in
+  close_turn ws "alpha" ~outcome ~opened:interrupted ~closes:2 ();
+  let pending = branches (read visible)
+    |> List.find (fun row -> member "relation" row = `String "DISPATCHED") in
+  Alcotest.(check bool) "interrupted intake cannot settle the caller's wait" true
+    (member "returns" pending = `List []);
+  Alcotest.(check (list (pair string string))) "interrupted turn keeps only its own dispatch"
+    [ "DISPATCHED", Agent_core_sha256.hex "sent-before-stop" ]
+    (branches (read ~number:2 visible)
+     |> List.map (fun row ->
+       member "relation" row |> Yojson.Safe.Util.to_string,
+       member "operationRef" row |> Yojson.Safe.Util.to_string));
   finish 3 [returned "beta" "delegated"; returned "beta" "delegated"];
-  finish 4 [Turn_log.Hitl {approval = "delegated"}];
+  finish 4 [Turn_log.Hitl {approval = "delegated"}; returned "beta" "another";
+            returned "private" "delegated"];
+  Alcotest.(check bool) "redelivery is confirmed only on the completed intake" true
+    (match branches (read ~number:3 visible) with
+     | [row] -> member "relation" row = `String "RECEIVED"
+                && member "operationRef" row = `String (Agent_core_sha256.hex "delegated")
+     | _ -> false);
   let window =
     Turns.tool_entries_for_turn ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" 1)
       ~tool:"masc_keeper_delegate" |> ok "dispatches"
@@ -1291,16 +1323,9 @@ let test_turn_collaboration ~long () =
   Alcotest.(check string) "the accepted operation survived ledger serialization"
     "delegated" (member "operation_id" observed |> Yojson.Safe.Util.to_string);
   Alcotest.(check bool) "a fresh acceptance" false (member "existing" observed |> Yojson.Safe.Util.to_bool);
-  let read reads_keeper =
-    query ws ~reads_keeper
-      {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#1") {
-        partial branches { relation peer operationRef state execution { turnRef }
-          returns { turnRef } }
-      } }|} |> answered "collaboration" |> member "keeperTurnCollaboration"
-  in
   Alcotest.(check bool) "no inspection of a hidden source" true (read (String.equal "beta") = `Null);
-  let data = read (fun keeper -> not (String.equal keeper "private")) in
-  let picked = Yojson.Safe.Util.to_list (member "branches" data) in
+  let data = read visible in
+  let picked = branches data in
   Alcotest.(check (list string)) "one visible dispatch and one earlier return"
     ["DISPATCHED"; "RECEIVED"]
     (List.map (fun row -> member "relation" row |> Yojson.Safe.Util.to_string) picked);

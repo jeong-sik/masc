@@ -15,7 +15,7 @@ related: ["storage-cleanup-steps-come-from-one-list-and-leave-a-result"]
 
 ## 1. 문제
 
-도구 결과와 첨부 파일을 지우기 전에 서버는 `<base-path>/.masc` 바로 아래 이름을 모두 목록과 맞춰 본다. 목록은 `lib/server/server_tool_blob_scope.ml` 의 `workspace` 다. 모르는 이름이 하나라도 있으면 아무것도 지우지 않는다. 모르는 저장소가 결과를 가리키고 있을 수 있어서다. 이 판단은 맞다.
+도구 결과와 첨부 파일을 지우기 전에 서버는 `<base-path>/.masc` 바로 아래 이름을 모두 목록과 맞춰 본다. 목록은 `lib/server/server_tool_blob_scope.ml` 의 `workspace` 다. 모르는 이름이 하나라도 있으면 아무것도 지우지 않는다. 모르는 저장소가 결과를 가리키고 있을 수 있어서다. 이 판단은 맞다. 서버는 아직 하루에 한 번 세기만 한다. 서버가 실제로 지우는 일은 `RFC-the-server-deletes-tool-results-nothing-uses.md` 가 정한다.
 
 문제는 목록이 빠져도 아무도 알려 주지 않는 것이다.
 

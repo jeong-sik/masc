@@ -299,6 +299,71 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
   })
 
+  it('recovers incomplete deltas once and catches up on concurrent invalidations without dropping edits', async () => {
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    const mine = generateUuidV7()
+    const peer = generateUuidV7()
+    const block = (id: string, text: string, rev: number) => ({
+      id, parent: null, rev, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
+      body: { kind: 'paragraph', text: [{ kind: 'text', text }] },
+    })
+    const base = { target, base_publication: 1, base_sha256: 'a'.repeat(64), threads: [], exports: [] }
+    const full = (rev: number) => ({
+      ...base, mode: 'full', rev, next_request_id: generateUuidV7(),
+      blocks: [block(mine, 'old', 0), block(peer, 'peer ' + rev, rev)], content: 'old\n\npeer ' + rev,
+    })
+    const delta = (from_rev: number) => ({
+      ...base, mode: 'delta', from_rev, rev: from_rev + 1, next_request_id: generateUuidV7(),
+      changed_blocks: [block(peer, 'peer ' + (from_rev + 1), from_rev + 1)],
+      deleted_blocks: [], block_order: [mine, peer],
+    })
+    const requests: (string | null)[] = []
+    let finish!: () => void
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      if (init?.method === 'POST') return jsonResponse(full(0))
+      const url = new URL(String(input), window.location.origin)
+      const since = url.searchParams.get('since')
+      requests.push(since)
+      switch (requests.length) {
+        case 1:
+          return new Promise<Response>(resolve => {
+            finish = () => resolve(jsonResponse({ ...delta(0), block_order: [peer] }))
+          })
+        case 2: return jsonResponse(full(1))
+        case 3: return jsonResponse(delta(1))
+        case 4: return jsonResponse({ ...delta(2), block_order: [mine, null, peer] })
+        case 5: return jsonResponse({ ...full(3), target: { ...target, artifact_id: `artifact-${'b'.repeat(32)}` } })
+        case 6: return jsonResponse(delta(2))
+        default: return jsonResponse({}, 503)
+      }
+    }))
+    const notify = (id: string) => emitTestObserverFrame({
+      id, event: 'dashboard_observation_changed',
+      data: { topic: 'artifact_draft', scope: ['artifact', ART_ID] }, raw: '',
+    })
+    const view = render(html`<${ArtifactDraftEditor}
+      artifactId=${ART_ID} artifactTitle="Draft" artifactRevision=${1}
+      onClose=${vi.fn()} onNavigate=${vi.fn()}
+    />`)
+    const input = (id: string) => view.getByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+    await view.findByTestId(`draft-block-input-${mine}`)
+    fireEvent.input(input(mine), { target: { value: 'my edits' } })
+    notify('first')
+    await waitFor(() => expect(requests).toEqual(['0']))
+    notify('while reading')
+    notify('one more')
+    finish()
+    await waitFor(() => expect(input(peer).value).toBe('peer 2'))
+    expect(requests).toEqual(['0', null, '1'])
+    expect(input(mine).value).toBe('my edits')
+    notify('broken delta')
+    fireEvent.click(await view.findByTestId('draft-sync-retry'))
+    await waitFor(() => expect(input(peer).value).toBe('peer 3'))
+    expect(input(mine).value).toBe('my edits')
+    expect(view.queryByTestId('draft-sync-error')).toBeNull()
+    expect(requests).toEqual(['0', null, '1', '2', null, '2'])
+  })
+
   it('preserves pre-SSE block baseRev when saving after a remote SSE delta advances draft.rev', async () => {
     const b1 = generateUuidV7()
     const gen = generateUuidV7()

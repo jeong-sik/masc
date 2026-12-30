@@ -151,7 +151,7 @@ export function formatUploadedImageMarkdown(att: AttachmentRef, alt?: string): s
 }
 
 export function formatUploadedAttachmentMarkdown(att: AttachmentRef, file: File): string {
-  if (att.kind === 'image' || att.mime_type.startsWith('image/')) {
+  if (att.kind === 'image') {
     return formatUploadedImageMarkdown(att, deriveImageAltText(file.name))
   }
   const label = (file.name || att.filename || 'attachment').replace(/[\r\n[\]]+/g, ' ').trim() || 'attachment'
@@ -179,7 +179,7 @@ function isAllowedDocumentFile(file: File, resolvedMime: string): boolean {
 function validateInlineUploadFile(
   file: File,
   acceptDocuments: boolean,
-): { readonly ok: true; readonly mime: string; readonly isImage: boolean } | { readonly ok: false; readonly message: string } {
+): { readonly ok: true; readonly mime: string } | { readonly ok: false; readonly message: string } {
   const resolved = resolveAttachmentMimeType(file)
   const lowerName = file.name.trim().toLowerCase()
   if (resolved === 'image/svg+xml' || lowerName.endsWith('.svg')) {
@@ -217,7 +217,6 @@ function validateInlineUploadFile(
   return {
     ok: true,
     mime: rasterMime ?? (resolved || 'application/octet-stream'),
-    isImage: rasterMime !== null,
   }
 }
 
@@ -430,17 +429,12 @@ export function useWorkspaceMediaComposer({
         }
         if (res.ok) {
           failedFilesRef.current.delete(entry.id)
-          updateQueueItem(entry.id, { status: 'done', attachment: res.value })
+          updateQueueItem(entry.id, { status: 'done', mime: res.value.mime_type, attachment: res.value })
           if (onUploadedAttachmentRef.current) {
             await onUploadedAttachmentRef.current(res.value, entry.file)
           } else {
             const prefix = uploadedCount > 0 ? '\n' : ''
-            const markdown = `${prefix}${
-              validated.isImage
-                ? formatUploadedImageMarkdown(res.value, deriveImageAltText(entry.file.name))
-                : formatUploadedAttachmentMarkdown(res.value, entry.file)
-            }`
-            insertSnippet(markdown)
+            insertSnippet(prefix + formatUploadedAttachmentMarkdown(res.value, entry.file))
           }
           uploadedCount += 1
         } else {
@@ -469,8 +463,8 @@ export function useWorkspaceMediaComposer({
       ) {
         pushShellToast(
           uploadedCount === 1
-            ? (acceptDocumentsRef.current ? '파일을 업로드해 본문에 삽입했습니다.' : '이미지를 업로드해 본문에 삽입했습니다.')
-            : (acceptDocumentsRef.current ? `파일 ${uploadedCount}개를 업로드해 본문에 삽입했습니다.` : `이미지 ${uploadedCount}개를 업로드해 본문에 삽입했습니다.`),
+            ? '파일을 업로드해 본문에 삽입했습니다.'
+            : `파일 ${uploadedCount}개를 업로드해 본문에 삽입했습니다.`,
           'success',
         )
       }

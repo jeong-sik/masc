@@ -321,6 +321,27 @@ describe('WikiTab authoring productivity UX', () => {
     expect((uploadCall![1]?.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 
+  it('inserts a download link when a pasted PNG reuses an opaque document', async () => {
+    const fetchMock = makeWikiMocks(init => storedUpload(init, {
+      attachment_id: `att_${VALID_SHA}`, mime_type: 'application/octet-stream',
+      origin: 'tool_capture', filename: 'earlier.bin', kind: 'document',
+    }))
+    globalThis.fetch = fetchMock
+    const textarea = await enterWikiEditor()
+    textarea.value = 'File '
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    textarea.focus()
+    textarea.setSelectionRange(5, 5)
+    textarea.dispatchEvent(new Event('select', { bubbles: true }))
+    await flushUi(2)
+    const png = new File([PNG_BYTES], 'original.png', { type: 'image/png' })
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [png], items: [], types: ['Files'] } })
+    textarea.dispatchEvent(paste)
+    await vi.waitFor(() => expect(textarea.value).toBe(`File [original.png](${VALID_ATT_URL})`))
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url) === '/api/v1/attachments' && init?.method === 'POST')).toHaveLength(1)
+  })
+
   it('shows drag-and-drop overlay, uploads dropped image, and rejects SVG with an explicit error', async () => {
     const fetchMock = makeWikiMocks()
     globalThis.fetch = fetchMock

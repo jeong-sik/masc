@@ -31,6 +31,7 @@ val run :
   ping_every_s:float ->
   reconnect_waits:Slack_gateway_state.reconnect_waits ->
   trigger_policy:(unit -> trigger_policy) ->
+  on_invalid_bot_identity:(Slack_gateway_state.message_coordinates option -> unit) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_thread_message:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
@@ -40,6 +41,8 @@ val run :
     [trigger_policy] to [on_event]. Blocks until [sw] is closed or the
     state machine enters a terminal {!Slack_gateway_state.Failed} state.
 
+    - [on_invalid_bot_identity] receives only the coordinates needed to
+      compute an opaque receipt id, after the ACK. Never persist raw coordinates.
     - [identity] names the Slack app this connection belongs to. Each state
       machine step writes its connection state into that app's
       {!Slack_apps} entry, which connector presence reads; a move to another
@@ -127,6 +130,7 @@ module For_testing : sig
     bot_user_id:string option ->
     reconnect_waits:Slack_gateway_state.reconnect_waits ->
     trigger_policy:(unit -> trigger_policy) ->
+    on_invalid_bot_identity:(Slack_gateway_state.message_coordinates option -> unit) ->
     on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
     on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
     on_thread_message:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->

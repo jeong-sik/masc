@@ -34,31 +34,47 @@ let person_team message =
   | None -> Json_util.assoc_string_opt "team" message
 ;;
 
-(* Only omission means a person. Preserve even an empty string marker
-   for the bot gate to reject. REST pages have passed the key check at
-   parse time, whereas a Socket Mode event arrives as decoded JSON. *)
-let read ~check_bot message =
-  match Json_util.assoc_member_opt "bot_id" message with
-  | None when Option.is_some (Json_util.assoc_member_opt "bot_profile" message) -> invalid
+(* Preserve an ordinary post's author and rich content when only its
+   profile identifies the bot. A handoff still requires explicit bot_id. *)
+let marker kind message =
+  match Json_util.assoc_member_opt "bot_id" message, Json_util.assoc_member_opt "bot_profile" message with
+  | None, None -> Ok None
+  | Some (`String id), _ -> Ok (Some id)
+  | None, Some (`Assoc _ as profile) when kind = `Message ->
+    (match Json_util.assoc_string_opt "id" profile with
+     | Some _ as bot -> Ok bot
+     | None -> invalid)
+  | Some _, _ | None, Some _ -> invalid
+;;
+
+(* REST pages have passed the key check at parse time, whereas a Socket
+   Mode event arrives as decoded JSON. *)
+let read ~check_bot kind message =
+  let* bot = marker kind message in
+  match bot with
   | None -> Ok (None, person_team message)
-  | Some (`String id) ->
+  | Some id ->
     let* () = check_bot message in
     let+ team = bot_team ~id message in
     Some id, team
-  | Some _ -> invalid
 ;;
 
-let checked_message message =
+let checked_message kind message =
   let check_bot json =
     match Gate_rest_json.of_yojson ~context:"Slack bot message" json with
     | Ok _ -> Ok ()
     | Error _ -> invalid
   in
-  read ~check_bot message
+  read ~check_bot kind message
 ;;
 
-let of_message message =
-  match read ~check_bot:(fun _ -> Ok ()) message with
-  | Ok (_, team) -> team
-  | Error `Invalid_bot_identity -> None
+let history_author message =
+  match read ~check_bot:(fun _ -> Ok ()) `Message message with
+  | Ok author -> author
+  | Error `Invalid_bot_identity ->
+    (* Retain an explicit marker on a historical post even when its
+       inconsistent workspace cannot be attributed. *)
+    Json_util.assoc_string_opt "bot_id" message, None
 ;;
+
+let of_message message = snd (history_author message)

@@ -78,6 +78,12 @@ let format_app_context_entity = function
     Printf.sprintf "message:%s@%s(team:%s)" channel_id message_ts team_id
   | Other_context { entity_type } -> entity_type
 
+type message_coordinates = { channel_id : string; ts : string }
+
+type skipped_event =
+  | Unhandled of string
+  | Invalid_bot_identity of message_coordinates option
+
 type slack_event =
   | Message_create of
       { channel_id : string
@@ -166,7 +172,7 @@ type slack_event =
       ; title : string
       ; team_id : string option
       }
-  | Ignored_event of string
+  | Ignored_event of skipped_event
 
 type envelope =
   { kind : envelope_kind
@@ -226,6 +232,7 @@ type gateway_effect =
   | Open_wss of { url : string }
   | Close_wss
   | Send_ack of { envelope_id : string }
+  | Report_invalid_bot_identity of message_coordinates option
   | Emit_event of delivery
   | Emit_ambient of delivery
   | Emit_thread_message of delivery
@@ -399,6 +406,9 @@ let step t ~now_mono input =
     , Close_wss :: log `Error ("slack app closed: " ^ Slack_app.close_reason_to_string reason) )
   | Awaiting_hello, Envelope_received { kind = Hello_env _; _ } ->
     ({ t with state = Connected; reconnect_attempts = 0 }, log `Info "slack socket mode connected")
+  | Connected, Envelope_received
+      ({ kind = Events_api_env; event = Some (Ignored_event (Invalid_bot_identity coordinates)); _ } as env) ->
+    (t, ack_effect env @ [ Report_invalid_bot_identity coordinates ])
   | Connected, Envelope_received ({ kind = Events_api_env; event; envelope_id; _ } as env) ->
     let ack = ack_effect env in
     let emit =
@@ -456,8 +466,9 @@ let step t ~now_mono input =
      | Some (Tool_approval_action _ as e) ->
        (* The host handles the click, then its receipt ACKs the envelope. *)
        (t, [ Emit_event { envelope_id; event = e } ])
-     | Some (Ignored_event reason) ->
+     | Some (Ignored_event (Unhandled reason)) ->
        (t, ack_effect env @ log `Info ("slack interactive payload ignored: " ^ reason))
+     | Some (Ignored_event (Invalid_bot_identity _))
      | Some
          ( Message_create _ | App_mention _ | Reaction_added _
          | Agent_session_stopped _ | App_home_opened _ | App_context_changed _
@@ -628,11 +639,28 @@ let message_conversation payload =
   Option.bind (string_field_opt "channel_type" payload) conversation_kind_of_channel_type
 ;;
 
-let with_message_writer payload decode =
+let unhandled reason = Ignored_event (Unhandled reason)
+
+(* A conflicting bot payload cannot supply a sender. Its own message
+   may still have a unique address for comparison with a later receipt.
+   Never retain the message, the bot id or the writer for this diagnostic. *)
+let rejected_message fields =
+  let coordinate key =
+    match List.filter (fun (name, _) -> String.equal key name) fields with
+    | [ _, `String value ] when String.trim value <> "" -> Some value
+    | _ -> None
+  in
+  let open Option.Syntax in
+  let* channel_id = coordinate "channel" in
+  let+ ts = coordinate "ts" in
+  { channel_id; ts }
+;;
+
+let with_message_writer kind payload decode =
   match payload with
-  | `Assoc _ ->
-    (match Slack_writer_team.checked_message payload with
-     | Error `Invalid_bot_identity -> Ok (Ignored_event "invalid message bot identity")
+  | `Assoc fields ->
+    (match Slack_writer_team.checked_message kind payload with
+     | Error `Invalid_bot_identity -> Ok (Ignored_event (Invalid_bot_identity (rejected_message fields)))
      | Ok (bot_id, sender_team_id) -> decode ~bot_id ~sender_team_id)
   | _ -> Error "message event must be an object"
 ;;
@@ -641,9 +669,9 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
     match message_authorship (string_field_opt "subtype" payload) with
-    | Room_change subtype -> Ok (Ignored_event ("message." ^ subtype))
+    | Room_change subtype -> Ok (unhandled ("message." ^ subtype))
     | Written_by_person ->
-      with_message_writer payload @@ fun ~bot_id ~sender_team_id ->
+      with_message_writer `Message payload @@ fun ~bot_id ~sender_team_id ->
       let channel_id = string_field "channel" payload in
       let user_id = string_field "user" payload in
       let text = string_field "text" payload in
@@ -683,7 +711,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; context_entities
              }))
   | "app_mention" ->
-    with_message_writer payload @@ fun ~bot_id ~sender_team_id ->
+    with_message_writer `App_mention payload @@ fun ~bot_id ~sender_team_id ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
     let text = string_field "text" payload in
@@ -737,7 +765,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
                  })
         | other ->
           (* A file or a file comment: no message to answer under. *)
-          Ok (Ignored_event ("reaction_added." ^ other))))
+          Ok (unhandled ("reaction_added." ^ other))))
   | "agent_session_stopped" ->
     let channel_id = string_field "channel" payload in
     let thread_ts = string_field "thread_ts" payload in
@@ -747,7 +775,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       Error "agent_session_stopped event missing channel/thread_ts/event_ts"
     else
       (match non_empty_opt (string_field_opt "user" payload) with
-       | None -> Ok (Ignored_event "agent_session_stopped missing user")
+       | None -> Ok (unhandled "agent_session_stopped missing user")
        | Some user_id ->
          Ok (Agent_session_stopped { user_id; channel_id; thread_ts; event_ts; team_id }))
   | "app_home_opened" ->
@@ -771,7 +799,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
       Error "agent_session_title_changed event missing channel/thread_ts"
     else
       Ok (Agent_session_title_changed { channel_id; thread_ts; title; team_id })
-  | other -> Ok (Ignored_event other)
+  | other -> Ok (unhandled other)
 ;;
 
 let decode_events_api_payload ~bot_user_id payload =
@@ -784,7 +812,7 @@ let decode_events_api_payload ~bot_user_id payload =
         let team_id = string_field_opt "team_id" payload in
         decode_event ~bot_user_id ~team_id ~event_type ~payload:event)
   | "" -> Error "events_api payload missing {type}"
-  | other -> Ok (Ignored_event other)
+  | other -> Ok (unhandled other)
 ;;
 
 (* An [interactive] payload. Surfaces feedback, questions and tool-approval
@@ -819,30 +847,30 @@ let decode_interactive payload =
     (match List.find_opt is_feedback actions with
      | Some action ->
        (match object_field "container" payload, object_field "user" payload with
-        | Error e, (Ok _ | Error _) | Ok _, Error e -> Ignored_event ("feedback_buttons " ^ e)
+        | Error e, (Ok _ | Error _) | Ok _, Error e -> unhandled ("feedback_buttons " ^ e)
         | Ok container, Ok user ->
           let user_id = string_field "id" user in
           let user_team_id = non_empty_opt (string_field_opt "team_id" user) in
           let channel_id = string_field "channel_id" container in
           let message_ts = string_field "message_ts" container in
           (match Slack_feedback.of_value (string_field "value" action) with
-           | Error e -> Ignored_event ("feedback_buttons value: " ^ e)
+           | Error e -> unhandled ("feedback_buttons value: " ^ e)
            | Ok feedback ->
              if String.equal channel_id "" || String.equal message_ts "" then
-               Ignored_event "feedback_buttons container missing channel_id/message_ts"
+               unhandled "feedback_buttons container missing channel_id/message_ts"
              else if String.equal (String.trim user_id) "" || Option.is_none user_team_id then
-               Ignored_event "feedback_buttons missing user or user workspace"
+               unhandled "feedback_buttons missing user or user workspace"
              else Feedback_given { feedback; user_id; user_team_id; channel_id; message_ts; team_id }))
      | None ->
        (match List.find_map find_tool_approval actions with
         | None ->
           (match Slack_ask_choice.decode payload with
            | Some press -> Question_submitted press
-           | None -> Ignored_event "block_actions")
+           | None -> unhandled "block_actions")
         | Some (button_kind, action) ->
           (match object_field "container" payload, object_field "user" payload with
-           | Error e, (Ok _ | Error _) -> Ignored_event ("tool_approval " ^ e)
-           | Ok _, Error e -> Ignored_event ("tool_approval " ^ e)
+           | Error e, (Ok _ | Error _) -> unhandled ("tool_approval " ^ e)
+           | Ok _, Error e -> unhandled ("tool_approval " ^ e)
            | Ok container, Ok user ->
              let channel_id = string_field "channel_id" container in
              let message_ts = string_field "message_ts" container in
@@ -857,7 +885,7 @@ let decode_interactive payload =
                   | Error _ -> None)
              in
              (match Slack_tool_approval.of_value (string_field "value" action) with
-              | Error e -> Ignored_event ("tool_approval value: " ^ e)
+              | Error e -> unhandled ("tool_approval value: " ^ e)
               | Ok { Slack_tool_approval.keeper_name; approval_id; decision } ->
                 let decision_matches_button =
                   match button_kind, decision with
@@ -867,14 +895,14 @@ let decode_interactive payload =
                   | Slack_tool_approval.Deny_button, Slack_tool_approval.Approve -> false
                 in
                 if not decision_matches_button then
-                  Ignored_event "tool_approval action_id/decision mismatch"
+                  unhandled "tool_approval action_id/decision mismatch"
                 else if
                   String.equal (String.trim channel_id) ""
                   || String.equal (String.trim message_ts) ""
                 then
-                  Ignored_event "tool_approval container missing channel_id/message_ts"
+                  unhandled "tool_approval container missing channel_id/message_ts"
                 else if String.equal (String.trim user_id) "" then
-                  Ignored_event "tool_approval user missing id"
+                  unhandled "tool_approval user missing id"
                 else
                   Tool_approval_action
                     { channel_id
@@ -887,8 +915,8 @@ let decode_interactive payload =
                     ; team_id
                     ; user_team_id
                     }))))
-  | "" -> Ignored_event "interactive payload missing {type}"
-  | other -> Ignored_event ("interactive." ^ other)
+  | "" -> unhandled "interactive payload missing {type}"
+  | other -> unhandled ("interactive." ^ other)
 ;;
 
 (* A Slack Socket Mode envelope is { type; envelope_id?; payload? }. For
@@ -929,7 +957,7 @@ let parse_envelope ~bot_user_id json =
        otherwise send the same click again and show the person an error. *)
     let event =
       match object_field "payload" json with
-      | Error e -> Ignored_event ("interactive envelope " ^ e)
+      | Error e -> unhandled ("interactive envelope " ^ e)
       | Ok payload -> decode_interactive payload
     in
     Ok { kind = Interactive_env; envelope_id; event = Some event }

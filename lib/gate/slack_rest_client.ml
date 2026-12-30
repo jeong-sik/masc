@@ -787,11 +787,12 @@ let parse_messages_page ~status ~body =
              Error (Other "message without ts")
            | Some ts ->
              let blocks, files = Slack_block_text.with_files item in
+             let bot_id, team_id = Slack_writer_team.history_author item in
              let message =
                { ts
                ; user_id = yojson_string_field "user" item
-               ; team_id = Slack_writer_team.of_message item
-               ; bot_id = yojson_string_field "bot_id" item
+               ; team_id
+               ; bot_id
                ; subtype = yojson_string_field "subtype" item
                ; thread_ts = yojson_string_field "thread_ts" item
                ; text = Option.value ~default:"" (yojson_string_field "text" item)

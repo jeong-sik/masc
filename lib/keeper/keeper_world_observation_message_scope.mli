@@ -56,8 +56,12 @@ type fleet_message = {
 val pairs_of_kind : pending_kind -> pending_message list -> (string * string) list
 val has_kind : pending_kind -> pending_message list -> bool
 
+type statement = Quoted | Before_approval
+(** A dashboard quote can precede an approval wait. Neither case
+    establishes an action's outcome or the current gate state. *)
+
 type assistant_line =
-  | Own_line  (** The Keeper's own reply or post. *)
+  | Own_line of statement  (** The Keeper's own reply or post. *)
   | Operator_reply of Outside_text_writer.identity
       (** A reply an operator wrote and sent on the Keeper's Discord account
           (its delivery key is [Operator_reply]), with who wrote it. The
@@ -68,7 +72,7 @@ type direct_line_role =
       (** Who wrote the line ({!Keeper_surface_read.user_line_writers}). *)
   | Assistant of assistant_line
   | Previous_dashboard_user of Outside_text_writer.identity list
-  | Previous_dashboard_assistant
+  | Previous_dashboard_assistant of statement
      (** Earlier quotes kept separately from the latest lines. *)
   | Tool_call (** One name or an ordered sequence from a single delivery. *)
   | Delegation_receipt (** A tool call with a verified lookup key. *)
@@ -125,6 +129,8 @@ val recent_direct_conversation_of_messages
     and its single answer can precede those [limit] lines. Only missing
     lines from the same recorded person and lane qualify. The scan stops
     at the preceding dashboard input or the start of this conversation.
+    An unreadable row separates tool sequences and precludes any
+    further search for the preceding exchange.
     No lines when the chat or session record cannot be read. *)
 val collect_recent_direct_conversation
   :  ?current_input:Keeper_invocation_contract.direct_message

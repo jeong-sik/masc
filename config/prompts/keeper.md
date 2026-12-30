@@ -572,6 +572,8 @@ Each row contains the complete webhook payload from its sender. Read it here onc
 
 ### world.transcript.intro
 Use the quoted transcript rows below to answer continuity questions about your immediately previous replies.
+Rows marked `previous_dashboard_*` quote the same person's preceding dashboard exchange outside the recent lines.
+The suffix `_before_approval` marks words spoken before waiting for a decision. Check the decision and execution records for the current outcome.
 A row marked `assistant/operator` is a reply your operator wrote and sent from your account; people in that conversation read it as yours, and it does not ask you to answer it.
 Say that you checked something only when a listed tool_call supports it or you check it in this turn. Otherwise say it has not been verified in this turn.
 

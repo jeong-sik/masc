@@ -5,6 +5,10 @@ type t
 
 val start : t
 
+(** A row that could not be read may have been a different person's
+    input or a second answer. No older pair can cross it. *)
+val interrupted : t
+
 (** [supplied] identifies the input already rendered for this request.
     [shown] says whether this user or assistant row made the recent lines. *)
 val read :

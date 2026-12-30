@@ -105,7 +105,7 @@ val make_health_json :
     response took. A section that raised carries [status = "error"] and its
     [error]; the others still answer.
 
-    [memory_model_usage] reads the two process-local memory model counters
+    [memory_model_usage] reads the process-local memory model counters
     for the operator, including when no external collector is configured.
     It does not contribute to the overall status.
 

@@ -499,7 +499,10 @@ succeeded and no breakdown of room requests.
 
 `http_refusals` exposes `masc_keeper_memory_model_http_refusals_total`.
 It counts the subset of dispatched `http` visits with `outcome=failed`
-whose Exact receipt records a provider refusal and an HTTP status.
+whose generation receipt records a non-2xx HTTP response. Use the
+response to that attempt, before the provider error is classified.
+An HTTP 429 classified as a hard quota still counts. An HTTP 200
+with a rate limit in its body contributes no HTTP refusal.
 Compare with failed visits for the same `lane`, `operation` and `coverage`
 (`reported` or `unreported`). Never add these counts to the visit total.
 

@@ -59,9 +59,6 @@ type api_observation
 val api_observation : Agent_core.Exact_output.execution_error_cause -> api_observation
 val api_observation_to_yojson : api_observation -> Yojson.Safe.t
 val api_observation_of_yojson : Yojson.Safe.t -> (api_observation,string) result
-val api_refusal_status : api_observation -> int option
-(** The HTTP status on a captured provider refusal. Other failures, including
-    a missing answer or failure before dispatch, supply no status. *)
 val api_observation_is_body_deadline : api_observation -> bool
 (** True only for the body deadline that followed successful HTTP headers. *)
 val api_observation_is_output_limit : api_observation -> bool

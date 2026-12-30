@@ -187,14 +187,6 @@ let api_observation (cause : Exact_output.execution_error_cause) = match cause w
   | Ambiguous_output count -> Ambiguous count | Unexpected_output_content -> Unexpected
   | Invalid_json_output -> Invalid_json | Response_body_deadline_exceeded -> Body_deadline
 
-let valid_status status = status >= 100 && status <= 599
-
-let api_refusal_status = function
-  | Provider_refused { http_status; _ } ->
-    if valid_status http_status then Some http_status else None
-  | Completion_failed _ | Output_limit | Incomplete | Missing | Ambiguous _
-  | Unexpected | Invalid_json | Body_deadline -> None
-
 let api_observation_is_body_deadline = function
   | Body_deadline -> true
   | Provider_refused _ | Completion_failed _ | Output_limit | Incomplete | Missing | Ambiguous _
@@ -265,7 +257,7 @@ let api_observation_of_yojson json =
   let* original = Lane_addon_action.canonical json in
   let* encoded = Lane_addon_action.canonical (api_observation_to_yojson value) in
   let valid = match value with
-    | Provider_refused {http_status;_} -> valid_status http_status
+    | Provider_refused {http_status;_} -> http_status>=100 && http_status<=599
     | Ambiguous count -> count>1
     | Completion_failed _ | Output_limit | Incomplete | Missing | Unexpected | Invalid_json | Body_deadline -> true in
   if original = encoded && valid then Ok value else Error "invalid or noncanonical API failure observation"

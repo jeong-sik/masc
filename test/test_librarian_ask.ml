@@ -681,15 +681,16 @@ let test_the_item_alone_is_sent_without_memory () =
 ;;
 
 let test_a_slot_says_nothing () =
-  let exercise status expected_429 expected_other =
-    with_fixture (refuse status)
+  let exercise reply expected_429 expected_other =
+    with_fixture reply
     @@ fun fixture ->
     let state = boot fixture in
     let failed = reading_metric ~outcome:"failed" MemoryModelVisits ("coverage", "unreported") in
     let prior = failed (), refusals "429" (), refusals "other" () in
-    check string "both responses leave the writer busy"
+    check string "the slot leaves the writer busy"
       ("no answer: " ^ slot_id ^ " Silent Busy")
       (result_text (Ask.run fixture.env (input fixture (tail_of state))));
+    check int "one generation request" 1 (Fixture.post_count fixture.server);
     let visits, limited, other = prior in
     check (float 0.) "one failure, regardless of status" 1. (failed () -. visits);
     check (float 0.) "only the HTTP 429 is counted here" expected_429
@@ -697,8 +698,17 @@ let test_a_slot_says_nothing () =
     check (float 0.) "other provider refusals stay distinct" expected_other
       (refusals "other" () -. other)
   in
-  exercise `Internal_server_error 0. 1.;
-  exercise `Too_many_requests 1. 0.
+  exercise (refuse `Internal_server_error) 0. 1.;
+  exercise (refuse `Too_many_requests) 1. 0.;
+  (* These two bodies change the verdict's status in opposite directions.
+     The first supplies a 429 on HTTP 200. The last yields Hard_quota,
+     whose typed cause no longer carries the response status. *)
+  exercise (fun _ _ -> `OK, {|{"error":{"code":429,"message":"rate limited"}}|}) 0. 0.;
+  exercise
+    (fun _ _ ->
+      `Too_many_requests,
+      {|{"error":{"code":"insufficient_quota","type":"insufficient_quota","message":"You exceeded your current quota"}}|})
+    1. 0.
 ;;
 
 let test_other_bytes_end_the_ask_before_a_call () =

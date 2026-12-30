@@ -257,8 +257,10 @@ async function studioSession(parent, { prefix, url, serveScore, directory, keepe
     assert.deepEqual(errors, [])
     assert.deepEqual(await reported.jsonValue(), [])
   } catch (error) {
-    console.error('Music page errors', errors, (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
-    await page.screenshot({ path: join(directory, 'desktop-music-failure.png') })
+    console.error('Music page failure', error, errors)
+    console.error('Music page text', (await page.locator('.rt-music-studio').innerText({ timeout: 2000 }).catch(() => '')).slice(-400))
+    await page.screenshot({ path: join(directory, 'desktop-music-failure.png'), timeout: 2500 })
+      .catch(screenshotError => console.error('Could not capture the failed Studio page', screenshotError))
     throw error
   } finally { await context.close() }
 }

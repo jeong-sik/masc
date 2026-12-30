@@ -53,6 +53,7 @@ import {
   WORLD_LIVE_PATH,
 } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
+import { keeperTurnSeen } from '../../lib/keeper-activity'
 import {
   NO_FLEET_TURN_PREVIEWS,
   retainFleetTurnPreview,
@@ -349,8 +350,7 @@ function useKeeperReads(turnPreviews: FleetTurnPreviews) {
       const withTurn = {
         ...keeper,
         ...(turn && { active_turn: turn.active, chat_control_token: turn.chat_control_token, waiting_summary: turn.waiting }),
-        // One that was only declared has never started, so it is known to run nothing.
-        ...(turnMap !== null && turn?.status !== 'ok' && keeper.declaration == null && { turn_unread: true as const }),
+        ...(turnMap !== null && keeperTurnSeen(turn, keeper.declaration != null) === 'unread' && { turn_unread: true as const }),
       }
       return withObservedTurn(withTurn, turnPreviews.get(keeper.name))
     })

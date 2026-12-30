@@ -18,6 +18,7 @@ import {
 } from '../../core/resource-cache'
 import type { TimeWindow } from '../../core/time-window'
 import { earliestFirst } from '../../lib/earliest-first'
+import { activityOf, countActivity, keeperTurnSeen, runningCount, type KeeperActivity } from '../../lib/keeper-activity'
 import { formatDuration, formatRelativeUntilSec } from '../../lib/format-time'
 import type { PendingApprovalItem, PendingAskItem } from '../../shell/shell-state'
 import type {
@@ -34,6 +35,7 @@ import type {
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
 import { formatDueAt } from '../keepers/keeper-status-sentence'
 import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
+import type { KeeperTurnRead } from '../runtime/running-turns-view'
 
 export interface CompactNumber {
   readonly short: string
@@ -94,8 +96,26 @@ export function observeKeeperContextPct(keeper: PulseKeeperRow): Observed<number
   return observedAbsent()
 }
 
-export function isKeeperActive(keeper: PulseKeeperRow): boolean {
-  return keeper.keepalive_running && !keeper.paused && !isKeeperFailing(keeper) && !isKeeperPathResting(keeper)
+/** Whether the Keeper may start a turn. It says nothing about running one now: that is its activity. */
+export function isKeeperOn(keeper: PulseKeeperRow): boolean {
+  return keeper.keepalive_running && !keeper.paused
+}
+
+/** What each listed Keeper does now, by the rule Lanes goes by. A turns read that holds no value says why instead. */
+export function keeperActivities(
+  keepers: readonly PulseKeeperRow[],
+  turns: Observed<ReadonlyMap<string, KeeperTurnRead>>,
+): Observed<ReadonlyMap<string, KeeperActivity>> {
+  if (turns.kind !== 'value') return turns
+  return {
+    ...turns,
+    data: new Map(keepers.map((k) => [k.name, activityOf({
+      turn: keeperTurnSeen(turns.data.get(k.name), k.declared_only === true),
+      stopped: k.paused,
+      offline: !k.keepalive_running,
+      resting: isKeeperPathResting(k),
+    })])),
+  }
 }
 
 /** A Keeper a person has to look at. One whose next attempt clears its
@@ -114,41 +134,52 @@ const HERO_LABELS = { keepers: '실행 중인 Keeper', tasks: '24시간 동안 �
 export function buildPulseKpis(params: {
   readonly shell: Observed<PulseShellSnapshot>
   readonly keepers: Observed<readonly PulseKeeperRow[]>
+  readonly activities: Observed<ReadonlyMap<string, KeeperActivity>>
   readonly costs: Observed<readonly PulseKeeperCostRow[]>
 }): readonly PulseKpiCard[] {
-  const { shell, keepers, costs } = params
+  const { shell, keepers, activities, costs } = params
 
-  // 1. Keepers that run
+  // 1. Keepers that run a turn now
   let activeKpi: PulseKpiCard
   if (keepers.kind === 'value') {
     const total = keepers.data.length
-    let active = 0
+    let on = 0
     let failing = 0
     let resting = 0
-    for (let i = 0; i < total; i++) {
-      const k = keepers.data[i]!
-      if (isKeeperFailing(k)) {
-        failing += 1
-      } else if (isKeeperPathResting(k)) {
-        resting += 1
-      } else if (isKeeperActive(k)) {
-        active += 1
-      }
+    for (const k of keepers.data) {
+      if (isKeeperOn(k)) on += 1
+      if (isKeeperFailing(k)) failing += 1
+      else if (isKeeperPathResting(k)) resting += 1
     }
+    const now = activities.kind === 'value' ? countActivity(activities.data.values()) : null
+    const running = now === null ? null : runningCount(now.running, now.unread)
+    const refreshFailed = keepers.refreshError !== undefined
+      || (activities.kind === 'value' && activities.refreshError !== undefined)
     const configured = shell.kind === 'value' ? shell.data.configured_keepers : null
     const denom = configured !== null && configured > total ? configured : total
-    const subParts: string[] = []
+    const subParts = [`켜짐 ${on}`]
     if (failing > 0) subParts.push(`${failing} 주의 필요`)
     if (resting > 0) subParts.push(`${resting} 모델 휴식`)
-    if (subParts.length === 0) subParts.push(`${total - active} 대기/정지`)
-    if (keepers.refreshError) subParts.unshift(RETAINED_VALUE_NOTE)
+    if (refreshFailed) subParts.unshift(RETAINED_VALUE_NOTE)
     activeKpi = {
       id: 'active_keepers',
       label: HERO_LABELS.keepers,
-      value: observedValue(`${active} / ${denom}`),
-      exactTooltip: `실행 중 ${active} · 전체 ${total}${configured !== null ? ` · 설정 ${configured}` : ''}${failing > 0 ? ` · 주의 ${failing}` : ''}${resting > 0 ? ` · 모델 휴식 ${resting}` : ''}`,
+      value: activities.kind === 'value' ? observedValue(`${running} / ${denom}`) : activities,
+      exactTooltip: [
+        running !== null && `지금 턴이 도는 Keeper ${running}`,
+        now !== null && now.unread > 0 && `턴을 읽지 못한 Keeper ${now.unread}`,
+        `켜짐 ${on}`,
+        `전체 ${total}`,
+        configured !== null && `설정 ${configured}`,
+        failing > 0 && `주의 ${failing}`,
+        resting > 0 && `모델 휴식 ${resting}`,
+      ].filter((part) => part !== false).join(' · '),
       secondary: subParts.join(' · '),
-      tone: keepers.refreshError || failing > 0 || resting > 0 ? 'warn' : active > 0 ? 'ok' : 'default',
+      tone: activities.kind === 'failed'
+        ? 'bad'
+        : refreshFailed || failing > 0 || resting > 0 || (now !== null && now.unread > 0)
+          ? 'warn'
+          : now !== null && now.running > 0 ? 'ok' : 'default',
       route: ROUTE.keepers,
     }
   } else if (keepers.kind === 'loading') {
@@ -578,23 +609,19 @@ export function buildCompanyFleetGroups(params: {
     const targetKeepers = group === undefined ? sorted.length : (groupSize.get(group) ?? sorted.length)
     const { aligned, totalTurns, observedTurns, completeKeepers, okTurns, restedTurns, failedTurns } =
       buildGroupSparklineData(sorted, win, nowSec, targetKeepers)
-    let activeCount = 0
+    let onCount = 0
     let failingCount = 0
     let restingCount = 0
     for (let i = 0; i < sorted.length; i += 1) {
       const k = sorted[i]!
-      if (isKeeperFailing(k)) {
-        failingCount += 1
-      } else if (isKeeperPathResting(k)) {
-        restingCount += 1
-      } else if (isKeeperActive(k)) {
-        activeCount += 1
-      }
+      if (isKeeperOn(k)) onCount += 1
+      if (isKeeperFailing(k)) failingCount += 1
+      else if (isKeeperPathResting(k)) restingCount += 1
     }
     groups.push({
       group,
       keepers: sorted,
-      activeCount,
+      onCount,
       failingCount,
       restingCount,
       turnsInWindow: group === undefined ? null : totalTurns,
@@ -613,7 +640,8 @@ export function buildCompanyFleetGroups(params: {
     if (typeof a.group !== 'string' || typeof b.group !== 'string') {
       return compareKeeperGroupNames(a.group, b.group)
     }
-    if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount
+    // By who is on and not by who runs: turns begin and end all the time, and the groups would keep moving.
+    if (b.onCount !== a.onCount) return b.onCount - a.onCount
     return a.group.localeCompare(b.group)
   })
 }

@@ -56,6 +56,9 @@ import {
 } from './pulse-data'
 import { PulseQuotasLine, type PulseOperatorReads } from './pulse-quotas-line'
 import { ownPulseTabReads } from './pulse-route-reads'
+import { countActivity, runningCount } from '../../lib/keeper-activity'
+import { loadKeeperRoster } from '../keepers/keeper-roster-read'
+import { useOpenTurns } from '../runtime/use-running-turns'
 import { canReadOperatorAccounts } from '../runtime/operator-accounts-read'
 import {
   ATTENTION_PREVIEW_ROWS,
@@ -97,8 +100,8 @@ import {
   buildPulseKpis,
   buildTeamHandoffPulse,
   formatCompactCount,
-  isKeeperActive,
   isKeeperFailing,
+  keeperActivities,
   attentionEntryRows,
   groupAttentionRows,
   observeKeeperContextPct,
@@ -315,8 +318,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const bundle = readPulseBundle()
   const canRead = canAccessMemberWorkspace(authSession.value)
   const loopKey = taskLoopReadOf(win).key
-  const sources: Readonly<Record<keyof PulseLoadBundle | 'taskLoop', Observed<unknown>>> = {
+  const openTurns = useOpenTurns()
+  const sources: Readonly<Record<keyof PulseLoadBundle | 'openTurns' | 'taskLoop', Observed<unknown>>> = {
     ...bundle,
+    openTurns: canRead ? openTurns : observedAbsent(),
     taskLoop: canRead ? resourceCache.observe<unknown>(loopKey).value : observedAbsent(),
   }
   // Time each source separately. Two short consecutive reads must not
@@ -324,6 +329,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const late = {
     shell: useLateRead(sources.shell),
     keepers: useLateRead(sources.keepers),
+    openTurns: useLateRead(sources.openTurns),
     board: useLateRead(sources.board),
     goals: useLateRead(sources.goals),
     costs: useLateRead(sources.costs),
@@ -385,6 +391,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const refreshAll = useCallback(async () => {
     await Promise.all([
       refresh('manual'),
+      loadKeeperRoster('manual'),
       readPendingHitlNow(),
     ])
   }, [refresh])
@@ -479,14 +486,21 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
   const nowSec = observedAtSec
 
+  const activities = useMemo(
+    () => keeperActivities(bundle.keepers.kind === 'value' ? bundle.keepers.data : [], openTurns),
+    [bundle.keepers, openTurns],
+  )
+  const activityByKeeper = activities.kind === 'value' ? activities.data : null
+
   const kpis = useMemo(
     () =>
       buildPulseKpis({
         shell: bundle.shell,
         keepers: bundle.keepers,
+        activities,
         costs: bundle.costs,
       }),
-    [bundle.shell, bundle.keepers, bundle.costs],
+    [bundle.shell, bundle.keepers, activities, bundle.costs],
   )
 
   const keepersList: readonly PulseKeeperRow[] = bundle.keepers.kind === 'value' ? bundle.keepers.data : []
@@ -773,7 +787,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         })}
       </section>
 
-      <${PulseQuotasLine} operator=${quotasOperator} onNavigate=${props.onNavigate} />
+      ${quotasOperator !== null && html`
+        <${PulseQuotasLine} operator=${quotasOperator} onNavigate=${props.onNavigate} />
+      `}
 
       ${attentionItems.length > 0 && html`
         <section
@@ -845,6 +861,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                           const restedTurns = group.restedTurnsInWindow
                           const failedTurns = group.failedTurnsInWindow
                           const restingCount = group.restingCount ?? 0
+                          const now = activityByKeeper === null ? null : countActivity(
+                            group.keepers.map((k) => activityByKeeper.get(k.name) ?? 'unobserved'),
+                          )
                           const groupLabel = keeperGroupLabel(group.group)
                           const groupKey = group.group === undefined ? 'unknown'
                             : group.group === null ? 'unassigned' : `named-${group.group}`
@@ -853,8 +872,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                               <div className="pulse-fleet-group-head">
                                 <span className="pulse-fleet-group-name">${groupLabel}</span>
                                 <div className="pulse-header-meta">
-                                  <span className="pulse-pill" data-tone=${group.activeCount > 0 ? 'ok' : 'default'}>
-                                    ${group.keepers.length}명 중 ${group.activeCount}명 활동
+                                  <span
+                                    className="pulse-pill"
+                                    data-testid="pulse-group-running"
+                                    data-tone=${now !== null && now.running > 0 ? 'ok' : 'default'}
+                                    title=${`켜짐 ${group.onCount}명`}
+                                  >
+                                    ${group.keepers.length}명 중 ${now === null ? '—' : runningCount(now.running, now.unread)}명 실행
                                   </span>
                                   ${group.failingCount > 0 && html`
                                     <span className="pulse-pill" data-tone="bad">
@@ -936,7 +960,6 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                       : k.context_unavailable_reason
                                         ? `컨텍스트 미측정 (${k.context_unavailable_reason})`
                                         : 'Context 비율'
-                                  const active = isKeeperActive(k)
                                   const failing = isKeeperFailing(k)
                                   const resting = !failing && isKeeperPathResting(k)
                                   const tileSub = k.attention.state === 'blocked'
@@ -958,7 +981,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                           size="md"
                                           variant="sigil"
                                           portrait=${true}
-                                          beat=${active}
+                                          beat=${activityByKeeper?.get(k.name) === 'turning'}
                                         />
                                         <div className="pulse-keeper-tile-meta">
                                           <span className="pulse-keeper-tile-name" title=${k.name}>${k.name}</span>

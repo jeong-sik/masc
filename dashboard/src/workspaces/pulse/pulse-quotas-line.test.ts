@@ -2,13 +2,11 @@ import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { observedFailed, observedLoading, observedValue, type Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import type { KeeperActiveTurn } from '../keepers/types'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { readyRuntimeMetrics } from '../../test-support/runtime-metrics'
 import { enrichQuotaScopes } from '../runtime/quota-scope-view'
 import { NowAccountStandings } from '../runtime/quotas-now-accounts'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
-import type { KeeperTurnRead } from '../runtime/running-turns-view'
 import {
   formatUsd,
   type ProviderUsageScope,
@@ -27,16 +25,6 @@ import {
 const NOW = 1_700_000_000
 const ON_TIME: PulseLateReads = { accounts: false, metrics: false }
 const REFUSED = { kind: 'server', status: 500, code: null, message: 'boom', retryable: true } as const
-
-const open = (ownerKey: string): KeeperTurnRead => ({
-  status: 'ok',
-  active: { lane: 'autonomous', owner_key: ownerKey, started_at_unix: 100, preview: null } satisfies KeeperActiveTurn,
-})
-
-const turns = (rows: Record<string, KeeperTurnRead>) =>
-  observedValue(new Map<string, KeeperTurnRead>(Object.entries(rows)))
-
-const TWO_OPEN = turns({ alpha: open('a'), beta: open('b'), idle: { status: 'ok', active: null } })
 
 function account(id: string, runtimeIds: readonly string[], standing: RuntimeStanding | null): ProviderUsageScope {
   return {
@@ -98,42 +86,24 @@ const text = (parts: readonly PulseQuotasPart[]) => parts.map((p) => `${p.label}
 const part = (parts: readonly PulseQuotasPart[], key: PulseQuotasPart['key']) => parts.find((p) => p.key === key)!
 
 describe('Pulse Quotas line (RFC quotas D10)', () => {
-  it('counts the open turns, the usable and blocked accounts of a lane, and the day cost', () => {
-    const parts = pulseQuotasLine(TWO_OPEN, operator(), ON_TIME)
-    expect(text(parts)).toBe(`턴 열림 2 · 쓸 수 있는 계정 3 · 막힘 1 · 24h 비용 ${formatUsd(1.75)}`)
+  it('counts the usable and blocked accounts of a lane, and the day cost', () => {
+    const parts = pulseQuotasLine(operator(), ON_TIME)
+    expect(text(parts)).toBe(`쓸 수 있는 계정 3 · 막힘 1 · 24h 비용 ${formatUsd(1.75)}`)
     expect(part(parts, 'blocked_accounts').tone).toBe('warn')
     // After a restart no account has answered yet, and each is called all the same.
-    const restarted = pulseQuotasLine(TWO_OPEN, operator({ accounts: observedValue(accounts([SCOPES[3]!])) }), ON_TIME)
+    const restarted = pulseQuotasLine(operator({ accounts: observedValue(accounts([SCOPES[3]!])) }), ON_TIME)
     expect(part(restarted, 'usable_accounts')).toMatchObject({ text: '1', tone: 'plain' })
   })
 
-  it('shows a member the open turns alone', () => {
-    expect(text(pulseQuotasLine(TWO_OPEN, null, ON_TIME))).toBe('턴 열림 2')
-  })
-
   it('says a read is loading or failed instead of counting zero', () => {
-    const parts = pulseQuotasLine(observedLoading(), operator({ resolved: observedFailed(REFUSED) }), ON_TIME)
-    expect(part(parts, 'open_turns').text).toBe('불러오는 중…')
+    const parts = pulseQuotasLine(operator({ resolved: observedFailed(REFUSED), metrics: observedLoading() }), ON_TIME)
+    expect(part(parts, 'cost_24h').text).toBe('불러오는 중…')
     expect(part(parts, 'usable_accounts')).toMatchObject({ text: '오류', note: 'boom', mark: null })
     expect(part(parts, 'blocked_accounts').tone).toBe('plain')
   })
 
-  it('names the Keepers whose turn it could not read beside the count', () => {
-    const parts = pulseQuotasLine(
-      turns({ alpha: open('a'), gone: { status: 'unavailable', active: null }, lost: { status: 'unavailable', active: null } }),
-      null,
-      ON_TIME,
-    )
-    expect(part(parts, 'open_turns')).toMatchObject({
-      text: '1 · 미확인 2',
-      tone: 'warn',
-      note: '턴을 읽지 못한 Keeper 2 · gone, lost',
-    })
-  })
-
   it('says it compared Keeper lanes only when the Exact lanes were not read', () => {
     const parts = pulseQuotasLine(
-      TWO_OPEN,
       operator({ resolved: observedValue(resolvedWith({ state: 'unavailable', reason: 'registry offline' })) }),
       ON_TIME,
     )
@@ -145,23 +115,22 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
   })
 
   it('marks the parts whose read failed to refresh or stayed late, and keeps the last value', () => {
-    const failedRefresh = pulseQuotasLine(TWO_OPEN, operator({
+    const failedRefresh = pulseQuotasLine(operator({
       accounts: retained(accounts(SCOPES)),
       metrics: retained(metrics([2])),
     }), ON_TIME)
     expect(part(failedRefresh, 'usable_accounts')).toMatchObject({ text: '3', mark: '갱신 실패', note: 'boom' })
     expect(part(failedRefresh, 'blocked_accounts').mark).toBe('갱신 실패')
     expect(part(failedRefresh, 'cost_24h')).toMatchObject({ text: formatUsd(2), mark: '갱신 실패', note: 'boom' })
-    expect(part(failedRefresh, 'open_turns').mark).toBeNull()
 
-    const late = pulseQuotasLine(TWO_OPEN, operator(), { accounts: false, metrics: true })
+    const late = pulseQuotasLine(operator(), { accounts: false, metrics: true })
     expect(part(late, 'cost_24h').mark).toBe('지연됨')
     expect(part(late, 'usable_accounts').mark).toBeNull()
   })
 
   it('tells a day without calls, a day no runtime reported a cost for, and an unread day apart', () => {
     const cost = (m: RuntimeMetrics24hSnapshot) =>
-      part(pulseQuotasLine(TWO_OPEN, operator({ metrics: observedValue(m) }), ON_TIME), 'cost_24h')
+      part(pulseQuotasLine(operator({ metrics: observedValue(m) }), ON_TIME), 'cost_24h')
     expect(cost(metrics([])).text).toBe('호출 없음')
     expect(cost(metrics([null])).text).toBe('미보고')
     expect(cost({ state: 'unavailable', reason: 'store_down' }))
@@ -216,7 +185,7 @@ describe('Pulse Quotas line against 「지금 실행」', () => {
     ['every lane read', resolved],
     ['the Exact lanes unread', resolvedWith({ state: 'unavailable', reason: 'registry offline' })],
   ])('shows the counts 「지금 실행」 lists, with %s', (_, resolvedDoc) => {
-    const parts = pulseQuotasLine(TWO_OPEN, operator({ resolved: observedValue(resolvedDoc) }), ON_TIME)
+    const parts = pulseQuotasLine(operator({ resolved: observedValue(resolvedDoc) }), ON_TIME)
     const now = nowTabCounts(resolvedDoc)
     expect(part(parts, 'usable_accounts').text).toBe(now.usable)
     expect(part(parts, 'blocked_accounts').text).toBe(now.blocked)

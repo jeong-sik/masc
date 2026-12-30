@@ -404,6 +404,7 @@ export function mapRelayPulseKeepers(
           health: 'unknown',
           paused: false,
           keepalive_running: item.keepaliveRunning === true,
+          declared_only: true,
           runtime_id: null,
           sandbox_profile: null,
           context_ratio: null,

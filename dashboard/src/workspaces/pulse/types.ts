@@ -27,6 +27,8 @@ export interface PulseKeeperRow {
   readonly health: string
   readonly paused: boolean
   readonly keepalive_running: boolean
+  /** Only its file was written: it has never started. */
+  readonly declared_only?: true
   /** The model order it goes by, or the runtime a person picked. */
   readonly runtime_id: string | null
   readonly sandbox_profile: string | null
@@ -207,7 +209,8 @@ export type PulseAttentionItem = PulseAttentionRow & (
 export interface PulseFleetGroup {
   readonly group: KeeperGroupName | undefined
   readonly keepers: readonly PulseKeeperRow[]
-  readonly activeCount: number
+  /** Members that are on, whether or not they run a turn now. */
+  readonly onCount: number
   readonly failingCount: number
   readonly restingCount?: number
   readonly turnsInWindow: number | null

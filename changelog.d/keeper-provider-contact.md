@@ -8,5 +8,7 @@
   input counts cannot erase an earlier generation in the same attempt.
 - If a count stalls and the next provider has a stated wait, a chat can
   restart from its admitted input or keep the pending retry on the interrupted
-  path. A generation already sent retains its own recovery rules. Reviewers
+  path. A resumed count waits the configured stall interval before trying
+  the same path again. An available alternative can run immediately.
+  A generation already sent retains its own recovery rules. Reviewers
   distinguish a failed preflight from a request that could return a verdict.

@@ -12,6 +12,10 @@ type resumed_order =
       ; rest : string list
       }
 
+type retry_pacing =
+  | Follow_standing
+  | Stall_on_same_path
+
 type deferred_runtime_lane =
   { assignment_id : string
   ; failed_runtime_id : string
@@ -19,6 +23,7 @@ type deferred_runtime_lane =
   ; later_runtime_ids : string list
   ; failure : Agent_core.Error.t
   ; resumed : resumed_order
+  ; retry_pacing : retry_pacing
   ; stated_paths : Runtime_candidate_standing.stated_path list
   }
 
@@ -226,6 +231,7 @@ let restore_deferred_runtime_lane ~assignment_id ~failed_runtime_id
   ; later_runtime_ids
   ; failure
   ; resumed = Not_resumed
+  ; retry_pacing = Follow_standing
   ; stated_paths = []
   }
 ;;

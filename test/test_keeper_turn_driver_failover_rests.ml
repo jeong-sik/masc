@@ -399,8 +399,8 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
    before (K1). The candidate stays in the walk and is treated as one that
    was called and refused, without the call (K2). A walk left with only such
    candidates ends on the candidate that just failed (K5). *)
-let with_quota_lane_rests_reset f =
-  with_runtime_config runtime_toml_quota_lane (fun () ->
+let with_quota_lane_rests_reset ?(config=runtime_toml_quota_lane) f =
+  with_runtime_config config (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests f)
 ;;
@@ -657,7 +657,7 @@ let test_connection_failure_then_check () =
     (Agent_core.Retry.ServerError { status = 503; message = "busy" }) in
   let exercise ~contact ~failure ~check start ids =
     let input = ref [] in
-    with_quota_lane_rests_reset (fun () ->
+    with_quota_lane_rests_reset ~config:(runtime_toml_quota_lane_of ids) (fun () ->
       let operation_id = Keeper_operation_id.of_string "kmsg-dns-check" |> Result.get_ok in
       let deferred = ref [] in
       let retry_deferral =
@@ -693,6 +693,15 @@ let test_connection_failure_then_check () =
            if String.equal id sent then Dispatch.Dispatched
            else if String.equal id dns then Dispatch.turn contact
            else Dispatch.Rejected_before_dispatch) ids);
+      let now = Unix.gettimeofday () in
+      List.iter (fun lane ->
+        match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+        | After_stall_interval at ->
+          Alcotest.(check (float 0.)) "the interrupted request waits the configured interval"
+            (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ()) at
+        | Claimable_now | After_path_rest _ ->
+          Alcotest.fail "an interrupted preflight must not be immediately reclaimable")
+        !deferred;
       result, List.map (fun lane -> lane.Keeper_walk_order.next_runtime_id) !deferred)
   in
   let check_recovery (contact, failure) =
@@ -706,9 +715,13 @@ let test_connection_failure_then_check () =
       Alcotest.(check int) "input restart exactly once" 1 !restarts;
       Alcotest.(check (list string)) "no checkpoint on first attempt" [] resumed;
       let retry = Keeper_walk_deferral.From_runtime_retry in
-      let answer, resumed = run retry [dns; waiting] in
-      Alcotest.(check bool) "retry keeps the original failure" true (answer = Error failure);
-      Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed;
+      let interrupted ids =
+        let answer, resumed = run retry ids in
+        Alcotest.(check bool) "retry keeps the original failure" true (answer = Error failure);
+        Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed
+      in
+      interrupted [dns; waiting];
+      if check = Dispatch.Local then interrupted [dns];
       List.iter (fun ids ->
         let _, resumed = run retry ids in
         Alcotest.(check (list string)) "an earlier send prevents unsent retry" [] resumed)

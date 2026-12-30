@@ -84,6 +84,14 @@ let emit_same_path
     Keeper_runtime_manifest.Runtime_routed
 ;;
 
+let stalled_before_input failed =
+  Route.route_connection_not_opened failed.route
+  ||
+  match failed.contact with
+  | Keeper_attempt_dispatch.Input_count -> Route.route_is_stall failed.route
+  | Local | Scope_probe | Turn_request -> false
+;;
+
 let defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed basis =
   Log.Keeper.info
     "deferred operation %s to the path it failed on (runtime_id=%s assignment=%s route=%s \
@@ -107,6 +115,11 @@ let defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed bas
     ; later_runtime_ids = []
     ; failure = failed.error
     ; resumed = Keeper_walk_order.Not_resumed
+    ; retry_pacing =
+        (match basis with
+         | Request_not_sent -> Keeper_walk_order.Stall_on_same_path
+         | Checkpoint_saved ->
+           if stalled_before_input failed then Stall_on_same_path else Follow_standing)
     ; stated_paths = []
     }
 ;;
@@ -129,14 +142,6 @@ let report_input_restart ~(emit_runtime_manifest : emit_manifest) ~operation_id 
         ; "route", `String (route_label failed.route)
         ])
     Keeper_runtime_manifest.Runtime_routed
-;;
-
-let stalled_before_input failed =
-  Route.route_connection_not_opened failed.route
-  ||
-  match failed.contact with
-  | Keeper_attempt_dispatch.Input_count -> Route.route_is_stall failed.route
-  | Local | Scope_probe | Turn_request -> false
 ;;
 
 let go_back t ~emit_runtime_manifest ~tool_results_saved failed =
@@ -199,6 +204,7 @@ let wait_for_release
       ; later_runtime_ids = others
       ; failure
       ; resumed = Keeper_walk_order.Not_resumed
+      ; retry_pacing = Keeper_walk_order.Follow_standing
       ; stated_paths
       }
   | Some

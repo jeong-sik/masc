@@ -687,6 +687,9 @@ let rec ask walk progress ~idx candidate rest =
               ; later_runtime_ids = List.map runtime_id_of later
               ; failure = lane_error
               ; resumed = Keeper_walk_order.Not_resumed
+              ; retry_pacing =
+                  (if Keeper_walk_deferral.stalled_before_input failed.path
+                   then Keeper_walk_order.Stall_on_same_path else Follow_standing)
               ; stated_paths = []
               })
          walk.retry_deferral;

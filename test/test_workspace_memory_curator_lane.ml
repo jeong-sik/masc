@@ -295,9 +295,9 @@ let classification_end base_path =
 
 (* Start the owner on the facts already committed, wait for its passes to
    end, then run [body]. *)
-let run_scene ~sw ~clock ~base_path ~config body =
-  Curator.start ~sw ~config;
+let run_scene ?(around_start = fun start -> start ()) ~sw ~clock ~base_path ~config body =
   Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
+    around_start (fun () -> Curator.start ~sw ~config);
     await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
     body ())
 ;;
@@ -750,6 +750,33 @@ let test_search_loses_its_subject () =
         (List.length report.committed_changes)))
 ;;
 
+(* Hold the only HTTP seat until the owner really joins this provider's
+   queue. A new pass would send a different first search after release. *)
+let start_queued ~clock ~base_url ~while_waiting start =
+  let module Exact = Agent_core.Exact_output in
+  let module Admission = Llm_provider.Provider_admission in
+  let binding = Llm_provider.Provider_config.make
+      ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"curator-fixture" ~model_id:"fixture"
+      ~base_url ~api_key:"fixture-only" ~request_path:"/v1/chat/completions"
+      ~model_capabilities_override:{ Llm_provider.Capabilities.default_capabilities with
+                                     supports_response_format_json = true }
+      ~max_concurrent_requests:1 ~connect_timeout_s:F.fixture_post_connect_timeout_seconds ()
+  in
+  let target : Exact.declared_target =
+    { target_ref = "fixture.queued"; binding; credential = Credential_resolved binding.api_key
+    ; body_timeout_s = Some F.fixture_post_body_timeout_seconds; model_declaration = No_model_declaration }
+  in
+  let catalog = Exact.load_resolver_snapshot ~catalog:(Exact.Embedded_with_targets [target]) () |> Result.get_ok in
+  ignore (F.publish_registry ~lane_id:curator_lane_id ~slot_ids:[target.target_ref] catalog);
+  Admission.with_admission ~config:binding (fun () ->
+    start ();
+    await_owner clock (fun () ->
+      match Admission.snapshot_for ~config:binding with
+      | Some usage -> usage.queue_length = 1
+      | None -> false);
+    while_waiting ())
+;;
+
 (* The writer answers its caller before publishing its wake. Return a
    model response only after the announced line is visible between events.
    This exercises the actual journal, snapshot and subscriber together. *)
@@ -757,7 +784,7 @@ let test_ordinary_commits scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
     let keeper_id = "harbor" in
     let initial = "Harbor entrance" and fresh = "Harbor hours" and later = "Harbor tide" in
-    let peer = "Harbor schedule" in
+    let queued = "Harbor map" and peer = "Harbor schedule" in
     commit_facts ~base_path ~keeper_id:"peer" [peer];
     let fact = Ledger.Ordinary { keeper_id = "peer"; claim_sha256 = Agent_core_sha256.hex peer } in
     let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim = peer }]
@@ -780,6 +807,7 @@ let test_ordinary_commits scenario () =
       write (Remember { claim; category = Types.Fact; basis = Observed Transcript })
     in
     let start = add initial in
+    let last = ref start in
     let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
     let module Commits = Keeper_memory_commit_notifications in
     let searches = Atomic.make [] and offered = Atomic.make false in
@@ -793,7 +821,7 @@ let test_ordinary_commits scenario () =
         | `Append ->
           (* Receiving an identical notice twice must not break the chain. *)
           Commits.notify_retained ~keepers_dir ~keeper_id
-            ~before:(start.revision, start.after) ~after:(next.revision, next.after);
+            ~before:((!last).revision, (!last).after) ~after:(next.revision, next.after);
           ignore (add initial)
         | `Restored ->
           ignore (write (Retract { id = Types.memory_id_of_claim initial; reason = "correction" }));
@@ -814,16 +842,25 @@ let test_ordinary_commits scenario () =
       answered body
     in
     let server, assigned = scene_server ~sw ~net ~clock ~search classify in
-    publish_lane base_path [server.base_url];
-    run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let around_start begin_pass =
+      match scenario with
+      | `Append ->
+        start_queued ~clock ~base_url:server.base_url begin_pass ~while_waiting:(fun () ->
+          last := add queued;
+          check int "no HTTP request before the slot returns" 0 (F.post_count server))
+      | `Restored | `Gap | `Recovery ->
+        publish_lane base_path [server.base_url];
+        begin_pass ()
+    in
+    run_scene ~around_start ~sw ~clock ~base_path ~config @@ fun () ->
       let plans = List.rev (Atomic.get searches) in
       match scenario with
       | `Append ->
-        let batches = [[initial]; [fresh; later]] in
+        let batches = [[initial]; [fresh; queued; later]] in
         check (list (list string)) "each subject is planned once across the two reads" batches plans;
-        check (list (list string)) "a retained subject finishes and both additions get a new pass"
+        check (list (list string)) "writes during the wait, search and classification all get a new pass"
           batches (assigned ());
-        check int "all four facts reached the ledger" 4 (claim_count base_path)
+        check int "all five facts reached the ledger" 5 (claim_count base_path)
       | `Restored | `Gap | `Recovery ->
         check (list (list string)) "the current subjects require a new plan"
           [[initial]; [initial; fresh]] plans;

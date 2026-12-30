@@ -2012,6 +2012,9 @@ let test_quiet_withdrawal_survives_commit () =
     if Atomic.exchange first false then overloaded else answered body)
   in
   publish_lane base_path [server.base_url];
+  (* Search needs a source outside the selected pair. This peer has
+     already been assigned, so it is eligible without joining the batch. *)
+  seed_peer ~base_path "Tide chart";
   write ();
   commit_facts ~base_path ~keeper_id:"gardener" ["Lilac"];
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
@@ -2028,7 +2031,10 @@ let test_quiet_withdrawal_survives_commit () =
   tick ~clock base_path;
   check (list (list string)) "first the untouched fact, then the fresh read of the retired one"
     (original @ [["Proof"]; ["Lilac"]; ["Harbor"]]) (asked ());
-  check int "all three assignments reached the ledger" 3 (claim_count base_path);
+  check int "the existing peer and all three assignments" 4 (claim_count base_path);
+  let log = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+      |> Result.map_error Log_store.error_to_string |> get in
+  check int "only three new assignments were logged" 3 (List.length log.committed_changes);
   check bool "nothing left to retry" false (snapshot base_path).observation_retry
 ;;
 

@@ -16,7 +16,8 @@
   const message = $("studio-message");
   const t = (en, ko) => window.RadioListening?.isKorean ? ko : en;
   const promptTimeout = 8000;
-  const requested = new URLSearchParams(location.search).get("video");
+  const params = new URLSearchParams(location.search);
+  const requested = params.get("video");
   let first = true;
   let channel = null;
   let station;
@@ -24,6 +25,22 @@
   let packet = null;
   let view = null;
   let nativeStage = false;
+
+  // Fetch the public picture modules together. The normal import in follow()
+  // still owns activation, failure and browsers without modulepreload.
+  let prepared = false;
+  function preparePicture() {
+    if (prepared) return;
+    prepared = true;
+    if (!document.createElement("link").relList.supports?.("modulepreload")) return;
+    for (const name of ["air_screen.mjs", "frame.mjs", "layers.mjs", "director.mjs", "art.js", "booth.mjs"]) {
+      const hint = document.createElement("link");
+      hint.rel = "modulepreload";
+      hint.href = "/" + name;
+      document.head.append(hint);
+    }
+  }
+  if (requested === "auto" && params.get("mini") !== "1") preparePicture();
 
   // On two-column receivers keep the controls and player in place when
   // switching pictures. Only move the silent canvas, never a media element.
@@ -149,6 +166,7 @@
         "화면을 표시할 수 없어요. 라디오는 그대로 들을 수 있습니다."));
     }
     try {
+      preparePicture();
       const { airScreen } = await import("./air_screen.mjs");
       if (active !== view) return;
       active.renderer = airScreen(screen, channel, t, visible, failed);

@@ -169,6 +169,78 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     return desk.locator("#return-playback video").elementHandle();
   }
 
+  async function pictureModules() {
+    // Discover the full transitive import graph in a fresh context with no
+    // hints. A changed dependency should not quietly add a round trip.
+    const page = await open(publicOrigin);
+    try {
+      await page.goto(publicOrigin + "/?ch=main");
+      await page.waitForSelector("#air-screen:visible");
+      const paths = [];
+      page.on("request", request => {
+        const url = new URL(request.url());
+        if (url.origin === publicOrigin && request.resourceType() === "script") paths.push(url.pathname);
+      });
+      await page.evaluate(async () => { await import("/air_screen.mjs"); });
+      assert(paths.includes("/air_screen.mjs"));
+      return paths.sort();
+    } finally {
+      await page.close();
+    }
+  }
+
+  async function automaticPicture(modules) {
+    const page = await open(publicOrigin);
+    const early = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (modules.includes(path)) early.push(path);
+    });
+    // Hold the station and the final painting dependency independently.
+    // A listener can still cancel before a single pixel has arrived.
+    let configure, paint;
+    const station = new Promise(resolve => { configure = resolve; });
+    const art = new Promise(resolve => { paint = resolve; });
+    await page.route("**/station?*", async route => { await station; await route.continue(); });
+    await page.route("**/art.js", async route => { await art; await route.continue(); });
+    try {
+      const drawing = page.waitForRequest("**/art.js");
+      await page.goto(publicOrigin + "/?ch=main&video=auto", { waitUntil: "domcontentloaded" });
+      const supported = await page.evaluate(() =>
+        Boolean(document.createElement("link").relList.supports?.("modulepreload")));
+      if (!supported) configure();
+      await drawing;
+      if (supported) {
+        const hints = await page.evaluate(() => Array.from(document.querySelectorAll("link[rel=modulepreload]"),
+          link => new URL(link.href).pathname));
+        assert.deepEqual(hints.sort(), modules);
+        await Promise.all(modules.filter(path => !early.includes(path))
+          .map(path => page.waitForRequest(publicOrigin + path)));
+        assert.deepEqual(early.slice().sort(), modules);
+        assert(await page.isHidden("#air-screen"));
+      }
+      configure();
+      const toggle = page.locator("#air-screen");
+      await page.click("#air-screen[aria-pressed=true]");
+      const drawn = page.waitForResponse("**/art.js");
+      paint();
+      assert((await drawn).ok());
+      // Wait for the same module graph as the pending activation.
+      await page.evaluate(async () => { await import("/air_screen.mjs"); });
+      assert(await page.isHidden("#studio-screen"));
+      assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+      await toggle.click();
+      await page.waitForSelector("#studio-screen[aria-label]:visible");
+      assert.deepEqual(early.sort(), modules);
+      report.automatic = { supported, modules, starts: await page.evaluate(() => window.starts) };
+      assert.equal(report.automatic.starts, 0);
+    } finally {
+      configure();
+      paint();
+      await page.close();
+    }
+  }
+
   async function stopOnFirstPicture() {
     // Release the first real JPEG between pointer down and up. A new
     // canvas or fullscreen button must not displace Stop feed.
@@ -221,6 +293,13 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     finally { await sample.dispose(); }
   }
   try {
+    const modules = await pictureModules();
+    await automaticPicture(modules);
+    const pictureRequests = [];
+    publicPage.on("request", request => {
+      const file = new URL(request.url()).pathname;
+      if (modules.includes(file)) pictureRequests.push(file);
+    });
     await publicPage.goto(publicOrigin + "/?ch=main");
     await publicPage.waitForSelector("#air-screen:visible");
     assert(!await publicPage.isVisible("#studio-link"));
@@ -232,10 +311,13 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     if (report.unmute) await publicPage.click("#hear");
     report.before = await expectTone(publicPage, 1000, true);
     report.firstToneMs = Math.round(performance.now() - tuneAt);
+    assert.deepEqual(pictureRequests, []);
     const first = performance.now();
     await publicPage.click("#air-screen");
     await publicPage.waitForSelector("#studio-screen[aria-label]:visible");
     report.firstPublicFrameMs = Math.round(performance.now() - first);
+    report.pictureRequests = pictureRequests;
+    assert.deepEqual(pictureRequests.slice().sort(), modules);
     report.canvas = await publicPage.locator("#studio-screen").evaluate(el => [el.width, el.height]);
     assert.deepEqual(report.canvas, [1920, 1080]);
     await capture(publicPage, "visual-receiver");

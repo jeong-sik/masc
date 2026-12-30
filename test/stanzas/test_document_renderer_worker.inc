@@ -4,7 +4,7 @@
   ../assets/document-renderer/page_blocks.py ../assets/document-renderer/page_browser.py
   ../assets/document-renderer/page_export.py ../assets/document-renderer/page_look.py
   ../assets/document-renderer/word_reference.py
-  ../assets/document-renderer/workbook.py)
+  ../assets/document-renderer/workbook.py ../assets/document-renderer/workbook_kept.py)
  (action (run python3 -I -B %{dep:test_document_renderer_worker.py})))
 
 (alias

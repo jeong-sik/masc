@@ -314,8 +314,9 @@ def main():
         print(f"  {suite}: {', '.join(reasons)}", file=sys.stderr)
     if args.into_main and len(selected) > WIDEST_SELECTION:
         own = own_suites(args.repo_root, paths, selected)
-        note = (f"This change reaches {len(selected)} suites. The pull request runs its own {len(own)}, "
-                "and main runs every suite at set times (main-scheduled-checks.yml).")
+        runs = f"runs its own {len(own)}" if own else "edits none of them and runs no OCaml suite"
+        note = (f"This change reaches {len(selected)} suites. The pull request {runs}. "
+                "Main runs every suite at set times (main-scheduled-checks.yml).")
         print(note, file=sys.stderr)
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a", encoding="utf-8") as output:

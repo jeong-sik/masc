@@ -2136,6 +2136,8 @@ class CleaningUpAfterAMerge(unittest.TestCase):
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             code = MERGE.main()
         self.assertEqual(code, 0)
+        self.assertEqual(self.cleaned, [[102]])
+        self.assertEqual(self.closed, [[102]])
 
     def test_an_unsettled_receipt_does_not_clean_up(self):
         """Nothing merged yet, so no cleanup and a visible red exit."""

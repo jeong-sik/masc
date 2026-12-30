@@ -88,6 +88,10 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   const hasIdle = legal.getByLabel('쉬는 멤버가 있을 때만')
   await hasIdle.check()
   await choose('otherwise-0', 'keeper:auditor')
+  const authors = legal.getByRole('combobox', { name: '두 경로의 사건 작성자' })
+  assert.equal(await authors.inputValue(), 'default')
+  await authors.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await show('author-defaults')
   await activate('trial')
   const state = () => control('conditions').locator('[data-effect]').evaluateAll(items => items.map(el => el.dataset.effect))
   assert.deepEqual(await state(), ['open', 'outside', 'closed', 'outside', 'open', 'outside'])
@@ -98,11 +102,16 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   assert.deepEqual(await state(), ['dynamic', 'outside', 'dynamic', 'outside', 'open', 'outside'])
   await activate('trial')
   await legal.locator('summary').click()
+  // Keeping the author on both paths must still apply to the primary
+  // receiver when disabling the idle gate removes the alternative.
+  await authors.selectOption('include')
   await hasIdle.uncheck()
+  assert.equal(await legal.getByLabel('사건 작성자 제외', { exact: true }).isChecked(), false)
   await activate('apply')
   const result = page.locator('pre.recipe-example-toml')
   const first = parse(await result.innerText())
   assert.equal(first.patch.enabled, false)
+  assert.deepEqual(first.cables.map(c => c.exclude_actor), [false, true, false])
   assert.deepEqual(first.cables.map(c => [c.when, c.to]), [
     ['goal:rollout', inJack('group:legal', 'dispatch_one')],
     ['goal:rollout', inJack('group:finance', 'dispatch_one')],

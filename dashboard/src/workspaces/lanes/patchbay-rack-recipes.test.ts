@@ -249,12 +249,20 @@ describe('choosing work recipes in the rack', () => {
     click('recipe-include-1')
     select('recipe-to-0', 'group:builders')
     select('recipe-to-2', 'group:reviewers')
-    const submission = within(q('recipe-to-0')!.closest('section')!)
+    const first = q('recipe-to-0')!.closest('section')!
+    fireEvent.click(first.querySelector('summary')!)
+    const submission = within(first)
     const addon = within(q('recipe-to-2')!.closest('section')!)
     const label = '사건 작성자 제외'
     expect(submission.getByLabelText<HTMLInputElement>(label).checked).toBe(true)
     expect(addon.queryByLabelText(label)).toBeNull()
     fireEvent.change(submission.getByLabelText('수신 방식'), { target: { value: 'broadcast' } })
+    fireEvent.click(submission.getByLabelText(label))
+    const restore = submission.getByRole('button', { name: '작성자 제외 기본값 복원' })
+    restore.focus()
+    fireEvent.click(restore)
+    expect(document.activeElement).toBe(submission.getByLabelText(label))
+    expect(submission.getByLabelText<HTMLInputElement>(label).checked).toBe(false)
     fireEvent.click(submission.getByLabelText(label))
     select('recipe-event-0', 'reviews')
     expect(submission.queryByLabelText(label)).toBeNull()
@@ -269,6 +277,41 @@ describe('choosing work recipes in the rack', () => {
     expect(packet.cables).toMatchObject([
       { from: change, to: inJack('group:builders', 'broadcast'), exclude_actor: false },
       { from: change, to: inJack('group:reviewers', 'dispatch_one'), exclude_actor: false },
+    ])
+  })
+
+  it('shows opposite primary and alternative defaults and saves each wire or the shared choice', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(available(), { transport })
+    await configure('01')
+    click('recipe-include-2')
+    select('recipe-to-0', 'keeper:coordinator')
+    select('recipe-guard-0', 'goal_phase')
+    select('recipe-watch-0', 'pilot')
+    select('recipe-otherwise-0', 'group:builders')
+    select('recipe-to-1', 'group:reviewers')
+    select('recipe-guard-1', 'goal_phase')
+    select('recipe-watch-1', 'pilot')
+    select('recipe-otherwise-1', 'keeper:auditor')
+    const setting = (id: string) => within(q(id)!.closest('section')!)
+      .getByLabelText<HTMLSelectElement>('두 경로의 사건 작성자')
+    const toKeeper = setting('recipe-to-0')
+    const toGroup = setting('recipe-to-1')
+    expect(toKeeper.selectedOptions[0]?.textContent).toContain('대체 경로만 제외')
+    expect(toGroup.selectedOptions[0]?.textContent).toContain('주 경로만 제외')
+    fireEvent.change(toKeeper, { target: { value: 'exclude' } })
+    expect(toKeeper.value).toBe('exclude')
+    fireEvent.change(toKeeper, { target: { value: 'default' } })
+    fireEvent.change(toGroup, { target: { value: 'include' } })
+    click('recipe-apply')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
+    expect(packet.cables).toMatchObject([
+      { from: submit, to: inJack('keeper:coordinator', 'inbox'), exclude_actor: false },
+      { from: submit, to: inJack('group:builders', 'dispatch_one'), exclude_actor: true },
+      { from: submit, to: inJack('group:reviewers', 'dispatch_one'), exclude_actor: false },
+      { from: submit, to: inJack('keeper:auditor', 'inbox'), exclude_actor: false },
     ])
   })
 

@@ -97,20 +97,29 @@ function alternate(value: string, ports: Ports): string | null {
   return target ? inJack(target.value, target.group ? 'dispatch_one' : 'inbox') : null
 }
 
+export type RouteActorExclusion =
+  | { readonly kind: 'primary' | 'alternative'; readonly checked: boolean }
+  | { readonly kind: 'both'; readonly primaryDefault: boolean; readonly alternativeDefault: boolean }
+
 /**
  * Use the same output and receiver as compose. The alternative gets the
  * original event even when the primary recipient gets a panel result.
  */
-export function routeActorExclusion(row: Route, ports: Ports, panel: PanelChoice | null, panels: readonly Panel[]) {
+export function routeActorExclusion(row: Route, ports: Ports, panel: PanelChoice | null, panels: readonly Panel[]): RouteActorExclusion | null {
   const output = panel?.route === row.key
     ? panels.find(p => p.templateId === panel.templateId)?.settled
     : row.source
   if (!output) return null
-  const primary = actorExclusion(output, destination(row, ports), row.excludeActor)
-  if (primary !== null) return { checked: primary, alternativeOnly: false }
-  if (row.otherwise === null) return null
-  const alternative = actorExclusion(row.source, alternate(row.otherwise, ports), row.excludeActor)
-  return alternative === null ? null : { checked: alternative, alternativeOnly: true }
+  const primary = actorExclusion(output, destination(row, ports), null)
+  const alternative = row.otherwise === null ? null : actorExclusion(row.source, alternate(row.otherwise, ports), null)
+  // A single checkbox cannot express two receiver defaults. Show each
+  // default before applying a shared preference to the actual wires.
+  if (primary !== null && alternative !== null) {
+    return { kind: 'both', primaryDefault: primary, alternativeDefault: alternative }
+  }
+  if (primary !== null) return { kind: 'primary', checked: row.excludeActor ?? primary }
+  if (alternative !== null) return { kind: 'alternative', checked: row.excludeActor ?? alternative }
+  return null
 }
 
 // A Keeper's or group's verdict is narrower than the workspace stream.

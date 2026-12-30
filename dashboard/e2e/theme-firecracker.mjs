@@ -304,6 +304,11 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
     assert(overflow <= 1, size + ' ' + table + ' overflow ' + overflow)
     await capture(page, 'firecracker-' + size + '-' + table)
   }
+  // One is closed and one is open. A press must not move the switches beside it.
+  const widths = await page.getByTestId('sandbox-docker').getByRole('switch')
+    .evaluateAll(all => all.map(el => el.getBoundingClientRect().width))
+  assert.equal(widths.length, 2)
+  assert(Math.abs(widths[0] - widths[1]) < 1, size + ' switch widths ' + widths)
 
   // The same switch on the Keeper's own page, and what a workspace without a network tells there.
   const own = {

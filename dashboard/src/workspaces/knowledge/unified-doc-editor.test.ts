@@ -46,6 +46,29 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function recordedDiscussion(draft: { threads: readonly Record<string, unknown>[] }, init?: RequestInit) {
+  const { request } = JSON.parse(String(init?.body))
+  const { id, command } = request
+  const actor = 'operator'
+  const at = '2026-12-01T10:01:00Z'
+  const body = [{ kind: 'text', text: command.body }]
+  const message = { id, body, body_text: command.body, mentions: [] }
+  const threads = command.kind === 'comment'
+    ? [...draft.threads, {
+        ...message, author: actor, created_at: at, anchor: command.anchor,
+        anchor_state: { state: 'anchored', start: 0, stop: command.anchor.quote.length },
+        proposal: command.proposal ?? null, proposal_status: command.proposal ? 'pending' : 'none',
+        applied_revision: null, status: 'open', replies: [], answers: [],
+      }]
+    : draft.threads.map(thread => thread.id !== command.thread_id ? thread : {
+        ...thread, replies: [{ ...message, actor, at }],
+      })
+  return {
+    ...draft, threads, replayed: false, mention_deliveries: [],
+    event: { event_kind: 'command', actor, at, mentions: [], request: { id, command: { ...command, body } } },
+  }
+}
+
 beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'admin' })
 })
@@ -2001,7 +2024,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     const gen = generateUuidV7()
     const target = { artifact_id: ART_ID, generation: gen }
     let discussCalls = 0
-    let resolveSecondDiscuss: ((res: Response) => void) | null = null
+    let resolveSecondDiscuss: (() => void) | null = null
 
     const makeFull = () => ({
       mode: 'full',
@@ -2040,12 +2063,14 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
               jsonResponse({ error: 'draft_anchor_unavailable', message: 'anchor quote not found' }, 409),
             )
           }
+          if (discussCalls === 3) return Promise.resolve(jsonResponse(makeFull()))
+          const saved = recordedDiscussion(makeFull(), init)
           if (discussCalls === 2) {
             return new Promise<Response>((resolve) => {
-              resolveSecondDiscuss = resolve
+              resolveSecondDiscuss = () => resolve(jsonResponse(saved))
             })
           }
-          return Promise.resolve(jsonResponse(makeFull()))
+          return Promise.resolve(jsonResponse(saved))
         }
         return Promise.resolve(new Response(null, { status: 404 }))
       }),
@@ -2094,7 +2119,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     fireEvent.input(view.getByTestId('new-comment-body'), {
       target: { value: 'Check this carefully + typed during flight' },
     })
-    resolveSecondDiscuss!(jsonResponse(makeFull()))
+    resolveSecondDiscuss!()
     await waitFor(() => {
       expect((view.getByTestId('new-comment-submit') as HTMLButtonElement).disabled).toBe(false)
     })
@@ -2103,7 +2128,15 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       'Check this carefully + typed during flight',
     )
 
-    // 3. Submit without in-flight edits -> success clears and closes form cleanly
+    // The current document alone does not acknowledge a command.
+    fireEvent.click(view.getByTestId('new-comment-submit'))
+    await waitFor(() => {
+      expect(discussCalls).toBe(3)
+      expect((view.getByTestId('new-comment-submit') as HTMLButtonElement).disabled).toBe(false)
+    })
+    expect((view.getByTestId('new-comment-body') as HTMLTextAreaElement).value).toBe(
+      'Check this carefully + typed during flight',
+    )
     fireEvent.click(view.getByTestId('new-comment-submit'))
     await waitFor(() => {
       expect(view.queryByTestId('new-comment-form')).toBeNull()
@@ -2116,7 +2149,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     const gen = generateUuidV7()
     const target = { artifact_id: ART_ID, generation: gen }
     let discussCalls = 0
-    let resolveSecondDiscuss: ((res: Response) => void) | null = null
+    let resolveSecondDiscuss: (() => void) | null = null
 
     const makeFull = () => ({
       mode: 'full',
@@ -2172,12 +2205,18 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
               jsonResponse({ error: 'draft_generation_changed', message: 'generation changed' }, 409),
             )
           }
+          if (discussCalls === 3) {
+            const unrelated = recordedDiscussion(makeFull(), init)
+            unrelated.event.request.id = generateUuidV7()
+            return Promise.resolve(jsonResponse(unrelated))
+          }
+          const saved = recordedDiscussion(makeFull(), init)
           if (discussCalls === 2) {
             return new Promise<Response>((resolve) => {
-              resolveSecondDiscuss = resolve
+              resolveSecondDiscuss = () => resolve(jsonResponse(saved))
             })
           }
-          return Promise.resolve(jsonResponse(makeFull()))
+          return Promise.resolve(jsonResponse(saved))
         }
         return Promise.resolve(new Response(null, { status: 404 }))
       }),
@@ -2215,7 +2254,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       expect(resolveSecondDiscuss).not.toBeNull()
     })
     fireEvent.input(replyInput, { target: { value: 'Important reply text + typed during flight' } })
-    resolveSecondDiscuss!(jsonResponse(makeFull()))
+    resolveSecondDiscuss!()
     await waitFor(() => {
       expect(replySubmit.disabled).toBe(false)
     })
@@ -2223,7 +2262,13 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       'Important reply text + typed during flight',
     )
 
-    // 3. Submit without in-flight edits -> success clears input cleanly
+    // A reply to the same thread with another request ID cannot clear this input.
+    fireEvent.click(replySubmit)
+    await waitFor(() => {
+      expect(discussCalls).toBe(3)
+      expect(replySubmit.disabled).toBe(false)
+    })
+    expect(replyInput.value).toBe('Important reply text + typed during flight')
     fireEvent.click(replySubmit)
     await waitFor(() => {
       expect((view.getByTestId(`thread-reply-input-${t1}`) as HTMLInputElement).value).toBe('')

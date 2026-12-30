@@ -6,6 +6,7 @@ import { scoreTools } from './score-tools.mjs'
 import { scoreEditBar } from './score-edit-bar.mjs'
 import { compositionPanel } from './composition-panel.mjs'
 import { scoreCoach } from './score-coach.mjs'
+import { keyOnward } from './section-keys.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 
 // Keep the playback cursor moving without re-engraving the score on each
@@ -45,6 +46,14 @@ export function scoreWorkspace(ui, bridge, actions) {
     ask: bridge.arrangements?.question && bridge.keeperAccess ? coach.ask : undefined,
   })
   let current, timing, pages, sounding
+  // The bar that the cursor opens past the end is already in the key of the end.
+  let drawn = {}
+  function drawnSections() {
+    const { sections, songEnd, horizon } = current
+    if (drawn.sections !== sections || drawn.songEnd !== songEnd || drawn.horizon !== horizon)
+      drawn = { sections, songEnd, horizon, onward: keyOnward(sections, songEnd, horizon) }
+    return drawn.onward
+  }
   function drawScore() {
     const { horizon, song } = current
     if (!timing || timing.bars !== song.bars || timing.meters !== song.meters ||
@@ -57,7 +66,7 @@ export function scoreWorkspace(ui, bridge, actions) {
       ? '일부 마디선이 MIDI 틱 사이에 있어 해당 마디는 표시하지 않았습니다. 피아노 롤에서 확인하세요.'
       : '이 곡의 마디 경계를 표시할 수 없습니다. 피아노 롤에서 편집하세요.')
     updateControl(ui.paper, { hidden: !pages })
-    if (pages) surface.draw({ ...current, pages })
+    if (pages) surface.draw({ ...current, sections: drawnSections(), pages })
   }
   function hideScore() {
     updateControl(ui.paper, { hidden: true })

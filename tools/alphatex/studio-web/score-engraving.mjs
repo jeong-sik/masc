@@ -1,6 +1,6 @@
 // SMuFL symbols use the Bravura face supplied by the Dashboard's score view.
 // Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
-import { fretAt, octaveY, staffSpace, staffY, stringY, xAt } from './score-layout.mjs'
+import { fretAt, octaveY, signOf, signX, staffSpace, staffY, stringY, turnX, xAt } from './score-layout.mjs'
 import { attackDynamic } from '../studio-dynamics.mjs'
 
 const headWidth = staffSpace * 1.16, stemLength = staffSpace * 3.3
@@ -19,6 +19,7 @@ const box = (parent, x, y, width, height, name, rx = 0) => svg(parent, 'rect', {
 const label = (parent, x, y, text, name = 'ms-sheet-label') => svg(parent, 'text', { x, y, class: name, 'text-anchor': 'middle' }, text)
 const glyph = (parent, x, y, symbol) => label(parent, x, y, symbol, 'ms-sheet-glyph')
 const meterText = value => Array.from(String(value), digit => String.fromCodePoint(0xe080 + Number(digit))).join('')
+const meterX = bar => bar.left + bar.keySpace + bar.meterSpace / 2
 const flags = value => Math.max(0, Math.log2(value.denominator) - 2)
 function flag(parent, x, y, value, up) {
   if (!flags(value)) return
@@ -169,10 +170,17 @@ function staffRules(parent, row, page, instrument) {
   for (const bar of row.bars) {
     if (page.staff) line(parent, bar.right, staffY(row, 8), bar.right, row.bottomLine, 1.4)
     if (page.tab) line(parent, bar.right, row.tabTop, bar.right, row.tabBottom, 1.4)
-    if (bar.signature) {
-      const center = page.staff ? middle : (row.tabTop + row.tabBottom) / 2
-      glyph(parent, bar.left + bar.signature / 2, center - staffSpace, meterText(bar.meter.numerator))
-      glyph(parent, bar.left + bar.signature / 2, center + staffSpace, meterText(bar.meter.denominator))
+    if (page.staff && !page.clef.drum) {
+      const sign = (x, { degree, alter }) => {
+        glyph(parent, x, staffY(row, degree + page.clef.keyShift), signOf(alter)).dataset.keySign = alter
+      }
+      bar.keySigns.forEach((each, i) => sign(signX(bar, i), each))
+      for (const turn of bar.turns) turn.signs.forEach((each, i) => sign(turnX(bar, turn, i), each))
+    }
+    if (bar.meterSpace) {
+      const center = page.staff ? middle : (row.tabTop + row.tabBottom) / 2, x = meterX(bar)
+      glyph(parent, x, center - staffSpace, meterText(bar.meter.numerator))
+      glyph(parent, x, center + staffSpace, meterText(bar.meter.denominator))
     }
   }
 }
@@ -184,8 +192,8 @@ function compactRules(sheet, row, compact) {
   let previous
   for (const bar of row.bars) {
     line(rules, bar.right, start, bar.right, end)
-    if (bar.signature) {
-      const x = bar.left + bar.signature / 2
+    if (bar.meterSpace) {
+      const x = meterX(bar)
       glyph(sheet, x, base - staffSpace, meterText(bar.meter.numerator))
       glyph(sheet, x, base + staffSpace, meterText(bar.meter.denominator))
     }

@@ -76,7 +76,9 @@ test('a silent bar and a string choice survive the library, a later Keeper save 
   const opened = await run({ op: 'open', id: copy.id })
   assert.equal(opened.parts[1].pan, 44)
   assert.equal(stringsFor(opened.sheet, opened.parts[0]).get('held'), 2)
-  assert.deepEqual(opened.sheet.sections, [{ ...range, ...chord }])
+  // The bar that was added is in the key of the bar before it, without its chord.
+  const { tonic, scale } = chord
+  assert.deepEqual(opened.sheet.sections, [{ ...range, ...chord }, { startTick: bar, endTick: 2 * bar, tonic, scale, chord: null }])
   assert.deepEqual(played(await read(run, copy.id)), [[40, 0, bar], [64, 0, bar]])
   const removed = await run({ op: 'save', id: copy.id, revision: copy.revision, parts: [{ ...lead, notes: [] }, bass] })
   assert.equal(stringsFor(removed.sheet, lead).size, 0)
@@ -220,7 +222,8 @@ test('insert across a held note and a change of meter, then delete and undo on t
   assert.equal(sound.events.find(event => event.bytes?.[0] === 0xb0).tick, 1200)
   assert.deepEqual(clock(sound).filter(([tick]) => tick === 1200), [[1200, 150]])
   assert.equal(stringsFor(opened.sheet, opened.tracks[0]).size, 2)
-  assert.deepEqual(opened.sheet.sections.map(s => [s.startTick, s.endTick]), [[0, 480], [840, 1560]])
+  assert.deepEqual(opened.sheet.sections.map(s => [s.startTick, s.endTick]), [[0, 480], [480, 840], [840, 1560]])
+  assert.equal(opened.sheet.sections[1].chord, null)
   assert.deepEqual(pageOf(opened, 840, writtenEnd(opened, draftOf(opened)), 8).map(b => b.startTick), [0, 480, 840, 1200])
   const shortened = editBars(opened, draftOf(opened), measure(840, 1200), { kind: 'delete' })
   const deleted = await save(run, opened, shortened.draft)

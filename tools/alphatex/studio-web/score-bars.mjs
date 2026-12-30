@@ -5,6 +5,7 @@ import { checkedClock, clockForEdit, scoreTick } from '../studio-clock.mjs'
 import { checkedSections, emptySheet, keepStaves } from '../studio-sheet.mjs'
 import { selectionBar } from './proposal-audition.mjs'
 import { scoreBarIndex } from './score-bar-index.mjs'
+import { joined, keyOfGap } from './section-keys.mjs'
 import { writtenUntil } from './note-index.mjs'
 
 // Index rests and repeated occurrences without allocating a row per bar.
@@ -217,8 +218,9 @@ export function editBars(song, draft, range, edit, newId = () => crypto.randomUU
   ]) }))
   const spansOf = row => edit.kind === 'meter' ? [[move(row.startTick), move(row.endTick)]]
     : pieces(row.startTick, row.endTick, change, edit.kind)
-  const sections = sheet.sections.flatMap(row => spansOf(row).map(([startTick, endTick]) => ({ ...row, startTick, endTick })))
-    .sort((a, b) => a.startTick - b.startTick)
+  const kept = sheet.sections.flatMap(row => spansOf(row).map(([startTick, endTick]) => ({ ...row, startTick, endTick })))
+  const gap = edit.kind === 'insert' ? keyOfGap(sheet.sections, change.inherit, cut, cut + length) : []
+  const sections = joined([...kept, ...gap].sort((a, b) => a.startTick - b.startTick))
   const next = { endTick, sections: checkedSections(sections), staves, clock: timing }
   const result = { ...draft, tracks, parts, sheet: keepStaves(next, [...tracks, ...parts], 'edit') }
   return { draft: result, start: cut, end: cut + length }

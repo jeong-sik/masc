@@ -1,7 +1,7 @@
 import { noteById, notesFor } from './note-index.mjs'
 import { atTick, paintScore } from './score-engraving.mjs'
 import { watchScoreWidth } from './score-width.mjs'
-import { degreeOf, fretAt, pitchAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
+import { fretAt, scoreLayout, staffSpace, staffY, stringSpace, stringY, tickAt, xAt } from './score-layout.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
 import { shifted } from './note-edits.mjs'
@@ -30,13 +30,14 @@ export function scorePoint(page, step, x, y) {
     return { bar, row, tick, time, part: 'tab', string: index + 1 }
   }
   const degree = Math.round((row.bottomLine - y) * 2 / staffSpace)
-  return { bar, row, tick, time, part: 'staff', pitch: pitchAt(page.clef, degree) }
+  return { bar, row, tick, time, part: 'staff', degree, pitch: page.pitchOn(degree, tick) }
 }
 
 // An unsnapped performance stays unsnapped during a relative move. Changing
 // TAB string keeps the fret, while dragging a staff head follows staff steps.
 export function scoreMove(page, state, start, to) {
   const { instrument, step } = state, { note } = start
+  const tickDelta = Math.round((to.time - start.time) / step) * step
   let string, pitch = note.pitch
   if (start.part === 'tab' && to.string) {
     const finger = page.fingers.get(note.id)
@@ -44,11 +45,10 @@ export function scoreMove(page, state, start, to) {
       string = to.string
       pitch = pitchOn(instrument, string, finger.fret)
     }
-  } else if (start.part === 'staff' && to.part === 'staff' && start.pitch !== undefined) {
-    const change = degreeOf(page.clef, to.pitch) - degreeOf(page.clef, start.pitch)
-    if (change) pitch = pitchAt(page.clef, page.written(note).degree + change)
+  } else if (start.part === 'staff' && to.part === 'staff' && start.degree !== undefined) {
+    const change = to.degree - start.degree
+    if (change) pitch = page.pitchOn(page.written(note).degree + change, Math.max(0, note.tick + tickDelta))
   }
-  const tickDelta = Math.round((to.time - start.time) / step) * step
   const moved = shifted(start.notes, { tick: tickDelta, pitch: pitch - note.pitch }, step)(note)
   return { tick: moved.tick - note.tick, pitch: moved.pitch - note.pitch, ...(string ? { string } : {}) }
 }

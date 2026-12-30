@@ -1,4 +1,5 @@
 import { movedTonic, semitonesTo, tonics } from './harmony.mjs'
+import { keyLabel, signedKeys } from './key-signature.mjs'
 import { activeKeys } from './score-numbered.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 
@@ -50,6 +51,16 @@ export function scoreEditBar(host, actions) {
           <button type="submit">빠르기 적용</button></form>
       </div>
     </details>
+    <details class="ms-popover" data-edit="signMenu">
+      <summary>조표 <span data-edit="signNow"></span></summary>
+      <div>
+        <form data-edit="signForm">
+          <label>조<select data-edit="sign" aria-label="조와 조표" required></select></label>
+          <div class="ms-group"><button type="submit" data-edit="signOn">여기부터 끝까지</button><button type="submit">고른 마디만</button></div>
+        </form>
+        <p>음은 그대로 두고 조표만 바꿉니다.<br>음까지 옮기려면 「조 옮기기」를 쓰세요.</p>
+      </div>
+    </details>
     <details class="ms-popover" data-edit="keyMenu">
       <summary>조 옮기기</summary>
       <div>
@@ -78,7 +89,7 @@ export function scoreEditBar(host, actions) {
     <button data-edit="delete" title="고른 음 지우기 (Delete)">음 삭제</button>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-edit]')].map(el => [el.dataset.edit, el]))
   ui.duplicate = host.querySelector('[data-tool=duplicate]')
-  const menus = [ui.meterMenu, ui.keyMenu, ui.varyMenu]
+  const menus = [ui.meterMenu, ui.signMenu, ui.keyMenu, ui.varyMenu]
   const only = kept => { for (const menu of menus) if (menu !== kept) menu.open = false }
   const close = () => only(null)
   let state
@@ -126,6 +137,23 @@ export function scoreEditBar(host, actions) {
     submit === ui.meterOn))
   on('tempoForm', () => actions.bars({ kind: 'tempo', bpm: ui.bpm.valueAsNumber }))
   const keyAt = tick => activeKeys(state.song, state.sections).findLast(row => row.tick <= tick)?.key ?? null
+  ui.sign.append(...signedKeys.map((keys, minor) => {
+    const group = document.createElement('optgroup')
+    group.label = minor ? '단조' : '장조'
+    group.append(...keys.map(({ tonic, scale, label }) => new Option(label, tonic + ' ' + scale)))
+    return group
+  }))
+  on('signForm', submit => {
+    const [tonic, scale] = ui.sign.value.split(' ')
+    actions.setKey({ tonic, scale }, submit === ui.signOn)
+  })
+  ui.signMenu.ontoggle = () => {
+    if (!ui.signMenu.open || !state?.range) return
+    only(ui.signMenu)
+    const key = keyAt(state.range.startTick)
+    // A key outside the list, such as a mode, leaves the choice open.
+    ui.sign.value = key ? key.tonic + ' ' + key.scale : ''
+  }
   const distance = () => semitonesTo(ui.keyFrom.value, ui.keyTo.value)
   function showKeys(from, scale) {
     ui.keyFrom.replaceChildren(...tonics.map(name => new Option(written(name), name)))
@@ -228,10 +256,13 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.bars, { hidden: !bars || !canStructure })
     updateControl(ui.meterMenu, { hidden: !bars || !canStructure })
     updateControl(ui.keyMenu, { hidden: !bars || !canStructure })
+    updateControl(ui.signMenu, { hidden: !bars || !next.canSetSection })
     updateControl(ui.varyMenu, { hidden: !bars || !writable || !next.canVary })
     if (bars) {
       const meter = next.song.meters.findLast(row => row.tick <= range.startTick)
       writeLabel(ui.meterNow, meter.numerator + '/' + meter.denominator)
+      const key = keyAt(range.startTick)
+      writeLabel(ui.signNow, key ? keyLabel(key) : '')
     }
   }
 }

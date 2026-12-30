@@ -3,6 +3,7 @@
 import { rhythmTicks } from './piano-roll.mjs'
 import { accidentalsFor, drumChannel } from './harmony.mjs'
 import { activeKeys, numberedKeys } from './score-numbered.mjs'
+import { alteration, fifthsOf, signsFor } from './key-signature.mjs'
 export { fingersFor, fretAt } from './score-fingering.mjs'
 
 export const staffSpace = 10, stringSpace = 16
@@ -14,12 +15,13 @@ const visibleIn = (note, from, until) => note.tick < until && (note.tick >= from
 
 // Degrees count lines and spaces from the bottom line. The little 8 below
 // the guitar/bass clef lets the written pitch be an octave above the sound.
-// These are the sounding MIDI keys for E4, E3, G2 and G1.
+// These are the sounding MIDI keys for E4, E3, G2 and G1. A key signature
+// stands `keyShift` steps from where a treble staff has it.
 const clefs = {
-  treble: { glyph: '\ue050', line: 2, base: 64 },
-  treble8: { glyph: '\ue052', line: 2, base: 52 },
-  bass: { glyph: '\ue062', line: 6, base: 43 },
-  bass8: { glyph: '\ue064', line: 6, base: 31 },
+  treble: { glyph: '\ue050', line: 2, base: 64, keyShift: 0 },
+  treble8: { glyph: '\ue052', line: 2, base: 52, keyShift: 0 },
+  bass: { glyph: '\ue062', line: 6, base: 43, keyShift: -2 },
+  bass8: { glyph: '\ue064', line: 6, base: 31, keyShift: -2 },
 }
 // Kick, snare, toms and cymbals have separate positions. Keep all other
 // drum keys reachable, too, without spelling a percussion key as a pitch.
@@ -42,17 +44,18 @@ export function pitchAt(clef, degree) {
   return cap(12 * Math.floor(index / 7) + natural[(index % 7 + 7) % 7], 0, 127)
 }
 
+const letterOf = steps => 'CDEFGAB'[(steps % 7 + 7) % 7]
 const signs = new Map([[-2, '\ue264'], [-1, '\ue260'], [0, '\ue261'], [1, '\ue262'], [2, '\ue263']])
-function spelling(clef, sections) {
+export const signOf = alter => signs.get(alter) ?? signs.get(Math.sign(alter)).repeat(Math.abs(alter))
+function spelling(clef, keyAt) {
   const choices = new Map()
   return ({ tick, pitch }) => {
     if (clef.drum) return { degree: degreeOf(clef, pitch), name: 'MIDI ' + pitch }
-    const section = sections.find(s => s.startTick <= tick && tick < s.endTick)
-    if (section && !choices.has(section)) choices.set(section, accidentalsFor(section))
-    const alter = choices.get(section)?.get(pitch % 12) ?? pitch - pitchAt(clef, degreeOf(clef, pitch))
+    const key = keyAt(tick)
+    if (key && !choices.has(key)) choices.set(key, accidentalsFor({ chord: null, ...key }))
+    const alter = choices.get(key)?.get(pitch % 12) ?? pitch - pitchAt(clef, degreeOf(clef, pitch))
     const written = pitch - alter, degree = degreeOf(clef, written)
-    const letter = 'CDEFGAB'[(rank(written) % 7 + 7) % 7]
-    const name = letter + (alter < 0 ? '♭' : '♯').repeat(Math.abs(alter)) + (Math.floor(written / 12) - 1)
+    const name = letterOf(rank(written)) + (alter < 0 ? '♭' : '♯').repeat(Math.abs(alter)) + (Math.floor(written / 12) - 1)
     return { degree, alter, name }
   }
 }
@@ -98,7 +101,7 @@ function tabIntervals(bar, notes) {
   return new Map(ticks.slice(1).map((end, i) => [ticks[i], end]))
 }
 
-function content(bar, notes, table, written, tabOnly, compact) {
+function content(bar, fifthsAt, notes, table, written, tabOnly, compact) {
   const columns = new Map(), accidental = new Map()
   const next = tabOnly ? tabIntervals(bar, notes) : null
   function add(tick, item) {
@@ -140,21 +143,27 @@ function content(bar, notes, table, written, tabOnly, compact) {
   }
   silence(sounded, bar.endTick)
   const ordered = [...columns.values()].sort((a, b) => a.tick - b.tick)
+  let fifths = fifthsAt(bar.startTick)
   for (const column of ordered) {
     if (compact) {
       rhythmicColumn(compact, column)
       continue
     }
+    // Like a bar line, a new key signature ends the accidentals before it.
+    if (fifthsAt(column.tick) !== fifths) {
+      fifths = fifthsAt(column.tick)
+      accidental.clear()
+    }
     const occupied = []
     let previous
     for (const head of column.heads.sort((a, b) => b.degree - a.degree || b.note.pitch - a.note.pitch)) {
-      const { degree, alter } = head
+      const { degree, alter, name } = head
       // Offset seconds sharing a stem, and stagger close accidentals.
       head.offset = previous && previous.degree - degree < 2 ? (previous.offset + 1) % 2 : 0
       previous = head
       if (alter === undefined || head.incoming) continue
-      if (alter !== (accidental.get(degree) ?? 0)) {
-        head.sign = signs.get(alter) ?? signs.get(Math.sign(alter)).repeat(Math.abs(alter))
+      if (alter !== (accidental.get(degree) ?? alteration(fifths, name[0]))) {
+        head.sign = signOf(alter)
         const place = occupied.findIndex(other => other - degree >= 6)
         head.column = place < 0 ? occupied.length : place
         occupied[head.column] = degree
@@ -197,14 +206,33 @@ function rhythmicColumn(compact, column) {
   column.rise = rise
 }
 
-function measure({ song, track, bars, sections = [] }, written, tabOnly, compact) {
+// The keys that begin inside a bar. Each stands before the first notes that it counts
+// for, or before the bar line when none are left.
+const signSpace = 9, afterSigns = 6, headRoom = 10
+const spaceFor = signs => signs.length ? signs.length * signSpace + afterSigns : 0
+function turnsIn({ startTick, endTick }, columns, { keyTicks, fifthsAt }) {
+  const byColumn = new Map(), end = { tick: endTick, before: 0 }
+  for (const tick of keyTicks) if (tick > startTick && tick < endTick)
+    byColumn.set(columns.find(column => column.tick >= tick) ?? end, fifthsAt(tick))
+  let fifths = fifthsAt(startTick)
+  return Array.from(byColumn, ([{ tick, before }, next]) => {
+    const signs = next === fifths ? [] : signsFor(next, fifths)
+    fifths = next
+    return { tick, before, fifths, signs, space: spaceFor(signs) }
+  })
+}
+
+function measure({ song, track, bars, sections = [] }, style, compact) {
+  const { written, staff, fifthsAt } = style
   if (!bars.length) return []
   const table = rhythmTable(song.ppq)
   const notes = track.notes.filter(note => visibleIn(note, bars[0].startTick, bars.at(-1).endTick))
     .sort((a, b) => a.tick - b.tick || a.pitch - b.pitch)
   return bars.map(bar => {
     const meter = song.meters.findLast(m => m.tick <= bar.startTick)
-    const columns = content(bar, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, tabOnly, compact)
+    const fifths = fifthsAt(bar.startTick)
+    const columns = content(bar, fifthsAt, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, !staff, compact)
+    const turns = turnsIn(bar, columns, style)
     const harmony = sections.filter(s => s.startTick < bar.endTick && bar.startTick < s.endTick)
     const length = bar.endTick - bar.startTick
     const density = Math.max(minBarWidth / length, widthOfQuarter / song.ppq)
@@ -212,12 +240,13 @@ function measure({ song, track, bars, sections = [] }, written, tabOnly, compact
     let width = 0, after = 0
     for (const column of [...columns, { tick: bar.endTick, before: 0 }]) {
       if (column.tick > bar.startTick) {
-        width += Math.max(noteSpace + after + column.before, density * (column.tick - anchors.at(-1).tick))
+        const space = turns.find(turn => turn.tick === column.tick)?.space ?? 0
+        width += Math.max(noteSpace + after + space + column.before, density * (column.tick - anchors.at(-1).tick))
         anchors.push({ tick: column.tick, x: width })
       }
       after = column.after
     }
-    return { ...bar, meter, harmony, columns, anchors, lead: noteSpace + columns[0].before, width }
+    return { ...bar, meter, fifths, lastFifths: turns.at(-1)?.fifths ?? fifths, turns, harmony, columns, anchors, lead: noteSpace + columns[0].before, width }
   })
 }
 
@@ -244,18 +273,42 @@ export const stringY = (row, string) => row.tabTop + (string - 1) * stringSpace
 function scoreStyle(state) {
   const { profile, instrument, track, fretboard } = state
   const clef = track.channel === drumChannel ? percussion : clefs[instrument.clef]
-  const written = spelling(clef, state.sections ?? [])
+  const keys = clef.drum ? [] : activeKeys(state.song, state.sections ?? [])
+  const keyAt = tick => keys.findLast(row => row.tick <= tick)?.key
+  const written = spelling(clef, keyAt)
   const compact = clef.drum ? null : profile === 'numbered' ? { part: profile, keyAt: numberedKeys(state.song, state.sections) }
     : profile === 'slash' ? { part: profile } : null
   const staff = !compact && (clef.drum || profile !== 'tab'), tab = !compact && !clef.drum && profile !== 'score'
   const fingers = tab ? fretboard.positions() : new Map()
-  return { clef, written, compact, staff, tab, fingers }
+  const fifthsAt = tick => {
+    const key = staff ? keyAt(tick) : null
+    return key ? fifthsOf(key) : 0
+  }
+  // The key signature at a tick counts for a pitch taken from a line or a space there.
+  const pitchOn = (degree, tick) => cap(pitchAt(clef, degree) +
+    (clef.drum ? 0 : alteration(fifthsAt(tick), letterOf(degree + rank(clef.base)))), 0, 127)
+  return { clef, written, compact, staff, tab, fingers, keyTicks: staff ? keys.map(row => row.tick) : [], fifthsAt, pitchOn }
+}
+
+// What stands before the notes of a bar: a new key and a new meter, and both at the start of a row.
+export const signX = (bar, index) => bar.left + 7 + index * signSpace
+export const turnX = (bar, { tick, before, space }, index) =>
+  xAt(bar, tick) - before - headRoom - space + signSpace / 2 + index * signSpace
+export function opening(bar, before) {
+  const { numerator, denominator } = bar.meter
+  const keySigns = before && before.lastFifths === bar.fifths ? [] : signsFor(bar.fifths, before?.lastFifths)
+  const keySpace = spaceFor(keySigns)
+  // A bar that was added can state the meter again. The staff shows it once.
+  const sameMeter = before?.meter.numerator === numerator && before.meter.denominator === denominator
+  const meterSpace = sameMeter ? 0
+    : Math.max(String(numerator).length, String(denominator).length) * 18 + 10
+  return { keySigns, keySpace, meterSpace, signature: keySpace + meterSpace }
 }
 
 // Lay out the supplied bars in a single block. Print uses its own page
 // breaks while the editor asks scoreLayout for the current visible blocks.
 export function scorePage(state, width, style = scoreStyle(state)) {
-  const { clef, written, staff, tab, fingers } = style
+  const { clef, written, staff, tab, fingers, pitchOn } = style
   const compact = style.compact?.part === 'slash' ? { ...style.compact, groups: new Map() } : style.compact
   const { instrument } = state
   const rows = [], available = width - margin * 2 - clefSpace
@@ -298,18 +351,16 @@ export function scorePage(state, width, style = scoreStyle(state)) {
     occupied = 0
     top = bottom + margin
   }
-  for (const bar of measure(state, written, !staff, compact)) {
+  for (const bar of measure(state, style, compact)) {
     const next = bar.lead + bar.width
-    const meterSpace = Math.max(String(bar.meter.numerator).length, String(bar.meter.denominator).length) * 18 + 10
-    const changed = bar.meter !== bars.at(-1)?.meter
-    if (bars.length && (bar.breakBefore || occupied + next + (changed ? meterSpace : 0) > available)) finish()
-    bar.signature = changed || !bars.length ? meterSpace : 0
+    if (bars.length && (bar.breakBefore || occupied + next + opening(bar, bars.at(-1)).signature > available)) finish()
+    Object.assign(bar, opening(bar, bars.at(-1)))
     bars.push(bar)
     occupied += next + bar.signature
   }
   if (bars.length) finish()
   for (const row of rows) width = Math.max(width, row.bars.at(-1).right + margin)
-  return { rows, width, height: top, clef, staff, tab, fingers, written, compact }
+  return { rows, width, height: top, clef, staff, tab, fingers, written, pitchOn, compact }
 }
 
 // Preserve the spacing of a page, but put it in the coordinate system of
@@ -332,7 +383,7 @@ function preceding(spans, value, field) {
   return spans[low]
 }
 
-// All full pages between two changes of meter, sounding notes or numbered
+// All full pages between two changes of meter, sounding notes or
 // key have equal dimensions. Measure one of them, then lay out its siblings
 // only as they enter view. A single distant MIDI event or held chord need
 // not create thousands of rest or continuation pages.
@@ -356,7 +407,7 @@ export function scoreLayout(state, width) {
     isolate(endOf(note))
   }
   if (entry) isolate(entry.tick)
-  if (style.compact?.part === 'numbered')
+  if (style.staff && !style.clef.drum || style.compact?.part === 'numbered')
     for (const key of activeKeys(state.song, state.sections)) isolate(key.tick)
 
   const spans = [], sorted = [...cuts].sort((a, b) => a - b)

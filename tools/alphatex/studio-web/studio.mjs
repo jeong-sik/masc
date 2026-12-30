@@ -2,6 +2,8 @@ import { bindArrangementPort } from './arrangement-port.mjs'
 import { arrangementPanel } from './arrangement-panel.mjs'
 import { barsSelection, selectionBar, selectionSpan, proposalAudition } from './proposal-audition.mjs'
 import { projectKeepers } from './score-chat.mjs'
+import { activeKeys } from './score-numbered.mjs'
+import { keyOnward, withKey } from './section-keys.mjs'
 import { chordMidi, noteMidi, plainly, scaleMidi } from './note-midi.mjs'
 import { keeperAccessPanel } from './keeper-access.mjs'
 import { fileSounds, lacksChannel, neutralSound, newPartSound, partLane, partSoundAt, trackSoundAt, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
@@ -249,6 +251,8 @@ export function mountStudio(host, bridge) {
     octaves = 2,
     tick = 0,
     maxTick = 0,
+    // Where the last bar with music ends. A loop can reach past it.
+    songEnd = 0,
     solo = new Set(),
     mute = new Set()
   let barBoxes = new Map(),
@@ -815,7 +819,13 @@ export function mountStudio(host, bridge) {
     },
     moveKey(semitones) {
       if (busy || !range || !semitones) return
-      replaceBars(inAnotherKey(draft, range, semitones, writableTrack), range)
+      replaceBars(inAnotherKey(draft, range, semitones, writableTrack, activeKeys(timing, draft.sheet?.sections ?? [])), range)
+    },
+    setKey(key, toEnd) {
+      if (busy || !range) return
+      const bars = toEnd ? { ...range, endTick: Math.max(range.endTick, songEnd) } : range
+      const sheet = withKey(draft.sheet ?? emptySheet, bars, key)
+      commit({ ...draft, sheet: { ...sheet, endTick: Math.max(sheet.endTick, bars.endTick) } })
     },
     keepers: signal => projectKeepers(bridge.keeperAccess, song.id, signal).then(names => [...names]),
     async vary({ keeper, wish }) {
@@ -975,7 +985,7 @@ export function mountStudio(host, bridge) {
   const inputs = instrumentInput(ui.inputTools, { preview: previewNote, previewChord, insertChord })
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
-    const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), horizon: horizon(),
+    const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), songEnd, horizon: horizon(),
       copied: clipboard?.kind,
       canVary: !!(proposals && bridge.keeperAccess) && track()?.channel !== 9 && !song.id.startsWith('native-'),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
@@ -1055,8 +1065,14 @@ export function mountStudio(host, bridge) {
     }
     render()
   }
+  function inKeyToTheEnd(next) {
+    const sections = next.sheet?.sections
+    if (!sections || sections !== draft.sheet?.sections) return next
+    const kept = keyOnward(sections, songEnd, writtenEnd(scoreSong(song, next), next))
+    return kept === sections ? next : { ...next, sheet: { ...next.sheet, sections: kept } }
+  }
   function commit(next) {
-    const state = next.audioEdit ? next : keptNotation(next)
+    const state = next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
     stopTake()
     past.push(stepTo(draft))
     future = []
@@ -1856,7 +1872,8 @@ export function mountStudio(host, bridge) {
     ui.printHost.inert = busy
     showView()
     // A range goes on repeating when the last note in it is taken away.
-    maxTick = Math.max(writtenEnd(timing, draft), loop?.endTick ?? 0)
+    songEnd = writtenEnd(timing, draft)
+    maxTick = Math.max(songEnd, loop?.endTick ?? 0)
     if (track()) {
       range = rangeAnchor === undefined ? undefined : selectionSpan(timing, rangeAnchor, rangeFocus, horizon())
     } else {

@@ -28,7 +28,8 @@ val any_text : string t
 (** UTF-8, and perhaps empty. *)
 
 val one_of : (string * 'a) list -> 'a t
-(** One of these words, and what it stands for. *)
+(** One of these words, and what it stands for. A repeated word appears
+    once in the schema and keeps its first meaning. *)
 
 val checked : ('a -> ('b, string) result) -> 'a t -> 'b t
 (** Reads further than a schema can say. The refusal continues a sentence that

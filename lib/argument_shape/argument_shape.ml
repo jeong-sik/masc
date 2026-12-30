@@ -56,12 +56,22 @@ let any_text =
       | `String text when String_util.is_valid_utf8 text -> Ok text
       | _ -> Error (name ^ " must be UTF-8 text") }
 
+module Words = Map.Make (String)
+
+(* A list of rows can share a large vocabulary, such as request-local
+   subject IDs. Index it once. Keep the first meaning of each word. *)
 let one_of words =
-  let known = List.map fst words in
+  let add (names, index) (word, value) =
+    if Words.mem word index then names, index
+    else word :: names, Words.add word value index in
+  let names, index = List.fold_left add ([], Words.empty) words in
+  let known = List.rev names in
   { says = typed "string" [ "enum", `List (List.map (fun word -> `String word) known) ];
     read = fun name value ->
-      let found = match value with `String word -> List.assoc_opt word words | _ -> None in
-      Option.to_result found ~none:(Printf.sprintf "%s must be one of %s" name (String.concat ", " known)) }
+      let found = match value with `String word -> Words.find_opt word index | _ -> None in
+      match found with
+      | Some meaning -> Ok meaning
+      | None -> Error (Printf.sprintf "%s must be one of %s" name (String.concat ", " known)) }
 
 let checked further shape =
   { says = shape.says;

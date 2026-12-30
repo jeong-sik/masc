@@ -50,6 +50,15 @@ let test_fixed_selection () =
   Alcotest.(check (result (list string) string)) "inclusive bounds, in order"
     (Ok ["two"; "one"]) (accept ["two"; "one"])
 
+let test_choices () =
+  let subject = one_of ["z", 3; "a", 1; "z", 7; "b", 2] in
+  let shown = Yojson.Safe.Util.(schema subject |> member "enum" |> to_list |> List.map to_string) in
+  Alcotest.(check (list string)) "each word is offered once in declaration order" ["z"; "a"; "b"] shown;
+  let parse ids = read (many subject) "subjects" (`List (List.map (fun id -> `String id) ids)) in
+  Alcotest.(check (result (list int) string)) "lookup uses the first meaning in answer order"
+    (Ok [2; 3; 1]) (parse ["b"; "z"; "a"]);
+  refuses "an unlisted word" (parse ["a"; "Z"])
+
 let () =
   Alcotest.run "Add-on arguments"
     [ "edit",
@@ -57,4 +66,5 @@ let () =
       ; Alcotest.test_case "refused values" `Quick test_refusals
       ; Alcotest.test_case "names that the caller chooses" `Quick test_names_of_the_caller
       ; Alcotest.test_case "fixed selection" `Quick test_fixed_selection
+      ; Alcotest.test_case "indexed choices" `Quick test_choices
       ] ]

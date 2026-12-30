@@ -1772,7 +1772,11 @@ let test_exact_selection_after_split () =
       check (pair int int) "the wire schema requires this selection's length" (length, length)
         (member "minItems" array |> to_int, member "maxItems" array |> to_int);
       visits := (field, length) :: !visits;
-      array |> member "items" |> member "properties"
+      let fields = array |> member "items" |> member "properties" in
+      let ids = List.map (fun row -> member "id" row |> to_string) rows in
+      let allowed = fields |> member "fact_id" |> member "enum" |> to_list |> List.map to_string in
+      check (list string) "only the actual subjects are legal IDs on this request" ids allowed;
+      fields
     in
     match member "subjects" input with
     | `List subjects ->
@@ -1788,6 +1792,9 @@ let test_exact_selection_after_split () =
         (member "claims" input <> `List []) (available "join_claim");
       check bool "no conflict was offered" false (available "join_conflict");
       let pair = List.length rows = 2 in
+      if pair then
+        check bool "the classifier also saw a neighbor outside the allowed IDs" true
+          (List.length (Yojson.Safe.Util.to_list (member "facts" input)) > List.length rows);
       List.iter (fun name ->
         check bool "new groups require another selected subject" pair (available name))
         ["join_new_claim"; "create_conflict"; "join_new_conflict"];

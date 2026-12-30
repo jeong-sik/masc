@@ -1,7 +1,6 @@
 module Ledger = Workspace_memory_ledger
 module Limits = World_memory_search
 module Shape = Argument_shape
-module Ids = Map.Make (String)
 module Query_key = Keeper_memory_search_index.Query_key
 module Queries = Set.Make (Query_key)
 
@@ -89,17 +88,16 @@ let distinct ~original alternatives =
   List.fold_left keep (Queries.singleton (Query_key.of_text original), []) alternatives |> snd |> List.rev
 ;;
 
-let resolve selected rows =
+(* The schema and reader restrict each row to a selected subject and
+   require exactly as many rows as subjects. Reject a repeated identity
+   before it can overwrite a plan, even under a second local name. *)
+let resolve rows =
   let open Result.Syntax in
-  let rec collect remaining plan = function
-    | [] ->
-      if Ids.is_empty remaining then Ok plan
-      else Error "a selected fact has no search plan"
-    | (id, per_query, terms) :: rest ->
-      let* (subject : Ledger.pending_fact) =
-        match Ids.find_opt id remaining with
-        | Some fact -> Ok fact
-        | None -> Error "unknown or repeated search subject"
+  let rec collect plan = function
+    | [] -> Ok plan
+    | ((subject : Ledger.pending_fact), per_query, terms) :: rest ->
+      let* () =
+        if Ledger.Fact_map.mem subject.fact plan then Error "repeated search subject" else Ok ()
       in
       let* terms = alternatives terms in
       let original = for_index subject.claim in
@@ -109,21 +107,25 @@ let resolve selected rows =
       then Error "searches exceed a subject's total result allowance"
       else
         let query = { original; per_query; alternatives; problems = Problems.empty } in
-        collect (Ids.remove id remaining) (Ledger.Fact_map.add subject.fact query plan) rest
+        collect (Ledger.Fact_map.add subject.fact query plan) rest
   in
-  collect (Ids.of_list selected) Ledger.Fact_map.empty rows
+  collect Ledger.Fact_map.empty rows
 ;;
 
 let response ~selected =
-  let count = List.length selected in
-  let row = Shape.(closed (
-    let+ id = need "fact_id" text
-    and+ per_query = need "per_query" (whole ~least:1 ~most:Limits.max_limit)
-    and+ terms = need "alternatives" (many ~most:Limits.max_words text) in
-    id, per_query, terms))
-  in
-  Shape.closed (Shape.need "searches" (Shape.many ~least:count ~most:count row))
-  |> Shape.checked (resolve selected)
+  let open Shape in
+  match selected with
+  | [] -> closed (let+ () = need "searches" nothing_in_it in Ledger.Fact_map.empty)
+  | _ :: _ ->
+    let size = List.length selected in
+    let row = closed (
+      let+ subject = need "fact_id" (one_of selected)
+      and+ per_query = need "per_query" (whole ~least:1 ~most:Limits.max_limit)
+      and+ terms = need "alternatives" (many ~most:Limits.max_words text) in
+      subject, per_query, terms)
+    in
+    closed (need "searches" (many ~least:size ~most:size row))
+    |> checked resolve
 ;;
 
 let decode ~selected = Shape.read (response ~selected) "workspace curator search"

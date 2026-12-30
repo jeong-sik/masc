@@ -298,6 +298,35 @@ describe('choosing work recipes in the rack', () => {
     expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
+  it('binds the chosen lineage installation after refresh without taking a generic or review output', async () => {
+    const base = available()
+    const general = outJack('addon:knowledge/notes', 'received')
+    const north = outJack('addon:knowledge/north', 'lineage_state')
+    const south = outJack('addon:knowledge/south', 'lineage_state')
+    const other = [...base.outJacks, { jack: general, produced: true }]
+    const initial = { ...base, outJacks: [...other, { jack: north, produced: false }] }
+    const next = { current: { ...base, outJacks: [...other, { jack: north, produced: true }, { jack: south, produced: true }] } }
+    const rack = await mountListening(initial, next)
+    const sheet = await configure('83')
+    click('recipe-include-1')
+    select('recipe-to-0', 'keeper:auditor')
+    const source = () => sheet.getByTestId<HTMLSelectElement>('recipe-from-0')
+    expect(source().disabled).toBe(true)
+    expect(q('recipe-apply')).toHaveProperty('disabled', true)
+    expect(sheet.getByRole('link', { name: /Add-on 설정/ }).getAttribute('href')).toBe('#' + ROUTE.lanesAddons)
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(source().disabled).toBe(false))
+    expect(source().value).toBe('')
+    expect(new Set(Array.from(source().options, opt => opt.value))).toEqual(new Set(['', north, south]))
+    select('recipe-from-0', south)
+    click('recipe-apply')
+    expect(rack.transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(rack.transport.savePatch).mock.calls[0]![1])
+    expect(packet.patch).toMatchObject({ enabled: false })
+    expect(packet.cables).toEqual([expect.objectContaining({ from: south, to: inJack('keeper:auditor', 'inbox') })])
+  })
+
   it('fills only unbound parallel inputs and keeps independent choices in the document', async () => {
     const inventory = available()
     const team = outJack('group:builders', 'task_submitted')

@@ -18,7 +18,7 @@ import {
 import { kindLabel } from '../patchbay-hidden-modules'
 import { events } from '../recipes/catalog'
 import type { Availability } from '../recipes/example-paths'
-import type { Ports } from '../recipes/ports'
+import { addonSignal, type Ports } from '../recipes/ports'
 import type { Activity } from './activity'
 import { signalLabel } from './trace'
 
@@ -162,10 +162,7 @@ function sourceSocketText(jack: string, ports: Ports): { readonly label: string;
     return { label: '모든 검증 판정', code: null }
   }
   if (parsed.port.kind === 'addon_output') {
-    if (parsed.port.outputId === 'review_state') {
-      return { label: events.reviews, code: parsed.port.outputId }
-    }
-    return { label: events.output, code: parsed.port.outputId }
+    return { label: events[addonSignal(parsed.port.outputId)], code: parsed.port.outputId }
   }
   if (parsed.port.kind === 'addon_action_completed') {
     return { label: events.acted, code: parsed.port.actionId }

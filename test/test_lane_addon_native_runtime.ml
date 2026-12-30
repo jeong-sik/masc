@@ -832,6 +832,76 @@ max_reply_bytes = 4194304
        member "message" issue = `String "Persistent state has a more restrictive owner; use a new installation id"));
   check bool "no shared successor" true ((Lane_addon_inventory.live_instances ~config) = []))
 
+(* Use the package the operator can select, including its real manifest,
+   snapshot acquisition and Python command. Observe what Patchbay is told. *)
+let source_lineage_connection () = with_fixture (fun clock root config ->
+  let module Types = Lane_addon_types in
+  let addon = Filename.concat root "source-lineage" in
+  let directory = Filename.concat root "declarations" in
+  let shipped = Filename.concat (Filename.dirname Sys.executable_name) "../addons" in
+  Fs_compat.mkdir_p addon;
+  Fs_compat.mkdir_p directory;
+  List.iter (fun name ->
+    Fs_compat.save_file (Filename.concat root name) (Fs_compat.load_file (Filename.concat shipped name)))
+    ["protocol.py"; "source-lineage/lane.toml"; "source-lineage/worker.py"; "source-lineage/example.json"];
+  let snapshot = Filename.concat addon "example.json" in
+  let configure enabled =
+    require (Fs_compat.save_file_atomic (Filename.concat directory "sources.toml")
+      (Printf.sprintf {|id = "sources"
+run_id = "knowledge"
+enabled = %b
+operator_authority = true
+manifest_path = %S
+[[binding.sources]]
+source_id = "kr-policy"
+kind = "snapshot_file"
+path = %S
+|} enabled (Filename.concat addon "lane.toml") snapshot));
+    require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)
+  in
+  let announcements = ref [] in
+  Lane_addon_instance_record.install_observation_committed_observer
+    (fun ~base_path:_ ~run_id ~installation_id ~instance_id:_ ~seq ~output_ids ->
+      announcements := (seq, run_id, installation_id, output_ids) :: !announcements);
+  Fun.protect ~finally:(fun () ->
+    Lane_addon_instance_record.install_observation_committed_observer
+      (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()))
+    (fun () ->
+      configure true;
+      let entry = match Lane_addon_instance.entries (Lane_addon_instance.manager config) with
+        | [entry] -> entry
+        | _ -> fail "expected the configured source-lineage installation" in
+      let instance_id = entry.instance_id in
+      let await seq = wait clock (fun () -> match entry.state with
+        | Failed failure -> fail (Lane_addon_lifecycle.failure_detail failure.cause)
+        | Detaching _ | Detached _ -> fail "lineage observer retired during the test"
+        | Attached | Observing -> entry.seq >= seq) in
+      let selection = List.assoc "lineage_state" entry.package.outputs in
+      let affected state =
+        Types.selected_rows ~instance_id selection entry.output.rows
+        |> List.filter_map (fun (row : Types.row) ->
+          check bool "the output does not forward the retained snapshot" true (row.evidence = []);
+          let data = `Assoc row.fields in
+          if text "state" data = state then Some (text "item_id" data) else None)
+        |> List.sort String.compare in
+      await 1;
+      check (list string) "both direct and transitive users need review" ["case-12"; "guide"] (affected "review");
+      let envelope = Fs_compat.load_file snapshot |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_assoc in
+      let rows = List.assoc "observations" envelope |> Yojson.Safe.Util.to_list in
+      let refresh seq observations =
+        let changed = `Assoc (("observations", `List observations) :: List.remove_assoc "observations" envelope) in
+        require (Fs_compat.save_file_atomic snapshot (Yojson.Safe.to_string changed));
+        ignore (dispatch config Lane_addon_operation.Observe ["instance_id", `String instance_id]);
+        await seq in
+      refresh 2 (List.rev rows);
+      refresh 3 (List.filter (fun row -> text "item_id" (member "record" row) <> "travel") rows);
+      check (list string) "a missing source reaches both branches" ["case-12"; "faq"; "guide"] (affected "missing");
+      configure false;
+      wait clock (fun () -> Lane_addon_inventory.live_instances ~config = []);
+      check bool "port changes reach Patchbay once each, regardless of file order" true
+        (List.rev !announcements = [1, "knowledge", "sources", ["lineage_state"];
+                                   3, "knowledge", "sources", ["lineage_state"]])))
+
 let () =
   if Array.length Sys.argv<>3 then fail "expected the native launcher and the storage probe worker";
   launcher := Unix.realpath Sys.argv.(1);
@@ -850,6 +920,7 @@ let () =
       (replace_during_export `Revoke);
     test_case "a storage worker copies bytes only after an operator grant" `Quick
       (storage_connection ~worker:(Unix.realpath Sys.argv.(2)));
+    test_case "the source-lineage package announces only a changed citation graph" `Quick source_lineage_connection;
     test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;
     test_case "a replacement quiz worker resumes the pending read on its first walk" `Quick
       shipped_quiz_resumes_a_read;

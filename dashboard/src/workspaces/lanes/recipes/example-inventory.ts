@@ -31,6 +31,7 @@ export const exampleInventory: Inventory = {
     ...offer('group:ops', 'approval_requested', 'approval_approved', 'approval_rejected', 'all_idle'),
     ...offer('tool:masc_lane_act', 'succeeded', 'failed'),
     ...offer('addon:contracts/joint-review', 'review_state'),
+    ...offer('addon:knowledge/sources', 'lineage_state'),
     ...offer('addon:operations/incoming', 'received', 'action_completed:report'),
   ],
 }

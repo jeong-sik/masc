@@ -31,7 +31,7 @@ export const modules = {
   'Compute': ['하드웨어', '별도 설정', 'Linux 작업자의 CPU·메모리 프로필로 격리된 작업을 제출합니다. 작업 ID로 결과와 자원 반환을 봅니다.'],
   '자원 예약': ['하드웨어', '확장 제안', '공유 호스트·GPU·장비의 할당과 반환을 한 곳에 기록합니다. 단순 유휴 관측과 실제 점유권을 구분합니다.'],
   '작업 기억': ['기억', '별도 설정', 'Keeper 기억과 공유 지식의 열람 범위를 나누고 원본을 다시 열어 근거를 확인합니다.'],
-  '출처 추적': ['기억', '확장 제안', '원문 버전과 그로부터 파생된 문서·요약·결정을 연결해 변경 시 다시 볼 대상을 찾습니다.'],
+  '출처 추적': ['기억', '선택 설치', 'source-lineage가 제공된 원장에서 원문·요약·결정의 인용 판본을 대조합니다. 판본이 바뀌었거나 누락된 자료와 그 영향을 받은 문서를 찾습니다. 자료 수집과 과거 기록 복원은 원본 시스템이 담당합니다.'],
   '보존 정책': ['기억', '확장 제안', '보관 의무·정정·삭제 요청과 예외 근거를 자료별로 기록하고 파생본 반영까지 확인합니다.'],
   '성과 원가': ['돈', '확장 제안', '토큰·실행 시간·인프라 비용을 검증된 Task와 Goal, 고객 검수에 각각 귀속합니다. 미귀속 비용은 따로 적습니다.'],
   'Candle': ['돈', '별도 설정', '보상과 법인 자본의 내부 원장을 읽습니다. 추론 원가와 실제 지출은 별도 원장에 둡니다.'],
@@ -75,6 +75,7 @@ export const events = {
   'output': 'Add-on 출력 변경',
   'acted': 'Add-on 작업 종료',
   'reviews': '합의 대조 현황 변경',
+  'lineage': '출처 추적 현황 변경',
   'idle': '그룹 대기',
   'turn': 'Keeper 턴 종료',
 } as const
@@ -121,7 +122,7 @@ const sourceOf: Record<Signal, Part> = {
   executing: 'Goal', verifying: 'Goal', paused: 'Goal', dropped: 'Goal',
   ask: '도구 승인', allow: '도구 승인', deny: '도구 승인',
   success: '도구', error: '도구',
-  output: 'Add-on', acted: 'Add-on', reviews: 'Add-on', idle: '그룹', turn: '그룹',
+  output: 'Add-on', acted: 'Add-on', reviews: 'Add-on', lineage: 'Add-on', idle: '그룹', turn: '그룹',
 }
 
 const cases: readonly Recipe[] = [
@@ -1342,6 +1343,12 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '83', area: '데이터·기억', title: '공식 지침과 오래된 기억 충돌',
+    reference: {
+      kind: 'product', source: 'Google Cloud · 데이터 계보와 변경 영향',
+      url: 'https://docs.cloud.google.com/knowledge-catalog/docs/about-data-lineage',
+      observed: 'Google Cloud는 변경할 자료에 의존하는 보고서와 모델을 데이터 계보로 추적하는 방법을 설명합니다.',
+      experiment: '지침은 7판입니다. 6판을 인용한 요약과 그 요약으로 내린 결정은 다시 확인합니다. 7판을 직접 인용한 FAQ는 이 변경의 영향을 받지 않습니다. 현황 변경 신호를 누가 받을까요?',
+    },
     when: '기존 요약과 다른 지침이 도착',
     parts: ['작업 기억', '출처 추적', '판정 기록'],
     steps: [
@@ -1352,7 +1359,7 @@ const cases: readonly Recipe[] = [
     ],
     stop: '둘 다 유효한 다른 지역 규칙이면 각각 보존',
     proof: '질문별로 선택된 원문과 적용 범위',
-    wires: [['output', '지식 관리'], ['stalled', '정책 해석']],
+    wires: [['lineage', '지식 관리'], ['stalled', '정책 해석']],
   },
   {
     id: '84', area: '데이터·기억', title: '삭제 요청의 파생본 추적',

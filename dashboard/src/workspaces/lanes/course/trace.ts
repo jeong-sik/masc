@@ -12,7 +12,7 @@ export interface CourseEvent {
 
 export function signalLabel({ from, signal }: CourseEvent, ports: Ports) {
   const label = shortJackLabel(from, ports.names)
-  return signal === 'reviews' || signal === 'output' || signal === 'acted' ? `${events[signal]} · ${label}` : label
+  return parseOutJack(from)?.owner.kind === 'addon' ? `${events[signal]} · ${label}` : label
 }
 
 // Also offer sibling signals on the very same example module. Some, such

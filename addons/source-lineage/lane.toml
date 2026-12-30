@@ -1,0 +1,58 @@
+id = "source-lineage"
+revision = "0.1.0"
+title = "출처 추적"
+ui_category = "analysis"
+contributions = ["observe"]
+runtime = "host_process"
+command = ["python3", "-I", "worker.py", "--max-reply-bytes", "{max_reply_bytes}"]
+
+[world.outputs.lineage_state]
+lanes = ["lineage"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+refresh_policy = "source_changes"
+binding_schema = '''{
+  "type": "object", "required": ["sources"], "additionalProperties": false,
+  "properties": {
+    "sources": {
+      "type": "array", "minItems": 1, "maxItems": 1,
+      "description": "한 적용 범위의 현행 판본과 인용 관계를 모두 담은 원장입니다. 소스 ID와 각 행의 scope가 같아야 합니다.",
+      "items": {
+        "type": "object",
+        "oneOf": [
+          {
+            "type": "object", "required": ["source_id", "kind", "path"], "additionalProperties": false,
+            "properties": {
+              "source_id": {"type": "string", "minLength": 1},
+              "kind": {"type": "string", "const": "snapshot_file"},
+              "path": {"type": "string", "minLength": 1}
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["source_id", "kind", "installation_id", "output_id", "selection"],
+            "properties": {
+              "source_id": {"type": "string", "minLength": 1},
+              "kind": {"type": "string", "const": "lane_output"},
+              "installation_id": {"type": "string", "minLength": 1},
+              "output_id": {"type": "string", "minLength": 1},
+              "selection": {"type": "string", "const": "latest_completed"}
+            }
+          }
+        ]
+      }
+    }
+  }
+}'''
+presentation = '''{
+  "description": "마지막 관측에서 인용한 판본을 현행 원장과 대조합니다. 불일치와 자료 누락은 원문에서 확인하세요. 기록이나 권한을 바꾸지 않습니다.",
+  "readings": [
+    {"lane_id": "register", "path": ["total"], "label": "대조한 자료", "format": "text"},
+    {"lane_id": "register", "path": ["attention"], "label": "다시 볼 자료", "format": "text"},
+    {"lane_id": "register", "path": ["reference"], "label": "대조한 사본 참조", "format": "text"},
+    {"lane_id": "lineage", "path": ["reason"], "label": "판본 대조", "format": "text"}
+  ]
+}'''

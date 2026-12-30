@@ -1,0 +1,33 @@
+{
+  "source_id": "kr-policy",
+  "incarnation": "handbook",
+  "cursor": "export-1",
+  "complete": true,
+  "detail": null,
+  "observations": [
+    {
+      "record": {
+        "scope": "kr-policy", "item_id": "travel", "revision": "7", "kind": "source",
+        "inputs": []
+      }
+    },
+    {
+      "record": {
+        "scope": "kr-policy", "item_id": "guide", "revision": "3", "kind": "summary",
+        "inputs": [{"item_id": "travel", "revision": "6"}]
+      }
+    },
+    {
+      "record": {
+        "scope": "kr-policy", "item_id": "case-12", "revision": "1", "kind": "decision",
+        "inputs": [{"item_id": "guide", "revision": "3"}]
+      }
+    },
+    {
+      "record": {
+        "scope": "kr-policy", "item_id": "faq", "revision": "2", "kind": "document",
+        "inputs": [{"item_id": "travel", "revision": "7"}]
+      }
+    }
+  ]
+}

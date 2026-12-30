@@ -362,9 +362,9 @@ let terminal_selection t target =
     let* worker = locked t (fun () ->
       if not (current t choice target) then Error Changed
       else match t.sample with
-        | Some { revision; managed_endpoint; result = Ok worker; _ }
+        | Some { revision; managed_endpoint; result; _ }
           when String.equal revision target.revision && managed_endpoint = choice.managed_endpoint ->
-          Ok worker
+          Result.map_error (fun _ -> Unavailable) result
         | Some _ | None -> Error Changed)
     in
     if observed_terminal target worker then Ok choice else Error Changed

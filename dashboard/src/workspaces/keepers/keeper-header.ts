@@ -104,7 +104,9 @@ export interface KeeperHeaderProps {
   readonly query?: ResolvedRoute['query']
   readonly onSelectTab: (tab: KeeperEntityTab) => void
   readonly onLifecycleMutated: () => void
-  readonly onDeleted: () => void
+  readonly onDeleted?: () => void
+  readonly onDeletionSubmitted?: (name: string, epoch: number, receipt: KeeperPurgeResponse | null) => void
+  readonly deletionPending?: boolean
   /** One status row above a phone conversation: health, the running turn and
    *  the status menu. The name is in the bar above it; identity, links and
    *  lifecycle controls are on the Keeper's other screens. */
@@ -374,7 +376,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           description: say('설정, 기억, 대화까지 모두 지웁니다', 'Removes its settings, memory and conversation'),
           danger: true,
           separatorBefore: !canEmergencyShutdown && canInterruptTurn && booted && keeper.active_turn === null,
-          disabled: busyAction !== null || pending !== null,
+          disabled: busyAction !== null || pending !== null || props.deletionPending === true,
           onSelect: () => {
             setCapturedDeletePhase(keeper.phase)
             setDeleteOpen(true)
@@ -422,7 +424,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setBusyAction(null)
     if (status?.completed) {
       setPendingDeletion(null)
-      props.onDeleted()
+      props.onDeleted?.()
       return
     }
     if (status?.phase === 'superseded') {
@@ -438,7 +440,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
   const handleConfirmDelete = async () => {
     const cur = authSession.peek()
-    if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || deleting.current) return
+    if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || props.deletionPending || deleting.current) return
     const targetKeeper = keeper.name
     if (deleteConfirmName.trim() !== targetKeeper) return
     const startEpoch = currentSessionEpoch()
@@ -451,9 +453,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       const res = await deleteKeeperAction(targetKeeper)
       if (!isEpochCurrent(startEpoch)) return
       if (!res.ok) {
+        const refused = failureOutcome(res.error.kind) === 'refused'
+        if (!refused) props.onDeletionSubmitted?.(targetKeeper, startEpoch, null)
         if (!mountedRef.current) return
         setBusyAction(null)
-        const msg = failureOutcome(res.error.kind) === 'refused'
+        const msg = refused
           ? `삭제 거절 · ${res.error.message}`
           : '삭제 접수 여부를 확인할 수 없습니다. 다시 보내기 전에 삭제 기록을 확인하세요.'
         setDeleteError(msg)
@@ -461,6 +465,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
         return
       }
       remember(res.value)
+      if (props.onDeletionSubmitted) {
+        props.onDeletionSubmitted(targetKeeper, startEpoch, res.value)
+        if (mountedRef.current) {
+          closeDeleteModal()
+          setBusyAction(null)
+        }
+        return
+      }
       if (mountedRef.current) {
         closeDeleteModal()
         setPendingDeletion({ receipt: res.value, epoch: startEpoch, description: '삭제 기록 확인 중' })

@@ -1,5 +1,19 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { observerHeaders } from '../../../fixtures/observer/headers'
+import { observerConnected, startObserverStream } from '../../core/observer'
+import { resourceCache } from '../../core/resource-cache'
+import { resetRouterForTests } from '../../routes/router'
+import { viewportWidth } from '../../shell/shell-state'
+import {
+  isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+} from '../../test-support/keepers-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import { KeepersWorkspace } from './index'
+import { finishObserver, makeRosterKeeper } from './keeper-screens.test-fixture'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ConfigFieldSpec } from '../../api/config-schema'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -50,6 +64,88 @@ const removed = {
 const inventory = (operations: unknown[] = [], configuration: unknown[] = []) => ({
   operations, configuration_removals: configuration, errors: [], configuration_errors: [],
 })
+
+it.each(['delivered', 'delivery_failed'] as const)(
+  'checks deletion records on the phone after the Keeper header disappears (%s)',
+  async (outcome) => {
+    const originalWidth = viewportWidth.peek()
+    viewportWidth.value = 390
+    resetRouterForTests('/keepers/alpha/chat')
+    const keeper = makeRosterKeeper({ name: 'alpha' })
+    const scope = keeperChatDraftScope(keeper, authSession.peek(), currentSessionEpoch())
+    const draft = keeperChatDraft(scope)
+    draft.text.value = 'unsent message'
+    const navigate = vi.fn()
+    let rows = [keeper]
+    let records = inventory()
+    let observer: ReadableStreamDefaultController<Uint8Array> | undefined
+    let reads = 0
+    let posts = 0
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const path = new URL(url, 'http://localhost').pathname
+      if (path === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }), {
+          headers: observerHeaders,
+        })
+      }
+      if (isKeepersRosterGqlUrl(url, init)) {
+        return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: 'room', keepers: rows }))
+      }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return Response.json(makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'room', keepers: [] }))
+      }
+      if (path === '/api/v1/dashboard/agents/purge') {
+        posts++
+        return Response.json(accepted, { status: 202 })
+      }
+      if (path === '/api/v1/dashboard/keepers/deletions') {
+        reads++
+        return Response.json(records)
+      }
+      return Response.json({ rows: [], messages: [] })
+    })
+    const stream = startObserverStream({ autoReconnect: false })
+    try {
+      await vi.waitFor(() => expect(observerConnected.peek()).toBe(true))
+      const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat"
+        onNavigate=${navigate} onInspect=${vi.fn()} />`)
+      const actions = await view.findByTestId('keeper-actions-menu')
+      await vi.waitFor(() => expect(reads).toBe(1))
+      fireEvent.click(actions)
+      fireEvent.click(view.getByRole('menuitem', { name: /^삭제/ }))
+      fireEvent.input(view.getByLabelText('삭제 확인 Keeper 이름'), { target: { value: 'alpha' } })
+      fireEvent.click(view.getByRole('button', { name: '영구 삭제 실행' }))
+      await vi.waitFor(() => expect(reads).toBe(2))
+
+      rows = []
+      observer?.enqueue(new TextEncoder().encode('data: {"type":"keeper_roster_changed"}\n\n'))
+      await vi.waitFor(() => expect(view.queryByTestId('keeper-actions-menu')).toBeNull())
+      expect(draft.text.peek()).toBe('unsent message')
+      expect(navigate).not.toHaveBeenCalled()
+      const panel = view.getByTestId('keeper-deletions')
+      expect(panel.closest('.kp-stage')).not.toBeNull()
+
+      records = inventory([runtime(outcome)])
+      fireEvent.click(within(panel).getByRole('button', { name: '다시 불러오기' }))
+      if (outcome === 'delivered') {
+        await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/keepers'))
+        expect(draft.text.peek()).toBe('')
+      } else {
+        await within(panel).findByRole('button', { name: '남은 정리 재시도' })
+        expect(draft.text.peek()).toBe('unsent message')
+        expect(navigate).not.toHaveBeenCalled()
+      }
+      expect(posts).toBe(1)
+    } finally {
+      cleanup()
+      await finishObserver(observer, stream)
+      resourceCache.clearAll()
+      resetRouterForTests()
+      viewportWidth.value = originalWidth
+    }
+  },
+)
 
 function deleting(
   receipt: unknown,

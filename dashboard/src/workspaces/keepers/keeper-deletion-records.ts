@@ -1,5 +1,5 @@
 /**
- * Keeper deletions the server still holds a record of, under the roster.
+ * Keeper deletions the server still holds a record of.
  *
  * A deleted Keeper leaves the roster as soon as the purge is accepted, while
  * its lanes, files and configuration are removed afterwards. When that cleanup
@@ -15,7 +15,9 @@ import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperDeletions,
   retryKeeperDeletion,
+  keeperDeletionStatus,
   type KeeperDeletionInventory,
+  type KeeperPurgeResponse,
   type KeeperPurgeStatus,
 } from '../../api/keeper-deletions'
 import { reconcileDeletionDrafts } from './keeper-deletion-drafts'
@@ -26,9 +28,16 @@ type DeletionRecordsRead =
   | { readonly kind: 'value'; readonly inventory: KeeperDeletionInventory; readonly refreshError: string | null }
   | { readonly kind: 'failed'; readonly error: string }
 
+export interface KeeperDeletionSubmission {
+  readonly name: string
+  readonly epoch: number
+  readonly receipt: KeeperPurgeResponse | null
+}
+
 export interface KeeperDeletionRecordsProps {
-  /** Changes after the workspace deletes a Keeper, so the records are read again. */
   readonly revision: number
+  readonly submissions?: readonly KeeperDeletionSubmission[]
+  readonly onRead?: (inventory: KeeperDeletionInventory) => void
 }
 
 function isEmpty(inventory: KeeperDeletionInventory): boolean {
@@ -36,7 +45,9 @@ function isEmpty(inventory: KeeperDeletionInventory): boolean {
     && inventory.configurationErrors.length === 0
 }
 
-export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) {
+export function KeeperDeletionRecords({ revision, submissions = [], onRead }: KeeperDeletionRecordsProps) {
+  const onReadRef = useRef(onRead)
+  onReadRef.current = onRead
   const [read, setRead] = useState<DeletionRecordsRead>({ kind: 'loading' })
   const [retrying, setRetrying] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -59,6 +70,7 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
     if (result.ok) {
       reconcileDeletionDrafts(epoch, result.value)
       setRead({ kind: 'value', inventory: result.value, refreshError: null })
+      onReadRef.current?.(result.value)
       return
     }
     if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') return
@@ -89,15 +101,14 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
     await load()
   }
 
-  if (read.kind === 'loading') return null
-  if (read.kind === 'value' && isEmpty(read.inventory) && read.refreshError === null) return null
-
   const inventory = read.kind === 'value' ? read.inventory : null
-  const readError = read.kind === 'failed' ? read.error : read.refreshError
+  const readError = read.kind === 'failed' ? read.error : read.kind === 'value' ? read.refreshError : null
+  if (submissions.length === 0 && (read.kind === 'loading'
+    || (inventory && isEmpty(inventory) && readError === null))) return null
   const retryable = inventory?.operations.filter((operation) => operation.canRetry).length ?? 0
 
   return html`
-    <details className="kp-deletions" data-testid="keeper-deletions">
+    <details className="kp-deletions" data-testid="keeper-deletions" open=${submissions.length > 0}>
       <summary className="kp-activity-group-summary">
         <span className="kp-deletions-title">삭제 기록</span>
         ${inventory && html`<span className="kp-pill"><span className="tnum">${inventory.operations.length}</span>건</span>`}
@@ -105,6 +116,14 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
         ${readError !== null && html`<span className="kp-pill" data-tone="bad">읽기 실패</span>`}
       </summary>
       <div className="kp-deletions-body" role="region" aria-label="Keeper 삭제 기록">
+        ${submissions.map(({ name, receipt }) => {
+          if (inventory && receipt && keeperDeletionStatus(inventory, receipt)) return null
+          return html`<div role="status" key=${name}>
+            ${name} · ${receipt
+              ? `삭제 접수 · ${receipt.operation_id} · 완료 확인 대기`
+              : '삭제 접수 여부를 확인할 수 없습니다. 다시 보내기 전에 기록을 확인하세요.'}
+          </div>`
+        })}
         ${readError !== null && html`
           <div className="ap-error" role="alert">
             ${inventory ? `마지막 기록 · 갱신 실패: ${readError}` : readError}

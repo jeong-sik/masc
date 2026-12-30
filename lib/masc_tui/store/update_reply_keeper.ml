@@ -185,8 +185,8 @@ let purge ~now ~keeper ~submission_id
        | Msg.Http_error { status; _ } when status >= 400 && status < 500 && status <> 408 -> next, cmds
        | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
            let notice = Say.make
-               ~ko:"삭제 결과 미확인 · 다시 요청하기 전에 삭제 기록을 확인하세요"
-               ~en:"Deletion unconfirmed. Check deletion records before retrying." in
+               ~ko:"삭제 결과 미확인 · 다시 요청하기 전에 대시보드의 삭제 기록을 확인하세요"
+               ~en:"Deletion unconfirmed. Check the dashboard deletion records before retrying." in
            Model.with_toast ~now ~level:Model.Toast_warning notice next, refresh :: cmds)
   | Ok { operation_id; kind } ->
       let notice =

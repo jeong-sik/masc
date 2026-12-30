@@ -115,18 +115,6 @@ let compare_board_attention_admission left right =
 
 let compare_chain cmp next = if cmp <> 0 then cmp else next ()
 
-let compare_work_outcome left right =
-  match left, right with
-  | Outcome_text l, Outcome_text r -> String.compare l r
-  | Outcome_text _, Deliberation _ -> -1
-  | Deliberation _, Outcome_text _ -> 1
-  | Deliberation l, Deliberation r ->
-    compare_chain (String.compare l.subject r.subject) (fun () ->
-      match l.status, r.status with
-      | Settled, Degraded -> -1
-      | Degraded, Settled -> 1
-      | Settled, Settled | Degraded, Degraded -> Option.compare String.compare l.text r.text)
-
 let board_reaction_target_type_rank = function
   | Reaction_post -> 0
   | Reaction_comment -> 1
@@ -525,29 +513,7 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
                 (String.compare l.to_producer r.to_producer)
                 (fun () ->
                    compare_completion_authority l.to_authority r.to_authority)))
-  | Patchbay_event l, Patchbay_event r ->
-    compare_chain
-      (String.compare l.pe_event_id r.pe_event_id)
-      (fun () ->
-         compare_chain
-           (String.compare l.pe_sentence r.pe_sentence)
-           (fun () ->
-              compare_chain
-                (Option.compare String.compare l.pe_operator_summary r.pe_operator_summary)
-                (fun () ->
-                   compare_chain
-                     (Option.compare compare_work_outcome l.pe_outcome r.pe_outcome)
-                     (fun () ->
-                        compare_chain
-                          (Bool.compare l.pe_receiver_admitted r.pe_receiver_admitted)
-                          (fun () ->
-                             Option.compare
-                               (fun (a : patchbay_cue) (b : patchbay_cue) ->
-                                  compare_chain
-                                    (String.compare a.cue_installation_id b.cue_installation_id)
-                                    (fun () -> String.compare a.cue_output_id b.cue_output_id))
-                               l.pe_cue
-                               r.pe_cue)))))
+  | Patchbay_event l, Patchbay_event r -> String.compare l.pe_event_id r.pe_event_id
   | ( ( Board_signal _
       | Board_routing_pending _
       | Board_attention _

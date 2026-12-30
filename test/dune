@@ -1230,6 +1230,10 @@
  ;; Fs_compat (tree/file helpers) and Agent_core directly from the unwrapped libs.
  masc.keeper_runtime
  masc.fs_compat
+ ;; test_keeper_unified_verification_surface delivers a typed trigger envelope
+ ;; through Patchbay before restoring the Keeper queue and reading the prompt.
+ masc.patchbay
+ masc.patchbay_stage
  ;; test_tool_blob_store clears the durable tool-call index between cases; the
  ;; index library is unwrapped, so its module is referenced bare.
  masc.keeper_tool_call_index

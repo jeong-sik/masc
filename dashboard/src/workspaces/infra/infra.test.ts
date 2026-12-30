@@ -20,7 +20,7 @@ import { observerConnected, startObserverStream } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { navigate, resetRouterForTests } from '../../routes/router'
-import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { makePlayerSession, makeSignedInSession, withWorkspaceRead } from '../../test-support/auth-session'
 import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-support/sandboxes-graphql'
 import { isLogsReadGqlUrl, logsReadFromLegacy, logsReadVariables } from '../../test-support/logs-read-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -884,7 +884,7 @@ describe('workspaces/infra', () => {
   })
 
   it('reports repository access failure instead of an empty registration list', async () => {
-    globalThis.fetch = vi.fn(async () => jsonResponse({ error: 'repository access denied' }, 403)) as typeof fetch
+    globalThis.fetch = withWorkspaceRead(authSession.peek(), async () => jsonResponse({ error: 'repository access denied' }, 403))
     render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('저장소 목록 조회 실패: repository access denied')

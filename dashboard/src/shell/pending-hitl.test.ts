@@ -18,7 +18,7 @@ import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../core/auth'
 import { h } from '../lib/html'
 import { resetPortraitCacheForTests } from '../lib/portrait-cache'
-import { makeSignedInSession } from '../test-support/auth-session'
+import { makeSignedInSession, withWorkspaceRead } from '../test-support/auth-session'
 import {
   gqlDashboardGateQueueData,
   gqlKeeperAsksListData,
@@ -122,8 +122,8 @@ describe('pending approvals in the Shell', () => {
     expect(pendingApprovals.value).toEqual([item])
 
     expect(toolDecisionPhase(item)).toBeUndefined()
-    const refused = await submitFastToolApproval(item, 'deny', async () =>
-      Response.json({ error: 'refused', code: 'tool_approval_reviewer_unauthorized' }, { status: 403 }))
+    const refused = await submitFastToolApproval(item, 'deny', withWorkspaceRead(authSession.peek(), async () =>
+      Response.json({ error: 'refused', code: 'tool_approval_reviewer_unauthorized' }, { status: 403 })))
     expect(refused).toMatchObject({ ok: false, tone: 'error' })
     expect(pendingApprovals.value).toEqual([item])
 

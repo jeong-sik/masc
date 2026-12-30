@@ -329,6 +329,32 @@ it('ends the comparison where its bars become other ones, by an undo from before
   expect((await saved()).notes).toEqual({ Lead: [[0, 65, 480], [3840, 67, 480]] })
 })
 
+it('goes on comparing at another tempo, and hears B before the page around the Studio does', async () => {
+  const around = vi.fn(event => event.defaultPrevented)
+  document.addEventListener('keydown', around)
+  onTestFinished(() => document.removeEventListener('keydown', around))
+  const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64)])])
+  const take = name => host.querySelector('[data-take=' + name + ']')
+  bar(1)
+  edit('compare').focus()
+  edit('compare').click()
+  expect(document.activeElement).toBe(take('A'))
+  document.activeElement.blur()
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', bubbles: true, cancelable: true }))
+  expect(around).toHaveLastReturnedWith(true)
+  expect(take('B').getAttribute('aria-pressed')).toBe('true')
+  press(host, 'a')
+  edit('up').click()
+  bar(1)
+  edit('bpm').value = '90'
+  edit('tempoForm').requestSubmit()
+  expect(field('takes').hidden).toBe(false)
+  take('A').click()
+  const { sheet, notes } = await saved()
+  expect(sheet.clock.tempos[0].bpm).toBe(90)
+  expect(notes).toEqual({ Lead: [[0, 64, 480]] })
+})
+
 it('has a Keeper vary bars of drums, and offers the answer only in their place', async () => {
   let record
   const action = vi.fn(async (kind, fields) => {

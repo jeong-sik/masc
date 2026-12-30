@@ -173,11 +173,15 @@ async function checkTrackScroll(page, pick, directory) {
     const hit = () => last.evaluate(el => {
       const bounds = el.getBoundingClientRect()
       const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
-      return { x, y, top: el.closest('[data-overview=scroll]').scrollTop,
-        visible: el.contains(document.elementFromPoint(x, y)) }
+      const over = document.elementFromPoint(x, y)
+      return { x, y, top: el.closest('[data-overview=scroll]').scrollTop, over: over?.dataset.overview ?? over?.className }
     })
-    const before = await hit()
-    assert(before.visible)
+    let before = await hit()
+    for (let tries = 0; before.over !== 'cell' && tries < 20; tries++) {
+      await page.waitForTimeout(50)
+      before = await hit()
+    }
+    assert.equal(before.over, 'cell', JSON.stringify(before))
     await page.mouse.click(before.x, before.y)
     assert.equal(await pick('track').inputValue(), String(tracks - 1))
     assert.equal(await pick('bar').inputValue(), '2')

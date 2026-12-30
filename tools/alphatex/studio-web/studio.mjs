@@ -16,11 +16,11 @@ import { trackPanel, trackChoice } from './track-panel.mjs'
 import { editOverlaps, phraseOf, placed, portAt, quantized, shifted, stepOccupancy, stepPortProblem, tieTarget } from './note-edits.mjs'
 import { changedTracks, isSameState, stepsAfterSave, stepsOnTop, stepTo, takenIn } from './song-merge.mjs'
 import { barClip, clearing, clipLength, landing, laneNotes } from './bar-clip.mjs'
-import { barTakes, takeKeys, takeNames } from './bar-takes.mjs'
+import { barTakes, isSameIn, takeKeys, takeNames } from './bar-takes.mjs'
 import { takeButtons } from './take-buttons.mjs'
 import { lengthSteps, lengthened, untilNextBeat } from './note-lengths.mjs'
 import { fields, inAnotherKey, sourceEditsFor, scoreBody, checkedDraft, fingering, retuned, keptNotation, notesIn, rewritten, transformed } from './score-draft.mjs'
-import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
+import { emptySheet, instrumentFor, playable, sameScoreValue, staffFor, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { scoreLesson, steps } from './score-lesson.mjs'
@@ -343,7 +343,8 @@ export function mountStudio(host, bridge) {
       const next = inPlace({ startTick, endTick }, [{ t, notes }])
       // The bars from before stay as another version, to hear the two in turns.
       const bars = selectionSpan(timing, startTick, endTick - 1, Math.max(endTick, maxTick))
-      if (!takes && bars) startTakes(bars)
+      if (song.midi) checkedDraft(song, next)
+      if (!takes && isOver(bars, { startTick, endTick })) startTakes(bars)
       const before = takes?.active(), after = isOver(takes?.range, { startTick, endTick }) && takes.free()
       if (after) takes.choose(after, draft, draft)
       replaceBars(next, { startTick, endTick })
@@ -1588,6 +1589,7 @@ export function mountStudio(host, bridge) {
     checkedDraft(song, next.draft)
     stop(false)
     notePlayer.stop()
+    // Another tempo leaves the bars where they are.
     if (edit.kind === 'tempo') {
       commit(next.draft)
       message(notices())
@@ -2427,13 +2429,10 @@ export function mountStudio(host, bridge) {
       remember()
       return { reimported, changed: [] }
     }
-    // The inactive versions are restored as undo steps, not merged like the
-    // active draft. Close comparison before a changed save can be overwritten.
-    const endedComparison = !!takes && (!isSameState(before, theirs) ||
-      saved.meters.length !== song.meters.length || saved.meters.some((meter, i) =>
-        meter.tick !== song.meters[i].tick || meter.numerator !== song.meters[i].numerator ||
-        meter.denominator !== song.meters[i].denominator))
-    if (endedComparison) takes = switched = null
+    // The other versions do not have what somebody else has put in these bars, or have other bars there.
+    const isApart = takes && !(sameScoreValue(timing.meters, scoreSong(saved, next).meters) && isSameIn(takes.range, here, next))
+    const compared = isApart && takes.size() > 1
+    if (isApart) takes = switched = null
     past.push(stepHere())
     changeSteps(steps => stepsOnTop(steps, saved, before, theirs), next)
     if (!audio) readProperties()
@@ -2441,22 +2440,21 @@ export function mountStudio(host, bridge) {
     song = saved
     baseline = theirs
     draft = next
-    if (endedComparison) resetLoop()
     render()
     if (!audio) refreshSound()
     remember()
-    return { reimported, endedComparison, changed: audio ? [] : changedTracks(here, next) }
+    return { reimported, compared, changed: audio ? [] : changedTracks(here, next) }
   }
   const apartMessage = '다른 곳에서 이 곡을 저장했는데 여기서 고친 것과 합치지 못했습니다. 고친 것을 실행 취소하면 저장본을 불러옵니다. 남기려면 다른 이름으로 저장하세요.'
   const unreadMessage = '다른 곳에서 이 곡을 저장했는데 아직 불러오지 못했습니다.'
   const lackingMessage = '다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.'
   // One save can wait, or have come in, while this state leaves out another.
   const notices = (news) => [news, refused && (refused.saved ? apartMessage : unreadMessage), draft.lacking && lackingMessage].filter(Boolean).join(' ')
-  function tellTaken({ reimported, endedComparison, changed }) {
+  function tellTaken({ reimported, compared, changed }) {
     const names = changed.slice(0, 3).map(({ name }) => name).join(', ') + (changed.length > 3 ? ' 외 ' + (changed.length - 3) + '개' : '')
     message(notices('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
       + (reimported ? ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.' : ' 실행 취소로 되돌릴 수 있습니다.')
-      + (endedComparison ? ' 다른 곳에서 저장한 변경을 보존하기 위해 마디 비교를 끝냈습니다.' : '')))
+      + (compared ? ' ' + comparedNoMore : '')))
   }
   // What comes in from elsewhere waits until no pointer is down, so that the
   // score does not change under a drag.
@@ -3147,7 +3145,7 @@ export function mountStudio(host, bridge) {
       if (taken) return tellTaken(taken)
       if (refused && !refused.saved) void catchUp()
       if (song.kind !== 'audio') refreshSound()
-      const said = notices(beyond && beyond.size() > 1 && '비교를 시작하기 전으로 돌아가서 비교를 끝냈습니다.')
+      const said = notices(beyond && beyond.size() > 1 && '비교를 시작하기 전의 편집으로 가서 비교를 끝냈습니다.')
       if (said || ui.message.textContent.endsWith(lackingMessage)) message(said)
     }
   }
@@ -3260,11 +3258,10 @@ export function mountStudio(host, bridge) {
   // such as Dashboard's I for incidents. A click can also leave the page
   // itself focused, in which case the transport still needs Space.
   const around = e => { if (e.target !== host && e.target.contains?.(host)) keys(e) }
+  // The Dashboard was there first and has B for its menu. While bars are compared the versions have it.
+  const aroundFirst = e => { if (takes && takeKeys.includes(keyName(e))) around(e) }
   host.addEventListener('keydown', keys)
-  const compareFromBody = e => {
-    if (takes && e.target === document.body && keyName(e) === 'b') keys(e)
-  }
-  document.addEventListener('keydown', compareFromBody, true)
+  document.addEventListener('keydown', aroundFirst, true)
   document.addEventListener('keydown', around)
   const stopWatchingWidth = watchScoreWidth(ui.score, () => written?.width, () => {
     written = undefined
@@ -3350,8 +3347,8 @@ export function mountStudio(host, bridge) {
     host.removeEventListener('focusin', focused)
     document.removeEventListener('keydown', takeBack, true)
     host.removeEventListener('keydown', keys)
+    document.removeEventListener('keydown', aroundFirst, true)
     document.removeEventListener('keydown', around)
-    document.removeEventListener('keydown', compareFromBody, true)
     host.replaceChildren()
   }
 }

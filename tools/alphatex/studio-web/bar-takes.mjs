@@ -55,6 +55,11 @@ export function withBarsOf(draft, state, range) {
   return { ...next, sheet: { ...sheet, sections: joined(sheet.sections) } }
 }
 
+// Whether these bars hold the same notes, keys and chords in both states.
+const written = (state, range) => ({ sections: sectionsIn(state.sheet, range), notes: Object.fromEntries(lanes(state).flatMap(track =>
+  notesIn(track, range).map(note => [track.id + ' ' + note.id, fields.map(name => note[name])]))) })
+export const isSameIn = (range, a, b) => sameScoreValue(written(a, range), written(b, range))
+
 // `past` and `future` are how many steps lead away from here. Beyond them the song was
 // not compared yet, and could have had other bars. `loop` is what was repeated before.
 export function barTakes(range, draft, { past, future, loop }) {

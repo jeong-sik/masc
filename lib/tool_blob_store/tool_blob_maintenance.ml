@@ -2250,17 +2250,21 @@ let run ~base_path ~scope ~mode =
     let* entries = unclassified_entries ~base_path scope in
     Ok (List.map unclassified_entry_to_string entries)
   in
+  (* Before the records are read: one of them may name, as its manifest, a file
+     an interrupted deletion set aside. *)
+  let* blob_list =
+    Result.map_error
+      (fun error -> Blob_listing_failed error)
+      (match mode with
+       | Observe_only -> Tool_blob_store.list_all store
+       | Delete_previous_candidates -> Tool_blob_store.list_all_putting_back store)
+  in
   let* live_references = live_references ~base_path ~scope in
   let live =
     fold_live_sha256 live_references ~init:Digest_set.empty ~f:(fun hashes sha256 ->
       Digest_set.add sha256 hashes)
   in
   let* previous_candidates = load_candidate_snapshot ~base_path in
-  let* blob_list =
-    match Tool_blob_store.list_all store with
-    | Ok blobs -> Ok blobs
-    | Error error -> Error (Blob_listing_failed error)
-  in
   let blobs =
     blob_list
     |> List.fold_left

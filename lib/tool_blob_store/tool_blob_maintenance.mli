@@ -3,7 +3,8 @@
     Live references are the union of exact {!Tool_output} markers in the
     stores a {!scope} puts in scope.
     A marker whose media type is {!Tool_output.artifact_manifest_mime} adds the
-    manifest's strictly decoded normalized children transitively. A JSON
+    manifest's strictly decoded normalized children transitively. A manifest
+    the store no longer holds adds nothing and does not stop the scan. A JSON
     object that decodes as an agent history [Stored] media source
     ({!Agent_core_base.History.stored_source_of_json}) in the same registry is
     live as history media; it names a blob but is not a manifest, so it adds

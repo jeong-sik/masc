@@ -2043,8 +2043,9 @@ describe('WorkflowsTab DOM integration', () => {
     const sheet = () => container.querySelector<HTMLDialogElement>('.pb-sheet-backdrop[aria-label="업무 조합"]')
     expect(sheet()).toBeNull()
     first.open()
+    // The selected recipe mounts before the effect that opens the modal.
+    const reader = within(await within(container).findByRole('dialog', { name: '업무 조합' }))
     await waitFor(() => expect(q('recipe-55')?.getAttribute('aria-current')).toBe('true'))
-    const reader = within(sheet()!)
     expect(reader.getByRole('link', { name: /강좌로 열기/ }).getAttribute('href')).toBe('#' + patchbayCoursePath('55'))
     fireEvent.click(reader.getByTestId('recipe-configure'))
     const target = reader.getByTestId('recipe-to-0') as HTMLSelectElement

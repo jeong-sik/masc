@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import astuple, dataclass
 import logging
 from pathlib import Path
@@ -32,7 +33,15 @@ def oldest(at: float) -> int:
     return hour(at) - (HOURS - 1) * HOUR
 
 
-def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -> None:
+def checked(value: int) -> int:
+    # SQLite integer affinity also admits text and real values in old files.
+    # A corrupt telemetry record cannot reject a workspace lease.
+    if type(value) is not int or value < 0:
+        raise sqlite3.DataError("invalid workspace history counter")
+    return value
+
+
+def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -> int:
     """An interval contributes once per VM, even if two users overlapped.
 
     Measure elapsed time with the monotonic clock. Anchor it at the end of
@@ -40,6 +49,7 @@ def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -
     """
     end = int(now * 1000)
     start = max(end - round(elapsed * 1000), oldest(now) * 1000)
+    since = start // 1000
     while start < end:
         bucket = start // (1000 * HOUR) * HOUR
         stop = min(end, (bucket + HOUR) * 1000)
@@ -49,6 +59,7 @@ def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -
         else:
             row.busy_ms += stop - start
         start = stop
+    return since
 
 
 class History:
@@ -63,12 +74,18 @@ class History:
         # Observations cannot commit, roll back, or stall a transaction in
         # jobs.sqlite3. Only this service writes this separate, bounded DB.
         self.db: sqlite3.Connection | None = None
+        self.path = state / "workspace-usage.sqlite3"
+        self.failed_hour: int | None = None
+        self.since = 0
+        self.latest = 0
+        self._open(int(time.time()))
+
+    def _open(self, now: int) -> None:
         try:
-            db = sqlite3.connect(state / "workspace-usage.sqlite3", timeout=0, check_same_thread=False)
+            db = sqlite3.connect(self.path, timeout=0, check_same_thread=False)
             self.db = db
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("PRAGMA synchronous=NORMAL")
-            now = int(time.time())
             with db:
                 db.execute("""
                     CREATE TABLE IF NOT EXISTS workspace_hours(
@@ -81,19 +98,43 @@ class History:
                         singleton INTEGER PRIMARY KEY CHECK (singleton=1),
                         since INTEGER NOT NULL, interrupted INTEGER, recording INTEGER NOT NULL)
                 """)
+                interrupted = now if self.failed_hour is not None else None
                 db.execute("""
-                    INSERT INTO workspace_observation VALUES(1,?,NULL,1)
+                    INSERT INTO workspace_observation VALUES(1,?,?,1)
                     ON CONFLICT(singleton) DO UPDATE SET
-                        interrupted=CASE WHEN recording=1 THEN ? ELSE interrupted END, recording=1
-                """, (now, now))
-                db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
+                        interrupted=CASE WHEN recording=1 OR excluded.interrupted IS NOT NULL
+                            THEN MAX(COALESCE(interrupted,0),excluded.since) ELSE interrupted END, recording=1
+                """, (now, interrupted))
+                self.since, prior = db.execute(
+                    "SELECT since, interrupted FROM workspace_observation WHERE singleton=1"
+                ).fetchone()
+                last, = db.execute("SELECT MAX(hour) FROM workspace_hours").fetchone()
+                self.latest = max(checked(self.since), checked(prior) if prior is not None else 0,
+                                  checked(last) if last is not None else 0)
+                self._window(db, now)
+            self.failed_hour = None
         except sqlite3.Error:
             self.failed()
 
+    def _window(self, db: sqlite3.Connection, now: int) -> None:
+        # Only the clock on a write can retire buckets. A transient jump
+        # during a read must not schedule a later deletion. Cover the full
+        # affected interval in subsequent warnings, even if time jumps back.
+        if now < self.latest:
+            self.since = min(self.since, now)
+            db.execute("DELETE FROM workspace_hours WHERE hour > ?", (hour(now),))
+            db.execute("""
+                UPDATE workspace_observation SET since=?, interrupted=MAX(COALESCE(interrupted,0),?)
+            """, (self.since, self.latest))
+        db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
+        self.latest = now
+
     def failed(self) -> None:
         logging.exception("Workspace usage history unavailable")
+        self.failed_hour = hour(time.time())
         if self.db is not None:
-            self.db.close()
+            with suppress(sqlite3.Error):
+                self.db.close()
             self.db = None
 
     def close(self) -> None:
@@ -105,6 +146,7 @@ class History:
                 self.db = None
             except sqlite3.Error:
                 self.failed()
+        self.failed_hour = None
 
     def booted(self) -> None:
         now = time.time()
@@ -118,15 +160,24 @@ class History:
     def span(self, elapsed: float, *, idle: bool) -> None:
         now = time.time()
         rows: dict[int, Hour] = {}
-        add_span(rows, now, elapsed, idle=idle)
-        self._persist(now, rows)
+        since = add_span(rows, now, elapsed, idle=idle)
+        self._persist(now, rows, since=since)
 
-    def _persist(self, now: float, rows: dict[int, Hour]) -> None:
+    def _persist(self, now: float, rows: dict[int, Hour], *, since: int | None = None) -> None:
+        # Only a real event may retry. A locked/full volume cannot cause
+        # every connection or dashboard refresh to open a new database.
+        if rows and self.failed_hour is not None and hour(now) != self.failed_hour:
+            self._open(int(now))
         if self.db is None or not rows:
             return
         try:
             with self.db:
-                self.db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
+                self._window(self.db, int(now))
+                # The monotonic lease can predate the current recording
+                # origin after recovery. Preserve it across UTC boundaries.
+                if since is not None and since < self.since:
+                    self.since = since
+                    self.db.execute("UPDATE workspace_observation SET since=?", (since,))
                 self.db.executemany("""
                     INSERT INTO workspace_hours VALUES(?,?,?,?,?,?,?)
                     ON CONFLICT(hour) DO UPDATE SET
@@ -148,13 +199,20 @@ class History:
             if observation is None:
                 raise sqlite3.DatabaseError("missing workspace observation origin")
             since, interrupted = observation
-            rows = {r[0]: Hour(*r[1:]) for r in self.db.execute(
-                "SELECT * FROM workspace_hours WHERE hour BETWEEN ? AND ?", (oldest(now), hour(now))
+            checked(since)
+            if interrupted is not None:
+                interrupted = min(checked(interrupted), int(now))
+            if int(now) < self.latest:
+                since = min(since, int(now))
+                interrupted = int(now)
+            rows = {checked(r[0]): Hour(*map(checked, r[1:])) for r in self.db.execute(
+                "SELECT hour, boots, requests, probes, wait_ms, busy_ms, idle_ms FROM workspace_hours "
+                "WHERE hour BETWEEN ? AND ?", (oldest(now), hour(now))
             )}
         except sqlite3.Error:
             self.failed()
             return None
         for elapsed, idle in spans:
-            add_span(rows, now, elapsed, idle=idle)
+            since = min(since, add_span(rows, now, elapsed, idle=idle))
         return {"since": since, "as_of": int(now), "interrupted": interrupted,
                 "hours": [{"at": key, **vars(rows[key])} for key in sorted(rows)]}

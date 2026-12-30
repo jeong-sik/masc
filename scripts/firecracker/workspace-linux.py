@@ -278,6 +278,15 @@ def worker_output(account, *args, timeout, original=None, request=None):
     )
 
 
+def operator_reply(account, operation, **arguments):
+    request = dict(worker="masc-workspace", operation=operation, arguments=arguments)
+    report = json.loads(worker_output(account, "compute-operator", STATE, timeout=10,
+                                      request=json.dumps(request).encode() + b"\n"))
+    if report.get("ok") is not True or not isinstance(report.get("result"), dict):
+        raise ValueError("workspace service did not answer the operator request")
+    return report["result"]
+
+
 def prove_guest(account, source, *, worker=False):
     # A running service alone cannot prove compatibility with an older
     # worker and rootfs. Use the same fixed probe channel as a Keeper.
@@ -290,10 +299,8 @@ def prove_guest(account, source, *, worker=False):
     if worker:
         if "masc-workspace-ticket-v1" not in answer.get("capabilities", []):
             raise ValueError("updated workspace transport did not confirm correlation")
-        request = dict(worker="masc-workspace", operation="workspace_overview", arguments={"profile": "offline"})
-        report = json.loads(worker_output(account, "compute-operator", STATE, timeout=10,
-                                          request=json.dumps(request).encode() + b"\n"))
-        if report.get("ok") is not True or not isinstance(report["result"]["capacity"], dict):
+        report = operator_reply(account, "workspace_overview", profile="offline")
+        if not isinstance(report.get("capacity"), dict):
             raise ValueError("updated workspace service did not report capacity")
 
 
@@ -317,6 +324,7 @@ def activate(config, before, after, account, source, *, service=None):
         wait_ready()
         prove_guest(account, source, worker=service is not None)
     except Exception:
+        restored = False
         try:
             restore_config = protected(config) == after and protected(backup) == before
             restore_worker = (service is not None and protected(package) == service[1]
@@ -328,8 +336,10 @@ def activate(config, before, after, account, source, *, service=None):
                 if (restore_worker and service is not None and protected(package) == service[1]
                         and protected(saved) == service[0]):
                     saved.replace(package)
+                    restored = True
                 if restore_config and protected(config) == after and protected(backup) == before:
                     backup.replace(config)
+                    restored = True
         finally:
             # Make a start attempt even after an I/O failure during
             # recovery. Never overwrite an intervening operator edit.
@@ -338,6 +348,13 @@ def activate(config, before, after, account, source, *, service=None):
             finally:
                 run("systemctl", "start", SERVICE.name)
                 wait_ready()
+        # Only our own completed rollback can emit the receipt. Preserve
+        # the non-zero exit, including when the old service came back.
+        if restored and protected(config) == before and (service is None or protected(package) == service[0]):
+            # An active unit with a leftover pool.sock is insufficient.
+            # Require a reply from the old daemon, without waking any VM.
+            operator_reply(account, "workspace_activity")
+            print("masc-pool-previous-service-ready-v1", flush=True)
         raise
 
 

@@ -35,7 +35,8 @@ function Capacity({ view }: { view: PoolView }) {
   const used = u.guests?.filter(g => g.state === 'running').length
   return html`<div>
     <span>${label}</span>
-    <strong>${used ?? '—'}<span>대 · 기본 크기 최대 ${slots}대</span></strong>
+    <strong>${used === undefined ? '—' : `${used}대`}</strong>
+    <small>기본 크기 최대 ${slots}대</small>
     ${used === undefined ? html`<small>목록 확인 중</small>` : html`
       <meter aria-label="실행 중인 VM" min="0" max=${Math.max(slots, used)} value=${used} title=${`${label} ${used}대`} />
     `}

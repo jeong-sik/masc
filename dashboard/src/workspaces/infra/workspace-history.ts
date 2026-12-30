@@ -100,7 +100,7 @@ export function WorkspaceUsageHistory({ history }: { history: WorkspaceHistory |
     </div>
     <div className="fc-readout">${caption(groups[index]!)}</div>
     ${incomplete && html`<p>기록 시작 ${formatUnixTs(from)} · 빗금은 기록 시작 전입니다.</p>`}
-    ${interrupted && html`<p className="fc-unknown">서비스 재시작 전후 일부 기록이 누락됐을 수 있습니다. 최근 중단 확인 ${formatUnixTs(history.interrupted)}</p>`}
+    ${interrupted && html`<p className="fc-unknown">기록 중단이나 시각 변경으로 일부 사용량이 빠질 수 있습니다. 최근 확인 ${formatUnixTs(history.interrupted)}</p>`}
     <details>
       <summary>집계 기준 · 점검 연결 ${totals.probes}건</summary>
       <p>현재 진행 중인 시간을 포함한 최근 ${period}개 시간대입니다. 워커에 저장한 수치를 현지 시각으로 표시합니다. 여러 VM의 사용·유휴 시간을 합하고 같은 VM의 동시 사용은 한 번만 셉니다.</p>

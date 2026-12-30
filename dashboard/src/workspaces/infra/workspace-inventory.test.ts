@@ -8,7 +8,7 @@ import type { SshPool } from './sandboxes-model'
 import { FirecrackerWorkspaces } from './firecracker-workspaces'
 import { WorkspaceConsole } from './workspace-console'
 import { addPoint, inventory, selectGroups } from './workspace-inventory'
-import { additionalGuests } from './workspace-capacity'
+import { additionalGuests, withheld } from './workspace-capacity'
 import { bucketHistory } from './workspace-history'
 import type { LinkedWorker, PoolView, RunningWorker, WorkspaceCapacity, WorkspaceGuest, WorkspaceHistory } from './workspace-pool'
 
@@ -68,6 +68,9 @@ const history: WorkspaceHistory = {
 
 describe('Firecracker VM accounting', () => {
   it('fits the configured VM size to both free resources after priority reservations', () => {
+    expect(withheld(2, 1, 0, false)).toEqual({ queued: 1, closed: 0 })
+    expect(withheld(2, 1, 0, true)).toEqual({ queued: 0, closed: 1 })
+    expect(withheld(2, 4, 0, false)).toEqual({ queued: 0, closed: 0 })
     expect(additionalGuests(capacity)).toBe(0)
     expect(additionalGuests({ ...capacity, available_cpus: 2, available_memory_mib: 511 })).toBe(0)
     expect(additionalGuests({ ...capacity, available_cpus: 2, available_memory_mib: 768 })).toBe(1)
@@ -176,6 +179,18 @@ describe('VM inventory on the administrator screen', () => {
     ui.rerender(renderView(2))
     await waitFor(() => expect(screen.queryByRole('link', { name: 'task-9' })).toBeNull())
     expect(calls).toEqual(['GET', 'GET', 'GET'])
+  })
+
+  it('keeps a confirmed request addressable without granting an unverified Keeper settings shortcut', async () => {
+    const call = { tool: 'Read', task_id: 'task-49', goal_ids: null, turn_kind: 'direct', at } as const
+    const guest = { ...alpha, keeper: 'unlisted', requests: [call] }
+    snapshot = { ...base, worker: { ...managed, usage: { ...managed.usage, guests: [guest] } } }
+    render(renderView(0))
+    await click('unlisted VM 상세')
+    expect(screen.getByRole('link', { name: 'task-49' }).getAttribute('href')).toBe('#/work/tasks/task-49')
+    expect(screen.queryByRole('button', { name: 'unlisted Keeper 샌드박스 설정' })).toBeNull()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(calls).toEqual(['GET'])
   })
 
   it('keeps admission and hourly usage independent of VM counts, even if the list becomes unavailable', async () => {

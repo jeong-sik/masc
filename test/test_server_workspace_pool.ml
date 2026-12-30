@@ -127,13 +127,19 @@ let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
 
 let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   let tasks = ref [] in
+  let restored_once = ref false in
   let inspect ~base_path:_ ~selection:_ = Error "worker is busy" in
   let prepare ~task ~base_path:_ ~selection ~update =
     let expected_port = Selection.expected_port selection in
     tasks := (task, expected_port) :: !tasks;
     match task with
     | Selection.Check_guest -> Ok 24871
-    | Selection.Replace_worker -> Ok expected_port
+    | Selection.Replace_worker ->
+      if !restored_once then Ok expected_port
+      else (
+        restored_once := true;
+        update { Server_workspace_pool_worker.stage = Restored; transfer = None };
+        Error "old package restored")
     | Selection.Replace_shim ->
       update { Server_workspace_pool_worker.stage = Idle; transfer = None };
       Error "guest appeared during confirmation"
@@ -159,6 +165,15 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   check string "worker update never edits runtime.toml" before (In_channel.with_open_bin file In_channel.input_all);
   check bool "failed update is not replayable" true
     (Pool.start controller request ~settled:no_execution = Error Pool.Changed);
+  let failed = input (read controller) "update_worker" in
+  let restored = submit controller failed in
+  check bool "a restored service is a failed update" false (restored ());
+  let operation = field "operation" (read controller) in
+  check bool "restoration survives a dashboard reconnect" true
+    (field "phase" operation = `String "failed"
+     && field "step" (field "progress" operation) = `String "restored");
+  check bool "restoration does not make the old intent replayable" true
+    (Pool.start controller failed ~settled:no_execution = Error Pool.Changed);
   let update = submit controller (input (read controller) "update_worker") in
   check bool "explicit service and guest update" true (update ());
   check bool "only a separate confirmation can replace the service" true

@@ -720,10 +720,22 @@ def update_shim(base, files, source, expected_port, *, worker=False):
     report("updating")
     # A fixed transient unit serializes changes in Linux and can finish the
     # service handoff even if the Mac loses SSH after sending the payload.
-    capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
-            "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update", "/usr/bin/python3", "-I", "-B",
-            "-c", program, "--update-worker" if worker else "--update-shim",
-            data=data.getvalue(), quiet=True, timeout=240)
+    try:
+        capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
+                "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update",
+                "/usr/bin/python3", "-I", "-B", "-c", program, "--update-worker" if worker else "--update-shim",
+                data=data.getvalue(), quiet=True, timeout=240)
+    except subprocess.CalledProcessError as failure:
+        # A timeout can leave the unit running. A fresh sample by itself
+        # cannot distinguish that case from a completed restoration.
+        if failure.stdout == b"masc-pool-previous-service-ready-v1\n" and usage.get("worker_hash"):
+            restored = inspect_worker(base, files, source, expected_port)
+            if (restored["state"] == "running" and restored["name"] == name
+                    and restored["usage"]["shim_source"] == previous
+                    and (usage.get("scheduler") is None or restored["usage"].get("scheduler") is not None)
+                    and restored["usage"].get("worker_hash") == usage["worker_hash"]):
+                report("restored")
+        raise
     verified = inspect_worker(base, files, source, expected_port)
     require(verified["state"] == "running" and verified["name"] == name
             and verified["usage"]["shim_source"] == source, "worker update unconfirmed")

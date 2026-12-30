@@ -11,6 +11,10 @@ type t =
   | Unknown
       (** A command has no unambiguous observation. No exit is inferred. *)
 
+val observed : t option -> t option
+(** Retain only producer observations. [Unknown] alone, including on a
+    request rejected before dispatch, establishes no command activity. *)
+
 val of_completion :
   completion:Masc_exec.Exec_dispatch.completion ->
   timeout_budget:Keeper_tool_execute_input.timeout_budget -> t

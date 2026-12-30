@@ -499,9 +499,8 @@ let assemble_hooks
                 let tool = Keeper_tool_descriptor_resolution.canonical_tool_name tool_name in
                 (* A refused request can carry an explicit Unknown even
                    though no child started. Transfer observed facts only. *)
-                (match Keeper_command_result.of_evidence ~tool execution_evidence with
-                 | Some Unknown -> None
-                 | observed -> observed)
+                Keeper_command_result.of_evidence ~tool execution_evidence
+                |> Keeper_command_result.observed
               | Some _ | None -> None
             in
             serialize_tool_observer (fun () ->

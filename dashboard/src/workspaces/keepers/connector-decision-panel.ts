@@ -7,6 +7,7 @@ import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
+import { outsideTextQuestion } from '../work/outside-text-question'
 import { formatIdentityArguments } from './connector-identity-arguments'
 import { RecordedAnswers } from './connector-recorded-answers'
 import type { TimelineAsk } from './connector-questions'
@@ -143,6 +144,25 @@ function Approval({ row, controls }: Props) {
   const brief = gate?.summary_status.status === 'available' ? gate.summary_status.summary : null
   const input = decision.kind === 'gate' ? decision.inputSource : decision.item.args
   const preview = { label: '요청 인자', testId: 'ct-tool-args' }
+  const gateHeld = decision.kind === 'gate' && !decision.identity && decision.item.tool_name !== 'identity_call'
+    ? outsideTextQuestion(decision.item.tool_name, input)
+    : null
+  const gateInput = gateHeld?.args ?? input
+  const gateOriginal = gate
+    ? (gateHeld?.args
+      ? (outsideTextQuestion(gate.tool_name, gate.original_input)?.args ?? gate.original_input)
+      : gate.original_input)
+    : null
+  const gateWhole = gate && gateHeld?.args && input !== null
+    ? { masked: input, original: gate.original_input }
+    : null
+  const gateFormatMasked = decision.kind === 'gate'
+    ? (decision.identity
+      ? formatIdentityArguments
+      : decision.item.tool_name === 'identity_call'
+        ? null
+        : undefined)
+    : undefined
   return html`<div className="ct-decision-form">
     ${gate && html`<strong>${gate.phase === 'queued' && row.outcome === 'waiting'
       ? '사람의 답을 기다립니다' : approvalPhaseView(gate.phase).detail}</strong>`}
@@ -150,8 +170,8 @@ function Approval({ row, controls }: Props) {
     ${[tool?.question, tool?.because, brief?.context_summary, ...brief?.key_questions ?? [], brief?.rationale]
       .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}
     ${input && (decision.kind === 'gate'
-      ? html`<${GateInputPreview} key=${row.id} ...${preview} input=${input} inputMasked=${decision.item.input_masked === true}
-          original=${decision.item.original_input} formatMasked=${decision.identity ? formatIdentityArguments : undefined} />`
+      ? html`<${GateInputPreview} key=${row.id} ...${preview} input=${gateInput!} inputMasked=${decision.item.input_masked === true}
+          original=${gateOriginal} whole=${gateWhole} formatMasked=${gateFormatMasked} />`
       : html`<${ApprovalInputPreview} key=${row.id} ...${preview} source=${input} />`)}
     ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>

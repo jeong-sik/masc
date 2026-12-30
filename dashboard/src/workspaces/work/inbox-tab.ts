@@ -1722,15 +1722,22 @@ export function InboxTab(props: WorkspaceViewProps) {
               </ul>
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
-            ${selectedEntry.item.input && html`
-              <${GateInputPreview} key=${selectedEntry.key}
-                input=${selectedEntry.item.input}
-                inputMasked=${selectedEntry.item.inputMasked}
-                original=${selectedEntry.item.originalInput}
-                label="입력 페이로드"
-                testId="inbox-gate-input"
-              />
-            `}
+            ${selectedEntry.item.input && (() => {
+              const heldArgs = selectedEntry.item.outsideText?.args ?? null
+              const originalInput = heldArgs !== null
+                ? (outsideTextQuestion(selectedEntry.item.toolName, selectedEntry.item.originalInput)?.args ?? selectedEntry.item.originalInput)
+                : selectedEntry.item.originalInput
+              return html`
+                <${GateInputPreview} key=${selectedEntry.key}
+                  input=${heldArgs ?? selectedEntry.item.input}
+                  inputMasked=${selectedEntry.item.inputMasked}
+                  original=${originalInput}
+                  whole=${heldArgs !== null ? { masked: selectedEntry.item.input, original: selectedEntry.item.originalInput } : null}
+                  label="입력 페이로드"
+                  testId="inbox-gate-input"
+                />
+              `
+            })()}
             <div className="wk-field">
               <label htmlFor=${GATE_REJECT_REASON_ID}>거절 사유 (거절 시 필수)</label>
               <input

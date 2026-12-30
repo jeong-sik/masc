@@ -49,7 +49,7 @@ import {
   type PendingGateItem,
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
-import { drawnText, formatCallArguments } from './argument-fields'
+import { drawnText } from '../../components/common/approval-payload-view'
 import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
 import type { KeeperApprovalCableHandover } from '../../types/gate'
 import { cableHandoverText, readCableHandover } from '../work/cable-handover'
@@ -227,7 +227,7 @@ function WaitedFor({ askedAt }: { readonly askedAt: number }) {
 }
 
 const preview = {
-  label: '요청 내용', testId: 'chat-approval-input', formatMasked: formatCallArguments, drawRaw: drawnText,
+  label: '요청 내용', testId: 'chat-approval-input', density: 'compact',
 } as const
 
 /** What the Auto Judge wrote. The server masks nothing in it, so a note that holds a secret is hidden whole until the

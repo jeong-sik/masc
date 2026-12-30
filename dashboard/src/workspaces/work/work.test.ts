@@ -2763,21 +2763,23 @@ describe('workspaces/work', () => {
     }
     await select('shell-one')
     const preview = (id: string) => container.querySelector(`[data-testid="${id}"] pre`)?.textContent
+    const revealButton = (id: string) => [...container.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"] button`)]
+      .find((button) => button.textContent?.trim() === '민감값 표시')
     // The server has masked these. Only the value of a key with a secret name is masked here.
     expect(preview('inbox-tool-args')).toBe(source.replace('sample-secret', '[REDACTED]'))
-    container.querySelector<HTMLButtonElement>('[data-testid="inbox-tool-args"] button')!.click()
+    revealButton('inbox-tool-args')!.click()
     await flushUi()
     expect(preview('inbox-tool-args')).toBe(source)
     await select('gate-tool')
     expect(preview('inbox-gate-input')).toBe(masked)
     expect(container.querySelector('.wk-input-masked')?.textContent).toContain('원문을 봅니다')
-    container.querySelector<HTMLButtonElement>('[data-testid="inbox-gate-input"] button')!.click()
+    revealButton('inbox-gate-input')!.click()
     await flushUi()
     expect(preview('inbox-gate-input')).toBe(source)
     await select('gate-reader')
     expect(preview('inbox-gate-input')).toBe('{"command":"deploy --password [REDACTED]; ./evil.sh"}')
     expect(container.querySelector('.wk-input-masked')?.textContent).toContain('결정할 수 있는 사람만')
-    expect(container.querySelector('[data-testid="inbox-gate-input"] button')).toBeNull()
+    expect(revealButton('inbox-gate-input')).toBeUndefined()
     await select('gate-tool')
     expect(preview('inbox-gate-input')).toBe(masked)
     await select('shell-ambiguous')
@@ -2867,6 +2869,71 @@ describe('workspaces/work', () => {
     expect(held.text).toContain('봇 · Slack')
     expect(await open('outside_text')).toMatchObject({ heading: 'outside_text', remembers: false })
     expect(await open('gate-tool')).toMatchObject({ heading: 'gate-tool', remembers: true })
+  })
+
+  it('unwraps outside_text keeper_surface_post payloads in Inbox with real newlines, full envelope disclosure, and raw JSON toggle', async () => {
+    const postArgs = JSON.stringify({
+      channel_id: 'C08DEPLOY',
+      content: '배포 준비 완료했습니다.\n\n확인 부탁드립니다.',
+    })
+    const envelope = JSON.stringify({
+      tool: 'keeper_surface_post',
+      arguments: postArgs,
+      fingerprint: 'a'.repeat(64),
+      effect: 'posts_elsewhere',
+      sources: ['slack_account', 'bot_app'],
+      scope: 'b'.repeat(64),
+    })
+    globalThis.fetch = vi.fn(async (request: RequestInfo | URL) => {
+      const url = String(request)
+      if (isDashboardGateRead(url)) {
+        return jsonResponse({
+          data: gqlDashboardGateData({
+            approvalQueue: {
+              __typename: 'DashboardGateApprovalQueueReady',
+              items: [
+                gqlDashboardGatePendingItem({
+                  approvalId: 'post-gate',
+                  keeperName: 'k',
+                  toolName: 'outside_text_auto',
+                  sequence: 1,
+                  inputJson: envelope,
+                }),
+              ],
+            },
+          }),
+        })
+      }
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
+      if (url === '/api/v1/lane-addons/asks') return Promise.resolve(jsonResponse({ asks: [] }))
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const row = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes('keeper_surface_post'))!
+    row.click()
+    await flushUi()
+
+    const gateSection = container.querySelector<HTMLElement>('[data-testid="inbox-gate-input"]')!
+    expect(gateSection.querySelector('[data-field="channel_id"] dd')?.textContent).toBe('C08DEPLOY')
+    expect(gateSection.querySelector('[data-field="content"] dd')?.textContent)
+      .toBe('배포 준비 완료했습니다.\n\n확인 부탁드립니다.')
+
+    const wholeDetails = [...gateSection.querySelectorAll('details')]
+      .find((details) => details.querySelector(':scope > summary')?.textContent === '요청 전체')!
+    expect(wholeDetails).toBeTruthy()
+    expect(wholeDetails.querySelector('.ap-short-id code')?.getAttribute('title')).toBe('a'.repeat(64))
+    expect(wholeDetails.querySelector('pre')?.textContent).toBe(envelope)
+
+    const rawToggle = [...gateSection.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '원문 JSON')!
+    rawToggle.click()
+    await flushUi()
+    expect(rawToggle.getAttribute('aria-pressed')).toBe('true')
+    expect(gateSection.querySelector('.aip-raw-code .tok-key')?.textContent).toBe('"channel_id"')
+    expect(gateSection.querySelector('.aip-raw-code')?.textContent).toContain('\n  "content": ')
   })
 
   it('draws a tool approval that is no JSON as the server sends it', async () => {

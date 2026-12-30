@@ -1,3 +1,5 @@
+import { getNodeValue, parseTree, type ParseError } from 'jsonc-parser'
+import { hasDuplicateKeys } from '../../components/common/approval-payload-view'
 import { isRecord } from '../../lib/type-guards'
 import { asNonEmptyString } from '../../lib/json-coerce'
 
@@ -29,11 +31,14 @@ const operations: ReadonlySet<string> = new Set(['outside_text', 'outside_text_a
 
 function parse(inputJson: string | null): unknown {
   if (inputJson === null) return null
-  try {
-    return JSON.parse(inputJson)
-  } catch {
-    return null
-  }
+  const errors: ParseError[] = []
+  const root = parseTree(inputJson, errors, {
+    disallowComments: true,
+    allowTrailingComma: false,
+    allowEmptyContent: false,
+  })
+  if (!root || errors.length > 0 || root.type !== 'object' || hasDuplicateKeys(root)) return null
+  return getNodeValue(root)
 }
 
 export function outsideTextQuestion(operation: string, inputJson: string | null): OutsideTextQuestion | null {

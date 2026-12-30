@@ -14,8 +14,9 @@ run-name: Keeper review wake for request ${{ github.event.workflow_run.id }} (at
 # request cannot change what runs here. The receiver address and signing key
 # are secrets of the keeper-review-wake environment, which only main may use.
 # A fork's pull request lists no pull request here and sends nothing.
-# A failed delivery only warns: the pull request itself is fine, and the
-# Keeper's hourly sweep finds a pull request whose wake was lost.
+# A checkout, settings or request identity error stops the job before sending.
+# An HTTP delivery failure warns and lets the sender try the other PRs.
+# The Keeper's hourly sweep finds pull requests whose wake was lost.
 on:
   workflow_run:
     workflows: [Keeper review wake request]

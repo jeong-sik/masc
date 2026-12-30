@@ -53,7 +53,11 @@ Patchbay에서 `review_requested` 출력을 받을 Keeper의 받은함에 잇고
 2. [`masc_v1` 수신 연결](lane-webhooks.md#install-the-webhook-lane)을 만들고 해당 출력을 Keeper에게 잇습니다.
    GitHub의 `keeper-review-wake` 환경은 기본 브랜치에서만 사용하게 설정합니다.
    이 환경의 `MASC_REVIEW_WEBHOOK_URL`과 `MASC_REVIEW_WEBHOOK_KEY` 비밀 값에 수신 주소와 키를 넣습니다.
-   알림을 모으는 대기 시간은 이 환경의 대기 타이머로 정합니다.
+   알림을 모으는 대기 시간은 이 환경의 [대기 타이머](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer)로 정합니다.
+   GitHub Free·Pro·Team에서는 공개 저장소만 대기 타이머를 쓸 수 있습니다.
+   비공개 저장소에서 Pro·Team은 환경을 쓸 수 있지만 타이머 없이 발송하므로 연속 알림이 각각 도착할 수 있습니다.
+   [환경을 쓸 수 없는 경우](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)에는
+   위의 GitHub 직접 수신 방식을 사용하세요.
 3. 발송 작업은 [자신이 실행된 커밋](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)의
    코드와 TOML을 읽습니다. 예를 들어 다음은 한 수신 연결을 여러 저장소가 공유할 때의 설정입니다.
 

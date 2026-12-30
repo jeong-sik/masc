@@ -82,6 +82,10 @@ class WakeTrace(unittest.TestCase):
         pr = {"number": 8, "head_sha": HEAD, "title": PRIVATE, **overrides}
         body = json.dumps({"delivery_id": delivery,
                            "payload": {"repository": REPO, "pull_request": pr}}).encode()
+        self.store_receipt(event, body)
+
+    def store_receipt(self, event, body):
+        delivery = json.loads(body)["delivery_id"]
         self.db.execute("""INSERT INTO observations VALUES
             (?, 'sample', 'incoming', ?, 'masc_v1', ?, ?, 0, 1, 5.25, 'app', 'pr', ?)""",
                         (event, delivery, body, sha256(body).hexdigest(), event[8:]))
@@ -208,15 +212,22 @@ class WakeTrace(unittest.TestCase):
         self.config.write_text(self.config.read_text().replace("[2, 4]", "[]"))
         self.assertEqual(self.dispatch(run, errors=[ConnectionResetError()]), [bodies[0]])
 
-    def test_bundled_sender_and_trace_share_the_deployed_settings(self):
+    def test_bundled_sender_and_trace_reach_the_existing_webhook_event(self):
         self.options = []
         with sender.DEFAULT_CONFIG.open("rb") as source:
             self.workflow = tomllib.load(source)["github"]["request_workflow"]
-        run = self.github(["api", f"repos/{REPO}/actions/runs/23"])
+        run = self.github(["api", f"repos/{REPO}/actions/runs/21"])
         run.update(pull_requests=[{"number": 8}])
         body, = self.dispatch(run)
-        request, = self.read(23)["requests"]
-        self.assertEqual(request["delivery_id"], json.loads(body)["delivery_id"])
+        # Webhook_protocol's independent sample/incoming vector for run 21, PR 8.
+        # A shared mistake in the sender and trace must not move the receipt.
+        event = "webhook:e20f5b4b23f95c3f00def145820f1ad1c9bd45b8430f596940c9184cdb0969c9"
+        self.store_receipt(event, body)
+        self.route(event)
+        self.opened("session#2", event)
+        report = self.read(21)
+        self.assertEqual(report["requests"][0]["receipt"]["event_id"], event)
+        self.assertEqual(report["receiving_turns"][0]["turn_ref"], "session#2")
 
     def test_other_workflow_and_repository_scoped_id_reach_the_recorded_turn(self):
         self.workflow = ".github/workflows/triage.yaml"
@@ -233,10 +244,7 @@ class WakeTrace(unittest.TestCase):
         self.assertEqual(json.loads(other)["delivery_id"], "repo43/pr8:run21")
         self.assertEqual(json.loads(other)["payload"]["repository"], repo)
         event = named_event(delivery)
-        self.db.execute("""UPDATE observations SET delivery=?, event=?, body=?,
-                           body_digest=?, revision=?""",
-                        (delivery, event, body, sha256(body).hexdigest(), event[8:]))
-        self.db.execute("UPDATE keeper_receivers SET event=?", (event,))
+        self.store_receipt(event, body)
         self.route(event)
         self.opened("session#3", event)
         report = self.read(21)

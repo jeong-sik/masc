@@ -455,6 +455,29 @@ describe('보기 and 편집', () => {
     expect(onRack('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('explains a rejected version on the inspector save button and prevents a second write', async () => {
+    const initial = handoffSnapshot()
+    const patch = initial.patches[0]!
+    const transport = makeMockTransport([])
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'revision_conflict', id: patch.id }))
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({
+      ...initial, patches: [{ ...patch, revision: 'other-editor' }],
+    }))
+    await mountRack(initial, { transport })
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    await press('pb-wake-CARRY')
+    const settings = within(onRack('patchbay-cable-strip')!)
+    const save = settings.getByRole('button', { name: '패치 저장', description: /패치 전체/ })
+    expect(save).toHaveProperty('disabled', false)
+    await act(async () => { fireEvent.click(save) })
+    const blocked = await settings.findByRole('button', { name: '패치 저장', description: /버전이 달라.*패치 전체/ })
+    expect(blocked).toHaveProperty('disabled', true)
+    await act(async () => { fireEvent.click(blocked) })
+    expect(transport.savePatch).toHaveBeenCalledExactlyOnceWith(patch.id, expect.any(String), false, patch.revision)
+    expect(leavePage()).toBe(true)
+  })
+
   it('keeps a saved goal outside the current list selected when editing just the timing', async () => {
     const snapshot = handoffSnapshot()
     const patch = snapshot.patches[0]!

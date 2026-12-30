@@ -397,7 +397,8 @@ export function CableStrip(props: CableStripProps) {
         `}
         ${inspector?.kind === 'edit' && html`
           <p className="pb-cable-hint" aria-live="polite" id=${saveScopeId}>
-            ${inspector.save.dirty ? '패치 전체의 변경을 함께 저장합니다.' : '저장할 변경이 없습니다.'}
+            ${inspector.save.note && html`<strong>${inspector.save.note} </strong>`}
+            ${inspector.save.dirty ? '저장 범위는 패치 전체입니다.' : '저장할 변경이 없습니다.'}
             ${!inspector.enabled && ' 패치를 켜고 저장해야 신호가 전달됩니다.'}
           </p>
         `}

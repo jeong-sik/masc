@@ -10,8 +10,12 @@ val apply :
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val publication_notice :
+  Say.t -> Masc_tui_protocol.Wire_board_mutation.publication -> Model.toast_level * Say.t
+
 val board_create :
-  now:Clock.Mono.t -> modal_submission_id:int -> (unit, Msg.http_error) result ->
+  now:Clock.Mono.t -> modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_board_mutation.post_outcome, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 (** Only the form that issued this POST can close or display its retry error. *)
 

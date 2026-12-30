@@ -24,14 +24,14 @@ val author :
 
 val comment :
   now:Clock.Mono.t -> post_id:string -> modal_submission_id:int ->
-  (unit, Msg.http_error) result ->
+  (Masc_tui_protocol.Wire_board_mutation.publication, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val vote :
-  now:Clock.Mono.t -> post_id:string -> (unit, Msg.http_error) result ->
+  now:Clock.Mono.t -> post_id:string -> (Masc_tui_protocol.Wire_board_mutation.vote, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
 val delete_post :
   now:Clock.Mono.t -> post_id:string -> modal_submission_id:int ->
-  (unit, Msg.http_error) result ->
+  (Masc_tui_protocol.Wire_board_mutation.deletion, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

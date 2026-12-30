@@ -241,12 +241,22 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
        | Wire_board.Direct.Publish _ | Wire_board.Direct.Recover _ ->
            let result = read Wire_board.Direct.decode_receipt in
            say (Reply_board_direct { modal_submission_id; result }))
-  | Post_board_create { modal_submission_id; _ } ->
-      say (Reply_board_create { modal_submission_id; result = ack () })
-  | Post_board_comment { post_id; modal_submission_id; _ } ->
-      say (Reply_board_comment { post_id; modal_submission_id; result = ack () })
-  | Post_board_vote { post_id; _ } | Post_board_comment_vote { post_id; _ } ->
-      say (Reply_board_vote { post_id; result = ack () })
+  | Post_board_create { modal_submission_id; title; body; hearth; attachment_ids } ->
+      let result = read_refusals
+          (fun json -> Wire_board_mutation.post ~title ~body ~hearth ~attachment_ids json
+                       |> Result.map (fun receipt -> Wire_board_mutation.Post_confirmed receipt))
+          ~refusal:(function 400 -> Some Wire_board_mutation.post_after_error | _ -> None)
+      in
+      say (Reply_board_create { modal_submission_id; result })
+  | Post_board_comment { post_id; content; parent_id; modal_submission_id } ->
+      let result = read (Wire_board_mutation.comment ~post_id ~content ~parent_id) in
+      say (Reply_board_comment { post_id; modal_submission_id; result })
+  | Post_board_vote { post_id; direction } ->
+      let result = read (Wire_board_mutation.vote ~target:(`Post post_id) ~direction) in
+      say (Reply_board_vote { post_id; result })
+  | Post_board_comment_vote { post_id; comment_id; direction } ->
+      let result = read (Wire_board_mutation.vote ~target:(`Comment comment_id) ~direction) in
+      say (Reply_board_vote { post_id; result })
   | Post_artifact_check { id; _ } ->
       let result = read Wire_artifacts.decode_artifact_check_reply in
       say (Reply_artifact_check { id; result })
@@ -358,12 +368,16 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_board_author { post_id; modal_submission_id; version; change } ->
       let result = read (Wire_board.decode_author_change version change) in
       say (Reply_board_author { post_id; modal_submission_id; result })
-  | Post_board_pin { pinned; _ } ->
-      from_screen
-        (if pinned then Say.make ~ko:"게시글 고정됨" ~en:"Post pinned"
-         else Say.make ~ko:"게시글 고정 해제됨" ~en:"Post unpinned")
+  | Post_board_pin { post_id; pinned } ->
+      let label =
+        if pinned then Say.make ~ko:"게시글 고정됨" ~en:"Post pinned"
+        else Say.make ~ko:"게시글 고정 해제됨" ~en:"Post unpinned"
+      in
+      let result = read (Wire_board_mutation.pin ~post_id ~pinned) in
+      say (Reply_action_ack { label; ack_scope = Ack_refresh_view; for_modal = None; result })
   | Post_board_delete { post_id; modal_submission_id } ->
-      say (Reply_board_delete { post_id; modal_submission_id; result = ack () })
+      let result = read (Wire_board_mutation.delete ~post_id) in
+      say (Reply_board_delete { post_id; modal_submission_id; result })
   | Post_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; _ } ->
       let result = read Wire_keeper_lifecycle.decode_keeper_lifecycle_reply in
       say (Reply_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; result })

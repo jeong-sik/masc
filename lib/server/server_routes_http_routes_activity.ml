@@ -278,8 +278,9 @@ let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~succes
   in
   let* args = json_upsert_string_field actor_field (String.trim agent_name) args in
   let* args = validate_tool_args ~tool_name args in
-  Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args
-  |> tool_result_answer ~success_status
+  let result = Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client tool_name args in
+  let status = if Tool_result.is_success result then success_status else `Bad_request in
+  Ok (status, activity_result_json_with_tool_result result)
 
 (* The route admits only an authenticated caller and runs inside its context,
    and [agent_name] is its principal's name. The credential decides the

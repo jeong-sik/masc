@@ -282,8 +282,10 @@ let board_post id : Wire_board.board_post =
 let board_form_reply commands result =
   match commands with
   | [Cmd.Http_post { req = Cmd.Post_board_comment { post_id; modal_submission_id; _ }; _ }] ->
+      let result = Result.map (fun () -> Wire_board_mutation.Published { id = "reply"; unresolved = [] }) result in
       Msg.Reply_board_comment { post_id; modal_submission_id; result }
   | [Cmd.Http_post { req = Cmd.Post_board_delete { post_id; modal_submission_id }; _ }] ->
+      let result = Result.map (fun () -> Wire_board_mutation.Deleted) result in
       Msg.Reply_board_delete { post_id; modal_submission_id; result }
   | _ -> Alcotest.fail "expected one Board form POST"
 
@@ -308,10 +310,18 @@ let check_replaced_board_form ~now ~kind ~input (first : Model.t) first_commands
            && Nav.equal_inline_action_kind visible kind
            && String.equal (Modal_form.modal_active_field_value modal) input
        | _ -> false);
-    let failed = deliver next replacement_commands (Error error) in
-    Alcotest.(check bool) "the replacement's own failure unlocks it for retry" true
+    let lost = deliver next replacement_commands (Error error) in
+    Alcotest.(check bool) "an unknown result leaves the matching draft editable with a warning" true
+      (match lost.inline_modal, lost.toast with
+       | Some modal, Some toast ->
+           not modal.submitting && Option.is_some modal.error && toast.level = Model.Toast_warning
+           && String.equal (Modal_form.modal_active_field_value modal) input
+       | _ -> false);
+    let refused = Msg.Http_error { status = 422; body = "cannot submit"; api_error = None } in
+    let failed = deliver next replacement_commands (Error refused) in
+    Alcotest.(check bool) "a definite refusal unlocks the replacement with the server error" true
       (match failed.inline_modal with
-       | Some modal -> not modal.submitting && modal.error = Some (Msg.http_error_detail error)
+       | Some modal -> not modal.submitting && modal.error = Some (Msg.http_error_detail refused)
        | None -> false);
     let succeeded = deliver next replacement_commands (Ok ()) in
     Alcotest.(check bool) "the replacement's own success closes it" true

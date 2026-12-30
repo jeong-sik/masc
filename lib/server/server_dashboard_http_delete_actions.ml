@@ -24,10 +24,6 @@ let invalid_request field =
   Printf.sprintf "invalid request: requires {\"%s\":\"...\"}" field
 ;;
 
-let respond_ok ~request reqd =
-  Http.Response.json_value ~compress:true ~request (`Assoc [ ("ok", `Bool true) ]) reqd
-;;
-
 let respond_error ?(status : Httpun.Status.t = `Bad_request) ~request reqd message =
   Http.Response.json_value ~status ~request
     (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
@@ -1614,23 +1610,23 @@ let add_delete_action_routes router =
              | None ->
                  respond_error ~request:req reqd (invalid_request "post_id")
              | Some post_id ->
-             (* [json_bool] folds "key absent" and "value unparseable" onto the
-                same default, and this default pins. {"pinned":"nope"} therefore
-                pinned the post while plainly meaning something else. Absence
-                still pins — that is the route's name — but a value the parser
-                cannot read is a client error. *)
-             match
-               (match Yojson.Safe.Util.member "pinned" json with
-                | `Null -> Ok true
-                | _ ->
-                  (match Safe_ops.json_bool_opt "pinned" json with
-                   | Some b -> Ok b
-                   | None -> Error ()))
-             with
-             | Error () -> respond_error ~request:req reqd (invalid_request "pinned")
+             (* Only omission selects the route's default. An explicit null,
+                a duplicate key or a string is not a pin request. *)
+             let values = match json with
+               | `Assoc fields -> List.filter_map
+                   (fun (key, value) -> if key = "pinned" then Some value else None) fields
+               | _ -> []
+             in
+             match (match values with
+               | [] -> Ok true
+               | [`Bool value] -> Ok value
+               | _ -> Error ()) with
+             | Error () -> respond_error ~request:req reqd "pinned must be a boolean"
              | Ok pinned ->
              match Board_dispatch.set_pinned ~post_id ~pinned with
-             | Ok () -> respond_ok ~request:req reqd
+             | Ok () ->
+                 Http.Response.json_value ~compress:true ~request:req
+                   (`Assoc [ "ok", `Bool true; "post_id", `String post_id; "pinned", `Bool pinned ]) reqd
              | Error err ->
                  respond_error ~status:`Not_found ~request:req reqd
                    (Board_tool.board_error_to_string err)

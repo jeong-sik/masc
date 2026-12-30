@@ -20,6 +20,7 @@
    test_wire_work_and_board)
  (libraries
   base64
+  masc.agent_core.digest
   masc.masc_compression
   bigstringaf
   decompress.de

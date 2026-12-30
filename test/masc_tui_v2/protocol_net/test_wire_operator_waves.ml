@@ -1325,9 +1325,71 @@ let test_study_observation () =
   Alcotest.(check bool) "unknown verdict is not graded" true
     (Result.is_error (observe "active" "submitted"))
 
+let test_board_receipts () =
+  let open Wire_board_mutation in
+  let receipt ?(ok = true) ?(state = "completed") ?(extra = []) tool_name data =
+    `Assoc [ "ok", `Bool ok;
+             "result", `Assoc ([ "disposition", `String state; "tool_name", `String tool_name;
+                                  "data", data ] @ extra) ] in
+  let digest text = `String (Agent_core_sha256.hex text) in
+  let saved fields = `Assoc ([ "id", `String "written"; "author", `String "dana";
+                                "unresolved", `List [ `String "nobody" ] ] @ fields) in
+  let confirmed = Ok (Published { id = "written"; unresolved = [ "nobody" ] }) in
+  let posting = post ~title:" Title " ~body:" Body " ~hearth:(Some "Ops")
+      ~attachment_ids:["one"; "two"; "one"] in
+  let posted text = saved [ "title", `String "Title"; "hearth", `String "ops";
+                             "body_sha256", digest text; "attachment_ids", `List [ `String "one"; `String "two" ] ] in
+  let tool = "masc_board_post" in
+  Alcotest.(check bool) "normalized title, digest, attachments and unresolved recipients" true
+    (posting (receipt tool (posted "Body")) = confirmed);
+  List.iter (fun body ->
+      Alcotest.(check bool) "draft needs the same completed post" true (Result.is_error (posting body)))
+    [ `Assoc [ "ok", `Bool true ]; receipt tool (posted "Other");
+      receipt ~ok:false tool (posted "Body"); receipt ~state:"deferred" tool (posted "Body") ];
+  let failure disposition data = receipt ~ok:false ~state:"failed"
+      ~extra:[ "effect_disposition", `String disposition ] tool data in
+  let committed = `Assoc [ "committed_post_id", `String "stored" ] in
+  Alcotest.(check bool) "only a proven commit survives a response error" true
+    (post_after_error (failure "proven_post_effect" committed)
+       = Ok (Post_confirmed (Committed_without_reply "stored"))
+     && post_after_error (failure "effect_outcome_unknown" `Null) = Ok Post_unconfirmed
+     && Result.is_error (post_after_error (failure "proven_pre_effect" `Null)));
+  let reply = comment ~post_id:"p" ~parent_id:(Some "reply-to") ~content:"comment" in
+  let replied target parent text =
+    receipt "masc_board_comment" (saved [ "post_id", `String target; "parent_id", parent;
+                                         "content_sha256", digest text ]) in
+  Alcotest.(check bool) "matching comment" true
+    (reply (replied "p" (`String "reply-to") "comment") = confirmed);
+  List.iter (fun body ->
+      Alcotest.(check bool) "reject a different post, parent or body" true (Result.is_error (reply body)))
+    [ replied "other" (`String "reply-to") "comment"; replied "p" `Null "comment";
+      replied "p" (`String "reply-to") "other" ];
+  let cast = vote ~target:(`Comment "c") ~direction:`Down in
+  let voted target direction changed =
+    let fields = [ "comment_id", `String target; "direction", `String direction; "changed", `Bool changed ] in
+    receipt "masc_board_comment_vote" (`String "arbitrary text")
+      ~extra:[ "metadata", `Assoc [ "vote", `Assoc fields ] ] in
+  Alcotest.(check bool) "ignore presentation text and distinguish duplicate votes" true
+    (cast (voted "c" "down" true) = Ok Recorded && cast (voted "c" "down" false) = Ok Already_voted
+     && Result.is_error (cast (voted "c" "up" true)) && Result.is_error (cast (voted "other" "down" true)));
+  let response id fields = `Assoc ([ "ok", `Bool true; "post_id", `String id ] @ fields) in
+  let pinned = pin ~post_id:"p" ~pinned:false in
+  Alcotest.(check bool) "pin requires matching state" true
+    (pinned (response "p" [ "pinned", `Bool false ]) = Ok ()
+     && Result.is_error (pinned (response "p" [ "pinned", `Bool true ])));
+  let removed id persistence applied = delete ~post_id:"p" (response id [
+      "persistence", `String persistence; "applied", `Bool applied ]) in
+  Alcotest.(check bool) "deletion application and persistence agree" true
+    (removed "p" "durable" true = Ok Deleted
+     && removed "p" "pending" true = Ok Persistence_pending
+     && removed "p" "decision_pending" false = Ok Decision_pending
+     && Result.is_error (removed "p" "decision_pending" true)
+     && Result.is_error (removed "other" "durable" true))
+
 let suites =
   [ ( "operator_waves"
-    , [ Alcotest.test_case "Feature Wave 4 Layer 1: Turn Flow, Memory OS snapshot, Checkpoints, Operator Note & AG-UI Retry/Progress" `Quick
+    , [ Alcotest.test_case "Board writes require their own receipts" `Quick test_board_receipts
+      ; Alcotest.test_case "Feature Wave 4 Layer 1: Turn Flow, Memory OS snapshot, Checkpoints, Operator Note & AG-UI Retry/Progress" `Quick
             test_wave4_layer1_wire_codecs
       ; Alcotest.test_case "Feature Wave 4 Layer 2: HITL Gate Policy/Rules/Modes/Retry/Recovery, Tool Quality, Waiting Inventory & Stateless MCP 2026-07-28" `Quick
             test_wave4_layer2_wire_codecs

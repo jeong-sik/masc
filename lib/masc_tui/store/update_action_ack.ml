@@ -89,7 +89,7 @@ let invalidate_reread_work_slot (work : Work_store.t) (cmd : Cmd.t) =
    | _ -> work)
   [@warning "-4"]
 
-let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
+let apply_with_level ~level ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
   match result with
   | Ok () ->
       let should_refresh =
@@ -146,7 +146,7 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
         else m.runtime
       in
       let next =
-        Model.with_toast ~now ~level:Model.Toast_success label
+        Model.with_toast ~now ~level label
           { m with nav; inline_modal; config; runtime }
       in
       let cmds =
@@ -179,20 +179,16 @@ let apply ~now ~label ~ack_scope ~for_modal result (m : Model.t) =
       in
       let toast_msg =
         match err with
-        | Msg.Transport (Health.Other_io _) -> label
-        | Msg.Transport
-            ( Health.Connect_refused
-            | Health.Timeout
-            | Health.Timeout_detail _
-            | Health.Http_status _
-            | Health.Stream_eof
-            | Health.Protocol_error _ )
-        | Msg.Workspace_mismatch _
-        | Msg.Http_error _
-        | Msg.Decode_error _ ->
+        | Msg.Transport (Health.Other_io _) when ack_scope = Msg.Ack_toast_only -> label
+        | Msg.Transport (Health.Connect_refused | Health.Timeout | Health.Timeout_detail _
+                        | Health.Http_status _ | Health.Stream_eof | Health.Protocol_error _
+                        | Health.Other_io _)
+        | Msg.Workspace_mismatch _ | Msg.Http_error _ | Msg.Decode_error _ ->
             Msg.http_error_summary err
       in
       (Model.with_toast ~now ~level:Model.Toast_error toast_msg next, cmds)
+
+let apply = apply_with_level ~level:Model.Toast_success
 
 let refused ~now ~for_modal ~reason (m : Model.t) =
   let detail = Chat_secrets.scrub_secrets_in_text reason |> Text_util.sanitize_single_line in
@@ -214,14 +210,53 @@ let submitted_modal ~modal_submission_id ~accept (m : Model.t) =
     then Some modal.kind
     else None)
 
+let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
+  match receipt with
+  | Published { unresolved = []; _ } -> Model.Toast_success, label
+  | Published { unresolved; _ } ->
+      let names = String.concat ", " unresolved |> Chat_secrets.scrub_secrets_in_text
+        |> Text_util.sanitize_single_line in
+      let notice = Say.make ~ko:("알림 대상 찾지 못함 · " ^ names)
+          ~en:("Unresolved recipients · " ^ names) in
+      Model.Toast_warning, Say.concat ~sep:" · " [ label; notice ]
+  | Committed_without_reply id ->
+      let id = Text_util.sanitize_single_line id in
+      Model.Toast_warning,
+      Say.make ~ko:("게시 후 응답 실패 · 다시 올리기 전에 글을 확인하세요 · " ^ id)
+        ~en:("Posted but reply failed · check before resubmitting · " ^ id)
+
 let board_create ~now ~modal_submission_id result m =
   let for_modal =
     submitted_modal ~modal_submission_id m ~accept:(fun kind ->
       Nav.equal_inline_action_kind kind Nav.Board_new_post
       || Nav.equal_inline_action_kind kind Nav.Board_goal_proposal)
   in
-  apply ~now ~label:(Say.make ~ko:"게시글 작성 완료" ~en:"Board post created")
-    ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal result m
+  let label = Say.make ~ko:"게시글 작성" ~en:"Board post" in
+  let ack_scope = Msg.Ack_close_modal_and_refresh in
+  let unconfirmed (next : Model.t) cmds =
+    let notice = Say.make ~ko:"게시 결과 미확인 · 다시 올리기 전에 게시판을 확인하세요"
+        ~en:"Publication unconfirmed · check the board before resubmitting" in
+    let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+      if ack_matches_modal ~for_modal modal then
+        { modal with submitting = false; error = Some (Say.resolve next.lang notice) }
+      else modal) next.inline_modal in
+    Model.with_toast ~now ~level:Model.Toast_warning notice { next with inline_modal }, cmds
+  in
+  match result with
+  | Ok (Masc_tui_protocol.Wire_board_mutation.Post_confirmed receipt) ->
+      let level, label = publication_notice
+          (Say.make ~ko:"게시글 작성 완료" ~en:"Board post created") receipt in
+      apply_with_level ~level ~now ~label ~ack_scope ~for_modal (Ok ()) m
+  | Ok Post_unconfirmed -> unconfirmed m []
+  | Error err ->
+      (match Msg.write_outcome err with
+       | Msg.Write_refused -> apply ~now ~label ~ack_scope ~for_modal (Error err) m
+       | Msg.Write_unknown ->
+           let next, cmds =
+             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+               ~context:label err m
+           in
+           unconfirmed next cmds)
 
 let numbered_mcp ~now ~modal_submission_id ~kind ~label result m =
   let for_modal =

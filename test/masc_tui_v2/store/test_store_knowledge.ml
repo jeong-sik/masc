@@ -1178,9 +1178,23 @@ let test_board_closes_during_reply () =
       epoch = posted.epoch; reply = board_form_reply post_cmds (Error error) })
   in
   let check_comments = Alcotest.(check (list (triple string (option string) string))) in
-  let reason = Msg.Decode_error "generic refusal" in
+  let reason = Msg.Decode_error "unusable confirmation" in
   let declined, reads = reject posted reason in
-  Alcotest.(check (list string)) "a refused reply reads its own post once"
+  let warned (m : Model.t) =
+    Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) m.toast in
+  Alcotest.(check bool) "decoding an unreadable reply warns that the comment is unconfirmed" true
+    (warned declined);
+  let unconfirmed =
+    match declined.toast with
+    | Some toast -> Say.resolve declined.lang toast.message
+    | None -> Alcotest.fail "missing unconfirmed comment warning"
+  in
+  let unknown_post, _ = Update.step ~now:t2 posted (Msg.Http_reply {
+    epoch = posted.epoch;
+    reply = Msg.Reply_board_create { modal_submission_id = 0;
+      result = Ok Wire_board_mutation.Post_unconfirmed } }) in
+  Alcotest.(check bool) "a server-reported unknown publication is a warning" true (warned unknown_post);
+  Alcotest.(check (list string)) "an unconfirmed comment reads its own post once"
     [closed.id] (thread_reads reads);
   check_comments "the failed send is never replayed" [] (comments reads);
   let impatient, during = send declined in
@@ -1194,6 +1208,7 @@ let test_board_closes_during_reply () =
         ~post_id:closed.id ~read:prior_read posted.knowledge }
   in
   let lost, follow_up = reject already_reading (Msg.Transport (Health.Other_io "lost response")) in
+  Alcotest.(check bool) "a lost response warns that the comment is unconfirmed" true (warned lost);
   Alcotest.(check (list string)) "the earlier read cannot stand in for a later write"
     [closed.id] (thread_reads follow_up);
   check_comments "a lost response does not replay the write" [] (comments follow_up);
@@ -1228,8 +1243,8 @@ let test_board_closes_during_reply () =
        Alcotest.(check bool) "the same draft can be edited" false modal.submitting;
        Alcotest.(check string) "the draft survives the read" "ok"
          (Modal_form.modal_field_value ~key:"content" modal);
-       Alcotest.(check (option string)) "the last failure survives the read"
-         (Some (Msg.http_error_detail reason)) modal.error);
+       Alcotest.(check (option string)) "the warning survives the read even after the toast changes"
+         (Some unconfirmed) modal.error);
   let checking, check_cmds = send now_closed in
   check_comments "Enter while closed does not write" [] (comments check_cmds);
   Alcotest.(check (list string)) "Enter checks for reopening" [closed.id] (thread_reads check_cmds);
@@ -1570,7 +1585,7 @@ let test_uncached_knowledge_jumps () =
       (Msg.Http_reply
          {
            epoch = shown.epoch;
-           reply = Msg.Reply_board_vote { post_id = "post-far"; result = Ok () };
+           reply = Msg.Reply_board_vote { post_id = "post-far"; result = Ok Wire_board_mutation.Recorded };
          })
   in
   Alcotest.(check (list string)) "Reply_board_vote refetches the uncached target thread"
@@ -1591,12 +1606,26 @@ let test_uncached_knowledge_jumps () =
   in
   Alcotest.(check bool) "Enter zooms an uncached target once loaded even before the feed loads" true
     zoomed_absent.nav.zoomed;
+  let pending outcome =
+    let reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok outcome } in
+    let after, cmds = Update.step ~now:t0 zoomed_absent (Msg.Http_reply { epoch = zoomed_absent.epoch; reply }) in
+    Alcotest.(check bool) "pending receipts warn without repeating a delete" true
+      (Option.exists (fun (t : Model.toast) -> t.level = Model.Toast_warning) after.toast &&
+       not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds));
+    after
+  in
+  let undecided = pending Wire_board_mutation.Decision_pending in
+  Alcotest.(check bool) "an undecided deletion keeps the visible thread" true
+    (undecided.nav.zoomed && Knowledge_state.targets_post ~post_id:"post-far" undecided.knowledge);
+  let applied = pending Wire_board_mutation.Persistence_pending in
+  Alcotest.(check bool) "an applied deletion removes the thread while persistence is pending" true
+    (not applied.nav.zoomed && Option.is_none applied.knowledge.active_thread_target);
   let deleted_absent, _ =
     Update.step ~now:t0 zoomed_absent
       (Msg.Http_reply
          {
            epoch = zoomed_absent.epoch;
-           reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok () };
+           reply = Msg.Reply_board_delete { post_id = "post-far"; modal_submission_id = 1; result = Ok Wire_board_mutation.Deleted };
          })
   in
   Alcotest.(check bool) "Reply_board_delete unzooms and clears the deleted uncached target" true

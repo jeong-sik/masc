@@ -74,6 +74,15 @@ let require_string_value json key expected =
   then Ok ()
   else Error (Printf.sprintf "unexpected value for %S" key)
 
+let completed_tool_result ~tool_name json =
+  let* () = require_write_ok json in
+  let* result = required_object_field json "result" in
+  let* () = require_string_value result "tool_name" tool_name in
+  let* () = require_string_value result "disposition" "completed" in
+  if has_field result "error" || has_field result "failure_class" || has_field result "effect_disposition"
+  then Error "tool completion contradicts a reported failure"
+  else Ok result
+
 let required_string_list json key =
   let* items = required_list_field json key in
   decode_list key

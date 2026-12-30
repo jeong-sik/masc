@@ -269,19 +269,29 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
   in
   next, reads @ commands
 
-let comment ~now ~post_id ~modal_submission_id result m =
-  let settled =
-    settle_if_pending Comment ~post_id ~modal_submission_id
-      (Result.map_error Msg.http_error_detail result) m
-  in
-  let m = Option.value ~default:m settled in
+let comment ~now ~post_id ~modal_submission_id result (m : Model.t) =
   match result with
-  | Ok () ->
-      let next = Model.with_toast ~now ~level:Model.Toast_success
-          (Say.make ~ko:"댓글이 등록되었습니다" ~en:"Comment posted") m in
+  | Ok receipt ->
+      let m = settle_form Comment ~post_id ~modal_submission_id (Ok ()) m in
+      let level, notice = Update_action_ack.publication_notice
+          (Say.make ~ko:"댓글이 등록되었습니다" ~en:"Comment posted") receipt in
+      let next = Model.with_toast ~now ~level notice m in
       next, [refresh_thread ~post_id next; refresh_feed next]
   | Error err ->
-      let failure = failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m in
+      let level, notice, detail =
+        match Msg.write_outcome err with
+        | Msg.Write_refused -> Model.Toast_error, Msg.http_error_summary err, Msg.http_error_detail err
+        | Msg.Write_unknown ->
+            let notice = Say.make ~ko:"댓글 등록 미확인 · 다시 보내기 전에 댓글을 확인하세요"
+                ~en:"Comment unconfirmed · check the thread before resubmitting" in
+            Model.Toast_warning, notice, Say.resolve m.lang notice
+      in
+      let settled = settle_if_pending Comment ~post_id ~modal_submission_id (Error detail) m in
+      let next, cmds =
+        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+          ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err (Option.value ~default:m settled)
+      in
+      let failure = Model.with_toast ~now ~level notice next, cmds in
       (* A generic refusal cannot tell us whether the post has closed.
          Only the current submission can request a read for its draft. *)
       match settled, err with
@@ -292,16 +302,28 @@ let comment ~now ~post_id ~modal_submission_id result m =
 
 let vote ~now ~post_id result m =
   match result with
-  | Ok () ->
-      let next = Model.with_toast ~now ~level:Model.Toast_success
-          (Say.make ~ko:"투표가 반영되었습니다" ~en:"Vote recorded") m in
+  | Ok outcome ->
+      let level, notice =
+        match outcome with
+        | Wire_board_mutation.Recorded ->
+            Model.Toast_success, Say.make ~ko:"투표가 반영되었습니다" ~en:"Vote recorded"
+        | Already_voted ->
+            Model.Toast_info, Say.make ~ko:"이미 같은 방향으로 투표했습니다" ~en:"Already voted this way"
+      in
+      let next = Model.with_toast ~now ~level notice m in
       let thread = if viewing_post ~post_id next then [refresh_thread ~post_id next] else [] in
       next, refresh_feed next :: thread
   | Error err -> failed ~now ~context:(Say.make ~ko:"Board 투표" ~en:"Board vote") err m
 
 let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
   match result with
-  | Ok () ->
+  | Ok Wire_board_mutation.Decision_pending ->
+      let notice = Say.make ~ko:"삭제 결정 대기 · 다시 요청하기 전에 게시판을 확인하세요"
+          ~en:"Deletion pending · check the board before resubmitting" in
+      let next = settle_form Delete ~post_id ~modal_submission_id (Ok ()) m
+          |> Model.with_toast ~now ~level:Model.Toast_warning notice in
+      read_visible_post ~after_write:true ~now ~post_id (next, [refresh_feed next])
+  | Ok ((Deleted | Persistence_pending) as outcome) ->
       let nav, knowledge =
         if viewing_post ~post_id m then
           { m.nav with zoomed = false; pre_zoom_pane_index = None; pane_index = 0 },
@@ -313,12 +335,33 @@ let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
           { knowledge with active_thread = Observed.absent; active_thread_target = None }
         else knowledge
       in
+      let level, notice =
+        if outcome = Wire_board_mutation.Deleted then
+          Model.Toast_success, Say.make ~ko:"게시글이 삭제되었습니다" ~en:"Board post deleted"
+        else
+          Model.Toast_warning, Say.make ~ko:"게시글 삭제 반영 · 디스크 기록 대기"
+            ~en:"Post removed · persistence pending"
+      in
       let next =
         settle_form Delete ~post_id ~modal_submission_id (Ok ()) { m with nav; knowledge }
-        |> Model.with_toast ~now ~level:Model.Toast_success
-             (Say.make ~ko:"게시글이 삭제되었습니다" ~en:"Board post deleted")
+        |> Model.with_toast ~now ~level notice
       in
       next, [refresh_feed next]
   | Error err ->
-      settle_form Delete ~post_id ~modal_submission_id (Error (Msg.http_error_detail err)) m
-      |> failed ~now ~context:(Say.make ~ko:"게시글 삭제" ~en:"Delete board post") err
+      let context = Say.make ~ko:"게시글 삭제" ~en:"Delete board post" in
+      match Msg.write_outcome err with
+      | Msg.Write_refused ->
+          settle_form Delete ~post_id ~modal_submission_id (Error (Msg.http_error_detail err)) m
+          |> failed ~now ~context err
+      | Msg.Write_unknown ->
+          let notice = Say.make ~ko:"게시글 삭제 미확인 · 다시 요청하기 전에 게시판을 확인하세요"
+              ~en:"Deletion unconfirmed · check the board before resubmitting" in
+          let settled = settle_if_pending Delete ~post_id ~modal_submission_id
+              (Error (Say.resolve m.lang notice)) m in
+          let next, cmds = Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+              ~context err (Option.value settled ~default:m) in
+          let next = Model.with_toast ~now ~level:Model.Toast_warning notice next in
+          match settled with
+          | None -> next, cmds
+          | Some _ ->
+              read_visible_post ~after_write:true ~now ~post_id (next, refresh_feed next :: cmds)

@@ -1282,6 +1282,8 @@ let board_submission_id cmds =
   | _ -> fail "expected one Board POST"
 
 let board_reply (m : Model.t) modal_submission_id result =
+  let result = Result.map (fun () ->
+    Wire_board_mutation.Post_confirmed (Published { id = "post"; unresolved = [] })) result in
   Update.step ~now:t0 m
     (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_board_create { modal_submission_id; result } })
 

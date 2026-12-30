@@ -529,6 +529,8 @@ let check_first_credential ~post ~read ~body ~key =
   let other = "synthetic-competing-owner-key" in
   let post ?(conflict="credential_exists") body =
     let status,response = post body in
+    check bool "response headers and body omit both credential values" false
+      (List.exists (String_util.contains_substring response) [key;other]);
     if status = 409 then (
       let json = Yojson.Safe.from_string (response_body response) in
       check string "reason for the conflict" conflict Yojson.Safe.Util.(json |> member "code" |> to_string));
@@ -592,9 +594,8 @@ let test_personal_http_method_and_csrf () =
                     ~connection:(List.hd declaration.webhooks) in
                   let request meth headers =
                     let status,response = credential_request router ~meth ~headers ~body in
-                    let rec contains offset = offset + String.length key <= String.length response &&
-                      (String.sub response offset (String.length key) = key || contains (offset+1)) in
-                    check bool "HTTP response never echoes the submitted key" false (contains 0);
+                    check bool "HTTP response never echoes the submitted key" false
+                      (String_util.contains_substring response key);
                     status in
                   let no_grant label =
                     check bool label true (Result.is_error (read ()));
@@ -624,9 +625,8 @@ let test_personal_http_method_and_csrf () =
                     http_request router ~meth:"GET" ~path:"/api/v1/keepers/maker/webhooks"
                       ~headers:(Masc_test_rbac_fixture.worker_headers accounts) ~body:"" in
                   check int "owner can inspect their Keeper's webhook status" 200 owner_get_status;
-                  let rec response_contains offset = offset + String.length key <= String.length owner_get_response &&
-                    (String.sub owner_get_response offset (String.length key) = key || response_contains (offset+1)) in
-                  check bool "GET /webhooks never exposes key bytes" false (response_contains 0)))))))))
+                  check bool "GET /webhooks never exposes key bytes" false
+                    (String_util.contains_substring owner_get_response key)))))))))
 
 (* A poke names the binding's owner from the installation's attached run, so
    the HTTP test below attaches its declarations. Declaration parsing,
@@ -762,11 +762,7 @@ let test_installation_http_provision_and_inventory () =
                     "expected_source_revision", `String (Agent_core_sha256.to_hex declaration.source_revision);
                     "key", `String key;
                   ]) in
-                  let contains_key response =
-                    let rec loop offset = offset + String.length key <= String.length response &&
-                      (String.sub response offset (String.length key) = key || loop (offset + 1)) in
-                    loop 0
-                  in
+                  let contains_key response = String_util.contains_substring response key in
                   let worker_list_status, _ =
                     http_request router ~meth:"GET" ~path:"/api/v1/lane-addons/webhooks?installation_id=installation"
                       ~headers:(Masc_test_rbac_fixture.worker_headers accounts) ~body:"" in

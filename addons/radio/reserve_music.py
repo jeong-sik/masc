@@ -6,7 +6,7 @@ can take it, and only paired with an already approved and aired recording.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import json
 import logging
@@ -112,41 +112,48 @@ class Recording:
     script: str
     revision: int
     channel: str | None
+    # Who plays the same recording, says Apple Music or Spotify. A link made since does not change the take.
+    catalogue_artists: tuple[str, ...] = field(default=(), compare=False)
 
 
 _UPLOAD_LABEL = (
     r"(?:official(?:\s+(?:hd|music|lyrics?))?\s+video|"
     r"(?:official\s+)?(?:audio|music\s+video|lyrics?(?:\s+video)?|m/?v|visuali[sz]er))"
 )
-_BRACKETED_UPLOAD_LABEL = re.compile(rf"\(\s*{_UPLOAD_LABEL}\s*\)|\[\s*{_UPLOAD_LABEL}\s*\]", re.I)
-_UPLOAD_TAIL = re.compile(rf"(?:(?:\s+[-–—|]\s*|\s+|^){_UPLOAD_LABEL})+\s*$", re.I)
+# Only what an upload says of itself after the song's name: in brackets, behind a
+# separator, as "official video", or "lyrics" behind a closed bracket. The same
+# words elsewhere, as in "Audio" or "Live Audio", can be the name itself.
+_UPLOAD_ENDING = re.compile(
+    rf"(?:(?:^|\s+)(?:\(\s*{_UPLOAD_LABEL}\s*\)|\[\s*{_UPLOAD_LABEL}\s*\]|official\s+(?:(?:hd|music|lyrics?)\s+)?video)"
+    rf"|\s+[-–—|]\s*{_UPLOAD_LABEL}|(?<=[)\]])\s+lyrics)+\s*$", re.I)
+
+
+def _name(value: str) -> str:
+    return " ".join(value.split()).casefold()
 
 
 def _introduction_credit(song: Recording, plan: Policy | None) -> Credit | None:
+    """The names that the station may say of a song. None if nothing says who plays it."""
     match = f"{song.artist} - {song.title}"
     credit = plan.credits.get(song.track_id) if plan else None
     if credit and credit.match == match:
         return credit
     artist, title = song.artist, song.title
-    channel = " ".join((song.channel or "").split()).casefold()
-    if channel and " ".join(artist.split()).casefold() == channel:
-        return None
     if song.source == TrackSource.YOUTUBE:
         # Some uploaders append a promotion after a disclosure marker. In the
         # artist prefix of that format, the Japanese quotation is the song name.
-        artist, promotion, _ = artist.partition("▼")
-        if promotion:
-            artist = re.sub(r"\s*「[^」]+」\s*$", "", artist)
-        title = title.partition("▼")[0]
-        artist = _UPLOAD_TAIL.sub("", _BRACKETED_UPLOAD_LABEL.sub("", artist))
-        title = _UPLOAD_TAIL.sub("", _BRACKETED_UPLOAD_LABEL.sub("", title))
+        artist = re.sub(r"\s*「[^」]+」\s*▼[^▼]+▼.+$", "", artist)
+        title = _UPLOAD_ENDING.sub("", title)
     try:
         artist = spoken(speech_label(artist), 120)
         title = spoken(speech_label(title, maximum=180), 180)
     except ValueError:
         return None
-    if channel and artist.casefold() == channel:
-        return None
+    # A search puts the channel where an upload names no artist. That is the
+    # artist's own channel only if a catalogue credits this recording to it.
+    if song.channel and _name(song.channel) in (_name(song.artist), _name(artist)):
+        if _name(song.channel) not in map(_name, song.catalogue_artists):
+            return None
     return Credit(match, artist, title, note="")
 
 
@@ -176,14 +183,17 @@ class Inventory:
     held: int
     too_short: int
     unavailable: int
+    missing_introduction_credit: int
 
     def counts(self, minimum: int) -> dict:
         return {
             "min_seconds": minimum,
-            "reviewed_and_aired": self.held + self.too_short + self.unavailable + len(self.available),
+            "reviewed_and_aired": (self.held + self.too_short + self.unavailable
+                                  + self.missing_introduction_credit + len(self.available)),
             "held": self.held,
             "too_short": self.too_short,
             "unavailable_source": self.unavailable,
+            "missing_introduction_credit": self.missing_introduction_credit,
             "available": len(self.available),
         }
 
@@ -208,7 +218,12 @@ def _approved(store, channel, before, script=None):
     # A search hit, a review receipt or a partially played song alone is insufficient.
     rows = store.db.execute("""
         SELECT t.id, t.source, t.artist, t.title, t.seconds, s.started_at,
-               s.text, c.script_id, c.revision, t.channel
+               s.text, c.script_id, c.revision, t.channel,
+               (SELECT json_group_array(o.artist)
+                FROM recording_links mine
+                JOIN recording_links other ON other.recording_key=mine.recording_key
+                JOIN tracks o ON o.id=other.track_id
+                WHERE mine.track_id=t.id AND o.id<>t.id AND o.source IN ('apple_music','spotify'))
         FROM radio_scripts c
         JOIN radio_script_versions v USING (script_id, revision)
         JOIN track_intros i ON i.track_segment_id=c.track_segment_id AND i.intro_segment_id=c.voice_segment_id
@@ -229,7 +244,8 @@ def _approved(store, channel, before, script=None):
           AND json_extract(v.copy_json,'$.listen_for') IS s.text
         ORDER BY s.started_at DESC""", (channel, script, script, before))
     for row in rows:
-        yield Recording(*row)
+        *take, artists = row
+        yield Recording(*take, tuple(json.loads(artists)))
 
 
 class MusicReserve:
@@ -394,11 +410,12 @@ class MusicReserve:
         long_enough = {k: song for k, song in free.items() if song.seconds >= minimum}
         if plan is None:
             plan = self.current_policy()
-        playable = self._playable(air, {k for k, song in long_enough.items()
-                                        if _introduction_credit(song, plan) is not None})
+        credited = {k for k, song in long_enough.items()
+                    if _introduction_credit(song, plan) is not None}
+        playable = self._playable(air, credited)
         return Inventory({k: song for k, song in long_enough.items() if k in playable},
                          len(reviewed) - len(free), len(free) - len(long_enough),
-                         len(long_enough) - len(playable))
+                         len(credited) - len(playable), len(long_enough) - len(credited))
 
     def needs_no_presenter(self, air, channel: str, now: float) -> set[str]:
         """The songs that may play with the station's own introduction, whenever rotation allows it."""

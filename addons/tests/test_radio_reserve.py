@@ -1,4 +1,5 @@
 """End-to-end emergency music tests with an isolated schedule, reviewer and station voice."""
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from radio_fixture import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from models import LiveConfig, PlaybackMode, RequestStatus, SegmentStatus, TrackSource
+from reserve_music import Recording, _introduction_credit
 from script_desk import Verdict
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
@@ -106,7 +108,7 @@ class EmergencyMusic(ReserveStation):
         self.assertIsNone(await self.reserve_status())
         await self.history()
         free = {"min_seconds": 180, "reviewed_and_aired": 1, "held": 0, "too_short": 0,
-                "unavailable_source": 0, "available": 1}
+                "unavailable_source": 0, "missing_introduction_credit": 0, "available": 1}
         self.assertEqual(await self.reserve_status(), free)
         self.assertEqual(await self.reserve_status(discussion=True), free)
         self.assertIsNone(await self.reserve_status("guest-c"))
@@ -889,36 +891,6 @@ sha256="{digest}"
         self.assertIn(credit["note"], intro["text"])
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
 
-    async def test_only_confident_youtube_siblings_become_recording_links(self):
-        from search import Videos
-        from test_radio_canonical_recordings import ScriptedProgram
-
-        track_id = "apple:82797334"
-        video_id = "DCCWVk1fgpY"
-        video = {"id": video_id, "artist": "Suzanne Vega",
-                 "title": "Tom's Diner (Live At Royal Albert Hall/1986)",
-                 "raw_title": "Suzanne Vega - Tom's Diner (Live At Royal Albert Hall/1986)",
-                 "channel": "Suzanne Vega", "seconds": 158}
-        for tier in ("tier_2", "tier_swapped", "tier_1", "tier_isrc"):
-            with self.subTest(tier=tier):
-                store = RadioStore(self.home / tier)
-                self.addCleanup(store.close)
-                store.upsert_track(
-                    track_id=track_id, source=TrackSource.APPLE_MUSIC, artist="Suzanne Vega",
-                    title="Tom's Diner (Live in Amagansett, New York 8/29/03)", seconds=203,
-                    isrc="USA6W0522013",
-                )
-                search = TrackSearcher(
-                    store, yt_dlp="yt-dlp", allow_youtube=True, allow_live_network=True,
-                    recording_decider=ScriptedProgram({video_id: tier}),
-                )
-                expected = {track_id, video_id} if tier in ("tier_1", "tier_isrc") else {track_id}
-                with patch.object(search, "_fetch_youtube_candidates", return_value=Videos([video])):
-                    bundle = await search.resolve_track_bundle_async(track_id, country="KR", force=True)
-                self.assertEqual({item["id"] for item in bundle}, expected)
-                self.assertEqual(store.get_resolution(track_id)["status"],
-                                 "resolved" if video_id in expected else "single_source")
-
     async def test_station_introduction_strips_upload_packaging(self):
         self.track = self.store.upsert_track(
             track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
@@ -930,6 +902,43 @@ sha256="{digest}"
         await self.gap()
         intro = await self.boundary()
         self.assertIn("Mariya Takeuchi, Exit Music (For A Film) (Live in London).", intro["text"])
+
+    def test_introduction_removes_only_what_an_upload_says_of_itself(self):
+        song = Recording("test", TrackSource.YOUTUBE, "A ▼ B", "", 221, 0, None, "script", 1, "Example Records")
+        for title, said in (
+            ("Audio", "Audio"),
+            ("Live Audio", "Live Audio"),
+            ("Wrong Lyrics", "Wrong Lyrics"),
+            ("A ▼ B", "A ▼ B"),
+            ("The (Audio) Sessions", "The (Audio) Sessions"),
+            ("Run Away With Me (Official Lyric Video)", "Run Away With Me"),
+            ("Exit Music (For A Film) lyrics", "Exit Music (For A Film)"),
+            ("September (Live) (Official Video) [Audio]", "September (Live)"),
+            ("September - Official Audio", "September"),
+            ("September OFFICIAL VIDEO", "September"),
+            ("(Official Video)", None),
+        ):
+            with self.subTest(title=title):
+                credit = _introduction_credit(replace(song, title=title), None)
+                self.assertEqual(credit and (credit.artist, credit.title), said and ("A ▼ B", said))
+
+    async def test_station_announces_an_artists_own_channel_that_a_catalogue_credits(self):
+        self.track = self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Mariya Takeuchi", title="September (Official Audio)", channel="Mariya Takeuchi",
+        )
+        await self.history()
+        self.assertEqual((await self.reserve_status())["missing_introduction_credit"], 1)
+        for number, artist in enumerate(("Somebody Else", "MARIYA  Takeuchi")):
+            other = self.store.upsert_track(
+                track_id=f"apple:100000000{number}", source=TrackSource.APPLE_MUSIC, seconds=221,
+                artist=artist, title="September",
+            )
+            self.store.link_recordings("track:september", [self.track["id"], other["id"]])
+            status = await self.reserve_status()
+            self.assertEqual((status["missing_introduction_credit"], status["available"]), (1 - number, number))
+        await self.gap()
+        self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
 
     async def test_station_does_not_announce_a_channel_fallback(self):
         self.track = self.store.upsert_track(

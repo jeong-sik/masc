@@ -104,6 +104,11 @@ let judged ~without ~preferred reference songs =
    with the [preferred] code is taken. *)
 let same ?(without = []) ?preferred reference songs = Option.map fst (judged ~without ~preferred reference songs)
 
+(* The same, unless only the core of a name or a swapped credit speaks for it. *)
+let surely_same ~without ~preferred reference songs = match judged ~without ~preferred reference songs with
+  | Some (found, (Tier_isrc | Tier_1)) -> Some found
+  | Some (_, (Tier_swapped | Tier_2)) | None -> None
+
 (* A search under one name after another, until a song surely is the recording.
    When none is, the best of all songs that were found has to do. *)
 type hunt = {
@@ -118,10 +123,7 @@ let step trouble ?(without = []) ~preferred reference hunt name = match hunt.sur
   | Some _ -> hunt
   | None ->
     let songs = heard trouble (hunt.ask name) in
-    let sure = match judged ~without ~preferred reference songs with
-      | Some (found, (Tier_isrc | Tier_1)) -> Some found
-      | Some (_, (Tier_swapped | Tier_2)) | None -> None in
-    { hunt with seen = hunt.seen @ songs; sure }
+    { hunt with seen = hunt.seen @ songs; sure = surely_same ~without ~preferred reference songs }
 
 let caught ?without ?preferred reference hunt = match hunt.sure with
   | Some _ as sure -> sure
@@ -223,7 +225,8 @@ let of_a_song trouble ~apple ~spotify ~videos ~country ~unavailable (reference :
         (Option.to_list on_apple @ Option.to_list on_spotify) in
   let video = Option.bind videos (fun find ->
     let name = String.concat " " [ reference.artist; reference.title; "Topic" ] in
-    same ~without:unavailable reference (heard trouble (find name))) in
+    (* Uploads have no code, and another live take can share the core of a name. *)
+    surely_same ~without:unavailable ~preferred:None reference (heard trouble (find name))) in
   by_code @ Option.to_list video
 
 type linked = {

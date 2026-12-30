@@ -2755,9 +2755,14 @@ For a configured channel, the presenter, newsroom and operator can read
 `radio_status.channel.music_reserve`. The assigned reviewer sees the same
 counts on the current song script. Each past approved and completed catalog
 ID counts once in `reviewed_and_aired`. The desk checks holds (rotation,
-reservations and station masters), minimum duration and playback sources
-in that order. The resulting `available` count precedes the separate check
-that the song and its new introduction fit the next opening.
+reservations and station masters), minimum duration, the names to announce
+and playback sources in that order. The resulting `available` count precedes
+the separate check that the song and its new introduction fit the next opening.
+
+`missing_introduction_credit` counts the songs left out because the station
+cannot tell who plays them. A video whose artist is only the name of its channel
+is one, unless a linked Apple Music or Spotify recording credits the same artist.
+An entry in `credits` brings such a song back.
 
 To invite a music curator when the supply runs out, optionally add
 `"curator": "music-editor"` to this file. Use the handle of a member of

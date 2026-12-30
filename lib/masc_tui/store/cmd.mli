@@ -489,14 +489,14 @@ type post_request =
   | Post_keeper_lifecycle of {
       keeper : string;
       op : Wire_keeper_lifecycle.keeper_lifecycle_op;
-      expected_workspace : (string * string) option;
+      expected_workspace : Wire_common.expected_workspace;
       req_seq : int;
       modal_submission_id : int option;
     }
   | Post_keeper_purge of {
       submission_id : int;
       keeper : string;
-      expected_workspace : string * string;
+      expected_workspace : Wire_common.expected_workspace;
     }
   | Post_lane_addon_attach of {
       manifest_path : string;

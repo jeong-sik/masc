@@ -3898,10 +3898,9 @@ let test_keeper_turns_preview_roundtrip () =
    server's workspace precondition validation and Resume_owner parser. *)
 let test_keeper_lifecycle_directive_roundtrip () =
   with_workspace @@ fun config expected_workspace ->
-  let ws_pair = (expected_workspace.base_path, expected_workspace.masc_root) in
   let resume_body =
     Wire_keeper_lifecycle.encode_keeper_lifecycle_body
-      ~expected_workspace:ws_pair
+      ~expected_workspace
       (Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = "op-rt-resume-1" })
   in
   (match Workspace.validate_expected_workspace ~config resume_body with
@@ -3922,7 +3921,7 @@ let test_keeper_lifecycle_directive_roundtrip () =
   List.iter
     (fun (label, op) ->
       let body =
-        Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:ws_pair op
+        Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace op
       in
       match Workspace.validate_expected_workspace ~config body with
       | Error _ ->
@@ -3942,16 +3941,33 @@ let test_keeper_lifecycle_directive_roundtrip () =
       ("wakeup", Wire_keeper_lifecycle.Keeper_wakeup);
       ("pause", Wire_keeper_lifecycle.Keeper_pause);
     ];
-  (* Mismatched workspace precondition is rejected by server *)
-  let wrong_ws_pair = ("/nonexistent/other", "/nonexistent/other/.masc") in
-  let bad_body =
-    Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:wrong_ws_pair
-      Wire_keeper_lifecycle.Keeper_wakeup
+  let other : Wire_common.expected_workspace =
+    { base_path = expected_workspace.base_path; masc_root = "/nonexistent/other/.masc" }
   in
-  Alcotest.(check bool) "mismatched expected_workspace rejected" true
-    (match Workspace.validate_expected_workspace ~config bad_body with
-    | Error Workspace.Workspace_precondition_failed -> true
-    | Error Workspace.Invalid_workspace_precondition | Ok _ -> false)
+  let open Wire_keeper_lifecycle in
+  List.iter (fun op ->
+    let body expected_workspace = encode_keeper_lifecycle_body ~expected_workspace op in
+    let label = action_name op in
+    Alcotest.(check bool) (label ^ " refuses a different MASC root") true
+      (match Workspace.validate_expected_workspace ~config (body other) with
+       | Error Workspace.Workspace_precondition_failed -> true
+       | Error Workspace.Invalid_workspace_precondition | Ok _ -> false);
+    match Workspace.validate_expected_workspace ~config (body expected_workspace) with
+    | Error _ -> Alcotest.fail ("expected workspace rejected for " ^ label)
+    | Ok validated ->
+        Alcotest.(check bool) (label ^ " consumes the condition before forwarding") false
+          (List.mem "expected_workspace" (Yojson.Safe.Util.keys validated));
+        (match op with
+         | Keeper_clear { reason; preserve_system_prompt } ->
+             Alcotest.(check bool) "the preservation flag and reason survive" true
+               Yojson.Safe.Util.(member "reason" validated = `String reason
+                                  && member "preserve_system_prompt" validated = `Bool preserve_system_prompt)
+         | Keeper_boot | Keeper_up | Keeper_reset | Keeper_shutdown ->
+             Alcotest.(check bool) "no additional options" true (validated = `Assoc [])
+         | Keeper_pause | Keeper_resume _ | Keeper_wakeup -> ()))
+    [ Keeper_boot; Keeper_up; Keeper_reset; Keeper_shutdown; Keeper_wakeup; Keeper_pause;
+      Keeper_resume { operator_operation_id = "op-rt-resume-1" };
+      Keeper_clear { reason = "clear"; preserve_system_prompt = true } ]
 
 (* Settings tui.* enum parity: every canonical TUI enum list matches the
    server's Board_dispatch / Tui_preference parsers and wire codecs 1:1 so

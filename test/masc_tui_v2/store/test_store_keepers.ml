@@ -965,27 +965,29 @@ let test_candle_ledger_failures_preserve_only_observed_data () =
 
 let test_keeper_lifecycle_and_addon_crud_requests () =
   (* 1. Exact wire paths and JSON bodies for Keeper Lifecycle & Lane-Addon CRUD *)
-  let ws_pair = ("/repo", "/repo/.masc") in
+  let expected_workspace : Wire_common.expected_workspace =
+    { base_path = "/repo"; masc_root = "/repo/.masc" } in
   let boot_req =
     Cmd.Post_keeper_lifecycle
       {
         keeper = "alpha";
         op = Wire_keeper_lifecycle.Keeper_boot;
-        expected_workspace = Some ws_pair;
+        expected_workspace;
         req_seq = 1;
         modal_submission_id = None;
       }
   in
   Alcotest.(check string) "keeper boot path" "/api/v1/keepers/alpha/boot"
     (Cmd.post_request_path boot_req);
-  Alcotest.(check string) "keeper boot body" "{}"
-    (Yojson.Safe.to_string (Cmd.post_request_body boot_req));
+  Alcotest.(check bool) "keeper boot preserves the workspace" true
+    (Yojson.Safe.Util.member "expected_workspace" (Cmd.post_request_body boot_req)
+      = Wire_common.encode_expected_workspace expected_workspace);
   let resume_req =
     Cmd.Post_keeper_lifecycle
       {
         keeper = "alpha";
         op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = "op-42" };
-        expected_workspace = Some ws_pair;
+        expected_workspace;
         req_seq = 2;
         modal_submission_id = None;
       }
@@ -993,11 +995,13 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   Alcotest.(check string) "keeper directive path"
     "/api/v1/keepers/alpha/directive"
     (Cmd.post_request_path resume_req);
-  Alcotest.(check string) "keeper resume JSON includes operator_operation_id & workspace"
-    {|{"action":"resume","operator_operation_id":"op-42","expected_workspace":{"base_path":"/repo","masc_root":"/repo/.masc"}}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body resume_req));
+  let data = Cmd.post_request_body resume_req in
+  Alcotest.(check bool) "resume binds the operation to the workspace" true
+    Yojson.Safe.Util.(member "action" data = `String "resume"
+                       && member "operator_operation_id" data = `String "op-42"
+                       && member "expected_workspace" data = Wire_common.encode_expected_workspace expected_workspace);
   let purge_req =
-    Cmd.Post_keeper_purge { keeper = "alpha"; expected_workspace = ws_pair; submission_id = 1 }
+    Cmd.Post_keeper_purge { keeper = "alpha"; expected_workspace; submission_id = 1 }
   in
   Alcotest.(check string) "keeper purge path" "/api/v1/dashboard/agents/purge"
     (Cmd.post_request_path purge_req);

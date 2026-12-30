@@ -881,6 +881,10 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
 
 let test_keeper_lifecycle_keymap_matrix () =
   let m0 = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
+  let workspace : Wire_common.workspace_identity =
+    { base_path = "/repo"; masc_root = "/repo/.masc"; instance_id = None; workspace_sha256 = None }
+  in
+  let m0 = { m0 with server_identity = { m0.server_identity with workspace = Some workspace } } in
   let has_lifecycle_post cmds =
     has_cmd
       (function

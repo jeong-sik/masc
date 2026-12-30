@@ -97,7 +97,7 @@ let suites =
                               {
                                 keeper = "alpha";
                                 op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
-                                expected_workspace = Some (base_path, _);
+                                expected_workspace = { base_path; _ };
                                 modal_submission_id = None;
                                 _;
                               };

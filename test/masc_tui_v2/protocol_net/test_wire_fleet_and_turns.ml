@@ -541,13 +541,14 @@ let test_keeper_lifecycle_wire_codecs () =
     "/api/v1/keepers/ops%20team%2F1/directive"
     (Wire_keeper_lifecycle.keeper_lifecycle_path ~keeper:"ops team/1"
        Wire_keeper_lifecycle.Keeper_wakeup);
-  (* Directive body encoding with & without expected_workspace *)
-  let ws = ("/tmp/ws", "/tmp/ws/.masc") in
-  let wake_no_ws =
-    Wire_keeper_lifecycle.encode_keeper_lifecycle_body Wire_keeper_lifecycle.Keeper_wakeup
+  let ws : Wire_common.expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" } in
+  let wake =
+    Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:ws
+      Wire_keeper_lifecycle.Keeper_wakeup
   in
-  Alcotest.(check string) "wakeup without ws"
-    {|{"action":"wakeup"}|} (Yojson.Safe.to_string wake_no_ws);
+  Alcotest.(check bool) "wakeup addresses the observed workspace" true
+    (Yojson.Safe.Util.member "action" wake = `String "wakeup"
+     && Yojson.Safe.Util.member "expected_workspace" wake = Wire_common.encode_expected_workspace ws);
   let pause_ws =
     Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:ws
       Wire_keeper_lifecycle.Keeper_pause

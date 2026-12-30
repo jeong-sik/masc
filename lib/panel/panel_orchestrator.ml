@@ -57,7 +57,7 @@ let response_json = function
   | Text a -> `Assoc ["id", `String a.model; "answer", `String a.answer]
   | Analysis (id, checked) ->
       `Assoc ["id", `String id;
-              "comparison", T.judge_synthesis_to_yojson checked.synthesis]
+              "comparison", Panel_judge_parse.synthesis_to_wire checked.synthesis]
 
 (* Only an explicit input cable puts the original question into the batch.
    A failed predecessor contributes its ID, never private provider details. *)
@@ -69,7 +69,7 @@ let batch_prompt {question; replies; missing} =
   Yojson.Safe.to_string
     (`Assoc (context_fields question missing @ ["responses", `List (List.map response_json replies)]))
 
-let collect ~required parents =
+let collect ~collector ~required parents =
   let rec gather batch = function
     | [] ->
         let count = List.length batch.replies in
@@ -79,7 +79,7 @@ let collect ~required parents =
             if count = 0 then T.No_panel_answers {total = List.length batch.missing}
             else T.Quorum_shortfall {answered = count; required}
           in
-          Ok (pure (Missing (T.Too_few_inputs shortage)))
+          Ok (pure (Missing (T.Too_few_inputs {collector; shortage})))
     | (_, Original text) :: rest ->
         gather {batch with question = Some text} rest
     | (_, Reply response) :: rest ->
@@ -95,7 +95,7 @@ let call_model calls ~id model prompt =
   let returned, value =
     match outcome with
     | T.Answered answer -> answer.model, Reply (Text answer)
-    | T.Failed failure -> failure.failed_model, Missing (T.Call_failed failure.reason)
+    | T.Failed failure -> failure.failed_model, Missing (T.Failed_input (T.Panel_seat id))
   in
   if not (String.equal returned id) then
     Error (G.Panel_results_mismatch {expected = [id]; actual = [returned]})
@@ -121,7 +121,7 @@ let call_comparison calls ~id model batch =
     | Ok (checked, usage) ->
         Reply (Analysis (id, checked)), T.Synthesized {role; synthesis = checked.synthesis; usage}
     | Error (failure, usage) ->
-        Missing (T.Comparison_failed failure), T.Judge_failed {failed_role = role; failure; usage}
+        Missing (T.Failed_input (T.Judge_seat role)), T.Judge_failed {failed_role = role; failure; usage}
   in
   match routes with
   | [route] when T.equal_seat route.seat (T.Judge_seat role)
@@ -142,7 +142,7 @@ let evaluate_step calls ~question prior (step:G.step) =
   let+ completed =
     match step.kind, parents with
     | G.Input, [] -> Ok (pure (Original question))
-    | G.Collect required, inputs -> collect ~required inputs
+    | G.Collect required, inputs -> collect ~collector:id ~required inputs
     | G.Output, [_, value] -> Ok (pure value)
     | (G.Model _ | G.Compare _), [_, Missing failure] -> Ok (pure (Missing failure))
     | G.Model model, [_, Original prompt] -> call_model calls ~id model prompt

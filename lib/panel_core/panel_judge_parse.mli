@@ -1,4 +1,4 @@
-(** 심판 모델의 LLM-facing JSON 출력 → {!Panel_types.judge_synthesis}.
+(** 심판 모델의 JSON 출력과 {!Panel_types.judge_synthesis} 사이의 변환.
 
     [ppx_deriving_yojson]의 variant 인코딩(예: [["Answer", ...]])은 LLM이 안정적으로
     내기 어렵다. LLM이 내기 쉬운 JSON(named fields, [decision]은 [{"kind": ...}]
@@ -55,6 +55,10 @@ val wire_field_recommend_rationale : string
 
 (** Encode a judge decision with the same named fields accepted by this codec. *)
 val decision_to_wire : Panel_types.judge_decision -> Yojson.Safe.t
+
+(** 후속 모델에 전달할 비교 결과를 {!output_schema}의 필드로 인코딩한다.
+    부분 답변의 [missing]이 없으면 해당 필드를 생략한다. *)
+val synthesis_to_wire : Panel_types.judge_synthesis -> Yojson.Safe.t
 
 (** [of_string]이 쓰는 typed field 정의에서 파생된 JSON output schema. *)
 val output_schema : Yojson.Safe.t

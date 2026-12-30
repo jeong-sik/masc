@@ -1,202 +1,290 @@
 open Alcotest
 module G = Panel_seat_graph
 module T = Panel_types
-module P = Panel_policy
-module R = Patchbay_panel_receipt
 module O = Masc.Panel_orchestrator
+module M = Masc.Panel_model_call
+module A = Panel_attribution
 
-let ok = function Ok v -> v | Error message -> fail message
-let graph_ok v = v |> Result.map_error G.error_to_string |> ok
-let panel id = G.Seat (T.Panel_seat id)
-let judge role = G.Seat (T.Judge_seat role)
-let first = T.First "A"
-let wire source target : G.cable = {source;target}
-let all_connected =
-  [ wire G.Input (panel "A"); wire G.Input (panel "B");
-    wire (panel "A") (judge first); wire (panel "B") (judge first);
-    wire (judge first) (judge T.Single); wire (judge T.Single) G.Output ]
+let ok = function Ok value -> value | Error reason -> fail reason
+let graph_ok result = result |> Result.map_error G.error_to_string |> ok
+let usage = T.reported_usage ~input:3 ~output:2
+let step id kind inputs : G.step = { id; kind; inputs }
+let spec id : G.model =
+  { order = "shared"; instructions = "For " ^ id; web_tools = false;
+    max_output_tokens = Some 31; timeout_s = Some 2. }
+let model id source = step id (G.Model (spec id)) [source]
+let collect id required sources = step id (G.Collect required) sources
+let compare_step id source = step id (G.Compare (spec id)) [source]
+let plan nodes output =
+  G.compile (step "q" G.Input [] :: nodes @ [step "out" G.Output [output]]) |> graph_ok
 
-let seat_profile ?(min_answered=1) () =
-  let group : P.panel_group = {models=["A";"B"];label="";system_prompt="panel prompt";
-    web_tools=false;max_output_tokens=Some 17;timeout_s=Some 2.} in
-  let first_judge : P.judge_spec = {jmodel="A";jlabel="";jsystem_prompt="first lens";
-    jweb_tools=true;jmax_output_tokens=Some 23;jtimeout_s=Some 3.} in
-  let judge : P.judge_spec = {jmodel="final";jlabel="single";jsystem_prompt="final lens";
-    jmax_output_tokens=Some 31;jtimeout_s=Some 4.;jweb_tools=false} in
-  let profile : P.preset = {name="review";panels=[group];judge;min_answered;judges=[first_judge]} in
-  P.Validated_preset.of_preset profile |> Result.map_error P.Validated_preset.invalid_to_string |> ok
+let route seat success : T.seat_route =
+  { seat; route = "shared"; answered_by = (if success then Some "runtime" else None);
+    failed_attempts = [] }
 
-let invocation question =
-  let request_id = R.make_request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~subject_key:question
-      ~event_id:question |> ok in
-  R.build_invocation ~request_id ~preset_slug:"review" ~prompt:question |> ok
+type input = {
+  id : string;
+  question : string option;
+  missing : string list;
+  input_order : string list;
+  answers : T.panel_outcome list;
+  priors : (string * A.checked) list;
+}
 
-let answered text : T.judge_synthesis =
-  {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];resolved_answer=text;decision=Answer text}
-let usage : T.usage = T.reported_usage ~input:3 ~output:2
-let panel_text : T.panel_outcome -> string = function Answered row -> row.answer | Failed row -> "failed:" ^ row.failed_model
+let synthesis ?(sources=[]) text : T.judge_synthesis =
+  { consensus = (match sources with
+        | [] -> []
+        | _ :: _ -> [{text; supporting_models = sources}]);
+    contradictions = []; partial_coverage = []; unique_insights = []; blind_spots = [];
+    resolved_answer = text; decision = Answer text }
 
-let only from graph = List.filter (fun (c:G.cable) ->
-  not (G.equal_node c.target (judge first)) || G.equal_node c.source (panel from)) graph
+let unexpected input = fail ("unexpected comparison " ^ input.id)
+let echo id prompt : (string, T.panel_failure) result = Ok (prompt ^ "/" ^ id)
+let providers ?(compare=unexpected) (answer : string -> string -> (string, T.panel_failure) result) : O.calls =
+  let model ~id ~model ~prompt =
+    check bool "model retains its own settings" true (model = spec id);
+    let result = answer id prompt in
+    let outcome = match result with
+      | Ok text -> T.Answered {model = id; answer = text; usage}
+      | Error reason -> T.Failed {failed_model = id; reason; usage} in
+    let trace = {T.empty_tool_trace with observed_actors = [T.Panel_actor id]} in
+    {M.outcome; traces = [trace]; route = route (T.Panel_seat id) (Result.is_ok result)}
+  in
+  let compare ~id ~model ~question ~missing ~input_order ~answers ~priors =
+    check bool "comparison retains its own settings" true (model = spec id);
+    let result = match compare {id; question; missing; input_order; answers; priors} with
+      | Error failure -> Error (failure, usage)
+      | Ok synthesis ->
+          match A.check (A.scope ~panel:answers ~priors) synthesis with
+          | Ok checked -> Ok (checked, usage)
+          | Error detail -> Error (T.Parse_error detail, usage)
+    in
+    result, [], [route (T.Judge_seat (T.Comparison id)) (Result.is_ok result)]
+  in
+  {O.model; compare}
 
-let strict_graph () =
-  let preset = seat_profile () in
-  let graph = all_connected in
-  check bool "default includes the distinct panel and judge called A" true
-    (List.mem (panel "A") (G.nodes preset) && List.mem (judge first) (G.nodes preset));
-  let refused want graph = match G.validate_preset preset graph with
-    | Error actual -> check bool (G.error_to_string actual) true (want actual)
-    | Ok _ -> fail "invalid wiring was accepted" in
-  let dead = wire (judge T.Single) (judge first) in
-  refused (fun error ->
-    error = G.Cycle (judge first) || error = G.Cycle (judge T.Single)) (dead::graph);
-  refused (fun e -> e=G.Unknown_seat (T.Panel_seat "gone")) (wire G.Input (panel "gone")::graph);
-  let invalid = wire G.Input (judge first) in
-  refused (fun e -> e=G.Invalid_cable invalid) (invalid::graph);
-  refused (fun e -> e=G.Duplicate_cable (List.hd graph)) (List.hd graph::graph);
-  refused (fun e -> e=G.Multiple_outputs) (wire (judge first) G.Output::graph);
-  refused (fun e -> e=G.Unreachable_output) [wire (judge T.Single) G.Output];
-  refused (fun e -> e=G.Missing_output) []
+let evaluate calls plan question = O.evaluate ~calls ~plan ~question |> graph_ok
+let public evidence = match ok (T.resolve_output evidence) with
+  | T.Available result -> result
+  | T.Unavailable _ -> fail "expected a successful output"
+let text evidence = match public evidence with
+  | T.One (T.Model_text text) -> text
+  | _ -> fail "expected one text output"
+let check_output label expected (evidence:T.deliberation_evidence) =
+  check bool label true (T.equal_output expected evidence.output)
 
-type judge_call = {question:string;route:string;panels:string list;priors:(string*string) list}
+let single_and_chained () =
+  let calls = providers echo in
+  let single = plan [model "copy" "q"; model "unwired" "q"] "copy" in
+  let first = evaluate calls single "hello" in
+  check_output "return the only connected model" (T.Returned (T.Panel_seat "copy")) first;
+  check string "plain text has no decision" "hello/copy" (text first);
+  check bool "no implicit comparison" true (first.judges = []);
+  check bool "no disconnected cost" true (T.equal_usage first.panel_usage usage);
+  check bool "actual tool actors" true (first.tool_trace.observed_actors = [T.Panel_actor "copy"]);
+  let chained = plan [model "write" "read"; model "read" "q"] "write" in
+  let run id prompt = match id, prompt with
+    | "read", "private" -> Ok "approved excerpt"
+    | "write", "approved excerpt" -> Ok "ready"
+    | _ -> fail "a model saw a value outside its input" in
+  let result = evaluate (providers run) chained "private" in
+  check string "connected follow-up" "ready" (text result);
+  check int "same route, two distinct steps" 2 (List.length result.seat_routes)
 
-let with_provider ?(meet=ignore) run =
-  let calls = ref [] in
-  let module Panel = struct
-    let run ~base_dir:_ ~sw:_ ~net:_ ~groups ~prompt ?on_tool_trace:_ ?on_seat_routes:_ () =
-      meet prompt;
-      List.concat_map (fun (g:P.panel_group) ->
-        check string "real group prompt" "panel prompt" g.system_prompt;
-        check (option int) "real group budget" (Some 17) g.max_output_tokens;
-        check (option (float 0.)) "real group deadline" (Some 2.) g.timeout_s;
-        List.map (fun model ->
-          let id = P.panelist_id ~label:g.label ~model in
-          if prompt="partial" && id="A" then T.Failed {failed_model=id;reason=T.Timeout;usage}
-          else T.Answered {model=id;answer=prompt ^ "/" ^ id;usage}) g.models) groups
-  end in
-  let module Judge = struct
-    let record ~model ~prompt ~web_tools ~max_tokens ~timeout_s ~question ~panel ~priors =
-      let first = model="A" in
-      check string "real judge prompt" (if first then "first lens" else "final lens") prompt;
-      check (option int) "real judge budget" (Some (if first then 23 else 31)) max_tokens;
-      check (option (float 0.)) "real judge deadline" (Some (if first then 3. else 4.)) timeout_s;
-      check bool "real judge tools" first web_tools;
-      let panels = List.map panel_text panel in
-      let scope = Panel_attribution.scope ~panel ~priors in
-      let priors = List.map (fun (k,(s:Panel_attribution.checked)) -> k,s.synthesis.resolved_answer) priors in
-      calls := {question;route=model;panels;priors} :: !calls;
-      if question="judge-fails" && first then Error (T.Timeout,usage)
-      else
-        let synthesis = answered (question ^ "/" ^ model ^ "[" ^ String.concat "," (panels @ List.map snd priors) ^ "]") in
-        let synthesis =
-          match question, first with
-          | "unwired", true ->
-              { synthesis with consensus = [{text="unsupported";supporting_models=["B"]}] }
-          | "inherited", _ ->
-              { synthesis with consensus = [{text="supported";supporting_models=["A"]}] }
-          | "unmentioned", false ->
-              { synthesis with consensus = [{text="unsupported";supporting_models=["A"]}] }
-          | _ -> synthesis
-        in
-        match Panel_attribution.check scope synthesis with
-        | Ok checked -> Ok (checked,usage)
-        | Error reason -> Error (T.Parse_error reason,usage)
-    let run ~base_dir:_ ~sw:_ ~net:_ ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-        ~question ~panel ~web_tools ?tool_trace:_ ?seat_route:_ () =
-      record ~model:judge_model ~prompt:judge_system_prompt ~web_tools ~max_tokens ~timeout_s ~question ~panel ~priors:[]
-    let run_meta ~base_dir:_ ~sw:_ ~net:_ ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-        ~question ~panel ~priors ~web_tools ?tool_trace:_ ?seat_route:_ () =
-      record ~model:judge_model ~prompt:judge_system_prompt ~web_tools ~max_tokens ~timeout_s ~question ~panel ~priors
-  end in
-  let module Compute = O.For_testing.Make(Panel)(Judge) in
-  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-    let net = Eio.Stdenv.net env in
-    let graph preset graph question =
-      let plan = G.validate_preset preset graph |> graph_ok in
-      Compute.compute_for_patch ~base_dir:"." ~sw ~net ~plan
-        ~invocation:(invocation question) |> graph_ok in
-    run ~graph ~calls))
+let ordered_collection () =
+  let calls = providers (fun id prompt ->
+    if id = "broken" then Error (T.Provider_error "private diagnostics") else echo id prompt) in
+  let nodes = [model "a" "q"; model "broken" "q"; model "b" "q";
+               collect "responses" 2 ["b"; "q"; "broken"; "a"]] in
+  let result = evaluate calls (plan nodes "responses") "Q" in
+  check_output "collection follows its cables"
+    (T.Collected [T.Panel_seat "b"; T.Panel_seat "a"]) result;
+  check bool "collection has no inferred decision or diagnostics" true
+    (public result = T.Responses ["b", T.Model_text "Q/b"; "a", T.Model_text "Q/a"]);
+  let replies = `List [`Assoc ["id", `String "b"; "answer", `String "Q/b"];
+                       `Assoc ["id", `String "a"; "answer", `String "Q/a"]] in
+  let follow id prompt : (string, T.panel_failure) result =
+    if id = "next" then (
+      let expected = `Assoc ["question", `String "Q"; "missing", `List [`String "broken"];
+                             "responses", replies] in
+      check bool "explicit context, no provider details" true
+        (Yojson.Safe.equal expected (Yojson.Safe.from_string prompt));
+      Ok "combined")
+    else if id = "broken" then Error (T.Provider_error "private diagnostics")
+    else echo id prompt in
+  let result = evaluate (providers follow) (plan (model "next" "responses" :: nodes) "next") "Q" in
+  check string "the collection feeds an ordinary call" "combined" (text result);
+  check (option int) "all invocations counted" (Some 4) result.panel_usage.total_attempts
 
-let run_rewired () =
-  let awaiting_left,release_left = Eio.Promise.create () in
-  let awaiting_right,release_right = Eio.Promise.create () in
-  let meet = function
-    | "left" -> Eio.Promise.resolve release_left (); Eio.Promise.await awaiting_right
-    | "right" -> Eio.Promise.resolve release_right (); Eio.Promise.await awaiting_left
-    | _ -> () in
-  with_provider ~meet (fun ~graph ~calls ->
-    let preset = seat_profile () in
-    let wiring = all_connected in
-    let results = Eio.Fiber.List.map (fun (question,id) ->
-        graph preset (only id wiring) question) ["left","A"; "right","B"] in
-    let check_input question id (e:T.deliberation_evidence) =
-      let answer=question ^ "/" ^ id in
-      check (list string) "isolated seat does not allocate a call" [answer] (List.map panel_text e.panel);
-      let prior = question ^ "/A[" ^ answer ^ "]" in
-      let called route = List.find (fun x -> x.route=route && x.question=question) !calls in
-      check (list string) "first judge sees the panel selected by the saved cable" [answer] (called "A").panels;
-      check (list string) "final has no implicit raw panel" [] (called "final").panels;
-      check (list (pair string string)) "final gets its own request's wired synthesis" ["A",prior] (called "final").priors;
-      check string "terminal from the selected final" (question ^ "/final[" ^ prior ^ "]") (Result.get_ok e.judge).resolved_answer in
-    List.iter2 (fun (question,id) result -> check_input question id result)
-      ["left","A"; "right","B"] results;
-    check int "two judges per invocation" 4 (List.length !calls))
+let local_thresholds () =
+  let run id prompt : (string, T.panel_failure) result = match id with
+    | "a" -> Error (T.Provider_error "private")
+    | "b" -> echo id prompt
+    | "fallback" ->
+        let open Yojson.Safe.Util in
+        let fields = Yojson.Safe.from_string prompt |> to_assoc in
+        check bool "no implicit question" false (List.mem_assoc "question" fields);
+        check (list string) "direct missing predecessor only" ["skipped"]
+          (List.assoc "missing" fields |> to_list |> List.map to_string);
+        Ok "usable"
+    | _ -> fail ("no call should start at " ^ id) in
+  let calls = providers run in
+  let blocked = [model "a" "q"; model "b" "q"; collect "both" 2 ["a"; "q"; "b"];
+                 model "skipped" "both"] in
+  let result = evaluate calls (plan blocked "skipped") "ask" in
+  check_output "a question never counts as an answer"
+    (T.Blocked (T.Too_few_inputs {collector="both";shortage=T.Quorum_shortfall {answered=1; required=2}})) result;
+  check int "a blocked node allocates no route" 2 (List.length result.seat_routes);
+  let recovered = [collect "some" 1 ["skipped"; "b"]; model "fallback" "some"] @ blocked in
+  let result = evaluate calls (plan recovered "fallback") "ask" in
+  check string "local failure leaves another branch usable" "usable" (text result);
+  check int "a shared input executes once" 3 (List.length result.panel);
+  let none = plan [model "a" "q"; collect "one" 1 ["q";"a"]] "one" in
+  check_output "zero answers" (T.Blocked (T.Too_few_inputs {collector="one";shortage=T.No_panel_answers {total=1}}))
+    (evaluate calls none "ask");
+  let direct = evaluate calls (plan [model "a" "q"; model "skipped" "a"] "skipped") "ask" in
+  check_output "preserve the causal failure" (T.Blocked (T.Failed_input (T.Panel_seat "a"))) direct;
+  check bool "no public answer on failure" true (ok (T.resolve_output direct) = T.Unavailable (T.Call_failed (T.Provider_error "private")))
 
-let distinct_judge_inputs () = with_provider (fun ~graph ~calls ->
-  let preset = seat_profile ~min_answered:2 () in
-  let wiring = [wire G.Input (panel "A"); wire G.Input (panel "B");
-    wire (panel "A") (judge first); wire (panel "B") (judge T.Single);
-    wire (judge first) (judge T.Single); wire (judge T.Single) G.Output] in
-  let evidence = graph preset wiring "split" in
-  check (list string) "both live panels ran" ["split/A";"split/B"] (List.map panel_text evidence.panel);
-  let first_call = List.find (fun call -> call.route="A") !calls in
-  let final_call = List.find (fun call -> call.route="final") !calls in
-  check (list string) "first judge selected its wired panel" ["split/A"] first_call.panels;
-  check (list string) "terminal selected its separate raw panel" ["split/B"] final_call.panels;
-  check (list (pair string string)) "terminal also received the connected synthesis"
-    ["A","split/A[split/A]"] final_call.priors;
-  let too_few = graph preset (only "A" all_connected) "one" in
-  check bool "removing the other active panel can break the preset's quorum" true
-    (too_few.judge = Error (T.Panels_unavailable (T.Quorum_shortfall {answered=1;required=2})));
-  check bool "no judge was allocated below quorum" false
-    (List.exists (fun call -> call.question="one") !calls))
+let comparisons () =
+  let nodes = [model "a" "q"; model "b" "q"; collect "only-a" 1 ["q";"a"];
+               compare_step "check" "only-a"; collect "mixed" 2 ["check";"b"];
+               compare_step "review" "mixed"] in
+  let compare input = match input.id with
+    | "check" ->
+        check (option string) "requested question" (Some "ask") input.question;
+        check (list string) "no implicit siblings" ["a"] input.input_order;
+        Ok (synthesis ~sources:["a"] "finding")
+    | "review" ->
+        check (option string) "no question cable" None input.question;
+        check (list string) "interleaved input order" ["check";"b"] input.input_order;
+        check (list string) "only connected raw answers" ["b"]
+          (List.map (fun (row:T.panel_answer) -> row.model) (T.answered_of input.answers));
+        check (list string) "only connected comparisons" ["check"] (List.map fst input.priors);
+        Ok (synthesis ~sources:["b";"a"] "ready")
+    | _ -> unexpected input in
+  let evidence = evaluate (providers ~compare echo) (plan nodes "review") "ask" in
+  check bool "selected comparison keeps its decision" true
+    (public evidence = T.One (T.Compared {resolved_answer="ready"; decision=T.Answer "ready"}));
+  check (option int) "two comparisons" (Some 2) evidence.judge_usage.total_attempts;
+  let compare input = if input.id = "check" then Ok (synthesis "no sources") else compare input in
+  let result = evaluate (providers ~compare echo) (plan nodes "review") "ask" in
+  (match ok (T.resolve_output result) with
+   | T.Unavailable (T.Comparison_failed (T.Parse_error _)) -> ()
+   | _ -> fail "a prior cannot introduce an uncited source");
+  let compare _ = Ok (synthesis ~sources:["b"] "unwired") in
+  let result = evaluate (providers ~compare echo) (plan nodes "check") "ask" in
+  (match ok (T.resolve_output result) with
+   | T.Unavailable (T.Comparison_failed (T.Parse_error _)) -> ()
+   | _ -> fail "another model's answer cannot be credited through an absent cable");
+  let compare _ = Error (T.Timeout : T.judge_failure) in
+  let result = evaluate (providers ~compare echo) (plan (model "after" "check" :: nodes) "after") "ask" in
+  check_output "failed comparison prevents the follow-up" (T.Blocked (T.Failed_input (T.Judge_seat (T.Comparison "check")))) result;
+  check bool "timeout is preserved" true
+    (ok (T.resolve_output result) = T.Unavailable (T.Comparison_failed T.Timeout));
+  check bool "only the failed comparison is charged" true (T.equal_usage result.judge_usage usage);
+  check int "only the model on this path ran" 1 (List.length result.panel)
 
-let panel_and_judge_failures () = with_provider (fun ~graph ~calls ->
-  let preset = seat_profile () in
-  let e = graph preset all_connected "partial" in
-  check (list string) "typed panel failure and healthy input are both retained" ["failed:A";"partial/B"] (List.map panel_text e.panel);
-  let failed = graph preset all_connected "judge-fails" in
-  check bool "failed predecessor reaches terminal with its original reason" true (failed.judge=Error T.Timeout);
-  check bool "failed judge's own usage is counted once" true (failed.judge_usage=usage);
-  check bool "downstream model did not run on missing synthesis" false
-    (List.exists (fun x -> x.question="judge-fails" && x.route="final") !calls);
-  let mixed = [wire G.Input (panel "A"); wire G.Input (panel "B");
-    wire (panel "B") (judge first); wire (panel "A") (judge T.Single);
-    wire (judge first) (judge T.Single); wire (judge T.Single) G.Output] in
-  let survived = graph preset mixed "partial" in
-  check string "a healthy wired prior remains usable alongside a failed raw panel"
-    "partial/final[failed:A,partial/A[partial/B]]" (Result.get_ok survived.judge).resolved_answer;
-  let raw = graph preset mixed "judge-fails" in
-  check string "a healthy wired raw panel remains usable after one judge fails"
-    "judge-fails/final[judge-fails/A]" (Result.get_ok raw.judge).resolved_answer)
+let comparison_prompts () =
+  let graph = plan [
+    model "a" "q"; model "b" "q"; model "failed" "q";
+    collect "sources" 2 ["b"; "a"]; compare_step "check" "sources";
+    model "direct" "check";
+    collect "brief" 2 ["b"; "check"; "failed"]; model "via-brief" "brief";
+    collect "outputs" 2 ["direct"; "via-brief"];
+  ] "outputs" in
+  let run (decision, resolved_answer) =
+    let expected : T.judge_synthesis =
+      { consensus = [{text = "shared"; supporting_models = ["b"; "a"]}]
+      ; contradictions = [
+          { topic = "timing"; positions = ["b", "wait"; "a", "now"]
+          ; evidence = ["first observation"; "second observation"] }]
+      ; partial_coverage = [
+          {gap_topic = "cost"; addressed_by = ["a"]; missing = Some "estimate"};
+          {gap_topic = "risk"; addressed_by = ["b"]; missing = None};
+          {gap_topic = "scope"; addressed_by = []; missing = Some ""}]
+      ; unique_insights = [{insight_text = "조건을 확인하세요.\n"; from_model = "b"}]
+      ; blind_spots = ["impact"]
+      ; resolved_answer
+      ; decision
+      }
+    in
+    let compare input =
+      check (list string) "the comparison receives both sources" ["b"; "a"] input.input_order;
+      Ok expected
+    in
+    let read_comparison response =
+      let open Yojson.Safe.Util in
+      check string "comparison utility id" "check" (member "id" response |> to_string);
+      let actual = member "comparison" response |> Yojson.Safe.to_string
+        |> Panel_judge_parse.of_string |> ok in
+      check bool "the comparison codec recovers every field" true
+        (T.equal_judge_synthesis expected actual)
+    in
+    let run_model id prompt : (string, T.panel_failure) result =
+      match id with
+      | "a" | "b" -> echo id prompt
+      | "failed" -> Error (T.Provider_error "private")
+      | "direct" ->
+          read_comparison (Yojson.Safe.from_string prompt);
+          Ok "direct result"
+      | "via-brief" ->
+          let open Yojson.Safe.Util in
+          let batch = Yojson.Safe.from_string prompt in
+          check (list string) "a missing input stays separate from coverage gaps" ["failed"]
+            (member "missing" batch |> to_list |> List.map to_string);
+          (match member "responses" batch |> to_list with
+           | [answer; comparison] ->
+               check string "the raw answer stays first" "Q/b" (member "answer" answer |> to_string);
+               read_comparison comparison
+           | _ -> fail "expected the raw answer followed by the comparison");
+          Ok "collected result"
+      | _ -> fail ("unexpected model " ^ id)
+    in
+    let result = evaluate (providers ~compare run_model) graph "Q" in
+    check bool "both recipients used the same comparison" true
+      (public result = T.Responses [
+        "direct", T.Model_text "direct result"; "via-brief", T.Model_text "collected result"])
+  in
+  List.iter run [
+    T.Answer "yes", "agreed";
+    T.Recommend {action = "wait"; rationale = "check costs"}, "pause";
+    T.Insufficient {missing_for_decision = ["estimate"; "timeline"]}, "";
+  ]
 
-let attributed_sources_follow_the_wires () = with_provider (fun ~graph ~calls ->
-  let preset = seat_profile () in
-  let refused result = match result with
-    | Error (T.Parse_error _) -> true
-    | Error _ | Ok _ -> false in
-  let absent = graph preset (only "A" all_connected) "unwired" in
-  check bool "a disconnected answer cannot be credited" true (refused absent.judge);
-  check bool "an unsupported synthesis never reaches the final judge" false
-    (List.exists (fun call -> call.question="unwired" && call.route="final") !calls);
-  let inherited = graph preset all_connected "inherited" in
-  check bool "cited attribution reaches a judge without raw panels" true (Result.is_ok inherited.judge);
-  let unused = graph preset all_connected "unmentioned" in
-  check bool "an unseen and uncited original cannot be added downstream" true (refused unused.judge))
+let concurrent_inputs () =
+  let plan = plan [model "a" "q"; model "b" "q"; collect "both" 2 ["b";"a"]] "both" in
+  let started = ref [] in
+  let run id prompt =
+    started := (id, prompt) :: !started;
+    Eio.Fiber.yield ();
+    echo id prompt in
+  let calls = providers run in
+  let results = Eio.Fiber.List.map (evaluate calls plan) ["left"; "right"] in
+  check int "each connected call ran once for each request" 4 (List.length !started);
+  List.iter2 (fun question evidence ->
+    check bool "only this request in cable order" true
+      (public evidence = T.Responses ["b", T.Model_text (question ^ "/b");
+                                      "a", T.Model_text (question ^ "/a")]))
+    ["left";"right"] results
 
-let () = run "Panel seat graph" ["wiring", [
-  test_case "only valid wiring can run" `Quick strict_graph;
-  test_case "rewired panels and judge syntheses stay with concurrent inputs" `Quick run_rewired;
-  test_case "two active judges receive their own raw and synthesized inputs" `Quick distinct_judge_inputs;
-  test_case "only credited, connected sources reach the final judge" `Quick attributed_sources_follow_the_wires;
-  test_case "panel and judge failures and usage" `Quick panel_and_judge_failures]]
+let wrong_identity () =
+  let plan = plan [model "call" "q"] "call" in
+  let calls = providers echo in
+  let model ~id ~model ~prompt =
+    let row = calls.model ~id ~model ~prompt in
+    {row with outcome = T.Answered {model="other"; answer="surprise"; usage}} in
+  match O.evaluate ~calls:{calls with model} ~plan ~question:"private" with
+  | Error (G.Panel_results_mismatch {expected=["call"]; actual=["other"]}) -> ()
+  | _ -> fail "a provider cannot answer for another step"
+
+let () =
+  let case label test = test_case label `Quick (fun () -> Eio_main.run (fun _ -> test ())) in
+  run "Patchbay execution" ["wiring", [
+    case "single calls and ordinary follow-ups" single_and_chained;
+    case "collect and forward in cable order" ordered_collection;
+    case "each collection enforces its own minimum" local_thresholds;
+    case "a comparison may only cite connected sources" comparisons;
+    case "direct and collected comparison prompts use the comparison schema" comparison_prompts;
+    case "overlapping requests keep independent values" concurrent_inputs;
+    case "reject mismatched identities" wrong_identity]]

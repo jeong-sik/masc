@@ -20,7 +20,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
@@ -435,6 +435,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const lineInputId = useId()
   // What is shown in place of the open file, `null` for the file itself.
   const [comparison, setComparison] = useState<FileComparison | null>(null)
+  const filePane = useRef<HTMLElement | null>(null)
   // The file whose outline the operator asked for; another file shows the
   // button again.
   const [outlineAskedFor, setOutlineAskedFor] = useState<string | null>(null)
@@ -463,9 +464,23 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     readFile(path, 'mount')
   }
 
+  // On a narrow screen the file pane is above the history that was clicked.
   const compare = (path: string, next: FileComparison) => {
     setComparison(next)
     void loadFileChange(keeperName, path, next, 'mount')
+    filePane.current?.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  // The button that asks for this goes away with the comparison, so the pane
+  // takes the keyboard focus it had.
+  const showFile = () => {
+    setComparison(null)
+    filePane.current?.focus({ preventScroll: true })
+  }
+
+  const pickOutlineLine = (line: number) => {
+    setComparison(null)
+    pickLine(line)
   }
 
   const rereadHistory = (path: string) => {
@@ -590,7 +605,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
         />
       </nav>
 
-      <section className="kp-files-pane kp-files-file-pane" aria-label="열린 파일">
+      <section ref=${filePane} tabIndex=${-1} className="kp-files-pane kp-files-file-pane" aria-label="열린 파일">
         ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
           : openShared !== null && openSharedRevoked
@@ -655,7 +670,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
               ? html`
               <header className="kp-files-file-head kp-shared-file-head">
                 <span className="mono" data-testid="files-open-path">${openPath}</span>
-                <button type="button" className="rich-code-btn" onClick=${() => setComparison(null)}>지금 내용 보기</button>
+                <button type="button" className="rich-code-btn" onClick=${showFile}>지금 내용 보기</button>
               </header>
               <${FileChangeView}
                 observed=${resourceCache.observe<FileChange>(changeKey(keeperName, openPath!, comparison)).value}
@@ -784,7 +799,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                       observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(keeperName, openPath!)).value}
                       picked=${cursorLine}
                       canJump=${true}
-                      onPick=${pickLine}
+                      onPick=${pickOutlineLine}
                       onRetry=${() => void loadOutline(keeperName, openPath!, 'manual')}
                     />`}
       </section>

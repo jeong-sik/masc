@@ -2471,6 +2471,10 @@ let handle_git_diff_get
     | Ok target ->
     match source with
     | `Sandbox name ->
+      let refuse =
+        respond_sandbox_failure ~site:"sandbox_diff" ~path:file_path
+          ~repository_message:"No git repository under this scope owns that path" request reqd
+      in
       (match
          sandbox_file_view_with_history ~state ~name ~base ~path:file_path ~must_exist:false
            ~max_bytes:sandbox_git_text_max_bytes ~history:(sandbox_diff_history_args target)
@@ -2481,20 +2485,8 @@ let handle_git_diff_get
           | Ok payload -> json_response_with_source ~status:`OK ~source request reqd payload
           | Error Git_unified_diff.Not_one_file ->
             json_response ~status:`Bad_request request reqd (json_error "Invalid path")
-          | Error (Git_unified_diff.Malformed detail) ->
-            observe_workspace_route_failure ~site:"git_diff_parse" ~path:rel (Failure detail);
-            json_response ~status:`Bad_request request reqd (json_error "git diff failed"))
-       | Error (Sandbox_git_failed detail) ->
-         observe_workspace_route_failure ~site:"sandbox_diff" ~path:file_path (Failure detail);
-         json_response ~status:`Bad_request request reqd (json_error "git diff failed")
-       | Error
-           (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
-            | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ ) as
-            failure) ->
-         respond_sandbox_failure ~site:"sandbox_diff" ~path:file_path
-           ~repository_message:"No git repository under this scope owns that path" request reqd
-           failure)
+          | Error (Git_unified_diff.Malformed detail) -> refuse (Sandbox_git_failed detail))
+       | Error failure -> refuse failure)
     | (`Project | `Repository _) as source ->
     (match resolve_workspace_file base file_path with
      | Error _ ->

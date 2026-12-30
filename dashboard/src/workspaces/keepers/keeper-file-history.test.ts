@@ -127,9 +127,38 @@ describe('a file’s history in the Files tab', () => {
     await waitFor(() => expect(view.getByTestId('files-change-none')).toBeTruthy())
     expect(diffs().at(-1)?.searchParams.has('commit')).toBe(false)
 
+    fireEvent.click(view.getByRole('button', { name: '지금 내용 보기' }))
+    expect(view.getByTestId('files-code')).toBeTruthy()
+    expect(document.activeElement).toBe(view.getByRole('region', { name: '열린 파일' }))
+
     fireEvent.click(view.container.querySelector('[data-path="b.py"]')!)
     await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe('b.py'))
     await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
+  })
+
+  it('goes from a comparison to the line picked in the outline', async () => {
+    serve((url) => {
+      if (url.pathname === '/api/v1/git/log') {
+        return { status: 200, body: { ok: true, commits: [commit('aaa1111', 'add x')] } }
+      }
+      if (url.pathname === '/api/v1/lsp/question') {
+        return {
+          status: 200,
+          body: { ok: true, data: { question: 'symbols', symbols: [
+            { name: 'x', kind: 'variable', kind_code: 13, detail: null, line: 1, character: 1, end_line: 1, children: [] },
+          ] } },
+        }
+      }
+      return { status: 200, body: { unified: [], has_changes: false } }
+    })
+    const view = await open('a.py')
+    fireEvent.click(view.getByTestId('files-outline-ask'))
+    await waitFor(() => expect(view.getByTestId('code-outline-list')).toBeTruthy())
+    await waitFor(() => expect(view.getByTestId('files-history-list')).toBeTruthy())
+    fireEvent.click(view.container.querySelector('[data-comparison="aaa1111"]')!)
+    await waitFor(() => expect(view.getByTestId('files-change-none')).toBeTruthy())
+    fireEvent.click(view.container.querySelector('.kp-outline-row')!)
+    await waitFor(() => expect(view.container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('0'))
   })
 
   it('tells a file nobody committed from a history that was not read', async () => {

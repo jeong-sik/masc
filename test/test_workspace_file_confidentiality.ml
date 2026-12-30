@@ -1259,10 +1259,21 @@ let test_a_log_that_failed_is_not_an_empty_history () =
     let status, body = log () in
     check_fixed_internal_error "a branch that names no commit" status body)
 
+(* The runner a server starts with. Without it a program's output comes back
+   as one that may be cut, and no guest can be read as absent from it. *)
+let with_process_runner (state : Masc.Mcp_server.server_state) f =
+  match state.proc_mgr, state.fs, state.clock with
+  | Some proc_mgr, Some fs, Some clock ->
+    let base_path = (Masc.Mcp_server.workspace_config state).base_path in
+    Process_eio.init ~cwd_default:Eio.Path.(fs / base_path) ~proc_mgr ~clock;
+    Fun.protect ~finally:Process_eio.reset_for_testing f
+  | None, _, _ | _, None, _ | _, _, None -> fail "the fixture's server has its Eio handles"
+
 (* A guest that is not running and one whose runtime does not answer are two
    facts, and every read of the Keeper's tree says which it met. *)
 let test_a_stopped_sandbox_is_told_from_one_not_read () =
   with_workspace_routes (fun ~fx ~state ~get ->
+    with_process_runner state @@ fun () ->
     let name = "guest-keeper" in
     Masc_test_rbac_fixture.register_operator_keeper fx name;
     let (_ : string) =

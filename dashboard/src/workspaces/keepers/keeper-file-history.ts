@@ -91,9 +91,9 @@ export function FileHistoryPanel(props: {
             `
           })}
         </ol>
-        ${commits.length >= FILE_HISTORY_LIMIT && html`
-          <${Note} testId="files-history-cut" text=${`최근 커밋 ${FILE_HISTORY_LIMIT}개까지 보입니다.`} />
-        `}
+        ${commits.length >= FILE_HISTORY_LIMIT
+          ? html`<${Note} testId="files-history-cut" text=${`최근 커밋 ${FILE_HISTORY_LIMIT}개까지 보입니다.`} />`
+          : html`<${Note} testId="files-history-end" text="파일 이름을 바꿨다면 그 전 이력은 보이지 않습니다." />`}
       `
     }
   }

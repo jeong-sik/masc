@@ -189,7 +189,7 @@ export function gitReadFailureText(error: ApiError): string {
     case 'workspace_sandbox_without_git':
       return '이 Keeper의 샌드박스에는 git이 없습니다.'
     case 'workspace_git_failed':
-      return 'git이 이 저장소를 읽지 못했습니다. 까닭은 서버 로그에 있습니다.'
+      return 'git이 이 저장소를 읽지 못했습니다.'
     case 'workspace_history_not_in_checkout':
       return '이 저장소는 파일의 옛 내용을 빼고 복제돼서 전후를 보여 줄 수 없습니다.'
     default:

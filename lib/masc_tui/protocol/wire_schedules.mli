@@ -189,7 +189,10 @@ type schedule_start =
   | After_seconds of int
   | From_date of local_date
 
+val fresh_schedule_id : unit -> string
+
 type schedule_create_request = private {
+  schedule_id : string;
   keeper_name : string;
   message : string;
   first_run : schedule_start;
@@ -197,6 +200,7 @@ type schedule_create_request = private {
 }
 
 val make_schedule_create :
+  schedule_id:string ->
   keeper_name:string ->
   message:string ->
   first_run:schedule_start ->
@@ -207,6 +211,30 @@ val make_schedule_create :
 
 val encode_schedule_create : schedule_create_request -> Yojson.Safe.t
 (** Body for [POST /api/v1/tools/masc_schedule_create]. *)
+
+type first_due_check = Checked | Calendar_unverified of string
+
+type schedule_receipt = private {
+  created_instance : string;
+  first_due : first_due_check;
+}
+
+val decode_schedule_create :
+  schedule_create_request -> Yojson.Safe.t -> (schedule_receipt, string) result
+(** Check the creation against the submitted id, Keeper, message, rule and
+    first run. A regional clock can differ on the two hosts. A repeat submission
+    with an unverified time must preserve the operator's draft. *)
+
+type schedule_outcome =
+  | Registered of schedule_receipt
+  | Already_registered
+  | Review_existing
+  | Id_reserved
+
+val decode_schedule_conflict :
+  schedule_create_request -> Yojson.Safe.t -> (schedule_outcome, string) result
+(** A typed duplicate refusal cannot confirm a new creation. Compare a
+    readable earlier registration with the current draft before closing. *)
 
 val sched_nonblank : field:string -> string -> (string, string) result
 

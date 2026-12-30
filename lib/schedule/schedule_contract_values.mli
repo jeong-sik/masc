@@ -1,5 +1,11 @@
 (** Typed wire vocabulary shared by the schedule domain and its tool schemas. *)
 
+val keeper_wake_kind : string
+
+val fresh_schedule_id : unit -> string
+(** Choose once per new schedule. Reusing the id on a retry lets the store
+    refuse a second creation if the original already committed. *)
+
 type decode_error =
   { field : string
   ; rejected : string
@@ -169,6 +175,9 @@ type refusal_kind =
   | Refusal_schedule_id_begins_another
       (** No schedule has the given schedule_id; exactly one schedule's id
           begins with it, and the result carries that id. *)
+  | Refusal_schedule_already_exists
+      (** A create names an id already reserved. Only an authorized creator
+          can reconcile it against the current row. *)
 
 val refusal_kind_to_string : refusal_kind -> string
 val refusal_kind_of_string : string -> (refusal_kind, decode_error) result

@@ -119,6 +119,37 @@ let test_flat_tool_surface () =
     (required_names list_schema.input_schema)
 ;;
 
+let test_reconcile_duplicate () =
+  with_config @@ fun config ->
+  let schedule_id = "lost-reply" in
+  let send ?caller message =
+    dispatch_exn ?caller config Tool_schemas_schedule.Create_request
+      (create_args ~schedule_id ~message ())
+  in
+  let original = send "first" in
+  check bool "the first creation committed" true (Tool_result.is_success original);
+  let open Yojson.Safe.Util in
+  let observed = Tool_result.data original |> member "schedule_instance_id" |> to_string in
+  let retry ?caller message =
+    let result = send ?caller message in
+    check_refusal "a second creation" Schedule_contract_values.Refusal_schedule_already_exists result;
+    Tool_result.data result
+  in
+  let same = retry "first" in
+  check string "the earlier registration can be reconciled" observed
+    (same |> member "existing" |> member "schedule_instance_id" |> to_string);
+  let different = retry "revised" in
+  check string "the new draft did not replace the earlier instance" observed
+    (different |> member "existing_instance_id" |> to_string);
+  check bool "a different draft cannot recover message contents" true (member "existing" different = `Null);
+  List.iter (fun caller ->
+      let other = retry ~caller "first" in
+      check bool "neither another name nor a different actor kind receives the prior row" true
+        (member "existing" other = `Null && member "existing_instance_id" other = `Null))
+    [ Tool_schedule.Named_caller "other"; Tool_schedule.Operator_caller "scheduler-agent" ];
+  check string "only one registration" observed (stored_schedule config schedule_id).schedule_instance_id
+;;
+
 let test_create_list_get_cancel () =
   with_config
   @@ fun config ->
@@ -1242,6 +1273,8 @@ let suites =
             test_keeper_wake_target_validation_is_inside_creation_fence
       ; test_case "Keeper wake creation respects shutdown fence" `Quick
             test_keeper_wake_creation_respects_shutdown_fence
+      ; test_case "duplicate registration is visible only to its creator with read access" `Quick
+          test_reconcile_duplicate
       ; test_case "tool response carries structured recurrence" `Quick
             test_tool_response_carries_structured_recurrence
       ; test_case "create refuses a due time behind the clock" `Quick

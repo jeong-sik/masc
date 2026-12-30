@@ -15,7 +15,7 @@
     without a validator branch stays rejected at creation as an unsupported
     kind. So a new kind needs both the list entry and a validator branch. *)
 
-let keeper_wake = "masc.keeper_wake"
+let keeper_wake = Schedule_contract_values.keeper_wake_kind
 
 (* One action handed to a declared Lane Add-on installation's live worker
    (RFC operator-quiz §4.7). *)

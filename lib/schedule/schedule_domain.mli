@@ -288,7 +288,6 @@ val recurrence_summary : recurrence -> string
 val wake_status_to_string : wake_status -> string
 
 val actor_to_yojson : actor -> Yojson.Safe.t
-val recurrence_to_yojson : recurrence -> Yojson.Safe.t
 val recurrence_of_yojson : Yojson.Safe.t -> (recurrence, string) result
 (** Check the stored shape without depending on system zone files.
     {!validate_recurrence} checks availability for new definitions. *)

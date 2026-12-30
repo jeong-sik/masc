@@ -29,6 +29,7 @@ type recurrence =
 
 val recurrence_kind : recurrence -> Schedule_contract_values.recurrence_kind
 val recurrence_kind_to_string : recurrence -> string
+val recurrence_to_yojson : recurrence -> Yojson.Safe.t
 
 type recurrence_error =
   | Nonpositive_interval

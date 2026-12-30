@@ -981,6 +981,7 @@ let inline_modal_for kind =
     active_field;
     Model.submitting = false;
     Model.submission_id = 0;
+    Model.schedule_draft_id = None;
     Model.board_draft = Model.Workspace_post Drafts.empty_board_attachments;
     Model.addon_preview_at_open = None;
     Model.skill_target_at_open = None;

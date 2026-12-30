@@ -1,3 +1,9 @@
+let keeper_wake_kind = "masc.keeper_wake"
+
+(* NDT-OK: used at the creation boundary. The caller keeps this id until
+   the form closes, including after a transport failure. *)
+let fresh_schedule_id () = Random_id.prefixed ~prefix:"sched-" ~bytes:16
+
 type decode_error =
   { field : string
   ; rejected : string
@@ -296,6 +302,7 @@ type refusal_kind =
   | Refusal_cursor_mismatch
   | Refusal_not_schedule_owner
   | Refusal_schedule_id_begins_another
+  | Refusal_schedule_already_exists
 [@@deriving enumerate]
 
 let refusal_kinds = all_of_refusal_kind
@@ -311,6 +318,7 @@ let refusal_kind_to_string = function
   | Refusal_cursor_mismatch -> "cursor_mismatch"
   | Refusal_not_schedule_owner -> "not_schedule_owner"
   | Refusal_schedule_id_begins_another -> "schedule_id_begins_another"
+  | Refusal_schedule_already_exists -> "schedule_already_exists"
 ;;
 
 let refusal_kind_of_string =

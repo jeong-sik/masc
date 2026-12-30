@@ -1110,7 +1110,7 @@ let queued_wake_withdrawal_json failure =
 
 (* Keep actionable schedule and Keeper queue facts in structured refusals.
    Match each error explicitly so new errors have a deliberate wire mapping. *)
-let refusal_of_service_error (err : Schedule_service.service_error) =
+let refusal_of_service_error ?on_duplicate (err : Schedule_service.service_error) =
   let message = Schedule_service.service_error_to_string err in
   let typed kind facts = Typed_refusal { kind; message; facts } in
   match err with
@@ -1194,9 +1194,10 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
       [ "schedule_id", `String schedule_id
       ; "withdrawal", queued_wake_withdrawal_json failure
       ]
+  | Schedule_service.Store_error Schedule_store.Schedule_already_exists ->
+    (match on_duplicate with None -> Refusal message | Some reconcile -> reconcile ())
   | Schedule_service.Store_error
-      ( Schedule_store.Schedule_already_exists
-      | Schedule_store.Schedule_not_found
+      ( Schedule_store.Schedule_not_found
       | Schedule_store.Invalid_initial_status _
       | Schedule_store.Invalid_timing _
       | Schedule_store.Running_wake_absent _
@@ -1333,6 +1334,39 @@ type write_target =
       { schedule_id : string
       ; stored : Schedule_domain.schedule_request
       }
+
+(* A duplicate may follow a lost reply, an edit or retention of notes
+   after pruning. Read after the creation fence, with the same authorization
+   as get. An id alone never entitles the caller to the stored payload. *)
+let duplicate_schedule ~config ~keeper_caller ~(caller : Schedule_domain.actor)
+    ~schedule_id ~payload =
+  let owned_by_caller (actor : Schedule_domain.actor) =
+    actor.kind = caller.kind && String.equal actor.id caller.id
+  in
+  let current =
+    match Schedule_store.read_state_result config with
+    | Error _ -> None
+    | Ok state -> Schedule_store.find_schedule state ~schedule_id
+  in
+  let observation =
+    match current with
+    | Some request
+      when owned_by_caller request.requested_by && owned_by_caller request.scheduled_by
+           && schedule_readable_by ~config ~caller:keeper_caller request ->
+      let existing =
+        if Yojson.Safe.equal payload (Schedule_domain.payload_to_yojson request.payload)
+        then [ "existing", schedule_request_json request ]
+        else []
+      in
+      ("existing_instance_id", `String request.schedule_instance_id) :: existing
+    | Some _ | None -> []
+  in
+  Typed_refusal
+    { kind = Schedule_contract_values.Refusal_schedule_already_exists
+    ; message = "Schedule ID already in use. Check the existing schedule before creating another."
+    ; facts = ("schedule_id", `String schedule_id) :: observation
+    }
+;;
 
 (* [written_in] is the Keeper turn that makes the call: its model wrote the
    arguments. A person's call and an agent session's have none. *)
@@ -1544,20 +1578,23 @@ let handle_write
           ~schedule_id ~requested_at ?expires_at
           ?written_in ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
     in
-    Ok
-      (match keeper_wake_target with
-       | None -> write_request ()
-       | Some keeper_name ->
-         ctx.admit_keeper_wake_creation
-           ctx.config
-           ~keeper_name
-           write_request)
+    let written =
+      match keeper_wake_target with
+      | None -> write_request ()
+      | Some keeper_name ->
+        ctx.admit_keeper_wake_creation ctx.config ~keeper_name write_request
+    in
+    let on_duplicate =
+      match target with
+      | New_row { schedule_id = Some schedule_id } ->
+        Some (fun () -> duplicate_schedule ~config:ctx.config ~keeper_caller ~caller ~schedule_id ~payload)
+      | New_row { schedule_id = None } | Stored_row _ -> None
+    in
+    Result.map_error (refusal_of_service_error ?on_duplicate) written
   in
   match result with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal
-  | Ok (Error err) ->
-    refusal_result ~tool_name ~start_time (refusal_of_service_error err)
-  | Ok (Ok request) -> ok ~tool_name ~start_time (schedule_request_json request)
+  | Ok request -> ok ~tool_name ~start_time (schedule_request_json request)
 ;;
 
 let handle_create ~keeper_caller ~tool_name ~start_time ctx args =

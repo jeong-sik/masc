@@ -346,11 +346,17 @@ let parse_schedule_start repeat input =
 let schedule_request form =
   let* repeat = parse_schedule_repeat (Form.text form "recurrence") in
   let* first_run = parse_schedule_start repeat (Form.optional_text form "first_run") in
-  Wire_schedules.make_schedule_create ~keeper_name:(Form.text form "keeper")
+  let* schedule_id =
+    match form.modal.schedule_draft_id with
+    | Some id -> Ok id
+    | None -> Error (Say.make ~ko:"예약 입력창을 다시 여세요." ~en:"Reopen the schedule form.")
+  in
+  Wire_schedules.make_schedule_create ~schedule_id ~keeper_name:(Form.text form "keeper")
     ~message:(Form.text form "prompt") ~first_run ~repeat
 
 let create_schedule (form : Form.t) =
   let* request =
     schedule_request form |> Result.map_error (Say.resolve form.m.lang)
   in
-  Form.post form (Cmd.Post_schedule_create request)
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_schedule_create { request; modal_submission_id })

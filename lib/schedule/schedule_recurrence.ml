@@ -27,6 +27,28 @@ let recurrence_kind_to_string recurrence =
   |> Schedule_contract_values.recurrence_kind_to_string
 ;;
 
+let recurrence_to_yojson recurrence =
+  let kind = recurrence_kind_to_string recurrence in
+  match recurrence with
+  | One_shot -> `Assoc [ "kind", `String kind ]
+  | Interval { interval_sec } ->
+    `Assoc [ "kind", `String kind; "interval_sec", `Int interval_sec ]
+  | Daily { hour; minute; second; timezone } ->
+    `Assoc
+      [ "kind", `String kind
+      ; "hour", `Int hour
+      ; "minute", `Int minute
+      ; "second", `Int second
+      ; "timezone", `String timezone
+      ]
+  | Cron { expression; timezone } ->
+    `Assoc
+      [ "kind", `String kind
+      ; "expression", `String expression
+      ; "timezone", `String timezone
+      ]
+;;
+
 type recurrence_error =
   | Nonpositive_interval
   | Hour_out_of_range

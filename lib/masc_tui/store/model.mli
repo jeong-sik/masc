@@ -192,6 +192,7 @@ type inline_modal_state = {
   active_field : int;
   submitting : bool;
   submission_id : int;
+  schedule_draft_id : string option;
   board_draft : board_draft;
   addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;

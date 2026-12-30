@@ -406,28 +406,6 @@ let checked_recurrence check recurrence =
 let validate_recurrence = checked_recurrence check_recurrence
 let stored_recurrence = checked_recurrence check_recurrence_shape
 
-let recurrence_to_yojson recurrence =
-  let kind = recurrence_kind_to_string recurrence in
-  match recurrence with
-  | One_shot -> `Assoc [ "kind", `String kind ]
-  | Interval { interval_sec } ->
-    `Assoc [ "kind", `String kind; "interval_sec", `Int interval_sec ]
-  | Daily { hour; minute; second; timezone } ->
-    `Assoc
-      [ "kind", `String kind
-      ; "hour", `Int hour
-      ; "minute", `Int minute
-      ; "second", `Int second
-      ; "timezone", `String timezone
-      ]
-  | Cron { expression; timezone } ->
-    `Assoc
-      [ "kind", `String kind
-      ; "expression", `String expression
-      ; "timezone", `String timezone
-      ]
-;;
-
 let recurrence_of_yojson = function
   | `Assoc fields ->
     let* kind_wire_value = string_field "kind" fields in

@@ -1,6 +1,11 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+(* One stable id per open form, independent of submission numbers and of
+   any render-only reconstruction of the modal. *)
+let start_schedule (modal : Model.inline_modal_state) =
+  { modal with schedule_draft_id = Some (Wire_schedules.fresh_schedule_id ()) }
+
 let open_inline_modal (m : Model.t) kind =
   match Rbac_policy.decide_inline_action m.auth_session kind with
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
@@ -8,6 +13,7 @@ let open_inline_modal (m : Model.t) kind =
   let modal = Modal_form.inline_modal_for kind in
   let modal =
     match kind with
+    | Nav.Schedule_form -> start_schedule modal
     | Nav.Skill_edit_form { reference } | Nav.Skill_delete_confirm { reference } ->
         { modal with skill_target_at_open = Runtime_skills_store.skill_write_reference ~reference m.runtime }
     | Nav.Prompt_override_form { key } -> (
@@ -111,7 +117,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Task_cancel _
     | Nav.Goal_drop _
     | Nav.Goal_measure_form _
-    | Nav.Schedule_form
     | Nav.Connector_form
     | Nav.Repo_add_form
     | Nav.Board_new_post
@@ -283,7 +288,7 @@ let open_schedule_form_populated (m : Model.t) =
   match Rbac_policy.decide_inline_action m.auth_session Nav.Schedule_form with
   | Rbac.Denied reason -> Nav_open.rbac_denied_nav m reason
   | Rbac.Allowed ->
-  let modal0 = Modal_form.inline_modal_for Nav.Schedule_form in
+  let modal0 = Modal_form.inline_modal_for Nav.Schedule_form |> start_schedule in
   let keeper_default = Option.value (Model.target_keeper m) ~default:"" in
   let fields =
     List.map

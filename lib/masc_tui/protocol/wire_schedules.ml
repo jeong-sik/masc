@@ -800,7 +800,10 @@ type schedule_start =
   | After_seconds of int
   | From_date of local_date
 
+let fresh_schedule_id = Schedule_contract_values.fresh_schedule_id
+
 type schedule_create_request = {
+  schedule_id : string;
   keeper_name : string;
   message : string;
   first_run : schedule_start;
@@ -829,7 +832,15 @@ let recurrence_error_say =
       say ~ko:"해당하는 날짜가 없습니다. 월과 일을 확인하세요."
         ~en:"No date matches. Check the month and day."
 
-let make_schedule_create ~keeper_name ~message ~first_run ~repeat =
+let make_schedule_create ~schedule_id ~keeper_name ~message ~first_run ~repeat =
+  let keeper_name = String.trim keeper_name and message = String.trim message in
+  let* () =
+    if String.trim schedule_id = "" || String.trim schedule_id <> schedule_id
+       || keeper_name = "" || message = "" then
+      Error (Masc_tui_core.Say.make ~ko:"예약 번호와 Keeper, 메시지를 확인하세요."
+               ~en:"Check the schedule id, Keeper and message.")
+    else Ok ()
+  in
   let* repeat =
     Schedule_recurrence.check_recurrence_shape repeat |> Result.map_error recurrence_error_say
   in
@@ -850,7 +861,7 @@ let make_schedule_create ~keeper_name ~message ~first_run ~repeat =
                  ~ko:"once와 every는 첫 실행까지의 시간을 10m처럼 적으세요."
                  ~en:"Enter a first delay such as 10m for once or every."))
   in
-  Ok { keeper_name; message; first_run; repeat }
+  Ok { schedule_id; keeper_name; message; first_run; repeat }
 
 let encode_schedule_create (req : schedule_create_request) =
   let due =
@@ -879,8 +890,111 @@ let encode_schedule_create (req : schedule_create_request) =
   in
   `Assoc
     ([
+       ("schedule_id", `String req.schedule_id);
        ("keeper_name", `String req.keeper_name);
        ("message", `String req.message);
        ("recurrence_kind", `String (Schedule_recurrence.recurrence_kind_to_string req.repeat));
      ]
     @ due @ settings)
+
+type first_due_check = Checked | Calendar_unverified of string
+
+type schedule_receipt = {
+  created_instance : string;
+  first_due : first_due_check;
+}
+
+(* This form never supplies requested_at_unix, so the server records the
+   same dispatch clock it uses to compute due_in_sec and calendar starts. *)
+let check_first_due (req : schedule_create_request) ~requested_at ~due_at =
+  let compare_due expected =
+    if Float.equal expected due_at then Ok Checked
+    else Error "the first due time differs from the submitted schedule"
+  in
+  let calendar ?from_date () =
+    match Schedule_recurrence.calendar_occurrence ?from_date ~now:requested_at req.repeat with
+    | Ok expected when Float.equal expected due_at -> Ok Checked
+    | Ok _ ->
+        (match req.repeat with
+         | Daily { timezone; _ } | Cron { timezone; _ } when Schedule_calendar.is_region timezone ->
+             Ok (Calendar_unverified timezone)
+         | One_shot | Interval _ | Daily _ | Cron _ ->
+             Error "the first due time differs from the submitted rule")
+    | Error (Schedule_calendar.Unavailable_zone { timezone; _ }) ->
+        Ok (Calendar_unverified timezone)
+    | Error Schedule_calendar.No_future_occurrence ->
+        Error "the calendar has no matching occurrence"
+  in
+  match req.first_run with
+  | After_seconds delay -> compare_due (requested_at +. Float.of_int delay)
+  | Next_occurrence -> calendar ()
+  | From_date day ->
+      match Schedule_recurrence.start_date day with
+      | Some from_date -> calendar ~from_date ()
+      | None -> Error "invalid schedule start day"
+
+let decode_created_row (req : schedule_create_request) row =
+  let open Wire_common in
+  let* () = require_string_value row "schedule_id" req.schedule_id in
+  let* created_instance = required_nonblank_string row "schedule_instance_id" in
+  let* () = require_string_value row "schedule_instance_id" created_instance in
+  let* () = require_string_value row "status"
+      (Schedule_contract_values.schedule_status_to_string Scheduled) in
+  let* _created_at = required_nonnegative_float row "created_at" in
+  let* cancellation = required_member row "cancellation" in
+  let* edited_at = required_member row "edited_at" in
+  let* prior = required_list_field row "prior_instance_ids" in
+  let* () =
+    if cancellation = `Null && member "cancelled_at" row = `Null && edited_at = `Null
+       && prior = [] then Ok ()
+    else Error "the schedule was already edited or cancelled"
+  in
+  let* payload = required_object_field row "payload" in
+  let* () = require_string_value payload "kind" Schedule_contract_values.keeper_wake_kind in
+  let* body = required_object_field payload "body" in
+  let* () = require_string_value body "keeper_name" req.keeper_name in
+  let* () = require_string_value body "message" req.message in
+  let* rule = required_object_field row "recurrence" in
+  let* () =
+    if Yojson.Safe.equal rule (Schedule_recurrence.recurrence_to_yojson req.repeat) then Ok ()
+    else Error "the schedule has a different repeat rule"
+  in
+  let* requested_at = required_nonnegative_float row "requested_at" in
+  let* due_at = required_nonnegative_float row "due_at" in
+  let* next = required_nonnegative_float row "next_due_at" in
+  if due_at <= requested_at || due_at > Schedule_calendar.max_unix_seconds
+     || not (Float.equal due_at next) then Error "inconsistent first due time"
+  else
+    let* first_due = check_first_due req ~requested_at ~due_at in
+    Ok { created_instance; first_due }
+
+let decode_schedule_create req json =
+  let* () = Wire_common.require_write_ok json in
+  let* row = required_object_field json "data" in
+  decode_created_row req row
+
+type schedule_outcome =
+  | Registered of schedule_receipt
+  | Already_registered
+  | Review_existing
+  | Id_reserved
+
+let decode_schedule_conflict (req : schedule_create_request) json =
+  let open Wire_common in
+  let* ok = required_bool_field json "ok" in
+  let* data = required_object_field json "data" in
+  let* () = require_string_value data "status" "error" in
+  let* () = require_string_value data "error_kind"
+      (Schedule_contract_values.refusal_kind_to_string Refusal_schedule_already_exists) in
+  let* () = require_string_value data "schedule_id" req.schedule_id in
+  if ok || has_field json "success" && required_bool_field json "success" <> Ok false then
+    Error "contradictory schedule refusal"
+  else
+    match required_nonblank_string data "existing_instance_id" with
+    | Error _ -> Ok Id_reserved
+    | Ok instance ->
+        match decode_created_row req (member "existing" data) with
+        | Ok { first_due = Checked; created_instance } ->
+            if String.equal created_instance instance then Ok Already_registered
+            else Ok Review_existing
+        | Ok { first_due = Calendar_unverified _; _ } | Error _ -> Ok Review_existing

@@ -11,6 +11,9 @@ val max_unix_seconds : float
 val valid_key : string -> bool
 (** Structural check for a stored key. Does not depend on the host's files. *)
 
+val is_region : string -> bool
+(** Named regions can be backed by different rules on two machines. *)
+
 val available : string -> bool
 (** Whether the server can evaluate this clock. *)
 

@@ -355,9 +355,10 @@ let prepare request ledger =
   let* rows = resolve [] 0 in
   let* () =
     match request.target with
-    | Compare (earlier, later) when not (Ledger.can_compare ledger ~earlier ~later) ->
-      Error "a comparison needs two ordered changes to one memory"
-    | _ -> Ok ()
+    | Compare (earlier, later) ->
+      if Ledger.can_compare ledger ~earlier ~later then Ok ()
+      else Error "a comparison needs two ordered changes to one memory"
+    | Scene | Pinned _ | Matches _ -> Ok ()
   in
   let scope, missing_changes =
     match Ledger.checked_period ledger with

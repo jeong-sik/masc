@@ -4,7 +4,7 @@ import { choose, type View } from './map'
 import type { District, RecordView } from './scene'
 import { WorldReviews, type ReviewFilter } from './world-review'
 
-const PAGE = 8
+export const READING_PAGE = 8
 
 /** Remember keys only. Text, visibility and relationship endpoints always
  * come from the new answer, even while the reader defers new arrivals. */
@@ -45,7 +45,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   const reviews = useContext(WorldReviews)
   const [choice, setChoice] = useState<ReviewFilter>(initial?.reviewFilter ?? 'ALL')
   const reviewFilter = reviews?.enabled ? choice : 'ALL'
-  const [count, setCount] = useState(initial?.count ?? PAGE)
+  const [count, setCount] = useState(initial?.count ?? READING_PAGE)
   const [order, setOrder] = useState<readonly string[] | null>(null)
   const [origin, setOrigin] = useState<string | null>(null)
   const returnFocus = useRef<{ key: string; reveal: boolean } | null>(null)
@@ -109,12 +109,12 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   function filterBy(value: string) {
     setFilter(value)
     setOrigin(null)
-    setCount(PAGE)
+    setCount(READING_PAGE)
   }
   function filterReviews(next: ReviewFilter) {
     setChoice(next)
     setOrigin(null)
-    setCount(PAGE)
+    setCount(READING_PAGE)
   }
   function pick(row: RecordView) {
     const position = found.indexOf(row)
@@ -156,7 +156,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     more() {
       const next = found[count]
       returnFocus.current = next ? { key: next.key, reveal: true } : null
-      setCount(count + PAGE)
+      setCount(count + READING_PAGE)
     },
   }
 }

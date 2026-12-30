@@ -237,7 +237,7 @@ function Pages({
               }}>${results.source?.publicRef ? results.source.publicRef + ' ' : ''}${results.term ? '검색 결과로 돌아가기' : '목록으로 돌아가기'}</button>
             </div>`}
             ${pick.collection && district.state === 'ready'
-              ? html`<${CollectionSummary} scene=${scene} pick=${pick} />`
+              ? html`<${CollectionSummary} scene=${scene} pick=${pick} select=${select} />`
               : focus ? html`<${Selected} reader=${true} exact=${exact} scene=${scene} row=${focus} select=${results.related} />`
                 : html`<p className="wl-empty">${problem}</p>
                     ${history && html`<a href=${'#' + ROUTE.knowledgeMemory}>현재 기억 보기 →</a>`}`}

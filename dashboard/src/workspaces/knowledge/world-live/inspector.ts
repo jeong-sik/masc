@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
@@ -6,7 +6,7 @@ import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { ROUTE } from '../../../routes/paths'
-import { useReadingResults, type ReadingResults } from './reading-results'
+import { READING_PAGE, useReadingResults, type ReadingResults } from './reading-results'
 import { ReviewChoice, ReviewControls, ReviewLabel } from './review-controls'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
@@ -334,16 +334,38 @@ export function CollectionOptions({ scene, pick, results, select, canAsk, disabl
   </div>`
 }
 
-export function CollectionSummary({ scene, pick }: Pick<Choice, 'scene' | 'pick'>) {
+export function CollectionSummary({ scene, pick, select }: Omit<Choice, 'results'>) {
+  const [limit, show] = useState(READING_PAGE)
   if (!pick.collection) return null
   if (!pick.matches) return html`<p role="status">이 범위의 기억 ${scene.memory.records.length}건을 모두 선택했습니다.
     검색은 목록만 좁힙니다. 기억 하나를 누르면 그 기록을 선택합니다.</p>`
   const selected = evidence(scene, pick)
   if (!selected.length) return html`<p role="status">선택한 검색 결과를 모두 확인할 수 없습니다. 다시 선택하세요.</p>`
-  const linked = selected.length - pick.matches.length
-  return html`<p role="status">검색 결과 ${pick.matches.length}건을 선택했습니다.
-    ${linked > 0 && `직접 연결된 기억 ${linked}건도 함께 보냅니다. `}
-    검색 조건을 바꿔도 선택은 유지됩니다.</p>`
+  const matched = new Set(pick.matches)
+  const linked = selected.length - matched.size
+  return html`<div className="wl-chosen">
+    <p role="status"><strong>검색 결과 ${matched.size}건${linked > 0 && ` · 직접 연결된 기억 ${linked}건`}</strong>
+      <small>검색 조건을 바꿔도 선택은 유지됩니다. 원문을 눌러 확인하세요.</small></p>
+    <ol className="wl-queue" aria-label="질문에 선택한 기억">
+      ${selected.slice(0, limit).map(row => {
+        const primary = matched.has(row.key)
+        const links = row.place === 'memory' ? row.peers?.filter(edge => matched.has(edge.key)) : undefined
+        const roles = new Set(links?.map(edge => edge.kind))
+        return html`<li key=${row.key}>
+          <button type="button" onClick=${() => select(choose(row))}>
+            <small><b>${primary ? '검색 결과' : '직접 연결'}</b>
+              ${[...roles].map(kind => html`<b key=${kind} className=${kind === 'contradicts' ? 'wl-contradiction' : undefined}>
+                ${labelForWorldEdgeKind(kind)}</b>`)}
+              <span>${row.line} ${timestamp(row)}</span>
+            </small>
+            <span>${row.title}</span>
+          </button>
+        </li>`
+      })}
+    </ol>
+    ${selected.length > limit && html`<button type="button" className="btn-ghost btn-sm"
+      onClick=${() => show(limit + READING_PAGE)}>선택한 기억 더 보기</button>`}
+  </div>`
 }
 
 function Records({ scene, picture, pick, select, searchRef, showConflicts, canAsk }: Omit<View, 'pick'> & Search & {
@@ -417,7 +439,7 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts, canAs
             <button type="button" className="btn-ghost btn-sm" disabled=${!focus}
               onClick=${() => focus && select(choose(focus))}>이 기록 고정</button>
           </div>`}
-          ${pick.collection && rows.length ? html`<${CollectionSummary} scene=${scene} pick=${pick} />`
+          ${pick.collection && rows.length ? html`<${CollectionSummary} scene=${scene} pick=${pick} select=${select} />`
             : focus ? html`<${Selected} scene=${scene} row=${focus} select=${results.related} />`
             : html`<p className="wl-empty" role="status">${district.state !== 'ready' ? report(district, place)
               : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}

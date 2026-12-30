@@ -274,6 +274,10 @@
 }
 .wl-archive .wl-queue small > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .wl-archive .wl-queue small > b { flex: none; }
+.wl-chosen > p { display: grid; gap: var(--sp-1); margin-block-end: var(--sp-3); }
+.wl-chosen .wl-queue { border: var(--wl-rule); border-radius: var(--radius-sm); }
+.wl-chosen .wl-queue small > b:first-child { color: var(--focus); }
+.wl-archive .wl-chosen .wl-queue button > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .wl-contradiction { color: var(--warn-fg); font-weight: 600; }
 .wl-archive .wl-results > button { width: 100%; }
 .wl-world .wl-empty { padding: var(--sp-3); color: var(--fg-2); }

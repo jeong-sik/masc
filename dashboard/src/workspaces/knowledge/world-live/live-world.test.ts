@@ -1722,6 +1722,12 @@ it('pins only the chosen changes, without sending the filter or claiming a compl
   click('검색 결과 2건 선택')
   fireEvent.change(search, { target: { value: '개방' } })
   expect(view.getByRole('textbox', { name: /검색 결과 2건/ })).toHaveProperty('value', '두 기록의 차이는?')
+  const chosen = within(view.getByRole('list', { name: '질문에 선택한 기억' }))
+  fireEvent.click(chosen.getByRole('button', { name: /r1/ }))
+  expect(view.getByRole('heading', { name: '부두 공사' })).toBeTruthy()
+  expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', true)
+  click('원래 기록으로')
+  expect(view.getByRole('textbox', { name: /검색 결과 2건/ })).toHaveProperty('value', '두 기록의 차이는?')
   log.changes = [...log.changes, change(4, '새 공사 일정')]
   log.observedRev = 4
   log.now = '2026-12-02T10:03:00Z'
@@ -1768,6 +1774,9 @@ it('keeps a filtered reader question grounded in its matches, with direct object
   click('AI에 질문')
   click('검색 결과 1건 선택')
   expect(host.requests).toEqual([])
+  const selected = within(view.getByRole('list', { name: '질문에 선택한 기억' }))
+  expect(selected.getAllByRole('button')).toHaveLength(2)
+  expect(selected.getByRole('button', { name: /직접 연결.*충돌.*밤에는 출입 금지/ })).toBeTruthy()
   host.answer = async () => reply('연결 자료에만 기댄 답', [2], [1, 2], ['selector'])
   click('지금 해설')
   await view.findByRole('alert')

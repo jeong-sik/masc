@@ -27,8 +27,13 @@ let sidebar_inner_height (m : Model.t) =
 let enter_sidebar_focus (m : Model.t) =
   let cursor = Nav.menu_item_index (Sidebar_layout.active_menu_target m) in
   let inner_h = sidebar_inner_height m in
+  let rows =
+    Sidebar_layout.sidebar_visual_rows_for
+      ~collapsed:m.nav.collapsed_sidebar_sections
+  in
   let scroll =
-    Sidebar_layout.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll ~cursor
+    Sidebar_layout.sidebar_viewport_start_for ~rows ~inner_h
+      ~scroll:m.nav.sidebar_scroll ~cursor
   in
   {
     m with

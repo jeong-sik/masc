@@ -41,7 +41,11 @@ val open_help : Model.t -> Model.t * Cmd.t list
 val open_queue_context : Model.t -> Model.t * Cmd.t list
 
 val move :
-  now:Clock.Mono.t -> Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
+  ?bypass_composer:bool ->
+  now:Clock.Mono.t ->
+  Model.t ->
+  Keymap.move_dir ->
+  Model.t * Cmd.t list
 
 val open_personal_memory : Model.t -> Model.t * Cmd.t list
 

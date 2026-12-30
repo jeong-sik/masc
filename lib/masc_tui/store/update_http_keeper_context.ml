@@ -187,42 +187,50 @@ let keeper_provider_input ~now ~keeper ~turn_ref
               ~turn_ref manifest m.keeper_context;
         }
       , [] )
-  | Error err
-    -> (
-      match err with
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_provider_input_denied ~at:now ~keeper
-                  ~turn_ref ~reason:(Msg.http_error_detail err) m.keeper_context;
-            }
-          , [] )
-      | Msg.Http_error { status = 404; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_provider_input_absent ~keeper
-                  ~turn_ref m.keeper_context;
-            }
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          let on_kc f (m : Model.t) =
-            let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-            let by_keeper =
-              Keeper_context_store.String_map.add keeper (f st)
-                m.keeper_context.by_keeper
+  | Error err ->
+      let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+      let matches =
+        Option.equal String.equal (Keeper_context_store.selected_turn_ref st)
+          (Some turn_ref)
+      in
+      if not matches then
+        Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+          ~ko:"제공자 입력 조회" ~en:"Provider input fetch" err m
+      else (
+        match err with
+        | Msg.Http_error { status = 401 | 403; _ } ->
+            ( {
+                m with
+                keeper_context =
+                  Keeper_context_store.mark_provider_input_denied ~at:now ~keeper
+                    ~turn_ref ~reason:(Msg.http_error_detail err) m.keeper_context;
+              }
+            , [] )
+        | Msg.Http_error { status = 404; _ } ->
+            ( {
+                m with
+                keeper_context =
+                  Keeper_context_store.mark_provider_input_absent ~keeper
+                    ~turn_ref m.keeper_context;
+              }
+            , [] )
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+        | Msg.Decode_error _ ->
+            let on_kc f (m : Model.t) =
+              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+              let by_keeper =
+                Keeper_context_store.String_map.add keeper (f st)
+                  m.keeper_context.by_keeper
+              in
+              { m with keeper_context = { m.keeper_context with by_keeper } }
             in
-            { m with keeper_context = { m.keeper_context with by_keeper } }
-          in
-          Update_reply_failure.read_err_reply ~now
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_kc (fun s ->
-                   { s with provider_input = settle_failed_read s.provider_input })))
-            ~source:(Health.Source_keeper keeper) ~ko:"제공자 입력 조회"
-            ~en:"Provider input fetch" err m)
+            Update_reply_failure.read_err_reply ~now
+              ~fail:
+                (fun { settle_failed_read } ->
+                  (on_kc (fun s ->
+                     { s with provider_input = settle_failed_read s.provider_input })))
+              ~source:(Health.Source_keeper keeper) ~ko:"제공자 입력 조회"
+              ~en:"Provider input fetch" err m)
 
 let keeper_provider_input_part ~now ~keeper ~turn_ref ~index
     (result : (Wire_turn_records.provider_input_part_content,
@@ -238,31 +246,45 @@ let keeper_provider_input_part ~now ~keeper ~turn_ref ~index
               ~keeper ~turn_ref ~index content m.keeper_context;
         }
       , [] )
-  | Error err -> (
-      match err with
-      | Msg.Http_error { status = 401 | 403; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_provider_input_part_denied ~at:now
-                  ~keeper ~turn_ref ~index ~reason:(Msg.http_error_detail err)
-                  m.keeper_context;
-            }
-          , [] )
-      | Msg.Http_error { status = 404; _ } -> (m, [])
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          Update_reply_failure.read_err_reply ~now
-            ~fail:(fun { settle_failed_read } m ->
-              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-              let by_keeper =
-                Keeper_context_store.String_map.add keeper
-                  { st with part_content = settle_failed_read st.part_content }
-                  m.keeper_context.by_keeper
-              in
-              { m with keeper_context = { m.keeper_context with by_keeper } })
-            ~source:(Health.Source_keeper keeper) ~ko:"입력 파트 본문 조회"
-            ~en:"Provider input part fetch" err m)
+  | Error err ->
+      let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+      let turn_matches =
+        Option.equal String.equal (Keeper_context_store.selected_turn_ref st)
+          (Some turn_ref)
+      in
+      let part_matches =
+        match Keeper_context_store.selected_provider_part st with
+        | Some part -> Int.equal part.part_index index
+        | None -> false
+      in
+      if not (turn_matches && part_matches) then
+        Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+          ~ko:"입력 파트 본문 조회" ~en:"Provider input part fetch" err m
+      else (
+        match err with
+        | Msg.Http_error { status = 401 | 403; _ } ->
+            ( {
+                m with
+                keeper_context =
+                  Keeper_context_store.mark_provider_input_part_denied ~at:now
+                    ~keeper ~turn_ref ~index ~reason:(Msg.http_error_detail err)
+                    m.keeper_context;
+              }
+            , [] )
+        | Msg.Http_error { status = 404; _ } -> (m, [])
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+        | Msg.Decode_error _ ->
+            Update_reply_failure.read_err_reply ~now
+              ~fail:(fun { settle_failed_read } m ->
+                let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+                let by_keeper =
+                  Keeper_context_store.String_map.add keeper
+                    { st with part_content = settle_failed_read st.part_content }
+                    m.keeper_context.by_keeper
+                in
+                { m with keeper_context = { m.keeper_context with by_keeper } })
+              ~source:(Health.Source_keeper keeper) ~ko:"입력 파트 본문 조회"
+              ~en:"Provider input part fetch" err m)
 
 let keeper_cache_outcome ~now ~keeper ~turn_ref
     (result : (Keeper_cache_outcome_reading.reading, Msg.http_error) result) (m : Model.t) =
@@ -275,30 +297,38 @@ let keeper_cache_outcome ~now ~keeper ~turn_ref
               ~turn_ref reading m.keeper_context;
         }
       , [] )
-  | Error err
-    -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( {
-              m with
-              keeper_context =
-                Keeper_context_store.mark_cache_outcome_absent ~keeper ~turn_ref
-                  m.keeper_context;
-            }
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          Update_reply_failure.read_err_reply ~now
-            ~fail:(fun { settle_failed_read } m ->
-              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
-              let by_keeper =
-                Keeper_context_store.String_map.add keeper
-                  { st with cache_outcome = settle_failed_read st.cache_outcome }
-                  m.keeper_context.by_keeper
-              in
-              { m with keeper_context = { m.keeper_context with by_keeper } })
-            ~source:(Health.Source_keeper keeper) ~ko:"캐시 진단 조회"
-            ~en:"Cache outcome fetch" err m)
+  | Error err ->
+      let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+      let matches =
+        Option.equal String.equal (Keeper_context_store.selected_turn_ref st)
+          (Some turn_ref)
+      in
+      if not matches then
+        Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+          ~ko:"캐시 진단 조회" ~en:"Cache outcome fetch" err m
+      else (
+        match err with
+        | Msg.Http_error { status = 404; _ } ->
+            ( {
+                m with
+                keeper_context =
+                  Keeper_context_store.mark_cache_outcome_absent ~keeper ~turn_ref
+                    m.keeper_context;
+              }
+            , [] )
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+        | Msg.Decode_error _ ->
+            Update_reply_failure.read_err_reply ~now
+              ~fail:(fun { settle_failed_read } m ->
+                let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
+                let by_keeper =
+                  Keeper_context_store.String_map.add keeper
+                    { st with cache_outcome = settle_failed_read st.cache_outcome }
+                    m.keeper_context.by_keeper
+                in
+                { m with keeper_context = { m.keeper_context with by_keeper } })
+              ~source:(Health.Source_keeper keeper) ~ko:"캐시 진단 조회"
+              ~en:"Cache outcome fetch" err m)
 
 let keeper_next_request ~now ~keeper
     (result : (Wire_turn_forecast.next_request_forecast, Msg.http_error) result) (m : Model.t) =
@@ -538,49 +568,63 @@ let keeper_tool_calls ~now ~keeper ~turn_ref
               m.keeper_context
       in
       ({ m with keeper_context }, [])
-  | Error err -> (
+  | Error err ->
       let module K = Keeper_context_store in
       let st = K.get_keeper ~keeper m.keeper_context in
-      match turn_ref, K.selected_turn_ref st, err with
-      | Some requested, Some selected, _ when not (String.equal requested selected) ->
-          (m, [])
-      | _, _, Msg.Http_error { status = 401 | 403; _ } ->
-          let reason = Msg.http_error_detail err in
-          let keeper_context =
-            match turn_ref with
-            | Some tr ->
-                K.mark_call_evidence_denied ~at:now ~keeper ~turn_ref:tr ~reason m.keeper_context
-            | None -> K.mark_tool_calls_denied ~at:now ~keeper ~reason m.keeper_context
-          in
-          ({ m with keeper_context }, [])
-      | _, _, Msg.Http_error { status = 404; _ } ->
-          let keeper_context =
-            match turn_ref with
-            | Some tr -> K.mark_call_evidence_absent ~keeper ~turn_ref:tr m.keeper_context
-            | None -> K.mark_tool_calls_absent ~keeper m.keeper_context
-          in
-          ({ m with keeper_context }, [])
-      | _, _, (Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-              | Msg.Decode_error _) ->
-          Update_reply_failure.read_err_reply ~now
-            ~fail:(fun { settle_failed_read } m ->
-              (* GraphQL can refuse a private field inside HTTP 200. A decode
-                 error cannot distinguish that refusal from malformed data. *)
-              let settle slot =
-                match err with
-                | Msg.Decode_error _ -> settle_failed_read (Observed.without_value slot)
-                | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
-                    settle_failed_read slot
-              in
-              let st =
-                match turn_ref with
-                | Some _ -> { st with call_evidence = settle st.call_evidence }
-                | None -> { st with tool_calls = settle st.tool_calls }
-              in
-              let by_keeper = K.String_map.add keeper st m.keeper_context.by_keeper in
-              { m with keeper_context = { m.keeper_context with by_keeper } })
-            ~source:(Health.Source_keeper keeper) ~ko:"Keeper 도구 호출 조회"
-            ~en:"Keeper tool calls fetch" err m)
+      let stale_turn =
+        match turn_ref, K.selected_turn_ref st with
+        | Some requested, Some selected -> not (String.equal requested selected)
+        | Some _, None -> true
+        | None, (Some _ | None) -> false
+      in
+      if stale_turn then
+        Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+          ~ko:"Keeper 도구 호출 조회" ~en:"Keeper tool calls fetch" err m
+      else (
+        match err with
+        | Msg.Http_error { status = 401 | 403; _ } ->
+            let reason = Msg.http_error_detail err in
+            let keeper_context =
+              match turn_ref with
+              | Some tr ->
+                  K.mark_call_evidence_denied ~at:now ~keeper ~turn_ref:tr ~reason
+                    m.keeper_context
+              | None ->
+                  K.mark_tool_calls_denied ~at:now ~keeper ~reason m.keeper_context
+            in
+            ({ m with keeper_context }, [])
+        | Msg.Http_error { status = 404; _ } ->
+            let keeper_context =
+              match turn_ref with
+              | Some tr ->
+                  K.mark_call_evidence_absent ~keeper ~turn_ref:tr m.keeper_context
+              | None -> K.mark_tool_calls_absent ~keeper m.keeper_context
+            in
+            ({ m with keeper_context }, [])
+        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
+        | Msg.Decode_error _ ->
+            Update_reply_failure.read_err_reply ~now
+              ~fail:(fun { settle_failed_read } m ->
+                (* GraphQL can refuse a private field inside HTTP 200. A decode
+                   error cannot distinguish that refusal from malformed data. *)
+                let settle slot =
+                  match err with
+                  | Msg.Decode_error _ ->
+                      settle_failed_read (Observed.without_value slot)
+                  | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
+                      settle_failed_read slot
+                in
+                let st =
+                  match turn_ref with
+                  | Some _ -> { st with call_evidence = settle st.call_evidence }
+                  | None -> { st with tool_calls = settle st.tool_calls }
+                in
+                let by_keeper =
+                  K.String_map.add keeper st m.keeper_context.by_keeper
+                in
+                { m with keeper_context = { m.keeper_context with by_keeper } })
+              ~source:(Health.Source_keeper keeper) ~ko:"Keeper 도구 호출 조회"
+              ~en:"Keeper tool calls fetch" err m)
 
 let keeper_turn_flow ~now ~generation ~keeper ~turn_ref
     (result : (Wire_turn_records.turn_flow, Msg.http_error) result) (m : Model.t) =

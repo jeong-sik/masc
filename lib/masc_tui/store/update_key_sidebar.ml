@@ -24,6 +24,7 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Focus_filter
   | Keymap.Voice_ptt_toggle
   | Keymap.Refresh
+  | Keymap.Toggle_expand
   | Keymap.Toggle_tool_details
   | Keymap.Toggle_thinking
   | Keymap.Cycle_origin_mode
@@ -39,7 +40,6 @@ let run ~now m (action : Keymap.action) =
   | Keymap.Composer_newline
   | Keymap.Submit_steer
   | Keymap.Submit_followup
-  | Keymap.Toggle_expand
   | Keymap.Create_new
   | Keymap.Copy_selected
   | Keymap.Copy_board_post_number

@@ -331,8 +331,20 @@ let open_queue_context (m : Model.t) =
   | None ->
       Nav_open.open_overlay m (Nav.Queue_context Nav.Drawer_queue)
 
-let move ~now (m : Model.t) (dir : Keymap.move_dir) =
-  match Pane_focus.personal_memory_focused m, dir with
+let move ?(bypass_composer = false) ~now (m : Model.t) (dir : Keymap.move_dir) =
+  let personal_memory =
+    if bypass_composer then
+      if
+        Option.is_none m.nav.overlay
+        && (not m.nav.filter_focused)
+        && (not (Sidebar_layout.sidebar_has_focus m))
+        && Option.is_none (Model.active_inspector m)
+        && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
+      then Pane_focus.personal_memory_in_front m
+      else None
+    else Pane_focus.personal_memory_focused m
+  in
+  match personal_memory, dir with
   | Some _, (Keymap.Up | Down | Page_up | Page_down | Home | End) ->
       ( set_personal_memory m
           (Personal_memory_store.move ~direction:dir
@@ -367,7 +379,7 @@ let move ~now (m : Model.t) (dir : Keymap.move_dir) =
       | Keymap.Page_down
       | Keymap.Home
       | Keymap.End ) ) ->
-      Update_nav_move.apply_move m dir
+      Update_nav_move.apply_move ~bypass_composer m dir
 
 let open_personal_memory (m : Model.t) =
   match Pane_focus.personal_memory_focused m with

@@ -20,6 +20,13 @@ let read_err_reply ~now ~source ~ko ~en ~fail err m =
   let settle_failed_read slot = Observed.settle (Observed.answer_failed failure) slot in
   err_reply ~now ~source ~ko ~en ~fail:(fail { settle_failed_read }) err m
 
+let stale_err_reply ~now ~source ~ko ~en err m =
+  match err with
+  | Msg.Workspace_mismatch _ ->
+      Update_incident.record_http_incident ~now ~source
+        ~context:(Say.make ~ko ~en) err m
+  | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> (m, [])
+
 let rejected_read ~now ~source ~summary ~retryable ~fail message (m : Model.t) =
   let reason = Chat_secrets.scrub_secrets_in_text message in
   let failure = Observed.failure ~reason ~retryable ~at:now in

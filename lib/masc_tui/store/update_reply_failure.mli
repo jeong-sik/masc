@@ -48,6 +48,18 @@ val read_err_reply :
     {!Msg.read_failure}, hand [fail] a {!read_settlement} that settles any slot
     with it, and record the incident as {!err_reply} does. *)
 
+val stale_err_reply :
+  now:Clock.Mono.t ->
+  source:Health.incident_source ->
+  ko:string ->
+  en:string ->
+  Msg.http_error ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** Handle a read error whose target is no longer active: forward
+    {!Msg.Workspace_mismatch} to {!Update_incident.record_http_incident}
+    without mutating the slot, and drop all other errors cleanly. *)
+
 val rejected_read :
   now:Clock.Mono.t ->
   source:Health.incident_source ->

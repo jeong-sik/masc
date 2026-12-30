@@ -1,6 +1,8 @@
 // From dashboard/: agent-check -- pnpm exec tsx e2e/theme-gallery.mjs
 // One browser process. Each journey and viewport has its own storage and media.
 import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -62,6 +64,7 @@ const fixtures = await themeFixtures()
 process.env.MASC_DASHBOARD_PROXY_TARGET = fixtures.origin
 let vite
 let browser
+let output,outputDone
 const errors = []
 
 async function capture(page, name, { keepMotion = false } = {}) {
@@ -417,7 +420,72 @@ try {
   // Share the full browser process, with a fresh context for each journey.
   const testPush = values.built && engine === chromium && !values.constitution
   const channel = testPush ? 'chromium' : undefined
+  const hostedAudio = engine === firefox && process.env.GITHUB_ACTIONS === 'true'
+    && process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+  if (hostedAudio) {
+    execFileSync('bash', ['-ec', `
+      echo Existing-output
+      ls -ld /dev/snd || true
+      pactl info || true
+      if ! command -v pulseaudio || ! command -v pactl; then
+        sudo -n apt-get install -y --no-install-recommends --no-remove pulseaudio pulseaudio-utils
+      fi
+      if ! pactl info >/dev/null 2>&1; then
+        pulseaudio --start --exit-idle-time=-1 --log-target=stderr
+      fi
+      pactl load-module module-null-sink sink_name=StudioCI rate=48000 channels=2
+      pactl set-default-sink StudioCI
+      pactl list short sinks
+    `], {stdio:'inherit'})
+    process.env.PULSE_SINK = 'StudioCI'
+    output=spawn('pacat',['--playback','--raw','--format=s16le','--rate=48000','--channels=2','--latency-msec=20','--device=StudioCI','/dev/zero'],{stdio:['ignore','ignore','inherit']})
+    outputDone=once(output,'close')
+    await once(output,'spawn')
+    console.info('Virtual audio sink with an active silent client')
+  }
   browser = await engine.launch({ headless: !values.headed, channel })
+  if (hostedAudio) {
+    const reset=()=>setTimeout(()=>{
+      console.error('Firefox did not progress for four minutes; stopping this browser')
+      browser.close().catch(console.error)
+      process.exitCode=1
+    },240000).unref()
+    let watchdog=reset()
+    const info=console.info
+    console.info=(...args)=>{watchdog.refresh();info(...args)}
+    browser.on('disconnected',()=>{clearTimeout(watchdog);console.info=info})
+  }
+  if (engine === firefox) {
+    const diagnostics = await browser.newContext()
+    try {
+      const page = await diagnostics.newPage()
+      await page.route(origin + '/audio-check', route => route.fulfill({contentType:'text/html',body:'<button>Start</button>'}))
+      await page.goto(origin + '/audio-check')
+      await page.evaluate(() => {
+        document.querySelector('button').onclick = () => {
+          const audio = new AudioContext()
+          const source = audio.createBufferSource()
+          source.buffer = audio.createBuffer(1,audio.sampleRate,audio.sampleRate)
+          source.connect(audio.destination)
+          source.start()
+          window.clock = {audio, initial:audio.state, start:audio.currentTime}
+          audio.resume().catch(e => {window.clock.reason=e.message})
+        }
+      })
+      await page.click('button')
+      console.log('FIREFOX_OUTPUT', JSON.stringify(await page.evaluate(async () => {
+        const since=performance.now()
+        while (window.clock.audio.currentTime===0 && performance.now()-since<6000) {
+          await new Promise(resolve=>requestAnimationFrame(resolve))
+        }
+        const {audio,initial,start,reason} = window.clock
+        const result = {initial, current:audio.state, reason, start, end:audio.currentTime, wakeMs:performance.now()-since, rate:audio.sampleRate,
+          outputs:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput').length}
+        await Promise.race([audio.close(), new Promise(resolve => setTimeout(resolve,1000))])
+        return result
+      })))
+    } finally { await diagnostics.close() }
+  }
   // The built worker is a separate entry point. Keep it out of every
   // screenshot context and use Chromium's local push event for this check.
   if (testPush) {
@@ -531,6 +599,11 @@ try {
   assert.deepEqual({ missing: [...fixtures.missing], errors }, { missing: [], errors: [] },
     'Check the example responses and the browser scenarios')
 } finally {
+  if(output){
+    if(output.exitCode!==null||output.signalCode)process.exitCode=1
+    else output.kill('SIGTERM')
+    await outputDone
+  }
   await browser?.close()
   fixtures.close()
   await vite?.close()

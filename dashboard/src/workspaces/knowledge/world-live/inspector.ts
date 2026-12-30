@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
@@ -214,6 +214,25 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
   const narrowed = results.reviewFilter !== 'ALL'
   const scroll = useReadingPosition(JSON.stringify([term, results.reviewFilter]), state === 'ready' || !!district.reportRead, { rows: found, count, show: setCount })
   const busy = state === 'stale' || state === 'loading'
+  // Rechecking permissions removes the entire list, including a focused
+  // button. Keep just its key. Moving elsewhere cancels the return trip.
+  const focused = useRef<string | null>(null)
+  const resume = useRef<string | null>(null)
+  const { list } = results
+  const box = scroll.ref
+  const bindList = useCallback((node: HTMLOListElement | null) => {
+    if (!node && memory && list.current?.contains(document.activeElement)) {
+      resume.current = focused.current
+      box.current?.focus({ preventScroll: true })
+    }
+    list.current = node
+  }, [box, list, memory])
+  useLayoutEffect(() => {
+    const key = resume.current
+    if (!key || busy) return
+    resume.current = null
+    if (document.activeElement === box.current) results.focusRow({ key, reveal: false })
+  })
   if (!memory && (rows.length === 0 || (rows.length === 1 && focus))) return null
   return html`<div className="wl-index">
     ${memory && html`<div className="wl-flex wl-filter">
@@ -245,7 +264,8 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
               : term ? `검색 결과 ${found.length}건` : narrowed ? `결과 ${found.length}건` : `전체 ${rows.length}건`}</small>`}
       </div>
     </div>`}
-    <div className="wl-results" ...${scroll} aria-busy=${busy}>
+    <div className="wl-results" ...${scroll} aria-busy=${busy} tabIndex=${memory ? -1 : undefined}
+      role=${memory ? 'group' : undefined} aria-label=${memory ? '기록 검색 결과' : undefined}>
       ${memory && state !== 'ready' && html`<p className="wl-empty">${busy
         ? '공유 기억과 원장을 대조하고 있습니다.' : '기억을 읽지 못했습니다. 다시 읽기를 눌러 주세요.'}</p>`}
       ${state === 'unavailable' && recovery}
@@ -265,14 +285,16 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
           searchRef.current?.focus()
         }}>검색어 지우기</button>
       </div>` : html`<p className="wl-empty">${empty ?? (history ? '이 기간에 확인할 수 있는 변경이 없습니다.' : '현재 표시할 기억이 없습니다.')}</p>`)}
-      ${found.length > 0 && html`<ol ref=${results.list} className="wl-queue" aria-label="기록 목록">
+      ${found.length > 0 && html`<ol ref=${bindList} className="wl-queue" aria-label="기록 목록">
         ${found.slice(0, count).map(row => html`<li key=${row.key}>
           <button type="button" aria-pressed=${focus === row} aria-disabled=${!!district.reportRead}
+            onFocus=${() => { focused.current = row.key }}
             onClick=${() => { if (!district.reportRead) pick(row) }}>
             <span>${row.title}</span>
-            <small><span>${row.line} ${timestamp(row)}</span>
+            <small>
               ${row.place === 'memory' && row.peers?.some(link => link.kind === 'contradicts')
                 && html`<b className="wl-contradiction">충돌</b>`}
+              <span>${row.line} ${timestamp(row)}</span>
               ${memory && html`<${ReviewLabel} row=${row} results=${results} />`}
             </small>
           </button>

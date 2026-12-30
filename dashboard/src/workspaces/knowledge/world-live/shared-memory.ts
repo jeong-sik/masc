@@ -101,6 +101,7 @@ export function SharedMemory(props: Reader) {
         <h1>${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
         <${Status} lastRead=${lastRead} state=${memory.state} />
       </div>
+      <button type="button" className="wr-reload btn-ghost btn-sm" onClick=${onRefresh}>다시 읽기</button>
       <button type="button" className="wr-tools-toggle btn-ghost btn-sm"
         aria-expanded=${toolsOpen} aria-controls=${sequence === undefined ? `${toolsId} ${hintId}` : toolsId}
         onClick=${() => showTools(open => !open)}>
@@ -118,10 +119,9 @@ export function SharedMemory(props: Reader) {
         ${sections.map(([id, name, path]) => html`<a key=${id} href=${'#' + path}
           aria-current=${section === id ? 'page' : undefined}>${name}</a>`)}
       </nav>
-      <div className="wl-actions">
-        ${section === 'history' && sequence === undefined && html`<${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />`}
-        <button type="button" className="btn-ghost btn-sm" onClick=${onRefresh}>다시 읽기</button>
-      </div>
+      ${section === 'history' && sequence === undefined && html`<div className="wl-actions">
+        <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
+      </div>`}
     </div>
     <p id=${hintId} className=${sequence === undefined ? 'wl-hint wr-help' : 'wl-hint'}>${sequence === undefined ? notes[section]
       : `r${sequence} · 조회 기간과 관계없이 이 변경 한 건만 확인합니다.`}</p>

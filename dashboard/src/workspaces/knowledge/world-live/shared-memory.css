@@ -11,6 +11,7 @@
 .wr-root > .wr-head { padding-block: var(--sp-2) var(--sp-3); }
 .wr-head h1 { font-size: calc(1.5rem * var(--ui-scale, 1)); line-height: 1.3; font-weight: 700; }
 .wr-head nav { gap: var(--sp-4); }
+.wr-head .wr-reload { margin-inline-end: auto; }
 .wr-head .wr-tools-toggle { display: none; }
 .wr-head a, .wr-bar a { font-size: var(--fs-14); color: var(--fg-2); text-decoration: none; }
 .wr-head a:hover { color: var(--fg-1); text-decoration: underline; }
@@ -53,8 +54,10 @@
 }
 .wr-root .wl-archive :is(.wl-index, .wl-detail) { height: auto; min-height: 0; }
 .wr-root :is(.wl-index, .wl-detail) > .wl-flex { min-height: 2.85rem; }
+.wr-root .wl-filter input { flex-basis: 12em; }
+.wr-root .wl-filter:has(select) .wl-result-count { flex-basis: 8.5em; }
 .wr-root .wl-archive .wl-paper { padding: clamp(1rem, 2.4cqi, 2.25rem); }
-.wr-root .wl-paper:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.wr-root :is(.wl-paper, .wl-results):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .wr-root .wl-paper small, .wr-root .wl-archive .wl-queue small { font-size: var(--fs-13); }
 .wr-root .wl-archive .wl-queue button { padding: var(--sp-3) var(--sp-4); gap: var(--sp-1); }
 .wr-root .wl-queue button > span { line-height: 1.55; font-weight: 500; }
@@ -106,7 +109,7 @@
 @container (max-width: 47rem) {
   .wr-root > .wr-head {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     padding-block: 0;
     margin-block-end: var(--sp-1);
   }
@@ -121,7 +124,7 @@
   .wr-head nav { grid-column: 1 / -1; column-gap: var(--sp-3); }
   .wr-head nav a { font-size: var(--fs-13); }
   .wr-bar { row-gap: var(--sp-1); padding-block-end: var(--sp-2); }
-  .wr-bar nav { column-gap: var(--sp-3); }
+  .wr-bar nav { column-gap: var(--sp-2); }
   .wr-bar > .wl-actions { margin-inline-start: auto; }
   .wr-root > .wl-hint { margin-block-end: var(--sp-1); }
   .wr-root .wr-pages { flex-basis: 19rem; }
@@ -133,8 +136,18 @@
   .wr-root .wl-archive .wl-queue button { padding-inline: var(--sp-3); }
   .wr-root .wl-filter :is(input[type="search"], select) { font-size: max(1rem, var(--fs-16)); }
   .wr-root .wl-filter select { max-width: 100%; }
-  .wr-root .wl-result-count { flex-basis: auto; max-width: 100%; }
+  .wr-root .wl-filter:has(select) .wl-result-count { flex-basis: auto; max-width: 100%; }
   .wr-root .wl-result-count > button { white-space: normal; }
+}
+@container (max-width: 22rem) {
+  /* Give the clock the full line. A second button row can otherwise
+     consume the only visible search result above the phone's controls. */
+  .wr-root > .wr-head { gap: 0 var(--sp-1); }
+  .wr-head :is(.wr-reload, .wr-tools-toggle) { padding-inline: var(--sp-1); min-height: var(--mobile-touch-target-min); }
+  .wr-head > div { display: contents; }
+  .wr-head .wl-live { grid-area: 2 / 1 / auto / -1; }
+  .wr-root .wr-bar { padding-block-end: var(--sp-1); margin-block-end: var(--sp-1); }
+  .wr-root .wl-archive .wl-queue button { padding-block: var(--sp-2); }
 }
 :where(:root[data-mobile="true"]) .wr-root nav a {
   display: inline-flex;

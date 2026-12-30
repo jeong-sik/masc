@@ -48,7 +48,7 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   const [count, setCount] = useState(initial?.count ?? PAGE)
   const [order, setOrder] = useState<readonly string[] | null>(null)
   const [origin, setOrigin] = useState<string | null>(null)
-  const returnFocus = useRef<string | null>(null)
+  const returnFocus = useRef<{ key: string; reveal: boolean } | null>(null)
   const [restoration, restore] = useReducer((token: number) => token + 1, 0)
   const list = useRef<HTMLOListElement>(null)
 
@@ -88,11 +88,11 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   }, [outsideReview, found, matches, focus])
   useLayoutEffect(() => {
     if (state !== 'ready') return
-    const key = returnFocus.current
-    if (!key) return
+    const destination = returnFocus.current
+    if (!destination) return
     // Expanding a page moves keyboard focus to the first newly visible
     // result. The selected document and its draft must stay where they are.
-    const position = found.findIndex(row => row.key === key)
+    const position = found.findIndex(row => row.key === destination.key)
     if (position >= count) {
       setCount(position + 1)
       return
@@ -101,7 +101,9 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     const node = position >= 0 ? list.current?.children[position]?.querySelector('button') : null
     const target = node ?? searchRef.current
     target?.focus({ preventScroll: true })
-    target?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+    // A refresh can interrupt someone scrolling far past the focused
+    // button. Only a deliberate navigation should reveal that button.
+    if (destination.reveal) target?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
   }, [state, found, count, index, searchRef, restoration])
 
   function filterBy(value: string) {
@@ -128,16 +130,16 @@ export function useReadingResults({ district, focus, history, pinned, select, se
   }
   function back() {
     if (source) {
-      returnFocus.current = source.key
+      returnFocus.current = { key: source.key, reveal: true }
       pick(source)
     } else {
       searchRef.current?.focus({ preventScroll: true })
     }
   }
-  function focusRow() {
-    if (!focus || index < 0) searchRef.current?.focus({ preventScroll: true })
+  function focusRow({ key = focus?.key, reveal = true } = {}) {
+    if (!key || !found.some(row => row.key === key)) searchRef.current?.focus({ preventScroll: true })
     else {
-      returnFocus.current = focus.key
+      returnFocus.current = { key, reveal }
       restore()
     }
   }
@@ -152,7 +154,8 @@ export function useReadingResults({ district, focus, history, pinned, select, se
     newer: index < 1 ? undefined : found[index - 1],
     additions, reveal, focusRow, reviewFilter, filterReviews, reviews, outsideReview, nextMatch, unknownMarks,
     more() {
-      returnFocus.current = found[count]?.key ?? null
+      const next = found[count]
+      returnFocus.current = next ? { key: next.key, reveal: true } : null
       setCount(count + PAGE)
     },
   }

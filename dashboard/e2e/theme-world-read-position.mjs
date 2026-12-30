@@ -49,7 +49,8 @@ export async function checkReadingTools({ page, desk, size, capture, search, ref
   await resizeDashboard(page, { width: 320, height: 568 })
   await capture(page, 'phone-memory-tools-narrow')
   assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
-  for (const control of [toggle, ...await tools.getByRole('link').all(), ...await primary.getByRole('link').all()]) {
+  const reload = desk.getByRole('button', { name: '다시 읽기', exact: true })
+  for (const control of [toggle, reload, ...await tools.getByRole('link').all(), ...await primary.getByRole('link').all()]) {
     assert(await control.evaluate(el => {
       const { x, y, width, height } = el.getBoundingClientRect()
       return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
@@ -113,14 +114,29 @@ export async function checkReadingTools({ page, desk, size, capture, search, ref
   assert.equal(await search.inputValue(), query)
   assert(Math.abs((await search.boundingBox()).y - before.y) <= 1)
   console.info(size, 'Reading tools reached at 320px and closed without moving or clearing the search')
+
+  const results = desk.getByRole('group', { name: '기록 검색 결과' })
+  const focused = target => target.evaluate(node => document.activeElement === node)
+  await search.press('ArrowDown')
+  assert(await focused(tide))
+  for (const move of [false, true]) {
+    await refreshCurrent(async () => {
+      await tide.waitFor({ state: 'detached' })
+      assert(await focused(results))
+      if (move) await search.focus()
+    }, { recheck: true })
+    await tide.waitFor()
+    assert(await focused(move ? search : tide))
+  }
+  console.info(size, 'Permission recheck returned keyboard focus to the record and respected a move to search')
 }
 
-async function watchPaper(button, heading, link) {
-  return button.evaluateHandle(async (action, { title, more }) => {
+async function watchPaper(button, heading, link, badge) {
+  return button.evaluateHandle(async (action, { title, more, conflict }) => {
     action.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
     action.focus({ preventScroll: true })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const targets = [title, action, more].map(node => ({ node, start: node.getBoundingClientRect() }))
+    const targets = [title, action, more, conflict].filter(Boolean).map(node => ({ node, start: node.getBoundingClientRect() }))
     const clock = action.closest('.wr-root').querySelector('.wr-head .wl-live')
     const startClock = clock.getBoundingClientRect()
     const initial = targets[1].start
@@ -170,7 +186,10 @@ async function watchPaper(button, heading, link) {
       }
       return result
     }
-  }, { title: await heading.elementHandle(), more: await link.elementHandle() })
+  }, {
+    title: await heading.elementHandle(), more: await link.elementHandle(),
+    conflict: badge ? await badge.elementHandle() : null,
+  })
 }
 
 async function listPosition(queue) {
@@ -195,6 +214,43 @@ async function tone(button) {
       .map(a => a.finished.catch(() => {})))
     return [style.backgroundColor, style.color, style.borderColor]
   })
+}
+
+// A row can keep keyboard focus while the reader scrolls to other
+// records. A permission check may restore focus, never rewind the list.
+async function checkScrolledList({ page, size, capture, queue, log, refresh }) {
+  const first = queue.getByRole('button', { name: /r4750 ·/, pressed: false })
+  const last = queue.getByRole('button', { name: /r4735 ·/ })
+  await first.focus()
+  await queue.evaluate(async rows => {
+    const box = rows.closest('.wl-results')
+    box.scrollTop = box.scrollHeight
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const position = () => last.evaluate(button => {
+    const box = button.closest('.wl-results').getBoundingClientRect()
+    const row = button.getBoundingClientRect()
+    return {
+      top: row.top, visible: row.top >= box.top && row.bottom <= box.bottom + 1,
+      hit: button.contains(document.elementFromPoint(row.left + row.width / 2, row.top + row.height / 2)),
+    }
+  })
+  const before = await position()
+  assert(before.visible && before.hit && await first.evaluate(el => document.activeElement === el
+    && el.getBoundingClientRect().bottom < el.closest('.wl-results').getBoundingClientRect().top))
+  await capture(page, size + '-memory-scrolled')
+  // This new entry puts the old last row just beyond the loaded page.
+  log.changes = [...log.changes, event(log.now, 4751)]
+  log.observedRev = 4751
+  await refresh({ additions: false, marks: true }, async () => {
+    await queue.waitFor({ state: 'detached' })
+  })
+  await first.waitFor()
+  await capture(page, size + '-memory-scrolled-return')
+  const after = await position()
+  console.info(size, 'Permission recheck kept a scrolled list', JSON.stringify({ before, after }))
+  assert(after.visible && after.hit && Math.abs(before.top - after.top) <= 1)
+  assert(await first.evaluate(el => document.activeElement === el))
 }
 
 export async function checkLongRead({ page, origin, size, capture, desk, log, refresh, writes, seedMark }) {
@@ -302,6 +358,8 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   await capture(page, size + '-memory-298-list')
   await show.click()
   await desk.getByText('전체 399건', { exact: true }).waitFor()
+  await checkScrolledList({ page, size, capture, queue, log, refresh })
+  await desk.getByText('전체 400건', { exact: true }).waitFor()
   const search = desk.getByRole('searchbox', { name: '변경 목록 검색' })
   // While an authorized list remains on screen, an earlier request for
   // more rows must never take focus back from someone starting a search.
@@ -315,6 +373,7 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
   console.info(size, 'Search kept focus after requesting another page during the delayed read')
   await row.waitFor()
   assert.equal(await queue.getByRole('button').count(), 1)
+  assert.equal(await row.getAttribute('aria-pressed'), 'true')
   await sameWindow('one match')
   await row.click()
   await title.waitFor()
@@ -335,7 +394,9 @@ export async function checkLongRead({ page, origin, size, capture, desk, log, re
 
 // Run last in this context. The phone uses the actual preference control.
 // On desktop also stress text at twice its size without changing pixels per CSS unit.
-export async function checkScaledRead({ page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent }) {
+export async function checkScaledRead({
+  page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent, rejectCancellation,
+}) {
   const phone = size === 'phone'
   const visit = path => page.goto(origin + '/dashboard/#' + path)
   await visit(ROUTE.accountProfile)
@@ -356,6 +417,31 @@ export async function checkScaledRead({ page, origin, desk, size, capture, headl
   await desk.getByRole('heading', { level: 1 }).scrollIntoViewIfNeeded()
   await capture(page, size + '-memory-large-list')
   assert(await desk.evaluate(el => el.scrollWidth <= el.clientWidth))
+  const first = await tide.evaluate(button => {
+    const row = button.getBoundingClientRect()
+    const frame = button.closest('.kn-scroll-body').getBoundingClientRect()
+    const list = button.closest('.wl-results').getBoundingClientRect()
+    return {
+      start: Math.max(frame.top, list.top, 0), end: Math.min(frame.bottom, list.bottom, innerHeight),
+      top: row.top, bottom: row.bottom,
+      hit: button.contains(document.elementFromPoint(row.left + row.width / 2, row.top + row.height / 2)),
+    }
+  })
+  console.info(size, 'First scaled result', JSON.stringify(first))
+  assert(first.hit && first.top >= first.start - 1 && first.bottom <= first.end + 1,
+    'Show the entire first search result above the bottom navigation')
+  if (phone) {
+    for (const button of await desk.locator('.wr-head button').all()) {
+      assert(await button.evaluate(el => {
+        const { x, y, width, height } = el.getBoundingClientRect()
+        const min = parseFloat(getComputedStyle(el).getPropertyValue('--mobile-touch-target-min'))
+        return width >= min && height >= min && el.scrollWidth <= el.clientWidth
+          && el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      }), 'Keep the enlarged heading controls readable and reachable')
+    }
+  }
+  const conflict = tide.getByText('충돌', { exact: true })
+  assert(await conflict.isVisible())
   const baseline = await desk.locator('.wr-head .wl-live').boundingBox()
   await refreshCurrent(async () => {
     await capture(page, size + '-memory-large-rechecking')
@@ -376,7 +462,9 @@ export async function checkScaledRead({ page, origin, desk, size, capture, headl
   assert.equal(await keep.getAttribute('aria-pressed'), 'true')
   assert.equal(await keep.getAttribute('aria-disabled'), 'true')
   await keep.evaluate(el => el.click())
-  const watch = await watchPaper(keep, headline, link)
+  // The compact view replaces the list with the paper. On desktop the
+  // conflict label remains on screen even when the personal mark disappears.
+  const watch = await watchPaper(keep, headline, link, phone ? null : conflict)
   await capture(page, size + '-memory-large-reading')
   await refreshCurrent(async () => {
     assert.equal(await keep.getAttribute('aria-disabled'), 'true')
@@ -390,10 +478,19 @@ export async function checkScaledRead({ page, origin, desk, size, capture, headl
     assert.equal(await keep.getAttribute('aria-disabled'), 'true')
   })
   await keep.and(page.locator('[aria-disabled="false"]')).waitFor()
+  rejectCancellation()
+  await keep.press('Enter')
+  await paper.getByText(/판이나 권한이 바뀌었습니다/).waitFor()
+  assert.equal(await keep.getAttribute('aria-disabled'), 'true')
+  await keep.evaluate(el => el.click())
+  await capture(page, size + '-memory-large-stale')
   const result = await watch.evaluate(stop => stop())
   await watch.dispose()
   console.info(size, 'Scaled memory recovery', JSON.stringify({ scale, normalFont, enlarged, header: warning.height, ...result }))
   assert(!result.detached && result.focused && result.hit && result.moved <= 1 && result.clock <= 1)
+  await desk.getByRole('button', { name: '다시 읽기', exact: true }).click()
+  await paper.getByRole('button', { name: '나중에 보기', pressed: true }).waitFor()
+  assert.equal(await keep.getAttribute('aria-disabled'), 'false')
   // Follow a real link through to the very same edition at the enlarged size.
   await link.click()
   await desk.getByRole('link', { name: '← 현재 기억으로' }).waitFor()

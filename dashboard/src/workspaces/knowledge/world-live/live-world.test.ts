@@ -980,6 +980,40 @@ it('counts only matching arrivals, blocks changes on the last read and keeps a l
   }
 })
 
+it('restores the keyboard row by key after permission checks without selecting it or substituting its neighbour', async () => {
+  resetRouterForTests(MEMORY_HISTORY_PATH)
+  const { notify, close } = liveUpdates()
+  let finish!: () => void
+  try {
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const { host, view, log } = openWorld()
+    const first = await view.findByRole('button', { name: /부두 공사.*r1/ })
+    const search = view.getByRole('searchbox')
+    first.focus()
+    const recheck = async (event: number) => {
+      host.holdHistory = new Promise<void>(resolve => { finish = resolve })
+      notify(event, { dataset: 'world_memory' })
+      await waitFor(() => expect(view.queryByRole('list', { name: '기록 목록' })).toBeNull())
+      expect(document.activeElement).toBe(view.getByRole('group', { name: '기록 검색 결과' }))
+      expect(view.queryByText('부두 공사')).toBeNull()
+      finish()
+      await view.findByRole('heading', { name: '부두 개방' })
+    }
+    log.changes = [...log.changes, change(3, '항로 변경')]
+    host.revision = log.observedRev = 3
+    await recheck(1)
+    expect(document.activeElement).toBe(view.getByRole('button', { name: /부두 공사.*r1/, pressed: false }))
+    log.changes = log.changes.filter(row => row.seq !== 1)
+    await recheck(2)
+    expect(document.activeElement).toBe(search)
+    expect(view.queryByRole('button', { name: /부두 공사.*r1/ })).toBeNull()
+    expect(host.requests).toEqual([])
+  } finally {
+    finish?.()
+    await close()
+  }
+})
+
 it('keeps the same document and draft through a confirmed addition and blocks questions until the read completes', async () => {
   const { notify, close } = liveUpdates()
   let finish!: () => void

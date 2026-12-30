@@ -34,8 +34,9 @@ def render(audio):
         scan=json.loads(subprocess.check_output(cli+["--check"],input=words.encode(),timeout=60))
         assert not scan["refused"],scan
         wav=subprocess.check_output(cli,input=words.encode(),timeout=90)
-        delay=900 if i==0 else 125
-        filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur=0.10"
+        delay=(1300 if extended else 900) if i==0 else 125
+        pause=2.99 if extended and i==4 else .10
+        filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur={pause}"
         media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
         raw=decode(file)
         duration=len(raw)/48000
@@ -88,8 +89,9 @@ def compare(lines,audio,preset):
 async def exercise():
     t=MultiChannelWebReceiverTests()
     await t.asyncSetUp()
-    console=recorder=None
+    console=recorder=upstream=relay=None
     routes=[]
+    air_times=[]
     try:
         audio=t.store.audio_dir
         turns,length=await asyncio.to_thread(render,audio)
@@ -104,9 +106,21 @@ async def exercise():
             text=text.replace(src,dest)
         cfg.write_text(text)
         t.config.reload_strict()
-        t.air.clock=lambda:t.now+time.monotonic()-base
-        base=time.monotonic()
-        console=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),t.origin,out,str(len(turns)),
+        epoch=time.monotonic()
+        t.air.clock=lambda:t.now+time.monotonic()-epoch
+        options=[]
+        if extended:
+            from radio_output_browser import TestServer,unused_port,build_app,build_receiver,SCHEDULE_CHECKED
+            port=unused_port()
+            origin=f"http://127.0.0.1:{port}"
+            upstream=TestServer(build_app(t.store,t.config,t.search,t.air,allowed_origin=origin,local_only=False))
+            await upstream.start_server()
+            relay=TestServer(build_receiver(origin=origin,port=upstream.port,data=t.data_dir,
+                serve_site=True,clock=t.air.clock),port=port)
+            await relay.start_server()
+            await asyncio.wait_for(relay.app[SCHEDULE_CHECKED].wait(),5)
+            options=[origin]
+        console=await asyncio.create_subprocess_exec("node",Path(__file__).with_suffix(".cjs"),t.origin,out,str(len(turns)),*options,
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
         async def expect(reply):
             actual=(await asyncio.wait_for(console.stdout.readline(),30)).decode().strip()
@@ -139,7 +153,9 @@ async def exercise():
                 assert t.store.start_segment(segment["id"],when)
                 slot=t.air.public_on_air("main",observe=True)["playing"]
                 assert slot and slot["id"]==segment["id"] and slot["speaker"]==line["speaker"]
-                t.air.notify_change("main","playback")
+                air_times.append(dict(at=round(time.time()*1000),id=segment["id"],title=line["title"],speaker=line["speaker"]))
+                (out/"onair.json").write_text(json.dumps(air_times,ensure_ascii=False,indent=2))
+                t.air.notify_change("main","segment_start")
                 await send(line["scene"])
                 await expect(line["scene"])
                 if not recorder:
@@ -154,10 +170,14 @@ async def exercise():
             if routes:await asyncio.gather(*routes)
             s=await sample()
             await send("finish")
-            assert await asyncio.wait_for(console.wait(),14)==0
+            assert await asyncio.wait_for(console.wait(),32)==0
             assert s["output"]["slate_frames"]==0,s
         await asyncio.to_thread(compare,turns,audio,length)
-        if extended:await asyncio.to_thread(feature.verify,out)
+        if extended:
+            import edition
+            await asyncio.to_thread(edition.listener,out)
+            await asyncio.to_thread(feature.verify,out)
+            await asyncio.to_thread(edition.captions,out)
     finally:
         if routes:
             for job in routes:job.cancel()
@@ -167,5 +187,7 @@ async def exercise():
                 proc.terminate()
                 try:await asyncio.wait_for(proc.wait(),4)
                 except TimeoutError:proc.kill();await proc.wait()
+        if relay:await relay.close()
+        if upstream:await upstream.close()
         await t.asyncTearDown()
 asyncio.run(exercise())

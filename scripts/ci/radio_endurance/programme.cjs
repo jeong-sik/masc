@@ -4,7 +4,7 @@ const readline=require("node:readline");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const assert=require("node:assert/strict");
-const [origin,out,total]=process.argv.slice(2);
+const [origin,out,total,site]=process.argv.slice(2);
 const pipe=readline.createInterface({input:process.stdin});
 async function main(){
   const browser=await chromium.launch();
@@ -22,15 +22,19 @@ async function main(){
     await desk.goto(origin+"/studio?ch=main");
     await desk.click("#auto-toggle");
     await desk.check("#hls-enable");
+    if(site)await desk.check("#separate-jpeg");
+    const listener=site?await require("./listen.cjs")(browser,site,out):null;
     await desk.waitForSelector("#toggle:enabled");
     console.log("ready");
     for await(const cmd of pipe){
       if(cmd==="start"){
         await desk.click("#toggle");
         await desk.waitForSelector("#hls-tv[href]");
+        if(site)await desk.waitForSelector("#encoder-state[data-mode=separate]");
       }else if(cmd==="finish"){
         await desk.click("#toggle");
         await desk.waitForSelector("#hls-tv[href]",{state:"detached"});
+        if(listener)await listener.done();
         break;
       }else{
         await desk.click(cmd==="booth"?"#auto-toggle":"[data-scene="+cmd+"]");
@@ -49,6 +53,7 @@ async function main(){
       console.log(cmd);
       await desk.locator("#output").screenshot({path:path.join(out,"scene-"+actions.length+".png")});
       if(cmd==="start")await desk.screenshot({path:path.join(out,"console.png"),fullPage:true});
+      if(listener)await listener.visit(actions.length);
     }
     assert.deepEqual(errors,[]);
     assert.equal(actions.length,+total);

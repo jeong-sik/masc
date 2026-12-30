@@ -111,12 +111,12 @@
 }
 
 .ap-switcher-trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--sp-2);
-  height: 30px;
+  min-height: 30px;
   max-width: 260px;
-  padding: 0 var(--sp-2);
+  padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
@@ -140,8 +140,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  /* Keep both initials together as the reader enlarges the text. */
+  inline-size: max(20px, 2em);
+  aspect-ratio: 1;
+  line-height: 1;
+  white-space: nowrap;
   border-radius: var(--radius-circle);
   background: var(--brass-soft);
   border: 1px solid var(--brass-border);
@@ -685,9 +688,20 @@
 
 .ap-switcher-identity-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+}
+
+.ap-switcher-identity-row > div {
+  min-width: 0;
+  flex: 1 1 10em;
+  overflow-wrap: anywhere;
+}
+
+.ap-switcher-identity-row > button {
+  flex: none;
 }
 
 .ap-switcher-id-name {

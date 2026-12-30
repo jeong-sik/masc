@@ -3,6 +3,7 @@ import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { ROUTE, WORLD_LIVE_PATH } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperToolApprovalsData } from '../src/test-support/keeper-tool-approvals.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
 
 // Visit both ends of an invitation without issuing one. The same set
 // changes while the form is open. Its name and id stay the same.
@@ -240,4 +241,93 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   assert.deepEqual(unexpected, [])
   assert.deepEqual(writes, [])
   console.info(size, 'World access', { visits, catalog, probes, writes, resumed: waiting.approvalId, settingsOpenedSeparately: true })
+}
+
+// The account control is the way back to text size settings. A button
+// can still receive clicks while its initials spill out above and below it.
+async function checkAccountMenu({ page, size, capture, on, visit }) {
+  const phone = size === 'phone'
+  const trigger = page.getByTestId('account-workspace-switcher')
+  const menu = page.getByRole('menu', { name: '계정 및 작업 공간' })
+  const slider = page.getByTestId('account-appearance').getByRole('slider', { name: '전체 크기' })
+  async function measure(stage) {
+    const geometry = await trigger.evaluate(async button => {
+      await document.fonts.ready
+      const avatar = button.querySelector('.ap-switcher-avatar')
+      const range = document.createRange()
+      range.selectNodeContents(avatar)
+      const letters = range.getBoundingClientRect()
+      const badge = avatar.getBoundingClientRect()
+      const box = button.getBoundingClientRect()
+      const header = button.closest('header')
+      const bar = header.getBoundingClientRect()
+      const next = header.querySelector('nav') ?? header.querySelector('.ap-topbar-right')
+      const inside = (a, b) => a.left >= b.left - 1 && a.right <= b.right + 1
+        && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+      const centre = document.elementFromPoint(badge.left + badge.width / 2, badge.top + badge.height / 2)
+      return {
+        font: parseFloat(getComputedStyle(avatar).fontSize), diameter: badge.width, height: box.height,
+        fits: letters.width > 0 && letters.height > 0 && inside(letters, badge) && inside(badge, box)
+          && inside(box, bar) && box.right <= next.getBoundingClientRect().left + 1,
+        hit: button.contains(centre),
+      }
+    })
+    console.info(size, 'Account menu', stage, JSON.stringify(geometry))
+    assert(geometry.fits && geometry.hit, 'Both initials must fit inside the reachable account button')
+    return geometry
+  }
+  await trigger.press('Enter')
+  const profile = menu.getByRole('menuitem', { name: '프로필 · 화면' })
+  await profile.click()
+  await slider.waitFor()
+  const baseline = await measure('default')
+  const maximum = await slider.evaluate(node => Number(node.max))
+  await slider.press('End')
+  if (phone) await resizeDashboard(page, { width: 320, height: 568 })
+  await visit(ROUTE.knowledgeMemory)
+  const search = page.getByRole('searchbox', { name: '현재 기억 검색' })
+  await search.waitFor()
+  const scale = phone ? maximum : 2
+  async function enlarge() {
+    if (!phone) await page.evaluate(value => document.documentElement.style.setProperty('--ui-scale', String(value)), scale)
+    await page.waitForFunction(value => Number(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) === value, scale)
+  }
+  await enlarge()
+  const enlarged = await measure('enlarged')
+  assert(enlarged.font >= baseline.font * scale - 0.1, 'Keep the requested text size')
+  await capture(page, size + '-world-access-initials')
+  await trigger.press('Enter')
+  await profile.waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  assert(await trigger.evaluate(el => el === document.activeElement))
+
+  // A second fixture session exposes the full name in the menu, even
+  // when the label is abbreviated or hidden in the top bar.
+  const id = 'WestHarbourNightOperationsCoordinator'
+  await page.route(on('/auth/session'), async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), user_id: id } })
+  })
+  await page.route(on('/api/v1/auth/whoami'), async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), principal: { kind: 'human', id } } })
+  })
+  await page.reload()
+  await search.waitFor()
+  await enlarge()
+  await measure('long-account')
+  if (phone) await trigger.tap()
+  else await trigger.click()
+  await menu.getByText(id, { exact: true }).waitFor()
+  assert(await menu.evaluate(el => {
+    const box = el.getBoundingClientRect()
+    const text = el.querySelector('.ap-switcher-id-name')
+    return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+      && el.scrollWidth <= el.clientWidth && text.scrollWidth <= text.clientWidth
+  }), 'Keep the full account name and actions inside the viewport')
+  await capture(page, size + '-world-access-account-menu')
+  await profile.click()
+  await slider.waitFor()
+  assert.equal(new URL(page.url()).hash, '#' + ROUTE.accountProfile)
 }

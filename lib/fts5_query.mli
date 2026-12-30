@@ -19,9 +19,12 @@ type words =
 val words : string list -> words option
 (** [None] when there is no word. *)
 
-val matched_once : table:string -> match_param:int -> string
-(** The rows that parameter [match_param] matches, as the CTE [f] with the
-    columns [rowid] and [score] (bm25), for a LEFT JOIN on [rowid]. *)
+val scored_documents : table:string -> select:string -> words -> string * Sqlite3.Data.t list
+(** One statement and its bindings. Supply static SQL for [table] and
+    [select] (SELECT through the last column, qualifying rowid). Each
+    document appears once in unspecified order with a final bm25 score or
+    NULL. A query with neither trigram hits nor short terms returns no rows.
+    Search terms are bound separately. *)
 
 val full_text_score : Sqlite3.stmt -> int -> (float option, string) result
 (** A column that holds a bm25 score, or NULL for a row the expression did not

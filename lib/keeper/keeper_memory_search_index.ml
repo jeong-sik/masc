@@ -623,27 +623,18 @@ let query_persistent_db db ~query ~limit =
   | None -> Ok []
   | Some (_ : Fts5_query.words) when limit <= 0 -> Ok []
   | Some words ->
+    let select = "SELECT ordinal, memory_id, category, claim" in
     let* sql, values =
       match words.matching, words.short with
       | None, [] -> Error (Index_unavailable "empty search query")
       | Some expr, [] ->
         Ok
-          ( "SELECT ordinal, memory_id, category, claim, bm25(keeper_memory_fts) \
+          ( select ^ ", bm25(keeper_memory_fts) \
              FROM keeper_memory_fts WHERE keeper_memory_fts MATCH ?1 \
              ORDER BY bm25(keeper_memory_fts), ordinal LIMIT ?2"
           , [ Sqlite3.Data.TEXT expr; Sqlite3.Data.INT (Int64.of_int limit) ] )
-      | None, _ :: _ ->
-        Ok
-          ( "SELECT ordinal, memory_id, category, claim, NULL FROM keeper_memory_fts ORDER BY ordinal"
-          , [] )
-      | Some expr, _ :: _ ->
-        Ok
-          ( Printf.sprintf
-              "%sSELECT m.ordinal, m.memory_id, m.category, m.claim, f.score \
-               FROM keeper_memory_fts AS m \
-               LEFT JOIN f ON m.rowid = f.rowid"
-              (Fts5_query.matched_once ~table:"keeper_memory_fts" ~match_param:1)
-          , [ Sqlite3.Data.TEXT expr ] )
+      | (None | Some _), _ :: _ ->
+        Ok (Fts5_query.scored_documents ~table:"keeper_memory_fts" ~select words)
     in
     let scan = Fts5_query.scan words in
     let+ () =

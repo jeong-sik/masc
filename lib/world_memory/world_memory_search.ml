@@ -154,19 +154,7 @@ let distinct_words query =
 (* A miss still contributes to the number and average length of the
    documents in FTS5. Include it when establishing the reader's corpus,
    even when every word produced trigrams. *)
-let statement (words : Fts5_query.words) =
-  match words.matching with
-  | None ->
-    select_document ^ ", NULL FROM world_memory_fts", []
-  | Some expression ->
-    let needs_rows =
-      if words.short = [] then " WHERE EXISTS (SELECT 1 FROM f)" else ""
-    in
-    ( Fts5_query.matched_once ~table:"world_memory_fts" ~match_param:1
-      ^ select_document
-      ^ ", f.score FROM world_memory_fts LEFT JOIN f ON world_memory_fts.rowid = f.rowid"
-      ^ needs_rows
-    , [ Sqlite3.Data.TEXT expression ] )
+let statement = Fts5_query.scored_documents ~table:"world_memory_fts" ~select:select_document
 ;;
 
 let compare_hits (a : search_hit) (b : search_hit) =

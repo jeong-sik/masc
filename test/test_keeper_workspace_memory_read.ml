@@ -199,7 +199,9 @@ let test_same_id_new_kind_and_stale_index () =
     | _ -> failf "expected exactly one result for %s" term in
   ignore (Index.put ~base_path ~now:2. ~actor:keeper_name entry |> world);
   check string "the resource is indexed" "wiki_page" (field "entry_type" (only "Obsolete"));
-  let changed = {entry with kind = Artifact; summary = "Revised harbour timetable"; facets = ["sunset"]} in
+  let changed =
+    {entry with kind = Artifact; summary = "Revised harbour timetable"; facets = ["sunset"; "AP"]}
+  in
   ignore (Index.sync ~base_path ~now:3. ~actor:keeper_name ~unread:[] [changed] |> world);
   check bool "the earlier body and facet are gone" true
     (matches "Obsolete" = [] && matches "sunrise" = []);
@@ -207,6 +209,11 @@ let test_same_id_new_kind_and_stale_index () =
   check (list string) "matching IDs in separate namespaces still yield two documents"
     ["artifact"; "world_fact"]
     (matches "harbour" |> List.map (field "entry_type") |> List.sort String.compare);
+  check (list string) "a trigram and a short facet on distinct rows with the same ID"
+    ["artifact"; "world_fact"]
+    (matches "beacon AP" |> List.map (field "entry_type") |> List.sort String.compare);
+  check string "no trigram hit still allows the short facet" "artifact"
+    (field "entry_type" (only "absent AP"));
   ignore (Index.sync ~base_path ~now:4. ~actor:keeper_name ~unread:[] [] |> world);
   check bool "pruning the resource removes its body" true (matches "timetable" = []);
   let hit = only "beacon" in

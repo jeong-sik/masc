@@ -367,11 +367,11 @@ let test_transient_ranks_like_the_persistent_index () =
   let facts = List.map fact claims in
   let keeper_id = "differential" in
   let fail error = Alcotest.fail (Index.error_to_string error) in
-  let persistent query =
+  let persistent ?(limit = List.length facts) query =
     (match Index.rank_persistent_for_facts ~keepers_dir:dir ~keeper_id ~query facts with
      | Ok (_ : (int * float) list) -> ()
      | Error error -> fail error);
-    match Index.search_persistent ~keepers_dir:dir ~keeper_id ~query ~limit:(List.length facts) with
+    match Index.search_persistent ~keepers_dir:dir ~keeper_id ~query ~limit with
     | Ok hits -> List.map (fun (hit : Index.persistent_hit) -> hit.claim, hit.score) hits
     | Error error -> fail error
   in
@@ -386,7 +386,10 @@ let test_transient_ranks_like_the_persistent_index () =
          ("the persistent scan and the memo agree on " ^ query)
          (persistent query) (transient query))
     [ "db"; "c"; "가"; "50%"; "RC"; "CI"; "no"; "schema db"; "DB rc"; "db c C";
-      "migration RC db"; "release 가 CI" ];
+      "migration RC db"; "release 가 CI"; "absent DB"; "absent ZZ"; "schema CI";
+      "pipeline service migration 보류한다 policy release 끝났다 notes CI" ];
+  Alcotest.(check (list string)) "a short-only hit can win before the page limit"
+    [ List.nth claims 6 ] (List.map fst (persistent ~limit:1 "schema CI"));
   Alcotest.(check (list string)) "both terms, the rarer term, then the common one"
     (List.map (List.nth claims) [5; 3; 0; 2]) (List.map fst (persistent "DB rc"));
   let many_short = String.concat " " (List.init 1001 (fun _ -> "db")) in

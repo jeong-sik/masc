@@ -166,8 +166,7 @@ let execute_exact ?(on_receipt=(fun _ -> ())) ~net ~clock flow =
 let judge ~work ~sw ~net () =
   Panel_judge.run ~base_dir:work ~sw ~net
     ~judge_system_prompt:"Return the requested synthesis."
-    ~judge_model:"main" ~question:"controlled endpoint concurrency"
-    ~panel:[] ~web_tools:false ()
+    ~judge_model:"main" ~input:{question=Some "controlled endpoint concurrency"; replies=[]; missing=[]} ~web_tools:false ()
 
 let assert_released config =
   match LP.Provider_admission.snapshot_for ~config with

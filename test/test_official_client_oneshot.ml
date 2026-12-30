@@ -7,6 +7,13 @@ open Alcotest
    declares its own rather than asserting against a config that happens not to
    have one today. *)
 
+let input_for_comparison question ~model ~answer : Panel_collection.t =
+  { question = Some question
+  ; replies = [Text {model; answer; usage = Panel_types.unreported_usage}]
+  ; missing = []
+  }
+;;
+
 let fixture ~claude_cli =
   Printf.sprintf
     {|
@@ -205,14 +212,7 @@ let test_official_client_judge_reaches_its_client () =
                  ~net:(Eio.Stdenv.net env)
                  ~judge_system_prompt:"Judge the panel."
                  ~judge_model:official_client_order
-                 ~question:"ping"
-                 ~panel:
-                   [ Panel_types.Answered
-                       { model = agent_core_runtime
-                       ; answer = "pong"
-                       ; usage = Panel_types.unreported_usage
-                       }
-                   ]
+                 ~input:(input_for_comparison "ping" ~model:agent_core_runtime ~answer:"pong")
                  ~web_tools:false
                  ~tool_trace:(actor, fun trace -> observed_trace := Some trace)
                  ())))
@@ -413,14 +413,8 @@ let test_antigravity_judge_receives_its_system_prompt () =
                ~net:(Eio.Stdenv.net env)
                ~judge_system_prompt:lens
                ~judge_model:agy_order
-               ~question
-               ~panel:
-                 [ Panel_types.Answered
-                     { model = agent_core_runtime
-                     ; answer = "B keeps restart evidence"
-                     ; usage = Panel_types.unreported_usage
-                     }
-                 ]
+               ~input:(input_for_comparison question ~model:agent_core_runtime
+                         ~answer:"B keeps restart evidence")
                ~web_tools:false
                ())))
   in
@@ -665,12 +659,6 @@ let with_eio f =
         (fun () -> f ~sw ~net:(Eio.Stdenv.net env))))
 ;;
 
-let sample_panel =
-  [ Panel_types.Answered
-      { model = agent_core_runtime; answer = "pong"; usage = Panel_types.unreported_usage }
-  ]
-;;
-
 let failed_usage_host_script =
   {|import json, os, sys
 mode = os.path.basename(sys.argv[0])
@@ -766,8 +754,8 @@ command = %S
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid failure unexpectedly succeeded");
       (match with_eio (fun ~sw ~net -> Masc.Panel_judge.run ~base_dir:root ~sw ~net
-         ~judge_model:"main" ~judge_system_prompt:"Return synthesis" ~question:"Choose"
-         ~panel:sample_panel ~web_tools:false ()) with
+         ~judge_model:"main" ~judge_system_prompt:"Return synthesis"
+         ~input:(input_for_comparison "Choose" ~model:agent_core_runtime ~answer:"pong") ~web_tools:false ()) with
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid judge failure unexpectedly succeeded");
       (* This client starts ordinary threads but never confirms isolation.
@@ -803,8 +791,7 @@ let run_single_judge ~base_dir ~route ~on_route =
       ~net
       ~judge_system_prompt:"Judge the panel."
       ~judge_model:route
-      ~question:"ping"
-      ~panel:sample_panel
+      ~input:(input_for_comparison "ping" ~model:agent_core_runtime ~answer:"pong")
       ~web_tools:false
       ~seat_route:((Panel_types.Comparison "review"), on_route)
       ())

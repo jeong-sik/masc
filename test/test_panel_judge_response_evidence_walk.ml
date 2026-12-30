@@ -81,7 +81,7 @@ let scenario () = with_workspace (fun work ->
    ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw(fun()->
     Panel_judge.run ~base_dir:work ~sw ~net:(Eio.Stdenv.net env)
      ~judge_system_prompt:"Return the exact synthesis" ~judge_model:"evidence-judge"
-     ~question:"preserve prior candidate failures" ~panel:[] ~web_tools:false
+     ~input:{question=Some "preserve prior candidate failures"; replies=[]; missing=[]} ~web_tools:false
      ~seat_route:((Panel_types.Comparison "review"),(fun route->seen:=Some route)) ()))) in
  (match result with
  |Ok(answer,usage)->

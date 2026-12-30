@@ -148,6 +148,7 @@ type turn =
   ; paths : string list (* every path the provider saw, in order *)
   ; provider_contact : Keeper_attempt_dispatch.t list
   ; turn_dispatch : Keeper_attempt_dispatch.t list
+  ; input_failures : Keeper_attempt_dispatch.t list
   ; counts : string list (* every request the provider counted, in order *)
   ; completions : string list (* every completion request, in order *)
   ; large_runs : int
@@ -241,11 +242,13 @@ streaming = false
     ; fixture_tool ~name:small_tool ~content:(labelled small_label 64) small_runs ]
     @ (if reader then [ artifact_reader base_path ] else []) in
   let terminal = ref None in
-  let provider_contact = ref [] and turn_dispatch = ref [] in
+  let provider_contact = ref [] and turn_dispatch = ref [] and input_failures = ref [] in
   let run () = Keeper_turn_driver.run_named ~runtime_id:"main" ~keeper_name ~base_path
     ~on_runtime_lane_terminal_error:(fun error -> terminal := Some error)
     ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch _ ->
       provider_contact := dispatch :: !provider_contact)
+    ~on_runtime_input_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch _ ->
+      input_failures := dispatch :: !input_failures)
     ~attempt_continuation:(fun ~dispatch _ ->
       turn_dispatch := dispatch :: !turn_dispatch;
       Runtime_attempt_dispatch.Next_may_dispatch)
@@ -272,6 +275,7 @@ streaming = false
     ; paths = List.map fst seen
     ; provider_contact = !provider_contact
     ; turn_dispatch = !turn_dispatch
+    ; input_failures = !input_failures
     ; counts = bodies count_path
     ; completions = bodies completion_path
     ; large_runs = !large_runs
@@ -345,6 +349,8 @@ let test_count_alone_cannot_dispatch_the_turn () =
     (turn.provider_contact = [ Keeper_attempt_dispatch.Dispatched ]);
   check bool "the owner can see its turn was never sent" true
     (turn.turn_dispatch = [ Keeper_attempt_dispatch.Rejected_before_dispatch ]);
+  check bool "the verifier has no generation to reconcile" true
+    (turn.input_failures = [ Keeper_attempt_dispatch.Rejected_before_dispatch ]);
   check bool "the first count exceeds the window with its reservation" true
     (match turn.result with
      | Error (Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) -> true
@@ -369,6 +375,8 @@ let test_a_turn_whose_candidates_run_out_ends_with_the_refusal () =
   check int "only the run's first request was sent" 1 (List.length turn.completions);
   check bool "later counts cannot erase a prior generation" true
     (turn.turn_dispatch = [ Keeper_attempt_dispatch.Dispatched ]);
+  check bool "the verifier retains the earlier generation" true
+    (turn.input_failures = [ Keeper_attempt_dispatch.Dispatched ]);
   check int "the large tool ran once" 1 turn.large_runs;
   match turn.counts with
   | _first :: refused :: (_ :: _ as candidates) ->

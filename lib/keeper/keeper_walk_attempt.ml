@@ -222,8 +222,9 @@ let check_wait t ~contact ~observed_at ~route error =
     | None -> Option.map (fun delay -> observed_at +. delay) retry_after
   in
   match (route : Route.route), (contact : Keeper_attempt_dispatch.contact) with
-  | Route.Wait_for_stated_release { release_at; _ }, (Local | Scope_probe | Input_count | Turn_request)
+  | Route.Wait_for_stated_release { release_at; _ }, (Local | Scope_probe | Input_count)
     -> Some release_at
+  | Route.Wait_for_stated_release _, Turn_request -> None
   | ( Route.Retry_after_observed
         { retry_class =
             ( Route.Rate_limited
@@ -293,20 +294,21 @@ let settle_failure
       , (Local | Scope_probe | Input_count | Turn_request) ) ->
       Keeper_attempt_dispatch.provider contact
   in
+  let input_dispatch = Keeper_attempt_dispatch.turn contact in
+  let report = report ~dispatch ~input_dispatch in
   match learn t ~walk_owner ~read_usage ~observed_at ~quota_reset_at ~route reported with
   | error, route, release_at ->
     (* Read before the report, which can outlive a short wait. A past release
        makes the retry claimable immediately. *)
     let check_wait = check_wait t ~contact ~observed_at ~route error in
-    report ~dispatch error;
-    { error; route; input_dispatch = Keeper_attempt_dispatch.turn contact
-    ; release_at; check_wait }
+    report error;
+    { error; route; input_dispatch; release_at; check_wait }
   | exception (Eio.Cancel.Cancelled _ as cancelled) ->
     let backtrace = Printexc.get_raw_backtrace () in
     (* In a fiber the report runs shielded from that cancellation, so a report
        that suspends cannot raise a new [Cancelled] over the original. *)
     (match Fs_compat.execution_context () with
-     | Fs_compat.Eio_fiber -> Eio.Cancel.protect (fun () -> report ~dispatch reported)
-     | Fs_compat.Non_eio -> report ~dispatch reported);
+     | Fs_compat.Eio_fiber -> Eio.Cancel.protect (fun () -> report reported)
+     | Fs_compat.Non_eio -> report reported);
     Printexc.raise_with_backtrace cancelled backtrace
 ;;

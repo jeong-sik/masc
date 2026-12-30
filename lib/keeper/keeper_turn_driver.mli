@@ -207,6 +207,12 @@ val run_named :
     dispatch:Keeper_attempt_dispatch.t ->
     Agent_core.Error.t ->
     unit) ->
+  ?on_runtime_input_error:
+    (runtime_id:string ->
+    attempt:int ->
+    dispatch:Keeper_attempt_dispatch.t ->
+    Agent_core.Error.t ->
+    unit) ->
   ?on_runtime_lane_terminal_error:(Keeper_lane_walk.lane_terminal_error -> unit) ->
   ?on_deferred_runtime_consumed:(unit -> unit) ->
   ?output_contract:output_contract ->
@@ -248,10 +254,10 @@ val run_named :
     its runtime manifest row and provider-rest evidence are recorded, before
     the next candidate runs, with [dispatch] saying whether the
     candidate's provider or client was invoked, including a remote input
-    count or scope probe. The walk tracks generation separately when deciding
-    whether the turn itself was sent. It does not change candidate selection or the final
-    error; verifier callers use it to learn whether an attempt on the one
-    runtime a [Tool_verdict] turn dispatches failed retryably.
+    count or scope probe. [on_runtime_input_error] reports the same failure
+    using the turn's own dispatch instead. A verifier uses this second
+    observation because preflight calls cannot produce its report. Neither
+    observer changes the choice of candidate or the final error.
 
     [on_runtime_lane_terminal_error] observes the candidate error the walk
     returns as the lane's error, with the candidate that produced it, once per

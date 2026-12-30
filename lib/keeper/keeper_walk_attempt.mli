@@ -44,7 +44,9 @@ val settle_failure
   :  t
   -> walk_owner:Keeper_walk_owner.walk_owner
   -> read_usage:(unit -> unit)
-  -> report:(dispatch:Keeper_attempt_dispatch.t -> Agent_core.Error.t -> unit)
+  -> report:(dispatch:Keeper_attempt_dispatch.t
+             -> input_dispatch:Keeper_attempt_dispatch.t
+             -> Agent_core.Error.t -> unit)
   -> is_last:bool
   -> contact:Keeper_attempt_dispatch.contact
   -> observed_at:float

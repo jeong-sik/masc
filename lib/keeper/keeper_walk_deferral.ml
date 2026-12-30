@@ -42,6 +42,7 @@ type failed_path =
   ; runtime_id : string
   ; route : Route.route
   ; error : Agent_core.Error.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; sent_before : bool
   }
 
@@ -130,6 +131,14 @@ let report_input_restart ~(emit_runtime_manifest : emit_manifest) ~operation_id 
     Keeper_runtime_manifest.Runtime_routed
 ;;
 
+let stalled_before_input failed =
+  Route.route_connection_not_opened failed.route
+  ||
+  match failed.contact with
+  | Keeper_attempt_dispatch.Input_count -> Route.route_is_stall failed.route
+  | Local | Scope_probe | Turn_request -> false
+;;
+
 let go_back t ~emit_runtime_manifest ~tool_results_saved failed =
   match t with
   | None | Some { continuation = Restart_cycle; on_deferred = _ } -> ()
@@ -143,7 +152,7 @@ let go_back t ~emit_runtime_manifest ~tool_results_saved failed =
     else (
       match start with
       | From_runtime_retry ->
-        if (not failed.sent_before) && Route.route_connection_not_opened failed.route
+        if (not failed.sent_before) && stalled_before_input failed
         then
           defer_same_path ~emit_runtime_manifest ~operation_id ~on_deferred failed Request_not_sent
       | From_admitted_input { on_input_restart } ->

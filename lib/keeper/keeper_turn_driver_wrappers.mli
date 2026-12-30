@@ -33,6 +33,12 @@ val run_named_with_masc_tools :
     dispatch:Keeper_attempt_dispatch.t ->
     Agent_core.Error.t ->
     unit) ->
+  ?on_runtime_input_error:
+    (runtime_id:string ->
+    attempt:int ->
+    dispatch:Keeper_attempt_dispatch.t ->
+    Agent_core.Error.t ->
+    unit) ->
   ?context:Agent_core.Context.t ->
   ?output_contract:Keeper_turn_driver.output_contract ->
   ?provider_config_transform:
@@ -47,7 +53,8 @@ val run_named_with_masc_tools :
     lane ownership in runtime manifests and metrics; the default retains
     compatibility for non-Keeper callers. [on_runtime_attempt_error] forwards
     the typed per-candidate observation from {!Keeper_turn_driver.run_named}
-    without changing its terminal result. [attempt_continuation] separately
+    without changing its terminal result. [on_runtime_input_error] reports
+    the turn input's dispatch for that failure. [attempt_continuation] separately
     forwards typed request-owner retry admission to the actual runtime walk.
 
     [tool_requirement] and [required_native_posture] preserve the caller's

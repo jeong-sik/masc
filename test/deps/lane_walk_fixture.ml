@@ -8,6 +8,7 @@ let walk
       ?(attempt_continuation = fun ~dispatch:_ _ -> Runtime_attempt_dispatch.Next_may_dispatch)
       ?(on_attempt_error = fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ -> ())
       ?(on_lane_terminal_error = ignore)
+      ?contact_of
       ?(composed_request_of = fun ~attempt:_ -> Masc.Keeper_composed_request.Not_composed)
       ?(provider_answered = fun _ -> true)
       ?quota_scope_of
@@ -52,9 +53,9 @@ let walk
           in
           let composed = composed_request_of ~attempt:idx in
           let contact =
-            match composed with
-            | Masc.Keeper_composed_request.Scope_probe_only -> Masc.Keeper_attempt_dispatch.Scope_probe
-            | Not_composed | Composed _ -> Masc.Keeper_attempt_dispatch.of_turn dispatch
+            match contact_of with
+            | Some contact -> contact ~attempt:idx
+            | None -> Masc.Keeper_attempt_dispatch.of_turn dispatch
           in
           { Walk.result
           ; checkpoint_after
@@ -70,7 +71,9 @@ let walk
     ; allow_retry
     ; tool_results_saved
     ; retry_deferral
-    ; on_attempt_error
+    ; on_attempt_error =
+        (fun ~runtime_id ~attempt ~dispatch ~input_dispatch:_ error ->
+          on_attempt_error ~runtime_id ~attempt ~dispatch error)
     ; on_lane_terminal_error
     ; emit_runtime_manifest
     }

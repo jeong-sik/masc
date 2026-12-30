@@ -4,6 +4,7 @@ module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
 module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Dispatch = Masc.Keeper_attempt_dispatch
 module Keeper_walk_deferral = Masc.Keeper_walk_deferral
 module Keeper_composed_request = Masc.Keeper_composed_request
 
@@ -477,6 +478,7 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~contact_of:(fun ~attempt:_ -> Dispatch.Scope_probe)
           ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch _ ->
             attempts := (runtime_id, dispatch) :: !attempts)
@@ -512,9 +514,9 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
   check_wait [primary; other] other [primary] 60.
 ;;
 
-let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
+let test_probe_retry_after ?(during_attempt = ignore) ?(also_count = false) ~refusal ~expect_wait () =
   let primary = "shared_a.test_model" and other = "other.test_model" in
-  let run composition later expect_resume =
+  let run contact composition later expect_resume =
     let ids = primary :: later in
     with_quota_lane_rests_reset (fun () ->
       let now = Unix.gettimeofday () in
@@ -531,6 +533,7 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
             reported := (runtime_id, dispatch, error) :: !reported)
+          ~contact_of:(fun ~attempt -> if attempt = 0 then contact else Dispatch.Scope_probe)
           ~composed_request_of:(fun ~attempt ->
             if attempt = 0 then composition else Keeper_composed_request.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -555,12 +558,16 @@ let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
          | _ -> Alcotest.fail "expected the stated wait")
       | _ -> Alcotest.fail "only an unsent turn should resume, and only once")
   in
-  run Keeper_composed_request.Scope_probe_only [] expect_wait;
-  run Keeper_composed_request.Scope_probe_only [other] expect_wait;
-  run (Keeper_composed_request.Composed { transmitted_bytes = 20 }) [] false;
-  run Keeper_composed_request.Not_composed [] false;
-  run (Keeper_composed_request.Composed { transmitted_bytes = 20 }) [other] false;
-  run Keeper_composed_request.Not_composed [other] false
+  if also_count then (
+    run Dispatch.Input_count Keeper_composed_request.Not_composed [] expect_wait;
+    run Dispatch.Input_count Keeper_composed_request.Not_composed [other] expect_wait);
+
+  run Dispatch.Scope_probe Keeper_composed_request.Scope_probe_only [] expect_wait;
+  run Dispatch.Scope_probe Keeper_composed_request.Scope_probe_only [other] expect_wait;
+  run Dispatch.Turn_request (Keeper_composed_request.Composed { transmitted_bytes = 20 }) [] false;
+  run Dispatch.Turn_request Keeper_composed_request.Not_composed [] false;
+  run Dispatch.Turn_request (Keeper_composed_request.Composed { transmitted_bytes = 20 }) [other] false;
+  run Dispatch.Turn_request Keeper_composed_request.Not_composed [other] false
 ;;
 
 (* The second path became unavailable after selection. A check without
@@ -586,6 +593,11 @@ let test_wait_after_dispatch () =
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
+          ~contact_of:(fun ~attempt ->
+            if attempt = 0 then Dispatch.Turn_request
+            else match probe with
+              | `Preflight -> Dispatch.Local
+              | `During_check | `Probe_429 -> Dispatch.Scope_probe)
           ~composed_request_of:(fun ~attempt ->
             if attempt = 0 then Keeper_composed_request.Composed { transmitted_bytes = 20 }
             else match probe with
@@ -643,7 +655,8 @@ let test_connection_failure_then_check () =
        { message = "could not resolve"; kind = Llm_provider.Http_error.Dns_failure }) in
   let busy = Agent_core.Error.Api
     (Agent_core.Retry.ServerError { status = 503; message = "busy" }) in
-  let exercise start ids =
+  let exercise ~contact ~failure ~check start ids =
+    let input = ref [] in
     with_quota_lane_rests_reset (fun () ->
       let operation_id = Keeper_operation_id.of_string "kmsg-dns-check" |> Result.get_ok in
       let deferred = ref [] in
@@ -655,30 +668,64 @@ let test_connection_failure_then_check () =
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~contact_of:(fun ~attempt ->
+            let id = List.nth ids attempt in
+            if String.equal id dns then contact
+            else if String.equal id sent then Dispatch.Turn_request
+            else check)
+          ~attempt_continuation:(fun ~dispatch _ ->
+            input := dispatch :: !input;
+            Runtime_attempt_dispatch.Next_may_dispatch)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
-            if String.equal runtime_id waiting then
+            if String.equal runtime_id waiting && check = Dispatch.Scope_probe then
+              attempt_without_effect (Error (Agent_core.Error.Api
+                (Agent_core.Retry.RateLimited { retry_after = Some 600.; message = "probe" }))) None
+            else if String.equal runtime_id waiting then
               attempt_rejected_before_dispatch
                 (Keeper_internal_error.core_error_of_masc_internal_error
                    (Provider_paths_waiting { runtime_id; release_at = Unix.gettimeofday () +. 600. }))
-            else if String.equal runtime_id dns then attempt_without_effect (Error network) None
+            else if String.equal runtime_id dns then attempt_without_effect (Error failure) None
             else attempt_without_effect (Error busy) None)
           ids
       in
+      Alcotest.(check bool) "a count or a check did not send the turn" true
+        (List.rev !input = List.map (fun id ->
+           if String.equal id sent then Dispatch.Dispatched
+           else if String.equal id dns then Dispatch.turn contact
+           else Dispatch.Rejected_before_dispatch) ids);
       result, List.map (fun lane -> lane.Keeper_walk_order.next_runtime_id) !deferred)
   in
-  let restarts = ref 0 in
-  let initial = Keeper_walk_deferral.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) } in
-  let answer, resumed = exercise initial [dns; waiting] in
-  Alcotest.(check bool) "DNS failure survives the check" true (answer = Error network);
-  Alcotest.(check int) "input restart exactly once" 1 !restarts;
-  Alcotest.(check (list string)) "no checkpoint on first attempt" [] resumed;
-  let answer, resumed = exercise Keeper_walk_deferral.From_runtime_retry [dns; waiting] in
-  Alcotest.(check bool) "retry keeps DNS error" true (answer = Error network);
-  Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed;
-  List.iter (fun ids ->
-    let _, resumed = exercise Keeper_walk_deferral.From_runtime_retry ids in
-    Alcotest.(check (list string)) "an earlier send prevents unsent retry" [] resumed)
-    [[sent; dns]; [sent; dns; waiting]]
+  let check_recovery (contact, failure) =
+    List.iter (fun check ->
+      let run = exercise ~contact ~failure ~check in
+      let restarts = ref 0 in
+      let initial = Keeper_walk_deferral.From_admitted_input
+          { on_input_restart = (fun () -> incr restarts; true) } in
+      let answer, resumed = run initial [dns; waiting] in
+      Alcotest.(check bool) "the interrupted path owns the stall" true (answer = Error failure);
+      Alcotest.(check int) "input restart exactly once" 1 !restarts;
+      Alcotest.(check (list string)) "no checkpoint on first attempt" [] resumed;
+      let retry = Keeper_walk_deferral.From_runtime_retry in
+      let answer, resumed = run retry [dns; waiting] in
+      Alcotest.(check bool) "retry keeps the original failure" true (answer = Error failure);
+      Alcotest.(check (list string)) "only the unsent path resumes" [dns] resumed;
+      List.iter (fun ids ->
+        let _, resumed = run retry ids in
+        Alcotest.(check (list string)) "an earlier send prevents unsent retry" [] resumed)
+        [[sent; dns]; [sent; dns; waiting]])
+      [ Dispatch.Local; Dispatch.Scope_probe ]
+  in
+  let dropped = retryable_network_error "counting connection closed" in
+  List.iter check_recovery
+    [ Dispatch.Turn_request, network
+    ; Dispatch.Local, network
+    ; Dispatch.Input_count, dropped
+    ; Dispatch.Input_count, Agent_core.Error.Api (Agent_core.Retry.Timeout
+        { message = "count deadline"; phase = None })
+    ];
+  let _, resumed = exercise ~contact:Dispatch.Turn_request ~failure:dropped ~check:Dispatch.Local
+      Keeper_walk_deferral.From_runtime_retry [dns; waiting] in
+  Alcotest.(check (list string)) "a lost generation reply cannot be replayed" [] resumed
 ;;
 
 let test_preflight_limit_keeps_runtime_retry () =
@@ -755,6 +802,7 @@ let test_probe_wait_expires_while_reporting () =
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ -> Unix.sleepf 0.005)
+        ~contact_of:(fun ~attempt:_ -> Dispatch.Scope_probe)
         ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error refusal) None)
         [runtime_id] in
@@ -792,6 +840,11 @@ let test_client_refusal_after_dated_probe () =
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_lane_terminal_error:(fun record -> terminal := Some record)
+          ~contact_of:(fun ~attempt ->
+            let id = List.nth candidates attempt in
+            if String.equal id sent then Dispatch.Turn_request
+            else if String.equal id primary then Dispatch.Scope_probe
+            else Dispatch.Local)
           ~composed_request_of:(fun ~attempt ->
             let id = List.nth candidates attempt in
             if String.equal id sent then Keeper_composed_request.Composed { transmitted_bytes = 20 }
@@ -874,6 +927,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~contact_of:(fun ~attempt:_ -> Dispatch.Scope_probe)
           ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             let err =
@@ -920,6 +974,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~on_lane_terminal_error:(fun lane_terminal -> terminal := Some lane_terminal)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~contact_of:(fun ~attempt:_ -> Dispatch.Scope_probe)
         ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
           if String.equal runtime_id other
@@ -958,6 +1013,7 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~contact_of:(fun ~attempt -> if attempt = 0 then Dispatch.Scope_probe else Dispatch.Turn_request)
         ~composed_request_of:(fun ~attempt ->
           if attempt = 0 then Keeper_composed_request.Scope_probe_only
           else Keeper_composed_request.Composed { transmitted_bytes = 20 })
@@ -1750,18 +1806,18 @@ let suites =
             `Quick (test_probe_concurrent_release ~refusal:refused_without_reason_error)
       ; Alcotest.test_case "an unexplained refusal alone cannot schedule a probe retry"
             `Quick (test_probe_retry_after ~refusal:refused_without_reason_error ~expect_wait:false)
-      ; Alcotest.test_case "a probe's dated 402 preserves the pending checkpoint" `Quick
-            (test_probe_retry_after ~expect_wait:true ~refusal:(Agent_core.Error.Api
+      ; Alcotest.test_case "a probe or count with a dated 402 preserves the pending checkpoint" `Quick
+            (test_probe_retry_after ~also_count:true ~expect_wait:true ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.PaymentRequired
                   { status = 402; retry_after = Some 60.; message = "payment" })))
-      ; Alcotest.test_case "a probe's dated 429 preserves the pending checkpoint" `Quick
-            (test_probe_retry_after ~expect_wait:true ~refusal:(Agent_core.Error.Api
+      ; Alcotest.test_case "a probe or count with a dated 429 preserves the pending checkpoint" `Quick
+            (test_probe_retry_after ~also_count:true ~expect_wait:true ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })))
       ; Alcotest.test_case "a dated preflight refusal keeps an unsent retry" `Quick
             test_preflight_limit_keeps_runtime_retry
       ; Alcotest.test_case "a preflight wait cannot erase a sent turn" `Quick
             test_wait_after_dispatch
-      ; Alcotest.test_case "a closed connection retains its own recovery" `Quick
+      ; Alcotest.test_case "a count or connection stall retains its recovery across a wait" `Quick
             test_connection_failure_then_check
       ; Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
             test_probe_wait_expires_while_reporting

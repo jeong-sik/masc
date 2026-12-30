@@ -32,6 +32,7 @@ let run_named_with_masc_tools
     ?(cache_system_prompt = false)
     ?attempt_continuation
     ?on_runtime_attempt_error
+    ?on_runtime_input_error
     ?context
     ?output_contract
     ?provider_config_transform
@@ -81,6 +82,7 @@ let run_named_with_masc_tools
       ~cache_system_prompt
       ?attempt_continuation
       ?on_runtime_attempt_error
+      ?on_runtime_input_error
       ?on_request_execution_ready
       ?context
       ?output_contract

@@ -399,7 +399,7 @@ let install () =
             ~required_native_posture:Runtime_native_tools.Native_none
             ~tool_result_projection:Task.Anti_rationalization.lookup_result_projection
             ~attempt_continuation
-            ~on_runtime_attempt_error
+            ~on_runtime_input_error:on_runtime_attempt_error
             ~sw:review_sw
             ()))
     with

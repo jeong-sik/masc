@@ -247,6 +247,7 @@ let run_named
     ?checkpoint_progress
     ?attempt_continuation
     ?on_runtime_attempt_error
+    ?on_runtime_input_error
     ?on_runtime_lane_terminal_error
     ?on_deferred_runtime_consumed
     ?(output_contract = Provider_default)
@@ -838,8 +839,10 @@ let run_named
         (fun () -> Keeper_checkpoint_progress.can_resume_after_tools checkpoint_progress)
     ; retry_deferral = runtime_retry_deferral
     ; on_attempt_error =
-        Option.value on_runtime_attempt_error ~default:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
-          ())
+        (fun ~runtime_id ~attempt ~dispatch ~input_dispatch error ->
+           let notify dispatch observe = observe ~runtime_id ~attempt ~dispatch error in
+           Option.iter (notify dispatch) on_runtime_attempt_error;
+           Option.iter (notify input_dispatch) on_runtime_input_error)
     ; on_lane_terminal_error = Option.value on_runtime_lane_terminal_error ~default:ignore
     ; emit_runtime_manifest
     }

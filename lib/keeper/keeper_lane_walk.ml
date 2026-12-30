@@ -157,25 +157,19 @@ type ('candidate, 'value) t =
       runtime_id:string
       -> attempt:int
       -> dispatch:Keeper_attempt_dispatch.t
+      -> input_dispatch:Keeper_attempt_dispatch.t
       -> Agent_core.Error.t
       -> unit
   ; on_lane_terminal_error : lane_terminal_error -> unit
   ; emit_runtime_manifest : Keeper_walk_deferral.emit_manifest
   }
 
-(* An attempt that may have sent the turn. Only a walk which never sent the
-   input can resume from its original checkpoint after a scope check. Checking
-   another candidate can still reveal a wait after dispatch, so the walk keeps
-   the last such attempt apart from those later checks. *)
-type delivery_failure =
-  { sent_path : Keeper_walk_deferral.failed_path
-  ; sent_terminal : lane_terminal_error
+(* A later preflight wait must not hide the path that can be retried.
+   A stalled count provides that path without dispatching the turn. *)
+type recovery =
+  { retry_path : Keeper_walk_deferral.failed_path
+  ; retry_terminal : lane_terminal_error
   }
-
-type turn_dispatch =
-  | Turn_not_sent
-  | Connection_not_opened of delivery_failure
-  | Turn_may_have_been_sent of delivery_failure
 
 (* What the walk carries from one candidate to the next.
 
@@ -193,13 +187,14 @@ type turn_dispatch =
    [untried_asked]: the walk called a candidate its hint left untried. A walk
    that resumes no hint always has, for every candidate of it is [Untried].
 
-   [input_dispatched]: a provider received the turn, not only a scope check.
-   Until then the next candidate's preparation failure stays eligible for
-   recovery. *)
+   [input_dispatched] records entry into a generation transport. Even a
+   failed connection counts here for preparation authority. [may_have_sent]
+   excludes a connection that never opened. Neither includes a count. *)
 type progress =
   { observed_overflow : lane_terminal_error option
   ; untried_asked : bool
-  ; turn_dispatch : turn_dispatch
+  ; recovery : recovery option
+  ; may_have_sent : bool
   ; input_dispatched : bool
   ; checked_waits_rev :
       (Keeper_runtime_walk_evidence.held * Runtime_candidate_standing.stated_path) list
@@ -208,7 +203,8 @@ type progress =
 let nothing_asked =
   { observed_overflow = None
   ; untried_asked = false
-  ; turn_dispatch = Turn_not_sent
+  ; recovery = None
+  ; may_have_sent = false
   ; input_dispatched = false
   ; checked_waits_rev = []
   }
@@ -339,18 +335,14 @@ let settle walk progress ~idx called error =
       ~quota_reset_at:answer.quota_reset_at
       error
   in
-  let sent_before =
-    match progress.turn_dispatch with
-    | Turn_may_have_been_sent _ -> true
-    | Turn_not_sent | Connection_not_opened _ -> false
-  in
   let path =
     { Keeper_walk_deferral.assignment_id = walk.lane_id
     ; attempt = idx
     ; runtime_id = attempt.runtime_id
     ; route = failure.route
     ; error = failure.error
-    ; sent_before
+    ; contact = answer.contact
+    ; sent_before = progress.may_have_sent
     }
   in
   let terminal =
@@ -371,16 +363,14 @@ let settle walk progress ~idx called error =
   let turn_went_out =
     failure.input_dispatch = Keeper_attempt_dispatch.Dispatched
   in
-  let turn_dispatch =
-    match failure.check_wait with
-    | None when turn_went_out ->
-      let delivery = { sent_path = path; sent_terminal = terminal } in
-      if not (Keeper_runtime_failure_route.route_connection_not_opened failure.route)
-      then Turn_may_have_been_sent delivery
-      else if sent_before
-      then progress.turn_dispatch
-      else Connection_not_opened delivery
-    | Some _ | None -> progress.turn_dispatch
+  let may_have_sent =
+    turn_went_out && not (Keeper_runtime_failure_route.route_connection_not_opened failure.route)
+  in
+  let recovery =
+    if may_have_sent
+       || (not progress.may_have_sent && Keeper_walk_deferral.stalled_before_input path)
+    then Some { retry_path = path; retry_terminal = terminal }
+    else progress.recovery
   in
   let observed_overflow =
     match progress.observed_overflow with
@@ -420,7 +410,8 @@ let settle walk progress ~idx called error =
   ; progress =
       { observed_overflow
       ; untried_asked = progress.untried_asked || untried_called
-      ; turn_dispatch
+      ; recovery
+      ; may_have_sent = progress.may_have_sent || may_have_sent
       ; input_dispatched = progress.input_dispatched || turn_went_out
       ; checked_waits_rev
       }
@@ -520,22 +511,20 @@ let end_on_last walk ~(before : progress) (failed : failed) waiting =
   let with_waits (terminal : lane_terminal_error) =
     { terminal with held; checked_waits = checked_waits progress }
   in
-  match progress.observed_overflow, before.turn_dispatch, failed.check_wait with
+  match progress.observed_overflow, before.recovery, failed.check_wait with
   | Some overflow, _, _ -> end_lane walk progress (with_waits overflow)
-  | None, (Turn_may_have_been_sent delivery | Connection_not_opened delivery), Some _ ->
+  | None, Some recovery, Some _ ->
     (* The check learned about this path alone. Recover once using the earlier
        attempt's own route, checkpoint and identity. *)
-    go_back walk delivery.sent_path;
-    end_lane walk progress (with_waits delivery.sent_terminal)
-  | None, Turn_not_sent, (Some _ | None)
-  | None, (Turn_may_have_been_sent _ | Connection_not_opened _), None ->
+    go_back walk recovery.retry_path;
+    end_lane walk progress (with_waits recovery.retry_terminal)
+  | None, None, (Some _ | None)
+  | None, Some _, None ->
     let terminal = with_waits failed.terminal in
     let turn_unsent =
-      match progress.turn_dispatch with
-      | Turn_not_sent | Connection_not_opened _ ->
-        (not (walk.tool_results_saved ()))
-        && not (Keeper_runtime_failure_route.route_connection_not_opened failed.path.route)
-      | Turn_may_have_been_sent _ -> false
+      not progress.may_have_sent
+      && not (walk.tool_results_saved ())
+      && not (Keeper_walk_deferral.stalled_before_input failed.path)
     in
     (match
        if turn_unsent

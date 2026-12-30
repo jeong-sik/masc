@@ -681,6 +681,10 @@ let test_preparation_marker_requires_no_prior_dispatch () =
     Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"preparation" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+      ~contact_of:(fun ~attempt ->
+        if first && attempt = 0 then
+          if probe then Masc.Keeper_attempt_dispatch.Scope_probe else Masc.Keeper_attempt_dispatch.Turn_request
+        else Masc.Keeper_attempt_dispatch.Local)
       ~composed_request_of:(fun ~attempt ->
         if probe && attempt = 0 then Keeper_composed_request.Scope_probe_only else Keeper_composed_request.Not_composed)
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->

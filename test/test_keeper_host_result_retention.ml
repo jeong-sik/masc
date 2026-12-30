@@ -1279,9 +1279,92 @@ let run_of base_path =
   Outbox.run_carrier ~read_media:None ~base_path ~keeper_name ~artifact_reader_available:true
     ~viewer:Outbox.Unowned_only
 
-let superseding_load retained =
-  Keeper_official_client_retained_results.load ~keeper_name
+let start_load ~base_path ~superseded retained =
+  Keeper_official_client_retained_results.load ~base_path ~keeper_name ~superseded ~resumes:None
+    retained
+  |> Result.map (fun (results : Outbox.attempt_results) -> results.rest, results.rest_carrier)
+
+let superseding_load ~base_path retained =
+  start_load ~base_path
     ~superseded:Keeper_official_client_session_store.Supersedes_size_refusal retained
+
+module Conversation = Keeper_client_session_results
+
+let attempt_results ~base_path ~resumes run =
+  get (Keeper_official_client_retained_results.load ~base_path ~keeper_name
+    ~superseded:Keeper_official_client_session_store.Supersedes_no_size_refusal ~resumes run)
+
+let conversation_turn ~sw ~base_path results =
+  Conversation.start ~sw ~base_path ~keeper_name ~keeper_turn_id:None results
+
+let stopped_session = "stopped-session"
+
+(* The first turn of [stopped_session]: it carries what is unread, and the
+   owner stops it. *)
+let stop_first_turn ~base_path ~answered = Eio.Switch.run (fun sw ->
+  let turn =
+    conversation_turn ~sw ~base_path (attempt_results ~base_path ~resumes:None (run_of base_path)) in
+  if answered then Conversation.model_answered turn;
+  match
+    Conversation.recording_owner_stop turn ~session_id:(fun () -> Some stopped_session)
+      ~read:(fun () -> None)
+      (fun () -> raise Keeper_registry_types.Operator_interrupt)
+  with
+  | () -> fail "the stop did not come out"
+  | exception Keeper_registry_types.Operator_interrupt -> ())
+
+let retain_read ~base_path ~call_id response =
+  retain_vendor_receipts base_path [vendor_receipt ~call_id ~tool_name:"Read" (`String response)]
+
+let carries (results : Outbox.attempt_results) text =
+  String_util.contains_substring
+    (String.concat "\n" (Outbox.carrier_context results.rest_carrier)) text
+
+let test_a_resumed_conversation_gets_only_what_it_lacks () = with_workspace (fun base_path ->
+  retain_read ~base_path ~call_id:"before" "ALREADY_READ";
+  let read = Outbox.receipt_ids (load base_path) in
+  stop_first_turn ~base_path ~answered:true;
+  check (list string) "a stopped turn acknowledges nothing" read
+    (Outbox.receipt_ids (load base_path));
+  retain_read ~base_path ~call_id:"after" "NOT_YET_READ";
+  let run = run_of base_path in
+  let resumed = attempt_results ~base_path ~resumes:(Some stopped_session) run in
+  check bool "the resumed conversation gets the new result" true (carries resumed "NOT_YET_READ");
+  check bool "it does not get the one it read" false (carries resumed "ALREADY_READ");
+  check (list string) "the one it read is named as held" read (Outbox.receipt_ids resumed.held);
+  let gets_both name results =
+    check bool (name ^ " gets the new result") true (carries results "NOT_YET_READ");
+    check bool (name ^ " gets the read one") true (carries results "ALREADY_READ");
+    check (list string) (name ^ " holds none") [] (Outbox.receipt_ids results.held) in
+  gets_both "a new conversation in the same run" (attempt_results ~base_path ~resumes:None run);
+  gets_both "another conversation"
+    (attempt_results ~base_path ~resumes:(Some "another-session") (run_of base_path)))
+
+let test_an_answer_clears_what_the_conversation_holds () = with_workspace_in (fun ~env ~sw:_ base_path ->
+  retain_read ~base_path ~call_id:"before" "ALREADY_READ";
+  let read = Outbox.receipt_ids (load base_path) in
+  stop_first_turn ~base_path ~answered:true;
+  retain_read ~base_path ~call_id:"after" "NOT_YET_READ";
+  let both = Outbox.receipt_ids (load base_path) in
+  let unread = List.filter (fun id -> not (List.mem id read)) both in
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run (fun sw ->
+    let turn =
+      conversation_turn ~sw ~base_path
+        (attempt_results ~base_path ~resumes:(Some stopped_session) (run_of base_path)) in
+    check (list string) "nothing is cleared before the model answers" both
+      (Outbox.receipt_ids (load base_path));
+    Conversation.model_answered turn;
+    (* The turn goes on; no completed turn is needed. *)
+    Eio.Time.with_timeout_exn clock 30. (fun () ->
+      while Outbox.receipt_ids (load base_path) <> unread do Eio.Time.sleep clock 0.01 done)))
+
+let test_a_turn_without_an_answer_records_nothing () = with_workspace (fun base_path ->
+  retain_read ~base_path ~call_id:"before" "MAYBE_SENT";
+  stop_first_turn ~base_path ~answered:false;
+  let resumed =
+    attempt_results ~base_path ~resumes:(Some stopped_session) (run_of base_path) in
+  check bool "the result is sent" true (carries resumed "MAYBE_SENT"))
 
 (* A run that starts in place of a session refused for its size switches the
    form before its first request, where another run switches after a refusal
@@ -1292,7 +1375,7 @@ let test_a_superseding_run_switches_before_its_first_request () = with_workspace
       (`String (String.make 2048 'a'))));
   let inline = Outbox.developer_context (load base_path) in
   let retained = run_of base_path in
-  let snapshot, carrier = get (superseding_load retained) in
+  let snapshot, carrier = get (superseding_load ~base_path retained) in
   check int "the run holds the four receipts" 4 (List.length (Outbox.receipt_ids snapshot));
   check form "the run starts by address" Outbox.By_address (Outbox.carrier_form carrier);
   let reference = carried_reference (carried_text carrier) in
@@ -1301,7 +1384,7 @@ let test_a_superseding_run_switches_before_its_first_request () = with_workspace
     (held (blob_store base_path) reference.Tool_output.sha256);
   let _, later = get (Outbox.run_carrier_load retained) in
   check bool "a later attempt gets the same carrier" true (carrier == later);
-  let _, again = get (superseding_load retained) in
+  let _, again = get (superseding_load ~base_path retained) in
   check bool "a later attempt of the superseding run gets the same carrier" true (carrier == again);
   check form "the carrier stays by address" Outbox.By_address (Outbox.carrier_form again);
   let calls = ref 0 in
@@ -1311,14 +1394,14 @@ let test_a_superseding_run_switches_before_its_first_request () = with_workspace
   check int "the memory hook ran" 1 !calls)
 
 let test_a_superseding_run_keeps_a_form_that_is_not_shorter () = with_workspace (fun base_path ->
-  let _, none = get (superseding_load (run_of base_path)) in
+  let _, none = get (superseding_load ~base_path (run_of base_path)) in
   check form "a run without receipts has nothing to switch" Outbox.Inline
     (Outbox.carrier_form none);
   check (list string) "a run without receipts carries nothing" [] (Outbox.carrier_context none);
   get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name
     (vendor_receipt ~call_id:"tiny" ~tool_name:"Ping" (`String "ok")));
   let inline = Outbox.developer_context (load base_path) in
-  let _, tiny = get (superseding_load (run_of base_path)) in
+  let _, tiny = get (superseding_load ~base_path (run_of base_path)) in
   check form "an address form that is not shorter is not taken" Outbox.Inline
     (Outbox.carrier_form tiny);
   check (list string) "the run carries the inline text" inline (Outbox.carrier_context tiny);
@@ -1338,7 +1421,7 @@ let test_a_superseding_run_starts_inline_when_the_blob_cannot_be_written () = wi
   Out_channel.with_open_bin (Tool_blob_store.root_dir (blob_store base_path))
     (fun channel -> Out_channel.output_string channel "not a directory");
   let retained = run_of base_path in
-  let snapshot, carrier = get (superseding_load retained) in
+  let snapshot, carrier = get (superseding_load ~base_path retained) in
   check int "the run holds the four receipts" 4 (List.length (Outbox.receipt_ids snapshot));
   check form "the run starts inline" Outbox.Inline (Outbox.carrier_form carrier);
   check (list string) "the run carries the inline text" inline (Outbox.carrier_context carrier);
@@ -1357,8 +1440,7 @@ let test_only_a_run_superseding_a_size_refusal_starts_by_address () = with_works
       (`String (String.make 2048 's'))));
   let started superseded =
     let _, carrier =
-      get (Keeper_official_client_retained_results.load ~keeper_name ~superseded
-        (run_of base_path)) in
+      get (start_load ~base_path ~superseded (run_of base_path)) in
     Outbox.carrier_form carrier in
   check form "a run that supersedes no size refusal starts inline" Outbox.Inline
     (started Keeper_official_client_session_store.Supersedes_no_size_refusal);
@@ -1829,6 +1911,13 @@ let () = run "Original official-client host result retention"
       test_a_superseding_run_starts_inline_when_the_blob_cannot_be_written;
     test_case "only a run superseding a size refusal starts by address" `Quick
       test_only_a_run_superseding_a_size_refusal_starts_by_address];
+   "a conversation that goes on after a stop",[
+    test_case "it gets only the results it lacks" `Quick
+      test_a_resumed_conversation_gets_only_what_it_lacks;
+    test_case "its next answer clears the ones it holds" `Quick
+      test_an_answer_clears_what_the_conversation_holds;
+    test_case "a turn without an answer records nothing" `Quick
+      test_a_turn_without_an_answer_records_nothing];
    "retained media reading",[
     test_case "shared raw reader and exact address text" `Quick test_retained_readings_share_raw_reader_and_shrink_exact_text;
     test_case "later host attachments survive an earlier history timeout" `Quick test_later_host_attachments_are_read_after_a_history_timeout;

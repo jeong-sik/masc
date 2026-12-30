@@ -177,7 +177,6 @@
   (bigstringaf (>= 0.10))
   (eio (>= 1.0))
   (eio_main (>= 1.0))
-  (eio_posix (>= 0.16))
   ; Before 6.3.0, filter_map, reverse tail and cuts, and find/find_sub on a
   ; view with an offset returned bytes from the wrong place (OSEC-2026-20).
   (cstruct (>= 6.3.0))
@@ -262,9 +261,7 @@
   (piaf (= 0.2.0))
   (eio (>= 1.0))
   (uri (>= 4.4))
-  ; Eio_posix runs the worker domain, as masc settles on one backend
-  ; (docs/rfc/RFC-a-fiber-that-suspends-while-holding-an-os-mutex-fails-at-unlock.md
-  ; D6). piaf still pulls in eio_main.
+  ; Eio_posix runs the worker domain. piaf still pulls in eio_main.
   (eio_posix (>= 1.0))
   ; The stall watch reads a monotonic clock (apps/linux/session).
   (mtime (>= 2.0))

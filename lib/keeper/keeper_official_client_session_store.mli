@@ -30,7 +30,9 @@ type vendor_session_activity = Keeper_internal_error.vendor_session_activity =
 
 (** The record goes back to the settlement the claim found, and the same turn
     can succeed later. {!release_transient} writes that. A turn the owner
-    stopped may have sent its input, which the client's session then holds. *)
+    stopped may have sent its input, which the client's session then holds:
+    when that session has no earlier settlement and the model had answered in
+    it, {!release_answered_start} keeps the session instead. *)
 type transient_failure =
   | Pre_dispatch_failed
       (** Local preparation or the client's startup failed before the session
@@ -606,6 +608,22 @@ val release_transient :
   (t, string) result
 (** Release one exact incomplete claim and restore the previous settlement, if
     any, in the same write. [last_transient_release] keeps the failure. *)
+
+val release_answered_start :
+  base_path:string ->
+  keeper_name:string ->
+  expected:t ->
+  turn_id:string ->
+  released_at:float ->
+  (t, string) result
+(** Release the first turn of a conversation that the owner stopped after the
+    model had answered. There is no earlier settlement to go back to, and
+    {!release_transient} would forget the conversation, so this settles it at
+    [turn_id], the turn that was stopped, and the next claim resumes it. The
+    turn counts. The frontier holds no context, so the next resume sends its
+    context again. [last_transient_release] records [Owner_stopped_turn].
+
+    [expected] must be an in-flight turn without a previous settlement. *)
 
 val revert_claim :
   base_path:string ->

@@ -29,11 +29,8 @@ let rec fill slot value =
 (* Not cancellable: no cancel function is set, as in Eio's thread pool. The
    scheduler's [enqueue] may be called from any domain or thread.
 
-   The caller suspends even when the outcome is already in. A fiber that
-   handed work to the host has then switched, however early the host
-   answered, so an [Os_mutex] section around the call fails on every run
-   (RFC a-fiber-that-suspends-while-holding-an-os-mutex-fails-at-unlock,
-   L1). *)
+   The caller suspends even when the outcome is already in, so fibers that
+   were ready before it run first however early the host answers. *)
 let await ~label slot =
   Eio.Private.Suspend.enter_unchecked label (fun _context enqueue ->
     let wake value = enqueue (Ok value) in

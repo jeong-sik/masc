@@ -1646,16 +1646,22 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        §6.1). The form is by address from the start when the run supersedes a
        size rejection, and otherwise once the capacity-refusal hook switched
        it. *)
-    let* tool_outbox, retained_carrier =
+    let* unread_results =
       Keeper_official_client_retained_results.load
+        ~base_path
         ~keeper_name
         ~superseded:
           (Keeper_official_client_session_store.superseded_size_refusal
              ~expected:stored_session
              ~client_kind:Codex
              ~runtime_id)
+        ~resumes:
+          (match thread_mode with
+           | Runtime_codex_config.Start -> None
+           | Runtime_codex_config.Resume { thread_id } -> Some thread_id)
         retained_results
       |> Result.map_error internal_error in
+    let retained_carrier = unread_results.rest_carrier in
     (* Resume configuration seeds native compaction but does not update the
        current model request. The runtime ACKs the System plan's Developer
        packet before turn/start; only completed settlement retains its basis.
@@ -1815,6 +1821,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let* claim =
       Claim.take found ~session ~tool_surface_sha256 ~context_frontier ~raw_trace_run
     in
+    let conversation_results =
+      Keeper_client_session_results.start ~sw:result_scope ~base_path ~keeper_name
+        ~keeper_turn_id unread_results
+    in
+    let note_answer () =
+      match (Claim.held claim).Keeper_official_client_session_store.phase with
+      | Turn_inflight { turn_id = Some turn_id; _ } ->
+        Claim.model_answered claim ~turn_id;
+        Keeper_client_session_results.model_answered conversation_results
+      | Turn_inflight { turn_id = None; _ }
+      | Ready | Start _ | Active _ | Recovery_required _ | Settled _ -> ()
+    in
     (* Set when a thread request (thread/start, thread/resume) reaches Codex
        stdin. Setup traffic (initialize, account) is not a context
        submission, so a refusal with this unset never disturbed the vendor
@@ -1853,7 +1871,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             ~settle:(settle ~holding:system_plan.persistent_context ~session_id ~turn_id)
             stop
         in
-        on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption [tool_outbox]));
+        on_results_ready
+          (Some
+             (Keeper_client_tool_outbox.pending_consumption
+                (Keeper_client_session_results.unread conversation_results)));
         result
       | Ready | Start _ | Active _ | Turn_inflight { turn_id = None; _ }
       | Recovery_required _ | Settled _ ->
@@ -1931,11 +1952,23 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       on_results_ready
         (Some
            (Keeper_client_tool_outbox.pending_consumption
-              (tool_outbox :: Option.to_list !produced_results)));
+              (Keeper_client_session_results.unread conversation_results
+               @ Option.to_list !produced_results)));
       result
     in
     let turn_result =
       Claim.run claim (fun () ->
+        Keeper_client_session_results.recording_owner_stop conversation_results
+          ~session_id:(fun () -> Claim.kept_session claim)
+          ~read:(fun () ->
+            (* Codex does not say which of this turn's own results its thread
+               holds. A model in code mode calls tools from a script, which
+               takes the result; the thread has only what the script writes
+               out, and a script outlives the response that ran it. The next
+               turn sends these results, and its request is what the thread
+               then holds. *)
+            None)
+        @@ fun () ->
         let observe_stream =
           codex_stream_callback ?receipts ?on_client_event
           ~keeper_name ~raw_trace_run ~turn_count
@@ -1947,6 +1980,14 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           on_event
         in
         let on_stream_event event =
+          (match event with
+           | Runtime_codex_turn.Text_delta _ | Thinking_delta _ | Text_completed _
+           | Thinking_completed _ | Media_output _ | Dynamic_tool_started _
+           | Native_tool_started _ -> note_answer ()
+           | Turn_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
+           | Native_tool_finished _ | Native_tool_progress _ | Compaction_observed
+           | Elicitation_cancelled _ | Usage_windows_reported _ | Usage_reported _
+           | Turn_finished _ -> ());
           (* Native actions do not carry a MASC tool producer's read-only
              contract. Keep their effects fenced, including a completed item
              whose start was not observed. *)

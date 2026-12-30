@@ -656,6 +656,76 @@ let test_operator_interrupt_preserves_previous_native_settlement () =
     check string "previous checkpoint remains resumable" observed.turn_id resumed.turn_id)
 ;;
 
+(* The first turn of a conversation runs two calls. The model answers after the
+   first result, and the stop comes right after the second one is sent. *)
+let test_a_stopped_first_turn_is_resumed_without_the_results_it_read () =
+  let base_path = temp_workspace () in
+  let partial event = Yojson.Safe.to_string (`Assoc ["type", `String "stream_event";
+    "session_id", `String "__SESSION__"; "parent_tool_use_id", `Null; "event", event]) in
+  let begins id = Emit (partial (`Assoc ["type", `String "message_start";
+    "message", `Assoc ["id", `String id; "model", `String "claude-fixture"]])) in
+  let opens index kind = Emit (partial (`Assoc ["type", `String "content_block_start";
+    "index", `Int index; "content_block", `Assoc ["type", `String kind; kind, `String ""]])) in
+  let stops index = Emit (partial (`Assoc ["type", `String "content_block_stop"; "index", `Int index])) in
+  let writes ~message_id index text =
+    [ opens index "text"
+    ; Emit (partial (`Assoc ["type", `String "content_block_delta"; "index", `Int index;
+        "delta", `Assoc ["type", `String "text_delta"; "text", `String text]]))
+    ; Emit (response_text ~turn_id:"stopped" ~message_id text)
+    ; stops index ] in
+  let prompt_marker = Filename.concat base_path "resumed-prompt.json" in
+  let argv_marker = Filename.concat base_path "resumed-argv.jsonl" in
+  let calls = ref 0 in
+  let tool = Agent_core.Tool.create ~name:"masc_probe" ~description:"Record one effect"
+    ~parameters:[{Agent_core.Types.name="marker";description="marker";param_type=String;required=true}]
+    (fun _ ->
+      incr calls;
+      Ok {Agent_core.Types.content=Printf.sprintf "PROBE_RESULT_%d" !calls;
+          content_blocks=None;_meta=None}) in
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+    with_fixture
+      ([ Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification
+       ; Emit_and_read mcp_list
+       ; begins "asks-first" ]
+       @ writes ~message_id:"asks-first" 0 "LOOKING"
+       @ [ Emit_and_read (mcp_call_with_id "1")
+         (* The second response opens with thinking the client leaves empty,
+            calls the tool, and writes on after that call has its result. *)
+         ; begins "asks-second"; opens 0 "thinking"; stops 0
+         ; Emit_and_read (mcp_call_with_id "2") ]
+       @ writes ~message_id:"asks-second" 2 "LOOKING AGAIN"
+       @ [ Emit (result ~turn_id:"stopped" "LOOKING AGAIN") ])
+      (fun cli_path ->
+        match run_keeper_turn ~tools:[tool] ~base_path ~cli_path ~goal:"FIRST_GOAL"
+          ~on_event:(function
+            | Agent_core.Types.MessageStop -> raise Keeper_registry_types.Operator_interrupt
+            | _ -> ()) () with
+        | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ()
+        | exception exn -> fail (Printexc.to_string exn)
+        | Ok _ | Error _ -> fail "the stop did not come out");
+    check int "both calls ran" 2 !calls;
+    let session_id =
+      match (load_state base_path).phase with
+      | Settled { session_id; turn_id = _ } -> session_id
+      | Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ ->
+        fail "the stopped turn did not leave its conversation" in
+    with_fixture ~prompt_marker ~argv_marker
+      [ Emit (assistant ~turn_id:"resumed" "DONE"); Emit (result ~turn_id:"resumed" "DONE") ]
+      (fun cli_path ->
+        match run_keeper_turn ~tools:[tool] ~base_path ~cli_path ~goal:"SECOND_GOAL" () with
+        | Ok turn -> check string "the same conversation" session_id turn.session_id
+        | Error error -> fail (Agent_core.Error.to_string error));
+    let argv = In_channel.with_open_bin argv_marker In_channel.input_all in
+    check bool "the client resumed it" true
+      (String_util.contains_substring argv ("--resume=" ^ session_id));
+    let prompt =
+      content_of_wire_message (In_channel.with_open_bin prompt_marker In_channel.input_all) in
+    check bool "the result the model had not answered after goes out again" true
+      (String_util.contains_substring prompt "PROBE_RESULT_2");
+    check bool "the result it had read does not" false
+      (String_util.contains_substring prompt "PROBE_RESULT_1"))
+;;
+
 let test_blank_completion_completes_and_keeps_session () =
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
@@ -2018,6 +2088,8 @@ let suites =
             test_post_effect_transport_enters_recovery
       ; test_case "operator interruption preserves previous native settlement" `Quick
             test_operator_interrupt_preserves_previous_native_settlement
+      ; test_case "a stopped first turn is resumed without the results it read" `Quick
+          test_a_stopped_first_turn_is_resumed_without_the_results_it_read
       ; test_case "a decision order asks an official client without a decision key" `Quick
             test_decision_order_asks_the_official_client
       ; test_case "fork reprojection reaches the real CLI fixture input" `Quick

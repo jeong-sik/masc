@@ -2208,6 +2208,38 @@ let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
   Ok released
 ;;
 
+let release_answered_start ~base_path ~keeper_name ~expected ~turn_id ~released_at =
+  match expected.phase with
+  | Turn_inflight { owner_epoch; session_id; previous_settlement = None; turn_id = _ } ->
+    let+ released =
+      transition
+        ~base_path
+        ~keeper_name
+        ~expected:(Some expected)
+        { expected with
+          phase = Settled { session_id; turn_id }
+        ; context_frontier =
+            (* The turn did not complete, so nothing says which copies of its
+               context the client kept. The next resume sends them again. *)
+            Option.map
+              (fun frontier -> { frontier with acknowledged_turn = None; held_context = [] })
+              expected.context_frontier
+        ; last_transient_release =
+            Some { failure = Owner_stopped_turn; owner_epoch; released_at }
+        ; updated_at = released_at
+        }
+    in
+    Log.Keeper.info
+      ~keeper_name
+      "a stopped first turn left its conversation to the next turn owner_epoch=%s"
+      owner_epoch;
+    released
+  | Turn_inflight { previous_settlement = Some _; _ } ->
+    Error "official-client turn goes back to its earlier settlement"
+  | Ready | Start _ | Active _ | Recovery_required _ | Settled _ ->
+    Error "official-client session has no answered first turn to release"
+;;
+
 let revert_claim ~base_path ~keeper_name ~expected ~restore ~reverted_at =
   let* owner_epoch, _previous_settlement =
     match incomplete_claim expected.phase with

@@ -54,6 +54,8 @@ type t =
   ; mutable earlier : Store.t list  (** Newest first. *)
   ; mutable cause : cause
   ; mutable way_back : way_back
+  ; mutable answered_turn : string option
+        (** The turn, once the model began to answer it. *)
   }
 
 let client_name found =
@@ -88,6 +90,7 @@ let take found ~session ~tool_surface_sha256 ~context_frontier ~raw_trace_run =
           (match session with
            | Saved -> Release
            | Unsaved -> As_found)
+      ; answered_turn = None
       }
   | Error detail ->
     let error =
@@ -160,6 +163,19 @@ let mark_turn_started t ~session_id ~turn_id =
        ~updated_at:(Time_compat.now ()))
 ;;
 
+let model_answered t ~turn_id =
+  if Option.is_none t.answered_turn then t.answered_turn <- Some turn_id
+;;
+
+let kept_session t =
+  match t.way_back, t.held.Store.phase with
+  | Release, Turn_inflight { session_id; _ } -> Some session_id
+  | Release, (Ready | Start _ | Active _ | Recovery_required _ | Settled _)
+  | ( As_found
+    , (Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ | Settled _) ) ->
+    None
+;;
+
 let put_back t =
   let restore =
     match t.found.stored with
@@ -189,11 +205,20 @@ let wait_for_recovery t failure ~detail =
   write t (Store.require_recovery ~failure ~detail ~required_at:(Time_compat.now ()))
 ;;
 
-let let_go t failure =
+let let_go t (failure : Store.transient_failure) =
+  let released_at = Time_compat.now () in
   match t.way_back with
   | As_found -> put_back t
   | Release ->
-    write t (Store.release_transient ~failure ~released_at:(Time_compat.now ()))
+    (match failure, t.held.Store.phase, t.answered_turn with
+     | ( Owner_stopped_turn
+       , Turn_inflight { previous_settlement = None; _ }
+       , Some turn_id ) ->
+       write t (Store.release_answered_start ~turn_id ~released_at)
+     | ( (Owner_stopped_turn | Pre_dispatch_failed | Spawn_resources_busy)
+       , (Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ | Settled _)
+       , (Some _ | None) ) ->
+       write t (Store.release_transient ~failure ~released_at))
 ;;
 
 let give_up t ~detail =

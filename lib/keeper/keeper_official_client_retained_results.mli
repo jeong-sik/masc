@@ -3,12 +3,17 @@
     outcome of its session calls for. *)
 
 val load :
+  base_path:string ->
   keeper_name:string ->
   superseded:Keeper_official_client_session_store.superseded_size_refusal ->
+  resumes:string option ->
   Keeper_client_tool_outbox.run_carrier ->
-  (Keeper_client_tool_outbox.snapshot * Keeper_client_tool_outbox.carrier, string) result
-(** The run's snapshot and carrier, as
-    {!Keeper_client_tool_outbox.run_carrier_load} returns them.
+  (Keeper_client_tool_outbox.attempt_results, string) result
+(** The run's unread results and the carrier of those the attempt sends.
+    [resumes] is the conversation the attempt goes on in: the results recorded
+    as held there ({!Keeper_client_session_results}) are left out of the
+    carrier. An attempt that starts a conversation carries all of them, as
+    {!Keeper_client_tool_outbox.run_carrier_start} returns them.
 
     A run that takes the place of a session refused for its size
     ([Supersedes_size_refusal]) makes the switch of
@@ -41,5 +46,6 @@ val load :
     with the provider's size refusal, and the failure of the step is in the
     warning only. A failed load is returned as it is.
 
-    Every attempt of a run gets the carrier its first load made, so a form
-    switched here stays switched for the run. *)
+    Every attempt of a run that starts a conversation gets the carrier the
+    first of them made, and so does every attempt that resumes the same one, so
+    a form switched here stays switched for the run. *)

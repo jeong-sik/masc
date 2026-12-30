@@ -200,6 +200,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
   padding: clamp(var(--sp-4), 3.5cqi, var(--sp-5));
   border-radius: var(--radius-xl);
   font-size: var(--fs-14);
+  box-shadow: var(--look-shadow, none);
 }
 .la-topline, .la-toolbar {
   display: flex;

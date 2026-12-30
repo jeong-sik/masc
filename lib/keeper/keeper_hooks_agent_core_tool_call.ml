@@ -389,9 +389,13 @@ let answered t ~invocation ~tool_name ~input ~(output : Agent_core.Types.tool_re
   in
   let succeeded = Result.is_ok output in
   let typed_outcome = Keeper_tool_outcome_metadata.declared metadata in
-  let execution_evidence = Keeper_tool_call_log.execution_evidence_of_metadata metadata in
   (* What the handler knew and [output] cannot say. *)
   let carried = Keeper_tool_invocation.carried invocation in
+  let execution_evidence =
+    match carried.execution_evidence with
+    | Some _ as evidence -> evidence
+    | None -> Keeper_tool_outcome_metadata.execution_evidence_of_metadata metadata
+  in
   let shown_output = Keeper_mcp_view.observed_text ~recorded:output_text carried.mcp_view in
   let out_len = String.length output_text in
   log_line

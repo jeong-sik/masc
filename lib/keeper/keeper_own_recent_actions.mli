@@ -8,6 +8,15 @@
 
 type outcome =
   | Ok_call
+  | Command_call of
+      { result : Keeper_command_result.t
+      ; execution_id : string option
+      ; reply_failed : bool
+          (** An observed command can have run even if its result could not
+              be published or delivered. *)
+      }
+      (** The execution id refers to the recorded invocation. A started
+          command has a separate request id for its eventual receipt. *)
   | Delegate_call of Keeper_delegation_history.t
       (** A successful invocation says nothing about completion of the
           delegated work. Only a validated receipt supplies a lookup key. *)
@@ -75,14 +84,20 @@ type turn =
   ; calls : call list  (** Persisted order: oldest call of the turn first. *)
   }
 
+type command_counts
+
+val command_counts_json : command_counts -> Yojson.Safe.t option
+(** [None] for a gap with no Execute calls. No inputs or output previews. *)
+
 type display =
   | Detail of call
-  | Omitted of { first : int; last : int; count : int }
+  | Omitted of { first : int; last : int; count : int; commands : command_counts }
 
 val display_calls : limit:int -> turn -> display list
 (** Transmission order. Preserve the first call, last call, latest refusal
     and then the newest remaining calls. A gap names the omitted one-based
-    ordinal range in this turn. The limit has to fit all three anchors. *)
+    ordinal range and the outcomes of commands in that range. The limit
+    has to fit all three anchors. *)
 
 val turns_of_rows
   :  keeper_name:string

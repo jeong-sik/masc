@@ -168,7 +168,7 @@ let review_operation operation : Scoped_review_laws.operation =
 
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run
-  ; result : Masc_exec.Exec_dispatch.dispatch_result
+  ; result : Masc_exec.Exec_dispatch.observed_result
   }
 
 type taken_call =

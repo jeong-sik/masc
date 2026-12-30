@@ -11,7 +11,7 @@ module Stream = Keeper_tool_execute_stream
 
 module For_testing = struct
   let dispatch_override
-      : (unit -> (Masc_exec.Exec_dispatch.dispatch_result, Shell.dispatch_error) result)
+      : (unit -> (Masc_exec.Exec_dispatch.observed_result, Shell.dispatch_error) result)
         option
         ref
     = ref None
@@ -738,8 +738,8 @@ let run_command attempt command ~source ~redaction ~projection =
                Receipts.command_observation (receipts_of_dispatch receipts ~before source)
            ; receipts = Receipts.all receipts
            ; exit =
-               Keeper_tool_execute_exit_report.of_status
-                 ~status:result.status
+               Keeper_tool_execute_exit_report.of_completion
+                 ~completion:result.status
                  ~timeout_budget:
                    (Keeper_tool_execute_input.typed_input_timeout_budget call.input)
            ; redaction

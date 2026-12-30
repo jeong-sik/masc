@@ -65,11 +65,13 @@ val dispatch :
   ?stdin_content:string ->
   ?on_output_chunk:([ `Stdout of string | `Stderr of string ] -> unit) ->
   Masc_exec.Shell_ir.t ->
-  (Masc_exec.Exec_dispatch.dispatch_result, dispatch_error) result
+  (Masc_exec.Exec_dispatch.observed_result, dispatch_error) result
 (** Validate a structured command and dispatch it:
     typed gate -> path boundary -> sandbox-aware execution.  Authorization is
     an outer product concern and is deliberately absent from this adapter.
     The gate and the path boundary stat and realpath the command's paths, so
     they run through {!Systhread_host.run}, which chooses their thread's
     domain; the execution runs on the caller's fiber. [stdin_content] is the
-    command's standard input ({!Masc_exec.Exec_dispatch.dispatch}). *)
+    command's standard input ({!Masc_exec.Exec_dispatch.dispatch_observed}).
+    Keep the reason for completion through reuse of a boxed command. A program
+    can itself exit with the status used to display a timeout. *)

@@ -25,6 +25,9 @@ type carried =
   ; board_action : (Board_tool_evidence.t, string) result option
       (** The Board write that was made. A projection that fails afterwards does
           not undo it, and invalid producer metadata stays an [Error]. *)
+  ; execution_evidence : Yojson.Safe.t option
+      (** Producer observations kept even if the model receives a projection
+          error. Agent Core error replies have no metadata field. *)
   ; file_change : Keeper_file_change_evidence.t option
   ; file_snapshots : Tool_output.artifact_ref list
       (** The stored copies of the changed file that [file_change] is about. *)

@@ -264,13 +264,11 @@ let observe_tool_dispatch outcome result =
       | None -> ()
       | Some config -> (
           let tool_name = Tool_result.tool_name r in
-          (* Do not collapse Tool_result.Deferred into Tool_succeeded
-             (lib/tool_types/tool_result.mli: deferred calls have not settled). *)
           let outcome_opt =
-            match r with
-            | Tool_result.Completed _ -> Some Patchbay_producer.Succeeded
-            | Tool_result.Deferred _ -> None
-            | Tool_result.Failed _ -> Some Patchbay_producer.Failed
+            match Keeper_tool_settlement.of_result r with
+            | Succeeded -> Some Patchbay_producer.Succeeded
+            | Failed -> Some Patchbay_producer.Failed
+            | Unsettled -> None
           in
           match outcome_opt with
           | None -> ()

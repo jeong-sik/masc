@@ -54,6 +54,7 @@ let stub_main () =
   let exit_code = match request.argv with
     | ["echo"; "first"] -> 3
     | ["echo"; "second"] -> 7
+    | ["git"; "status"] when String.equal response_kind "exit-124" -> 124
     | ["git"; "status"] -> 0
     | "cp" :: _ -> 0
     | _ -> failwith "unexpected fixture command" in
@@ -77,7 +78,7 @@ let stub_main () =
     ; shim_error = (if shim_refused then Some "fixture shim refusal" else None)
     ; observed_syscalls = [] } in
   let serialized = match response_kind with
-    | "recorded" | "recorded-long" | "timed-out-long" ->
+    | "recorded" | "exit-124" | "recorded-long" | "timed-out-long" ->
         Exec_ssh_protocol.render_trailer
           ~execution_receipt:{ mode = request.mode; boundary = Sandbox_applied } trailer
     | "refused-sockets" ->
@@ -207,6 +208,9 @@ let assert_payload ~ordinal ~exit_code (payload, evidence) =
   check int "actual remote process outcome survives" exit_code
     (field "status" payload |> integer "code");
   check string "exit outcome kind survives" "exit" (field "status" payload |> text "kind");
+  check bool "the child exit survives in command evidence" true
+    (Yojson.Safe.equal (field "command_result" evidence) (field "status" payload));
+  check bool "a child exit does not claim the deadline fired" true (field "timeout" payload = `Null);
   check string "both streams belong to this call"
     (Printf.sprintf "fixture-call-%d\nfixture-stderr-%d\n" ordinal ordinal)
     (text "output" payload);
@@ -252,18 +256,20 @@ let test_each_owner_call_retains_only_its_own_receipt () =
     (List.map (text "mode") (requests ()))
 
 let test_observe_result_is_reused_by_actual_owner () =
-  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun execute requests _run _base_path ->
-  let (payload, evidence) as result = execute ~always_allow:false ["git"; "status"] in
-  assert_payload ~ordinal:1 ~exit_code:0 result;
-  let receipt = single_receipt evidence |> field "receipt" in
-  check string "actual observation mode survives owner settlement" "observe" (text "mode" receipt);
-  check string "reported box boundary survives" "sandbox_applied" (text "boundary" receipt);
-  check bool "an Observe receipt still reaches the model" true
-    (Yojson.Safe.equal
-       (field "shim_execution_evidence" evidence)
-       (field "shim_execution_evidence" payload));
-  check (list string) "completed Observe was not dispatched again as Effect" ["observe"]
-    (List.map (text "mode") (requests ()))
+  List.iter (fun (response_kind, exit_code) ->
+    with_workspace ~private_home:true ~response_kind @@ fun execute requests _run _base_path ->
+    let (payload, evidence) as result = execute ~always_allow:false ["git"; "status"] in
+    assert_payload ~ordinal:1 ~exit_code result;
+    let receipt = single_receipt evidence |> field "receipt" in
+    check string "actual observation mode survives owner settlement" "observe" (text "mode" receipt);
+    check string "reported box boundary survives" "sandbox_applied" (text "boundary" receipt);
+    check bool "an Observe receipt still reaches the model" true
+      (Yojson.Safe.equal
+         (field "shim_execution_evidence" evidence)
+         (field "shim_execution_evidence" payload));
+    check (list string) "completed Observe was not dispatched again as Effect" ["observe"]
+      (List.map (text "mode") (requests ())))
+    [ "recorded", 0; "exit-124", 124 ]
 
 (* The program can hide its network error and exit 0, so the refused calls are
    what tells the Keeper why the answer is empty. A receipt that recorded none
@@ -426,6 +432,13 @@ let test_a_withdrawn_call_keeps_the_result_of_its_box () =
      | Tool_result.Completed () -> true
      | Deferred _ | Failed _ -> false)
 
+let check_unknown_command ?(kind = "unknown") (result : Keeper_tool_execution.t) =
+  match Keeper_tool_call_log.execution_evidence_of_metadata result.metadata with
+  | Some evidence ->
+    check string "no process exit was observed" kind
+      (field "command_result" evidence |> text "kind")
+  | None -> fail "dispatch evidence was lost"
+
 let test_unsent_request_is_proven_pre_effect () =
   with_workspace ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
   with_stream_end @@ fun recorded ->
@@ -443,6 +456,7 @@ let test_unsent_request_is_proven_pre_effect () =
      | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
   check int "no request was dispatched" 0 (List.length (requests ()));
   let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
+  check_unknown_command result;
   check string "result does not invent a child exit" "request_not_sent"
     (field "status" payload |> text "outcome");
   check (list string) "stream reports the same observation" ["request_not_sent"]
@@ -460,6 +474,7 @@ let test_unknown_effect_survives_output_persistence_failure () =
      | Tool_result.Failed Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown -> true
      | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
   let payload = Yojson.Safe.from_string result.raw_output in
+  check_unknown_command ~kind:"effect_unknown" result;
   check string "output persistence failed" "execute_output_externalization_failed" (text "code" payload);
   check string "synthetic exit is not a process outcome" "unknown" (field "status" payload |> text "outcome");
   check bool "the error names the uncertainty" true
@@ -480,6 +495,7 @@ let test_transport_loss_is_unknown_without_replay () =
      | Tool_result.Failed Tool_result.Dependency_unavailable, Tool_result.Effect_outcome_unknown -> true
      | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false);
   let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
+  check_unknown_command ~kind:"effect_unknown" result;
   check string "no exit status is invented" "unknown" (field "status" payload |> text "outcome");
   check bool "message warns the remote effect may have happened" true
     (String_util.contains_substring result.raw_output "may have happened");
@@ -551,6 +567,7 @@ let test_recorded_shim_refusal_proves_nothing_ran () =
   check bool "the Keeper reads the shim's reason" true
     (String_util.contains_substring result.raw_output "nothing ran: fixture shim refusal");
   let payload = match result.data with Some data -> data | None -> fail "missing typed data" in
+  check_unknown_command result;
   check string "the result says refused" "refused" (field "status" payload |> text "outcome");
   check (list string) "the stream reports the same observation" ["refused"]
     (List.map (text "outcome") !recorded)
@@ -573,11 +590,21 @@ let test_a_long_output_is_stored_whole () =
   let printed = long_output () in
   List.iter (fun (response_kind, mode, always_allow, stopped) ->
     with_workspace ~private_home:true ~response_kind @@ fun execute requests _run base_path ->
-    let payload, _evidence = execute ~always_allow ["git"; "status"] in
+    let payload, evidence = execute ~always_allow ["git"; "status"] in
     let label detail = Printf.sprintf "%s, %s: %s" response_kind mode detail in
     check (list string) (label "the command ran once") [mode] (List.map (text "mode") (requests ()));
     check bool (label "the time limit is named when it stopped the command") stopped
       (field "timeout" payload <> `Null);
+    let command = field "command_result" evidence in
+    if stopped then (
+      check string (label "the result identifies the deadline") "timeout" (text "kind" command);
+      check string (label "the default limit was applied") "default" (text "source" command);
+      check (float 0.) (label "the same deadline is reported with the stored output")
+        Keeper_tool_execute_input.default_timeout_sec
+        (field "limit_sec" command |> Yojson.Safe.Util.to_float))
+    else
+      check bool (label "the command exit survives output storage") true
+        (Yojson.Safe.equal command (field "status" payload));
     check string (label "the model is told that both streams are whole") "complete"
       (text "output_completeness" payload);
     check (list (pair string int)) (label "the stored stream is every byte the command printed")
@@ -589,7 +616,8 @@ let test_a_long_output_is_stored_whole () =
       (capture_files ~base_path))
     [ "recorded-long", "effect", true, false
     ; "recorded-long", "observe", false, false
-    ; "timed-out-long", "effect", true, true ]
+    ; "timed-out-long", "effect", true, true
+    ; "timed-out-long", "observe", false, true ]
 
 let test_a_stored_result_is_the_commands_stdin () =
   with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run base_path ->

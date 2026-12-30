@@ -100,7 +100,7 @@ let with_dispatch_override f =
     Some
       (fun () ->
         Ok
-          { output_files = None; Masc_exec.Exec_dispatch.status = Unix.WEXITED 0
+          { output_files = None; Masc_exec.Exec_dispatch.status = Masc_exec.Exec_dispatch.Target_status (Unix.WEXITED 0)
           ; stdout = "ok"
           ; stderr = ""
           });

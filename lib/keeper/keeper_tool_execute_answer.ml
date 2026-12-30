@@ -97,10 +97,21 @@ let manifest_lost_message ran =
     "The remote effect is unconfirmed and its result manifest could not be persisted. Inspect its state before deciding whether to run the command again."
 ;;
 
+let command_field ran =
+  let result =
+    match ran.observed with
+    | Command_result_observed -> ran.exit.command_result
+    | Command_effect_unknown -> Keeper_command_result.Effect_unknown
+    | Command_request_not_sent | Command_refused _ -> Keeper_command_result.Unknown
+  in
+  Keeper_command_result.evidence_field result
+;;
+
 (* The command was dispatched and its result cannot be handed over whole. *)
 let lost ran ~code message =
   Keeper_tool_execution.failure
     ~class_:Tool_result.Runtime_failure
+    ~metadata:(Keeper_tool_outcome_metadata.execution_evidence_metadata [ command_field ran ])
     ~effect_disposition:(effect_disposition ran)
     (Keeper_tool_shared_runtime.error_json
        ~fields:
@@ -149,8 +160,9 @@ let result_with ran (publication : Files.publication) completeness_evidence =
     | Files.Returned_inline -> false
   in
   let metadata =
-    Keeper_tool_call_log.execution_evidence_metadata
-      ([ Receipts.evidence_field ran.receipts
+    Keeper_tool_outcome_metadata.execution_evidence_metadata
+      ([ command_field ran
+       ; Receipts.evidence_field ran.receipts
        ; "compared_output_bytes", `Int publication.compared_output_bytes
        ; "handler_stored", `Bool handler_stored
        ]

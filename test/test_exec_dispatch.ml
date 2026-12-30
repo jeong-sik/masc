@@ -1042,7 +1042,7 @@ let () =
       ir
   with
   | Ok result ->
-    assert (result.status = Unix.WEXITED 0);
+    assert (result.status = Masc_exec.Exec_dispatch.Host_process (Process_eio.Child_status (Unix.WEXITED 0)));
     assert (String.trim result.stdout = "adapter")
   | Error _ -> assert false
 
@@ -1074,7 +1074,7 @@ let () =
       ir
   with
   | Ok result ->
-    if result.status <> Unix.WEXITED 0
+    if result.status <> Masc_exec.Exec_dispatch.Host_process (Process_eio.Child_status (Unix.WEXITED 0))
     then failwith "cat must exit zero when its stdin is a literal";
     if result.stdout <> content
     then

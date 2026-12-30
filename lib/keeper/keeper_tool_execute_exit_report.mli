@@ -1,27 +1,20 @@
-(** What a finished process's exit status means for the answer.
-
-    Every value below is a function of the status the child exited with, so
-    a synthesized {!Unix.process_status} is enough to ask what an exit means;
-    no test has to run a real child.
-
-    A nonzero exit or signal is an observed tool result. Treating a failed
-    [ls] as a tool failure ended the turn before the Keeper could respond to
-    the result (masc#28983). Infrastructure failures keep the failure
-    disposition and are handled outside this module. *)
+(** What ended an Execute dispatch. A nonzero exit or signal is an observed
+    result. The Keeper must be able to read it and choose the next action. *)
 
 type t = {
+  command_result : Keeper_command_result.t;
+      (** The dispatcher's observation, before projecting a Unix status. *)
   ok : bool;
-      (** false for any nonzero exit, signal or stop. The call still
-          completed; this says what the child reported. *)
-  status : Yojson.Safe.t;  (** the status as the payload carries it *)
+      (** True only when the command reported exit zero. *)
+  status : Yojson.Safe.t;
+      (** The status displayed in the payload. *)
   timeout_fields : (string * Yojson.Safe.t) list;
-      (** the limit that stopped the call, and whether the caller named it.
-          Empty unless the status is a timeout. *)
+      (** The limit and its source, only for an observed deadline. A program
+          that exits 124 on its own has no timeout fields. *)
 }
 
-val of_status
-  :  status:Unix.process_status
+val of_completion
+  :  completion:Masc_exec.Exec_dispatch.completion
   -> timeout_budget:Keeper_tool_execute_input.timeout_budget
   -> t
-(** Read a finished child's status. Total: every status yields a report, and
-    none of them is a failure disposition. *)
+(** Project a dispatch result without changing tool disposition. *)

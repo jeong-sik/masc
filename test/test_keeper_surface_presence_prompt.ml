@@ -308,6 +308,7 @@ let test_live_log_rows_keep_the_outcome_they_record () =
     ^
     match call.outcome with
     | Actions.Ok_call -> "ok"
+    | Actions.Command_call _ -> "command"
     | Actions.Delegate_call _ -> "admission"
     | Actions.Posted_call _ -> "posted"
     | Actions.Failed_call (Some detail) -> "failed(" ^ detail ^ ")"
@@ -332,6 +333,77 @@ let test_live_log_rows_keep_the_outcome_they_record () =
       ]
       (List.map describe turn.calls)
   | other -> failf "expected exactly one turn, got %d" (List.length other)
+;;
+
+let test_commands_reach_the_next_turn () =
+  let module Command = Masc.Keeper_command_result in
+  let module Actions = Masc.Keeper_own_recent_actions in
+  let row ?(tool = "Execute") ?(wire = "ok") id evidence =
+    let fields =
+      [ "keeper", `String "me"; "keeper_turn_id", `Int 15; "tool", `String tool
+      ; "execution_id", `String id; "disposition", `String "completed"
+      ; "input", `Assoc ["command", `String "private-command"]
+      ; "output", `String "private-body"; "wire_outcome", `String wire ]
+      @ evidence
+    in
+    Yojson.Safe.from_string (Yojson.Safe.to_string (`Assoc fields))
+  in
+  let command ?tool id result = row ?tool id [Command.evidence_field result] in
+  let deadline = command "time-key" (Timed_out (Named_by_caller 87.)) in
+  let child = command ~tool:"tool_execute" "exit-key" (Process (Unix.WEXITED 124)) in
+  let zero = command "zero-key" (Process (Unix.WEXITED 0)) in
+  let pending = command "accepted-key" (Started "run-address") in
+  let absent = row "absent-key" [] in
+  let malformed = row "invalid-key" ["command_result", `Assoc ["kind", `String "exit"]] in
+  let lost = row ~wire:"error" "lost-key" [Command.evidence_field (Process (Unix.WEXITED 0))] in
+  let read rows = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:2 rows in
+  let turns = read [zero; deadline; child; pending; absent; malformed; lost] in
+  (match turns with
+   | [ { calls; _ } ] ->
+     (match List.map (fun (call : Actions.call) -> call.outcome) calls with
+      | [ Command_call { result = Process (Unix.WEXITED 0); _ }
+        ; Command_call { result = Timed_out (Named_by_caller limit); _ }
+        ; Command_call { result = Process (Unix.WEXITED 124); _ }
+        ; Command_call { result = Started "run-address"; _ }
+        ; Command_call { result = Unknown; _ }
+        ; Command_call { result = Unknown; _ }
+        ; Command_call { result = Process (Unix.WEXITED 0); reply_failed = true; _ } ] ->
+        check (float 0.) "deadline retains its actual limit" 87. limit
+      | _ -> fail "command observation was replaced by a tool disposition")
+   | _ -> fail "lost command turn");
+  let prompt = user_message { base_observation with own_recent_actions = Ok turns } in
+  let field_for key field =
+    let line = List.find (contains ~needle:key) (String.split_on_char '\n' prompt) in
+    let start = String.rindex line '{' in
+    let result = Yojson.Safe.from_string (String.sub line start (String.length line - start)) in
+    Yojson.Safe.Util.member field result
+  in
+  check int "ordinary process exit" 124 (Yojson.Safe.Util.to_int (field_for "exit-key" "code"));
+  check int "a lost answer still has its own command row" 0
+    (Yojson.Safe.Util.to_int (field_for "lost-key" "code"));
+  check (float 0.) "actual deadline" 87. (Yojson.Safe.Util.to_float (field_for "time-key" "limit_sec"));
+  check string "receipt for the pending command" "run-address"
+    (Yojson.Safe.Util.to_string (field_for "accepted-key" "request_id"));
+  List.iter (fun needle -> check bool "no preview or arguments" false (contains ~needle prompt))
+    ["private-body"; "private-command"];
+  let limit = File_setting.read File_setting.own_calls_per_turn in
+  let many = read ([zero; child; deadline] @ List.init limit (fun _ -> zero)) in
+  let prompt = user_message { base_observation with own_recent_actions = Ok many } in
+  let digest = List.find_map (fun line ->
+    match String.rindex_opt line '{' with
+    | None -> None
+    | Some pos ->
+      match Yojson.Safe.from_string (String.sub line pos (String.length line - pos)) with
+      | `Assoc fields when List.mem_assoc "exit_nonzero" fields -> Some fields
+      | _ -> None
+      | exception Yojson.Json_error _ -> None) (String.split_on_char '\n' prompt)
+  in
+  match digest with
+  | Some fields ->
+    let count key = Yojson.Safe.Util.to_int (List.assoc key fields) in
+    check (pair int int) "the gap keeps both distinct outcomes" (1, 1)
+      (count "exit_nonzero", count "timed_out")
+  | None -> fail "omitted calls erased a deadline and a nonzero exit"
 ;;
 
 let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
@@ -375,7 +447,8 @@ let test_posts_reach_the_keeper_as_distinct_redacted_observations () =
     match call.outcome with
     | Actions.Posted_call { post; recorded_at } ->
       Some (post.service, post.has_receipt, recorded_at)
-    | Actions.Ok_call | Delegate_call _ | Deferred_call | Failed_call _ | Unrecorded_call -> None
+    | Actions.Ok_call | Command_call _ | Delegate_call _ | Deferred_call
+    | Failed_call _ | Unrecorded_call -> None
   in
   let calls = List.concat_map (fun (turn : Actions.turn) -> turn.calls) turns in
   check observations "only confirmed calls keep posting facts" expected
@@ -798,6 +871,8 @@ let () =
             test_calls_keep_the_order_they_ran_in;
           test_case "live log rows keep the outcome they record" `Quick
             test_live_log_rows_keep_the_outcome_they_record;
+          test_case "command observations reach the next turn, including omitted rows" `Quick
+            test_commands_reach_the_next_turn;
           test_case "disabling the depth replays nothing" `Quick
             test_disabling_the_depth_replays_nothing;
         ] );

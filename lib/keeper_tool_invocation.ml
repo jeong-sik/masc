@@ -35,6 +35,7 @@ type carried =
   ; disposition :
       (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition option
   ; board_action : (Board_tool_evidence.t, string) result option
+  ; execution_evidence : Yojson.Safe.t option
   ; file_change : Keeper_file_change_evidence.t option
   ; file_snapshots : Tool_output.artifact_ref list
   ; file_target : Keeper_file_target.t option
@@ -48,6 +49,7 @@ let nothing =
   { output_bytes = None
   ; disposition = None
   ; board_action = None
+  ; execution_evidence = None
   ; file_change = None
   ; file_snapshots = []
   ; file_target = None

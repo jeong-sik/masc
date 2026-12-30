@@ -162,11 +162,11 @@ val review_operation : string -> Scoped_review_laws.operation
 
 type boxed_execution =
   { run : Keeper_types_profile_sandbox.observation_run
-  ; result : Masc_exec.Exec_dispatch.dispatch_result
+  ; result : Masc_exec.Exec_dispatch.observed_result
   }
 (** A request that already ran, including the exact result the caller must
-    return. [Observe] reaches this state only on exit 0. [Guest_local] reaches
-    it for every process status: guest writes may already have landed. *)
+    return. A command in either box can have written before failing. Preserve
+    what ended it so the caller can report it without running it again. *)
 
 (** A call that a patch's tool cable took from the Gate mode (RFC
     a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)

@@ -997,9 +997,14 @@ let deferred_to_the_judge label = function
   | Keeper_gate.Refused _ | Keeper_gate.Unavailable _ -> failf "%s made the queue unavailable" label
 ;;
 
-(* Exit 0 in the box is the whole criterion: the kernel refused every write
-   outside the scratch and every socket, so the run left nothing behind and
-   its output is the answer. No queue entry, and the source says the box. *)
+let boxed_exit ~stdout ~stderr code : Masc_exec.Exec_dispatch.observed_result =
+  { status = Masc_exec.Exec_dispatch.Target_status (Unix.WEXITED code)
+  ; stdout
+  ; stderr
+  ; output_files = None
+  }
+;;
+
 let test_auto_judge_allows_a_clean_observe_run () =
   with_auto_judge @@ fun base_path ->
   let asked = ref 0 in
@@ -1010,7 +1015,7 @@ let test_auto_judge_allows_a_clean_observe_run () =
         incr asked;
         Keeper_gate.Observed_result
           { run = Keeper_types_profile_sandbox.Observe
-          ; result = { output_files = None; Masc_exec.Exec_dispatch.status = Unix.WEXITED 0; stdout = "1\n"; stderr = "" }
+          ; result = boxed_exit ~stdout:"1\n" ~stderr:"" 0
           })
       (boxed_request base_path)
   with
@@ -1044,7 +1049,7 @@ let test_git_observation_returns_without_judge_queueing () =
             incr asked;
             Keeper_gate.Observed_result
               { run = Keeper_types_profile_sandbox.Observe
-              ; result = { output_files = None; Masc_exec.Exec_dispatch.status = Unix.WEXITED 0; stdout; stderr = "" }
+              ; result = boxed_exit ~stdout ~stderr:"" 0
               })
           (gate_request ~sandbox_profile:microvm base_path argv)
       in
@@ -1075,7 +1080,7 @@ let test_git_read_forms_at_the_gate () =
           incr asked;
           Keeper_gate.Observed_result
             { run = Keeper_types_profile_sandbox.Observe
-            ; result = { output_files = None; Masc_exec.Exec_dispatch.status = Unix.WEXITED 0; stdout = ""; stderr = "" }
+            ; result = boxed_exit ~stdout:"" ~stderr:"" 0
             })
         (gate_request ~sandbox_profile:microvm base_path argv)
     in
@@ -1153,8 +1158,7 @@ let test_option_sensitive_commands_use_execution_evidence () =
     requires_observation "no static option-derived authority" argv;
     List.iter (fun exit ->
       let observations = ref 0 in
-      let expected = { Masc_exec.Exec_dispatch.status = Unix.WEXITED exit;
-        stdout = "captured output"; stderr = "captured stderr"; output_files = None } in
+      let expected = boxed_exit ~stdout:"captured output" ~stderr:"captured stderr" exit in
       let decision = decide_execute ~keeper_always_allow:false
         ~observe:(fun () -> incr observations;
           Keeper_gate.Observed_result { run = Keeper_types_profile_sandbox.Observe; result = expected })

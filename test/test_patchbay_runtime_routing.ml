@@ -674,6 +674,69 @@ let test_concurrent_emit_trigger_fibers () =
     |> List.map (fun (event_id, _urgency, _sentence) -> event_id)
     |> List.sort String.compare)
 
+let test_command_cables () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module Command = Masc.Keeper_command_result in
+  let cable id tool port keeper =
+    carry_cable ~id
+      ~from:("tool:" ^ tool ^ ".out." ^ port)
+      ~to_:("keeper:" ^ keeper ^ ".in.inbox")
+  in
+  write_carry_patch ~config_root ~name:"command-routing"
+    [ cable "pass" "Execute" "succeeded" "alpha"; cable "fail" "Execute" "failed" "beta"
+    ; cable "pass-internal" "tool_execute" "succeeded" "alpha"
+    ; cable "fail-internal" "tool_execute" "failed" "beta"
+    ; cable "read" "Read" "succeeded" "gamma"
+    ; cable "read-failed" "Read" "failed" "gamma" ];
+  Patchbay_runtime.register_active_config config;
+  Patchbay_runtime.install ();
+  let emit result =
+    Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result)
+  in
+  let completed ?(tool_name = "Execute") ?metadata () =
+    (* The displayed body is untrusted, and may only be a preview. *)
+    emit (Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ())
+            ~data:(`Assoc ["ok", `Bool true]) ?metadata ())
+  in
+  let evidence fields = Masc.Keeper_tool_call_log.execution_evidence_metadata fields in
+  let metadata observation = evidence [Command.evidence_field observation] in
+  let count name = List.length (queued_events ~config name) in
+  let expect why pass fail =
+    Alcotest.(check (pair int int)) why (pass, fail) (count "alpha", count "beta")
+  in
+  completed ~metadata:(metadata (Process (Unix.WEXITED 0))) ();
+  expect "only confirmed exit zero selects the success receiver" 1 0;
+  let nested = `Assoc ["producer", metadata (Process (Unix.WEXITED 124))] in
+  completed ~tool_name:"tool_execute" ~metadata:nested ();
+  expect "a gate-authorized nonzero exit selects the failure receiver" 1 1;
+  completed ~metadata:(metadata (Timed_out (Default 12.))) ();
+  completed ~metadata:(metadata (Process (Unix.WSIGNALED Sys.sigterm))) ();
+  expect "a deadline and a signal reach the failure receiver" 1 3;
+  completed ~metadata:(metadata (Started "run-one")) ();
+  completed ~metadata:(metadata Unknown) ();
+  completed ();
+  completed ~metadata:(evidence [Command.evidence_field (Process (Unix.WEXITED 0));
+                                 Command.evidence_field Unknown]) ();
+  completed ~metadata:(`Assoc ["producer", metadata (Process (Unix.WEXITED 0));
+                               "producer", metadata (Process (Unix.WEXITED 1))]) ();
+  emit (Tool_result.make_deferred ~tool_name:"Execute"
+          ~start_time:(Tool_timing.start ()) ());
+  let failure ?(tool_name = "Execute") effect_disposition =
+    emit (Tool_result.make_err ~tool_name ~start_time:(Tool_timing.start ())
+            ~class_:Dependency_unavailable ~effect_disposition ~metadata:(metadata Unknown)
+            "no child status")
+  in
+  failure Effect_outcome_unknown;
+  expect "no settlement on start, lost transport, ambiguity or admission" 1 3;
+  failure Proven_pre_effect;
+  expect "a confirmed refusal is still a failed call" 1 4;
+  failure Proven_post_effect;
+  expect "a lost publication after the command is a tool failure" 1 5;
+  completed ~tool_name:"Read" ();
+  Alcotest.(check int) "other tools keep their completion route" 1 (count "gamma");
+  failure ~tool_name:"Read" Effect_outcome_unknown;
+  Alcotest.(check int) "other tools keep their failure route" 2 (count "gamma")
+
 let test_tool_dispatch_async_under_root_switch () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   let patch_path =
@@ -1269,6 +1332,8 @@ let suites =
       ; Alcotest.test_case
             "observe_tool_dispatch drains asynchronously under Eio root switch"
             `Quick test_tool_dispatch_async_under_root_switch
+      ; Alcotest.test_case "route observed commands, keep starts pending"
+            `Quick test_command_cables
       ; Alcotest.test_case
             "a pass reads the rosters only for an event some port hears"
             `Quick test_a_pass_reads_the_rosters_only_for_an_event_a_port_hears

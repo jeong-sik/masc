@@ -2,9 +2,12 @@
    through the Gate and the production Execute dispatch selector. *)
 
 open Alcotest
+module Dispatch = Masc_exec.Exec_dispatch
 module Stage = Masc.Keeper_tool_execute_observe
 module Target = Masc.Keeper_sandbox_shell_ir_target
 module Gate = Masc.Keeper_gate
+
+let host_exit code = Dispatch.Host_process (Process_eio.Child_status (Unix.WEXITED code))
 
 let observe_run = Keeper_types_profile_sandbox.Observe
 
@@ -34,13 +37,13 @@ let create_stage ~route ~dispatch =
              | Keeper_types_profile_sandbox.Guest_local -> Exec_ssh_protocol.Guest_local in
            evidence := [ Masc.Keeper_sandbox_remote.Execution_observed
              ({ mode; boundary = Exec_ssh_protocol.Sandbox_applied },
-              trailer_of_status result.Masc_exec.Exec_dispatch.status) ]
+              trailer_of_status (Dispatch.process_status result.Dispatch.status)) ]
        | _ -> ());
       result)
 ;;
 
 let process_result status =
-  { Masc_exec.Exec_dispatch.status; stdout = "out"; stderr = "err"; output_files = None }
+  { Dispatch.status = Dispatch.Target_status status; stdout = "out"; stderr = "err"; output_files = None }
 ;;
 
 let result status = Ok (process_result status)
@@ -376,7 +379,7 @@ let test_guest_local_failure_returns_the_execution_once () =
     execute_through_gate ~run:Keeper_types_profile_sandbox.Guest_local
       ~observed_secret_files:(fun () -> incr observed; [ "bound-snapshot/hosts.yml" ])
       ~prepare_secret_files:(fun () -> incr prepared; Error "github_app_token_refresh_failed")
-      ~argv:[ "sh"; "-c"; "printf x >> append.txt; printf 'partial output\\n'; printf 'network refused\\n' >&2; exit 23" ]
+      ~argv:[ "sh"; "-c"; "printf x >> append.txt; printf 'partial output\\n'; printf 'network refused\\n' >&2; exit 124" ]
       base_path
   in
   check int "the full command was dispatched once" 1 count;
@@ -389,7 +392,7 @@ let test_guest_local_failure_returns_the_execution_once () =
   match result with
   | None -> fail "guest-local failure was deferred instead of returned"
   | Some result ->
-    check bool "the real exit status survives" true (result.status = Unix.WEXITED 23);
+    check bool "guest-local preserves a real exit 124" true (result.status = host_exit 124);
     check string "stdout survives" "partial output\n" result.stdout;
     check string "stderr survives" "network refused\n" result.stderr;
     check bool "Execute streams the same result without a second dispatch" true
@@ -407,7 +410,7 @@ let test_successful_boxed_results_are_not_reexecuted () =
       check int "no approval" 0 pending;
       match result with
       | Some result ->
-        check bool "exit zero" true (result.status = Unix.WEXITED 0);
+        check bool "exit zero" true (result.status = host_exit 0);
         check string "original output" "read result\n" result.stdout
       | None -> fail "successful boxed run was deferred")
     [ Keeper_types_profile_sandbox.Observe; Keeper_types_profile_sandbox.Guest_local ]
@@ -580,7 +583,7 @@ let test_git_diff_nonzero_is_a_result_without_judge () =
     check int "one restricted dispatch" 1 count;
     check int "diff does not wait for a Judge" 0 pending;
     match result with
-    | Some result -> check bool "diff keeps actual exit" true (result.status = Unix.WEXITED expected)
+    | Some result -> check bool "diff keeps actual exit" true (result.status = host_exit expected)
     | None -> fail "diff output was hidden behind a permission request")
     [ "before.txt", 0; "after.txt", 1 ]
 ;;
@@ -594,7 +597,7 @@ let test_observe_failure_returns_without_effect_authorization () =
   check int "one observation dispatch" 1 count;
   check int "payload failure is not a permission request" 0 pending;
   (match result with
-   | Some result -> check bool "nonzero remains nonzero" true (result.status = Unix.WEXITED 23)
+   | Some result -> check bool "nonzero remains nonzero" true (result.status = host_exit 23)
    | None -> fail "completed payload was deferred");
   check bool "stderr reaches the Keeper" true (chunks <> []);
   match decision with
@@ -613,11 +616,11 @@ let test_observed_capture_is_returned_without_second_child () =
     let (status, stdout, stderr), files =
       Process_output_capture.with_capture
         ~capture_dir:(Filename.concat base_path "capture") (fun capture ->
-          Process_eio.run_argv_with_status_split_streaming
+          Process_eio.run_argv_with_completion
             ~cwd:base_path ~output_capture:capture
             ~on_stdout_chunk:(fun _ -> ()) ~on_stderr_chunk:(fun _ -> ()) argv)
     in
-    Ok { Masc_exec.Exec_dispatch.status; stdout; stderr; output_files = Some files }
+    Ok { Dispatch.status = Dispatch.Host_process status; stdout; stderr; output_files = Some files }
   in
   let target = Masc_exec.Sandbox_target.host () in
   let stage = create_stage ~route:(fun () -> Target.Boxed { target; run = observe_run }) ~dispatch in
@@ -661,7 +664,7 @@ let test_observed_capture_is_returned_without_second_child () =
            ~base_path ~keeper_name:"settlement" with
    | Ok count -> check int "no Judge or replay is pending" 0 count
    | Error error -> fail (Masc.Keeper_approval_queue_result.storage_error_to_string error));
-  check bool "the original completed status survives" true (returned.status = Unix.WEXITED 0);
+  check bool "the original completed status survives" true (returned.status = host_exit 0);
   match returned.output_files with
   | None -> fail "authorized dispatch discarded the actual captured files"
   | Some files ->
@@ -771,7 +774,7 @@ let require_boxed_git ~run ~argv base_path =
   match result with
   | None -> fail "the Git execution lost its result"
   | Some result ->
-    check bool "real Git exit zero" true (result.status = Unix.WEXITED 0);
+    check bool "real Git exit zero" true (result.status = host_exit 0);
     let expected_chunks =
       (if result.stdout = "" then [] else [ `Stdout result.stdout ])
       @ (if result.stderr = "" then [] else [ `Stderr result.stderr ])

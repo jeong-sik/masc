@@ -56,7 +56,8 @@ let test_allowed_command_runs () =
   with_eio (fun () ->
     match Adapter.dispatch ~workdir:"/tmp" ~sandbox:(host ()) (echo "admitted") with
     | Ok result ->
-      check bool "exits zero" true (result.status = Unix.WEXITED 0);
+      check bool "exits zero" true
+        (result.status = Masc_exec.Exec_dispatch.Host_process (Process_eio.Child_status (Unix.WEXITED 0)));
       check string "the command ran" "admitted" (String.trim result.stdout)
     | Error error -> fail ("an allowed command was refused: " ^ refusal_tag error))
 ;;

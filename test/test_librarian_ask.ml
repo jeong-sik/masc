@@ -362,6 +362,15 @@ let reading_metric ?(operation = "read_range") ?(transport = "http") ~outcome me
   Otel_metric_store.metric_value_or_zero (Keeper_metrics.to_string metric) ~labels ()
 ;;
 
+let refusals ?(coverage = "unreported") status () =
+  let labels =
+    [ "lane", "librarian_memory"; "operation", "read_range"
+    ; "coverage", coverage; "status_group", status ]
+  in
+  Otel_metric_store.metric_value_or_zero Keeper_metrics.(to_string MemoryModelHttpRefusals)
+    ~labels ()
+;;
+
 (* Run through the real seat, one-shot parser, lane validator and capture.
    Only the command that would contact a supplier is replaced. *)
 let test_cli_outcomes () =
@@ -486,6 +495,8 @@ let test_output_limit_usage () =
       ; tokens "input"; tokens "output" ]
     in
     let prior = sample () in
+    let read_refusals = refusals ~coverage:(if reported then "reported" else "unreported") "other" in
+    let baseline = read_refusals () in
     let ask = input fixture (tail_of state) in
     let stopped (result : Read_result.t) =
       match result with
@@ -504,6 +515,7 @@ let test_output_limit_usage () =
       if reported then [ 1.; 0.; 0.; 0.; 27.; 14. ] else [ 0.; 1.; 0.; 0.; 0.; 0. ]
     in
     let check_counts () =
+      check (float 0.) "an output stop is not an HTTP refusal" baseline (read_refusals ());
       check (list (float 0.)) "only the reported pair enters the output-limit subtotal"
         expected (List.map2 ( -. ) (sample ()) prior)
     in
@@ -537,7 +549,7 @@ let test_a_slot_with_a_fact_is_not_called () =
   let refused = "no answer: " ^ slot_id ^ " Refused (Sized Input_too_large)" in
   let visits = reading_metric ~outcome:"failed" MemoryModelVisits ("coverage", "unreported") in
   let tokens = reading_metric ~outcome:"failed" MemoryModelTokens ("field", "input") in
-  let seen, inputs = visits (), tokens () in
+  let seen, inputs, previous = visits (), tokens (), refusals "other" () in
   let first = Ask.run fixture.env (input fixture (tail_of state)) in
   check string "the first ask" refused (result_text first);
   check int "calls the slot" 1 (Fixture.post_count fixture.server);
@@ -554,6 +566,7 @@ let test_a_slot_with_a_fact_is_not_called () =
   check string "the same question again" refused (result_text again);
   check int "calls nothing" 1 (Fixture.post_count fixture.server);
   check (float 0.) "a remembered refusal costs no second visit" 1. (visits () -. seen);
+  check (float 0.) "the size receipt is not counted again" 1. (refusals "other" () -. previous);
   let other_window =
     match first with
     | No_answer { question; slots } ->
@@ -668,12 +681,24 @@ let test_the_item_alone_is_sent_without_memory () =
 ;;
 
 let test_a_slot_says_nothing () =
-  with_fixture (refuse `Internal_server_error)
-  @@ fun fixture ->
-  let state = boot fixture in
-  check string "the slot said nothing about the question"
-    ("no answer: " ^ slot_id ^ " Silent Busy")
-    (result_text (Ask.run fixture.env (input fixture (tail_of state))))
+  let exercise status expected_429 expected_other =
+    with_fixture (refuse status)
+    @@ fun fixture ->
+    let state = boot fixture in
+    let failed = reading_metric ~outcome:"failed" MemoryModelVisits ("coverage", "unreported") in
+    let prior = failed (), refusals "429" (), refusals "other" () in
+    check string "both responses leave the writer busy"
+      ("no answer: " ^ slot_id ^ " Silent Busy")
+      (result_text (Ask.run fixture.env (input fixture (tail_of state))));
+    let visits, limited, other = prior in
+    check (float 0.) "one failure, regardless of status" 1. (failed () -. visits);
+    check (float 0.) "only the HTTP 429 is counted here" expected_429
+      (refusals "429" () -. limited);
+    check (float 0.) "other provider refusals stay distinct" expected_other
+      (refusals "other" () -. other)
+  in
+  exercise `Internal_server_error 0. 1.;
+  exercise `Too_many_requests 1. 0.
 ;;
 
 let test_other_bytes_end_the_ask_before_a_call () =

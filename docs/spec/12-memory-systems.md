@@ -441,11 +441,11 @@ collector. The full operator read `GET /health?full=1` also returns the
 same counters in `memory_model_usage`, even with export disabled. The
 public and short health responses omit this section.
 
-`visits` and `tokens` are arrays of labelled rows with a numeric `count`.
-Only known label keys and values for the two counters appear. An absent
+`visits`, `tokens` and `http_refusals` are arrays of labelled rows with a
+numeric `count`. Only declared label keys and values appear. An absent
 series or a startup zero without labels says nothing about usage. Compare
 deltas for the same process lifetime. Restarts reset the counters. Each
-family is read separately. A read may cross a visit or token update. The
+family is read separately. A read can span an update. The
 section is diagnostic and does not change the health grade.
 
 | Lane | Operation |
@@ -467,7 +467,7 @@ reason from `Librarian_answer.rejection_kind`. The latest row can be
 replaced. It provides no history of failed slots before another slot
 succeeded and no breakdown of room requests.
 
-Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
+`visits` and `tokens` use `lane`, `operation`, `transport` (`http` or `cli`) and
 `outcome`. A narrower batch or a second candidate can incur its own cost.
 
 | Outcome | Evidence |
@@ -496,6 +496,20 @@ Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
   report contributes to `unreported` even if it names one count. An absent
   cache field in a decoded report can normalize to zero. Reusing a remembered
   refusal without dispatch contributes no new token usage.
+
+`http_refusals` exposes `masc_keeper_memory_model_http_refusals_total`.
+It counts the subset of dispatched `http` visits with `outcome=failed`
+whose Exact receipt records a provider refusal and an HTTP status.
+Compare with failed visits for the same `lane`, `operation` and `coverage`
+(`reported` or `unreported`). Never add these counts to the visit total.
+
+`status_group=429` means HTTP 429. `other` groups all other refusal
+statuses, including request size refusals. A failed call with no refusal
+status, a held candidate, a rejected answer, and a replay of a stored
+size fact contribute nothing to this counter. The scope excludes official
+clients and `librarian_exact`, even when they use the same model. No
+retry deadline, request identity or billing information follows from
+the status. Older servers omit this breakdown.
 
 These best-effort counters measure neither the Keeper turn prompt nor the
 separate working-context Librarian. They carry no prompt, query, identity

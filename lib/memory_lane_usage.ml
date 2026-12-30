@@ -59,25 +59,35 @@ let counter = function
   | Cache_creation -> Keeper_metrics.MemoryModelTokens, ("field", "cache_creation")
 ;;
 
+type status_group = Too_many_requests | Other_status [@@deriving enumerate]
+
+let status_label group =
+  "status_group", (match group with Too_many_requests -> "429" | Other_status -> "other")
+;;
+
 let record labels (visit : Slot.t) =
   let transport =
     match visit.binding with
     | Http _ | Http_unobserved -> Http_model
     | Official_client -> Cli_model
   in
-  let outcome : outcome =
+  let outcome, refusal =
     match visit.outcome with
-    | Slot.Accepted -> Accepted
-    | Semantic_rejected -> Rejected
-    | Admission_rejected _ -> Not_admitted
+    | Slot.Accepted -> Accepted, None
+    | Semantic_rejected -> Rejected, None
+    | Admission_rejected _ -> Not_admitted, None
     | Execution_failed cause ->
-      if Failure.api_observation_is_output_limit cause then Output_limit else Failed
+      if Failure.api_observation_is_output_limit cause then Output_limit, None
+      else Failed, Failure.api_refusal_status cause
     | Cli_failed cause ->
-      (match Failure.cli_failure_kind cause with
-       | Held_until_reset -> Held
-       | Domain_rejected -> Rejected
-       | Client_unavailable | Client_failed -> Failed)
-    | Slot.Unresolved -> Unresolved
+      let outcome =
+        match Failure.cli_failure_kind cause with
+        | Held_until_reset -> Held
+        | Domain_rejected -> Rejected
+        | Client_unavailable | Client_failed -> Failed
+      in
+      outcome, None
+    | Slot.Unresolved -> Unresolved, None
   in
   let add measure n =
     let name, detail = counter measure in
@@ -85,11 +95,22 @@ let record labels (visit : Slot.t) =
     Otel_metric_store.inc_counter (Keeper_metrics.to_string name)
       ~labels ~delta:(float_of_int n) ()
   in
+  let dispatched coverage =
+    add coverage 1;
+    (* Busy can include failures without an HTTP status. Only a typed
+       refusal on a dispatched HTTP visit contributes to this subset. *)
+    match transport, refusal with
+    | Http_model, Some status ->
+      let group = if status = 429 then Too_many_requests else Other_status in
+      let labels = labels @ [ snd (counter coverage); status_label group ] in
+      Otel_metric_store.inc_counter Keeper_metrics.(to_string MemoryModelHttpRefusals) ~labels ()
+    | Http_model, None | Cli_model, _ -> ()
+  in
   match visit.generation_dispatched, visit.usage with
   | false, _ -> add Not_dispatched 1
-  | true, None -> add Unreported 1
+  | true, None -> dispatched Unreported
   | true, Some usage ->
-    add Reported 1;
+    dispatched Reported;
     add Input usage.input_tokens;
     add Output usage.output_tokens;
     add Cache_read usage.cache_read_input_tokens;
@@ -120,16 +141,25 @@ let samples =
   let transports = List.map transport_label all_of_transport in
   let outcomes = List.map outcome_label all_of_outcome in
   let measures = List.map counter all_of_measure in
+  let status_groups = List.map status_label all_of_status_group in
+  let sent = List.map (fun m -> snd (counter m)) [ Reported; Unreported ] in
+  let known name = function
+    | [ lane; operation; transport; outcome; detail ] ->
+      List.mem [ lane; operation ] operations && List.mem transport transports
+      && List.mem outcome outcomes && List.mem (name, detail) measures
+    | [ lane; operation; coverage; status ] ->
+      name = Keeper_metrics.MemoryModelHttpRefusals && List.mem [ lane; operation ] operations
+      && List.mem coverage sent && List.mem status status_groups
+    | _ -> false
+  in
   fun name ->
     let sample (m : Otel_metric_store.metric) =
-      match m.labels with
-      | [ lane; operation; transport; outcome; detail ]
-        when m.metric_type = Otel_metric_store.Counter && Float.is_finite m.value && m.value >= 0.
-             && List.mem [ lane; operation ] operations && List.mem transport transports
-             && List.mem outcome outcomes && List.mem (name, detail) measures ->
+      if m.metric_type = Otel_metric_store.Counter && Float.is_finite m.value && m.value >= 0.
+         && known name m.labels
+      then
         let fields = List.map (fun (key, value) -> key, `String value) m.labels in
         Some (`Assoc (fields @ [ "count", `Float m.value ]))
-      | _ -> None
+      else None
     in
     Otel_metric_store.snapshot_named (Keeper_metrics.to_string name)
     |> List.sort (fun (a : Otel_metric_store.metric) (b : Otel_metric_store.metric) ->
@@ -141,5 +171,6 @@ let health_json () =
   `Assoc
     [ "visits", `List (samples Keeper_metrics.MemoryModelVisits)
     ; "tokens", `List (samples Keeper_metrics.MemoryModelTokens)
+    ; "http_refusals", `List (samples Keeper_metrics.MemoryModelHttpRefusals)
     ]
 ;;

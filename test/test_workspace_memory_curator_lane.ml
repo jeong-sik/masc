@@ -459,15 +459,20 @@ let test_cross_language_search_before_classification () =
     commit_facts ~base_path ~keeper_id:"pilot" ~personal:["mooring berthing"] [ berth; beacon ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check bool "no external peer needs a search yet" true (Atomic.get seen = []);
-      let reading operation outcome metric detail =
-        let labels =
-          [ "lane", "workspace_memory_curator"; "operation", operation; "transport", "http"
-          ; "outcome", outcome; detail ]
-        in
+      let delta operation metric details =
+        let labels = [ "lane", "workspace_memory_curator"; "operation", operation ] @ details in
         let now () = Otel_metric_store.metric_value_or_zero (Keeper_metrics.to_string metric) ~labels () in
         let before = now () in
         fun () -> now () -. before
       in
+      let reading op outcome metric detail =
+        delta op metric [ "transport", "http"; "outcome", outcome; detail ]
+      in
+      let refusals op coverage =
+        delta op MemoryModelHttpRefusals [ "coverage", coverage; "status_group", "other" ]
+      in
+      let search_refused = refusals "plan_search" "reported" in
+      let classify_refused = refusals "classify" "unreported" in
       let inputs op outcome = reading op outcome MemoryModelTokens ("field", "input") in
       let rejected = inputs "plan_search" "rejected" in
       let accepted = inputs "plan_search" "accepted" in
@@ -478,6 +483,8 @@ let test_cross_language_search_before_classification () =
       check (float 0.) "a rejected plan still used its input" 1. (rejected ());
       check (float 0.) "the replacement plan counted once" 1. (accepted ());
       check (float 0.) "two failed attempts before narrowing" 2. (oversized ());
+      check (float 0.) "a rejected answer is not an HTTP refusal" 0. (search_refused ());
+      check (float 0.) "both classifier refusals belong to this operation" 2. (classify_refused ());
       check (float 0.) "both split batches reported separately" 2. (classified ());
       let inputs = Atomic.get seen in
       check bool "the fallback gets the same subjects" true (inputs = Atomic.get retried);

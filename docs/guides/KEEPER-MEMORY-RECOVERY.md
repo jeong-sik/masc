@@ -34,6 +34,13 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   `true`일 때는 기억을 함께 보냈을 수도 있다. `refused_not_all_sized`는
   항상 한 항목을 물은 결과이며 `one_item`과 `silent` 필드가 없다.
   거절이 확인된 후보 중 하나 이상이 크기를 밝히지 않았다.
+- `busy`는 HTTP 429와 서버 오류 등 여러 경우에 나타난다. 같은 프로세스의
+  `memory_model_usage.http_refusals`에서 `lane`, `operation`, `coverage`별로
+  `status_group`이 `429`인 행의 증가량을 본다. `other`는 크기 거절을 포함한
+  그 밖의 HTTP 거절이다. 이 수는 `visits`의 HTTP 실패에 이미 들어 있다.
+  상태 코드가 없는 실패, 대기 중인 요청, 다시 사용한 거절은 포함하지 않는다.
+  같은 계정의 `librarian_exact` 실행 기록으로 일반 기억과 World의 실패 원인을
+  채우지 않는다. 이전 서버에 집계가 없으면 원인은 알 수 없다.
 - `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.
   `input_too_large`와 구별한다. 여러 항목을 읽던 중에는 범위를 좁혀 다시
   물을 수 있다. 한 항목까지 좁혔다면 같은 질문과 후보에 대해 이미 확인한
@@ -59,7 +66,7 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   외부 수집기가 없어도 `visits`와 `tokens`에 같은 프로세스 누계가 나온다.
   각 배열에서 `lane`, `operation`, `transport`, `outcome`과 각각의 `coverage`
   또는 `field`가 같은 행의 `count`를 비교한다. 프로세스가 재시작되면 새로
-  측정한다. 두 배열과 개별 수치는 따로 갱신되므로 한 번에 읽은 차이를
+  측정한다. 배열과 개별 수치는 따로 갱신되므로 한 번에 읽은 차이를
   한 질문의 비용이나 청구액으로 해석하지 않는다.
 
 ### 출력 한도를 바꾸기 전후

@@ -1,7 +1,14 @@
+import { useMutation } from 'react-relay'
+import { commitMutation, type GraphQLTaggedNode, type MutationParameters } from 'relay-runtime'
+import type { AddBoardCommentInput } from '../../../__generated__/BoardCommentWriteMutation.graphql'
 import type { BoardVoteDirection } from '../../../__generated__/BoardVotesCastMutation.graphql'
 import { isCount, isNonBlank, isRecord, isStringArray } from '../../../lib/type-guards'
 
 type Change =
+  | { field: 'addBoardComment'; input: AddBoardCommentInput }
+  | { field: 'closeBoardPost'; id: string; summary: string; successor: string | null }
+  | { field: 'reopenBoardPost'; id: string }
+  | { field: 'editBoardPost'; id: string }
   | { field: 'deleteBoardPost'; id: string }
   | { field: 'setBoardPostPinned'; id: string; pinned: boolean }
   | { field: 'castBoardVote'; id: string; direction: BoardVoteDirection }
@@ -22,8 +29,26 @@ function matchesReactions(entry: Record<string, unknown>, emoji: string, reacted
   return current === reacted
 }
 
+function matchesComment(raw: unknown, input: AddBoardCommentInput): boolean {
+  if (!isRecord(raw) || !isNonBlank(raw.id) || !isNonBlank(raw.commentId)
+    || !isRecord(raw.post) || raw.post.id !== input.postId || !isCount(raw.post.replyCount)
+    || raw.content !== input.content || !Array.isArray(raw.attachments)) return false
+  if (input.parentId == null ? raw.parent !== null
+    : !isRecord(raw.parent) || raw.parent.id !== input.parentId) return false
+  const ids = [...new Set(input.attachmentIds ?? [])]
+  return ids.length === raw.attachments.length && raw.attachments.every((item: unknown, index) =>
+    isRecord(item) && item.attachmentId === ids[index])
+}
+
 function matches(answer: Record<string, unknown>, change: Change): boolean {
   if (answer.__typename === 'BoardWriteFailed') return isNonBlank(answer.detail)
+  if (change.field === 'addBoardComment') {
+    return answer.__typename === 'BoardCommentAdded' && matchesComment(answer.comment, change.input)
+  }
+  if (change.field === 'editBoardPost') {
+    return answer.__typename === 'BoardPostEdited' && isRecord(answer.post)
+      && answer.post.id === change.id && isStringArray(answer.unresolvedRecipients)
+  }
   if (change.field === 'deleteBoardPost') {
     if (answer.__typename === 'BoardPostDeleted') return answer.deletedId === change.id
     // The pending result aliases deletedId to goneId. Null leaves the row in place.
@@ -34,6 +59,13 @@ function matches(answer: Record<string, unknown>, change: Change): boolean {
   if (answer.__typename !== 'BoardEntryWritten' || !isRecord(entry) || entry.id !== change.id
     || (entry.__typename !== 'BoardPost' && entry.__typename !== 'BoardComment')) return false
   switch (change.field) {
+    case 'closeBoardPost':
+      return entry.__typename === 'BoardPost' && isRecord(entry.closed)
+        && entry.closed.summary === change.summary
+        && (change.successor === null ? entry.successor === null
+          : isRecord(entry.successor) && entry.successor.postId === change.successor)
+    case 'reopenBoardPost':
+      return entry.__typename === 'BoardPost' && entry.closed === null && entry.successor === null
     case 'setBoardPostPinned':
       return entry.__typename === 'BoardPost' && entry.pinned === change.pinned
     case 'castBoardVote':
@@ -45,7 +77,7 @@ function matches(answer: Record<string, unknown>, change: Change): boolean {
 
 /** Check the network payload before Relay normalizes a row or applies @deleteEdge.
  * A write may have taken effect even when the server cannot read back its entry. */
-export function boardWriteConfig(change: Change) {
+function boardWriteConfig(change: Change) {
   const refusal = (data: unknown) => {
     const result = isRecord(data) ? data[change.field] : null
     if (isRecord(result) && matches(result, change)) return null
@@ -55,4 +87,16 @@ export function boardWriteConfig(change: Change) {
     return '요청한 항목의 변경 결과를 확인하지 못했습니다. 다시 읽은 내용을 확인하세요.'
   }
   return { metadata: { refusal } }
+}
+
+export function useBoardMutation<T extends MutationParameters>(
+  mutation: GraphQLTaggedNode,
+  expectation: (variables: T['variables']) => Change,
+) {
+  return useMutation<T>(mutation, (environment, config) =>
+    commitMutation<T>(environment, {
+      ...config,
+      cacheConfig: boardWriteConfig(expectation(config.variables)),
+    }),
+  )
 }

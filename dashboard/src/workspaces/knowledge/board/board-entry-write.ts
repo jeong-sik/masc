@@ -54,7 +54,7 @@ export function useBoardWriteFeedback() {
   const tellError = (what: string, error: unknown) => {
     const { kind, message } = apiErrorOf(error)
     if (kind === 'epoch_stale' || !isEpochCurrent(epoch)) return
-    tellFailure('게시판 변경 확인 필요', message)
+    tellFailure(what, message)
     onUncertain(postId)
   }
 

@@ -66,6 +66,13 @@ function hold(operation: string): () => Promise<void> {
   })
 }
 
+function holdReply(operation: string, data: unknown) {
+  let give = () => {}
+  const pending = new Promise<Response>(resolve => { give = () => resolve(Response.json({ data })) })
+  board.instead.set(operation, () => pending)
+  return () => act(async () => { give(); await pending })
+}
+
 const failing = () => Response.json({ error: 'the Board is away' }, { status: 503 })
 const denied = () => Response.json({ error: 'read refused' }, { status: 403 })
 
@@ -517,6 +524,38 @@ describe('an open post', () => {
     openBoard([], '/knowledge/board/p-gone')
     await post().findByRole('status')
     expect(post().queryByRole('button', { name: /^글 번호 복사/ })).toBeNull()
+  })
+
+  it('never appends a late comment from a different thread or changes the open draft', async () => {
+    const operation = 'BoardCommentWriteMutation'
+    openBoard([fakePost('p-1'), fakePost('p-2')])
+    await screen.findByText('Body of p-1')
+    const reply = holdReply(operation, { addBoardComment: {
+      __typename: 'BoardCommentAdded',
+      comment: {
+        id: btoa('BoardComment:other'), commentId: 'other', content: 'first draft', parent: null,
+        post: { id: btoa('BoardPost:p-2'), replyCount: 32 }, attachments: [],
+      },
+    } })
+    write(post().getByRole('textbox'), 'first draft')
+    press(submitComment())
+    await waitFor(() => expect(board.variablesOf(operation)).toHaveLength(1))
+    press(list().getByText('Title of p-2'))
+    await screen.findByText('Body of p-2')
+    write(post().getByRole('textbox'), 'second draft')
+    const release = hold('BoardListQuery')
+    await reply()
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    expect(post().getByText('Body of p-2')).toBeTruthy()
+    expect(draft()).toBe('second draft')
+    expect(board.variablesOf('BoardPostQuery').map(v => v.postId)).toEqual(['p-1', 'p-2'])
+    expect(list().getByText('Title of p-1')).toBeTruthy()
+    expect(list().getByText('Title of p-2')).toBeTruthy()
+    await release()
+    press(list().getByText('Title of p-1'))
+    await screen.findByText('Body of p-1')
+    expect(post().queryByText('first draft', { selector: 'p' })).toBeNull()
+    expect(board.variablesOf(operation)).toHaveLength(1)
   })
 
   it('stays, with the draft under it, when the answer to a write under another post comes late', async () => {
@@ -1180,6 +1219,53 @@ describe('closing a post as its author', () => {
   const button = (name: string) => post().getByRole<HTMLButtonElement>('button', { name })
   const summary = () => post().getByRole<HTMLTextAreaElement>('textbox', { name: '닫는 이유와 결론' })
   const begin = async () => press(await post().findByRole('button', { name: '글 닫기' }))
+
+  it('does not change the newly selected thread when a late close names it', async () => {
+    const original = mine()
+    const next = fakePost('p-next')
+    openBoard([original, next])
+    await begin()
+    write(summary(), 'first decision')
+    const reply = holdReply(close, { closeBoardPost: {
+      __typename: 'BoardEntryWritten', __isBoardEntryWriteResult: 'BoardEntryWritten',
+      entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-next'),
+        closed: { summary: 'first decision' }, successor: null },
+    } })
+    press(button('닫기 확인'))
+    await waitFor(() => expect(board.variablesOf(close)).toHaveLength(1))
+    press(list().getByText(next.title))
+    await post().findByText(next.body)
+    write(post().getByRole('textbox'), 'unfinished reply')
+    const release = hold('BoardListQuery')
+    await reply()
+    await waitFor(() => expect(board.variablesOf('BoardListQuery')).toHaveLength(2))
+    expect(draft()).toBe('unfinished reply')
+    expect(post().getByText(next.body)).toBeTruthy()
+    expect(list().getByText(original.title)).toBeTruthy()
+    expect(list().getByText(next.title)).toBeTruthy()
+    expect(shellToasts.value.at(-1)?.tone).toBe('error')
+    expect(board.variablesOf(close)).toHaveLength(1)
+    await release()
+  })
+
+  it('retains a reopen decision if the receipt still reports a closed post', async () => {
+    const row = mine()
+    row.closed = { closedBy: row.author, summary: 'still closed', successorId: null }
+    openBoard([row], '/knowledge/board/p-mine')
+    press(await post().findByRole('button', { name: '글 다시 열기' }))
+    const reply = holdReply(reopen, { reopenBoardPost: {
+      __typename: 'BoardEntryWritten', __isBoardEntryWriteResult: 'BoardEntryWritten',
+      entry: { __typename: 'BoardPost', id: btoa('BoardPost:p-mine'),
+        closed: { summary: 'still closed' }, successor: null },
+    } })
+    press(button('다시 열기 확인'))
+    await waitFor(() => expect(board.variablesOf(reopen)).toHaveLength(1))
+    await reply()
+    await post().findByRole('alert')
+    expect(button('다시 열기 확인')).toBeTruthy()
+    expect(post().queryByRole('button', { name: '댓글 등록' })).toBeNull()
+    expect(board.variablesOf(reopen)).toHaveLength(1)
+  })
 
   it('closes once, links the next post and allows another comment only after reopening', async () => {
     const original = mine()

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<55cc720cd6600914c77603c72941275e>>
- * @relayHash f4e3bbf20bd37102a6492e3b324ebef2
+ * @generated SignedSource<<e9b5326c9edc0119b5be0490b1529de7>>
+ * @relayHash c5633cdd78fc3034043a3310e1c96c17
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID d4b58cdd5c09578369a1f3bb33ec7b05c881567f6cee1da2a4e4f89bffe7bf62
+// @relayRequestID 4060cfcedd2e95eb6b3b028788ad8f8adb53bae4e3b6c9967ee3f883a026940a
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -21,6 +21,15 @@ export type BoardPostClosureReopenMutation$variables = {
 };
 export type BoardPostClosureReopenMutation$data = {
   readonly reopenBoardPost: {
+    readonly entry?: {
+      readonly closed?: {
+        readonly summary: string | null | undefined;
+      } | null | undefined;
+      readonly id: string;
+      readonly successor?: {
+        readonly postId: string;
+      } | null | undefined;
+    } | null | undefined;
     readonly " $fragmentSpreads": FragmentRefs<"BoardEntryWrite_result">;
   };
 };
@@ -64,6 +73,38 @@ v3 = {
   ],
   "type": "BoardWriteFailed",
   "abstractKey": null
+},
+v4 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "id",
+  "storageKey": null
+},
+v5 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "BoardPostCloseState",
+  "kind": "LinkedField",
+  "name": "closed",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "summary",
+      "storageKey": null
+    }
+  ],
+  "storageKey": null
+},
+v6 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "postId",
+  "storageKey": null
 };
 return {
   "fragment": {
@@ -89,6 +130,45 @@ return {
             ],
             "args": null,
             "argumentDefinitions": []
+          },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": null,
+                "kind": "LinkedField",
+                "name": "entry",
+                "plural": false,
+                "selections": [
+                  (v4/*:: as any*/),
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v5/*:: as any*/),
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "BoardPost",
+                        "kind": "LinkedField",
+                        "name": "successor",
+                        "plural": false,
+                        "selections": [
+                          (v6/*:: as any*/)
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "BoardPost",
+                    "abstractKey": null
+                  }
+                ],
+                "storageKey": null
+              }
+            ],
+            "type": "BoardEntryWritten",
+            "abstractKey": null
           }
         ],
         "storageKey": null
@@ -116,6 +196,47 @@ return {
             "kind": "TypeDiscriminator",
             "abstractKey": "__isBoardEntryWriteResult"
           },
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": null,
+                "kind": "LinkedField",
+                "name": "entry",
+                "plural": false,
+                "selections": [
+                  (v2/*:: as any*/),
+                  (v4/*:: as any*/),
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v5/*:: as any*/),
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "BoardPost",
+                        "kind": "LinkedField",
+                        "name": "successor",
+                        "plural": false,
+                        "selections": [
+                          (v6/*:: as any*/),
+                          (v4/*:: as any*/)
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "BoardPost",
+                    "abstractKey": null
+                  }
+                ],
+                "storageKey": null
+              }
+            ],
+            "type": "BoardEntryWritten",
+            "abstractKey": null
+          },
           (v3/*:: as any*/)
         ],
         "storageKey": null
@@ -123,16 +244,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "f4e3bbf20bd37102a6492e3b324ebef2",
-    "id": "d4b58cdd5c09578369a1f3bb33ec7b05c881567f6cee1da2a4e4f89bffe7bf62",
+    "cacheID": "c5633cdd78fc3034043a3310e1c96c17",
+    "id": "4060cfcedd2e95eb6b3b028788ad8f8adb53bae4e3b6c9967ee3f883a026940a",
     "metadata": {},
     "name": "BoardPostClosureReopenMutation",
     "operationKind": "mutation",
-    "text": "mutation BoardPostClosureReopenMutation(\n  $input: ReopenBoardPostInput!\n) {\n  reopenBoardPost(input: $input) {\n    __typename\n    ...BoardEntryWrite_result\n  }\n}\n\nfragment BoardEntryWrite_result on BoardEntryWriteResult {\n  __isBoardEntryWriteResult: __typename\n  __typename\n  ... on BoardEntryWritten {\n    __typename\n  }\n  ... on BoardWriteFailed {\n    detail\n  }\n}\n"
+    "text": "mutation BoardPostClosureReopenMutation(\n  $input: ReopenBoardPostInput!\n) {\n  reopenBoardPost(input: $input) {\n    __typename\n    ...BoardEntryWrite_result\n    ... on BoardEntryWritten {\n      entry {\n        __typename\n        id\n        ... on BoardPost {\n          closed {\n            summary\n          }\n          successor {\n            postId\n            id\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment BoardEntryWrite_result on BoardEntryWriteResult {\n  __isBoardEntryWriteResult: __typename\n  __typename\n  ... on BoardEntryWritten {\n    __typename\n  }\n  ... on BoardWriteFailed {\n    detail\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "48bb3ff347ea6725c104efeb7f26fad4";
+(node as any).hash = "cadb8e11fbe4d59c649a0f420917c1b1";
 
 export default node;

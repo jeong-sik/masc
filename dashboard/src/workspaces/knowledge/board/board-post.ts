@@ -150,7 +150,7 @@ function BoardPost(props: BoardPostProps & {
   const session = authSession.value
   const canWrite = canWriteWorkspaceContent(session)
   const canManage = canManageWorkspaceContent(session)
-  const add = useWriteComment(post.id)
+  const add = useWriteComment(post.id, () => props.onUncertain(post.postId))
   const write: WriteComment | null = canWrite && post.closed === null ? async (comment) => {
     const epoch = currentSessionEpoch()
     const commentId = await add(comment)

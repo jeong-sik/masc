@@ -294,9 +294,8 @@ def status_payload(
         keeper_segment(s)
         for s in air.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
     ] if exchange else []
-    # An optional way to close the exchange, not a booking. A follow-up
-    # or a spoken close is still the presenter's decision. Never supply
-    # their consent, a listener request, a track, or the words to say.
+    # The presenter can simply respond to an aired answer. Never supply
+    # consent, a listener request, a track, or the words to say.
     panel_return = bool(
         not air.config.last_error
         and actor and actor == active_host and exchange and exchange["host"] == actor
@@ -314,18 +313,25 @@ def status_payload(
                 and (latest := air.store.thread_meta(exchange["thread_id"]))
                 and latest["reply_segment_id"] == answered["reply_segment_id"]):
             channel_break["panel_followup"] = _followup_call(ch, answered, revision, prepared=False)
+        solo = {
+            "tool": "radio_speak", "channel": ch.id,
+            "thread_id": exchange["thread_id"], "no_reply": True,
+            "panel_reply_id": answered["reply_segment_id"],
+            "delivery": Delivery.SCRIPTED, "queue_revision": revision,
+        }
+        channel_break["panel_comment"] = {
+            "suggested_call": solo,
+            "required": ["text", "consent"],
+            "guidance": "React in your own words to what you just heard. "
+                        "This line invites nobody and schedules no music.",
+        }
         required = ["text", "track_id", "break_note", "consent"]
         request_hint = "For a listener pick, add request_id."
         if st.station_music_choice_required:
             required.append("allow_station_music")
             request_hint = "For a listener pick, supply request_id instead of allow_station_music."
         channel_break["panel_song_intro"] = {
-            "suggested_call": {
-                "tool": "radio_speak", "channel": ch.id,
-                "thread_id": exchange["thread_id"], "no_reply": True,
-                "panel_reply_id": answered["reply_segment_id"],
-                "delivery": Delivery.SCRIPTED, "queue_revision": revision,
-            },
+            "suggested_call": dict(solo),
             "required": required,
             "guidance": "If you choose music, verify a recording with radio_search first. "
                         "Answer the guest and introduce the song in the same text. "

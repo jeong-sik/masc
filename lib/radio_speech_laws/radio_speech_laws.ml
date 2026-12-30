@@ -36,7 +36,7 @@ let suggestion author version song choice =
      | Statement -> false
      | First_question -> false
      | Follow_up -> negb song
-     | Sign_off -> song
+     | Sign_off -> true
      | Comment -> false
      | Invalid_turn -> false)
 

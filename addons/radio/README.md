@@ -192,7 +192,8 @@ participating Keepers through Patchbay cables.
   presenter's responsibility.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers with `ask_guest`. Send both `thread_id` and `ask_guest` on every follow-up.
-  Ask the full question in `text`. In `radio_inbox`, answer `host_text`,
+  Put the complete spoken invitation in `text`. A guest can respond to
+  the presenter's own observation. In `radio_inbox`, answer `host_text`,
   the exact recorded line, even when reading without history. The optional
   `question` is a private prompt and defaults to that line. Listeners
   hear only `text`. The prompt in `open_panel_asks` is visible to its host,
@@ -4190,15 +4191,19 @@ Change it between programmes because a policy change retires pending drafts.
 Open `radio_status(discussion=true)` as the presenter. If you want to ask
 about the guest's answer, `channel.next_break.panel_followup` gives a
 `suggested_call` with the thread, guest, queue revision and `panel_reply_id`.
-Keep the supplied reply ID with either choice. A normal reconnect still
+Keep the supplied reply ID with the chosen action. A normal reconnect still
 uses just the queue revision for ordinary speech. Supply the
 `required` values yourself. No words, song or consent are prefilled.
 
 For `basis=prepared`, read the matching `reply_segment_id` in `queued`. The
 answer has yet to air. You can submit the next question for review now.
-For `basis=aired`, a show that reviews music breaks can offer a follow-up
-beside the song introduction. Use only the choice you intend. A changed
-queue calls for a new read. Neither option sends an invitation on its own.
+After the guest finishes in a show that reviews music breaks, the host
+may simply react. Use `channel.next_break.panel_comment.suggested_call`
+with the host's own words and consent. This submits a script with
+`no_reply=true` for independent review. It leaves the guest free and the
+music schedule unchanged. An invitation for another turn belongs in
+`panel_followup`. To attach a song use `panel_song_intro`. A changed
+queue calls for a new read. None of the suggestions sends an invitation.
 Resending the same scripted choice returns its receipt. A second choice
 for this answer waits for the current draft (`pending_script`). The desk
 rechecks the guest route and playable recordings before accepting a new follow-up.

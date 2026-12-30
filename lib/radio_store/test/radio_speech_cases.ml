@@ -35,7 +35,7 @@ let proposal delivery reply =
     "thread_id", `String thread; "ask_guest", `String guest;
     "queue_revision", `String revision; "panel_reply_id", `String reply ]))
 
-let receive ?recorded ?(writes = false) db ~at proposal consume =
+let receive ?recorded ?(writes = false) ?(inviting = true) db ~at proposal consume =
   let effects = ref 0 in
   let mark_effect () = incr effects in
   let invoke writer ~now =
@@ -58,8 +58,9 @@ let receive ?recorded ?(writes = false) db ~at proposal consume =
     } in
     let follow (about : Copy.presenter) ~reply =
       Alcotest.(check (option string)) "the requested thread" (Some thread) about.thread;
-      let invite = require "missing follow-up" about.invites in
-      Alcotest.(check string) "the same guest" guest invite.guest;
+      let invited = Option.map (fun (i : Copy.invitation) -> i.guest) about.invites in
+      Alcotest.(check (option string)) "chosen addressee"
+        (if inviting then Some guest else None) invited;
       if Option.equal String.equal turn.ask.ak_reply (Some reply) then Ok ()
       else Command.refused "stale_reply" "The guest answered another question" in
     let desk (plan : Speech.plan) : Submission.desk =
@@ -114,6 +115,29 @@ let publish ~at ~twice ~mark_effect = function
   | Preview _ | Record _ | Filed _ | Repeated _ -> Alcotest.fail "expected a confirmed turn"
 
 let queued db = Radio_release_cases.ids db "SELECT id FROM segments WHERE status = 'queued'"
+
+let spoken_comment db =
+  air db first 1 100.;
+  let solo reply =
+    accepted (Speech.request Speak (`Assoc [
+      "text", `String "I would leave the silence in.";
+      "delivery", `String "scripted"; "consent", `Bool true;
+      "thread_id", `String thread; "no_reply", `Bool true;
+      "queue_revision", `String revision; "panel_reply_id", `String reply ])) in
+  let filed ~mark_effect:_ = function
+    | Speech.Filed page -> Ok Yojson.Safe.Util.(member "script_id" page |> to_string)
+    | Preview _ | Record _ | Immediate _ | Repeated _ -> Alcotest.fail "expected a new script" in
+  refused "stale_reply" (receive ~inviting:false db ~at:now (solo second) filed);
+  let id = accepted (receive ~inviting:false ~writes:true db ~at:now (solo first) filed) in
+  let draft = require "the comment was filed" (ok (Script.find db id)) in
+  match draft.version.copy with
+  | Copy.Presents { about; words; _ } ->
+    Alcotest.(check string) "the host's own words" "I would leave the silence in." words;
+    Alcotest.(check (option string)) "the answer" (Some first) about.continues;
+    Alcotest.(check bool) "no song or follow-up" true
+      (Option.is_none about.invites && Option.is_none about.song);
+    Alcotest.(check (list string)) "no voice before review" [] (queued db)
+  | Copy.Answers _ | Copy.Reads _ -> Alcotest.fail "expected a presenter comment"
 
 let consumed_once db =
   air db first 1 100.;

@@ -96,7 +96,7 @@ let invitation (ctx : Clock.context) checks ~actor ~speaker (r : request) (said 
   if choice = Invalid_turn then
     invalid "Name a guest for a question, or use no_reply with the thread for a solo line"
   else if Option.is_some said.reply && not suggestion then
-    invalid "Choose the suggested follow-up or a closing song using the thread and queue revision"
+    invalid "Use the thread and queue revision for a suggested invitation or a solo response"
   else if Option.equal String.equal said.guest (Some speaker) then invalid "You cannot invite yourself"
   else
     let* () = require checks.guest said.guest in

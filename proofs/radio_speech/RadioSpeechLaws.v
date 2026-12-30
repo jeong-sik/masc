@@ -22,7 +22,7 @@ Definition suggestion (author version song : bool) (choice : turn) :=
   author && version &&
     match choice with
     | Follow_up => negb song
-    | Sign_off => song
+    | Sign_off => true
     | _ => false
     end.
 
@@ -57,16 +57,12 @@ Theorem the_choice_needs_a_versioned_presenter : forall author version song choi
     author = true /\ version = true.
 Proof. intros [] [] [] []; simpl; intuition congruence. Qed.
 
-Theorem only_one_of_two_replies : forall song choice,
+(** A presenter can respond alone with or without music. An invitation
+    to continue the conversation still leaves the song undecided. *)
+Theorem a_versioned_response_or_invitation : forall song choice,
     suggestion true true song choice = true <->
-    (choice = Follow_up /\ song = false) \/ (choice = Sign_off /\ song = true).
-Proof.
-  intros song choice. split.
-  - destruct song, choice; simpl; intro accepted; try discriminate.
-    + right. split; reflexivity.
-    + left. split; reflexivity.
-  - intros [[-> ->] | [-> ->]]; reflexivity.
-Qed.
+    (choice = Follow_up /\ song = false) \/ choice = Sign_off.
+Proof. intros [] []; simpl; intuition congruence. Qed.
 
 Theorem a_listener_keeps_the_chosen_recording : forall scripted song,
     substitution scripted song true = false.

@@ -159,14 +159,14 @@ let backend ?(before_observe = fun () -> ()) ?action ?deliver_reply ?during_deli
       host = Some (port ?deliver_reply ?during_delivery ?before_listing ?page worker) } in
     let connection = match reader_observed with
       | Some observed when installation_id <> "quiz" ->
-          { connection with host = None; observe = (fun ~binding:_ ~sources:_ ->
-              observed installation_id; Ok { rows = []; coverage = [] }) }
+          { connection with host = None; observe = (fun ~binding:_ ~sources ->
+              observed installation_id sources; Ok { rows = []; coverage = [] }) }
       | Some _ | None -> connection in
     ignore (on_authority (Lane_addon_lifecycle.Container_authority
       { runtime = Lane_addon_types.Docker; engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" }));
     on_created connection; Ok connection);
   package_ready = (fun ~package:_ -> Ok ());
-  acquire = (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_ ~read_browser_document:_ ~binding:_ -> Ok (`List []));
+  acquire = Lane_addon_sources.acquire;
   recover_stop = (fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
     match authority, resource with
     | Lane_addon_lifecycle.Container_authority { engine; _ }, None ->
@@ -1464,7 +1464,7 @@ let test_host_cycle_bounds_endless_pages () =
 let test_sampling_reader ~join () =
   let make_runner, ready, release_first, release_second = held_pair () in
   let readers = ref [] in
-  let reader_observed id = readers := id :: !readers in
+  let reader_observed id _sources = readers := id :: !readers in
   with_installation ~make_runner ~manifest:paged_manifest ~page:(pages_of 1)
     ~owner_setup:sampling_owner ~reader_observed ~declaration:side_by_side_declaration
     (fun clock config worker state root ->
@@ -1639,13 +1639,15 @@ let test_failed_binding_holds_the_first_walk () =
       check int "the original request ran once" 1 !(state.resolutions))
 
 let test_first_binding_failure_wakes_a_reader () =
-  let resume, release = Eio.Promise.create () in
-  let reads = ref 0 in
-  with_installation ~observe_error:"binding refused"
-    ~before_observe:(fun () -> Eio.Promise.await resume)
-    ~reader_observed:(fun id -> if String.equal id "reader" then incr reads)
+  let released, release = Eio.Promise.create () in
+  let reads = ref [] in
+  let reader_observed _ = function
+    | `List [source] -> reads := source :: !reads
+    | _ -> fail "expected the reader's single lane_output" in
+  with_installation ~observe_error:"binding refused" ~before_observe:(fun () -> Eio.Promise.await released)
+    ~reader_observed ~declaration:board_granted
     (fun clock config worker _state root ->
-      let entry = List.hd (Lane_addon_instance.entries (Lane_addon_instance.manager config)) in
+      let producer = List.hd (Lane_addon_instance.entries (Lane_addon_instance.manager config)) in
       await clock (fun () -> !(worker.observations) = 1);
       write (Filename.concat root ".masc/reader.toml") {|id="reader-package"
 revision="1"
@@ -1662,6 +1664,7 @@ max_reply_bytes=4096
       let directory = Filename.concat root ".masc/config/lane-addons" in
       let reader = Filename.concat directory "reader.toml" in
       write reader {|id="reader"
+operator_authority=true
 run_id="quiz-world"
 manifest_path="../../reader.toml"
 [binding]
@@ -1670,12 +1673,29 @@ sources=[{source_id="upstream",kind="lane_output",installation_id="quiz",selecti
       let reconcile () =
         ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> unwrap) in
       reconcile ();
-      await clock (fun () -> !reads > 0);
-      let before_failure = !reads in
+      let check_unavailable reason =
+        let source = List.hd !reads in
+        check bool "the source is incomplete" true (member "complete" source = `Bool false);
+        check bool "no producer data yet" true (member "observations" source = `List []);
+        check string "the reader received the producer's current status"
+          (Lane_addon_instance.unready_message producer reason) (text "detail" source) in
+      await clock (fun () -> !reads <> []);
+      check_unavailable Lane_addon_unready.Starting;
       Eio.Promise.resolve release ();
-      await clock (fun () -> entry.observation_failed && !reads > before_failure);
-      check bool "the reader was woken while the upstream was still unbound" false entry.started;
-      check int "no walk was needed to publish the failure" 0 (cycles config);
+      await clock (fun () -> producer.observation_failed && List.length !reads > 1);
+      (match producer.state with
+       | Failed failure -> check_unavailable (Lane_addon_unready.Failed failure)
+       | Attached | Observing | Detaching _ | Detached _ -> fail "expected the binding failure");
+      check bool "still waiting for grants" false producer.started;
+      check int "no premature walk on the producer" 0 producer.host_status.cycles;
+      worker.observe_error := None;
+      Lane_addon_instance.wake producer;
+      await clock (fun () -> member "complete" (List.hd !reads) = `Bool true);
+      check int "only the final post-walk publication wakes the reader on recovery" 3 (List.length !reads);
+      let source = List.hd !reads in
+      check bool "reader has the producer's committed observation" true
+        (member "cursor" source = `String (string_of_int producer.seq)
+         && member "observations" source <> `List []);
       Sys.remove reader;
       reconcile ())
 

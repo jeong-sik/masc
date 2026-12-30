@@ -4,73 +4,73 @@ description = "fusion-quorum 게시판의 새 글에 패널 세 자리가 답합
 enabled = false
 operator_authority = true
 archetype = "pipeline"
-mounted = ["fusion:quorum"]
+mounted = ["panel:quorum"]
 
 [[utilities]]
 id = "input"
-kind = "fusion_input"
+kind = "panel_input"
 preset = "quorum"
 
 [[utilities]]
 id = "panel-1"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "quorum"
 seat = "proposal"
 instructions = "Give a direct, practical answer. Explain your reasoning and identify any assumptions."
 
 [[utilities]]
 id = "panel-2"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "quorum"
 seat = "evidence"
 instructions = "Assess the available evidence independently. Distinguish facts from assumptions and give your answer."
 
 [[utilities]]
 id = "panel-3"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "quorum"
 seat = "critique"
 instructions = "Look for counterexamples and alternatives. Give your own answer and identify where it could fail."
 
 [[utilities]]
 id = "judge-1"
-kind = "fusion_judge"
+kind = "panel_judge"
 preset = "quorum"
 seat = "evidence"
 instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through an EVIDENCE lens: weigh each claim by how well it is supported, flag unsupported assertions, and prefer conclusions grounded in verifiable reasoning. Respond with ONLY the requested JSON object, no prose and no code fences."
 
 [[utilities]]
 id = "judge-2"
-kind = "fusion_judge"
+kind = "panel_judge"
 preset = "quorum"
 seat = "coverage"
 instructions = "You are an impartial first-pass judge. Synthesize the panel of model answers through a COVERAGE lens: map what each answer addresses and omits, surface blind spots and unique insights, and prefer the most complete resolution. Respond with ONLY the requested JSON object, no prose and no code fences."
 
 [[utilities]]
 id = "final-judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = "quorum"
 instructions = "You are the meta-judge. You are given several independent judge syntheses of the same panel of model answers, each produced through a different evaluative lens. Reconcile them: where the judges agree, state the consensus; where they diverge, adjudicate with reasons; surface any blind spot that a single lens missed. Produce one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences."
 min_answered = 2
 
 [[utilities]]
 id = "output"
-kind = "fusion_output"
+kind = "panel_output"
 preset = "quorum"
 
 [[cables]]
 id = "question-posted"
 from = "board:fusion-quorum.out.post_published"
-to = "fusion:quorum.in.deliberate"
+to = "panel:quorum.in.deliberate"
 
 [[cables]]
 id = "answer-settled"
-from = "fusion:quorum.out.settled"
+from = "panel:quorum.out.settled"
 to = "keeper:asker.in.inbox"
 
 [[cables]]
 id = "answer-degraded"
-from = "fusion:quorum.out.degraded"
+from = "panel:quorum.out.degraded"
 to = "keeper:asker.in.inbox"
 
 [[cables]]

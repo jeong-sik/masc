@@ -1,0 +1,11 @@
+; Seat graph and typed panel evidence. Model calls live in lib/panel/.
+(include_subdirs no)
+
+(library
+ (name masc_panel_core)
+ (public_name masc.panel_core)
+ (wrapped false)
+ (libraries unix masc.string_util
+  yojson uutf uucp)
+ (preprocess
+  (pps ppx_deriving_yojson ppx_deriving.show ppx_deriving.eq)))

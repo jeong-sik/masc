@@ -267,7 +267,7 @@ type request =
           a summary, and the one-shot answer of an exact-output lane (the
           Librarian's among them). An exact-output lane is a service the
           operator pays for every Keeper, a person's too, and starts its
-          HTTP, Claude Code, Codex and ACP slots alike as this call. A Fusion
+          HTTP, Claude Code, Codex and ACP slots alike as this call. A panel
           seat, the vision tool and image generation start Claude Code and
           Codex as this call, and an ACP host as a call that names no request
           ({!authorize_host_without_request}). *)
@@ -522,7 +522,7 @@ val authorize_host_for : request -> host_client -> (host_account, refusal) resul
 val keeper_tool_request : keeper_name:string -> request
 
 (** Authorizes a host client for a call that names no request: an official
-    client run that does not carry who started it (a fusion panelist and its
+    client run that does not carry who started it (a panelist and its
     web search, an image read, an image generation). Succeeds in a host-tool or
     test-operator process; a multi-account process refuses it with
     {!Host_account}, because it cannot tell the operator from a person. A

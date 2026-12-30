@@ -110,7 +110,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~authority ~run_id
    Add-ons publish across the workspace. Panels and walks are patch-local. *)
 type exits = {
   addon : Patchbay_addon_host.emit;
-  panel : Patchbay_fusion_host.emit;
+  panel : Patchbay_panel_host.emit;
   walk : Patchbay_walk_host.exits;
 }
 
@@ -286,7 +286,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
               ; source_event_id = envelope.event_id
               ; refs = envelope.refs
               }))
-  | Patchbay_engine.Trigger_fusion_deliberate
+  | Patchbay_engine.Trigger_panel_deliberate
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
       ; wiring
@@ -296,10 +296,10 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       ; ends
       } ->
       line ~patch_id ~cable_id ~ends ~envelope
-        ~receiver:(Patchbay_passage.Fusion { preset = Patchbay_fusion_wiring.preset wiring })
+        ~receiver:(Patchbay_passage.Panel { preset = Patchbay_panel_wiring.preset wiring })
         (Patchbay_keeper_delivery.settled_delivery_of_passage
-           (Patchbay_fusion_host.dispatch_deliberate
-              ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
+           (Patchbay_panel_host.dispatch_deliberate
+              ~ground:(fun () -> Patchbay_panel_host.live_ground ~config)
               ~config ~emit:exits.panel ?rejection
               ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
               ~patch_id ~cable_id ~wiring envelope))
@@ -568,7 +568,7 @@ type on_refusal = Source.policy =
          failure) keeps the row in its source so the next pass delivers it. A
          settled refusal (a Keeper whose shutdown holds its intake, a Keeper
          not registered for a webhook body grant, or an Add-on refresh, Add-on
-         act, Fusion deliberation or walk refusal) leaves a line in the passage
+         act, panel deliberation or walk refusal) leaves a line in the passage
          record and lets the ordered store move on so other receivers are not
          held behind it, except during the server's own shutdown when every
          receiver refuses and the next start routes the row again. *)
@@ -669,7 +669,7 @@ let reaches_a_receiver = function
   | Patchbay_engine.Withheld_gate_shut _
   | Patchbay_engine.Trigger_addon_refresh _
   | Patchbay_engine.Trigger_addon_act _
-  | Patchbay_engine.Trigger_fusion_deliberate _
+  | Patchbay_engine.Trigger_panel_deliberate _
   | Patchbay_engine.Trigger_patch_walk _ ->
       true
 
@@ -877,7 +877,7 @@ and emit_for_addon ~config : Patchbay_addon_host.emit =
   kept_pass ~on_refusal:Keep_retryable (fun () ->
       plan ~config ~happened_at ~subject_owner:Owner_in_backlog envelope)
 
-and emit_for_panel ~config : Patchbay_fusion_host.emit =
+and emit_for_panel ~config : Patchbay_panel_host.emit =
  fun ~patch_id ~happened_at ~outcome envelope ->
   kept_pass ~on_refusal:Keep_retryable (fun () ->
       plan ~config ~happened_at ~outcome ~via:(Panel_cables patch_id)

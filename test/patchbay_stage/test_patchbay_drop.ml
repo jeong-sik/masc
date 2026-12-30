@@ -32,7 +32,7 @@ let empty_ctx ?(is_admin = true) ?(operator_authority = false)
     known_keepers = [ "a"; "b"; "c"; "d"; "e" ];
     known_groups = [ slug_exn "builders"; slug_exn "reviewers" ];
     known_goals = [ "goal-42" ];
-    known_fusions = [ slug_exn "joj" ];
+    known_panels = [ slug_exn "joj" ];
     known_sub_boards = [ slug_exn "rfc" ];
     known_schedules = [ "daily-radio" ];
     known_tools = [ "masc_transition" ];
@@ -161,12 +161,12 @@ let test_targets_a_drag_may_not_land_on () =
     (fun (what, subject, target) ->
       refused what ~expected:is_payload_mismatch (lands ~ctx subject target))
     [
-      ( "all_idle to a Fusion jack",
+      ( "all_idle to a panel jack",
         from_jack "group:builders.out.all_idle",
-        on_jack "fusion:joj.in.deliberate" );
-      ( "all_idle to a Fusion card",
+        on_jack "panel:joj.in.deliberate" );
+      ( "all_idle to a panel card",
         from_jack "group:builders.out.all_idle",
-        on_card (FC.Mod_fusion (slug_exn "joj")) );
+        on_card (FC.Mod_panel (slug_exn "joj")) );
       ( "a tick to route_owner",
         from_jack "schedule:daily-radio.out.tick",
         on_jack "group:builders.in.route_owner" );
@@ -176,8 +176,8 @@ let test_targets_a_drag_may_not_land_on () =
       ~cables:[ cable "idle-c" "group:builders.out.all_idle" "keeper:b.in.inbox" ]
       ()
   in
-  refused "a Fusion into an all_idle cable" ~expected:is_payload_mismatch
-    (lands ~ctx:idle (bound (FC.Mod_fusion (slug_exn "joj"))) (on_cable "idle-c"))
+  refused "a panel into an all_idle cable" ~expected:is_payload_mismatch
+    (lands ~ctx:idle (bound (FC.Mod_panel (slug_exn "joj"))) (on_cable "idle-c"))
 
 let test_a_second_cable_between_the_same_jacks () =
   let gate = FC.Mod_utility (slug_exn "counting") in
@@ -356,7 +356,7 @@ let test_a_group_card_asks_which_input () =
 let test_operator_authority () =
   let subject = from_jack "group:reviewers.out.verdict_approved" in
   let act = on_jack "addon:r/pub.in.act:publish" in
-  let fusion = on_card (FC.Mod_fusion (slug_exn "joj")) in
+  let panel = on_card (FC.Mod_panel (slug_exn "joj")) in
   let not_admin = empty_ctx ~is_admin:false () in
   let not_admin_on_operator_patch =
     empty_ctx ~is_admin:false ~operator_authority:true ()
@@ -366,7 +366,7 @@ let test_operator_authority () =
       refused what ~expected:needs_operator (lands ~ctx subject target))
     [
       ("an act jack", not_admin, subject, act);
-      ("a Fusion card", not_admin, subject, fusion);
+      ("a panel card", not_admin, subject, panel);
       ("an act jack of an operator patch", not_admin_on_operator_patch, subject, act);
       ( "a move on an operator patch",
         not_admin_on_operator_patch,
@@ -388,7 +388,7 @@ let test_operator_authority () =
             (Drop.rejection_to_string rejection));
       Alcotest.(check bool) what true
         (committed what (drop ~answers:(answer true) ())).operator_authority)
-    [ ("an act jack", act); ("a Fusion card", fusion) ]
+    [ ("an act jack", act); ("a panel card", panel) ]
 
 let test_a_loop_asks_how_it_wakes () =
   let ctx =

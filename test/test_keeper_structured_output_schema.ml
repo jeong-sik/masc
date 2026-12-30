@@ -90,27 +90,27 @@ let test_operator_remote_tool_name_ssot_matches_remote_schemas () =
     (Tool_catalog.allow_direct_call "masc_operator_task_recovery_resolve")
 ;;
 
-let test_fusion_judge_schema_uses_parser_wire_contract () =
-  let schema = Fusion_judge_parse.output_schema in
+let test_panel_judge_schema_uses_parser_wire_contract () =
+  let schema = Panel_judge_parse.output_schema in
   (* The conclusion constraint depends on the decision: Answer/Recommend
      require content, while Insufficient may leave resolved_answer empty.
      Inspect each complete synthesis branch, preserving the consumer checks. *)
   let branches =
     match schema_member "oneOf" schema with
     | Some (`List branches) -> branches
-    | _ -> fail "fusion synthesis schema has no oneOf branches"
+    | _ -> fail "panel synthesis schema has no oneOf branches"
   in
   let branch_kind branch =
     branch
-    |> schema_property Fusion_judge_parse.wire_field_decision
-    |> schema_property Fusion_judge_parse.wire_field_decision_kind
+    |> schema_property Panel_judge_parse.wire_field_decision
+    |> schema_property Panel_judge_parse.wire_field_decision_kind
     |> enum_strings
   in
-  check (list string) "fusion decision variants"
+  check (list string) "panel decision variants"
     (List.sort String.compare
-       [ Fusion_judge_parse.wire_decision_answer
-       ; Fusion_judge_parse.wire_decision_insufficient
-       ; Fusion_judge_parse.wire_decision_recommend ])
+       [ Panel_judge_parse.wire_decision_answer
+       ; Panel_judge_parse.wire_decision_insufficient
+       ; Panel_judge_parse.wire_decision_recommend ])
     (List.concat_map branch_kind branches |> List.sort String.compare);
   let check_nonblank field =
     check (list string) "nonblank conclusion requires a string" ["string"]
@@ -122,23 +122,23 @@ let test_fusion_judge_schema_uses_parser_wire_contract () =
     | _ -> fail "conclusion has no nonblank constraint"
   in
   List.iter (fun branch ->
-    check (list string) "fusion judge required fields"
+    check (list string) "panel judge required fields"
       (List.sort String.compare
-         [ Fusion_judge_parse.wire_field_decision
-         ; Fusion_judge_parse.wire_field_resolved_answer ])
+         [ Panel_judge_parse.wire_field_decision
+         ; Panel_judge_parse.wire_field_resolved_answer ])
       (required_strings branch);
     check bool "synthesis branch explicitly forbids additional properties" true
       (schema_member "additionalProperties" branch = Some (`Bool false));
-    let decision = schema_property Fusion_judge_parse.wire_field_decision branch in
-    let resolved = schema_property Fusion_judge_parse.wire_field_resolved_answer branch in
+    let decision = schema_property Panel_judge_parse.wire_field_decision branch in
+    let resolved = schema_property Panel_judge_parse.wire_field_resolved_answer branch in
     (match branch_kind branch with
      | ["answer"] ->
        check_nonblank resolved;
-       check_nonblank (schema_property Fusion_judge_parse.wire_field_answer decision)
+       check_nonblank (schema_property Panel_judge_parse.wire_field_answer decision)
      | ["recommend"] ->
        check_nonblank resolved;
-       check_nonblank (schema_property Fusion_judge_parse.wire_field_recommend_action decision);
-       check_nonblank (schema_property Fusion_judge_parse.wire_field_recommend_rationale decision)
+       check_nonblank (schema_property Panel_judge_parse.wire_field_recommend_action decision);
+       check_nonblank (schema_property Panel_judge_parse.wire_field_recommend_rationale decision)
      | ["insufficient"] ->
        check (list string) "insufficient conclusion remains a string" ["string"]
          (type_strings resolved);
@@ -147,17 +147,17 @@ let test_fusion_judge_schema_uses_parser_wire_contract () =
      | _ -> fail "synthesis branch does not name exactly one known decision");
     let consensus_text_schema =
       branch
-      |> schema_property Fusion_judge_parse.wire_field_consensus
+      |> schema_property Panel_judge_parse.wire_field_consensus
       |> schema_items
-      |> schema_property Fusion_judge_parse.wire_field_consensus_text
+      |> schema_property Panel_judge_parse.wire_field_consensus_text
     in
     let position_stance_schema =
       branch
-      |> schema_property Fusion_judge_parse.wire_field_contradictions
+      |> schema_property Panel_judge_parse.wire_field_contradictions
       |> schema_items
-      |> schema_property Fusion_judge_parse.wire_field_positions
+      |> schema_property Panel_judge_parse.wire_field_positions
       |> schema_items
-      |> schema_property Fusion_judge_parse.wire_field_stance
+      |> schema_property Panel_judge_parse.wire_field_stance
     in
     check (list string) "consensus text remains a string" ["string"]
       (type_strings consensus_text_schema);
@@ -293,11 +293,11 @@ let () =
             `Quick
             test_operator_remote_tool_name_ssot_matches_remote_schemas
         ] )
-    ; ( "fusion schemas"
+    ; ( "panel schemas"
       , [ test_case
-            "fusion judge schema uses parser wire contract"
+            "panel judge schema uses parser wire contract"
             `Quick
-            test_fusion_judge_schema_uses_parser_wire_contract
+            test_panel_judge_schema_uses_parser_wire_contract
         ] )
     ; ( "librarian schemas"
       , [ test_case

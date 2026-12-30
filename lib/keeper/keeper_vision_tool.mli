@@ -167,7 +167,7 @@ type vision_outcome =
   | Vo_timeout
   | Vo_invalid_structured_response of string
   | Vo_provider of { failure_class : Tool_result.tool_failure_class; detail : string }
-  | Vo_official_failure of { runtime_id : string; failure : Fusion_official_client.failure }
+  | Vo_official_failure of { runtime_id : string; failure : Official_client_oneshot.failure }
   | Vo_empty
   | Vo_truncated
 
@@ -305,7 +305,7 @@ val vision_store_suffix : string
 (** What a Keeper's vision store directory appends to the Keeper name. *)
 
 module For_testing : sig
-  val official_failure_can_advance : Fusion_official_client.failure -> bool
+  val official_failure_can_advance : Official_client_oneshot.failure -> bool
   val execution_of_vision_outcome :
     ?handle:Agent_core_sha256.t ->
     vision_outcome ->

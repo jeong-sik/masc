@@ -96,7 +96,7 @@ let relink : P.t -> (P.task_goals -> P.t) option = function
   | Check_finished row -> Some (fun goals -> P.Check_finished {row with goals})
   | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _ | Schedule_due _
   | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
-  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+  | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 
 let observation (decision : Engine.dispatched_effect) =
   let kind, receiver = match decision with
@@ -105,7 +105,7 @@ let observation (decision : Engine.dispatched_effect) =
     | Withheld_goal_links_unread _ -> "links_unread", []
     | Withheld_quorum_short {required; available; _} ->
         "quorum_short", ["required", `Int required; "available", `Int available]
-    | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _
+    | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_panel_deliberate _
     | Trigger_patch_walk _
     | Withheld_no_member _ | Withheld_from_keeper _
     | Withheld_delivery_unread _ | Withheld_loop _ ->

@@ -198,7 +198,7 @@ Each model seat is one `[[utilities]]` entry with its own instructions.
 A seat can name a model order or follow the workspace default. An explicit
 order must exist when the operator enables the connected seat.
 
-A cable to `fusion:<name>.in.deliberate` selects the seats of that name in
+A cable to `panel:<name>.in.deliberate` selects the seats of that name in
 the same patch. The event captures their declarations and wiring together.
 Only seats on a path from input to output run. Each judge receives the
 answers and earlier syntheses connected to it. If fewer than `min_answered`
@@ -210,7 +210,7 @@ including when delivery is retried.
 
 Every loaded snapshot has a stable revision and source path. Reload success and
 failure, runtime resolution, Gate mode, Scheduler trigger, Connector binding,
-and Fusion member/Judge selection are recorded with correlation and provenance.
+and panel member/Judge selection are recorded with correlation and provenance.
 Secrets are redacted at the typed secret boundary, not by substring matching.
 
 ## 8. Required invariants
@@ -222,7 +222,7 @@ Secrets are redacted at the typed secret boundary, not by substring matching.
 - `INV-CONFIG-005`: Tool descriptors are the tool-surface SSOT.
 - `INV-CONFIG-006`: semantic Gate decisions use the configured LLM.
 - `INV-CONFIG-007`: no config value automatically pauses/stops a Keeper.
-- `INV-CONFIG-008`: Scheduler, Connector, Fusion, and Gate failures are local
+- `INV-CONFIG-008`: Scheduler, Connector, panel, and Gate failures are local
   and observable.
 
 ### Interactive official-client account login

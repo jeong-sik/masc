@@ -51,7 +51,7 @@ type patch_doc = {
   cables : Patchbay_signal.cable list;
 }
 
-(* Only an operator's patch may wire operator parts, open a Fusion seat or
+(* Only an operator's patch may wire operator parts, open a panel seat or
    run a walk. A person's own patch is no operator's. *)
 let authority_is_operator = function
   | Operator_authority -> true
@@ -661,7 +661,7 @@ let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
   in
   let errors =
     match spec with
-    | `Gate _ | `Fusion_seat _ -> []
+    | `Gate _ | `Panel_seat _ -> []
     | `Switch branches ->
         List.concat_map
           (fun (branch, _) ->
@@ -781,7 +781,7 @@ let parse_utility idx entries =
             | None -> walk None None None None entries
             | Some parsed ->
                 parsed |> map_schema_err ~ctx
-                |> Result.map (fun (id, seat) -> id, `Fusion_seat seat))
+                |> Result.map (fun (id, seat) -> id, `Panel_seat seat))
   in
   Result.bind parsed (fun (raw_id, spec) ->
       match Patchbay_first_class.validate_slug raw_id with
@@ -1045,7 +1045,7 @@ let utility_slug_of_addr = function
   | Patchbay_first_class.Mod_goal _
   | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
-  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_panel _
   | Patchbay_first_class.Mod_board _
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
@@ -1060,7 +1060,7 @@ let walk_slug_of_addr = function
   | Patchbay_first_class.Mod_goal _
   | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
-  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_panel _
   | Patchbay_first_class.Mod_board _
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
@@ -1262,8 +1262,8 @@ let parse_submission ~id content =
                     let walks = Option.value walks ~default:[] in
                     let cables = Option.value cables ~default:[] in
                     let bays = Option.value bays ~default:[] in
-                    if Patchbay_fusion_wiring.presets ~utilities <> [] && not operator_authority then
-                      Error (Invalid_schema "Fusion seats require [patch].operator_authority = true")
+                    if Patchbay_panel_wiring.presets ~utilities <> [] && not operator_authority then
+                      Error (Invalid_schema "Panel seats require [patch].operator_authority = true")
                     else if
                       declares_operator_parts ~walks ~judges ~outside_text ~cables
                       && not operator_authority
@@ -1278,7 +1278,7 @@ let parse_submission ~id content =
                       let* () = check_placed_walks ~walks ~mounted ~bays in
                       let placed = mounted @ List.concat_map
                         (fun (bay : Patchbay_bay_layout.bay_pin) -> bay.modules) bays in
-                      let* () = Patchbay_fusion_wiring.check ~utilities ~cables ~placed
+                      let* () = Patchbay_panel_wiring.check ~utilities ~cables ~placed
                         |> Result.map_error (fun msg -> Invalid_schema msg) in
                       let* () =
                         Patchbay_signal.validate_graph ~patch_id:valid_id
@@ -1422,7 +1422,7 @@ let to_toml_string (doc : patch_doc) =
         (Printf.sprintf "\n[[utilities]]\nid = %s\n"
            (Otoml_strings.quote (Patchbay_first_class.slug_to_string uid)));
       match spec with
-      | `Fusion_seat seat -> Patchbay_panel.write buf seat
+      | `Panel_seat seat -> Patchbay_panel.write buf seat
       | `Gate cond ->
           Buffer.add_string buf
             (Printf.sprintf "kind = \"gate\"\ngate = %s\n"
@@ -1523,7 +1523,7 @@ let keeper_of = function
   | Patchbay_first_class.Mod_goal _
   | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
-  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_panel _
   | Patchbay_first_class.Mod_board _
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
@@ -1615,7 +1615,7 @@ let operator_flag_needs_operator =
 
 let is_protected (doc : patch_doc) =
   has_operator_authority doc
-  || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
+  || Patchbay_panel_wiring.presets ~utilities:doc.utilities <> []
   || needs_operator_authority doc
 
 (* The authority a save writes. The server writes [owner]: a request may name
@@ -1683,10 +1683,10 @@ let check_connector_paths ~receiver (settled : patch_doc) =
   | Some err -> Error err
 
 let authorize_write ~receiver ~caller ~existing ~(candidate : patch_doc) =
-  if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> []
+  if Patchbay_panel_wiring.presets ~utilities:candidate.utilities <> []
      && not (has_operator_authority candidate)
   then
-    Error (Operator_authority_required "Fusion seats require operator_authority = true")
+    Error (Operator_authority_required "Panel seats require operator_authority = true")
   else if
     needs_operator_authority candidate
     && not (has_operator_authority candidate)
@@ -2213,7 +2213,7 @@ let cable_source_has_runtime_source ~utilities ~utility_specs ~walks
       | None -> false)
   | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
   | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
-  | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_panel _
   | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _
   | Patchbay_first_class.Mod_walk _ ->

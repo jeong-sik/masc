@@ -389,7 +389,7 @@ let dock_patch ~(config : Workspace_utils.config)
             { ground.dock_catalog with
               goals = List.map (fun (goal : Goal_store.goal) -> goal.id) goals }
         | Drag_module_template
-            (Tpl_keeper | Tpl_group | Tpl_fusion | Tpl_board
+            (Tpl_keeper | Tpl_group | Tpl_panel | Tpl_board
             | Tpl_addon | Tpl_tool | Tpl_utility_gate | Tpl_utility_switch)
         | Drag_module_bound _ | Drag_cable_from_jack _ | Drag_cable_from_card _ ->
             Ok ground.dock_catalog

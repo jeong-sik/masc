@@ -311,7 +311,7 @@ type cli_cause =
 [@@deriving yojson]
 type cli_observation = { runtime_id : string; cause : cli_cause } [@@deriving yojson]
 
-let native_cause (cause : Fusion_official_client.failure) =
+let native_cause (cause : Official_client_oneshot.failure) =
   match cause with
   | Codex_failure
       (Runtime_codex_error.Context_window_exceeded { message; tool_effect_attempted; _ }) ->

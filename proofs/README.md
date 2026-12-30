@@ -1358,7 +1358,7 @@ edits being observed together.
 The loop reader groups cables by module kind and slug. Its graph input
 can name the same walk in two patches. The reader uses the extracted
 `Patch_walk_laws.Fanout.on_patch` to keep only the owner's part of
-that group. Add-ons and Fusions can still connect patches. The current
+that group. Add-ons and panels can still connect patches. The current
 grammar requires a record reference to enter a walk. The actual
 `Patchbay_producer.envelope` for `Keeper_turn_closed` carries no references.
 A walk's answer carries one `walk_result` reference; its blocked and failed

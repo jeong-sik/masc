@@ -1,6 +1,6 @@
 module Artifact_id = Shared_types.Artifact_id
 
-type source = Vision | Fusion_judge
+type source = Vision | Panel_judge
 
 type attempt =
   { source : source
@@ -38,7 +38,7 @@ let record_failure ~base_path ~(attempt : attempt) error =
          `Assoc
            [ "schema", `String "masc.structured-response-evidence/v1"
            ; "evidence_id", Artifact_id.to_json id
-           ; "source", `String (match attempt.source with Vision -> "vision" | Fusion_judge -> "fusion_judge")
+           ; "source", `String (match attempt.source with Vision -> "vision" | Panel_judge -> "panel_judge")
            ; "invocation_id", Artifact_id.to_json attempt.invocation_id
            ; "runtime_id", `String attempt.runtime_id
            ; "attempt_index", `Int attempt.attempt_index

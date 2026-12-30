@@ -278,7 +278,7 @@ registration, claims a Keeper lane, or becomes a Keeper; a rejection wakes only
 the producer Keeper.
 
 Model judgment belongs to the product operation that consumes it. Patchbay panel
-deliberation (`fusion`), Keeper failure judgment, board attention, and Task
+deliberation (`panel`), Keeper failure judgment, board attention, and Task
 completion review each own their prompt, structured schema, and result type. There is no generic
 Pass/Warn/Fail action-verifier gate shared across these domains. Cost, token,
 turn, and latency values remain observations.

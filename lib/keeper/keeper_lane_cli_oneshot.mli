@@ -33,7 +33,7 @@ type failure =
           runtime the table rebound since. *)
   | Execution_failed of
       { runtime_id : string
-      ; cause : Fusion_official_client.failure
+      ; cause : Official_client_oneshot.failure
       }
       (** The client failed to produce an answer: admission, spawn, timeout,
           bridge, or an empty response. *)
@@ -93,11 +93,11 @@ type runner =
   -> system_prompt:string
   -> output_schema:Yojson.Safe.t
   -> prompt:string
-  -> (string, Fusion_official_client.failure) result
+  -> (string, Official_client_oneshot.failure) result
 (** The effectful edge, injectable for tests. [runtime] is the exact object
     admitted by [run], retained across observer callbacks and catalog reloads.
     The default wraps
-    {!Fusion_official_client.run_with_images} and preserves its typed failures.
+    {!Official_client_oneshot.run_with_images} and preserves its typed failures.
 
     [output_schema] is the caller's own domain schema, handed to whatever
     channel the transport has so the client holds its own answer to the shape
@@ -108,14 +108,14 @@ type runner =
     [?output_schema] on Muse Code and relies on the prompt schema instruction
     plus strict JSON parsing. *)
 
-val default_runner : base_dir:string -> images:Fusion_official_client.image_input list -> runner
+val default_runner : base_dir:string -> images:Official_client_oneshot.image_input list -> runner
 (** Bind the ordered pictures to the same official-client dispatch as a
     text prompt. The client owns its quota observations and authorization. *)
 
 val official_runner
   :  codex_tools:[ `Default | `None ]
   -> base_dir:string
-  -> images:Fusion_official_client.image_input list
+  -> images:Official_client_oneshot.image_input list
   -> runner
 (** The official-client dispatch with an explicit Codex tool policy. *)
 

@@ -233,7 +233,7 @@ Muse and Grok refuse any `credentials` declaration. See §2 before updating.
   share and which stays (about 52 MB with muse 1.5). It can be deleted while
   none of them runs; the next one fills it again. The place of muse's built-in
   plugins is a link too, and muse writes no plugin through a link: those hosts
-  (Fusion seats and reviewers) run without the plugins, which are skills that
+  (panel seats and reviewers) run without the plugins, which are skills that
   work through muse's own tools, and MASC gives those hosts none of them. `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
   `XDG_STATE_HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and
   `TBH_USER_SKILLS_HOME` are removed from its environment, so the operator's
@@ -313,7 +313,7 @@ Muse and Grok refuse any `credentials` declaration. See §2 before updating.
   The operator's muse settings do not load (first bullet); the `.mcp.json`
   entries of the workspace do: under `none` and `read` the list leaves their
   tools out, under `full` the host offers them. `args` must not contain `run.toolset`,
-  because the host refuses to start on a repeated key. Fusion and runtime
+  because the host refuses to start on a repeated key. Panel and runtime
   verification run Muse Code at `none`. MASC's own permission policy applies only to
   requests the host forwards. The operator's `permissions.default_profile`
   does not reach the host, whose `HOME` is its own (first bullet). With
@@ -430,7 +430,7 @@ override of its `enabled_tools` setting:
   removes an inherited `VIBE_ENABLED_TOOLS` at every posture, so under `full`
   the settings file alone decides.
 - `full` takes effect only when the Keeper's tool approval mode is `yolo`; in
-  any other mode MASC runs the Keeper at `read`. Fusion and runtime
+  any other mode MASC runs the Keeper at `read`. Panel and runtime
   verification run Vibe at `none`.
 
 `grok_build` runs Grok Build (`grok agent stdio`) signed in with the
@@ -517,7 +517,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   | a Keeper at `read` | the above, `read_file`, `grep` |
   | a Keeper at `full` | no list: every tool the host has |
   | a `keeper_generate_image` run | `image_gen` |
-  | another Fusion run, which refuses every call | no list |
+  | another panel run, which refuses every call | no list |
 
   `list_dir` stays out at `read` because the host asks for it with kind
   `other`, which only `full` admits. Measured on grok 1.0.92 (2026-12-01)

@@ -177,7 +177,7 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
           | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
           | Patchbay_engine.Trigger_addon_act _
-          | Patchbay_engine.Trigger_fusion_deliberate _
+          | Patchbay_engine.Trigger_panel_deliberate _
           | Patchbay_engine.Trigger_patch_walk _ ->
               None
         in
@@ -529,9 +529,9 @@ let drain_addon_signals =
         ~emit:(Patchbay_routing.emit_for_addon ~config);
       Ok ())
 
-let drain_fusion_signals =
+let drain_panel_signals =
   coalesced_drain ~label:"deliberation end signals" (fun ~config ->
-      Patchbay_fusion_host.publish_owed ~config
+      Patchbay_panel_host.publish_owed ~config
         ~emit:(Patchbay_routing.emit_for_panel ~config);
       Ok ())
 
@@ -546,7 +546,7 @@ let offer_host_signals ~config =
   on_server_fiber ~label:"add-on completed signals" (fun () ->
       drain_addon_signals ~config);
   on_server_fiber ~label:"deliberation end signals" (fun () ->
-      drain_fusion_signals ~config);
+      drain_panel_signals ~config);
   on_server_fiber ~label:"walk end signals" (fun () ->
       drain_walk_signals ~config)
 

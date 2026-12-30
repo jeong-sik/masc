@@ -86,12 +86,12 @@ describe('turn open work', () => {
     const decoded = decodeOpenActivities([
       thinking,
       tool('a', 'WebFetch', null, 'network'),
-      tool('b', 'fusion', null, 'model_provider'),
+      tool('b', 'panel', null, 'model_provider'),
       tool('c', 'Execute', null, 'sandbox'),
       tool('d', 'masc_tasks', null, 'masc_state'),
     ]) ?? []
     expect(decoded.map(openActivityPhrase))
-      .toEqual(['추론 중', 'WebFetch · 도구 실행 중', 'fusion · 도구 실행 중', 'Execute · 도구 실행 중', 'masc_tasks · 도구 실행 중'])
+      .toEqual(['추론 중', 'WebFetch · 도구 실행 중', 'panel · 도구 실행 중', 'Execute · 도구 실행 중', 'masc_tasks · 도구 실행 중'])
     expect(decoded.map(openActivityReachLabel))
       .toEqual([null, '외부 · 네트워크', '외부 · 모델', '샌드박스', null])
     expect(decoded.map(openActivityLeavesMasc)).toEqual([false, true, true, false, false])

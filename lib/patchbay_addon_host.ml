@@ -21,7 +21,7 @@ let with_ledger f = Eio.Mutex.use_ro ledger_mutex f
 let owed = OS.create ()
 
 (* [request] is the request a dispatch sends; a receipt read again sends
-   none. [terminal] is the Fusion ending the request was made for, when it was
+   none. [terminal] is the panel ending the request was made for, when it was
    made for one, and [prepared] the webhook sender already built for it. *)
 let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane =
   { live_instances = Lane_addon_inventory.live_of_declaration ~config
@@ -205,7 +205,7 @@ let outcome_of_sent ~request_id : AD.progress -> Patchbay_passage.outcome =
   | AD.Waiting_on_worker _ | AD.Owes_completed_signal _ ->
       Patchbay_passage.Delivered { row_id = Some request_id }
 
-(* The webhook sender for a request made for a Fusion ending, built before
+(* The webhook sender for a request made for a panel ending, built before
    the request takes its receipt: a result that cannot be read then leaves no
    receipt, and the same event sent again starts the action. [None] for any
    other event, for a request that already has its receipt, and for an action

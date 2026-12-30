@@ -949,7 +949,7 @@ let test_length_failover_preserves_candidate_http_recovery () =
     [ 400; 422; 429 ]
 
 let test_acp_failure_advances_timeout_standing_and_exception_handling () =
-  let module F = Masc.Fusion_official_client in
+  let module F = Masc.Official_client_oneshot in
   let can_advance = Vt.For_testing.official_failure_can_advance in
   (* P1 #9a: retryable ACP failures advance to the next vision candidate *)
   assert (can_advance (F.Acp_failure (Runtime_acp_error.Spawn_refused (Process_eio.Executable_not_found "kimi"))));

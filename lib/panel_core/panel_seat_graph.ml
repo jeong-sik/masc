@@ -1,0 +1,149 @@
+module T = Panel_types
+module P = Panel_policy
+
+type node = Input | Seat of T.seat | Output
+type cable = { source : node; target : node }
+type t = cable list
+
+let equal_node a b = a = b
+open Result.Syntax
+
+let node_to_yojson = function
+  | Input -> `Assoc ["kind",`String "input"]
+  | Output -> `Assoc ["kind",`String "output"]
+  | Seat (T.Panel_seat id) -> `Assoc ["kind",`String "panel"; "id",`String id]
+  | Seat (T.Judge_seat role) ->
+      let fields = match role with
+        | First id -> ["id",`String id]
+        | Single -> [] in
+      `Assoc (["kind",`String "judge"; "role",`String (T.judge_role_kind_label (T.judge_role_kind role))] @ fields)
+
+let node_to_string node = Yojson.Safe.to_string (node_to_yojson node)
+
+let judge_catalog (p:P.preset) =
+  let first (spec:P.judge_spec) =
+    let identity = P.panelist_id ~label:spec.jlabel ~model:spec.jmodel in T.First identity,(identity,spec) in
+  List.map first p.judges @ [T.Single,(P.panelist_id ~label:p.judge.jlabel ~model:p.judge.jmodel, p.judge)]
+
+let panel_node id = Seat (T.Panel_seat id)
+let judge_node role = Seat (T.Judge_seat role)
+let nodes preset =
+  let p = P.Validated_preset.preset preset in
+  Input :: (List.map panel_node (P.preset_panelist_ids p)
+    @ List.map (fun (role,_) -> judge_node role) (judge_catalog p) @ [Output])
+
+type error =
+  | Invalid_declaration of string
+  | Unknown_seat of T.seat
+  | Invalid_cable of cable
+  | Duplicate_cable of cable
+  | Cycle of node
+  | Missing_output
+  | Multiple_outputs
+  | Unreachable_output
+  | Panel_results_mismatch of {expected:string list;actual:string list}
+
+let error_to_string = function
+  | Invalid_declaration detail -> detail
+  | Unknown_seat seat -> "seat is absent from the panel preset: " ^ node_to_string (Seat seat)
+  | Invalid_cable c -> "incompatible panel cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
+  | Duplicate_cable c -> "duplicate panel cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
+  | Cycle node -> "cycle through panel seat " ^ node_to_string node
+  | Missing_output -> "panel output needs a judge"
+  | Multiple_outputs -> "panel output has more than one judge"
+  | Unreachable_output -> "no path connects the panel input to its output"
+  | Panel_results_mismatch {expected;actual} -> Printf.sprintf "panel returned [%s], expected [%s]"
+      (String.concat ", " actual) (String.concat ", " expected)
+
+type judge_step = {
+  role : T.judge_role;
+  identity : string;
+  spec : P.judge_spec;
+  panel_inputs : string list;
+  judge_inputs : T.judge_role list;
+}
+
+type plan = {
+  preset : P.Validated_preset.t;
+  panels : P.panel_group list;
+  judge_waves : judge_step list list;
+  terminal : T.judge_role;
+}
+
+module Node = struct type t = node let compare = Stdlib.compare end
+module Nodes = Set.Make(Node)
+module Edges = Set.Make(struct type t = cable let compare = Stdlib.compare end)
+module Adj = Map.Make(Node)
+let neighbours table node = Option.value ~default:[] (Adj.find_opt node table)
+
+let reachable table start =
+  let rec visit seen = function
+    | [] -> seen
+    | n::rest when Nodes.mem n seen -> visit seen rest
+    | n::rest -> visit (Nodes.add n seen) (neighbours table n @ rest) in
+  visit Nodes.empty [start]
+
+let valid_direction c = match c.target with
+  | Input -> false
+  | Seat (T.Panel_seat _) -> c.source=Input
+  | Seat (T.Judge_seat _) -> (match c.source with Seat _ -> true | Input | Output -> false)
+  | Output -> (match c.source with Seat (T.Judge_seat _) -> true | Input | Output | Seat (T.Panel_seat _) -> false)
+
+let validate_preset preset graph =
+  let catalog = nodes preset in
+  let available = Nodes.of_list catalog in
+  let known = function Seat s as n when not (Nodes.mem n available) -> Error (Unknown_seat s)
+    | Seat _ | Input | Output -> Ok () in
+  let rec check seen = function
+    | [] -> Ok ()
+    | edge::rest ->
+        let* () = known edge.source in let* () = known edge.target in
+        if not (valid_direction edge) then Error (Invalid_cable edge)
+        else if Edges.mem edge seen then Error (Duplicate_cable edge)
+        else check (Edges.add edge seen) rest in
+  let* () = check Edges.empty graph in
+  let build key value = List.fold_right (fun c table ->
+      Adj.update (key c) (fun prior -> Some (value c :: Option.value ~default:[] prior)) table) graph Adj.empty in
+  let incoming = build (fun c -> c.target) (fun c -> c.source) in
+  let outgoing = build (fun c -> c.source) (fun c -> c.target) in
+  (* Check the complete saved graph for cycles, including disconnected seats. *)
+  let rec waves acc done_ waiting = match waiting with
+    | [] -> Ok (List.rev acc)
+    | first::_ ->
+        let ready,deferred = List.partition (fun n -> List.for_all (fun parent -> Nodes.mem parent done_)
+            (neighbours incoming n)) waiting in
+        (match ready with
+         | [] ->
+             let rec cycle visited n =
+               if Nodes.mem n visited then n else
+               let parent = List.find (fun p -> not (Nodes.mem p done_)) (neighbours incoming n) in
+               cycle (Nodes.add n visited) parent in
+             Error (Cycle (cycle Nodes.empty first))
+         | _::_ -> waves (ready::acc) (List.fold_left (fun s n -> Nodes.add n s) done_ ready) deferred) in
+  let* all_waves = waves [] Nodes.empty catalog in
+  let* terminal = match neighbours incoming Output with
+    | [] -> Error Missing_output
+    | [source] ->
+        (match source with
+         | Seat (T.Judge_seat role) -> Ok role
+         | Input | Output | Seat (T.Panel_seat _) -> Error (Invalid_cable {source;target=Output}))
+    | _::_::_ -> Error Multiple_outputs in
+  (* Unplugged seats remain editable in the catalog. Only seats contributing
+     to this output allocate a model or supply a value to another judge. *)
+  let active = Nodes.inter (reachable outgoing Input) (reachable incoming Output) in
+  if not (Nodes.mem Output active) then Error Unreachable_output else
+  let p = P.Validated_preset.preset preset in
+  let panels = List.filter_map (fun (g:P.panel_group) ->
+      let models = List.filter (fun model -> Nodes.mem (panel_node (P.panelist_id ~label:g.label ~model)) active) g.models in
+      if models=[] then None else Some {g with models}) p.panels in
+  let judges = judge_catalog p in
+  let step = function
+    | Seat (T.Judge_seat role) as n when Nodes.mem n active ->
+        let sources = List.filter (fun p -> Nodes.mem p active) (neighbours incoming n) in
+        let panel_inputs = List.filter_map (function Seat (T.Panel_seat id) -> Some id | Input | Output | Seat (T.Judge_seat _) -> None) sources in
+        let judge_inputs = List.filter_map (function Seat (T.Judge_seat prior) -> Some prior | Input | Output | Seat (T.Panel_seat _) -> None) sources in
+        let identity,spec = List.assoc role judges in
+        Some {role;identity;spec;panel_inputs;judge_inputs}
+    | Input | Output | Seat (T.Panel_seat _) | Seat (T.Judge_seat _) -> None in
+  let judge_waves = List.filter_map (fun wave -> match List.filter_map step wave with [] -> None | steps -> Some steps) all_waves in
+  Ok {preset;panels;judge_waves;terminal}

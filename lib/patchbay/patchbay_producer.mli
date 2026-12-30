@@ -49,7 +49,7 @@ type board_move =
   | Post_upvoted of { voter : string }  (** Who voted. *)
 
 (** How a deliberation a cable started ended. *)
-type fusion_ending =
+type panel_ending =
   | Settled  (** The judge gave a synthesis. Rings [out.settled]. *)
   | Degraded
       (** No synthesis: the run was refused, a pointer could not be read,
@@ -72,7 +72,7 @@ type check_finish = {
 (** Each constructor fixes the module an event comes from and the fact it
     carries. [event_id] is the observer's: a process counter for a Task move,
     a verdict, a tool call, a closed turn or a Board move, and a digest of the
-    commit or the request for an add-on or a Fusion run, so a signal sent
+    commit or the request for an add-on or a panel run, so a signal sent
     again keeps its id, and the ledger row's id for a Goal. An approval's
     moment and a check run's end have no [event_id] field: {!envelope} makes
     it. *)
@@ -207,17 +207,17 @@ type t =
           [<post_id>#v:<voter>], with the event's id as its revision. Title
           and body are not carried: a receiver reads the post with its own
           access. *)
-  | Fusion_finished of {
+  | Panel_finished of {
       event_id : string;
       preset : Patchbay_first_class.slug;
       subject_key : string;
           (** The subject of the event that started the deliberation. *)
-      ending : fusion_ending;
+      ending : panel_ending;
       run_id : string;
       evidence_digest : string;
           (** The digest of the run's stored evidence file. *)
     }
-      (** From [fusion:<preset>], with one [fusion_run] pointer: the run's
+      (** From [panel:<preset>], with one [panel_run] pointer: the run's
           id at the digest of its evidence. The host supplies the receipt's
           patch id to {!Patchbay_engine.step_panel_end}. *)
   | Walk_finished of {

@@ -3,8 +3,8 @@
 type utility_kind =
   | Utility_gate
   | Utility_switch
-  | Utility_fusion_input | Utility_fusion_panel | Utility_fusion_judge
-  | Utility_fusion_final | Utility_fusion_output
+  | Utility_panel_input | Utility_panel_answer | Utility_panel_judge
+  | Utility_panel_final | Utility_panel_output
 [@@deriving enumerate]
 
 val utility_kind_name : utility_kind -> string
@@ -31,8 +31,8 @@ type model_seat = {
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
-  fusion_preset : string option;
-  fusion_member : string option;
+  panel_preset : string option;
+  panel_member : string option;
   model_seat : model_seat option;
   utility_gate : string option;
   branches : switch_branch_view list;
@@ -69,7 +69,7 @@ type module_kind =
   | Module_goal
   | Module_tasks
   | Module_verifier
-  | Module_fusion
+  | Module_panel
   | Module_board
   | Module_schedule
   | Module_addon

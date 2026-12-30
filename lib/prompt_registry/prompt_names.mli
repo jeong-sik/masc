@@ -141,9 +141,9 @@ val librarian_working_contexts_rule : string
 val workspace_memory_curator : string
 val workspace_memory_search : string
 
-val fusion_judge : string
-val fusion_judge_meta : string
-val fusion_judge_output : string
+val panel_judge : string
+val panel_judge_meta : string
+val panel_judge_output : string
 val mcp_full : string
 val mcp_managed_agent : string
 val mcp_operator_remote : string

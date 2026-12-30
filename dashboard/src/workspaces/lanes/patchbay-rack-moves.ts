@@ -6,7 +6,7 @@ import { validatePatchSlug } from '../../lib/patchbay-slug'
 import type { CableFocus } from './patchbay-cable-focus'
 import {
   createEmptyPatch,
-  isFusionSeat,
+  isPanelSeat,
   patchFromTemplate,
   renderPatchToml,
   type PatchbayPatch,
@@ -180,7 +180,7 @@ export function rackMoves(input: {
   const startFromTemplate = (template: PatchbayTemplate, alsoTaken: readonly string[]) => {
     const opened = patchFromTemplate(template, [...takenPatchIds, ...alsoTaken])
     startNew(opened)
-    const hint = opened.utilities.some(isFusionSeat)
+    const hint = opened.utilities.some(isPanelSeat)
       ? '「패널과 심판」에서 모델 순서와 지시문을 고르세요. 결과를 받을 Keeper도 확인하세요.'
       : '모듈 이름은 역할 자리입니다. 실제 Keeper·그룹으로 바꾸고 켠 뒤 저장하세요.'
     pushShellToast(

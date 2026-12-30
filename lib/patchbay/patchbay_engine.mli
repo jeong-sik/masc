@@ -227,15 +227,15 @@ type dispatched_effect =
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
     }
-  | Trigger_fusion_deliberate of {
-      (** A cable woke [fusion:<preset>.in.deliberate]. The host derives the
+  | Trigger_panel_deliberate of {
+      (** A cable woke [panel:<preset>.in.deliberate]. The host derives the
           request id from these fields and the envelope's event id with
-          [Patchbay_fusion_receipt]; the engine names none, so there is one
+          [Patchbay_panel_receipt]; the engine names none, so there is one
           derivation. [wiring] holds the seats and cables of the patch
           that heard this event. *)
       patch_id : string;
       authority : act_authority;
-      wiring : Patchbay_fusion_wiring.t;
+      wiring : Patchbay_panel_wiring.t;
       subject_key : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
@@ -296,7 +296,7 @@ val step_trigger : step
     participate in a turnless cross-patch SCC or a cycle of utilities
     (defense in depth via {!Patchbay_first_class.validate_turnless_cycles}). Any enabled entries sharing a
     duplicate [patch.id] are excluded fail-closed. [Trigger_addon_act],
-    [Trigger_fusion_deliberate] and [Trigger_patch_walk] are emitted only for patches carrying
+    [Trigger_panel_deliberate] and [Trigger_patch_walk] are emitted only for patches carrying
     [operator_authority = true] (witnessed by [Operator_declared]).
 
     Every cable the envelope matches delivers, whether or not the same
@@ -334,7 +334,7 @@ val step_trigger : step
     still reach a receiver. An event no branch reads adds no effect.
     Every other effect names the cable that makes the delivery, the
     one into the receiver's jack. An event
-    passes a utility once on a way. A cable into a Fusion seat delivers
+    passes a utility once on a way. A cable into a panel seat delivers
     nothing: a seat only declares a preset's wiring.
 
     [receiver keeper] says whose Keeper [keeper] is: the operator's
@@ -451,7 +451,7 @@ val effect_cables : dispatched_effect -> string list
     event through with {!onward_cables}. *)
 
 val step_panel_end : patch_id:string -> step
-(** A result from [fusion:<preset>] reaches only cables in the patch named
+(** A result from [panel:<preset>] reaches only cables in the patch named
     by the receipt, even when another patch uses the same preset name.
     A non-panel event or an absent or disabled patch sends nothing. *)
 

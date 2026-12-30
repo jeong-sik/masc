@@ -22,7 +22,7 @@ import masc_base_path
 from masc_operator import LocalOperator
 from mcp_http_wire import sse_data
 from council_evidence import (
-    FusionReceipt, Submission, encode, final_turn, fusion, measurement, nonempty, operation, packet, read_submission,
+    PanelReceipt, Submission, encode, final_turn, measurement, nonempty, operation, packet, panel, read_submission,
     recipient_receipt, require, route, slug,
 )
 
@@ -286,8 +286,8 @@ class Case:
         record(self.work / "post.json", encode({"post_id": post_id, "revision": post["authorRevision"]}))
         return {"post_id": post_id, "case_id": self.spec["case_id"]}
 
-    def fusion_receipt(self, post_id: str) -> FusionReceipt | None:
-        return fusion(self.client.base / ".masc", self.spec, self.wiring["cable"], post_id,
+    def panel_receipt(self, post_id: str) -> PanelReceipt | None:
+        return panel(self.client.base / ".masc", self.spec, self.wiring["cable"], post_id,
                       nonempty(self.client.user_id), self.body)
 
     def receipt(self) -> dict:
@@ -297,7 +297,7 @@ class Case:
         signal = recipient_receipt(self.client.base / ".masc", self.spec, self.wiring, post_id,
                                    nonempty(self.client.user_id), self.body)
         return {"case_id": self.spec["case_id"], "post_id": post_id,
-                "fusion": signal, "comments": post["comments"]}
+                "panel": signal, "comments": post["comments"]}
 
     def status(self) -> dict:
         info = {"case_id": self.spec["case_id"], "packet": str(self.work / "review.json"),
@@ -307,11 +307,11 @@ class Case:
                     "refusals": len(tuple(self.work.glob("refused-*.json")))}
         post_id = read(self.work / "post.json")["post_id"]
         post = self.thread(post_id)
-        receipt = self.fusion_receipt(post_id)
+        receipt = self.panel_receipt(post_id)
         emitted = receipt.emitted if receipt else None
         review = emitted.report() if emitted else None
         source = {"run_id": receipt.run_id, "state": receipt.state} if receipt else None
-        detail = {**info, "post_id": post_id, "fusion_receipt": source, "fusion": review, "closed": post["closed"],
+        detail = {**info, "post_id": post_id, "panel_receipt": source, "panel": review, "closed": post["closed"],
                   "comments": post["comments"]}
         verdict = self.work / "verdict.json"
         if not verdict.exists() or not post["closed"]:
@@ -319,7 +319,7 @@ class Case:
         decision = read(verdict)
         require(post["closed"] == {"closedBy": self.client.user_id, "summary": decision["summary"]},
                 "Board closure differs from this verdict")
-        require(emitted is not None and decision["digest"] == emitted.proof["digest"], "Fusion result changed")
+        require(emitted is not None and decision["digest"] == emitted.proof["digest"], "The panel result changed")
         comment = self.final(post, emitted.proof, decision["comment_id"])
         turn = final_turn(self.client.base, comment, emitted.proof["run_id"])
         return {**detail, "verdict": decision, "measurement": measurement(
@@ -342,13 +342,13 @@ class Case:
         post_id = read(self.work / "post.json")["post_id"]
         post = self.thread(post_id)
         require(post["closed"] is None, "Post already closed")
-        receipt = self.fusion_receipt(post_id)
+        receipt = self.panel_receipt(post_id)
         emitted = receipt.emitted if receipt else None
         if emitted is None:
-            raise ValueError("No emitted Fusion result for this post")
+            raise ValueError("No emitted panel result for this post")
         review = emitted.proof
         if review["outcome"] != verdict["outcome"]:
-            raise ValueError("No matching terminal Fusion result")
+            raise ValueError("No matching terminal panel result")
         require(post["authorRevision"] == read(self.work / "post.json")["revision"],
                 "Board revision changed after publication")
         comment = self.final(post, review, verdict["comment_id"])

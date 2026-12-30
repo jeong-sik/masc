@@ -40,7 +40,7 @@ let default_wake_of_in_port = function
   | FC.In_group_dispatch_one
   | FC.In_group_route_owner
   | FC.In_group_quorum _
-  | FC.In_fusion_deliberate
+  | FC.In_panel_deliberate
   | FC.In_addon_refresh
   | FC.In_addon_act _
   | FC.In_utility_trigger
@@ -54,7 +54,7 @@ let default_exclude_of_in_port ~is_feedback = function
   | FC.In_group_route_owner
   | FC.In_group_broadcast
   | FC.In_group_quorum _
-  | FC.In_fusion_deliberate
+  | FC.In_panel_deliberate
   | FC.In_addon_refresh
   | FC.In_addon_act _
   | FC.In_utility_trigger
@@ -193,7 +193,7 @@ let legacy_output ({ owner; port } : FC.out_jack) =
   match owner with
   | FC.Mod_tool _ -> FC.equal_out_port port FC.Out_tool_called
   | FC.Mod_board _ | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _
-  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _
+  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ -> false
 
 let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
@@ -208,7 +208,7 @@ let resolve_out_port_choice (owner : FC.module_addr) ~port_key =
     | FC.Mod_goal _
     | FC.Mod_tasks
     | FC.Mod_verifier
-    | FC.Mod_fusion _
+    | FC.Mod_panel _
     | FC.Mod_board _
     | FC.Mod_schedule _
     | FC.Mod_addon _
@@ -305,13 +305,13 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
         opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
         opt FC.Out_verdict_stopped "결함이 줄지 않은 반려 (verdict_stopped)";
       ]
-  | FC.Mod_fusion _ -> (
+  | FC.Mod_panel _ -> (
       match place with
-      | In_a_splice -> [ opt FC.Out_fusion_settled "심의 확정 (settled)" ]
+      | In_a_splice -> [ opt FC.Out_panel_settled "심의 확정 (settled)" ]
       | At_an_end_facing (_ : FC.module_addr) ->
         [
-          opt FC.Out_fusion_settled "심의 확정 (settled)";
-          opt FC.Out_fusion_degraded "심의 저하 (degraded)";
+          opt FC.Out_panel_settled "심의 확정 (settled)";
+          opt FC.Out_panel_degraded "심의 저하 (degraded)";
         ])
   | FC.Mod_board _ ->
       [
@@ -348,7 +348,7 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
   | FC.Mod_utility uid -> (
       match Patchbay_drop_board.find_utility_decl ctx.Patchbay_drop_board.utilities uid with
       | None -> []
-      | Some { Patchbay_drop_board.kind = FC.Util_gate | FC.Util_fusion_seat; _ } ->
+      | Some { Patchbay_drop_board.kind = FC.Util_gate | FC.Util_panel_seat; _ } ->
           [ opt FC.Out_utility_fire "통과 (fire)" ]
       | Some { Patchbay_drop_board.kind = FC.Util_switch branches; _ } ->
           List.map
@@ -395,7 +395,7 @@ let candidate_in_options ~(place : cable_place) (ctx : Patchbay_drop_board.patch
           has_operator_option = false;
           is_group = true;
         }
-  | FC.Mod_fusion _ ->
+  | FC.Mod_panel _ ->
       if Patchbay_drop_board.can_use_operator_ports ctx then
         In_available
           {
@@ -447,7 +447,7 @@ let candidate_in_options ~(place : cable_place) (ctx : Patchbay_drop_board.patch
   | FC.Mod_utility uid -> (
       match Patchbay_drop_board.find_utility_decl ctx.Patchbay_drop_board.utilities uid with
       | None -> In_empty
-      | Some { Patchbay_drop_board.kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
+      | Some { Patchbay_drop_board.kind = FC.Util_gate | FC.Util_switch _ | FC.Util_panel_seat; _ } ->
           In_available
             {
               options = [ { Patchbay_drop_intake.key = "trigger"; label = "입력 (trigger)" } ];
@@ -502,10 +502,10 @@ let concrete_card_in_jacks ~(place : cable_place) (ctx : Patchbay_drop_board.pat
       Card_in_finite
         (List.map (fun (port, _) -> { FC.target = dst_addr; port })
            (keeper_inputs ~place ctx dst_addr))
-  | FC.Mod_fusion _ ->
+  | FC.Mod_panel _ ->
       if Patchbay_drop_board.can_use_operator_ports ctx then
         Card_in_finite
-          [ { FC.target = dst_addr; FC.port = FC.In_fusion_deliberate } ]
+          [ { FC.target = dst_addr; FC.port = FC.In_panel_deliberate } ]
       else
         Card_in_finite []
   | FC.Mod_addon { run_id; installation_id } ->
@@ -534,7 +534,7 @@ let concrete_card_in_jacks ~(place : cable_place) (ctx : Patchbay_drop_board.pat
   | FC.Mod_utility uid -> (
       match Patchbay_drop_board.find_utility_decl ctx.Patchbay_drop_board.utilities uid with
       | None -> Card_in_finite []
-      | Some { Patchbay_drop_board.kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
+      | Some { Patchbay_drop_board.kind = FC.Util_gate | FC.Util_switch _ | FC.Util_panel_seat; _ } ->
           Card_in_finite
             [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ])
   | FC.Mod_walk wid ->
@@ -676,7 +676,7 @@ let paired_outputs ~(ctx : Patchbay_drop_board.patch_context) ~src ~dst =
       in
       pair [] (candidate_out_options ~place:(At_an_end_facing dst) ctx src)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
   | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ -> None
 
 let filter_out_options_for_in ~(cables : BL.cable_edge list)

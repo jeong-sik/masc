@@ -46,7 +46,7 @@ export function contextOf(source: string): PlanExample['context'] | null {
     case 'group_all_idle': case 'tool_succeeded': case 'tool_failed':
     case 'schedule_tick': case 'addon_action_completed': case 'addon_output': case 'board_event':
       return 'fixed'
-    case 'all': case 'fusion_settled': case 'fusion_degraded': case 'utility_fire': case 'switch_branch':
+    case 'all': case 'panel_settled': case 'panel_degraded': case 'utility_fire': case 'switch_branch':
     case 'tool_called': case 'walk_answered': case 'walk_blocked': case 'walk_failed':
     case 'connector_message': case 'connector_answer': case 'owner_mention': case 'tool_input':
       return null

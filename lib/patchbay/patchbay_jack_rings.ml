@@ -32,7 +32,7 @@ let source ({ owner; port } : FC.out_jack) =
       match owner with
       | FC.Mod_addon _ -> Addon_any
       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
+      | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
       | FC.Mod_utility _ | FC.Mod_walk _ ->
           Observer)
   | FC.Out_turn_closed | FC.Out_approval_requested
@@ -44,8 +44,8 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
-  | FC.Out_fusion_degraded | FC.Out_board_post_published
+  | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
+  | FC.Out_panel_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
   | FC.Out_check_passed | FC.Out_check_failed | FC.Out_check_stopped
@@ -76,7 +76,7 @@ let installed_named ~installed (owner : FC.module_addr) =
           && String.equal addon.installation_id installation_id)
         installed
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
+  | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
   | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
@@ -105,7 +105,7 @@ let acts_asked_by (patch : Patchbay_toml.patch_doc) =
         | FC.In_addon_act action_id -> Some (cable.to_jack.target, action_id)
         | FC.In_keeper_inbox | FC.In_group_dispatch_one
         | FC.In_group_route_owner | FC.In_group_broadcast
-        | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
+        | FC.In_group_quorum _ | FC.In_panel_deliberate | FC.In_addon_refresh
         | FC.In_utility_trigger | FC.In_walk_run | FC.In_connector_turn
         | FC.In_connector_reply | FC.In_tool_run ->
             None)
@@ -134,7 +134,7 @@ let asked asks owner wanted =
 
 (* A panel's named outputs and its [out.all] have the same scope. *)
 let declared_here ~panels = function
-  | FC.Mod_fusion preset -> List.exists (FC.equal_slug preset) panels
+  | FC.Mod_panel preset -> List.exists (FC.equal_slug preset) panels
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
   | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
   | FC.Mod_addon _ | FC.Mod_utility _ | FC.Mod_walk _ -> true
@@ -169,7 +169,7 @@ let utility_id_of (addr : FC.module_addr) =
   match addr with
   | FC.Mod_utility utility_id -> Some (FC.slug_to_string utility_id)
   | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
+  | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_walk _ ->
       None
 
@@ -191,12 +191,12 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     (fun (utility_id, spec) ->
       Hashtbl.replace specs (FC.slug_to_string utility_id) spec)
     utilities;
-  let fusion_inputs = Hashtbl.create (List.length utilities) in
+  let panel_inputs = Hashtbl.create (List.length utilities) in
   List.iter (fun (uid, (spec : S.utility_spec)) ->
     match spec with
-    | `Fusion_seat {Patchbay_panel.role=Input; preset} ->
-        Hashtbl.add fusion_inputs (FC.slug_to_string preset) (FC.slug_to_string uid)
-    | `Fusion_seat {Patchbay_panel.role=(Panel _ | First_judge _ | Final_judge _ | Output); _}
+    | `Panel_seat {Patchbay_panel.role=Input; preset} ->
+        Hashtbl.add panel_inputs (FC.slug_to_string preset) (FC.slug_to_string uid)
+    | `Panel_seat {Patchbay_panel.role=(Panel _ | First_judge _ | Final_judge _ | Output); _}
     | `Gate _ | `Switch _ -> ()) utilities;
   let outgoing = Hashtbl.create (List.length cables) in
   let walk = Queue.create () in
@@ -217,7 +217,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     match spec with
     | `Gate condition ->
         Hashtbl.mem triggered utility_id && may_open (Some condition)
-    | `Fusion_seat _ | `Switch (_ : (string * S.cable_filter) list) ->
+    | `Panel_seat _ | `Switch (_ : (string * S.cable_filter) list) ->
         Hashtbl.mem triggered utility_id
   in
   let arrive_utility utility_id port =
@@ -227,7 +227,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
         (match port with
         | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
         | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
-        | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
+        | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_panel_deliberate
         | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_walk_run
         | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run -> ());
         if not (Hashtbl.mem fired utility_id) && passes_something utility_id spec then begin
@@ -240,10 +240,10 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
   let arrive (cable : S.cable) =
     match cable.to_jack.target with
     | FC.Mod_utility uid -> arrive_utility (FC.slug_to_string uid) cable.to_jack.port
-    | FC.Mod_fusion preset ->
-        if FC.equal_in_port cable.to_jack.port FC.In_fusion_deliberate then
+    | FC.Mod_panel preset ->
+        if FC.equal_in_port cable.to_jack.port FC.In_panel_deliberate then
           List.iter (fun uid -> arrive_utility uid FC.In_utility_trigger)
-            (Hashtbl.find_all fusion_inputs (FC.slug_to_string preset))
+            (Hashtbl.find_all panel_inputs (FC.slug_to_string preset))
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
     | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
     | FC.Mod_walk _ -> ()
@@ -277,7 +277,7 @@ let can_ring ~installed place =
       let walks =
         List.map (fun (walk : Patchbay_walks.walk) -> walk.id) patch.walks
       in
-      let panels = Patchbay_fusion_wiring.presets ~utilities:patch.utilities in
+      let panels = Patchbay_panel_wiring.presets ~utilities:patch.utilities in
       let asks = Asked (asks_around ~patch ~others) in
       let rings = rings ~installed ~kinds ~walks ~panels ~asks in
       let fired =

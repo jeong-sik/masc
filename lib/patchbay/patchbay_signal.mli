@@ -118,9 +118,9 @@ type trigger_fact =
       (** A Board post was written, a comment was added under one, a post
           got an upvote. A vote on a comment, a downvote, a reaction and an
           edit are no event. *)
-  | Fusion_settled
-  | Fusion_degraded
-      (** A deliberation a cable started at [fusion:<preset>.in.deliberate]
+  | Panel_settled
+  | Panel_degraded
+      (** A deliberation a cable started at [panel:<preset>.in.deliberate]
           ended: with a judge's synthesis, or without one. *)
   | Walk_ended of walk_ending
       (** A walk a cable started at [walk:<id>.in.run] ended. Its source is
@@ -254,7 +254,7 @@ val takes_member : cable -> string -> bool
     it goes to. *)
 
 type utility_spec =
-  [ `Fusion_seat of Patchbay_panel.t
+  [ `Panel_seat of Patchbay_panel.t
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]
@@ -265,7 +265,7 @@ val utility_kind_of_spec : utility_spec -> Patchbay_first_class.utility_kind
 
 val utility_out_ports : utility_spec -> Patchbay_first_class.out_port list
 (** The ports a utility passes things on from: [out.fire] of a Gate or a
-    Fusion seat, and [out.branch:<name>] for each branch of a Switch. *)
+    panel seat, and [out.branch:<name>] for each branch of a Switch. *)
 
 (** The two jacks a cable joins. A cable id names whichever cable holds it
     in its patch: an end can be moved under the same id, and a removed
@@ -323,7 +323,7 @@ val read_filter :
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
     referenced by an envelope (collision-free across [':'], ['@'], and ['|']).
-    It names the revision an Add-on action or a Fusion request was made for. *)
+    It names the revision an Add-on action or a panel request was made for. *)
 
 val patch_edges :
   patch_id:string -> cable list -> Patchbay_first_class.patch_edges

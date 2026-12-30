@@ -69,7 +69,7 @@ import {
 import './patchbay-stage.css'
 
 export interface PatchbayStageViewProps {
-  readonly fusionAvailable?: boolean
+  readonly panelAvailable?: boolean
   /** The patch on the rack, as the reader has edited it. */
   readonly patch: PatchbayPatch | null
   /** True when `patch` is no longer the document the server laid out. */
@@ -130,7 +130,7 @@ const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly not
   { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알립니다.' },
   { template: 'GROUP', note: '여러 Keeper의 묶음. 구성원 한 명이나 전체에게 보냅니다.' },
   { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알립니다.' },
-  { template: 'FUSION', note: '이 패치에 있는 패널과 심판에게 묻고 답을 받습니다.' },
+  { template: 'PANEL', note: '이 패치에 있는 패널과 심판에게 묻고 답을 받습니다.' },
   { template: 'ADDON', note: '설치한 Add-on · Webhook의 수신 이벤트를 받고, 외부 발신·실행을 맡깁니다.' },
   { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보냅니다.' },
   { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시킵니다.' },
@@ -142,7 +142,7 @@ const TEMPLATE_LABEL: Readonly<Record<DockTemplate, string>> = {
   KEEPER: 'Keeper',
   GROUP: '그룹',
   GOAL: '목표',
-  FUSION: '패널 심의',
+  PANEL: '패널 심의',
   TOOL: '도구',
   ADDON: 'Add-on',
   SCHEDULE: '예약',
@@ -704,7 +704,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           `}
           ${canConnect && drawerOpen && html`
             <div className="pb-stage-drawer" data-testid="pb-stage-templates" role="group" aria-label="꽂을 모듈 고르기">
-              ${MODULE_TEMPLATES.filter((entry) => entry.template !== 'FUSION' || props.fusionAvailable).map((entry) => html`
+              ${MODULE_TEMPLATES.filter((entry) => entry.template !== 'PANEL' || props.panelAvailable).map((entry) => html`
                 <button
                   key=${entry.template}
                   type="button"

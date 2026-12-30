@@ -26,10 +26,10 @@ interface Props {
 }
 
 function Quorum({ final, utilities, cables, editable, onChange }: Props & {
-  readonly final: Extract<ModelUtility, { kind: 'FUSION_FINAL' }>
+  readonly final: Extract<ModelUtility, { kind: 'PANEL_FINAL' }>
 }) {
   const note = useId()
-  const { total, connected } = panelAnswerCapacity(final.fusionPreset, utilities, cables)
+  const { total, connected } = panelAnswerCapacity(final.panelPreset, utilities, cables)
   const minimum = final.modelSeat.minAnswered
   const short = minimum > connected
   return html`
@@ -61,7 +61,7 @@ function seatControls(seat: ModelUtility, props: Props) {
   const problem = modelSeatProblem(seat, props.utilities)
   const change = (fields: Partial<PatchbayModelSeat>) => {
     const model = { ...seat.modelSeat, ...fields }
-    props.onChange(seat.kind === 'FUSION_FINAL'
+    props.onChange(seat.kind === 'PANEL_FINAL'
       ? { ...seat, modelSeat: { ...model, minAnswered: seat.modelSeat.minAnswered } }
       : { ...seat, modelSeat: model })
   }
@@ -71,22 +71,22 @@ function seatControls(seat: ModelUtility, props: Props) {
   }
   return html`
     <div className="pb-approval-options">
-      ${'fusionMember' in seat && html`
+      ${'panelMember' in seat && html`
         <label>자리 이름
-          <input type="text" className="pb-judge-id" value=${seat.fusionMember} required
-            aria-invalid=${problem?.field === 'fusionMember'}
+          <input type="text" className="pb-judge-id" value=${seat.panelMember} required
+            aria-invalid=${problem?.field === 'panelMember'}
             onInput=${(event: SyntheticEvent<HTMLInputElement>) =>
-              props.onChange({ ...seat, fusionMember: event.currentTarget.value })} />
+              props.onChange({ ...seat, panelMember: event.currentTarget.value })} />
         </label>
       `}
       <${OrderField} order=${order} onChange=${(next: string | null) => change({ order: next })} />
-      ${seat.kind === 'FUSION_FINAL' && html`<${Quorum} final=${seat} ...${props} />`}
+      ${seat.kind === 'PANEL_FINAL' && html`<${Quorum} final=${seat} ...${props} />`}
       <label><input type="checkbox" checked=${webTools}
         onChange=${(event: SyntheticEvent<HTMLInputElement>) => change({ webTools: event.currentTarget.checked })} />
         웹 검색과 읽기</label>
     </div>
     <${Instructions} value=${instructions}
-      placeholder=${seat.kind === 'FUSION_PANEL' ? '어떤 관점으로 답할지 적으세요.' : '어떤 기준으로 답을 모을지 적으세요.'}
+      placeholder=${seat.kind === 'PANEL_ANSWER' ? '어떤 관점으로 답할지 적으세요.' : '어떤 기준으로 답을 모을지 적으세요.'}
       onChange=${(next: string) => change({ instructions: next })} />
     <div className="pb-judge-new">
       <label>최대 출력 토큰 수
@@ -109,7 +109,7 @@ function seatSummary(seat: ModelUtility, props: Props) {
   return html`
     <div className="pb-judge-new">
       <span>${order === null ? '기본 모델 순서' : `모델 순서 ${orderLabel(order)}`}</span>
-      ${seat.kind === 'FUSION_FINAL' && html`<${Quorum} final=${seat} ...${props} />`}
+      ${seat.kind === 'PANEL_FINAL' && html`<${Quorum} final=${seat} ...${props} />`}
       ${webTools && html`<span>웹 검색과 읽기</span>`}
       ${maxOutputTokens !== null && html`<span>최대 ${maxOutputTokens}토큰</span>`}
       ${timeoutS !== null && html`<span>최대 ${timeoutS}초</span>`}
@@ -130,27 +130,27 @@ export function ModelSeats(props: Props) {
           ${seats.map((seat) => html`
             <div className="pb-approval-row" key=${seat.id} data-testid=${`pb-model-seat-${seat.id}`}>
               <div className="pb-approval-head">
-                <strong>${seat.fusionPreset} · ${utilityKindLabel(seat.kind)} ${'fusionMember' in seat && seat.fusionMember}</strong>
+                <strong>${seat.panelPreset} · ${utilityKindLabel(seat.kind)} ${'panelMember' in seat && seat.panelMember}</strong>
                 <span className="mono">${seat.id}</span>
-                ${props.editable && 'fusionMember' in seat && html`
+                ${props.editable && 'panelMember' in seat && html`
                   <button type="button" onKeyDown=${preventRepeatedEnter} onClick=${() => props.onRemove(seat.id)}>자리와 연결 삭제</button>
                 `}
               </div>
               ${props.editable ? seatControls(seat, props) : seatSummary(seat, props)}
             </div>
           `)}
-          ${props.editable && seats.filter((seat) => seat.kind === 'FUSION_FINAL').map(({ fusionPreset }) => html`
-            <div key=${fusionPreset} className="pb-approval-actions">
-              <strong>${fusionPreset}</strong>
-              <button type="button" data-testid=${`pb-add-panel-${fusionPreset}`}
-                onClick=${() => props.onAdd(fusionPreset, 'FUSION_PANEL')}>패널 추가</button>
-              <button type="button" data-testid=${`pb-add-judge-${fusionPreset}`}
-                onClick=${() => props.onAdd(fusionPreset, 'FUSION_JUDGE')}>1차 심판 추가</button>
+          ${props.editable && seats.filter((seat) => seat.kind === 'PANEL_FINAL').map(({ panelPreset }) => html`
+            <div key=${panelPreset} className="pb-approval-actions">
+              <strong>${panelPreset}</strong>
+              <button type="button" data-testid=${`pb-add-panel-${panelPreset}`}
+                onClick=${() => props.onAdd(panelPreset, 'PANEL_ANSWER')}>패널 추가</button>
+              <button type="button" data-testid=${`pb-add-judge-${panelPreset}`}
+                onClick=${() => props.onAdd(panelPreset, 'PANEL_JUDGE')}>1차 심판 추가</button>
               <span>새 자리에 지시문을 적고 선반에서 연결하세요.</span>
               <${ConfirmButton} className="pb-btn pb-btn--sm pb-btn--danger"
-                label=${`${fusionPreset} 패널 전체 삭제`}
-                question=${`초안에서 ${fusionPreset} 패널의 모든 자리와 패널 안팎의 연결을 삭제할까요?`}
-                onConfirm=${() => props.onRemovePanel(fusionPreset)}>패널 전체 삭제<//>
+                label=${`${panelPreset} 패널 전체 삭제`}
+                question=${`초안에서 ${panelPreset} 패널의 모든 자리와 패널 안팎의 연결을 삭제할까요?`}
+                onConfirm=${() => props.onRemovePanel(panelPreset)}>패널 전체 삭제<//>
             </div>
           `)}
         </div>

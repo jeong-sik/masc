@@ -498,7 +498,7 @@ let test_a_held_http_slot_keeps_the_http_order_of_a_mixed_lane () =
         let cli_calls = ref 0 in
         let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
           incr cli_calls;
-          Error (Masc.Fusion_official_client.Setup_failure "client unavailable")
+          Error (Masc.Official_client_oneshot.Setup_failure "client unavailable")
         in
         (match
            Exact_flow.execute

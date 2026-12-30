@@ -144,10 +144,10 @@ type dispatched_effect =
       cable_id : string;
       ends : Patchbay_signal.cable_ends;
     }
-  | Trigger_fusion_deliberate of {
+  | Trigger_panel_deliberate of {
       patch_id : string;
       authority : act_authority;
-      wiring : Patchbay_fusion_wiring.t;
+      wiring : Patchbay_panel_wiring.t;
       subject_key : string;
       envelope : Patchbay_signal.trigger_envelope;
       cable_id : string;
@@ -207,7 +207,7 @@ let addon_output (envelope : Patchbay_signal.trigger_envelope) =
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
   | Goal_criterion_reviewed | Verification_verdict _ | Addon_action_completed _
   | Schedule_tick _ | Group_all_idle | Board_post_published
-  | Board_comment_published | Board_upvoted | Fusion_settled | Fusion_degraded
+  | Board_comment_published | Board_upvoted | Panel_settled | Panel_degraded
   | Walk_ended _ | Check_ended _ | Connector_message _ | Connector_answer _
   | Owner_mentioned _ | Tool_input _ ->
       None
@@ -310,7 +310,7 @@ let merge_wake_effects (effects : dispatched_effect list) =
       | Passed_on _
       | Trigger_addon_refresh _
       | Trigger_addon_act _
-      | Trigger_fusion_deliberate _
+      | Trigger_panel_deliberate _
       | Trigger_patch_walk _ ->
           ())
     effects;
@@ -362,7 +362,7 @@ let merge_wake_effects (effects : dispatched_effect list) =
         | Passed_on _
         | Trigger_addon_refresh _
         | Trigger_addon_act _
-        | Trigger_fusion_deliberate _
+        | Trigger_panel_deliberate _
         | Trigger_patch_walk _ ) as other ->
           Some other)
     effects
@@ -460,7 +460,7 @@ type source_scope = Workspace_event | Walk_end | Panel_end
 
 let source_scope = function
   | Patchbay_first_class.Mod_walk _ -> Walk_end
-  | Patchbay_first_class.Mod_fusion _ -> Panel_end
+  | Patchbay_first_class.Mod_panel _ -> Panel_end
   | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
   | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
@@ -493,7 +493,7 @@ let onward_cables ~(patch : Patchbay_toml.patch_doc) cable_id =
           patch.cables
     | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
     | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
-    | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
+    | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_panel _
     | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
     | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _
     | Patchbay_first_class.Mod_walk _ ->
@@ -524,7 +524,7 @@ let effect_cables = function
   | Passed_on { cable_id; _ }
   | Trigger_addon_refresh { cable_id; _ }
   | Trigger_addon_act { cable_id; _ }
-  | Trigger_fusion_deliberate { cable_id; _ }
+  | Trigger_panel_deliberate { cable_id; _ }
   | Trigger_patch_walk { cable_id; _ } ->
       [ cable_id ]
 
@@ -667,7 +667,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
   let source_member = lazy (
     List.find_map (function
         | Patchbay_first_class.Mod_keeper name -> Some name
-        | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+        | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _
         | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
         | Mod_utility _ | Mod_walk _ -> None) heard_addrs)
   in
@@ -676,7 +676,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | Cable.Possible, Mod_group gid ->
         Option.map (fun name -> (gid, name)) (Lazy.force source_member)
     | (Heard | Silent), _
-    | Possible, (Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+    | Possible, (Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _
                 | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
                 | Mod_utility _ | Mod_walk _) -> None
   in
@@ -722,7 +722,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     | In_group_quorum required -> enough required
     | In_group_dispatch_one | In_group_broadcast -> enough 1
     | In_keeper_inbox | In_addon_refresh | In_addon_act _
-    | In_fusion_deliberate | In_utility_trigger | In_walk_run | In_connector_turn
+    | In_panel_deliberate | In_utility_trigger | In_walk_run | In_connector_turn
     | In_connector_reply | In_tool_run ->
         false
   in
@@ -740,7 +740,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
       cable.exclude_actor &&
       match cable.to_jack.target with
       | Patchbay_first_class.Mod_keeper name -> actor = Some name
-      | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+      | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _
       | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
       | Mod_utility _ | Mod_walk _ -> false
     in
@@ -781,8 +781,8 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
              List.exists (fun (branch, filter) ->
                Patchbay_signal.read_filter ~goal_links filter env <> Filter_stops
                && reaches path (Patchbay_first_class.Out_switch_branch branch)) branches
-         | Some (_, `Fusion_seat _) | None -> false)
-    | Mod_addon _ | Mod_fusion _ | Mod_walk _ -> Capacity.direct path
+         | Some (_, `Panel_seat _) | None -> false)
+    | Mod_addon _ | Mod_panel _ | Mod_walk _ -> Capacity.direct path
     | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_board _ | Mod_schedule _
     | Mod_tool _ -> false
   and could_leave path ~passed patch env utility port =
@@ -842,7 +842,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
-        | Patchbay_first_class.In_fusion_deliberate
+        | Patchbay_first_class.In_panel_deliberate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
@@ -893,7 +893,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               | In_group_quorum required -> [short required]
               | In_group_route_owner | In_group_dispatch_one | In_group_broadcast
               | In_keeper_inbox | In_addon_refresh | In_addon_act _
-              | In_fusion_deliberate | In_utility_trigger | In_walk_run
+              | In_panel_deliberate | In_utility_trigger | In_walk_run
               | In_connector_turn | In_connector_reply | In_tool_run ->
                   [no_member])
         | Roles.Absent -> [no_member]
@@ -927,7 +927,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
             | Patchbay_first_class.In_keeper_inbox
             | Patchbay_first_class.In_addon_refresh
             | Patchbay_first_class.In_addon_act _
-            | Patchbay_first_class.In_fusion_deliberate
+            | Patchbay_first_class.In_panel_deliberate
             | Patchbay_first_class.In_utility_trigger
             | Patchbay_first_class.In_walk_run
             | Patchbay_first_class.In_connector_turn
@@ -980,25 +980,25 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_route_owner
         | Patchbay_first_class.In_group_broadcast
         | Patchbay_first_class.In_group_quorum _
-        | Patchbay_first_class.In_fusion_deliberate
+        | Patchbay_first_class.In_panel_deliberate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
         | Patchbay_first_class.In_connector_reply
         | Patchbay_first_class.In_tool_run ->
             [])
-    | Patchbay_first_class.Mod_fusion preset -> (
+    | Patchbay_first_class.Mod_panel preset -> (
         match cable.to_jack.port with
-        | Patchbay_first_class.In_fusion_deliberate ->
+        | Patchbay_first_class.In_panel_deliberate ->
             if not (Patchbay_toml.has_operator_authority patch) then []
             else
               [
-                Trigger_fusion_deliberate
+                Trigger_panel_deliberate
                   {
                     patch_id = patch.id;
                     authority = Operator_declared;
                     wiring =
-                      Patchbay_fusion_wiring.of_patch
+                      Patchbay_panel_wiring.of_patch
                         ~utilities:patch.utilities ~cables:patch.cables ~preset;
                     subject_key = env.subject_key;
                     envelope = env;
@@ -1022,7 +1022,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
     (* A Gate or a Switch delivers nothing itself. It passes the same event
        on to the cables that leave it in the same patch, each with its own
        filter and gate, and the cable into it says that the event went on, or
-       why it did not. A utility is passed once on a way. A Fusion seat only
+       why it did not. A utility is passed once on a way. A panel seat only
        declares a preset's wiring and passes nothing on. *)
     | Patchbay_first_class.Mod_utility utility -> (
         match cable.to_jack.port with
@@ -1131,7 +1131,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                       readings
               | Some
                   ( (_ : Patchbay_first_class.slug),
-                    `Fusion_seat (_ : Patchbay_panel.t) )
+                    `Panel_seat (_ : Patchbay_panel.t) )
               | None ->
                   [])
         | Patchbay_first_class.In_keeper_inbox
@@ -1141,7 +1141,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
-        | Patchbay_first_class.In_fusion_deliberate
+        | Patchbay_first_class.In_panel_deliberate
         | Patchbay_first_class.In_walk_run
         | Patchbay_first_class.In_connector_turn
         | Patchbay_first_class.In_connector_reply
@@ -1181,7 +1181,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         | Patchbay_first_class.In_group_quorum _
         | Patchbay_first_class.In_addon_refresh
         | Patchbay_first_class.In_addon_act _
-        | Patchbay_first_class.In_fusion_deliberate
+        | Patchbay_first_class.In_panel_deliberate
         | Patchbay_first_class.In_utility_trigger
         | Patchbay_first_class.In_connector_turn
         | Patchbay_first_class.In_connector_reply
@@ -1236,7 +1236,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
             Patchbay_signal.heard_at envelope ~groups_of_keeper:(fun name ->
               if source_unread gid name then [gid] else [])
             |> List.exists matches
-        | Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+        | Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_panel _
         | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _
         | Mod_utility _ | Mod_walk _ -> false)
   in
@@ -1374,7 +1374,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               | Withheld_gate_unread _
               | Withheld_gate_shut _
               | Passed_on _
-              | Trigger_fusion_deliberate _ ) as effect_ ->
+              | Trigger_panel_deliberate _ ) as effect_ ->
                 effect_)
           effects
   in

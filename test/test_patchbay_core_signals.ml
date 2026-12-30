@@ -789,8 +789,8 @@ let fact_samples : Patchbay_signal.trigger_fact list =
       Board_post_published;
       Board_comment_published;
       Board_upvoted;
-      Fusion_settled;
-      Fusion_degraded;
+      Panel_settled;
+      Panel_degraded;
       Walk_ended Walk_answered;
       Walk_ended (Walk_blocked Patch_walk_laws.Secret);
       Walk_ended (Walk_failed Patch_walk_laws.Walk_error);
@@ -838,8 +838,8 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Board_post_published -> 15
   | Patchbay_signal.Board_comment_published -> 16
   | Patchbay_signal.Board_upvoted -> 17
-  | Patchbay_signal.Fusion_settled -> 18
-  | Patchbay_signal.Fusion_degraded -> 19
+  | Patchbay_signal.Panel_settled -> 18
+  | Patchbay_signal.Panel_degraded -> 19
   | Patchbay_signal.Walk_ended _ -> 20
   | Patchbay_signal.Check_ended _ -> 21
   | Patchbay_signal.Connector_message _ -> 22

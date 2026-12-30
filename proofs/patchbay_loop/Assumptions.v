@@ -9,7 +9,7 @@ Print Assumptions a_module_end_passes_only_its_own_pointer.
 Print Assumptions only_a_group_hears_all_idle.
 Print Assumptions carry_starts_no_turn_and_a_module_reads_no_wake.
 Print Assumptions follows_exactly.
-Print Assumptions a_turn_end_asks_no_fusion.
+Print Assumptions a_turn_end_asks_no_panel.
 Print Assumptions only_the_actor_of_a_turn_end_is_left_out.
 Print Assumptions continues_exactly.
 Print Assumptions reached_from_sound.

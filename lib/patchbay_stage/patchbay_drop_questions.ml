@@ -83,17 +83,17 @@ let template_identity_questions (ctx : Patchbay_drop_board.patch_context) (tpl :
               { placeholder = "*"; suggestions = "*" :: ctx.Patchbay_drop_board.known_goals };
         };
       ]
-  | Patchbay_drop_board.Tpl_fusion ->
+  | Patchbay_drop_board.Tpl_panel ->
       [
         {
-          Patchbay_drop_intake.field_id = "fusion_id";
+          Patchbay_drop_intake.field_id = "panel_id";
           prompt_ko = "이 패치에서 사용할 패널 이름";
           required = true;
           kind =
             Patchbay_drop_intake.Q_slug
               {
                 placeholder = "trio";
-                suggestions = List.map FC.slug_to_string ctx.Patchbay_drop_board.known_fusions;
+                suggestions = List.map FC.slug_to_string ctx.Patchbay_drop_board.known_panels;
               };
         };
       ]
@@ -338,10 +338,10 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context)
       let base = template_identity_questions ctx tpl in
       let extra =
         match tpl with
-        | Patchbay_drop_board.Tpl_fusion when not ctx.Patchbay_drop_board.operator_authority ->
+        | Patchbay_drop_board.Tpl_panel when not ctx.Patchbay_drop_board.operator_authority ->
             [
               operator_auth_question ~required:true
-                ~detail:"fusion.in.deliberate";
+                ~detail:"panel.in.deliberate";
             ]
         | Patchbay_drop_board.Tpl_group ->
             [
@@ -412,7 +412,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context)
               };
             ]
             @ auth_q
-        | Patchbay_drop_board.Tpl_fusion
+        | Patchbay_drop_board.Tpl_panel
         | Patchbay_drop_board.Tpl_keeper
         | Patchbay_drop_board.Tpl_goal
         | Patchbay_drop_board.Tpl_board

@@ -456,13 +456,13 @@
   masc.embedded_config
   masc.embedded_browser_addon
   masc.embedded_carried_addons
-  masc.fusion_core
+  masc.panel_core
   masc.patchbay
   masc.patchbay_loop_laws
   masc.patchbay_causes
   masc.patchbay_task_input
   masc.patchbay_addon
-  masc.patchbay_fusion
+  masc.patchbay_panel_evidence
   masc.patchbay_stage
   masc.patch_walk_laws
   masc.patch_walk_store

@@ -238,7 +238,7 @@ let acp (error : Runtime_acp_error.error) : 'rejection Outcome.unanswered =
   | Rpc_error { refusal = None; _ } | Host_turn_failed { refusal = None; _ }
   | Protocol_error _ | Timeout _ | Process_exited _ | Client_closed -> Silent Lost
 
-let client (bodies : 'rejection bodies) (failure : Fusion_official_client.failure)
+let client (bodies : 'rejection bodies) (failure : Official_client_oneshot.failure)
   : 'rejection Outcome.unanswered
   =
   match failure with

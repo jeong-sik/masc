@@ -104,7 +104,7 @@ function downstreamCablesFromTarget(
       return leavingBy('utility_fire')
     }
 
-    if ('fusionPreset' in util) {
+    if ('panelPreset' in util) {
       return leavingBy('utility_fire')
     }
 

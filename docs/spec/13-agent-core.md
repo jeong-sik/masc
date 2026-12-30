@@ -22,13 +22,13 @@ Dune library dependencies and run the package behavior suite through
 
 ```text
 Keeper turn -> Runtime_agent.run_blocks -> Agent_core.Agent
-Fusion      -> Runtime_agent.build -> Agent_core.Async_agent
+Panel       -> Runtime_agent.build -> Agent_core.Async_agent
 ```
 
 - `Runtime_agent` owns MASC runtime configuration, checkpoint attachment, and
   the Keeper execution boundary, including lifecycle projection, content
   admission, checkpoint resume, and terminal recording.
-- Fusion builds with the same runtime configuration owner, then executes its
+- The panel builds with the same runtime configuration owner, then executes its
   typed panel through `Agent_core.Async_agent` inside `Masc_agent_core_bridge.run_safe`.
 - `Agent_core.Agent` owns agent construction, tool turns, provider requests,
   typed responses, usage, and typed failures. It preserves OpenAI Responses

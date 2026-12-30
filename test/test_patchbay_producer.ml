@@ -172,9 +172,9 @@ let producers : P.t list =
       [ Some (slug "b"); None ]
   @ List.map
       (fun ending ->
-        P.Fusion_finished
+        P.Panel_finished
           {
-            event_id = "ev-fusion";
+            event_id = "ev-panel";
             preset = slug "f";
             subject_key = "task-1";
             ending;
@@ -196,7 +196,7 @@ let modules =
     FC.Mod_goal (FC.Specific_goal "g1");
     FC.Mod_tasks;
     FC.Mod_verifier;
-    FC.Mod_fusion (slug "f");
+    FC.Mod_panel (slug "f");
     FC.Mod_board FC.All_boards;
     FC.Mod_board (FC.Sub_board (slug "b"));
     FC.Mod_schedule "s";
@@ -232,8 +232,8 @@ let ports =
       Out_goal_paused;
       Out_goal_dropped;
       Out_goal_criterion_reviewed;
-      Out_fusion_settled;
-      Out_fusion_degraded;
+      Out_panel_settled;
+      Out_panel_degraded;
       Out_board_post_published;
       Out_board_comment_published;
       Out_board_upvoted;
@@ -311,7 +311,7 @@ let rung_by producer =
   let envelope = P.envelope producer in
   let step =
     match envelope.source with
-    | FC.Mod_fusion _ -> Patchbay_engine.step_panel_end ~patch_id:patch.id
+    | FC.Mod_panel _ -> Patchbay_engine.step_panel_end ~patch_id:patch.id
     | FC.Mod_walk _ ->
         Patchbay_engine.step_walk_end ~patch_id:patch.id
           ~cable_ids:(Patchbay_engine.walk_end_cables ~patch envelope)
@@ -340,7 +340,7 @@ let rung_by producer =
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
-      | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
+      | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
           Alcotest.fail "a cable into a Keeper inbox only wakes the Keeper")
     effects
 
@@ -633,7 +633,7 @@ let routed_through (doc : Patchbay_toml.patch_doc) producer =
       | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
-      | Patchbay_engine.Trigger_fusion_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
+      | Patchbay_engine.Trigger_panel_deliberate _ | Patchbay_engine.Trigger_patch_walk _ ->
           Alcotest.fail "a cable into a Keeper inbox wakes it or is withheld")
     effects
 

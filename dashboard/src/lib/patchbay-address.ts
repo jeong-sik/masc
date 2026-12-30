@@ -24,7 +24,7 @@ export type ParsedModuleAddr =
   | { readonly kind: 'domain'; readonly source: 'board'; readonly subBoard?: string }
   | { readonly kind: 'utility'; readonly id: string }
   | { readonly kind: 'tool'; readonly name: string }
-  | { readonly kind: 'fusion'; readonly id: string }
+  | { readonly kind: 'panel'; readonly id: string }
   | { readonly kind: 'schedule'; readonly id: string }
   /** A walk the patch declares in `[[walks]]`. Like a utility, the id is the patch's own. */
   | { readonly kind: 'walk'; readonly id: string }
@@ -84,8 +84,8 @@ export function parseModuleAddr(raw: string): ParsedModuleAddr | null {
     case 'keeper':
       return rest === '.' || rest === '..' || /[ \t\r\n/]/.test(rest)
         ? null : { kind: 'keeper', name: rest }
-    case 'fusion':
-      return validatePatchSlug(rest) ? { kind: 'fusion', id: rest } : null
+    case 'panel':
+      return validatePatchSlug(rest) ? { kind: 'panel', id: rest } : null
     case 'group':
       return validatePatchSlug(rest) ? { kind: 'group', id: rest } : null
     case 'goal':
@@ -122,8 +122,8 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
       return `group:${addr.id}`
     case 'goal':
       return `goal:${addr.id}`
-    case 'fusion':
-      return `fusion:${addr.id}`
+    case 'panel':
+      return `panel:${addr.id}`
     case 'addon':
       return `addon:${addonComponent(addr.runId)}/${addonComponent(addr.installationId)}`
     case 'domain':

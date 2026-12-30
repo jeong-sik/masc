@@ -102,7 +102,7 @@ let passage_line_keeper (line : Patchbay_passage.t) =
       Some name
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
-  | Patchbay_passage.Fusion _
+  | Patchbay_passage.Panel _
   | Patchbay_passage.Walk _
   | Patchbay_passage.Cable_end _ ->
       None
@@ -130,8 +130,8 @@ let passage_line_channel (line : Patchbay_passage.t) =
   | Patchbay_signal.Board_post_published
   | Patchbay_signal.Board_comment_published
   | Patchbay_signal.Board_upvoted
-  | Patchbay_signal.Fusion_settled
-  | Patchbay_signal.Fusion_degraded
+  | Patchbay_signal.Panel_settled
+  | Patchbay_signal.Panel_degraded
   | Patchbay_signal.Walk_ended _
   | Patchbay_signal.Check_ended _
   | Patchbay_signal.Connector_message _

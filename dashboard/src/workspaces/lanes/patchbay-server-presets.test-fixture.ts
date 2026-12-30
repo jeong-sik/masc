@@ -20,14 +20,14 @@ for template_id, path in sorted(files):
         row = dict(id=utility['id'], kind=utility['kind'].upper(),
             gate=utility.get('gate'), branches=utility.get('branches', []))
         if 'preset' in utility:
-            row['fusionPreset'] = utility['preset']
+            row['panelPreset'] = utility['preset']
         if 'seat' in utility:
-            row['fusionMember'] = utility['seat']
-        if utility['kind'] in ('fusion_panel', 'fusion_judge', 'fusion_final'):
+            row['panelMember'] = utility['seat']
+        if utility['kind'] in ('panel_answer', 'panel_judge', 'panel_final'):
             row['modelSeat'] = dict(order=utility.get('order'), instructions=utility['instructions'],
                 webTools=utility.get('web_tools', False), maxOutputTokens=utility.get('max_output_tokens'),
                 timeoutS=utility.get('timeout_s'))
-            if utility['kind'] == 'fusion_final':
+            if utility['kind'] == 'panel_final':
                 row['modelSeat']['minAnswered'] = utility.get('min_answered', 1)
         utilities.append(row)
     walks = [dict(id=w['id'], keeper=w['keeper'], tools=w.get('tools', []),

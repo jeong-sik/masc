@@ -617,7 +617,7 @@ let claude_error_to_core_error ?response_clock ?account = function
    refusing the turn before dispatch: [Attempt_rejected]. The walk moves to
    the next candidate ([Keeper_turn_driver_try_runtime.attempt_rejected_should_try_next]),
    the prompt writer has never been entered, and no standing evidence outlives the turn
-   (#47787). Fusion makes the same split with [Claude_admission_failure].
+   (#47787). [Official_client_oneshot] makes the same split with [Claude_admission_failure].
    A CLI that reports it is not logged in keeps its typed credential class
    ([AuthError]), and an invalid binding configuration keeps
    [Config_mismatch]. *)

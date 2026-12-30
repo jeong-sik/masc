@@ -208,7 +208,7 @@
 (include stanzas/test_keeper_artifact_search.inc)
 (include stanzas/test_keeper_artifact_filter_run.inc)
 (include stanzas/test_structured_response_evidence.inc)
-(include stanzas/test_fusion_judge_response_evidence_walk.inc)
+(include stanzas/test_panel_judge_response_evidence_walk.inc)
 (include stanzas/test_keeper_trust_disposition.inc)
 (include stanzas/test_play_room.inc)
 (include stanzas/test_server_play_room_events.inc)
@@ -1540,7 +1540,7 @@
 (test
  (name test_keeper_structured_output_schema)
  (modules test_keeper_structured_output_schema)
- (libraries alcotest masc_test_deps masc.fusion_core))
+ (libraries alcotest masc_test_deps masc.panel_core))
 
 ; Board-unavailable-result: keeper_world_observation_board_signal's
 ; Board_unavailable exception -> (_, board_unavailable) result conversion.
@@ -1579,54 +1579,54 @@
  (modules test_keeper_hitl_replay_delivery)
  (libraries masc_test_deps))
 
-; Fusion AGENT_CORE failure-detail tests need Fusion_types constructors from
-; masc.fusion_core, which is intentionally not re-exported via masc.
+; panel AGENT_CORE failure-detail tests need Panel_types constructors from
+; masc.panel_core, which is intentionally not re-exported via masc.
 
 (test
- (name test_fusion_agent_core_error_detail)
- (modules test_fusion_agent_core_error_detail)
- (libraries masc_test_deps masc.fusion_core))
+ (name test_panel_agent_core_error_detail)
+ (modules test_panel_agent_core_error_detail)
+ (libraries masc_test_deps masc.panel_core))
 
-; 적대 리뷰 #22087 §1 — Fusion_judge.attach_usage가 파싱 실패 시에도 심판 usage를
+; 적대 리뷰 #22087 §1 — Panel_judge.attach_usage가 파싱 실패 시에도 심판 usage를
 ; 보존함을 핀한다.
 
 (test
- (name test_fusion_judge_usage)
- (modules test_fusion_judge_usage)
- (libraries masc_test_deps masc.fusion_core))
+ (name test_panel_judge_usage)
+ (modules test_panel_judge_usage)
+ (libraries masc_test_deps masc.panel_core))
 
 ; Panel routing for official-client runtimes. Needs the full masc library
-; (not just fusion_core) because the predicate reads Runtime/Runtime_execution.
+; (not just panel_core) because the predicate reads Runtime/Runtime_execution.
 
 (test
- (name test_fusion_preset_deadline)
- (modules test_fusion_preset_deadline)
+ (name test_panel_preset_deadline)
+ (modules test_panel_preset_deadline)
  (deps
   (source_tree %{workspace_root}/config/prompts))
  (libraries
   masc_test_deps
   masc
   masc.runtime
-  masc.fusion_core
+  masc.panel_core
   masc.masc_eio_context
   eio_main))
 
 (test
- (name test_fusion_official_client_panel)
- (modules test_fusion_official_client_panel)
+ (name test_official_client_oneshot)
+ (modules test_official_client_oneshot)
  (deps
   (source_tree %{workspace_root}/config/prompts))
  (libraries
   masc_test_deps
   masc
   masc.runtime
-  masc.fusion_core
+  masc.panel_core
   masc.masc_eio_context
   eio_main))
 
 (rule
- (alias runtest-test_fusion_claude_effort_authority)
- (action (run %{exe:test_fusion_official_client_panel.exe} test "Claude native effort authority")))
+ (alias runtest-test_panel_claude_effort_authority)
+ (action (run %{exe:test_official_client_oneshot.exe} test "Claude native effort authority")))
 
 (test
  (name test_runtime_verification_acp)
@@ -1638,7 +1638,7 @@
  (alias runtest-test_claude_probe_effort_authority)
  (action (run %{exe:test_runtime_verification.exe} test "Claude native effort authority")))
 
-; RFC-0284 — Fusion deliberation OTel metrics: label wiring + counter emission.
+; RFC-0284 — panel deliberation OTel metrics: label wiring + counter emission.
 
 ; The per-slot CLI one-shot executor:
 ; schema sentence parity with Agent Core, strict JSON parse, ordered walk.
@@ -1662,7 +1662,7 @@
  (libraries
   masc_test_deps
   masc
-  masc.fusion_core
+  masc.panel_core
   masc.runtime
   masc.masc_eio_context
   agent_core
@@ -3385,7 +3385,7 @@
  (libraries
   masc_test_deps
   masc.failure_progress_laws
-  masc.fusion_core
+  masc.panel_core
   masc.goal_measure
   masc.patchbay
   masc.patchbay_stage
@@ -5797,7 +5797,7 @@
  (modules
    test_patchbay_runtime
    test_patchbay_runtime_fixture
-   test_patchbay_runtime_fusion
+   test_patchbay_runtime_panel
    test_patchbay_runtime_kept_rows
    test_patchbay_runtime_passage
    test_patchbay_runtime_restart
@@ -5808,10 +5808,10 @@
  (libraries
   masc_test_deps
   masc.failure_progress_laws
-  masc.fusion_core
+  masc.panel_core
   masc.patch_walk_laws
   masc.patchbay
-  masc.patchbay_fusion
+  masc.patchbay_panel_evidence
   masc.patchbay_stage
   masc.patchbay_task_input
   masc_schedule))

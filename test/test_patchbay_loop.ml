@@ -69,7 +69,7 @@ let read_patch ?(id = "row") ?(operator_authority = false) ?(declarations = "") 
 let keeper_of_addr = function
   | FC.Mod_keeper name -> Some name
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
@@ -309,25 +309,25 @@ let panel_declarations =
   {|
 [[utilities]]
 id = "question"
-kind = "fusion_input"
+kind = "panel_input"
 preset = "r"
 
 [[utilities]]
 id = "speaker"
-kind = "fusion_panel"
+kind = "panel_answer"
 preset = "r"
 seat = "expert"
 instructions = "Answer the question."
 
 [[utilities]]
 id = "judge"
-kind = "fusion_final"
+kind = "panel_final"
 preset = "r"
 instructions = "Assess the answer."
 
 [[utilities]]
 id = "answer"
-kind = "fusion_output"
+kind = "panel_output"
 preset = "r"
 
 [[cables]]
@@ -346,12 +346,12 @@ from = "utility:judge.out.fire"
 to = "utility:answer.in.trigger"
 |}
 
-(* Through an add-on's action, its new reading and a Fusion. An action's
+(* Through an add-on's action, its new reading and a panel. An action's
    completion and the output it committed follow the action, the output a
-   new reading changed follows the reading, and a Fusion's end follows its
-   deliberation; a turn's end carries no pointer for a Fusion to deliberate
+   new reading changed follows the reading, and a panel's end follows its
+   deliberation; a turn's end carries no pointer for a panel to deliberate
    on. *)
-let test_through_addons_and_fusions () =
+let test_through_addons_and_panels () =
   let go = "addon:ops/x.in.act:go" in
   let went = "addon:ops/x.out.action_completed:go" in
   let a_ended = "keeper:a.out.turn_closed" in
@@ -458,61 +458,61 @@ let test_through_addons_and_fusions () =
     ];
   check_rows ~operator_authority:true ~declarations:panel_declarations
     [
-      ( "go, its completion asks a Fusion, settled wakes a",
+      ( "go, its completion asks a panel, settled wakes a",
         [
           cable a_ended go;
-          cable went "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" a;
+          cable went "panel:r.in.deliberate";
+          cable "panel:r.out.settled" a;
         ],
         Refused,
         Refused );
-      ( "go, its output asks a Fusion, degraded wakes a",
+      ( "go, its output asks a panel, degraded wakes a",
         [
           cable a_ended go;
-          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
-          cable "fusion:r.out.degraded" a;
+          cable "addon:ops/x.out.y" "panel:r.in.deliberate";
+          cable "panel:r.out.degraded" a;
         ],
         Refused,
         Refused );
-      ( "a refresh, its output asks a Fusion, settled wakes a",
+      ( "a refresh, its output asks a panel, settled wakes a",
         [
           cable a_ended "addon:ops/x.in.refresh";
-          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" a;
+          cable "addon:ops/x.out.y" "panel:r.in.deliberate";
+          cable "panel:r.out.settled" a;
         ],
         Refused,
         Refused );
-      ( "a's turn_closed to a Fusion, settled wakes a",
-        [ cable a_ended "fusion:r.in.deliberate"; cable "fusion:r.out.settled" a ],
+      ( "a's turn_closed to a panel, settled wakes a",
+        [ cable a_ended "panel:r.in.deliberate"; cable "panel:r.out.settled" a ],
         Saved,
         Saved );
-      ( "a's turn_closed to a Fusion, degraded and out.all wake a",
+      ( "a's turn_closed to a panel, degraded and out.all wake a",
         [
-          cable a_ended "fusion:r.in.deliberate";
-          cable "fusion:r.out.degraded" a;
-          cable "fusion:r.out.all" a;
+          cable a_ended "panel:r.in.deliberate";
+          cable "panel:r.out.degraded" a;
+          cable "panel:r.out.all" a;
         ],
         Saved,
         Saved );
-      ( "a's turn_closed to a Fusion, settled wakes b, b's turn_closed wakes a",
+      ( "a's turn_closed to a panel, settled wakes b, b's turn_closed wakes a",
         [
-          cable a_ended "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" "keeper:b.in.inbox";
+          cable a_ended "panel:r.in.deliberate";
+          cable "panel:r.out.settled" "keeper:b.in.inbox";
           cable "keeper:b.out.turn_closed" a;
         ],
         Saved,
         Saved );
-      ( "a's out.all to a Fusion, settled wakes a",
+      ( "a's out.all to a panel, settled wakes a",
         [
-          cable "keeper:a.out.all" "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" a;
+          cable "keeper:a.out.all" "panel:r.in.deliberate";
+          cable "panel:r.out.settled" a;
         ],
         Saved,
         Saved );
-      ( "the group's out.all to a Fusion, settled goes to the group",
+      ( "the group's out.all to a panel, settled goes to the group",
         [
-          cable "group:g.out.all" "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" "group:g.in.broadcast";
+          cable "group:g.out.all" "panel:r.in.deliberate";
+          cable "panel:r.out.settled" "group:g.in.broadcast";
         ],
         Saved,
         Saved );
@@ -647,7 +647,7 @@ let routed ?operator_authority ?receiver ~rosters cables moment =
        | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
        | E.Withheld_delivery_unread _ | E.Withheld_no_member _ | E.Withheld_quorum_short _
        | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
-       | E.Trigger_fusion_deliberate _ | E.Trigger_patch_walk _ ->
+       | E.Trigger_panel_deliberate _ | E.Trigger_patch_walk _ ->
            None)
   |> List.sort String.compare
 
@@ -863,7 +863,7 @@ let test_walk_scope_and_return () =
   in
   check "open relay" true [relay true S.Filter_any];
   check "closed relay" false [relay false S.Filter_any];
-  check "filter after relay" false [relay true (S.Filter_has_ref FC.Fusion_run_ref)];
+  check "filter after relay" false [relay true (S.Filter_has_ref FC.Panel_run_ref)];
   let switch filter =
     let selector = port (FC.validate_slug "route") in
     let incoming = wire "branch" "walk:inspect.out.failed" "utility:route.in.trigger" in
@@ -873,17 +873,17 @@ let test_walk_scope_and_return () =
   in
   check "switch accepts the failure" true [switch S.Filter_any];
   check "switch expects an absent reference" false [switch (S.Filter_has_ref FC.Task_ref)];
-  let into_fusion = wire "judge" "walk:inspect.out.answered" "fusion:f.in.deliberate" in
-  let judged = wire "judged" "fusion:f.out.settled" "keeper:a.in.inbox" in
-  check "the answer starts a Fusion that wakes the Keeper" true
-    [patch "p" [start; call; into_fusion; judged]];
+  let into_panel = wire "judge" "walk:inspect.out.answered" "panel:f.in.deliberate" in
+  let judged = wire "judged" "panel:f.out.settled" "keeper:a.in.inbox" in
+  check "the answer starts a panel that wakes the Keeper" true
+    [patch "p" [start; call; into_panel; judged]];
   check "the panel result cannot return through another patch" false
-    [patch "p" [start; call; into_fusion]; patch "q" [judged]];
-  let independent = wire "other" "addon:ops/y.out.action_completed:go" "fusion:f.in.deliberate" in
+    [patch "p" [start; call; into_panel]; patch "q" [judged]];
+  let independent = wire "other" "addon:ops/y.out.action_completed:go" "panel:f.in.deliberate" in
   check "two independently triggered panels with the same name" false
-    [patch "p" [start; call; into_fusion]; patch "q" [independent; judged]];
+    [patch "p" [start; call; into_panel]; patch "q" [independent; judged]];
   check "a shared action can still run another patch's panel" true
-    [patch "p" [start]; patch "q" [call; into_fusion; judged]];
+    [patch "p" [start]; patch "q" [call; into_panel; judged]];
   check "the answer starts another walk that wakes the Keeper" true
     [patch "p" [start; call;
        wire "next" "walk:inspect.out.answered" "walk:review.in.run";
@@ -909,8 +909,8 @@ let () =
             test_wake_filter_and_exclude_actor;
           Alcotest.test_case "a loop runs through the named members" `Quick
             test_a_loop_runs_through_the_named_members;
-          Alcotest.test_case "through add-ons and Fusions" `Quick
-            test_through_addons_and_fusions;
+          Alcotest.test_case "through add-ons and panels" `Quick
+            test_through_addons_and_panels;
           Alcotest.test_case "the patch that closes a loop is refused" `Quick
             test_saving_refuses_the_patch_that_closes_a_loop;
         ] );

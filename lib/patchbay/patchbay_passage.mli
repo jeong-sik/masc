@@ -13,8 +13,8 @@ type receiver =
       installation_id : string;
       action_id : string;
     }
-  | Fusion of { preset : Patchbay_first_class.slug }
-      (** A deliberation of the Fusion preset. *)
+  | Panel of { preset : Patchbay_first_class.slug }
+      (** A deliberation of the panel preset. *)
   | Walk of { walk_id : Patchbay_first_class.slug }
       (** A run of the walk the line's patch declares. *)
   | Connector_turn of { keeper : string }
@@ -88,7 +88,7 @@ val not_delivered_to_string : not_delivered -> string
 type outcome =
   | Delivered of { row_id : string option }
       (** The receiver took it. [row_id] is the Keeper queue row, the
-          add-on act request or the Fusion run, and for a connector turn or a
+          add-on act request or the panel run, and for a connector turn or a
           connector reply the operation of the chat queue. A reply of a woken
           turn or of a channel fork names that turn or fork instead. Whether
           Slack or Discord then took the reply is theirs to say. A tool call

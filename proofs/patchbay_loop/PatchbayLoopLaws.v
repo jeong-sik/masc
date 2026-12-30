@@ -31,13 +31,13 @@ Import ListNotations.
 
 (** * What a cable hears and what its delivery starts *)
 
-(** The module a cable leaves. A Keeper, group, add-on, Fusion or
+(** The module a cable leaves. A Keeper, group, add-on, panel or
     named walk can make an event that follows work with nobody choosing it. *)
 Inductive owner_kind :=
 | OK_Keeper
 | OK_Group
 | OK_Addon
-| OK_Fusion
+| OK_Panel
 | OK_Walk
 | OK_Other.
 
@@ -49,18 +49,18 @@ Inductive out_kind :=
 | OP_All_idle
 | OP_Action_completed
 | OP_Addon_output
-| OP_Fusion_settled
-| OP_Fusion_degraded
+| OP_Panel_settled
+| OP_Panel_degraded
 | OP_Walk_end
 | OP_Other.
 
-(** The cable's [when] filter. [FL_Addon_output_ref], [FL_Fusion_run_ref]
+(** The cable's [when] filter. [FL_Addon_output_ref], [FL_Panel_run_ref]
     and [FL_Walk_result_ref] ask for the pointer that an add-on's event, a
-    Fusion's end and a walk's answer carry. *)
+    panel's end and a walk's answer carry. *)
 Inductive filter_kind :=
 | FL_None
 | FL_Addon_output_ref
-| FL_Fusion_run_ref
+| FL_Panel_run_ref
 | FL_Walk_result_ref
 | FL_Other.
 
@@ -75,12 +75,12 @@ Inductive heard :=
 | H_Turn_end_and_all_idle
 | H_Action_end
 | H_Addon_work_end
-| H_Fusion_end
+| H_Panel_end
 | H_Walk_end.
 
 (** A turn's end and a group falling idle carry no pointer, so a filtered
     cable does not hear them. An add-on's event carries one [addon_output]
-    pointer and a Fusion's end one [fusion_run] pointer; a filter that asks
+    pointer and a panel's end one [panel_run] pointer; a filter that asks
     for any other pointer stops them. *)
 Definition hears (o : owner_kind) (p : out_kind) (f : filter_kind) : heard :=
   match o with
@@ -114,11 +114,11 @@ Definition hears (o : owner_kind) (p : out_kind) (f : filter_kind) : heard :=
           end
       | _ => H_Nothing
       end
-  | OK_Fusion =>
+  | OK_Panel =>
       match f with
-      | FL_None | FL_Fusion_run_ref =>
+      | FL_None | FL_Panel_run_ref =>
           match p with
-          | OP_Fusion_settled | OP_Fusion_degraded | OP_All => H_Fusion_end
+          | OP_Panel_settled | OP_Panel_degraded | OP_All => H_Panel_end
           | _ => H_Nothing
           end
       | _ => H_Nothing
@@ -143,7 +143,7 @@ Inductive in_kind :=
 | IP_Group
 | IP_Addon_act
 | IP_Addon_refresh
-| IP_Fusion_deliberate
+| IP_Panel_deliberate
 | IP_Walk_run.
 
 Inductive wake_kind :=
@@ -174,7 +174,7 @@ Definition starts (i : in_kind) (w : wake_kind) : started :=
       end
   | IP_Addon_act => S_Action
   | IP_Addon_refresh => S_Refresh
-  | IP_Fusion_deliberate => S_Deliberation
+  | IP_Panel_deliberate => S_Deliberation
   | IP_Walk_run => S_Walk
   end.
 
@@ -189,7 +189,7 @@ Inductive work :=
 (** Whether what the cable hears follows the end of [w]. [same_action] says
     that the port names the action that ended; a new reading completes no
     action. Whether the cable leaves the Keeper, a group of the Keeper, the
-    add-on or the Fusion that did the work is decided outside. *)
+    add-on or the panel that did the work is decided outside. *)
 Definition follows (w : work) (h : heard) (same_action : bool) : bool :=
   match w with
   | W_Turn =>
@@ -210,7 +210,7 @@ Definition follows (w : work) (h : heard) (same_action : bool) : bool :=
       end
   | W_Deliberation =>
       match h with
-      | H_Fusion_end => true
+      | H_Panel_end => true
       | _ => false
       end
   | W_Walk =>
@@ -263,14 +263,14 @@ Qed.
 
 Theorem a_module_end_passes_only_its_own_pointer :
   forall p,
-    hears OK_Addon p FL_Fusion_run_ref = H_Nothing /\
+    hears OK_Addon p FL_Panel_run_ref = H_Nothing /\
     hears OK_Addon p FL_Other = H_Nothing /\
     hears OK_Addon p FL_Walk_result_ref = H_Nothing /\
-    hears OK_Fusion p FL_Addon_output_ref = H_Nothing /\
-    hears OK_Fusion p FL_Walk_result_ref = H_Nothing /\
-    hears OK_Fusion p FL_Other = H_Nothing /\
+    hears OK_Panel p FL_Addon_output_ref = H_Nothing /\
+    hears OK_Panel p FL_Walk_result_ref = H_Nothing /\
+    hears OK_Panel p FL_Other = H_Nothing /\
     hears OK_Walk p FL_Addon_output_ref = H_Nothing /\
-    hears OK_Walk p FL_Fusion_run_ref = H_Nothing /\
+    hears OK_Walk p FL_Panel_run_ref = H_Nothing /\
     hears OK_Walk p FL_Other = H_Nothing.
 Proof.
   intro p; destruct p; simpl; repeat split; reflexivity.
@@ -289,7 +289,7 @@ Theorem carry_starts_no_turn_and_a_module_reads_no_wake :
   starts IP_Keeper_inbox WK_Carry = S_Nothing /\
   starts IP_Group WK_Carry = S_Nothing /\
   (forall w, starts IP_Addon_act w = S_Action) /\
-  (forall w, starts IP_Fusion_deliberate w = S_Deliberation) /\
+  (forall w, starts IP_Panel_deliberate w = S_Deliberation) /\
   (forall w, starts IP_Addon_refresh w = S_Refresh).
 Proof.
   repeat split; intro w; destruct w; reflexivity.
@@ -302,7 +302,7 @@ Theorem follows_exactly :
     (follows W_Action h same_action = true <->
      (h = H_Action_end /\ same_action = true) \/ h = H_Addon_work_end) /\
     (follows W_Refresh h same_action = true <-> h = H_Addon_work_end) /\
-    (follows W_Deliberation h same_action = true <-> h = H_Fusion_end) /\
+    (follows W_Deliberation h same_action = true <-> h = H_Panel_end) /\
     (follows W_Walk h same_action = true <-> h = H_Walk_end).
 Proof.
   intros h sa; destruct h; destruct sa; simpl; repeat split;
@@ -329,7 +329,7 @@ Proof.
   unfold continues. destruct (hears owner port filter), (starts next wake); simpl; intuition congruence.
 Qed.
 
-Theorem a_turn_end_asks_no_fusion :
+Theorem a_turn_end_asks_no_panel :
   asks W_Turn S_Deliberation = false /\
   asks W_Action S_Deliberation = true /\
   asks W_Refresh S_Deliberation = true /\

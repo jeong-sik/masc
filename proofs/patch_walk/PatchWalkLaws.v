@@ -31,7 +31,7 @@
       reading the enabled patches' cables into the endpoints below. Only a
       cable from a walk into the inbox of the walk's own Keeper is
       [To_host_inbox]; another Keeper's inbox and every group, Add-on,
-      utility, Switch, Gate, Fusion, webhook and connector jack is
+      utility, Switch, Gate, panel, webhook and connector jack is
       [To_other]. Walk references carry their patch, because a walk address
       resolves only in the patch that declares it.
     - [check] takes the caller's equality on walk and Keeper names, and
@@ -301,7 +301,7 @@ Inductive walk_out :=
 (** A named walk is local to its declaring patch. The loop index
     looks up the module kind and slug first. Scope that bucket before
     following an emitted event, including an event relayed by a Gate
-    or Switch. A global add-on or Fusion can still link two patches. *)
+    or Switch. A global add-on or panel can still link two patches. *)
 Module Fanout.
 Section Bucket.
 Context {Patch Wire : Type}.
@@ -348,7 +348,7 @@ Arguments From_other {W A}.
     [a]'s originating conversation. [To_host_inbox] is the inbox of the Keeper
     that hosts the walk the cable leaves. [To_other] is every other in
     jack: another Keeper's inbox, group, Add-on and utility jacks, Switch,
-    Gate, Fusion, webhooks and other connectors. A Switch or a Gate passes
+    Gate, panel, webhooks and other connectors. A Switch or a Gate passes
     its event on, so [To_other] may lead anywhere. *)
 Inductive cable_target (W A : Type) :=
 | To_walk_run (w : W)
@@ -549,7 +549,7 @@ Section Wiring.
 
   (** A digest's facts must not ride a search query out of masc: not from the
       walk itself, and not from the jacks its answer reaches. The answer goes
-      only to its own Keeper's inbox, so no Switch, Gate, Fusion, webhook,
+      only to its own Keeper's inbox, so no Switch, Gate, panel, webhook,
       other Keeper or guest carries it on. A digest walk's blocked and
       failed events carry closed codes only and may go anywhere; which of
       them fires, and the block reason, is an accepted channel of a few

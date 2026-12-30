@@ -408,14 +408,14 @@ let slack_outbound_payload ~delivery_id payload =
       let source_event = Option.value ~default:delivery_id (assoc_text fields "source_event_id") in
       let summary = truncate_text 240 (Printf.sprintf "[MASC] %s · %s (%s)" patch_id action_id subject) in
       let header_title = truncate_text 140 (Printf.sprintf "MASC Webhook · %s" action_id) in
-      let fusion_blocks =
-        match List.assoc_opt "fusion_result" fields with
+      let panel_blocks =
+        match List.assoc_opt "panel_result" fields with
         | None -> []
-        | Some fusion ->
-            let rendered = truncate_text 1800 (Yojson.Safe.to_string fusion) in
+        | Some panel ->
+            let rendered = truncate_text 1800 (Yojson.Safe.to_string panel) in
             [`Assoc [
               "type", `String "section";
-              "text", `Assoc ["type", `String "mrkdwn"; "text", `String ("*Fusion Result*\n```" ^ rendered ^ "```")];
+              "text", `Assoc ["type", `String "mrkdwn"; "text", `String ("*Panel Result*\n```" ^ rendered ^ "```")];
             ]]
       in
       let blocks = [
@@ -426,7 +426,7 @@ let slack_outbound_payload ~delivery_id payload =
                   `Assoc ["type", `String "mrkdwn"; "text", `String (Printf.sprintf "*Patch / Cable*\n`%s` / `%s`" patch_id cable_id)];
                   `Assoc ["type", `String "mrkdwn"; "text", `String (Printf.sprintf "*Subject*\n`%s`" (truncate_text 200 subject))];
                 ]];
-      ] @ fusion_blocks @ [
+      ] @ panel_blocks @ [
         `Assoc ["type", `String "context";
                 "elements", `List [
                   `Assoc ["type", `String "mrkdwn"; "text", `String (Printf.sprintf "Event `%s` · Delivery `%s`" (truncate_text 80 source_event) (truncate_text 80 delivery_id))];
@@ -453,18 +453,18 @@ let discord_outbound_payload ~delivery_id payload =
       let subject = Option.value ~default:"event" (assoc_text fields "subject_key") in
       let source_event = Option.value ~default:delivery_id (assoc_text fields "source_event_id") in
       let content = truncate_text 300 (Printf.sprintf "**[MASC Patchbay]** `%s` — `%s`" action_id subject) in
-      let fusion_fields =
-        match List.assoc_opt "fusion_result" fields with
+      let panel_fields =
+        match List.assoc_opt "panel_result" fields with
         | None -> []
-        | Some fusion ->
-            let rendered = truncate_text 900 (Yojson.Safe.to_string fusion) in
-            [`Assoc ["name", `String "Fusion Result"; "value", `String ("```json\n" ^ rendered ^ "\n```"); "inline", `Bool false]]
+        | Some panel ->
+            let rendered = truncate_text 900 (Yojson.Safe.to_string panel) in
+            [`Assoc ["name", `String "Panel Result"; "value", `String ("```json\n" ^ rendered ^ "\n```"); "inline", `Bool false]]
       in
       let embed_fields = [
         `Assoc ["name", `String "Patch / Cable"; "value", `String (Printf.sprintf "`%s` / `%s`" patch_id cable_id); "inline", `Bool true];
         `Assoc ["name", `String "Subject"; "value", `String (Printf.sprintf "`%s`" (truncate_text 200 subject)); "inline", `Bool true];
         `Assoc ["name", `String "Event"; "value", `String (Printf.sprintf "`%s`" (truncate_text 120 source_event)); "inline", `Bool false];
-      ] @ fusion_fields in
+      ] @ panel_fields in
       `Assoc [
         "content", `String content;
         "embeds", `List [

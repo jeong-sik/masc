@@ -5,7 +5,7 @@
     the call ends first, the Keeper's run goes on, and the started run asks its
     own model. Here an agent whose run keeps a journal, as a Keeper's turn
     does, starts a second run from its tool. It starts it the way a cable does,
-    with the [fork] of the ground that {!Masc.Patchbay_fusion_host} and
+    with the [fork] of the ground that {!Masc.Patchbay_panel_host} and
     {!Masc.Patchbay_walk_host} take from the server. *)
 
 open Masc
@@ -175,8 +175,8 @@ let test_the_started_run_is_the_server's ~fork_of () =
 
 let fork_of_a_deliberation config =
   Result.map
-    (fun (ground : Patchbay_fusion_host.ground) -> ground.fork)
-    (Patchbay_fusion_host.live_ground ~config)
+    (fun (ground : Patchbay_panel_host.ground) -> ground.fork)
+    (Patchbay_panel_host.live_ground ~config)
 
 let fork_of_a_walk config =
   Result.map

@@ -31,7 +31,7 @@ type patch_context = {
   known_keepers : string list;
   known_groups : FC.slug list;
   known_goals : string list;
-  known_fusions : FC.slug list;
+  known_panels : FC.slug list;
   known_sub_boards : FC.slug list;
   known_schedules : string list;
   known_tools : string list;
@@ -41,7 +41,7 @@ type module_template =
   | Tpl_keeper
   | Tpl_group
   | Tpl_goal
-  | Tpl_fusion
+  | Tpl_panel
   | Tpl_board
   | Tpl_schedule
   | Tpl_addon
@@ -53,7 +53,7 @@ let module_template_to_string = function
   | Tpl_keeper -> "keeper"
   | Tpl_group -> "group"
   | Tpl_goal -> "goal"
-  | Tpl_fusion -> "fusion"
+  | Tpl_panel -> "panel"
   | Tpl_board -> "board"
   | Tpl_schedule -> "schedule"
   | Tpl_addon -> "addon"
@@ -65,7 +65,7 @@ let template_is_output_only = function
   | Tpl_goal | Tpl_board | Tpl_schedule | Tpl_tool -> true
   | Tpl_keeper
   | Tpl_group
-  | Tpl_fusion
+  | Tpl_panel
   | Tpl_addon
   | Tpl_utility_gate
   | Tpl_utility_switch ->

@@ -119,8 +119,8 @@ type trigger_fact =
   | Board_post_published
   | Board_comment_published
   | Board_upvoted
-  | Fusion_settled
-  | Fusion_degraded
+  | Panel_settled
+  | Panel_degraded
   | Walk_ended of walk_ending
   | Check_ended of { check : FC.slug; ending : Keeper_check_ending.Event.t }
   | Connector_message of Outside_text_laws.standing
@@ -158,8 +158,8 @@ let schedule_tick_of_fact = function
   | Board_post_published
   | Board_comment_published
   | Board_upvoted
-  | Fusion_settled
-  | Fusion_degraded
+  | Panel_settled
+  | Panel_degraded
   | Walk_ended _
   | Check_ended _
   | Connector_message _
@@ -193,8 +193,8 @@ let trigger_fact_to_string = function
   | Board_post_published -> "board_post_published"
   | Board_comment_published -> "board_comment_published"
   | Board_upvoted -> "board_upvoted"
-  | Fusion_settled -> "fusion_settled"
-  | Fusion_degraded -> "fusion_degraded"
+  | Panel_settled -> "panel_settled"
+  | Panel_degraded -> "panel_degraded"
   | Walk_ended ending -> "walk_" ^ walk_ending_to_string ending
   | Check_ended { check; ending } ->
       FC.out_port_to_string (check_port ending) ^ ":" ^ FC.slug_to_string check
@@ -304,19 +304,19 @@ let takes_member (cable : cable) name =
   | These_members names -> List.exists (String.equal name) names
 
 type utility_spec =
-  [ `Fusion_seat of Patchbay_panel.t
+  [ `Panel_seat of Patchbay_panel.t
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]
 
 let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
-  | `Fusion_seat _ -> FC.Util_fusion_seat
+  | `Panel_seat _ -> FC.Util_panel_seat
   | `Gate _ -> FC.Util_gate
   | `Switch branches -> FC.Util_switch (List.map fst branches)
 
 let utility_out_ports : utility_spec -> FC.out_port list = function
-  | `Fusion_seat {Patchbay_panel.role=Output; _} -> []
-  | `Fusion_seat {Patchbay_panel.role=(Input | Panel _ | First_judge _ | Final_judge _); _}
+  | `Panel_seat {Patchbay_panel.role=Output; _} -> []
+  | `Panel_seat {Patchbay_panel.role=(Input | Panel _ | First_judge _ | Final_judge _); _}
   | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
   | `Switch branches ->
       List.map (fun (branch, (_ : cable_filter)) -> FC.Out_switch_branch branch)
@@ -395,8 +395,8 @@ let out_ports_of_fact = function
   | Board_post_published -> [ FC.Out_board_post_published ]
   | Board_comment_published -> [ FC.Out_board_comment_published ]
   | Board_upvoted -> [ FC.Out_board_upvoted ]
-  | Fusion_settled -> [ FC.Out_fusion_settled ]
-  | Fusion_degraded -> [ FC.Out_fusion_degraded ]
+  | Panel_settled -> [ FC.Out_panel_settled ]
+  | Panel_degraded -> [ FC.Out_panel_degraded ]
   | Walk_ended Walk_answered -> [ FC.Out_walk_answered ]
   | Walk_ended (Walk_blocked (_ : Patch_walk_laws.block_reason)) ->
       [ FC.Out_walk_blocked ]
@@ -436,7 +436,7 @@ let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
       :: List.map (fun gid -> FC.Mod_group gid) (groups_of_keeper keeper_name)
   | Ok
       ( FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-      | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
       | FC.Mod_addon _ | FC.Mod_tool _
       | FC.Mod_utility _ | FC.Mod_walk _ )
   | Error _ ->
@@ -452,7 +452,7 @@ let heard_source_kind = function
   | FC.Mod_verifier -> Patchbay_heard_at_laws.SK_Verifier
   | FC.Mod_keeper _ -> Patchbay_heard_at_laws.SK_Keeper
   | FC.Mod_group _ -> Patchbay_heard_at_laws.SK_Group
-  | FC.Mod_fusion _ | FC.Mod_schedule _
+  | FC.Mod_panel _ | FC.Mod_schedule _
   | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ | FC.Mod_walk _ -> Patchbay_heard_at_laws.SK_Other
 ;;
@@ -469,7 +469,7 @@ let heard_fact_class = function
   | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
-  | Board_upvoted | Fusion_settled | Fusion_degraded | Walk_ended _
+  | Board_upvoted | Panel_settled | Panel_degraded | Walk_ended _
   | Connector_message _ | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
       Patchbay_heard_at_laws.FK_Other
 ;;
@@ -487,7 +487,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Owner_mentioned _
       | Tool_input _ ->
           None)
@@ -502,11 +502,11 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Connector_message _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Connector_message _
       | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
           None)
   | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
-  | FC.Mod_fusion _
+  | FC.Mod_panel _
   | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ | FC.Mod_walk _ -> None
 ;;
@@ -536,7 +536,7 @@ let heard_at ~groups_of_keeper (env : trigger_envelope) =
                   (fun gid -> FC.Mod_group gid)
                   (groups_of_keeper keeper_name))
       | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_group _ | FC.Mod_fusion _
+  | FC.Mod_group _ | FC.Mod_panel _
   | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ | FC.Mod_walk _ -> [ env.source ])
   | Patchbay_heard_at_laws.HS_Source_and_keeper_groups -> (
@@ -571,7 +571,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Owner_mentioned _ | Tool_input _ -> false)
   | Filter_channels choice -> (
       match env.fact with
@@ -583,7 +583,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Tool_input _ -> false)
   | Filter_effects _ -> (
       match env.fact with
@@ -594,7 +594,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Owner_mentioned _ -> false)
   | Filter_verdict expected -> (
       match env.fact with
@@ -606,7 +606,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Owner_mentioned _
       | Tool_input _ ->
           false)
@@ -624,7 +624,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
-      | Fusion_settled | Fusion_degraded | Walk_ended _ | Check_ended _
+      | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
       | Connector_message _ | Connector_answer _ | Owner_mentioned _ ->
           false)
   | Filter_goal_id expected ->
@@ -788,7 +788,7 @@ let check_unique_non_blank names =
 let validate_utility (utility_id, (spec : utility_spec)) =
   let utility_id = FC.slug_to_string utility_id in
   match spec with
-  | `Gate _ | `Fusion_seat _ -> []
+  | `Gate _ | `Panel_seat _ -> []
   | `Switch branches -> (
       let reads_a_host_path = function
         | _, (Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _) -> true
@@ -833,7 +833,7 @@ let validate_tool_filter (cable : cable) =
       (Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
       | Filter_verdict _ | Filter_goal_id _ | Filter_has_ref _) )
   | ( ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
  | FC.Mod_addon _
       | FC.Mod_utility _ | FC.Mod_walk _ ),
       ( Filter_any | Filter_writers _ | Filter_slack_mentions _ | Filter_channels _ | Filter_effects _
@@ -907,7 +907,7 @@ let validate_members (cable : cable) =
                [ Quorum_above_members { cable_id = cable.id; required; named } ]
              else [])
       | FC.In_keeper_inbox | FC.In_addon_refresh | FC.In_addon_act _
-      | FC.In_fusion_deliberate | FC.In_utility_trigger | FC.In_walk_run
+      | FC.In_panel_deliberate | FC.In_utility_trigger | FC.In_walk_run
       | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
           [ Members_on_another_jack { cable_id = cable.id } ])
 

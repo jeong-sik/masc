@@ -146,7 +146,7 @@ let test_picture_cannot_take_a_seat_without_media_evidence () =
   Eio_main.run
   @@ fun env ->
   let cli_images =
-    [ { Fusion_official_client.media_type = "image/png"
+    [ { Official_client_oneshot.media_type = "image/png"
       ; base64_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
       } ]
   in

@@ -10,7 +10,7 @@ status: reference
 
 Workspace is the durable collaboration boundary for Keepers. It owns typed
 identity and storage for Keeper, Task, Goal, Board, Channel, Connector, Job,
-Gate, Fusion, and their correlations. It does not own provider/model execution;
+Gate, panel, and their correlations. It does not own provider/model execution;
 MASC calls agent core for that boundary and agent core does not import MASC concepts.
 
 Every path is resolved from the caller's `BasePath` into a single `<base-path>/.masc/`
@@ -27,9 +27,9 @@ boundary, never a branch in Workspace policy.
 | Goal | objective, typed state, version, Task references | Task results arrive as observations |
 | Board | posts, comments, reactions, mentions | publishes typed stimuli; never mutates Keeper lifecycle |
 | Channel / Connector | scoped external conversation identity | space and participant identity remain explicit |
-| Job | long-running Tool, Connector, Scheduler or Fusion activity | returns a durable handle; completion wakes or is polled by the originating lane |
+| Job | long-running Tool, Connector, Scheduler or panel activity | returns a durable handle; completion wakes or is polled by the originating lane |
 | Gate | durable pending/resolved decision | never blocks unrelated work or another Keeper lane |
-| Fusion | panel, runs, results, Judge result | started by a Patchbay cable; no quorum authority |
+| Panel | seats, runs, results, Judge result | started by a Patchbay cable; no quorum authority |
 
 Cross-domain references are typed ids with explicit versions. There is no
 shared status string that silently changes another domain.

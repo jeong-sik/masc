@@ -64,7 +64,7 @@ let flow_candidates slots =
 ;;
 
 let official_client_slot = function
-  | Registry.Cli { runtime_id } -> Fusion_official_client.is_official_client ~runtime_id
+  | Registry.Cli { runtime_id } -> Official_client_oneshot.is_official_client ~runtime_id
   | Registry.Http (_ : Registry.selected_slot) -> false
 ;;
 

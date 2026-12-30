@@ -165,9 +165,9 @@ The same action can receive a Goal event. For example, wire
 The outgoing request includes the original event ID, revision, typed references
 and the originating patch and cable.
 
-Wire `fusion:review.out.settled` or `fusion:review.out.degraded` to the
+Wire `panel:review.out.settled` or `panel:review.out.degraded` to the
 installed send action to deliver the final result. The receiver reads
-`payload.fusion_result` from the signed request. A settled result contains
+`payload.panel_result` from the signed request. A settled result contains
 `outcome`, the final judge's structured `decision`, and `resolved_answer`.
 A degraded result contains `outcome` and a `reason` object with its public
 `kind`. For example, a settled recommendation can look like this.
@@ -180,9 +180,9 @@ A degraded result contains `outcome` and a `reason` object with its public
 }
 ```
 
-`refs` identifies the Fusion run and evidence revision checked by the host.
+`refs` identifies the panel run and evidence revision checked by the host.
 A Gate or Switch can forward that same terminal occurrence. Panel answers,
-prompts and internal diagnostics stay in the Fusion evidence store.
+prompts and internal diagnostics stay in the panel evidence store.
 
 ## Receive and read an event
 
@@ -377,7 +377,7 @@ time, and rings no cable. The same order with another status is a new event.
   is received anew and its Keepers are told again. A Keeper is not told if its
   row for the event left the queue earlier on the same UTC day, because a turn
   took it or someone cancelled or moved it. A Keeper that took the event as a
-  radio panel is not told on any day. A walk, a Fusion run, an add-on action and
+  radio panel is not told on any day. A walk, a panel run, an add-on action and
   a radio panel that it started before do not start again.
 - Other fields make other names: after you change `event_key`, a repeat of an
   earlier delivery is a new event once. The owner of a personal connection has

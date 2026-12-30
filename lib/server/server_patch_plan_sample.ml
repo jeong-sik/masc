@@ -129,7 +129,7 @@ let projected (decision : Engine.dispatched_effect) =
     | Passed_on _ -> "forward"
     | Trigger_addon_refresh _ -> "refresh"
     | Trigger_addon_act _ -> "act"
-    | Trigger_fusion_deliberate _ -> "panel"
+    | Trigger_panel_deliberate _ -> "panel"
     | Trigger_patch_walk _ -> "walk"
     | Withheld_gate_shut _ -> "gate_shut"
     | Withheld_gate_unread _ -> "gate_unread"
@@ -166,7 +166,7 @@ let example_owner : Producer.t -> string option = function
   | Task_moved {move = (Created | Transitioned (Task_cancelled | Task_released)); _}
   | Check_finished _ | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _
   | Schedule_due _ | Addon_output_committed _ | Addon_action_completed _
-  | Group_all_idle _ | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+  | Group_all_idle _ | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 
 (* Keep every other field, including the producer of the work. The Goal
    of a Goal event is its subject and cannot be removed. *)
@@ -176,7 +176,7 @@ let without_goal : Producer.t -> Producer.t option = function
   | Check_finished check -> Some (Check_finished {check with goals = Goals_linked []})
   | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _ | Schedule_due _
   | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
-  | Goal_recorded _ | Board_moved _ | Fusion_finished _ | Walk_finished _ -> None
+  | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 
 let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft ~trial input =
   let* first = event catalog input in

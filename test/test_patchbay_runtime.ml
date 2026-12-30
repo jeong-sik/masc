@@ -10,7 +10,7 @@ let () =
        [ Test_patchbay_runtime_routing.suites
        ; Test_patchbay_runtime_tasks.suites
        ; Test_patchbay_runtime_passage.suites
-       ; Test_patchbay_runtime_fusion.suites
+       ; Test_patchbay_runtime_panel.suites
        ; Test_patchbay_runtime_kept_rows.suites
        ; Test_patchbay_runtime_unread.suites
        ])

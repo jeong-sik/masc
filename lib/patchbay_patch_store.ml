@@ -225,24 +225,24 @@ let toml_declares_operator_parts toml =
       | None ->
           false)
 
-let check_enabled_fusion_wiring (patch : Patchbay_toml.patch_doc) =
+let check_enabled_panel_wiring (patch : Patchbay_toml.patch_doc) =
   let open Result.Syntax in
   let utilities = patch.utilities in
-  match Patchbay_fusion_wiring.presets ~utilities with
+  match Patchbay_panel_wiring.presets ~utilities with
   | [] -> Ok ()
   | _ when not patch.enabled -> Ok ()
   | presets ->
       let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
       let orders = List.map Runtime_lane.id snapshot.rs_lanes in
       let check preset =
-        let wiring = Patchbay_fusion_wiring.of_patch ~utilities ~cables:patch.cables ~preset in
+        let wiring = Patchbay_panel_wiring.of_patch ~utilities ~cables:patch.cables ~preset in
         let* plan =
-          Patchbay_fusion_wiring.plan ~default_order:snapshot.rs_default_route wiring
-          |> Result.map_error Fusion_seat_graph.error_to_string
+          Patchbay_panel_wiring.plan ~default_order:snapshot.rs_default_route wiring
+          |> Result.map_error Panel_seat_graph.error_to_string
         in
-        let declaration = Fusion_policy.Validated_preset.preset plan.preset in
+        let declaration = Panel_policy.Validated_preset.preset plan.preset in
         let panel_orders =
-          List.concat_map (fun (panel : Fusion_policy.panel_group) -> panel.models) plan.panels
+          List.concat_map (fun (panel : Panel_policy.panel_group) -> panel.models) plan.panels
         in
         let connected = List.length panel_orders in
         let* () =
@@ -254,7 +254,7 @@ let check_enabled_fusion_wiring (patch : Patchbay_toml.patch_doc) =
         in
         let routes =
           panel_orders @ List.concat_map
-            (List.map (fun (step : Fusion_seat_graph.judge_step) -> step.spec.jmodel))
+            (List.map (fun (step : Panel_seat_graph.judge_step) -> step.spec.jmodel))
             plan.judge_waves
         in
         match List.find_opt (fun route -> not (List.mem route orders)) routes with
@@ -526,7 +526,7 @@ let submit ~publish ~accepted ~(config : Workspace_utils.config)
                               let open Result.Syntax in
                               (let* () = check_outside_text ~base_path:config.base_path candidate in
                                let* () =
-                                 check_enabled_fusion_wiring candidate in
+                                 check_enabled_panel_wiring candidate in
                                check_tool_cables ~base_path:config.base_path candidate)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->

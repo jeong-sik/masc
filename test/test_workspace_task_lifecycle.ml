@@ -353,7 +353,7 @@ let test_verdict_requires_authority_and_reason () =
    | Ok _ | Error _ -> failwith "a blank authority identity must be refused");
   match
     L.decide_verdict
-      ~authority:(D.System_llm_agent { agent_run_id = "fusion-run-9" })
+      ~authority:(D.System_llm_agent { agent_run_id = "panel-run-9" })
       ~verdict:(D.Verdict_rejected { reason = "missing test evidence"; flaws = None })
       ~task_id:"task-1"
       ~verification_id:"vrf-1"
@@ -368,7 +368,7 @@ let test_verdict_requires_authority_and_reason () =
       ; verification_id
       }
     when String.equal assignee owner
-         && String.equal agent_run_id "fusion-run-9"
+         && String.equal agent_run_id "panel-run-9"
          && String.equal producer owner
          && String.equal verification_id "vrf-1" -> ()
   | Ok _ | Error _ -> failwith "judge rejection must return the task to its producer"

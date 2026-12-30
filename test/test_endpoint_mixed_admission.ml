@@ -164,7 +164,7 @@ let execute_exact ?(on_receipt=(fun _ -> ())) ~net ~clock flow =
     ~validate flow
 
 let judge ~work ~sw ~net () =
-  Fusion_judge.run ~base_dir:work ~sw ~net
+  Panel_judge.run ~base_dir:work ~sw ~net
     ~judge_system_prompt:"Return the requested synthesis."
     ~judge_model:"main" ~question:"controlled endpoint concurrency"
     ~panel:[] ~web_tools:false ()
@@ -235,7 +235,7 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
   let exact_config = {config with LP.Provider_config.model_id="gpt-4o-mini"} in
   let flow = exact_flow exact_config in
   let exact = fork ~sw (fun () -> execute_exact ~net ~clock flow |> get_ok "queued exact completion") in
-  let fusion = fork ~sw (fun () -> judge ~work ~sw ~net () |> get_ok "queued actual Fusion judge") in
+  let panel = fork ~sw (fun () -> judge ~work ~sw ~net () |> get_ok "queued actual panel judge") in
   let cancel_context, cancelled = fork_cancellable ~sw (fun () ->
     execute_exact ~net ~clock (exact_flow exact_config)) in
   await_queue a config 3;
@@ -249,13 +249,13 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
     |> get_ok "another credential progresses while A is saturated" |> ignore;
   check int "independent endpoint received its actual HTTP request" 1 b.primary_posts;
   check int "independent account received its actual HTTP request" 1 a.other_posts;
-  check int "queued exact and Fusion have sent no primary HTTP yet" 1 a.primary_posts;
+  check int "queued exact and panel have sent no primary HTTP yet" 1 a.primary_posts;
   Eio.Promise.resolve a.release_first ();
   ignore (Eio.Promise.await first);
   ignore (Eio.Promise.await exact);
-  let synthesis, _usage = Eio.Promise.await fusion in
-  check string "actual Fusion parser receives its answer" "controlled endpoint answer" synthesis.synthesis.resolved_answer;
-  check int "ordinary/exact/Fusion share one actual in-flight request" 1 a.primary_peak;
+  let synthesis, _usage = Eio.Promise.await panel in
+  check string "actual panel parser receives its answer" "controlled endpoint answer" synthesis.synthesis.resolved_answer;
+  check int "ordinary/exact/panel share one actual in-flight request" 1 a.primary_peak;
   check int "cancelled waiter never sends an HTTP request" 3 a.primary_posts;
   assert_released config;
   a.next_reply <- Rate_limited;
@@ -281,15 +281,15 @@ let test_mixed_declared () = with_fixture Declared (fun ~work ~sw ~net ~clock ~a
   execute_exact ~net ~clock (exact_flow exact_config) |> get_ok "exact succeeds after 429" |> ignore;
   a.next_reply <- Rate_limited;
   (match judge ~work ~sw ~net () with
-   | Ok _ -> fail "actual Fusion 429 must fail"
+   | Ok _ -> fail "actual panel 429 must fail"
    | Error (failure, _) ->
      (match failure with
-      | Fusion_types.Provider_error _ -> ()
+      | Panel_types.Provider_error _ -> ()
       | Timeout | Empty_response _ | Empty_result | Build_error _ | Parse_error _
       | Panels_unavailable _ | Unknown_route _ ->
-        fail "actual Fusion 429 must remain a provider failure"));
+        fail "actual panel 429 must remain a provider failure"));
   assert_released config;
-  judge ~work ~sw ~net () |> get_ok "Fusion succeeds after 429" |> ignore;
+  judge ~work ~sw ~net () |> get_ok "panel succeeds after 429" |> ignore;
   assert_released config)
 
 let test_mixed_undeclared () = with_fixture Undeclared (fun ~work ~sw ~net ~clock ~a ~b config ->
@@ -297,10 +297,10 @@ let test_mixed_undeclared () = with_fixture Undeclared (fun ~work ~sw ~net ~cloc
   Eio.Promise.await a.first_seen;
   let exact = fork ~sw (fun () -> execute_exact ~net ~clock (exact_flow config)
     |> get_ok "undeclared exact call progresses") in
-  let fusion = fork ~sw (fun () -> judge ~work ~sw ~net ()
-    |> get_ok "undeclared actual Fusion call progresses") in
+  let panel = fork ~sw (fun () -> judge ~work ~sw ~net ()
+    |> get_ok "undeclared actual panel call progresses") in
   ignore (await_undeclared config exact);
-  ignore (await_undeclared config fusion);
+  ignore (await_undeclared config panel);
   ordinary ~net {config with base_url=b.url}
     |> get_ok "independent undeclared endpoint progresses" |> ignore;
   check bool "None does not invent a process allowance" true (a.primary_peak >= 2);
@@ -311,5 +311,5 @@ let test_mixed_undeclared () = with_fixture Undeclared (fun ~work ~sw ~net ~cloc
     (Option.is_none (LP.Provider_admission.snapshot_for ~config)))
 
 let () = run "actual mixed endpoint admission"
-  ["shared HTTP boundary", [test_case "ordinary/exact/Fusion isolate endpoints and return permits" `Quick test_mixed_declared;
+  ["shared HTTP boundary", [test_case "ordinary/exact/panel isolate endpoints and return permits" `Quick test_mixed_declared;
                             test_case "undeclared endpoints preserve direct dispatch" `Quick test_mixed_undeclared]]

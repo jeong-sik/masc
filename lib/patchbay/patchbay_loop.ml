@@ -19,14 +19,14 @@ type turn_end =
 let keeper_of_addr = function
   | FC.Mod_keeper name -> Some name
   | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
   | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
 let group_of_addr = function
   | FC.Mod_group group -> Some group
   | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
-  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
   | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ->
       None
 
@@ -52,8 +52,8 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Schedule_tick _
   | Patchbay_signal.Board_post_published
   | Patchbay_signal.Board_comment_published
-  | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
-  | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _
+  | Patchbay_signal.Board_upvoted | Patchbay_signal.Panel_settled
+  | Patchbay_signal.Panel_degraded | Patchbay_signal.Walk_ended _
   | Patchbay_signal.Check_ended _ | Patchbay_signal.Connector_message _
   | Patchbay_signal.Connector_answer _ | Patchbay_signal.Owner_mentioned _
   | Patchbay_signal.Tool_input _ ->
@@ -107,7 +107,7 @@ let owner_kind : FC.module_addr -> Laws.owner_kind = function
   | FC.Mod_keeper (_ : string) -> Laws.OK_Keeper
   | FC.Mod_group (_ : FC.slug) -> Laws.OK_Group
   | FC.Mod_addon { run_id = _; installation_id = _ } -> Laws.OK_Addon
-  | FC.Mod_fusion (_ : FC.slug) -> Laws.OK_Fusion
+  | FC.Mod_panel (_ : FC.slug) -> Laws.OK_Panel
   | FC.Mod_walk _ -> Laws.OK_Walk
   | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _
   | FC.Mod_schedule _ | FC.Mod_tool _ | FC.Mod_utility _ ->
@@ -121,8 +121,8 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_addon_action_completed action_id ->
       (Laws.OP_Action_completed, Some action_id)
   | FC.Out_addon_output (_ : string) -> (Laws.OP_Addon_output, None)
-  | FC.Out_fusion_settled -> (Laws.OP_Fusion_settled, None)
-  | FC.Out_fusion_degraded -> (Laws.OP_Fusion_degraded, None)
+  | FC.Out_panel_settled -> (Laws.OP_Panel_settled, None)
+  | FC.Out_panel_degraded -> (Laws.OP_Panel_degraded, None)
   | FC.Out_approval_requested | FC.Out_approval_approved
   | FC.Out_approval_rejected | FC.Out_task_submitted | FC.Out_task_created
   | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
@@ -149,14 +149,14 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_walk_answered | FC.Out_walk_blocked | FC.Out_walk_failed ->
       (Laws.OP_Walk_end, None)
 
-(* An add-on's event carries one [addon_output] pointer, a Fusion's end one
-   [fusion_run] pointer and a walk's answer one [walk_result] pointer
+(* An add-on's event carries one [addon_output] pointer, a panel's end one
+   [panel_run] pointer and a walk's answer one [walk_result] pointer
    ([Patchbay_producer]); a turn's end and a group falling idle carry none. *)
 let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
   | Patchbay_signal.Filter_any -> Laws.FL_None
   | Patchbay_signal.Filter_has_ref FC.Addon_output_ref ->
       Laws.FL_Addon_output_ref
-  | Patchbay_signal.Filter_has_ref FC.Fusion_run_ref -> Laws.FL_Fusion_run_ref
+  | Patchbay_signal.Filter_has_ref FC.Panel_run_ref -> Laws.FL_Panel_run_ref
   | Patchbay_signal.Filter_has_ref FC.Walk_result_ref -> Laws.FL_Walk_result_ref
   | Patchbay_signal.Filter_has_ref
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
@@ -184,7 +184,7 @@ let started_by (cable : Patchbay_signal.cable) =
       Laws.starts Laws.IP_Group wake
   | FC.In_addon_act (_ : string) -> Laws.starts Laws.IP_Addon_act wake
   | FC.In_addon_refresh -> Laws.starts Laws.IP_Addon_refresh wake
-  | FC.In_fusion_deliberate -> Laws.starts Laws.IP_Fusion_deliberate wake
+  | FC.In_panel_deliberate -> Laws.starts Laws.IP_Panel_deliberate wake
   (* A Gate or a Switch starts no work: it passes the event on ([ways_in]). *)
   | FC.In_utility_trigger -> Laws.S_Nothing
   (* The reply goes to the guest and opens no turn of the Keeper. *)
@@ -214,20 +214,20 @@ let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
       | FC.In_keeper_inbox | FC.In_group_dispatch_one
       | FC.In_group_route_owner | FC.In_group_broadcast
       | FC.In_group_quorum (_ : int) | FC.In_addon_refresh
-      | FC.In_fusion_deliberate | FC.In_utility_trigger | FC.In_walk_run
+      | FC.In_panel_deliberate | FC.In_utility_trigger | FC.In_walk_run
       | FC.In_connector_turn | FC.In_connector_reply | FC.In_tool_run ->
           [])
   | Laws.S_Refresh, FC.Mod_addon { run_id; installation_id } ->
       [ Refresh { run_id; installation_id } ]
-  | Laws.S_Deliberation, FC.Mod_fusion preset -> [ Deliberation { patch_id; preset } ]
+  | Laws.S_Deliberation, FC.Mod_panel preset -> [ Deliberation { patch_id; preset } ]
   | Laws.S_Walk, FC.Mod_walk walk_id -> [ Walk { patch_id; walk_id } ]
   (* A port of another kind of module: [validate_in_jack] refuses the cable. *)
   | ( Laws.S_Turn,
-      ( FC.Mod_addon _ | FC.Mod_fusion _ | FC.Mod_goal _ | FC.Mod_tasks
+      ( FC.Mod_addon _ | FC.Mod_panel _ | FC.Mod_goal _ | FC.Mod_tasks
       | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
       | FC.Mod_utility _ | FC.Mod_walk _ ) )
   | ( (Laws.S_Action | Laws.S_Refresh),
-      ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_goal _
+      ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_panel _ | FC.Mod_goal _
       | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _
       | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ ) )
   | ( Laws.S_Deliberation,
@@ -237,7 +237,7 @@ let started_work ~members ~patch_id (cable : Patchbay_signal.cable) started =
   | ( Laws.S_Walk,
       ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_addon _ | FC.Mod_goal _
       | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _
-      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_fusion _ ) ) ->
+      | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_panel _ ) ) ->
       []
 
 (* --- The deliveries of a set of patches --- *)
@@ -264,7 +264,7 @@ let may_open (cable : Patchbay_signal.cable) =
   | Some condition -> not (Patchbay_signal.gate_never_opens condition)
 
 (* A condition counts as open unless its constants shut it: a Goal's phase or
-   a cleared approval is no Keeper choosing the step. A Fusion seat passes
+   a cleared approval is no Keeper choosing the step. A panel seat passes
    nothing on. A utility is passed once on a way, as the engine passes it. *)
 let ways_in (patch : patch) =
   let leaving utility port =
@@ -302,11 +302,11 @@ let ways_in (patch : patch) =
                   pass ~filters:(when_ :: filters)
                     (FC.Out_switch_branch branch))
                 branches
-          | Some ((_ : FC.slug), `Fusion_seat (_ : Patchbay_panel.t))
+          | Some ((_ : FC.slug), `Panel_seat (_ : Patchbay_panel.t))
           | None ->
               [])
     | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
     | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_walk _ ->
         [ { hearing; filters; delivering = cable } ]
   in
@@ -316,7 +316,7 @@ let ways_in (patch : patch) =
       (* What leaves a utility is on the way of the cable that entered it. *)
       | FC.Mod_utility (_ : FC.slug) -> []
       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
       | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_walk _ ->
           if may_open cable then
             onward ~hearing:cable ~filters:[] ~passed:[] cable
@@ -334,7 +334,7 @@ let heard_on (way : way_in) =
         match Laws.hears owner out_kind (filter_kind filter) with
         | Laws.H_Nothing -> Laws.H_Nothing
         | Laws.H_Turn_end | Laws.H_All_idle | Laws.H_Turn_end_and_all_idle
-        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end
+        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Panel_end
         | Laws.H_Walk_end ->
             heard)
       (Laws.hears owner out_kind (filter_kind way.hearing.filter))
@@ -412,7 +412,7 @@ let build ~members patches =
         match w.w_heard with
         | Laws.H_Nothing -> acc
         | Laws.H_Turn_end | Laws.H_All_idle | Laws.H_Turn_end_and_all_idle
-        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end
+        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Panel_end
         | Laws.H_Walk_end ->
             Owners.update w.w_source
               (fun heard -> Some (w :: Option.value heard ~default:[]))
@@ -456,7 +456,7 @@ let build ~members patches =
             | None, FC.In_group_quorum _
             | _, (FC.In_keeper_inbox | FC.In_group_broadcast | FC.In_group_dispatch_one
                  | FC.In_group_route_owner | FC.In_addon_act _ | FC.In_addon_refresh
-                 | FC.In_fusion_deliberate | FC.In_utility_trigger
+                 | FC.In_panel_deliberate | FC.In_utility_trigger
                  | FC.In_walk_run | FC.In_connector_turn | FC.In_connector_reply
                  | FC.In_tool_run) -> true
           in
@@ -499,7 +499,7 @@ let build ~members patches =
         follow Laws.W_Deliberation
           ~same_action:(fun (_ : wired) -> false)
           ~is_actor:nobody
-          (heard_in patch_id (FC.Mod_fusion preset))
+          (heard_in patch_id (FC.Mod_panel preset))
     | Walk { patch_id; walk_id } ->
         follow Laws.W_Walk ~same_action:(fun _ -> false) ~is_actor:nobody
           (heard_in patch_id (FC.Mod_walk walk_id))

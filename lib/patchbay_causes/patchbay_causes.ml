@@ -7,7 +7,7 @@ let visit_recipient_of_yojson = function
   | `String name -> Ok (Keeper_visit name)
   | `Assoc ["stalled_at", `String address] ->
       (match Patchbay_first_class.parse_module_addr address with
-       | Ok (Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _) ->
+       | Ok (Mod_keeper _ | Mod_group _ | Mod_panel _ | Mod_addon _) ->
            Ok (Stall_visit address)
        | Ok (Mod_goal _ | Mod_tasks | Mod_verifier | Mod_board _ | Mod_tool _
             | Mod_schedule _ | Mod_utility _ | Mod_walk _) | Error _ -> Error "invalid stalled destination")

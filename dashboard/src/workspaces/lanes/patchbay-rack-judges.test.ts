@@ -5,7 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import {
-  isFusionSeat,
+  isPanelSeat,
   panelAnswerCapacity,
   removeUtilityFromPatch,
   renderPatchToml,
@@ -61,27 +61,27 @@ describe('the panel and judges of a patch', () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const snapshot = blankRackSnapshot()
     const ordinary = makeAndReview().patch
-    const fields = { branches: [], gate: null, fusionPreset: 'workshop' }
+    const fields = { branches: [], gate: null, panelPreset: 'workshop' }
     const modelSeat = { order: null, instructions: 'Review the request.', webTools: false, maxOutputTokens: null, timeoutS: null }
     const utilities: PatchbayUtility[] = [
-      { ...fields, kind: 'FUSION_INPUT', id: 'input' },
-      { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one', modelSeat },
-      { ...fields, kind: 'FUSION_PANEL', id: 'panel-2', fusionMember: 'review-two',
+      { ...fields, kind: 'PANEL_INPUT', id: 'input' },
+      { ...fields, kind: 'PANEL_ANSWER', id: 'panel-1', panelMember: 'review-one', modelSeat },
+      { ...fields, kind: 'PANEL_ANSWER', id: 'panel-2', panelMember: 'review-two',
         modelSeat: { ...modelSeat, order: 'second', maxOutputTokens: 512, timeoutS: 2.5 } },
-      { ...fields, kind: 'FUSION_JUDGE', id: 'judge-1', fusionMember: 'left',
+      { ...fields, kind: 'PANEL_JUDGE', id: 'judge-1', panelMember: 'left',
         modelSeat: { ...modelSeat, order: 'careful', webTools: true, instructions: 'Check the sources.' } },
-      { ...fields, kind: 'FUSION_FINAL', id: 'final-judge',
+      { ...fields, kind: 'PANEL_FINAL', id: 'final-judge',
         modelSeat: { ...modelSeat, instructions: 'Report disagreements.', minAnswered: 2 } },
-      { ...fields, kind: 'FUSION_OUTPUT', id: 'output' },
+      { ...fields, kind: 'PANEL_OUTPUT', id: 'output' },
     ]
     const edge = (id: string, fromJack: string, toJack: string): PatchbayCable =>
       ({ ...ordinary.cables[0]!, id, fromJack, toJack, excludeActor: false })
     const wire = (id: string, a: string, b: string) => edge(id, `utility:${a}.out.fire`, `utility:${b}.in.trigger`)
-    const patch = { ...ordinary, id: 'fusion-workshop', name: 'Fusion · workshop', operatorAuthority: true, utilities,
-      mounted: ['fusion:workshop'], cables: [
-        edge('question-posted', 'board:fusion-workshop.out.post_published', 'fusion:workshop.in.deliberate'),
-        edge('answer-settled', 'fusion:workshop.out.settled', 'keeper:asker.in.inbox'),
-        edge('answer-degraded', 'fusion:workshop.out.degraded', 'keeper:asker.in.inbox'),
+    const patch = { ...ordinary, id: 'panel-workshop', name: 'panel · workshop', operatorAuthority: true, utilities,
+      mounted: ['panel:workshop'], cables: [
+        edge('question-posted', 'board:panel-workshop.out.post_published', 'panel:workshop.in.deliberate'),
+        edge('answer-settled', 'panel:workshop.out.settled', 'keeper:asker.in.inbox'),
+        edge('answer-degraded', 'panel:workshop.out.degraded', 'keeper:asker.in.inbox'),
         wire('input-a', 'input', 'panel-1'), wire('input-b', 'input', 'panel-2'),
         wire('a-first', 'panel-1', 'judge-1'), wire('b-first', 'panel-2', 'judge-1'),
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
@@ -104,13 +104,13 @@ describe('the panel and judges of a patch', () => {
     }
     const jack = (address: string) => click(`[data-testid="pb-jack-${address}"]`)
     await openPresetMenu()
-    await click('[data-testid="pb-template-fusion-workshop"]')
+    await click('[data-testid="pb-template-panel-workshop"]')
     const minimum = () => within(container).getByLabelText('심의에 필요한 답')
     expect(minimum().getAttribute('aria-invalid')).toBe('false')
-    const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
-    await click(fusionHit)
+    const panelHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
+    await click(panelHit)
     expect(container.querySelector('[data-caption-for="question-posted"]')?.textContent).toBe('심의 요청')
-    expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
+    expect(container.querySelector(panelHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
     expect(container.querySelector('[data-testid="pb-wake-NOW"]')).toBeNull()
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
     expect(container.querySelector('[data-testid="pb-wake-AT_TICK"]')).toBeNull()
@@ -129,22 +129,22 @@ describe('the panel and judges of a patch', () => {
     expect(minimum().getAttribute('aria-invalid')).toBe('false')
     expect(minimum().hasAttribute('aria-describedby')).toBe(false)
     expect(document.getElementById(warningId)).toBeNull()
-    await jack('fusion:workshop.out.settled')
+    await jack('panel:workshop.out.settled')
     await jack('addon:run1/wkbl.in.act:publish_card')
     await click('[data-testid="patchbay-save-btn"]')
     await waitFor(() => expect(savedCalls).toHaveLength(1))
     const { utilities: seats, cables } = parseToml(savedCalls[0]!.toml)
-    expect(seats).toContainEqual({ id: 'panel-1', kind: 'fusion_panel', preset: 'workshop', seat: 'review-one',
+    expect(seats).toContainEqual({ id: 'panel-1', kind: 'panel_answer', preset: 'workshop', seat: 'review-one',
       instructions: 'Review the request.', web_tools: false })
-    expect(seats).toContainEqual({ id: 'panel-2', kind: 'fusion_panel', preset: 'workshop', seat: 'review-two',
+    expect(seats).toContainEqual({ id: 'panel-2', kind: 'panel_answer', preset: 'workshop', seat: 'review-two',
       order: 'second', instructions: 'Review the request.', web_tools: false, max_output_tokens: 512, timeout_s: 2.5 })
-    expect(seats).toContainEqual({ id: 'judge-1', kind: 'fusion_judge', preset: 'workshop', seat: 'left',
+    expect(seats).toContainEqual({ id: 'judge-1', kind: 'panel_judge', preset: 'workshop', seat: 'left',
       order: 'careful', instructions: 'Check the sources.', web_tools: true })
-    expect(seats).toContainEqual({ id: 'final-judge', kind: 'fusion_final', preset: 'workshop',
+    expect(seats).toContainEqual({ id: 'final-judge', kind: 'panel_final', preset: 'workshop',
       instructions: 'Report disagreements.', web_tools: false, min_answered: 2 })
     expect(cables).toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:final-judge.in.trigger' }))
     expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire', to: 'utility:judge-1.in.trigger' }))
-    expect(cables).toContainEqual(expect.objectContaining({ from: 'fusion:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'panel:workshop.out.settled', to: 'addon:run1/wkbl.in.act:publish_card' }))
   })
 
   const trioTemplate = () => {
@@ -164,9 +164,9 @@ describe('the panel and judges of a patch', () => {
   it.each([false, true])('removes the shipped trio only after confirmation, with a second panel = %s', async (paired) => {
     const trio = trioTemplate().patch
     // The second panel shares the seat names and the board. Give it distinct module and cable IDs.
-    const peerJack = (jack: string) => jack.replace('fusion:trio.', 'fusion:trio-b.').replace('utility:', 'utility:b-')
-    const peerSeats = paired ? trio.utilities.filter(isFusionSeat).map((seat) => ({
-      ...seat, fusionPreset: 'trio-b', id: `b-${seat.id}`,
+    const peerJack = (jack: string) => jack.replace('panel:trio.', 'panel:trio-b.').replace('utility:', 'utility:b-')
+    const peerSeats = paired ? trio.utilities.filter(isPanelSeat).map((seat) => ({
+      ...seat, panelPreset: 'trio-b', id: `b-${seat.id}`,
     })) : []
     const peerCables = paired ? trio.cables.map((cable) => ({
       ...cable, id: `b-${cable.id}`, fromJack: peerJack(cable.fromJack), toJack: peerJack(cable.toJack),
@@ -177,7 +177,7 @@ describe('the panel and judges of a patch', () => {
     const kept = { bayId: 'kept', title: 'Release', modules: ['utility:release-gate'] }
     const remaining: PatchbayPatch = {
       ...ordinary, enabled: false,
-      mounted: ['keeper:asker', 'walk:trio', ...(paired ? ['fusion:trio-b', 'utility:b-input'] : [])],
+      mounted: ['keeper:asker', 'walk:trio', ...(paired ? ['panel:trio-b', 'utility:b-input'] : [])],
       bays: [mixed, kept],
       utilities: [...ordinary.utilities, ...peerSeats],
       cables: [...ordinary.cables, ...peerCables],
@@ -190,7 +190,7 @@ describe('the panel and judges of a patch', () => {
       ...remaining,
       mounted: [...trio.mounted!, 'utility:panel-1', ...remaining.mounted!],
       bays: [
-        { ...mixed, modules: ['fusion:trio', ...mixed.modules, 'utility:input'] },
+        { ...mixed, modules: ['panel:trio', ...mixed.modules, 'utility:input'] },
         { bayId: 'panel', title: 'Panel', modules: ['utility:final-judge', 'utility:output'] },
         kept,
       ],
@@ -211,17 +211,17 @@ describe('the panel and judges of a patch', () => {
     await click(seats().getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '취소' }))
     expect(rack.getByTestId('pb-model-seat-judge-1')).toBeTruthy()
-    expect(rack.getByTestId('pb-jack-fusion:trio.in.deliberate')).toBeTruthy()
+    expect(rack.getByTestId('pb-jack-panel:trio.in.deliberate')).toBeTruthy()
     await click(rack.getByTestId('pb-jack-utility:panel-1.out.fire'))
     expect(armedStrip()).not.toBeNull()
     await click(seats().getByRole('button', { name }))
     await click(confirm().getByRole('button', { name: '패널 전체 삭제' }))
     expect(armedStrip()).toBeNull()
     expect(rack.queryByTestId('pb-model-seat-judge-1')).toBeNull()
-    expect(rack.queryByTestId('pb-jack-fusion:trio.in.deliberate')).toBeNull()
+    expect(rack.queryByTestId('pb-jack-panel:trio.in.deliberate')).toBeNull()
     if (paired) {
       expect(seats().getByRole('button', { name: 'trio-b 패널 전체 삭제' })).toBeTruthy()
-      expect(rack.getByTestId('pb-jack-fusion:trio-b.in.deliberate')).toBeTruthy()
+      expect(rack.getByTestId('pb-jack-panel:trio-b.in.deliberate')).toBeTruthy()
     } else {
       expect(rack.queryByTestId('pb-model-seats')).toBeNull()
     }
@@ -263,9 +263,9 @@ describe('the panel and judges of a patch', () => {
     await act(async () => { fireEvent.click(seat('panel-2').getByRole('button', { name: '자리와 연결 삭제' })) })
     await press('patchbay-save-btn')
     const { utilities, cables } = parseToml(saved[0]!.toml)
-    expect(utilities).toContainEqual(expect.objectContaining({ id: 'panel-4', kind: 'fusion_panel', preset: 'trio',
+    expect(utilities).toContainEqual(expect.objectContaining({ id: 'panel-4', kind: 'panel_answer', preset: 'trio',
       seat: 'cost', instructions: 'Assess cost.' }))
-    expect(utilities).toContainEqual(expect.objectContaining({ id: 'judge-1', kind: 'fusion_judge', preset: 'trio',
+    expect(utilities).toContainEqual(expect.objectContaining({ id: 'judge-1', kind: 'panel_judge', preset: 'trio',
       seat: 'cost', instructions: 'Check the calculation.' }))
     expect(utilities).not.toContainEqual(expect.objectContaining({ id: 'panel-2' }))
     expect(cables).not.toContainEqual(expect.objectContaining({ from: 'utility:panel-2.out.fire' }))

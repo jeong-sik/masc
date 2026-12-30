@@ -60,7 +60,7 @@ function nodeShape(kind: PatchbayModuleKind, utility: PatchbayUtility | undefine
     case 'TOOL':
     case 'ADDON':
       return `[${text}]`
-    case 'FUSION':
+    case 'PANEL':
       return `{{${text}}}`
     case 'WALK':
       return `[/${text}/]`
@@ -70,11 +70,11 @@ function nodeShape(kind: PatchbayModuleKind, utility: PatchbayUtility | undefine
         case 'GATE':
         case 'SWITCH':
           return `{${text}}`
-        case 'FUSION_INPUT':
-        case 'FUSION_PANEL':
-        case 'FUSION_JUDGE':
-        case 'FUSION_FINAL':
-        case 'FUSION_OUTPUT':
+        case 'PANEL_INPUT':
+        case 'PANEL_ANSWER':
+        case 'PANEL_JUDGE':
+        case 'PANEL_FINAL':
+        case 'PANEL_OUTPUT':
           return `{{${text}}}`
       }
   }

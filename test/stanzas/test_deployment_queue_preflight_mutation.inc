@@ -24,7 +24,7 @@
   masc.masc_schedule
   masc.masc_tool_blob_store
   masc.multimodal
-  masc.fusion_core
+  masc.panel_core
   masc.run_registry_core
   masc.masc_types
   masc.masc_core

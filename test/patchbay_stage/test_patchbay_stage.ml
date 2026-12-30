@@ -112,7 +112,7 @@ let test_first_class_roundtrip () =
       "domain:goals";
       "domain:tasks";
       "domain:verifier";
-      "fusion:joj-panel";
+      "panel:joj-panel";
       "board:rfc";
       "domain:board";
       "schedule:nightly-audit";
@@ -141,7 +141,7 @@ let test_first_class_roundtrip () =
       "domain:goals.out.criterion_reviewed";
       "domain:tasks.out.task_claimed";
       "domain:verifier.out.verdict_approved";
-      "fusion:joj-panel.out.settled";
+      "panel:joj-panel.out.settled";
       "board:rfc.out.post_published";
       "domain:board.out.comment_published";
       "schedule:hourly.out.tick";
@@ -175,7 +175,7 @@ let test_first_class_roundtrip () =
       "group:reviewers.in.route_owner";
       "group:reviewers.in.broadcast";
       "group:reviewers.in.quorum:3";
-      "fusion:joj-panel.in.deliberate";
+      "panel:joj-panel.in.deliberate";
       "addon:run1/ego.in.refresh";
       "addon:run1/ego.in.act:publish";
       "utility:gate-1.in.trigger";
@@ -213,7 +213,7 @@ let test_strict_rejection_and_authority () =
       "addon:r/a/extra";
       "board:NoCaps";
       "schedule:   ";
-      "fusion:";
+      "panel:";
     ]
   in
   List.iter
@@ -283,8 +283,8 @@ let test_strict_rejection_and_authority () =
     "in.act requires operator authority" true
     (FC.requires_operator_authority_in_port (FC.In_addon_act "publish"));
   Alcotest.(check bool)
-    "fusion in.deliberate requires operator authority" true
-    (FC.requires_operator_authority_in_port FC.In_fusion_deliberate);
+    "panel in.deliberate requires operator authority" true
+    (FC.requires_operator_authority_in_port FC.In_panel_deliberate);
   Alcotest.(check bool)
     "in.refresh does not require operator authority" false
     (FC.requires_operator_authority_in_port FC.In_addon_refresh);
@@ -303,7 +303,7 @@ let test_turnless_cycles () =
   let u1 = FC.Mod_utility (slug_exn "u1") in
   let u2 = FC.Mod_utility (slug_exn "u2") in
   let addon_x = FC.Mod_addon { run_id = "r"; installation_id = "x" } in
-  let fusion_a = FC.Mod_fusion (slug_exn "joj") in
+  let panel_a = FC.Mod_panel (slug_exn "joj") in
   let reviewers = FC.Mod_group (slug_exn "reviewers") in
   let keeper_a = FC.Mod_keeper "a" in
   let keeper_b = FC.Mod_keeper "b" in
@@ -332,24 +332,24 @@ let test_turnless_cycles () =
   | Error errs ->
       Alcotest.failf "isolated utilities across patches should pass: %s"
         (String.concat "; " (List.map FC.cycle_error_to_string errs)));
-  (* Single-patch addon <-> fusion cycle rejected *)
+  (* Single-patch addon <-> panel cycle rejected *)
   (match
      FC.validate_turnless_cycles
-       [ { patch_id = "p1"; edges = [ (addon_x, fusion_a); (fusion_a, addon_x) ] } ]
+       [ { patch_id = "p1"; edges = [ (addon_x, panel_a); (panel_a, addon_x) ] } ]
    with
   | Error [ FC.Turnless_async_cycle { patch_ids; path } ] ->
       Alcotest.(check (list string)) "single patch id" [ "p1" ] patch_ids;
       Alcotest.(check (list string))
-        "addon-fusion witness"
-        [ "addon:r/x"; "fusion:joj"; "addon:r/x" ]
+        "addon-panel witness"
+        [ "addon:r/x"; "panel:joj"; "addon:r/x" ]
         path
   | Ok () | Error _ -> Alcotest.fail "expected single-patch Turnless_async_cycle");
   (* An add-on reaches the other patch but the second panel has its own output. *)
   (match
      FC.validate_turnless_cycles
        [
-         { patch_id = "p1"; edges = [ (fusion_a, addon_x) ] };
-         { patch_id = "p2"; edges = [ (addon_x, fusion_a) ] };
+         { patch_id = "p1"; edges = [ (panel_a, addon_x) ] };
+         { patch_id = "p2"; edges = [ (addon_x, panel_a) ] };
        ]
    with
   | Ok () -> ()
@@ -361,7 +361,7 @@ let test_turnless_cycles () =
   (match
      FC.validate_turnless_cycles
        [
-         { patch_id = "p1"; edges = [ (addon_y, fusion_a); (fusion_a, addon_x) ] };
+         { patch_id = "p1"; edges = [ (addon_y, panel_a); (panel_a, addon_x) ] };
          { patch_id = "p2"; edges = [ (addon_x, addon_y) ] };
        ]
    with
@@ -388,8 +388,8 @@ let test_turnless_cycles () =
            patch_id = "p1";
            edges =
              [
-               (fusion_a, reviewers);
-               (reviewers, fusion_a);
+               (panel_a, reviewers);
+               (reviewers, panel_a);
                (keeper_a, keeper_b);
                (keeper_b, keeper_a);
              ];
@@ -432,14 +432,14 @@ let test_serial_five_stage_chain () =
         (Printf.sprintf "fwd(%d->%d,span=1)" i (i + 1))
         (geometry_label (find_cable_geometry layout cid)))
     [ "c1"; "c2"; "c3"; "c4" ];
-  (* Mixed 1st-class chain: tool -> addon -> group -> fusion -> keeper *)
+  (* Mixed 1st-class chain: tool -> addon -> group -> panel -> keeper *)
   let mixed_cables =
     [
       cable "m1" "tool:hourly.out.succeeded" "addon:r/collector.in.refresh";
       cable "m2" "addon:r/collector.out.items" "group:builders.in.dispatch_one";
       cable "m3" "group:builders.out.task_submitted"
-        "fusion:judge.in.deliberate";
-      cable "m4" "fusion:judge.out.settled" "keeper:archivist.in.inbox";
+        "panel:judge.in.deliberate";
+      cable "m4" "panel:judge.out.settled" "keeper:archivist.in.inbox";
     ]
   in
   let mixed = layout_ok ~ctx:"serial-mixed" (BL.compute ~cables:mixed_cables ()) in
@@ -449,7 +449,7 @@ let test_serial_five_stage_chain () =
       [ "tool:hourly" ];
       [ "addon:r/collector" ];
       [ "group:builders" ];
-      [ "fusion:judge" ];
+      [ "panel:judge" ];
       [ "keeper:archivist" ];
     ]
     (bay_module_strings mixed)
@@ -678,7 +678,7 @@ let test_task_created_is_offered_where_task_submitted_is () =
       FC.Mod_goal (FC.Specific_goal "g1");
       FC.Mod_tasks;
       FC.Mod_verifier;
-      FC.Mod_fusion (slug_exn "f");
+      FC.Mod_panel (slug_exn "f");
       FC.Mod_board FC.All_boards;
       FC.Mod_board (FC.Sub_board (slug_exn "b"));
       FC.Mod_schedule "hourly";
@@ -713,7 +713,7 @@ let test_schedule_targets () =
     [ "group:crew.in.broadcast"; "group:crew.in.dispatch_one";
       "group:crew.in.route_owner"; "group:crew.in.quorum:2";
       "addon:run1/player.in.refresh"; "addon:run1/player.in.act:play";
-      "utility:gate.in.trigger"; "fusion:show.in.deliberate" ]
+      "utility:gate.in.trigger"; "panel:show.in.deliberate" ]
   in
   let accepts source target =
     Result.is_ok (FC.validate_cable_payload_refs (out_exn source) (in_exn target))
@@ -734,7 +734,7 @@ let test_payload_ref_kinds_and_cable_validation () =
   Alcotest.(check (list string)) "declared payload ref kinds"
     [
       "task"; "goal"; "verification"; "addon_output"; "board_post";
-      "fusion_run"; "schedule_occurrence"; "walk_result"; "check";
+      "panel_run"; "schedule_occurrence"; "walk_result"; "check";
     ]
     (List.map FC.payload_ref_kind_to_string FC.all_payload_ref_kinds);
   List.iter
@@ -809,14 +809,14 @@ let test_payload_ref_kinds_and_cable_validation () =
       "schedule:hourly.out.completed"; "schedule:hourly.out.failed";
       "connector:slack.out.message_received";
       "domain:candle.out.payout_recorded"; "domain:artifacts.out.all" ];
-  (* Pure pulse -> fusion in.deliberate rejected *)
+  (* Pure pulse -> panel in.deliberate rejected *)
   (match
      FC.validate_cable_payload_refs
        (out_exn "group:x.out.all_idle")
-       (in_exn "fusion:joj.in.deliberate")
+       (in_exn "panel:joj.in.deliberate")
    with
   | Error (FC.Disjoint_payload_refs _) -> ()
-  | Ok () -> Alcotest.fail "all_idle -> fusion.in.deliberate must be rejected"
+  | Ok () -> Alcotest.fail "all_idle -> panel.in.deliberate must be rejected"
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
         (FC.jack_error_to_string err));
@@ -841,15 +841,15 @@ let test_payload_ref_kinds_and_cable_validation () =
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
         (FC.jack_error_to_string err));
-  (* board publication -> fusion in.deliberate accepted *)
+  (* board publication -> panel in.deliberate accepted *)
   (match
      FC.validate_cable_payload_refs
        (out_exn "board:rfc.out.post_published")
-       (in_exn "fusion:joj.in.deliberate")
+       (in_exn "panel:joj.in.deliberate")
    with
   | Ok () -> ()
   | Error err ->
-      Alcotest.failf "post_published -> fusion.in.deliberate should pass: %s"
+      Alcotest.failf "post_published -> panel.in.deliberate should pass: %s"
         (FC.jack_error_to_string err));
   (* task_submitted -> group route_owner accepted *)
   (match
@@ -1000,7 +1000,7 @@ let test_walk_jacks () =
       | Ok j ->
           Alcotest.failf "expected '%s' to fail, got %s" raw
             (FC.out_jack_to_string j))
-    [ "fusion:f.out.answered"; "keeper:k.out.answered"; "utility:u.out.blocked" ];
+    [ "panel:f.out.answered"; "keeper:k.out.answered"; "utility:u.out.blocked" ];
   List.iter
     (fun raw ->
       match FC.parse_in_jack raw with
@@ -1008,13 +1008,13 @@ let test_walk_jacks () =
       | Ok j ->
           Alcotest.failf "expected '%s' to fail, got %s" raw
             (FC.in_jack_to_string j))
-    [ "keeper:k.in.run"; "fusion:f.in.run"; "addon:r/x.in.run" ];
+    [ "keeper:k.in.run"; "panel:f.in.run"; "addon:r/x.in.run" ];
   (match
      FC.validate_out_jack ~walks
-       { FC.owner = FC.Mod_fusion (slug_exn "f"); port = FC.Out_walk_answered }
+       { FC.owner = FC.Mod_panel (slug_exn "f"); port = FC.Out_walk_answered }
    with
   | Error [ FC.Incompatible_module_port _ ] -> ()
-  | Ok () | Error _ -> Alcotest.fail "fusion must refuse out.answered");
+  | Ok () | Error _ -> Alcotest.fail "panel must refuse out.answered");
   (match
      FC.validate_in_jack ~walks
        { FC.target = FC.Mod_keeper "k"; port = FC.In_walk_run }
@@ -1213,14 +1213,14 @@ let test_layout_boundaries_and_mounted_toml () =
   | [] | _ :: _ :: _ -> Alcotest.fail "expected single computed bay");
   (* [patch].mounted TOML round-trip & strict rejections *)
   let mounted_addrs =
-    [ addr_exn "tool:hourly"; addr_exn "goal:g-42"; addr_exn "fusion:joj" ]
+    [ addr_exn "tool:hourly"; addr_exn "goal:g-42"; addr_exn "panel:joj" ]
   in
   let reparsed_m =
     layout_ok ~ctx:"mounted addresses"
       (mounted_in
          {|
 [patch]
-mounted = ["tool:hourly", "goal:g-42", "fusion:joj"]
+mounted = ["tool:hourly", "goal:g-42", "panel:joj"]
 |})
   in
   Alcotest.(check (list string))

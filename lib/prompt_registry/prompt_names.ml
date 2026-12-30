@@ -103,9 +103,9 @@ let workspace_memory_search = "workspace_memory_search"
 (* Runtime-owned instruction assets.  A caller may supply data to these
    templates, but the instruction wording itself never lives beside the
    execution path. *)
-let fusion_judge = "fusion.judge"
-let fusion_judge_meta = "fusion.judge.meta"
-let fusion_judge_output = "fusion.judge.output"
+let panel_judge = "panel.judge"
+let panel_judge_meta = "panel.judge.meta"
+let panel_judge_output = "panel.judge.output"
 let mcp_full = "mcp.full"
 let mcp_managed_agent = "mcp.managed_agent"
 let mcp_operator_remote = "mcp.operator_remote"

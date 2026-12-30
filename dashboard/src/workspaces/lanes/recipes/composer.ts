@@ -276,7 +276,7 @@ export function Composer(props: DraftOptions & {
                 </div>
                 ${panel && isAdmin && html`<p>운영자 패치가 됩니다. 답을 종합하지 못한 경우만 따로 보낼 수 있습니다. 다른 그룹을 고르면 한 명에게 보냅니다. 모델과 지시문은 랙에서 바꿀 수 있습니다.</p>`}
               </div>
-            ` : recipe.parts.includes('Fusion') && html`<p>패널 심의에는 운영자 권한과 서버가 제공하는 Fusion 템플릿이 필요합니다. 새 패치로 만들 때 선택할 수 있습니다.</p>`}
+            ` : recipe.parts.includes('패널 심의') && html`<p>패널 심의에는 운영자 권한과 서버가 제공하는 예제 패치가 필요합니다. 새 패치로 만들 때 선택할 수 있습니다.</p>`}
             <details>
               <summary>판단 순서와 필요 기능</summary>
               <${Guide} recipe=${recipe} ports=${ports} />

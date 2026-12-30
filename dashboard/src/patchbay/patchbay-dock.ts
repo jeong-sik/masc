@@ -29,7 +29,7 @@ export type DockTemplate =
   | 'KEEPER'
   | 'GROUP'
   | 'GOAL'
-  | 'FUSION'
+  | 'PANEL'
   | 'ADDON'
   | 'SCHEDULE'
   | 'TOOL'

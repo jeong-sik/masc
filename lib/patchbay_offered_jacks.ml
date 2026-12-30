@@ -134,8 +134,8 @@ let static_out_ports =
     Patchbay_first_class.Out_goal_paused;
     Patchbay_first_class.Out_goal_dropped;
     Patchbay_first_class.Out_goal_criterion_reviewed;
-    Patchbay_first_class.Out_fusion_settled;
-    Patchbay_first_class.Out_fusion_degraded;
+    Patchbay_first_class.Out_panel_settled;
+    Patchbay_first_class.Out_panel_degraded;
     Patchbay_first_class.Out_board_post_published;
     Patchbay_first_class.Out_board_comment_published;
     Patchbay_first_class.Out_board_upvoted;

@@ -5928,7 +5928,7 @@ enum PatchbayModuleKind {
   GOAL
   TASKS
   VERIFIER
-  FUSION
+  PANEL
   BOARD
   SCHEDULE
   ADDON
@@ -5941,7 +5941,7 @@ enum PatchbayModuleTemplate {
   KEEPER
   GROUP
   GOAL
-  FUSION
+  PANEL
   BOARD
   SCHEDULE
   ADDON
@@ -6209,8 +6209,8 @@ enum PatchbayUnresolvedStatus {
 type PatchbayUtility {
   id: String!
   kind: PatchbayUtilityKind!
-  fusionPreset: String
-  fusionMember: String
+  panelPreset: String
+  panelMember: String
   modelSeat: PatchbayModelSeat
   gate: String
   branches: [PatchbaySwitchBranch!]!
@@ -6219,11 +6219,11 @@ type PatchbayUtility {
 enum PatchbayUtilityKind {
   GATE
   SWITCH
-  FUSION_INPUT
-  FUSION_PANEL
-  FUSION_JUDGE
-  FUSION_FINAL
-  FUSION_OUTPUT
+  PANEL_INPUT
+  PANEL_ANSWER
+  PANEL_JUDGE
+  PANEL_FINAL
+  PANEL_OUTPUT
 }
 
 enum PatchbayWakeMode {

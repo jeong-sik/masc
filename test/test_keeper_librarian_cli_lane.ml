@@ -4,7 +4,7 @@ open Alcotest
    the classified exact-output pass walks the declared cli slots only after
    the catalog reports provider exhaustion, applies the working-context
    contract to each cli answer, and advances after a domain-invalid one.
-   The runtime table is the fusion panel fixture (command /usr/bin/true)
+   The runtime table is the panel fixture (command /usr/bin/true)
    so [is_official_client] admits the cli ids without spawning a client. *)
 
 module Librarian = Masc.Keeper_librarian
@@ -284,7 +284,7 @@ let test_domain_failure_kind_survives_failed_cli_slot () =
   let attempts = ref 0 in
   let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
     incr attempts;
-    Error (Masc.Fusion_official_client.Setup_failure "synthetic bridge failure")
+    Error (Masc.Official_client_oneshot.Setup_failure "synthetic bridge failure")
   in
   match execute ~net ~clock ~base_path ~runner with
   | Ok _ -> fail "domain-invalid API and failed CLI unexpectedly produced output"
@@ -299,7 +299,7 @@ let test_domain_failure_kind_survives_failed_cli_slot () =
       ~cli_failure:
         (Cli.Execution_failed
            { runtime_id = Fixture.cli_primary_runtime
-           ; cause = Masc.Fusion_official_client.Setup_failure "synthetic bridge failure"
+           ; cause = Masc.Official_client_oneshot.Setup_failure "synthetic bridge failure"
            })
       (Runtime.For_testing.classified_error_detail error)
 ;;
@@ -452,7 +452,7 @@ let test_cli_prompt_drift_is_not_reported_as_no_cli_declaration () =
   let calls = ref 0 in
   let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
     incr calls;
-    Error (Masc.Fusion_official_client.Setup_failure "must not run")
+    Error (Masc.Official_client_oneshot.Setup_failure "must not run")
   in
   match
     Runtime.For_testing.execute_working_context_classified

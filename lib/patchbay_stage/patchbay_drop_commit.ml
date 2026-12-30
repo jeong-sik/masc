@@ -113,7 +113,7 @@ let resolve_in_port_choice (target : FC.module_addr) ~port_key ~answers =
       | FC.Mod_goal _
       | FC.Mod_tasks
       | FC.Mod_verifier
-      | FC.Mod_fusion _
+      | FC.Mod_panel _
       | FC.Mod_board _
       | FC.Mod_schedule _
 
@@ -207,17 +207,17 @@ let resolve_template_module (ctx : Patchbay_drop_board.patch_context) (tpl : Pat
             | Ok a -> Ok (a, None)
             | Error detail ->
                 Error (Patchbay_drop_intake.Invalid_answer { field_id = "goal_scope"; detail }))
-  | Patchbay_drop_board.Tpl_fusion ->
-      Result.bind (Patchbay_drop_intake.get_string_answer ~required:true "fusion_id" answers)
+  | Patchbay_drop_board.Tpl_panel ->
+      Result.bind (Patchbay_drop_intake.get_string_answer ~required:true "panel_id" answers)
         (fun raw ->
           match FC.validate_slug raw with
-          | Ok s when List.exists (FC.equal_slug s) ctx.Patchbay_drop_board.known_fusions ->
-              Ok (FC.Mod_fusion s, None)
+          | Ok s when List.exists (FC.equal_slug s) ctx.Patchbay_drop_board.known_panels ->
+              Ok (FC.Mod_panel s, None)
           | Ok _ ->
               Error (Patchbay_drop_intake.Invalid_answer
-                { field_id = "fusion_id"; detail = "this patch has no panel of that name" })
+                { field_id = "panel_id"; detail = "this patch has no panel of that name" })
           | Error detail ->
-              Error (Patchbay_drop_intake.Invalid_answer { field_id = "fusion_id"; detail }))
+              Error (Patchbay_drop_intake.Invalid_answer { field_id = "panel_id"; detail }))
   | Patchbay_drop_board.Tpl_board ->
       Result.bind (Patchbay_drop_intake.get_string_answer ~required:true "board_scope" answers)
         (fun raw ->
@@ -757,7 +757,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
             | Patchbay_drop_board.Tpl_group | Patchbay_drop_board.Tpl_utility_switch | Patchbay_drop_board.Tpl_addon -> true
             | Patchbay_drop_board.Tpl_keeper
             | Patchbay_drop_board.Tpl_goal
-            | Patchbay_drop_board.Tpl_fusion
+            | Patchbay_drop_board.Tpl_panel
             | Patchbay_drop_board.Tpl_board
             | Patchbay_drop_board.Tpl_schedule
             | Patchbay_drop_board.Tpl_tool
@@ -770,7 +770,7 @@ let commit_drop ~(ctx : Patchbay_drop_board.patch_context) ~(asked_fields : stri
             | Patchbay_drop_board.Tpl_keeper
             | Patchbay_drop_board.Tpl_group
             | Patchbay_drop_board.Tpl_goal
-            | Patchbay_drop_board.Tpl_fusion
+            | Patchbay_drop_board.Tpl_panel
             | Patchbay_drop_board.Tpl_board
             | Patchbay_drop_board.Tpl_schedule
             | Patchbay_drop_board.Tpl_tool

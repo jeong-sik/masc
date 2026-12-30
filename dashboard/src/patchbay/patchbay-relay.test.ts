@@ -147,7 +147,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'SWITCH',
-                      fusionPreset: null, fusionMember: null, modelSeat: null,
+                      panelPreset: null, panelMember: null, modelSeat: null,
                       gate: null,
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
@@ -206,7 +206,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'GATE',
-                      fusionPreset: null, fusionMember: null, modelSeat: null,
+                      panelPreset: null, panelMember: null, modelSeat: null,
                       gate: 'approval_clear',
                       branches: [],
                     },
@@ -670,8 +670,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
   it('round trips model seats through a draft read and refuses a reply that would lose their instructions', async () => {
     const modelSeat = { order: 'research', instructions: 'Cite the source.\nExplain "why".', webTools: true,
       maxOutputTokens: 1024, timeoutS: 4.5, minAnswered: null }
-    const member = { id: 'panelist', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'team', fusionMember: 'fact-check' } as const
-    const final = { ...member, id: 'combine', kind: 'FUSION_FINAL', fusionMember: null,
+    const member = { id: 'panelist', kind: 'PANEL_ANSWER', gate: null, branches: [], panelPreset: 'team', panelMember: 'fact-check' } as const
+    const final = { ...member, id: 'combine', kind: 'PANEL_FINAL', panelMember: null,
       modelSeat: { ...modelSeat, order: null, minAnswered: 1 } } as const
     const reply = (seat: typeof modelSeat | null) => new Response(JSON.stringify({ data: { patchbayDraft: {
       __typename: 'PatchbayDraftView',
@@ -687,9 +687,9 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     const result = await view('Local')
     if (!result.ok || result.value.kind !== 'viewed') throw new Error('Expected a draft with its model seats')
     const { utilities } = parseToml(renderPatchToml(result.value.patch))
-    expect(utilities).toContainEqual({ id: 'panelist', kind: 'fusion_panel', preset: 'team', seat: 'fact-check',
+    expect(utilities).toContainEqual({ id: 'panelist', kind: 'panel_answer', preset: 'team', seat: 'fact-check',
       order: 'research', instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
-    expect(utilities).toContainEqual({ id: 'combine', kind: 'fusion_final', preset: 'team', min_answered: 1,
+    expect(utilities).toContainEqual({ id: 'combine', kind: 'panel_final', preset: 'team', min_answered: 1,
       instructions: modelSeat.instructions, web_tools: true, max_output_tokens: 1024, timeout_s: 4.5 })
     expect((await view('Incomplete')).ok).toBe(false)
   })

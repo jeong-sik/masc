@@ -1577,7 +1577,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             acknowledged_turn = None; held_context = [] } in
         (* [None] here means "send no developerInstructions": [optional_field]
            omits the member and the app-server runs the thread on Codex's own
-           default instructions. The probe and fusion callers build [None] on
+           default instructions. The probe and panel callers build [None] on
            purpose and do not pass through here. This composition always carries
            [prepared.system_prompt], which [Host.prepare_turn] refused when blank,
            so the joined text is never empty. A check on the joined text could

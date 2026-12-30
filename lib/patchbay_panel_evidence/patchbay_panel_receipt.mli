@@ -1,0 +1,230 @@
+(** Deterministic Patchbay panel request id, 3-phase crash-safe receipt FSM,
+    and recovery (RFC §2.4).
+
+    Persists receipts under [<masc_dir>/patchbay/panel-receipts/<64-hex>.json]
+    (colon-free basename derived bijectively from
+    [request_id = "patchbay-panel:<64-hex>"]) so a Patchbay cable waking
+    [panel:<slug>.in.deliberate] obeys [persist_before_model_call], never
+    retries multi-model deliberation across an [unknown outcome] crash,
+    preserves already-written terminal evidence, and re-emits unacknowledged
+    downstream signals.
+
+    {b Library boundary (RFC §5.3):} [lib/patchbay_panel_evidence/]
+    ([masc.patchbay_panel_evidence]) is the permanent home of these stateful modules so
+    pure [masc.panel_core] never depends on [fs_compat]/Eio. Post-[#57829]
+    integration links [masc.patchbay_panel_evidence] directly from [lib/panel/] and
+    [lib/patchbay/] without moving or duplicating this module.
+
+    {b Canonical [run_id] contract (RFC §2.4.4):} For Patchbay-triggered
+    deliberations, [request_id] (["patchbay-panel:<64-hex>"]) is used verbatim
+    as the invocation's [run_id], {!Panel_evidence_store} [<run_id>], and
+    [Panel_run_ref.id] — a second [run_id] is never minted.
+
+    @stability Evolving *)
+
+(** Schema version stamped onto persisted receipt JSON. *)
+val schema_version : int
+
+(** Fixed prefix prepended to every Patchbay panel [request_id]
+    (["patchbay-panel:"]). *)
+val request_id_prefix : string
+
+(** Validates that [request_id] has the canonical form
+    ["patchbay-panel:<64-lowercase-hex>"] and returns the 64-character hex
+    digest used as the colon-free receipt filename stem. *)
+val hex_digest_of_request_id : string -> (string, string) result
+
+(** The id of the event a finished deliberation publishes. The same request
+    always gives the same id, so the event sent again names
+    the row a receiver already took for it. *)
+val finished_event_id : request_id:string -> (string, string) result
+
+(** Deterministic [request_id] — also used verbatim as the invocation's [run_id],
+    {!Panel_evidence_store} [<run_id>], and [Panel_run_ref.id] (RFC §2.4.4):
+    ["patchbay-panel:" ^ sha256_hex (String_util.length_prefixed [patch_id; cable_id;
+    preset_slug; subject_key; event_id])]. [event_id] is the id of the event
+    the cable carried: the same event names the same request, and a later
+    event about the same subject names another. Rejects empty or
+    whitespace-only segments. *)
+val make_request_id :
+  patch_id:string ->
+  cable_id:string ->
+  preset_slug:string ->
+  subject_key:string ->
+  event_id:string ->
+  (string, string) result
+
+(** Keeper-free invocation record (RFC §2.4): the request a cable made, the
+    preset and the prompt. Private so callers must construct via
+    {!build_invocation}. *)
+type patchbay_panel_invocation = private
+  { run_id : string
+  ; preset : string
+  ; prompt : string
+  }
+
+(** Builds a {!patchbay_panel_invocation} whose [run_id] equals [request_id]
+    (validated via {!hex_digest_of_request_id}). *)
+val build_invocation :
+  request_id:string ->
+  preset_slug:string ->
+  prompt:string ->
+  (patchbay_panel_invocation, string) result
+
+(** Downstream output port of a [panel:<slug>] module. *)
+type emit_port =
+  | Emit_settled
+  | Emit_degraded
+
+val equal_emit_port : emit_port -> emit_port -> bool
+val emit_port_to_string : emit_port -> string
+val emit_port_of_string : string -> (emit_port, string) result
+
+(** 3-phase crash-safe receipt FSM state. *)
+type receipt_phase =
+  | Dispatched
+  | Terminal_pending_emit of
+      { port : emit_port
+      ; evidence_revision_digest : string
+      ; ended_at : float
+          (** Unix seconds when the end was first recorded. A later publish
+              of the same end names this time, so the Keeper queues are read
+              back to the first attempt and a row already put is not put
+              again. *)
+      }
+  | Emitted of
+      { port : emit_port
+      ; evidence_revision_digest : string
+      }
+
+(** Persisted receipt binding a deterministic [request_id] to its identity tuple
+    and 3-phase FSM state. *)
+type receipt =
+  { request_id : string
+  ; patch_id : string
+  ; cable_id : string
+  ; preset_slug : string
+  ; subject_key : string
+  ; event_id : string
+  ; phase : receipt_phase
+  }
+
+val receipt_to_yojson : receipt -> Yojson.Safe.t
+val receipt_of_yojson : Yojson.Safe.t -> (receipt, string) result
+
+(** [<masc_dir>/patchbay/panel-receipts]. *)
+val receipts_dir : masc_dir:string -> string
+
+(** [<masc_dir>/patchbay/panel-receipts/<64-hex>.json], where [<64-hex>] is
+    extracted via {!hex_digest_of_request_id} so on-disk receipt filenames never
+    contain [':']. *)
+val receipt_path :
+  masc_dir:string -> request_id:string -> (string, string) result
+
+(** Reads and strictly validates a single receipt file. Returns [Ok None] when
+    absent. *)
+val read_receipt :
+  masc_dir:string -> request_id:string -> (receipt option, string) result
+
+(** Outcome of attempting to acquire a dispatch slot before invoking models. *)
+type dispatch_admission =
+  | Admit_new_dispatch of receipt
+  | Skip_already_emitted of receipt
+  | Needs_signal_reemit of
+      { receipt : receipt
+      ; port : emit_port
+      ; evidence_revision_digest : string
+      ; ended_at : float
+      }
+  | Interrupted_during_prior_run of receipt
+
+(** Atomically persists [Dispatched] before any model call on first arrival, or
+    classifies an existing receipt without re-admitting deliberation. Fails
+    closed if an existing receipt's identity tuple disagrees with the inputs. *)
+val acquire_dispatch :
+  masc_dir:string ->
+  patch_id:string ->
+  cable_id:string ->
+  preset_slug:string ->
+  subject_key:string ->
+  event_id:string ->
+  (dispatch_admission, string) result
+
+(** Persists [Settled_evidence] to {!Panel_evidence_store} FIRST, then
+    transitions the receipt from [Dispatched] to [Terminal_pending_emit].
+    Idempotent on identical retry while still [Terminal_pending_emit]; rejects
+    missing or already [Emitted] receipts. [now] becomes [ended_at] when this
+    call records the end; an identical retry keeps the first time. *)
+val record_settled :
+  masc_dir:string ->
+  now:float ->
+  request_id:string ->
+  evidence:Panel_types.deliberation_evidence ->
+  (receipt * Panel_evidence_store.stored_evidence, string) result
+
+(** Persists [Degraded_terminal] to {!Panel_evidence_store} FIRST, then
+    transitions the receipt from [Dispatched] to [Terminal_pending_emit].
+    Idempotent on identical retry while still [Terminal_pending_emit]; rejects
+    missing or already [Emitted] receipts. [now] becomes [ended_at] as for
+    {!record_settled}. *)
+val record_degraded :
+  masc_dir:string ->
+  now:float ->
+  request_id:string ->
+  reason:Panel_evidence_store.degrade_reason ->
+  (receipt * Panel_evidence_store.stored_evidence, string) result
+
+(** Verifies the referenced evidence file matches its recorded
+    [evidence_revision_digest] and transitions [Terminal_pending_emit] to
+    [Emitted]. Rejects [Dispatched -> Emitted]; idempotent when already
+    [Emitted] with intact evidence. *)
+val mark_emitted :
+  masc_dir:string -> request_id:string -> (receipt, string) result
+
+(** Downstream signal awaiting emission after crash recovery. By contract
+    (RFC §2.4.4), [panel_run_id] always equals [request_id]
+    (["patchbay-panel:<64-hex>"]). *)
+type pending_emission =
+  { request_id : string
+  ; patch_id : string
+  ; cable_id : string
+  ; preset_slug : string
+  ; subject_key : string
+  ; port : emit_port
+  ; panel_run_id : string
+  ; evidence_revision_digest : string
+  ; ended_at : float  (** The receipt's [ended_at]. *)
+  }
+
+type recovered =
+  { owed : pending_emission list
+      (** The signals the receipts still owe, in filename order. *)
+  ; unread : (string * string) list
+      (** A request id whose receipt was not recovered, and why. The receipt
+          is left as it is. *)
+  }
+
+(** Scans [<masc_dir>/patchbay/panel-receipts] in sorted filename order:
+    - missing directory returns nothing owed and nothing unread;
+    - dotfiles (including [Fs_compat] [.atomic_*.tmp] orphans), non-[.json]
+      files (including [*.tmp]), and [*.tmp.json] files are skipped;
+    - each [<64-hex>.json] maps back to [request_id = "patchbay-panel:" ^ hex]
+      and verifies the JSON ["request_id"] matches;
+    - [Emitted] receipts are skipped;
+    - [Terminal_pending_emit] receipts are verified against
+      {!Panel_evidence_store} and returned for re-emission;
+    - [Dispatched] receipts first inspect {!Panel_evidence_store}: if terminal
+      evidence was already written before the crash, its true port and digest
+      are preserved and promoted to [Terminal_pending_emit]; otherwise
+      [Interrupted_unknown_outcome] is written and promoted to
+      [Terminal_pending_emit] without re-invoking models;
+    - a receipt that cannot be opened, does not parse, does not name its own
+      file, or names evidence that does not verify is listed in [unread], and
+      the scan goes on to the next: one such receipt answers for its own
+      event only.
+
+    A receipt this scan promotes is dated [now]: no signal for it went out
+    before.
+
+    [Error] when the directory itself cannot be listed. *)
+val recover_all : masc_dir:string -> now:float -> (recovered, string) result

@@ -281,13 +281,13 @@ describe('patchDiagram', () => {
       ['keeper:k', 'KEEPER', '(['], ['group:g', 'GROUP', '[['], ['domain:tasks', 'TASKS', '[('],
       ['domain:verifier', 'VERIFIER', '[('], ['domain:board', 'BOARD', '[('], ['goal:x', 'GOAL', '[('],
       ['schedule:s', 'SCHEDULE', '[('], ['tool:t', 'TOOL', '["'], ['addon:r/i', 'ADDON', '["'],
-      ['fusion:f', 'FUSION', '{{'], ['utility:gate', 'UTILITY', '{"'], ['utility:switch', 'UTILITY', '{"'],
+      ['panel:f', 'PANEL', '{{'], ['utility:gate', 'UTILITY', '{"'], ['utility:switch', 'UTILITY', '{"'],
       ['utility:seat', 'UTILITY', '{{'], ['walk:w', 'WALK', '[/'],
     ]
     const kindUtilities: readonly PatchbayUtility[] = [
       { id: 'gate', kind: 'GATE', gate: 'approval_clear', branches: [] },
       { id: 'switch', kind: 'SWITCH', gate: null, branches: ['a', 'b'] },
-      { id: 'seat', kind: 'FUSION_PANEL', gate: null, branches: [], fusionPreset: 'trio', fusionMember: 'm1',
+      { id: 'seat', kind: 'PANEL_ANSWER', gate: null, branches: [], panelPreset: 'trio', panelMember: 'm1',
         modelSeat: { order: null, instructions: 'Check the claim.', webTools: false, maxOutputTokens: null, timeoutS: null } },
     ]
     const one: PatchbayRackLayout = {
@@ -328,7 +328,7 @@ function kindOf(addr: ParsedModuleAddr): PatchbayModuleKind {
     case 'addon': return 'ADDON'
     case 'utility': return 'UTILITY'
     case 'tool': return 'TOOL'
-    case 'fusion': return 'FUSION'
+    case 'panel': return 'PANEL'
     case 'schedule': return 'SCHEDULE'
     case 'walk': return 'WALK'
     case 'domain':

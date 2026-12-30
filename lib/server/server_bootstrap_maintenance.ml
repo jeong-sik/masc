@@ -81,7 +81,7 @@ let recover_patchbay ~sw ~config =
   Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_addon_acts ~config);
   (* A deliberation that was running is not run again: its cable's out.degraded
      is published here. *)
-  Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_fusion_runs ~config);
+  Eio.Fiber.fork ~sw (fun () -> Patchbay_runtime.recover_panel_runs ~config);
   (* A group check that ended before it could wake its Keeper or route its event
      is told and routed here. One that was running is read back as interrupted,
      and its folder on the checker box is removed in the background, since a box

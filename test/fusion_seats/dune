@@ -1,3 +1,0 @@
-(test
- (name test_fusion_seat_execution)
- (libraries alcotest eio eio_main masc masc.fusion_core masc.patchbay_fusion yojson))

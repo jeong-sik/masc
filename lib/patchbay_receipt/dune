@@ -1,5 +1,5 @@
 ; Patchbay_receipt_files — where the receipts of one kind of Patchbay request
-; are, and what their request ids look like. The add-on chain and the Fusion
+; are, and what their request ids look like. The add-on chain and the panel
 ; receipts keep one file per request under the same rules.
 
 (include_subdirs no)

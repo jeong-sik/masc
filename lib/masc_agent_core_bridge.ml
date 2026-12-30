@@ -5,13 +5,13 @@
 
 type caller =
   | Anti_rationalization
-  | Fusion_judge
-  | Fusion_panel
+  | Panel_judge
+  | Panel_seat
 
 let caller_key = function
   | Anti_rationalization -> "anti_rationalization"
-  | Fusion_judge -> "fusion_judge"
-  | Fusion_panel -> "fusion_panel"
+  | Panel_judge -> "panel_judge"
+  | Panel_seat -> "panel_seat"
 ;;
 
 let run_safe ~caller fn =

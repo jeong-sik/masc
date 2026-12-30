@@ -10,7 +10,7 @@ type receiver =
       installation_id : string;
       action_id : string;
     }
-  | Fusion of { preset : Patchbay_first_class.slug }
+  | Panel of { preset : Patchbay_first_class.slug }
   | Walk of { walk_id : Patchbay_first_class.slug }
   | Connector_turn of { keeper : string }
   | Connector_reply of { keeper : string }
@@ -79,10 +79,10 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
           ("installation_id", `String installation_id);
           ("action_id", `String action_id);
         ]
-  | Fusion { preset } ->
+  | Panel { preset } ->
       `Assoc
         [
-          kind "fusion";
+          kind "panel";
           ("preset", `String (Patchbay_first_class.slug_to_string preset));
         ]
   | Walk { walk_id } ->
@@ -145,13 +145,13 @@ let receiver_of_yojson ~ctx j =
       in
       let+ action_id = require_non_blank_string ~ctx fields "action_id" in
       Addon_act { run_id; installation_id; action_id }
-  | "fusion" -> (
+  | "panel" -> (
       let* () =
         check_allowed_fields ~ctx ~allowed:[ "kind"; "preset" ] fields
       in
       let* raw = require_string ~ctx fields "preset" in
       match Patchbay_first_class.validate_slug raw with
-      | Ok preset -> Ok (Fusion { preset })
+      | Ok preset -> Ok (Panel { preset })
       | Error detail -> Error (Printf.sprintf "%s.preset: %s" ctx detail))
   | "walk" -> (
       let* () =
@@ -417,7 +417,7 @@ let delivered_row (line : t) =
   match (line.receiver, line.outcome) with
   | Keeper { name; wake = _ }, Delivered _ -> Some (name, line.envelope.event_id)
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
-  | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
+  | ( ( Addon_refresh _ | Addon_act _ | Panel _ | Walk _ | Connector_turn _
       | Connector_reply _ | Tool_run _ | Cable_end _ ),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       None

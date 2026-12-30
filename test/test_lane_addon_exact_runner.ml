@@ -1212,7 +1212,7 @@ let test_cli_picture_review () =
     let seen = ref [] in
     let cli_runner ~images : Keeper_lane_cli_oneshot.runner =
       fun ~runtime ~system_prompt ~output_schema ~prompt ->
-        let parts = List.map (fun (image : Fusion_official_client.image_input) ->
+        let parts = List.map (fun (image : Official_client_oneshot.image_input) ->
           image.media_type, image.base64_data) images in
         seen := (runtime.id, system_prompt, output_schema, prompt, parts) :: !seen;
         Ok (Yojson.Safe.to_string question)
@@ -1643,7 +1643,7 @@ let test_a_failed_client_stays_the_last_dispatch () =
   let id = "first" in
   let failed = Walk.Failed {slot=cli_slot id;failure=Exact_lane_slots.Cli_failed
     {runtime_id=id;failure=Keeper_lane_cli_oneshot.Execution_failed
-      {runtime_id=id;cause=Fusion_official_client.Codex_failure
+      {runtime_id=id;cause=Official_client_oneshot.Codex_failure
         (Runtime_codex_error.Protocol_error {stage="turn";detail="fixture"})}}} in
   let names_it declared walk =
     let json = Receipt.to_json (get (synthetic_receipt ~declared walk)) in

@@ -90,7 +90,7 @@ let test_cli_failures () =
   let acp cause =
     F.cli_failure
       (Masc.Keeper_lane_cli_oneshot.Execution_failed
-         { runtime_id = "r"; cause = Masc.Fusion_official_client.Acp_failure cause })
+         { runtime_id = "r"; cause = Masc.Official_client_oneshot.Acp_failure cause })
   in
   let refused ~code data =
     acp (Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message:"" ~data)
@@ -106,7 +106,7 @@ let test_cli_failures () =
   check failure "an ACP error with no typed cause may pass later" F.Transient (refused ~code:(-32603) None);
   check failure "no reply cannot be used" F.Output_unusable
     (F.cli_failure
-       (Masc.Keeper_lane_cli_oneshot.Execution_failed { runtime_id = "r"; cause = Masc.Fusion_official_client.Missing_reply }))
+       (Masc.Keeper_lane_cli_oneshot.Execution_failed { runtime_id = "r"; cause = Masc.Official_client_oneshot.Missing_reply }))
 
 let test_a_refusal_that_names_the_size_ends_the_walk () =
   let ending = check (option input_refusal) in

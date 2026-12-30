@@ -757,14 +757,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null utility_kind_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.utility_kind)
-        ; Schema.field "fusionPreset"
+        ; Schema.field "panelPreset"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.fusion_preset)
-        ; Schema.field "fusionMember"
+            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.panel_preset)
+        ; Schema.field "panelMember"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.fusion_member)
+            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.panel_member)
         ; Schema.field "modelSeat" ~typ:model_seat_typ ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.model_seat)
         ; Schema.field "gate"

@@ -33,7 +33,7 @@ type patch_context = {
   known_keepers : string list;
   known_groups : Patchbay_first_class.slug list;
   known_goals : string list;
-  known_fusions : Patchbay_first_class.slug list;
+  known_panels : Patchbay_first_class.slug list;
   known_sub_boards : Patchbay_first_class.slug list;
   known_schedules : string list;
   known_tools : string list;
@@ -43,7 +43,7 @@ type module_template =
   | Tpl_keeper
   | Tpl_group
   | Tpl_goal
-  | Tpl_fusion
+  | Tpl_panel
   | Tpl_board
   | Tpl_schedule
   | Tpl_addon

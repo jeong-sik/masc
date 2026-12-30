@@ -119,7 +119,7 @@ val offer_webhook_sources : config:Workspace.config -> unit
     write failure, or unreadable Keeper identity) also keeps the delivery in the store for the next pass. A
     settled refusal at any other time (a Keeper whose shutdown holds its
     intake, an unregistered Keeper with no webhook recipient identity, or an
-    Add-on refresh, Add-on act, Fusion deliberation or walk refusal) is a line of
+    Add-on refresh, Add-on act, panel deliberation or walk refusal) is a line of
     the passage record and the delivery leaves the store so other receivers'
     deliveries are not held behind it. *)
 
@@ -150,7 +150,7 @@ val recover_sources : config:Workspace.config -> unit
     The same tick publishes again each end of an add-on act, a deliberation
     or a walk that its host listed and has not published
     ({!Patchbay_addon_host.publish_owed},
-    {!Patchbay_fusion_host.publish_owed},
+    {!Patchbay_panel_host.publish_owed},
     {!Patchbay_walk_host.publish_owed}), each host on a fiber of its own.
     The Add-on host also retries the retained result check for a known
     request whose settlement failed. With none listed this reads no receipt.

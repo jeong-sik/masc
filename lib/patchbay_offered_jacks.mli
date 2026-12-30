@@ -93,7 +93,7 @@ val offered_out_jacks_of_owner :
   Patchbay_first_class.module_addr ->
   out_jack_view list
 (** The jacks of a module that is not a tool or an add-on: each port of a
-    domain, Keeper, group, goal, fusion, sub-board or schedule the grammar
+    domain, Keeper, group, goal, panel, sub-board or schedule the grammar
     takes at [owner]. *)
 
 val load_available_tools :

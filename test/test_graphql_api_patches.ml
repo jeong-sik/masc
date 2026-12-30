@@ -274,7 +274,7 @@ let test_patchbay_mutations_announce_only_what_they_store () =
 
 (* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
        2-tier authority (Worker -> Keeper vs Admin -> Operator). *)
-let test_patchbay_fusion_template_edit_and_save () =
+let test_patchbay_panel_template_edit_and_save () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root = Filename.concat (Filename.concat base_path ".masc") "config" in
   Masc_test_deps.with_workspace base_path @@ fun () ->
@@ -290,7 +290,7 @@ let test_patchbay_fusion_template_edit_and_save () =
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let list_templates caller =
     exec_ok ~config ~caller {|{ patchbay { templates { templateId patch { toml
-      utilities { id kind fusionPreset fusionMember } } } } }|}
+      utilities { id kind panelPreset panelMember } } } } }|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "templates" |> gql_list in
   let is_panel row = gql_member "templateId" row = `String "fusion-quorum" in
   let row = List.find is_panel (list_templates admin) |> gql_member "patch" in
@@ -299,11 +299,11 @@ let test_patchbay_fusion_template_edit_and_save () =
   let seats = gql_list (gql_member "utilities" row) in
   let seat kind member =
     List.find (fun u -> gql_member "kind" u = `String kind
-      && gql_member "fusionMember" u = member && gql_member "fusionPreset" u = `String "quorum") seats
+      && gql_member "panelMember" u = member && gql_member "panelPreset" u = `String "quorum") seats
     |> gql_member "id" |> gql_string in
-  let panel = seat "FUSION_PANEL" (`String "proposal") in
-  let judge = seat "FUSION_JUDGE" (`String "evidence") in
-  let terminal = seat "FUSION_FINAL" `Null in
+  let panel = seat "PANEL_ANSWER" (`String "proposal") in
+  let judge = seat "PANEL_JUDGE" (`String "evidence") in
+  let terminal = seat "PANEL_FINAL" `Null in
   let original = gql_member "toml" row |> gql_string in
   let parse text = match Patchbay_toml.parse_toml ~id:"editable-workshop" text with
     | Ok doc -> doc | Error e -> Alcotest.fail (Patchbay_toml.parse_error_to_string e) in
@@ -319,7 +319,7 @@ let test_patchbay_fusion_template_edit_and_save () =
   let module FC = Patchbay_first_class in
   let preset = ok_or_fail "panel name" (FC.validate_slug "quorum") in
   let from_panel (c : Patchbay_signal.cable) =
-    FC.equal_module_addr c.from_jack.owner (FC.Mod_fusion preset) in
+    FC.equal_module_addr c.from_jack.owner (FC.Mod_panel preset) in
   let check_recipient name (patch : Patchbay_toml.patch_doc) =
     let outputs = List.filter from_panel patch.cables in
     let sends port (c : Patchbay_signal.cable) =
@@ -328,8 +328,8 @@ let test_patchbay_fusion_template_edit_and_save () =
       && FC.equal_in_port c.to_jack.port FC.In_keeper_inbox in
     Alcotest.(check bool) ("both outcomes go only to " ^ name) true
       (List.length outputs = 2
-       && List.exists (sends FC.Out_fusion_settled) outputs
-       && List.exists (sends FC.Out_fusion_degraded) outputs) in
+       && List.exists (sends FC.Out_panel_settled) outputs
+       && List.exists (sends FC.Out_panel_degraded) outputs) in
   check_recipient "asker" doc;
   let seat_recipient (c : Patchbay_signal.cable) =
     if from_panel c then
@@ -369,9 +369,9 @@ max_output_tokens = 123|} order)
     Str.replace_first (Str.regexp "instructions = [^\n]+") {|instructions = " "|} original in
   Alcotest.(check string) "a blank prompt cannot be saved"
     "PatchValidationFailure" (save admin blank_instructions);
-  let input = seat "FUSION_INPUT" `Null in
+  let input = seat "PANEL_INPUT" `Null in
   let unplug (patch : Patchbay_toml.patch_doc) member =
-    let target = seat "FUSION_PANEL" (`String member) in
+    let target = seat "PANEL_ANSWER" (`String member) in
     { patch with cables = List.filter (fun c -> not (matches input target c)) patch.cables }
   in
   let enough = unplug edited "critique" in
@@ -385,7 +385,7 @@ max_output_tokens = 123|} order)
     "SavePatchSuccess" (save_patch enough);
   let no_output =
     let connected (c : Patchbay_signal.cable) =
-      not (matches terminal (seat "FUSION_OUTPUT" `Null) c) in
+      not (matches terminal (seat "PANEL_OUTPUT" `Null) c) in
     { edited with cables = List.filter connected edited.cables }
   in
   Alcotest.(check string) "an active panel cannot lose its output" "PatchValidationFailure"
@@ -421,14 +421,14 @@ max_output_tokens = 123|} order)
      && gql_member "minAnswered" (config_of terminal) = `Int 2);
   let reread = gql_member "toml" saved |> gql_string |> parse in
   check_recipient recipient reread;
-  let wiring = Patchbay_fusion_wiring.of_patch ~utilities:reread.utilities ~cables:reread.cables
+  let wiring = Patchbay_panel_wiring.of_patch ~utilities:reread.utilities ~cables:reread.cables
       ~preset in
-  let plan = Patchbay_fusion_wiring.plan ~default_order:(Some "main") wiring
-    |> Result.map_error Fusion_seat_graph.error_to_string |> ok_or_fail "plan from disk" in
-  let who = Fusion_policy.panelist_id ~label:"proposal" ~model:"codex" in
+  let plan = Patchbay_panel_wiring.plan ~default_order:(Some "main") wiring
+    |> Result.map_error Panel_seat_graph.error_to_string |> ok_or_fail "plan from disk" in
+  let who = Panel_policy.panelist_id ~label:"proposal" ~model:"codex" in
   let receives label =
     List.concat plan.judge_waves
-    |> List.find (fun (s : Fusion_seat_graph.judge_step) -> String.equal s.spec.jlabel label)
+    |> List.find (fun (s : Panel_seat_graph.judge_step) -> String.equal s.spec.jlabel label)
     |> fun step -> List.mem who step.panel_inputs in
   Alcotest.(check bool) "the unplugged judge cannot read the answer" false (receives "evidence");
   Alcotest.(check bool) "the other judge receives it on the selected order" true (receives "coverage")
@@ -1615,8 +1615,8 @@ let suites =
             test_patchbay_tool_cable_names_a_keeper_that_exists
       ; test_case "a judge asks an order that is loaded" `Quick
             test_patchbay_judge_asks_a_loaded_order
-      ; Alcotest.test_case "Fusion preset template survives a directed edit and GraphQL save"
-            `Quick test_patchbay_fusion_template_edit_and_save
+      ; Alcotest.test_case "Panel preset template survives a directed edit and GraphQL save"
+            `Quick test_patchbay_panel_template_edit_and_save
       ; test_case "a patchbay mutation announces only what it stores"
             `Quick test_patchbay_mutations_announce_only_what_they_store
       ; test_case "patch creation, replacement, repair and deletion respect the version read"

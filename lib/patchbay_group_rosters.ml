@@ -325,7 +325,7 @@ let group_of_jack (jack : Patchbay_first_class.in_jack) =
   | Patchbay_first_class.Mod_goal _
   | Patchbay_first_class.Mod_tasks
   | Patchbay_first_class.Mod_verifier
-  | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_panel _
   | Patchbay_first_class.Mod_board _
   | Patchbay_first_class.Mod_schedule _
   | Patchbay_first_class.Mod_addon _
@@ -360,7 +360,7 @@ let routes_by_owner (patches : Patchbay_toml.patch_doc list) =
           | Patchbay_first_class.In_group_dispatch_one
           | Patchbay_first_class.In_group_broadcast
           | Patchbay_first_class.In_group_quorum _
-          | Patchbay_first_class.In_fusion_deliberate
+          | Patchbay_first_class.In_panel_deliberate
           | Patchbay_first_class.In_addon_refresh
           | Patchbay_first_class.In_addon_act _
           | Patchbay_first_class.In_utility_trigger

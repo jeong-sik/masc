@@ -39,7 +39,6 @@ let every_channel =
     ; Board_trigger
     ; Retry
     ; Resume
-    ; Fusion
     ; Vision
     ; Verifier
     ; Autonomous

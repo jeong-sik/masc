@@ -81,11 +81,14 @@ async function sample(app, click) {
   }
 }
 
-async function wheel(page, target, amount) {
-  await target.hover()
-  // Ignore scrolling caused by hover. A fractional distance to the edge
-  // can already round to zero while this wheel is still moving the list.
-  const view = await target.evaluateHandle((node, delta) => {
+// One wheel event. Wait until the list has moved and come to rest.
+async function turnWheel(page, list, amount) {
+  // A fractional distance to the edge can already round to zero while this
+  // wheel is still moving the list.
+  // Firefox can jump to the edge without any scrollend event, so there the
+  // list is at rest once it has moved and then kept its place for ten frames.
+  const frames = page.context().browser().browserType().name() === 'firefox' ? 10 : 0
+  const view = await list.evaluateHandle((node, { delta, frames }) => {
     const controller = new AbortController()
     const { signal } = controller
     const motion = { node, from: node.scrollTop, settled: false, controller }
@@ -94,24 +97,29 @@ async function wheel(page, target, amount) {
       const edge = delta < 0 ? 0 : node.scrollHeight - node.clientHeight
       // Scrolling outward at the edge produces no scrollend event.
       if (motion.from === edge) motion.settled = true
-      else node.addEventListener('scrollend', () => {
+      else if (frames) {
+        let top = motion.from, still = 0
+        const watch = () => {
+          if (signal.aborted) return
+          still = node.scrollTop === top ? still + 1 : 0
+          top = node.scrollTop
+          motion.settled = still >= frames && (top - motion.from) * delta > 0
+          if (!motion.settled) requestAnimationFrame(watch)
+        }
+        requestAnimationFrame(watch)
+      } else node.addEventListener('scrollend', () => {
         motion.settled = (node.scrollTop - motion.from) * delta > 0
       }, { signal })
     }, { signal, capture: true, passive: true, once: true })
     return motion
-  }, amount)
+  }, { delta: amount, frames })
   try {
     await page.mouse.wheel(0, amount)
-    const reached = await page.waitForFunction(({ view: { node, from, settled }, amount }) => {
+    const moved = await page.waitForFunction(({ node, settled }) => {
       if (!node.isConnected) throw new Error('The scroller was replaced while scrolling')
-      if (!settled) return false
-      const { scrollTop: top, clientHeight: height, scrollHeight: length } = node
-      const end = length - height
-      if (from + amount <= 0) return top === 0
-      if (from + amount >= end) return Math.abs(end - top) < 1
-      return amount > 0 ? top > from : top < from
-    }, { view, amount })
-    await reached.dispose()
+      return settled
+    }, view)
+    await moved.dispose()
     return await view.evaluate(({ node }) => [node.scrollTop, node.clientHeight, node.scrollHeight])
   } finally {
     try {
@@ -120,6 +128,30 @@ async function wheel(page, target, amount) {
       await view.dispose()
     }
   }
+}
+
+/** Scroll with the wheel. Firefox moves a list by less than its own height per
+ * wheel event, however large the amount, so reaching an edge can take several.
+ * Other browsers must get there in one. An amount that stops short of the edge
+ * is sent once. */
+export async function wheel(page, target, amount) {
+  // Ignore scrolling caused by hover.
+  await target.hover()
+  const list = await target.elementHandle()
+  try {
+    const start = await list.evaluate(node => [node.scrollTop, node.clientHeight, node.scrollHeight])
+    const edge = start[0] + amount <= 0 || start[0] + amount >= start[2] - start[1]
+    const tops = [start[0]]
+    while (true) {
+      const position = await turnWheel(page, list, amount)
+      const [top, height, length] = position
+      tops.push(top)
+      if (!edge || (amount < 0 ? top === 0 : Math.abs(length - height - top) < 1)) return position
+      const path = JSON.stringify({ amount, height, length, tops })
+      assert.equal(page.context().browser().browserType().name(), 'firefox', 'One wheel event must reach the edge ' + path)
+      assert((top - tops.at(-2)) * amount > 0, 'The list went back between wheel events ' + path)
+    }
+  } finally { await list.dispose() }
 }
 
 async function checkSourceRest(page, app, directory) {

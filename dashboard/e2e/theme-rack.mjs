@@ -373,21 +373,27 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   }, fraction)
   const start = await scrollTo(0)
   const initial = await checkDraftBar(bar, size, 'start')
+  const checkPanel = async (position, state) => {
+    if (size !== 'desktop') return
+    const panel = await inspector.boundingBox()
+    assert.ok(panel && panel.height > 0 && panel.y + panel.height <= position.top + 1,
+      'The settings panel must fit above the save bar at ' + state + ' ' + JSON.stringify({ panel, position }))
+  }
+  await checkPanel(initial, 'page top')
+  await capture(page, size + '-rack-draft-start')
   assert.ok(await scrollTo(0.5) > start, 'The rack did not scroll')
   const middle = await checkDraftBar(bar, size, 'middle')
   assert.ok(Math.abs(initial.bottom - middle.bottom) <= 1, 'The draft actions moved while scrolling')
+  await checkPanel(middle, 'page middle')
   const bank = page.getByTestId('pb-connected')
   await bank.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   const scrolled = await checkDraftBar(bar, size, 'scroll')
-  if (size === 'desktop') {
-    const panel = await inspector.boundingBox()
-    assert.ok(panel && panel.y + panel.height <= scrolled.top + 1, 'Draft actions overlap the sticky inspector')
-  }
+  await checkPanel(scrolled, 'connected rack')
   await capture(page, size + '-rack-draft-bar')
   const fullscreen = page.getByTestId('pb-fullscreen-toggle')
   await fullscreen.click()
   await bank.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-  await checkDraftBar(bar, size, 'fullscreen')
+  await checkPanel(await checkDraftBar(bar, size, 'fullscreen'), 'fullscreen')
   const review = bar.getByRole('button', { name: '변경 검토' })
   await review.click()
   const comparison = page.getByRole('dialog', { name: '패치 버전 비교' })
@@ -740,6 +746,11 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   const wires = connected.locator('[data-pb-wire]')
   await wires.nth(office.cables.length).waitFor({ state: 'attached' })
   assert.equal(await wires.count(), office.cables.length + 1)
+  const selectedRoute = page.getByTestId('pb-flow-chip-' + (office.cables.length + 1))
+  assert.equal(await selectedRoute.getAttribute('aria-current'), 'true')
+  const currentJump = page.getByRole('button', { name: '선택한 연결 보기' })
+  assert.ok(await currentJump.evaluate(button => button.previousElementSibling?.getAttribute('aria-current') === 'true'),
+    'A collapsed list must keep the settings jump with the selected route')
   await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'added connection')
   const save = page.getByTestId('patchbay-save-btn')
   assert(await save.isEnabled(), 'Connecting the receiver did not edit the draft')

@@ -1,9 +1,47 @@
 import { html } from '../../lib/html'
 import { rejectReasonCode, type JackCompatibility, type PatchbayCable } from '../../patchbay/patchbay-model'
-import type { ChangeEvent, Ref } from 'react'
+import { useLayoutEffect, type ChangeEvent, type Ref, type RefObject } from 'react'
 import type { PreviewGateStop } from './patchbay-signal-flow'
 import { previewStopLabel, previewStopMark } from './patchbay-wire-packet'
 import './patchbay-rack-workspace.css'
+
+/** The rack header scrolls away before the inspector sticks to the top.
+ * At each position the inspector can use only the space below its own top.
+ * CSS subtracts the measured save bar and its margin from this distance. */
+export function useInspectorRoom(ref: RefObject<HTMLElement | null>, inspecting: boolean, fullscreen: boolean) {
+  useLayoutEffect(() => {
+    const panel = ref.current
+    if (!inspecting || !panel) return
+    const screen = panel.closest<HTMLElement>(fullscreen ? '.pb-root' : '.ap-main')
+    if (!screen) return
+    let frame: number | null = null
+    const measure = () => {
+      frame = null
+      if (getComputedStyle(panel).position !== 'sticky') return
+      const top = screen.getBoundingClientRect().top + screen.clientTop
+      const offset = Math.max(0, panel.getBoundingClientRect().top - top)
+      const room = Math.floor(screen.clientHeight - offset)
+      if (room <= 0) panel.style.removeProperty('--pb-inspector-room')
+      else panel.style.setProperty('--pb-inspector-room', `${room}px`)
+    }
+    const schedule = () => {
+      if (frame === null) frame = window.requestAnimationFrame(measure)
+    }
+    measure()
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    sizes?.observe(screen)
+    sizes?.observe(panel)
+    const rack = panel.closest('.pb-root')
+    if (rack) sizes?.observe(rack)
+    screen.addEventListener('scroll', schedule, { passive: true })
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      sizes?.disconnect()
+      screen.removeEventListener('scroll', schedule)
+      panel.style.removeProperty('--pb-inspector-room')
+    }
+  }, [ref, inspecting, fullscreen])
+}
 
 /** Separate the reasons of branches that may stop at the same point. */
 export function PreviewBranches({ choices, picked, onPick }: {

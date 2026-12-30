@@ -52,6 +52,37 @@ describe('plugging cables on the rack', () => {
     ])
   })
 
+  it('offers actor exclusion according to the sent event and preserves an old exclusion until removed', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const sources = ['group:builders.out.all_idle', 'group:builders.out.task_submitted', 'schedule:morning.out.tick']
+    const cables = sources.map((fromJack, index) => ({
+      ...patch.cables[0]!, id: 'event-' + index, fromJack, toJack: 'keeper:b-1.in.inbox',
+      excludeActor: index === 2,
+    }))
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base, patches: [{ ...patch, mounted: ['schedule:morning'], cables }] }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    const click = (id: string) => act(async () => { fireEvent.click(rack.getByTestId(id)) })
+    await click('pb-flow-chip-1')
+    expect(rack.getByTestId('pb-wake-NOW')).toBeTruthy()
+    expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
+    await click('pb-flow-chip-2')
+    await click('pb-cable-excl')
+    await click('pb-flow-chip-3')
+    expect(rack.getByTestId('pb-cable-excl').getAttribute('aria-pressed')).toBe('true')
+    await click('pb-cable-excl')
+    expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
+    expect(savedCalls).toEqual([])
+    await click('patchbay-save-btn')
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { from: sources[0], exclude_actor: false }, { from: sources[1], exclude_actor: true },
+      { from: sources[2], exclude_actor: false },
+    ])
+  })
+
   it('does not treat an Add-on output named after a task as a task event', async () => {
     const base = storedWithCable()
     const patch = base.patches[0]!
@@ -63,6 +94,7 @@ describe('plugging cables on the rack', () => {
     const rack = within(container)
     await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
     const when = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
     for (const value of ['goal:g-beta', 'has_ref:task', 'has_ref:goal', 'has_ref:verification',
       'tool:masc_transition', 'verdict:approved', 'verdict:rejected']) {
       await act(async () => { fireEvent.change(when, { target: { value } }) })

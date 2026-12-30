@@ -41,7 +41,7 @@ import {
 } from './patchbay-rack-helpers'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import type { SignalWave } from './patchbay-signal-flow'
-import { FilterField } from './patchbay-cable-filters'
+import { FilterField, outputFields } from './patchbay-cable-filters'
 import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import type { CableSettings } from './patchbay-rack-draft'
@@ -187,8 +187,9 @@ export function CableStrip(props: CableStripProps) {
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'
   const source = parseOutJack(cable.fromJack)
   const route = connectorRoute(cable)
-  // Add-on producers have no Keeper actor to exclude. Keep an existing flag editable.
-  const canExcludeAuthor = cable.excludeActor || (source !== null && source.owner.kind !== 'addon')
+  const fields = outputFields(source)
+  // Let the user explicitly remove a stored exclusion on an actorless event.
+  const canExcludeAuthor = cable.excludeActor || fields.canNameActor
   const toolCalls = judgesToolCalls(cable)
   const signature = cableSignature(cable)
   const [preview, setPreview] = useState<{
@@ -329,7 +330,7 @@ export function CableStrip(props: CableStripProps) {
       `}
       ${!internalSeat && !connector && !ownerMentions && !toolCalls && html`
         <${FilterField}
-          cable=${cable}
+          source=${source} fields=${fields} whenFilter=${cable.whenFilter}
           locked=${locked}
           tools=${props.tools}
           gateChoices=${props.gateChoices}

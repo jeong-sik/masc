@@ -82,13 +82,15 @@ export interface FlowBarProps {
 
 export function FlowBar(props: FlowBarProps) {
   const { chips, cables, states, status, focus, showsAll, record, preset } = props
-  const visible = showsAll ? chips : chips.slice(0, VISIBLE_FLOW_CHIPS_DEFAULT)
-  const hiddenCount = Math.max(0, chips.length - visible.length)
   // Picking either half of a gated route identifies the same summary.
   // Only a press on the summary itself pins the complete route.
   const { selectedCableId, hoveredCableId } = focus
   const current = selectedCableId === null ? undefined : chips.find(chip => chip.cableIds.includes(selectedCableId))
-  const selectedInList = visible.some(chip => chip.id === current?.id)
+  const first = showsAll ? chips : chips.slice(0, VISIBLE_FLOW_CHIPS_DEFAULT)
+  // A wire can be picked on the rack while its summary is collapsed.
+  // Keep the actual selection beside the settings button in that case.
+  const visible = current && !first.some(chip => chip.id === current.id) ? [...first, current] : first
+  const hiddenCount = chips.length - visible.length
   const opener = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     // A deliberate press on a route should expose the next action, even
@@ -160,7 +162,7 @@ export function FlowBar(props: FlowBarProps) {
                 <//>
               `
             })}
-        ${!selectedInList && inspect}
+        ${!current && inspect}
         ${hiddenCount > 0 && !showsAll && html`
           <button
             type="button"
@@ -168,7 +170,7 @@ export function FlowBar(props: FlowBarProps) {
             data-testid="pb-flows-more"
             onClick=${() => props.onShowAll(true)}
           >
-            +${hiddenCount} 더보기${current && !selectedInList ? ' · 선택한 연결 포함' : ''}
+            +${hiddenCount} 더보기
           </button>
         `}
         ${showsAll && chips.length > VISIBLE_FLOW_CHIPS_DEFAULT && html`

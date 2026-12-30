@@ -30,6 +30,7 @@ type pending_message = {
   body : string;
   attachments : Wire_attachment.t list;
   mode : delivery_mode;
+  pending_control_token : string option;
   operation_id : string option;
   batch_execution_id : Keeper_chat_operation.Operation_id.t option;
   state : tx_state;
@@ -507,6 +508,7 @@ let enqueue_submission ~now ~keeper ~mode t =
         body = d.text;
         attachments = d.attachments;
         mode;
+        pending_control_token = None;
         operation_id = None;
         batch_execution_id = None;
         state = Queued;
@@ -543,7 +545,14 @@ let update_tx ~request_id f t =
   let pending_txs =
     List.map
       (fun (m : pending_message) ->
-        if String.equal m.request_id request_id then f m else m)
+        if not (String.equal m.request_id request_id) then m
+        else
+          let next : pending_message = f m in
+          if Option.is_none next.pending_control_token
+             || (next.mode = Mode_steer && Option.is_none next.operation_id
+                 && (next.state = Sending || next.state = Interrupting))
+          then next
+          else { next with pending_control_token = None })
       t.pending_txs
   in
   { t with pending_txs }
@@ -554,12 +563,21 @@ let note_batch_execution ~request_id execution_id =
     | Some _ -> tx
     | None -> { tx with batch_execution_id = Some execution_id })
 
-let mark_sending ~now ~request_id t =
+let mark_sending ?control_token ~now ~request_id t =
   update_tx ~request_id
     (fun m ->
       if is_terminal_tx_state m.state then m
-      else { m with state = Sending; updated_at = now })
+      else { m with state = Sending; pending_control_token = control_token; updated_at = now })
     t
+
+let pending_steer_control ~keeper ~operation_id t =
+  List.find_map
+    (fun (tx : pending_message) ->
+      if equal_tx_state tx.state Sending && tx.mode = Mode_steer
+         && Option.is_none tx.operation_id && String.equal keeper tx.keeper
+         && String.equal operation_id tx.request_id then tx.pending_control_token
+      else None)
+    t.pending_txs
 
 let apply_queued_receipt ~now ~operation_id m =
   match m.state with

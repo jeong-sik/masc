@@ -24,15 +24,21 @@ type interactive_outcome =
   | Interactive_paused
   | Interactive_replayed
 
-type turn_interrupt_response = {
-  signalled : bool;
-  paused : bool;
-  chat_control_token : string option;
-  reason : string option;
-}
+type target = [ `Turn_token of string | `Operation_id of string ]
+
+type turn_interrupt_response =
+  | Signal_sent
+  | Pending_control_invalidated
+  | Not_signalled of interrupt_skipped
+  | Interrupt_failed of { detail : string; incident_id : string }
+
+val encode :
+  keeper:string -> target:target -> expected_control_token:string option -> Yojson.Safe.t
 
 val decode_turn_interrupt_response :
+  keeper:string -> target:target -> expected_control_token:string option ->
   Yojson.Safe.t -> (turn_interrupt_response, string) result
-(** Decode [POST /api/v1/keepers/turn/interrupt] JSON response. *)
+(** Match the keeper and exact target. A signal is not a terminal event.
+    An invalidated pending Steer may still be retained as a queued message. *)
 
 val decode_interactive_outcome : Yojson.Safe.t -> (interactive_outcome, string) result

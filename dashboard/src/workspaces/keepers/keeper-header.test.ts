@@ -147,11 +147,13 @@ describe('the header of a Keeper', () => {
 
   it('only interrupts the observed turn and distinguishes a signal, a changed turn and an incident', async () => {
     const token = '590a119d-e547-4d2a-b50a-1e6a0e1a3f05'
-    const received = { interrupt_token: token, chat_control_token: 'next' }
+    const keeper = makeRosterKeeper({ active_turn: { lane: 'chat_operation', started_at_unix: 10, interrupt_token: token } })
+    const received = { keeper_name: keeper.name, actor: 'operator', interrupt_token: token, chat_control_token: 'next' }
     const answers = [
       { ...received, signalled: false, reason: 'observed_turn_changed' },
       { ...received, signalled: false, reason: 'cancel_failed', detail: '중단 실패', error_code: 'interrupt_failed', incident_id: 'case-17' },
       { ...received, signalled: true, interrupt_token: 'other' },
+      { ...received, signalled: true, keeper_name: 'another' },
       { ...received, signalled: true },
     ]
     const stops: unknown[] = []
@@ -160,17 +162,19 @@ describe('the header of a Keeper', () => {
       stops.push(JSON.parse(String(init?.body)))
       return Response.json(answers.shift())
     }))
-    const keeper = makeRosterKeeper({ active_turn: { lane: 'chat_operation', started_at_unix: 10, interrupt_token: token } })
     const refresh = vi.fn()
     const r = render(html`<${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${refresh} onDeleted=${vi.fn()} />`)
     const stop = r.getByRole('button', { name: '현재 턴 중단' })
-    for (const notice of ['턴이 바뀌어', 'case-17', '결과 미확인']) {
+    for (const [index, notice] of ['턴이 바뀌어', 'case-17', '결과 미확인', '결과 미확인'].entries()) {
       fireEvent.click(stop)
-      await waitFor(() => expect(r.getByRole('alert').textContent).toContain(notice))
+      await waitFor(() => {
+        expect(refresh).toHaveBeenCalledTimes(index + 1)
+        expect(r.getByRole('alert').textContent).toContain(notice)
+      })
     }
     fireEvent.click(stop)
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(4))
-    expect(stops).toEqual(Array.from({ length: 4 }, () => ({ name: keeper.name, interrupt_token: token })))
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(5))
+    expect(stops).toEqual(Array.from({ length: 5 }, () => ({ name: keeper.name, interrupt_token: token })))
     expect(r.queryByRole('alert')).toBeNull()
     expect(shellToasts.peek().at(-1)?.tone).toBe('info')
     expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)

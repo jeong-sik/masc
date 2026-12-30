@@ -224,8 +224,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_config_patch { submission; result })
   | Post_tui_preference _ ->
       acknowledge Ack_toast_only None (Say.make ~ko:"TUI 설정 저장됨" ~en:"Preferences saved")
-  | Post_keeper_turn_interrupt { keeper; target } ->
-      let result = read Wire_turn_interrupt.decode_turn_interrupt_response in
+  | Post_keeper_turn_interrupt { keeper; target; expected_control_token } ->
+      let result = read (Wire_turn_interrupt.decode_turn_interrupt_response ~keeper ~target ~expected_control_token) in
       say (Reply_turn_interrupt { keeper; target; result })
   | Post_board_direct { modal_submission_id; request } ->
       (match request with

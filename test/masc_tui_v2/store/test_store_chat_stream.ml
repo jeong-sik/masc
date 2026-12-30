@@ -1042,7 +1042,8 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check bool) "busy Enter raises no warning" false (warned m3);
   (* The steer chord cuts A, the request this TUI is streaming. *)
   let m4, cmds4 = press ~alt:true "third" m3 in
-  (match (one_request "own steer" cmds4).mode with
+  let steering = one_request "own steer" cmds4 in
+  (match steering.mode with
   | Wire_chat_submit.Steer { control_token; operation_id } ->
       Alcotest.(check string) "steer carries the Keeper's control token"
         "ctrl-1" control_token;
@@ -1051,6 +1052,21 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   | Wire_chat_submit.Steer_autonomous_turn _ | Wire_chat_submit.Follow_up ->
       Alcotest.fail "the steer chord must cut this TUI's own streaming request");
   Alcotest.(check bool) "own steer raises no fallback warning" false (warned m4);
+  let interrupt model operation_id =
+    let _, commands = Update_action_steps.request_keeper_interrupt ~now:t2 ~keeper
+        ~target:(`Operation_id operation_id) model in
+    match commands with
+    | [Cmd.Http_post { req = (Cmd.Post_keeper_turn_interrupt _ as req); _ }] ->
+        Yojson.Safe.Util.(Cmd.post_request_body req |> member "expected_control_token" |> to_string_option)
+    | _ -> Alcotest.fail "expected a single targeted stop"
+  in
+  let newer = { m4 with fleet = Fleet_turns.update_chat_control_token ~keeper ~token:"later" m4.fleet } in
+  Alcotest.(check (option string)) "pending Steer interrupts with the exact submitted control"
+    (Some "ctrl-1") (interrupt newer steering.request_id);
+  Alcotest.(check (option string)) "running request does not borrow a pending Steer's control"
+    None (interrupt newer a.request_id);
+  Alcotest.(check (option string)) "a queued follow-up cannot expire another admission"
+    None (interrupt newer b.request_id);
   (* Another sender's turn holds the Keeper; this TUI streams nothing. *)
   let foreign = with_turn ~interrupt_token:"delegated-turn" m0 in
   let f1, cmds_f1 = press ~alt:true "steer attempt" foreign in

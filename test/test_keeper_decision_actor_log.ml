@@ -357,6 +357,20 @@ let test_interrupt_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~header
   check string "the response echoes the authenticated actor" actor
     (U.member "actor" json |> U.to_string)
 
+let test_targeted_interrupt ~sw ~clock ~base_path:_ ~state ~headers ~actor ~keeper =
+  let check_target key value =
+    let body = Yojson.Safe.to_string (`Assoc [ "name", `String keeper; key, `String value ]) in
+    let response = dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/turn/interrupt" ~body in
+    check int "exact interrupt was evaluated" 200 (status_of_response response);
+    let json = Yojson.Safe.from_string (body_of_response response) in
+    check string "the authenticated actor is named" actor (U.member "actor" json |> U.to_string);
+    check string "the exact keeper is named" keeper (U.member "keeper_name" json |> U.to_string);
+    check string "the submitted target is named" value (U.member key json |> U.to_string);
+    check bool "the idle turn was not signalled" false (U.member "signalled" json |> U.to_bool)
+  in
+  check_target "request_id" (Random_id.uuid_v7 ());
+  check_target "interrupt_token" (Random_id.uuid_v7 ())
+
 (* A turn is in flight, so the route takes its success arm: the cancelled
    turn's response carries the actor like the two refusal arms do. The turn
    runs in its own sub-switch so failing it does not cancel the test fiber
@@ -375,6 +389,14 @@ let test_cancelled_turn_response_carries_the_actor ~sw ~clock ~base_path ~state 
     | Masc.Keeper_registry.Operator_interrupt -> ()
     | Eio.Cancel.Cancelled _ -> ());
   Eio.Promise.await registered;
+  List.iter (fun extra ->
+      let body = Printf.sprintf {|{"name":%S,%s}|} keeper extra in
+      let refused =
+        dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/turn/interrupt" ~body in
+      check int "invalid target cannot fall through to the current-turn command"
+        400 (status_of_response refused))
+    [ {|"requestId":"other"|}; {|"interrupt_toke":"typo"|};
+      {|"request_id":"one","request_id":"two"|}; {|"name":"other"|} ];
   let body = Printf.sprintf {|{"name":%S}|} keeper in
   let response =
     dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/turn/interrupt" ~body
@@ -760,6 +782,8 @@ let () =
         ; test_case "a presented approval cannot answer its replacement" `Quick
             (fun () ->
                with_actor_test_setup test_tool_approval_cannot_answer_a_replacement)
+        ; test_case "a targeted interrupt binds keeper, actor and exact turn" `Quick
+            (fun () -> with_actor_test_setup test_targeted_interrupt)
         ; test_case "turn-interrupt stamps the token owner" `Quick
             (fun () -> with_actor_test_setup test_interrupt_stamps_the_token_owner)
         ; test_case "a cancelled turn's response carries the actor" `Quick

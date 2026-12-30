@@ -51,7 +51,10 @@ val handle_keeper_turn_interrupt :
   actor:string -> Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Drives [POST /api/v1/keepers/turn/interrupt].
     Accepts an [interrupt_token] from the turns listing to signal only the
-    observed switch. A changed or repeated token is declined without touching
+    observed switch. Exact responses echo [keeper_name], [actor] and
+    the requested token or operation. Unknown and duplicate keys are
+    rejected before resolving the target.
+    A changed or repeated token is declined without touching
     its successor. Tokens and [request_id] are mutually exclusive.
     Reads [{"name": "<keeper>", "request_id": "<operation>"}]. With a
     request id it asks {!Keeper_owner_registry.pause_running_operation} for a

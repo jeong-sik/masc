@@ -219,8 +219,7 @@ type get_request =
     }
   | Get_lane_addon_asks of { include_resolved : bool }
 
-type keeper_turn_interrupt_target =
-  [ `Turn_token of string | `Operation_id of string ]
+type keeper_turn_interrupt_target = Wire_turn_interrupt.target
 
 type config_submission = {
   patch : Wire_config.patch_request;
@@ -324,6 +323,7 @@ type post_request =
   | Post_keeper_turn_interrupt of {
       keeper : string;
       target : keeper_turn_interrupt_target;
+      expected_control_token : string option;
     }
   | Post_board_direct of {
       modal_submission_id : int;
@@ -758,6 +758,9 @@ let integrations_read (account : Account_store.t) =
 
 let board_feed_posts = 50
 
+let recent_chat_history ~keeper =
+  Get_chat_history { keeper; limit = Some 80; cursor = None }
+
 let get_request_path = function
   | Get_health -> Wire_common.health_path
   | Get_auth_whoami -> Wire_common.auth_whoami_path
@@ -1130,13 +1133,8 @@ let post_request_body = function
   | Post_config_patch { patch; _ } -> Wire_config.encode_patch_request patch
   | Post_tui_preference change ->
       Wire_config.encode_tui_preference_change change
-  | Post_keeper_turn_interrupt { keeper; target } ->
-      let target_field =
-        match target with
-        | `Turn_token tok -> ("interrupt_token", `String tok)
-        | `Operation_id op -> ("request_id", `String op)
-      in
-      `Assoc [ ("name", `String keeper); target_field ]
+  | Post_keeper_turn_interrupt { keeper; target; expected_control_token } ->
+      Wire_turn_interrupt.encode ~keeper ~target ~expected_control_token
   | Post_board_direct { request; _ } -> Wire_board.Direct.post_body request
   | Post_board_create { title; body; hearth; attachment_ids; modal_submission_id = _ } ->
       Wire_board.encode_board_create ~title ~body ?hearth ~attachment_ids ()

@@ -112,8 +112,44 @@ let up_failure () =
         (level expected after && refresh_only cmds))
     [ config true, Model.Toast_warning; config false, Model.Toast_error; [], Model.Toast_warning ]
 
+let interrupt () =
+  with_writes @@ fun post ->
+  let token = "840dae07-38d8-4abf-bf4c-36b3cd0cbd92" in
+  let target = `Turn_token token in
+  let before = initial () in
+  let waiting, _ = Update_action_steps.request_keeper_interrupt
+      ~now:Clock.Mono.zero ~keeper ~target before in
+  let req = Cmd.Post_keeper_turn_interrupt { keeper; target; expected_control_token = None } in
+  let answer ~who ~id result =
+    `Assoc (["actor", `String "operator"; "keeper_name", `String who; "interrupt_token", `String id;
+            "chat_control_token", `String "observed"] @ result) in
+  let signal = ["signalled", `Bool true] in
+  let pending m = Fleet_turn_interrupts.is_turn_interrupting ~keeper ~interrupt_token:token m.Model.fleet in
+  let reread commands =
+    Cmd.reads Cmd.Get_keeper_turns commands && Cmd.reads (Cmd.recent_chat_history ~keeper) commands
+    && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands)
+  in
+  let _, after, commands = post waiting req (answer ~who:keeper ~id:token signal) in
+  Alcotest.(check bool) "the signal waits for turn state without adopting the POST's token" true
+    (level Model.Toast_info after && pending after && reread commands
+     && Fleet_turns.chat_control_token_for ~keeper after.fleet = None);
+  List.iter (fun response ->
+    let reply, after, commands = post waiting req response in
+    Alcotest.(check bool) "the wrong target or contradictory result is unconfirmed and never reposted" true
+      (level Model.Toast_warning after && not (pending after) && reread commands
+       && match reply with Msg.Reply_turn_interrupt { result = Error _; _ } -> true | _ -> false))
+    [ answer ~who:"other" ~id:token signal; answer ~who:keeper ~id:"other" signal;
+      answer ~who:keeper ~id:token (("paused", `Bool true) :: signal);
+      answer ~who:keeper ~id:token [ "signalled", `Bool false; "paused", `Bool true;
+                                   "reason", `String "paused_pending_admission" ] ];
+  let _, after, commands = post waiting req (answer ~who:keeper ~id:token [
+      "signalled", `Bool false; "reason", `String "observed_turn_changed" ]) in
+  Alcotest.(check bool) "a changed turn releases the old marker and rereads" true
+    (level Model.Toast_warning after && not (pending after) && reread commands)
+
 let suites =
   [ "keeper_lifecycle",
-    [ Alcotest.test_case "shutdown and clear own their forms" `Quick controls
+    [ Alcotest.test_case "turn interruption binds the Keeper and the exact target" `Quick interrupt
+    ; Alcotest.test_case "shutdown and clear own their forms" `Quick controls
     ; Alcotest.test_case "202 reconciles the original resume" `Quick accepted
     ; Alcotest.test_case "up refuses before or after writing" `Quick up_failure ] ]

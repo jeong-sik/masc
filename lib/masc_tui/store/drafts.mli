@@ -36,6 +36,7 @@ type pending_message = {
   body : string;
   attachments : Wire_attachment.t list;
   mode : delivery_mode;
+  pending_control_token : string option;
   operation_id : string option;
   batch_execution_id : Keeper_chat_operation.Operation_id.t option;
   state : tx_state;
@@ -214,7 +215,11 @@ val enqueue_submission :
     message had when it comes back unchanged from {!take_back}. Returns [None]
     when the draft is blank. *)
 
-val mark_sending : now:Clock.Mono.t -> request_id:string -> t -> t
+val mark_sending : ?control_token:string -> now:Clock.Mono.t -> request_id:string -> t -> t
+
+val pending_steer_control : keeper:string -> operation_id:string -> t -> string option
+(** Only the unacknowledged Steer from this transmission holds the token
+    captured for its admission. Never substitute the latest Keeper token. *)
 
 val mark_queued :
   now:Clock.Mono.t ->

@@ -500,7 +500,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
              {
                req =
                  Cmd.Post_keeper_turn_interrupt
-                   { keeper = k; target = `Turn_token "itok-auto-15206" };
+                   { keeper = k; target = `Turn_token "itok-auto-15206"; expected_control_token = None };
                _;
              }
            when String.equal k keeper ->
@@ -1213,23 +1213,20 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
   in
   Alcotest.(check bool) "an earlier POST error leaves this operation interrupting"
     true (stream m_late_reply).interrupting;
-  let m_paused, _ =
-    reply_to target
-      (Ok
-         {
-           signalled = false;
-           paused = true;
-           chat_control_token = None;
-           reason = Some "paused_pending_admission";
-         })
+  let settling, _ =
+    reply_to target (Ok (Wire_turn_interrupt.Not_signalled Skipped_settling))
       m_esc_int
   in
-  Alcotest.(check bool) "the matching pause receipt releases the interrupt"
-    false (stream m_paused).interrupting;
-  Alcotest.(check bool) "a pause receipt preserves the accepted draft" true
-    (match Drafts.active_tx_for_keeper ~keeper m_paused.drafts with
+  Alcotest.(check bool) "the settling receipt releases the interrupt"
+    false (stream settling).interrupting;
+  Alcotest.(check bool) "a settling receipt preserves the accepted draft" true
+    (match Drafts.active_tx_for_keeper ~keeper settling.drafts with
     | Some tx -> Drafts.equal_tx_state tx.state Drafts.Pending_processing
     | None -> false);
+  let signalled, commands = reply_to target (Ok Wire_turn_interrupt.Signal_sent) m_esc_int in
+  Alcotest.(check bool) "a signal preserves the open stream until a terminal observation" true
+    ((stream signalled).interrupting && not (stream signalled).ended
+     && Cmd.reads Cmd.Get_keeper_turns commands && Cmd.reads (Cmd.recent_chat_history ~keeper) commands);
   let m_idle, _ =
     Update.step ~now:t2 m_esc_int
       (Msg.Http_reply
@@ -1354,14 +1351,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
          | _ -> false)
        second_cmds);
   let m_after_old_receipt, _ =
-    reply_to target
-      (Ok
-         {
-           signalled = false;
-           paused = false;
-           chat_control_token = Some "older-control";
-           reason = Some "operation_not_current";
-         })
+    reply_to target (Ok (Wire_turn_interrupt.Not_signalled Skipped_not_current))
       m_second_interrupt
   in
   Alcotest.(check bool) "the older result leaves the new stream interrupting"

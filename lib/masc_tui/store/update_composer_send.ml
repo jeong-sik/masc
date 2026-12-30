@@ -85,7 +85,12 @@ let send_to ~now ~mode (m : Model.t) keeper =
   | None -> (m, [])
   | Some (drafts, tx) ->
       let request_id = tx.request_id in
-      let drafts = Drafts.mark_sending ~now ~request_id drafts in
+      let control_token =
+        match wire_mode with
+        | Steer { control_token; _ } | Steer_autonomous_turn { control_token; _ } -> Some control_token
+        | Follow_up -> None
+      in
+      let drafts = Drafts.mark_sending ?control_token ~now ~request_id drafts in
       let fleet =
         if busy then m.fleet
         else Fleet_chat_stream.start_chat_stream ~keeper ~request_id m.fleet

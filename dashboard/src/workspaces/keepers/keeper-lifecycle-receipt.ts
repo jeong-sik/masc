@@ -86,8 +86,8 @@ export function decodeKeeperReceipt(raw: unknown, status: number, keeper: string
   check(isRecord(raw) && isNonBlank(keeper))
   absent(raw, 'success', 'schema_version')
   if (command.action === 'interrupt') {
-    check(status === 200)
-    absent(raw, 'ok')
+    check(status === 200 && raw.keeper_name === keeper && isNonBlank(raw.actor))
+    absent(raw, 'ok', 'current_request_id', 'turn_id')
     return interrupt(raw, command.token)
   }
   check(raw.action === command.action && raw.name === keeper)

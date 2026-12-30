@@ -10,6 +10,7 @@ type runtime_config_write_operation =
       ; changes : Runtime_models_edit.change list
       }
   | Runtime_config_tui_preference of Tui_preference.change
+  | Runtime_config_marketplace of string
 
 val runtime_config_raw_json :
   ?commit:Runtime_config_projection.config_commit_receipt ->

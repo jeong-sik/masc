@@ -9,7 +9,8 @@
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
-import { useEffect, useId, useRef, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { BookOpen, Store } from 'lucide-react'
 import { graphql } from 'relay-runtime'
 import type { SkillsTabQuery, SkillsTabQuery$data } from '../../__generated__/SkillsTabQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -31,6 +32,7 @@ import {
   sessionEpoch,
 } from '../../core'
 import { SkillRejections, type SkillRejectionRow } from './skill-rejections'
+import { SkillMarketplaces } from './skill-marketplaces'
 import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
 
 const SKILLS_KEY = 'knowledge:skills'
@@ -213,6 +215,8 @@ export function SkillsTab() {
   const canReadMember = canAccessMemberWorkspace(session)
   const canEdit = canAccessAdmin(session)
   const epoch = sessionEpoch.value
+  const [marketEpoch, setMarketEpoch] = useState<number | null>(null)
+  const marketsOpen = canEdit && marketEpoch === epoch
   const errId = useId()
   const skillsSplitRef = useRef<HTMLDivElement>(null)
   const { size: skillsListWidth, setSize: setSkillsListWidth } = useSplitSize({
@@ -245,7 +249,7 @@ export function SkillsTab() {
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!canReadMember || !canEdit || skillsList.length === 0) return
+    if (marketsOpen || !canReadMember || !canEdit || skillsList.length === 0) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (shouldIgnoreListShortcut(event)) return
       const currentKey = selectedSkill ? skillKey(selectedSkill) : ''
@@ -276,11 +280,20 @@ export function SkillsTab() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canReadMember, canEdit, skillsList, selectedSkill, handleOpenSkill])
+  }, [marketsOpen, canReadMember, canEdit, skillsList, selectedSkill, handleOpenSkill])
 
   return html`
     <div ref=${rootRef} className="kn-scroll-body" data-testid="knowledge-skills-tab">
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.skills)}</h1>
+      ${canEdit && html`
+        <div className="sm-switch" role="group" aria-label="스킬 보기">
+          <button type="button" className="btn-ghost" aria-pressed=${!marketsOpen}
+            onClick=${() => setMarketEpoch(null)}><${BookOpen} size=${16} aria-hidden="true" /> 스킬 목록</button>
+          <button type="button" className="btn-ghost" aria-pressed=${marketsOpen}
+            onClick=${() => setMarketEpoch(epoch)}><${Store} size=${16} aria-hidden="true" /> 마켓플레이스</button>
+        </div>
+      `}
+      ${marketsOpen && html`<${SkillMarketplaces} key=${epoch} epoch=${epoch} refreshSkills=${refreshSkills} />`}
 
       ${canEdit && unpublishedSkills.map(({ key, skill, reason, history }) => html`
         <div key=${key} role="alert" className="ap-error sev-warn">
@@ -300,7 +313,7 @@ export function SkillsTab() {
           <button type="button" className="btn-ghost" onClick=${() => editor.dismiss(id)}>이 초안 닫기</button>
         </details>
       `)}
-      ${canReadMember && html`
+      ${canReadMember && !marketsOpen && html`
         <div
           ref=${skillsSplitRef}
           className="rt-skills-split"

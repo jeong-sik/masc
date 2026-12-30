@@ -274,14 +274,48 @@ let scan_additional_source ~base_path ~user_home addition =
   | Anchor_unavailable _ | Anchor_invalid _ | Path_rejected _ -> scan_resolved_source resolved
 ;;
 
+(* Keep marketplace selections in the runtime observation. A later update of
+   the lane exports must not replace them, and an absent or remote plugin
+   must never make the whole marketplace root a Skill directory. *)
+let scan_marketplaces ~base_path ~user_home config =
+  let open Result.Syntax in
+  let scan (market : Skill_marketplace_config.t) (choice : Skill_marketplace.selection) =
+    let source = choice.source in
+    match choice.problem with
+    | None ->
+      scan_additional_source ~base_path ~user_home { source; ownership_root = market.path }
+    | Some detail ->
+      { Skill_catalog_snapshot.source = Skill_source_config.resolve ~base_path ~user_home source
+      ; observation = Source_unavailable
+          { resolved_path = market.path; operation = Inspect_source; detail }
+      ; candidates = []
+      }
+  in
+  let rec collect config acc = function
+    | [] -> Ok (config, List.rev acc)
+    | market :: rest ->
+      let* choices = Skill_marketplace.selected market
+        |> Result.map_error (fun detail -> [ Skill_source_config.Invalid_marketplace detail ]) in
+      let* config = Skill_source_config.append_sources config
+        (List.map (fun (choice : Skill_marketplace.selection) -> choice.source) choices) in
+      collect config (List.rev_append (List.map (scan market) choices) acc) rest
+  in
+  collect config [] config.Skill_source_config.marketplaces
+;;
+
 let build_snapshot ~base_path ~additional_sources { user_home; observation; config } =
-  match config with
+  let prepared =
+    Result.bind config (fun original ->
+      Result.map (fun (combined, scans) -> original, combined, scans)
+        (scan_marketplaces ~base_path ~user_home original))
+  in
+  match prepared with
   | Error diagnostics ->
     Skill_catalog_snapshot.config_rejected ~source_text:observation.source_text ~diagnostics,
     List.map (fun addition -> {source_id = addition.source.id;
       message = "workspace Skill configuration is invalid: " ^
         String.concat "; " (List.map Skill_source_config.diagnostic_to_string diagnostics)}) additional_sources
-  | Ok config ->
+  | Ok (original, config, marketplace_scans) ->
     let combined, accepted, diagnostics = List.fold_left
       (fun (config, accepted, diagnostics) addition ->
         match Skill_source_config.append_sources config [addition.source] with
@@ -295,7 +329,7 @@ let build_snapshot ~base_path ~additional_sources { user_home; observation; conf
         (fun source ->
            Skill_source_config.resolve ~base_path ~user_home source
            |> scan_resolved_source)
-        config.sources
+        original.sources
     in
     let additional_scans = List.rev_map (scan_additional_source ~base_path ~user_home) accepted in
     let scan_diagnostics = List.filter_map (fun (scan : Skill_catalog_snapshot.source_scan) ->
@@ -305,7 +339,8 @@ let build_snapshot ~base_path ~additional_sources { user_home; observation; conf
       | Source_not_directory _ -> Some {source_id = scan.source.source.id; message = "package Skill source is not a directory"}
       | Source_unresolved _ -> Some {source_id = scan.source.source.id; message = "package Skill source is unresolved"}
       | Source_ready _ -> None) additional_scans in
-    (match Skill_catalog_snapshot.configured ~config:combined (original_scans @ additional_scans) with
+    (match Skill_catalog_snapshot.configured ~config:combined
+             (original_scans @ marketplace_scans @ additional_scans) with
      | Ok snapshot -> snapshot, List.rev diagnostics @ scan_diagnostics
      | Error _ ->
        Skill_catalog_snapshot.config_unreadable

@@ -27,6 +27,7 @@ type t =
   { resource_read_max_bytes : resource_read_max_bytes option
   ; available_list : available_list
   ; sources : source list
+  ; marketplaces : Skill_marketplace_config.t list
   }
 
 type source_field =
@@ -62,6 +63,7 @@ type diagnostic =
   | Toml_syntax of string
   | Missing_resource_read_policy
   | Unexpected_skill_field of string
+  | Invalid_marketplace of string
   | Invalid_available_list_type of value_kind
   | Unsupported_available_list of string
   | Invalid_sources_type of value_kind
@@ -223,6 +225,7 @@ let diagnostic_to_string = function
     "[skills] must be configured before package Skill resources are exported"
   | Unexpected_skill_field field ->
     Printf.sprintf "skills has unexpected field %S" field
+  | Invalid_marketplace detail -> Skill_marketplace_config.key ^ ": " ^ detail
   | Invalid_available_list_type actual ->
     Printf.sprintf
       "skills.available-list must be a string, got %s"
@@ -487,6 +490,7 @@ let parse_doc doc =
     [ resource_read_max_bytes_key
     ; available_list_key
     ; sources_key
+    ; Skill_marketplace_config.key
     ]
   in
   let configured =
@@ -509,6 +513,11 @@ let parse_doc doc =
       doc
   in
   let resource_read_max_bytes, notices = resource_read_max_bytes ~configured doc in
+  let marketplaces, marketplace_diagnostics =
+    match Skill_marketplace_config.of_document doc with
+    | Ok items -> items, []
+    | Error detail -> [], [ Invalid_marketplace detail ]
+  in
   let available_list, available_list_diagnostics =
     match available_list_of_doc doc with
     | Ok available_list -> available_list, []
@@ -532,9 +541,19 @@ let parse_doc doc =
       parsed_entries
   in
   let indexed_sources = List.rev indexed_sources_rev in
+  let collisions =
+    List.filter_map (fun market ->
+      let prefix = Skill_marketplace_config.source_prefix market in
+      match List.find_opt (fun (_, source) -> String.starts_with ~prefix source.id) indexed_sources with
+      | None -> None
+      | Some (_, source) ->
+        Some (Invalid_marketplace ("기존 스킬 출처와 ID가 겹칩니다. " ^ source.id))) marketplaces
+  in
   let entry_diagnostics = List.rev entry_diagnostics_rev in
   let diagnostics =
     unexpected
+    @ marketplace_diagnostics
+    @ collisions
     @ available_list_diagnostics
     @ source_container_diagnostics
     @ entry_diagnostics
@@ -546,6 +565,7 @@ let parse_doc doc =
       ( { resource_read_max_bytes
         ; available_list
         ; sources = List.map snd indexed_sources
+        ; marketplaces
         }
       , notices )
   else Error diagnostics
@@ -585,6 +605,7 @@ let to_yojson config =
         | Some value -> `Int (resource_read_max_bytes_to_int value)
         | None -> `Null )
     ; "available_list", `String (available_list_to_string config.available_list)
+    ; "marketplaces", `List (List.map Skill_marketplace_config.to_yojson config.marketplaces)
     ; ( "sources"
       , `List
           (List.map

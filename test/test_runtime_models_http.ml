@@ -55,12 +55,12 @@ let loopback () =
 
 (* One request through an HTTP/1 server connection: the head and the body of
    the answer. [to_the_end] waits for the parts of one that comes in parts. *)
-let exchange ?(on_chunk = ignore) ?(disconnect = fun () -> false)
+let exchange ?(meth = "POST") ?(on_chunk = ignore) ?(disconnect = fun () -> false)
       ~to_the_end ~path ~router ~headers body =
   let raw_request =
     Printf.sprintf
-      "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
-      path
+      "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
+      meth path
       (String.concat "" (List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") headers))
       (String.length body)
       body
@@ -107,8 +107,8 @@ let exchange ?(on_chunk = ignore) ?(disconnect = fun () -> false)
 ;;
 
 (* The status and the JSON. *)
-let post ?(path = path) ~router ~headers body =
-  let head, body = exchange ~to_the_end:false ~path ~router ~headers body in
+let post ?(meth = "POST") ?(path = path) ~router ~headers body =
+  let head, body = exchange ~meth ~to_the_end:false ~path ~router ~headers body in
   int_of_string (List.nth (String.split_on_char ' ' head) 1), Yojson.Safe.from_string body
 ;;
 
@@ -138,6 +138,7 @@ let events ?(on_frame = fun _ _ -> ()) ?disconnect ~clock ~path ~router ~headers
 
 type route =
   { fx : Masc_test_rbac_fixture.t
+  ; get : path:string -> headers:(string * string) list -> int * Yojson.Safe.t
   ; post : ?path:string -> headers:(string * string) list -> string -> int * Yojson.Safe.t
   ; events : ?on_frame:(string option -> Yojson.Safe.t -> unit)
       -> ?disconnect:(unit -> bool)
@@ -224,6 +225,7 @@ let with_route ?now_ms ?stream_clock use =
        in
        use
          { fx
+         ; get = (fun ~path ~headers -> post ~meth:"GET" ~path ~router ~headers "")
          ; post = (fun ?path ~headers body -> post ?path ~router ~headers body)
          ; events =
              (fun ?on_frame ?disconnect ~path ~headers body ->
@@ -251,13 +253,16 @@ let code json = Json.(member "code" json |> to_string)
 let texts key json = Json.(member key json |> to_list |> filter_string)
 
 let test_who_may_change_them () =
-  with_route (fun { fx; post; on_disk; _ } ->
+  with_route (fun { fx; get; post; on_disk; _ } ->
     List.iter
       (fun (who, headers, status) ->
          check int who status (fst (post ~headers (request ~on:file (changes (cap 300000)))));
          List.iter
            (fun path -> check int (who ^ " at " ^ path) status (fst (post ~path ~headers "{}")))
-           [ accounts; removes_a_login; asks; listed; world_observer ];
+           [ accounts; removes_a_login; asks; listed; world_observer;
+             Skill_marketplace_http_cases.path; Skill_marketplace_http_cases.inspect ];
+         check int (who ^ " cannot read marketplace paths") status
+           (fst (get ~path:Skill_marketplace_http_cases.path ~headers));
          check int (who ^ " cannot stream an observation") status
            (fst (post ~path:world_observer ~headers:(("Accept", "text/event-stream") :: headers) "{}"));
          check string (who ^ " changes nothing") file (on_disk ()))
@@ -265,6 +270,14 @@ let test_who_may_change_them () =
       ; "a worker", Masc_test_rbac_fixture.worker_headers ~unsafe:true fx, 403
       ; "a player", Masc_test_rbac_fixture.player_session_headers ~unsafe:true fx, 403
       ])
+;;
+
+let test_skill_marketplaces () =
+  with_route (fun { fx; base_path; get; post; on_disk; _ } ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    Skill_marketplace_http_cases.run ~base_path ~on_disk
+      ~get:(fun path -> get ~path ~headers)
+      ~post:(fun path body -> post ~path ~headers body))
 ;;
 
 let test_observer ?now_ms ?clock (scenario : World_observer_http_cases.scenario) () =
@@ -1043,7 +1056,9 @@ credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
 let () =
   run
     "runtime_models_http"
-    [ "world",
+    [ "marketplaces",
+      [ test_case "register and publish only selected local Skills" `Quick test_skill_marketplaces ]
+    ; "world",
       [ test_case "reject invalid observations before dispatch" `Quick (test_observer Admission)
       ; test_case "deliver the World stage before each provider answers" `Quick (test_observer Progress)
       ; test_case "retire a queued question only if the change affects it" `Quick (test_observer Waiting)

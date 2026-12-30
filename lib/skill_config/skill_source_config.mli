@@ -32,6 +32,7 @@ type t = private
   { resource_read_max_bytes : resource_read_max_bytes option
   ; available_list : available_list
   ; sources : source list
+  ; marketplaces : Skill_marketplace_config.t list
   }
 
 type source_field =
@@ -67,6 +68,7 @@ type diagnostic =
   | Toml_syntax of string
   | Missing_resource_read_policy
   | Unexpected_skill_field of string
+  | Invalid_marketplace of string
   | Invalid_available_list_type of value_kind
   | Unsupported_available_list of string
   | Invalid_sources_type of value_kind

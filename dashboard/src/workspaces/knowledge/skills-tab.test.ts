@@ -194,6 +194,49 @@ describe('Knowledge › Skills', () => {
     dispatchWindowKey('j', { code: 'KeyJ' })
     expect(reads).toEqual([])
     expect(within(container).queryByRole('button', { name: '저장' })).toBeNull()
+    expect(within(container).queryByRole('button', { name: '마켓플레이스' })).toBeNull()
+  })
+
+  it('keeps a refused marketplace selection with its original revision and clears it on account change', async () => {
+    installFetchMock()
+    const fallback = globalThis.fetch
+    const api = '/api/v1/skills/marketplaces'
+    const saves: unknown[] = []
+    const first = waitingReply()
+    const read = { provider: 'claude', label: 'team', path: '/home/author/team' }
+    const selected = { provider: 'codex', label: 'tools', path: '/home/author/tools' }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === api && init?.method === 'POST') {
+        saves.push(JSON.parse(String(init.body)))
+        return jsonResponse({ code: 'revision_conflict', error: 'Changed' }, 409)
+      }
+      if (String(input) === api) return jsonResponse({
+        revision: 'base', registered: [], discovered: [read, selected], warnings: [],
+      })
+      if (String(input) === api + '/inspect') {
+        if (JSON.parse(String(init?.body)).path === read.path) return first.request
+        return jsonResponse({ title: 'tools', plugins: [
+          { name: 'draw', state: 'available', reason: null, packages: ['drawing'] },
+        ] })
+      }
+      return fallback(input, init)
+    })
+    openScreen()
+    const view = within(container)
+    fireEvent.click(await view.findByRole('button', { name: '마켓플레이스' }))
+    fireEvent.click(await view.findByRole('button', { name: /Codex.*tools/ }))
+    const plugin = await view.findByRole<HTMLInputElement>('checkbox', { name: 'draw' })
+    fireEvent.click(plugin)
+    await act(async () => first.answer(jsonResponse({ title: 'team', plugins: [] })))
+    fireEvent.click(view.getByRole('button', { name: '등록하고 연결' }))
+    await view.findByRole('alert')
+    expect(saves).toEqual([{
+      expected_revision: 'base', action: 'register', id: 'codex-tools',
+      provider: 'codex', path: selected.path, plugins: ['draw'],
+    }])
+    expect(plugin.checked).toBe(true)
+    act(() => { bumpSessionEpoch() })
+    expect(view.queryByRole('checkbox', { name: 'draw' })).toBeNull()
   })
 
   async function openFirstSkill() {

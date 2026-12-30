@@ -16,6 +16,7 @@ import { checkChooser, checkNarrowChooser, checkSavedThemes, chooseWithMotion, f
 import { checkApprovalNotice } from './theme-approval-notice.mjs'
 import { checkIssueTargets } from './connector-issue-touch.mjs'
 import { checkConnectorRecords } from './connector-records.mjs'
+import { checkSkillMarketplaces } from './skill-marketplaces.mjs'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
@@ -254,6 +255,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
     if (journey === 'delegate-replies') return await checkDelegatedReplies({ page, origin, size, capture })
     if (journey === 'connector-records') return await checkConnectorRecords({ page, origin, size, capture, choose })
+    if (journey === 'skill-marketplaces') return await checkSkillMarketplaces({ page, origin, size, capture, choose })
     const addApprovalGate = journey === 'flows' ? await withFlowReadings(page, origin) : null
     const listening = journey === 'study' ? Promise.all(
       ['/api/v1/auth/events', '/api/v1/lane-addons/asks'].map(path =>
@@ -488,6 +490,7 @@ try {
   // Targeted operator check. The scheduled gallery still covers the empty
   // Sandboxes preflight in the route tour without provisioning any worker.
   if (names.includes('firecracker')) journeys.push('firecracker')
+  if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')
   assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))

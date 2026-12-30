@@ -183,8 +183,11 @@ type runtime_config_write_operation =
       ; changes : Runtime_models_edit.change list
       }
   | Runtime_config_tui_preference of Tui_preference.change
+  | Runtime_config_marketplace of string
 
 let runtime_config_write_operation_details = function
+  | Runtime_config_marketplace id ->
+    [ "operation", `String "skill_marketplace"; "marketplace", `String id ]
   | Runtime_config_raw_save -> [ ("operation", `String "raw_save") ]
   | Runtime_config_models { accounts; changes } ->
     [ "operation", `String "models"
@@ -195,6 +198,7 @@ let runtime_config_write_operation_details = function
     [ ("operation", `String "tui_preference"); ("change", Tui_preference.change_to_yojson change) ]
 
 let runtime_config_write_operation_label = function
+  | Runtime_config_marketplace _ -> "skill_marketplace"
   | Runtime_config_raw_save -> "raw_save"
   | Runtime_config_models _ -> "models"
   | Runtime_config_tui_preference _ -> "tui_preference"

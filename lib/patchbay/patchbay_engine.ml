@@ -1467,9 +1467,9 @@ let preview_step ~source : preview routing_step =
     let finish effects =
       (* Multiple inputs may reach the same utility. An actual effect has
          priority over a skipped path. One report per cable per document. *)
-      let remaining = List.fold_left (fun pending effect ->
+      let remaining = List.fold_left (fun pending decision ->
         List.fold_left (fun pending id -> By_cable.remove id pending)
-          pending (effect_cables effect)) !skipped effects
+          pending (effect_cables decision)) !skipped effects
       in
       { effects; skipped = By_cable.bindings remaining }
     in

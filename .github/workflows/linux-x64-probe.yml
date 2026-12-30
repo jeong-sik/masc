@@ -4711,7 +4711,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium firefox webkit
           { node --version; pnpm exec playwright --version; } > "$OUT/environment.txt"
-          sudo timeout 180 apt-get -qq install -y --no-install-recommends fonts-noto-cjk
+          sudo timeout 180 apt-get -qq install -y --no-install-recommends fonts-noto-cjk ffmpeg
+          ffmpeg -version >> "$OUT/environment.txt"
       - name: Open each local file and seek to the second half
         run: |
           set -euo pipefail

@@ -33,37 +33,53 @@ async function selected(browser,engine,width,height){
   await p.locator('a[href="listen.html"]').click()
   for(let i=0;i<4;i++){
     await p.locator('nav button').nth(i).click()
-    const audio=p.locator("audio").nth(i)
-    await audio.evaluate(a=>{a.play().catch(e=>a.dataset.failure=e.name)})
-    await p.waitForFunction(n=>{const a=document.querySelectorAll('audio')[n];return a&&(a.currentTime>.17||a.error||a.dataset.failure)},i)
-    let item=await audio.evaluate(a=>({time:a.currentTime,paused:a.paused,seconds:a.duration,error:a.error?.code??a.dataset.failure??null}))
-    result.readings.push(item)
-    if(item.paused||item.time<.17||item.error)throw Error("compare playback "+JSON.stringify(item))
+    for(let j=0;j<4;j++){
+     try{
+       const audio=p.locator("audio").nth(j)
+       await audio.evaluate(a=>{a.play().catch(e=>a.dataset.failure=e.name)})
+       await p.waitForFunction(n=>{const a=document.querySelectorAll('audio')[n];return a&&(a.currentTime>.17||a.error||a.dataset.failure)},j)
+       let item=await audio.evaluate(a=>({time:a.currentTime,paused:a.paused,seconds:a.duration,playing:[...document.querySelectorAll("audio")].filter(q=>!q.paused).length,error:a.error?.message??a.error?.code??a.dataset.failure??null}))
+       result.readings.push(item)
+       if(item.paused||item.time<.17||item.error||item.playing!==1)throw Error("compare playback "+JSON.stringify(item))
+     }catch(e){report.problems.push({engine,width,i,j,reason:summary(e)})}
+    }
     await p.locator('article button').nth(i).click()
     await p.locator('#reveal').click()
     assert.equal(await p.locator('#origin').isVisible(),true)
-    await audio.evaluate(z=>z.pause())
+    await p.locator('audio').last().evaluate(z=>z.pause())
   }
   save()
   for(const file of cases){
     console.log(engine,width,file)
     let item={file}
     try{
-      await arrive()
-      await p.locator('a[href="'+file+'"]').click({noWaitAfter:true})
-      await p.waitForURL('**/'+file,{waitUntil:"commit"})
-      const native=p.locator('video,audio').first()
-      await native.waitFor({state:"attached"})
-      await native.evaluate(a=>{a.muted=true;a.play().catch(e=>{a.dataset.failure=e.name})})
+      if(file===cases[0]||!p.url().endsWith('/index.html')||await p.locator("dialog[open]").count())await arrive()
+      const trigger=p.locator('article a[href="'+file+'"]')
+      await trigger.click()
+      await p.locator("dialog[open]").waitFor({state:"visible"})
+      const native=p.locator('#screen video,#screen audio')
+      await native.waitFor({state:"visible"})
       await p.waitForFunction(()=>{const v=document.querySelector('video,audio');return v&&(v.currentTime>.25||v.error||v.dataset.failure)})
-      let stats=await native.evaluate(v=>({position:v.currentTime,duration:v.duration,at:v.currentSrc.split("/").at(-1),width:v.videoWidth||0,height:v.videoHeight||0,played:v.played.length,error:v.error?.code??v.dataset.failure??null}))
+      let stats=await native.evaluate(v=>({position:v.currentTime,duration:v.duration,at:v.currentSrc.split("/").at(-1),width:v.videoWidth||0,height:v.videoHeight||0,played:v.played.length,error:v.error?.message??v.error?.code??v.dataset.failure??null,volume:v.volume,muted:v.muted,within:Math.ceil(v.getBoundingClientRect().right)<=innerWidth&&v.getBoundingClientRect().left>=0,controls:v.controls,alt:v.getAttribute('aria-labelledby')}))
       item.stats=stats
-      assert.ok(stats.played&&stats.position>.25&&!stats.error&&stats.duration>0)
+      assert.ok(stats.played&&stats.position>.25&&!stats.error&&stats.duration>0&&stats.controls&&stats.within&&stats.volume>0&&!stats.muted&&stats.alt&&stats.at===file,JSON.stringify(stats))
       if(file.endsWith('.mp4'))assert.ok(stats.width===1920&&stats.height===1080)
       if(deadlines[file])assert.ok(Math.abs(stats.duration-deadlines[file])<.26)
       await native.evaluate(v=>{v.currentTime=v.duration*.72})
       await p.waitForFunction(()=>{let v=document.querySelector('video,audio');return v&&!v.seeking&&v.currentTime>v.duration*.72+.1})
-      item.seek=await native.evaluate(v=>{v.pause();return v.currentTime})
+      item.seek=await native.evaluate(v=>v.currentTime)
+      if(file==="bell.mp4"||file==="draft.m4a"){
+        await native.evaluate(v=>v.pause())
+        await p.screenshot({path:path.join(out,engine+"-"+width+"-"+file+".png")})
+        await native.evaluate(v=>v.play())
+      }
+      let old=await native.elementHandle()
+      if(file.endsWith("m4a"))await p.keyboard.press("Escape")
+      else await p.locator("#close").click()
+      await p.waitForFunction(()=>!document.querySelector("dialog[open], #screen audio,#screen video"))
+      item.stopped=await old.evaluate(v=>v.paused&&!v.hasAttribute("src"))
+      assert.ok(item.stopped)
+      await old.dispose()
     }catch(e){item.issue=summary(e);report.problems.push({engine,width,file,reason:item.issue})}
     result.clicks.push(item);save()
   }
@@ -84,6 +100,6 @@ async function run(){
  save()
  assert.deepEqual(report.network,[])
  assert.deepEqual(report.problems,[])
- for(const result of Object.values(report.engines))for(const view of result.views)assert.ok(view.screen&&view.clicks.length===cases.length&&view.readings.length===4)
+ for(const result of Object.values(report.engines))for(const view of result.views)assert.ok(view.screen&&view.clicks.length===cases.length&&view.readings.length===16)
 }
 run().catch(e=>{console.error(e);save();process.exitCode=1})

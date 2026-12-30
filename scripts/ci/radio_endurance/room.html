@@ -1,12 +1,12 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
- <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+ <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self' file:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
  <title>마이크를 건네는 순간 · MASC 라디오 시청실</title>
  <style>
  *{box-sizing:border-box}html{background:#10171c;color:#faf6ea;color-scheme:dark;font:16px/1.65 -apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif}
  body{max-width:1060px;margin:auto;padding:1.6rem clamp(16px,4vw,40px) 4rem;word-break:keep-all;overflow-wrap:anywhere}
  header,.over,.actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}header,.over{color:#ffbc78;font:600 13px/1.5 ui-monospace,monospace;letter-spacing:.06em}
  header{border-bottom:1px solid #43525a;padding-bottom:1rem}header strong{color:#fff7df}h1,h2{line-height:1.23;letter-spacing:-.04em;margin:.55em 0 .4em}h1{font-size:clamp(2.1rem,5.5vw,3.9rem)}h2{font-size:clamp(1.5rem,3.5vw,2.2rem)}
- p{color:#c6d2d7;margin:.6rem 0 1rem;max-width:740px}footer p{font-size:.85rem}a,summary{color:#abe2ce;text-underline-offset:4px}a:focus-visible,summary:focus-visible{outline:3px solid #ffbc78;outline-offset:4px}
+ p{color:#c6d2d7;margin:.6rem 0 1rem;max-width:740px}footer p{font-size:.85rem}a,summary{color:#abe2ce;text-underline-offset:4px}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #ffbc78;outline-offset:4px}
  section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin-top:1.2rem}
  article{min-width:0;background:#1a272f;border:1px solid #34464e;border-radius:18px;padding:clamp(1rem,3vw,1.65rem)}
  .feature{grid-column:1/-1;background:#18343a;border-color:#326364}
@@ -15,11 +15,18 @@
  .feature .actions a.primary{background:#ffbc78;color:#291e12;border-color:#ffbc78}
  .meta{color:#b4c4c9;font-size:.84rem}details{border-top:1px solid #43555d;margin-top:1rem}summary{padding-top:1rem;cursor:pointer;font-weight:600}
  .utterance{display:grid;grid-template-columns:2.5rem 1fr;margin:1.15rem 0;color:#f8f5ec}.utterance strong{color:#ffbc78;font-size:.89rem}footer{border-top:1px solid #3a4952;margin-top:2rem;padding-top:.9rem}
+ dialog{color:inherit;background:#15212a;border:1px solid #607881;border-radius:16px;padding:clamp(10px,2vw,24px);width:min(94vw,1040px);max-width:96vw;overflow:auto}
+ dialog::backdrop{background:rgba(4,9,14,.88)}dialog h2{font-size:clamp(1.05rem,2.2vw,1.45rem);margin:0}
+ .control{display:flex;align-items:center;justify-content:space-between;gap:.65rem;margin-bottom:1rem}
+ dialog button{font:inherit;font-size:.95rem;font-weight:600;background:#274249;min-height:44px;border:1px solid #75a4a3;border-radius:8px;color:#fff;cursor:pointer;padding:.5rem .9rem;flex:none}
+ dialog[open]:has(audio){width:min(94vw,620px)}
+ audio,video{display:block;width:100%;background:#050809}video{aspect-ratio:16/9;max-height:65vh}audio{min-height:54px;background:none}
+ .again{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between;margin-top:.9rem;color:#c5d0d9;font-size:.9rem}
  @media(max-width:760px){section{grid-template-columns:1fr}.actions a{padding:.55rem .8rem}header,.over{font-size:12px}}
  </style></head><body>
  <header><strong>MASC　/　RADIO</strong><span>2026.12.31　서울 · 리허설</span></header>
  <h1>마이크를 건네는 순간</h1>
- <p>옆자리에서 이런 말을 들었다면, 어느 대목에서 끼어들고 싶을까요. 같은 장면을 다르게 연 진행자의 첫마디와 두 사람의 대담을 준비했습니다.</p>
+ <p>진행자가 묻지 않고 멈춘 자리에서, 손님은 무슨 말을 꺼낼까요? 같은 장면을 여는 네 가지 첫마디와 두 사람의 대담을 들어 보세요.</p>
  <section><article class="feature">
  <div class="over"><span>첫마디 비교</span><span>네 장면　/　16개 녹음</span></div>
  <h2>질문을 빼면 대화가 더 쉬워질까</h2>
@@ -32,14 +39,14 @@
  <h2>왜 하필 스물아홉이에요?</h2>
  <p>한 해가 저무는 밤, 지호가 서른세 번 가운데 유독 한 번을 기다립니다. 유진은 그 까닭이 궁금합니다.</p>
  <div class="actions"><a class="primary" href="bell.mp4">자막 영상 · 26초</a><a href="bell.m4a">다듬은 대담 · 24.6초</a><a href="draft.m4a">모델 초고 · 46.4초</a><a href="bell.vtt">음성 자막</a><a href="bell-tv.vtt">영상 자막</a></div>
- <div class="meta">글의 출처와 성격을 나누어 읽어 주세요. 초고는 radio-dj의 운영 지침을 넣어 별도로 호출한 GLM이 썼습니다. 다듬은 대본은 제가 같은 자료로 다시 썼습니다.</div>
+ <div class="meta">초고는 radio-dj의 운영 지침을 사용해 GLM이 썼습니다. 같은 자료로 Codex가 대담을 다시 썼습니다.</div>
  <details><summary>두 대본과 근거 보기</summary><h3>다듬은 대담</h3><p class="utterance"><strong>유진</strong><span>제야의 종을 서른세 번 치는 게, 옛날 새벽에 도성 문을 열던 파루에서 왔대요. 전 여태 한 해 마지막 소리라고만 생각했거든요.</span></p><p class="utterance"><strong>지호</strong><span>저는 그중에 스물아홉 번째가 제일 기다려져요.</span></p><p class="utterance"><strong>유진</strong><span>왜 하필 스물아홉이에요?</span></p><p class="utterance"><strong>지호</strong><span>밤에 문을 닫을 때는 스물여덟 번 쳤대요. 거기서 한 번 더 울리면, 아, 지금은 여는 쪽이구나.</span></p><p class="utterance"><strong>유진</strong><span>그럼 스물여덟까진 제가 셀게요. 그다음엔 같이 들어요.</span></p>
  <h3>모델 초고</h3><p class="utterance"><strong>유진</strong><span>제야의 종이 서른세 번인 건 새벽에 문을 열던 파루에서 온 숫자래요. 일 년을 닫는 밤에 열던 쪽을 쓰는 셈이에요.</span></p><p class="utterance"><strong>지호</strong><span>여는 숫자로 한 해를 닫는다니, 그 반전이 좋아요. 저는 오히려 밤에 문을 닫던 인정 종 스물여덟 번이 끌리네요.</span></p><p class="utterance"><strong>유진</strong><span>닫는 종이라니 오늘 처음 듣는 각이에요. 그런데 지금 보신각에 걸린 종은 팔십오 년에 새로 만든 종이고, 조선 때 종은 국립중앙박물관에 보관돼 있어요.</span></p><p class="utterance"><strong>지호</strong><span>팔십오 년 종이었을 줄은 몰랐어요. 첫 타종이 걸고 바로 다음 날 광복절이었다니, 여는 종이 여는 날에 처음 울린 셈이라 나쁘지 않네요.</span></p><p class="utterance"><strong>유진</strong><span>저는 결국 여는 쪽에 서게 됐어요. 다음 제야엔 서른셋을 세면서, 이 종이 밤을 닫는 게 아니라 새해 문을 미리 열어 두는 소리라고 생각할게요.</span></p>
- <p>제야의 타종과 새벽 파루의 관계는 <a rel="noreferrer" href="https://futureheritage.seoul.go.kr/futureHeritageMeet/futureHeritage/view.do?htNo=2701">서울미래유산</a>에서, 옛 종과 지금 종의 구별, 여닫을 때의 타종 횟수는 <a rel="noreferrer" href="https://culture.seoul.go.kr/culture/main/contents.do?menuNo=200147">서울문화포털</a>에서 확인했습니다. 지호가 특정 순서의 종을 기다린다는 설정은 창작입니다.</p></details></article>
+ <p>제야의 타종과 새벽 파루의 관계는 <a rel="noreferrer" href="https://futureheritage.seoul.go.kr/futureHeritageMeet/futureHeritage/view.do?htNo=2701">서울미래유산</a>에서, 옛 종과 지금 종의 구별, 여닫을 때의 타종 횟수는 <a rel="noreferrer" href="https://culture.seoul.go.kr/culture/main/contents.do?menuNo=200147">서울문화포털</a>에서 확인했습니다. 지호가 특정 순서의 종을 기다린다는 설정은 창작입니다.</p><p>검수 연습에서 모델이 1468년을 조선 건국 전으로 잘못 짚었습니다. <a rel="noreferrer" href="https://www.museum.go.kr/MUSEUM/contents/M0502000000.do?relicId=4325&amp;schM=view&amp;searchId=search">국립중앙박물관 소장 기록</a>에서 조선 세조 14년으로 확인했습니다. 초고의 ‘조선 때 종’은 맞는 표현입니다.</p></details></article>
  <article>
   <div class="over"><span>보이는 라디오　/　01</span><span>39초</span></div>
   <h2>미완성 클럽</h2>
-  <p>최종, 진짜 최종, 진짜 진짜 최종. 어느 게 마지막 파일일까요. 유진이 고른 쪽을 지호가 다르게 봅니다.</p>
+  <p>최종, 진짜 최종, 진짜 진짜 최종. 어느 게 마지막 파일일까요? 유진이 고른 쪽을 지호가 다르게 봅니다.</p>
   <div class="actions"><a class="primary" href="club.mp4">자막 영상 열기</a><a href="club.m4a">라디오</a><a href="club.vtt">자막</a></div>
   <div class="meta">1080p30 · 1,170프레임 · 자막 16개 · -23.38 LUFS</div>
   <details><summary>대본과 근거 보기</summary><p class="utterance"><strong>유진</strong><span>미완성 클럽, 유진입니다. 지호 씨, 원고가 세 개예요. 최종, 진짜 최종, 진짜 진짜 최종. 전 자꾸 맨 앞에 게 눈에 밟혀요.</span></p><p class="utterance"><strong>지호</strong><span>전 수정한 시간부터 볼래요. 진짜를 두 번이나 붙였다가 좀 민망해서, 도로 최종이라고 저장했을 수도 있잖아요.</span></p><p class="utterance"><strong>유진</strong><span>아, 그게 맨 나중에 쓴 걸 수도 있겠다. 비치 하우스가 스페이스 송을 실은 다섯 번째 음반을 내면서 그랬어요. 멜로디와 악기 몇 개를 중심에 두고, 다시 단순하게 갔다고요.</span></p><p class="utterance"><strong>지호</strong><span>전 그 다시가 좋아요. 처음부터 한 줄인 거랑, 열 줄 쓰고 한 줄 남긴 건 다르잖아요.</span></p><p class="utterance"><strong>유진</strong><span>그럼 저도 한마디만 남길게요. 진짜.</span></p><p><a rel="noreferrer" href="https://www.subpop.com/releases/beach_house/depression_cherry">서브 팝의 음반 소개</a>에서 비치 하우스가 말한 단순함을 확인했습니다. 세 개의 파일은 가상입니다.</p></details></article>
@@ -53,11 +60,55 @@
  <article class="feature">
  <div class="over"><span>방송 뒤 다시 읽기</span><span>정정 연습 · 16.6초</span></div>
  <h2>‘계속 열린다’는 말의 예외</h2>
- <p>미즈호은행의 연말연시 안내를 대조하고 한 문장을 고쳤습니다. 운영 방송에 나간 정정으로 인용하면 안 됩니다.</p>
+ <p>미즈호은행의 연말연시 안내를 대조하고 한 문장을 고쳤습니다. 실제 방송 뒤에 연습용으로 녹음했습니다. 정정문은 송출하지 않았습니다.</p>
  <div class="actions"><a href="correction.mp3">정정 원고 들어 보기</a></div>
  <details><summary>정정 원고와 출처</summary><p>미즈호은행 소식에서 한 가지 바로잡습니다. 현금자동입출금기는 계속 열려 있다고 전해 드렸는데요. 연휴에 쉬는 곳도 있고, 기기마다 이용 시간이 다릅니다. 가시려는 곳의 운영 시간을 은행의 연말연시 안내에서 먼저 확인해 주세요.</p><p><a rel="noreferrer" href="https://www.mizuhobank.co.jp/oshirase/nenmatsu2026.html">미즈호은행의 공식 안내</a>에서 기기별 운영 시간과 휴무 예외를 확인했습니다.</p></details>
  </article>
  </section>
  <footer><p>모든 인물 대화는 연습용입니다. 모델 초고와 첫마디 비교에는 GLM이 쓴 대사를, 세 영상과 정정 원고에는 Codex가 작성한 대사를 사용했습니다. Supertonic 3 한국어 합성 음성으로 녹음했습니다. 음악과 현장음은 들어 있지 않습니다. 수신 화면에 보이는 방송 상태는 녹화 당시의 시험국입니다.</p>
  <p>압축을 풀고 이 파일을 브라우저에서 여세요. 미디어는 오프라인에서 재생할 수 있습니다. 근거 자료를 열 때만 인터넷 연결이 필요합니다.　<a href="measurements.json">수치와 파일 해시</a></p></footer>
+ <dialog id="listen-now" aria-labelledby="item-title">
+  <div class="control"><h2 id="item-title"></h2><button type="button" id="close" autofocus>닫기</button></div>
+  <div id="screen"></div>
+  <div class="again"><span id="hint" role="status"></span><a href="bell.mp4" id="file" download>파일 저장</a></div>
+ </dialog>
+ <script>
+ const popup=document.getElementById('listen-now')
+ const stage=document.getElementById('screen')
+ const hint=document.getElementById('hint')
+ const label=document.getElementById('item-title')
+ document.querySelectorAll('article .actions a').forEach(link=>{
+   const path=link.getAttribute('href')
+   const isVideo=path.endsWith('.mp4')
+   if(!isVideo&&!path.endsWith('.m4a')&&!path.endsWith('.mp3'))return
+   if(!('showModal' in popup))return
+   link.setAttribute('aria-haspopup','dialog')
+   link.addEventListener('click',event=>{
+     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return
+     event.preventDefault()
+     label.textContent=link.closest('article').querySelector('h2').textContent+'　/　'+link.textContent
+     document.getElementById('file').href=path
+     const media=document.createElement(isVideo?'video':'audio')
+     media.setAttribute('aria-labelledby','item-title')
+     media.controls=true
+     media.playsInline=true
+     hint.textContent='재생을 준비합니다.'
+     media.addEventListener('playing',()=>{hint.textContent=isVideo?'한국어 자막 포함':'한국어 합성 음성'})
+     media.addEventListener('error',()=>{hint.textContent='파일이 같은 폴더에 있는지 확인하세요. 기기의 재생 앱으로도 열 수 있습니다.'})
+     stage.replaceChildren(media)
+     popup.showModal()
+     media.src=path
+     media.play().catch(()=>{if(stage.contains(media)&&!media.error)hint.textContent='재생 버튼을 눌러 주세요.'})
+   })
+ })
+ document.getElementById('close').onclick=()=>popup.close()
+ popup.addEventListener('close',()=>{
+   const media=stage.firstElementChild
+   if(!media)return
+   media.pause()
+   media.removeAttribute('src')
+   media.load()
+   stage.replaceChildren()
+ })
+ </script>
  </body></html>

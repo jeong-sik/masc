@@ -25,7 +25,11 @@ Object.defineProperty(globalThis, 'performance', {value: {now: () => clock.now}}
 
 class Heard {
   listeners = [];
-  addEventListener(type, run) { this.listeners.push({type, run}); }
+  addEventListener(type, run, options) {
+    const added = {type, run};
+    this.listeners.push(added);
+    options.signal?.addEventListener('abort', () => { this.listeners = this.listeners.filter(one => one !== added); });
+  }
   removeEventListener(type, run) { this.listeners = this.listeners.filter(one => one.type !== type || one.run !== run); }
   hear(event) { for (const {type, run} of this.listeners) if (type === event.type) run({...event, currentTarget: this}); }
 }
@@ -65,10 +69,10 @@ process.on('exit', () => console.log('seen ' + JSON.stringify(seen)));
 const events = [];
 let requests = 0, documents = 0, onTheWay = false, observers = [], page, tab;
 // A request that is answered after `answered` ms, or never. The answer runs
-// `then`, and is all read at once unless the page keeps it open.
-const send = ({url, type = 'Fetch', answered, loader = tab.loader, then = () => {}, ends = true}) => {
+// `then`, and its end is told at once unless `ends` is false.
+const send = ({url, type = 'Fetch', frame = 'T1', answered, loader = tab.loader, then = () => {}, ends = true}) => {
   const requestId = 'R' + ++requests;
-  events.push({method: 'Network.requestWillBeSent', params: {requestId, type, frameId: 'T1', loaderId: loader,
+  events.push({method: 'Network.requestWillBeSent', params: {requestId, type, frameId: frame, loaderId: loader,
     wallTime: Date.now() / 1000, request: {url, method: 'GET', headers: {}}}});
   if (answered === undefined) return;
   later(answered, () => {
@@ -102,7 +106,7 @@ const show = (url, body) => {
     setTimeout: (run, ms) => later(ms, run),
     clearTimeout: item => { clock.due = clock.due.filter(one => one !== item); },
     // The document's ID is its number in every byte.
-    crypto: {getRandomValues: array => array.fill(number)},
+    crypto: {getRandomValues: array => array.fill(number)}, AbortController,
     MutationObserver: class {
       constructor(run) { this.run = run; }
       observe() { observers.push(this); }

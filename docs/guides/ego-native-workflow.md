@@ -530,14 +530,15 @@ One that does not fit is left out with its reason (`unavailable`), and the run
 keeps its result.
 
 `waitForQuiet` is MASC's own step. The page is quiet when for 500 ms nothing in
-it changed, scrolled or ran an animation that ends, every document, stylesheet,
-script, image and font had finished, and every XHR and fetch had its response
+it changed, scrolled or ran an animation that ends, every stylesheet, script,
+image and font had finished, and every document, XHR and fetch had its response
 headers. It looks at the document, the open shadow roots in it and its
-same-origin frames. It does not see canvas, video, or inside a frame of another
-origin. `milliseconds` is the longest wait, at least 500. When it runs out the
-run goes on, and the receipt is `{"quiet":false,"waitedMs":…,"still":[…]}` with
-what was moving. While a new document is on its way the page is not asked
-anything, because the SDK [stops a navigation](https://github.com/citrolabs/ego-lite/blob/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f/package/ego-browser/src/page-model.ts)
+same-origin frames, which must have loaded. It does not see canvas, video, or
+inside a frame of another origin. `milliseconds` is the longest wait, at least
+500. When it runs out the run goes on, and the receipt is
+`{"quiet":false,"waitedMs":…,"still":[…]}` with what was moving. While a new
+document is on its way the page is not asked anything, because the SDK
+[stops a navigation](https://github.com/citrolabs/ego-lite/blob/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f/package/ego-browser/src/page-model.ts)
 that outlasts a page call.
 
 The SDK confirms a press and does not say what took it. At the point of a

@@ -67,8 +67,9 @@ Keeper 는 `BrowserInteract action=workflow` 로 클릭·입력·이동·대기�
 - 문서와 같은 출처 iframe 이 다 읽혔다.
 - 문서, 열린 shadow root, 같은 출처 iframe 안에서 DOM 과 스크롤이 그대로다.
 - 끝이 있는 애니메이션이 없다. 끝없이 도는 애니메이션은 세지 않는다.
-- 문서·스타일·스크립트·그림·글꼴 요청이 끝났다.
+- 스타일·스크립트·그림·글꼴 요청이 끝났다.
 - XHR·fetch 는 응답 머리가 왔다. 본문은 기다리지 않는다. `text/event-stream` 처럼 끝나지 않는 응답이 있어서다.
+- 문서도 응답 머리까지만 본다. 그 뒤는 문서가 스스로 말하고, 다른 사이트 iframe 의 끝은 이 페이지에 알려지지 않는다.
 
 문서가 바뀌면 옛 문서의 요청은 세지 않는다. 끝났다는 사건이 안 올 수 있다.
 새 문서로 넘어가는 중에는 페이지에 묻지 않고 요청 기록만 본다. 물으면 SDK 가 그 이동을 멈출 수 있다.
@@ -102,7 +103,8 @@ ego 가 파일로 쓴다 → worker 가 읽고 지운다 → MCP ImageContent �
 - 그림은 Keeper 가 보려고 찍은 것이다. 호출이 만든 파일(`made_attachments`)로 적지 않으므로 Slack·Discord 답에 올라가지 않는다.
   사람에게 보여 줄 화면은 지금처럼 `BrowserRead mode=screenshot` 으로 찍는다.
 - 그림이 답에 못 실리는 경우(Vision 바이트 한도, 답 한도)에도 단계는 실패가 아니다. 그 그림 칸에 이유(`unavailable`)를 적는다.
-- `browser-ego` 의 `max_reply_bytes` 는 디자인 스튜디오와 같은 48MiB 로 올린다. worker 는 이 한도를 받아 넘칠 그림을 스스로 뺀다.
+- `browser-ego` 의 `max_reply_bytes` 는 26MiB 로 올린다. 저장소는 Keeper 가 본 그림을 최근 20MiB 까지 남기므로, 답 하나의 그림이 그 안에 든다.
+  worker 는 이 한도를 받아 넘칠 그림을 스스로 뺀다.
 
 ### 3.5 멈췄을 때
 

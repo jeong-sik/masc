@@ -4,7 +4,7 @@
 const args = arguments[0], key = Symbol.for('masc.browser.watch');
 const kept = window[key] ??= {motion: null, click: null};
 // A script of the page may have given these names to something of its own.
-const {performance, MutationObserver, setTimeout, clearTimeout} = window;
+const {performance, MutationObserver, AbortController, setTimeout, clearTimeout} = window;
 // How a receipt names an element: what it is, then the words on it. What a
 // person typed into it is not among them.
 const nameLength = 60;
@@ -129,9 +129,10 @@ if (args.ask === 'aim') {
   // The events of a frame stay in its own window, so every window listens.
   const views = [], events = ['pointerdown', 'click', 'auxclick'];
   eachRoot(document, root => { if (root.nodeType === root.DOCUMENT_NODE) views.push(root.defaultView); });
-  const click = kept.click = {pressed: null, clicked: null, stop() {
-    for (const view of views) for (const type of events) view.removeEventListener(type, took, true);
-  }};
+  // A frame may have gone to another origin by the end, and its window can then
+  // not be asked to stop. The signal ends every listener without touching one.
+  const listening = new AbortController();
+  const click = kept.click = {pressed: null, clicked: null, stop: () => listening.abort()};
   // Written down while the event passes: a handler may rename its button,
   // remove it or scroll it away.
   function took(event) {
@@ -146,7 +147,8 @@ if (args.ask === 'aim') {
       x: Math.round(x), y: Math.round(y), viewport: browserScene({mode: 'viewport'})};
     if (part === 'clicked') click.stop();
   }
-  for (const view of views) for (const type of events) view.addEventListener(type, took, true);
+  for (const view of views) for (const type of events)
+    view.addEventListener(type, took, {capture: true, signal: listening.signal});
   return {point: viewport === null ? null
     : {...(under === null ? {} : {element: named(control(under))}), x: args.x, y: args.y, viewport}};
 }

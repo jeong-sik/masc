@@ -11,7 +11,7 @@ async function mascAsk(page, watch, question) {
 // navigation, so nothing is asked then. The page's target ID is the ID of its
 // main frame.
 const mascLeaving = (page, open) =>
-  open.some(row => row.type === 'Document' && row.frame === page.targetId && row.response === undefined);
+  open.some(row => row.type === 'Document' && row.frame === page.targetId);
 // Still means that for watch.windowMs nothing on the page changed, scrolled or
 // animated, and nothing it draws from was on its way. Running out of time is
 // an answer that says what was moving, not a failure.

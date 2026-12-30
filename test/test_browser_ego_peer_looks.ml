@@ -57,7 +57,8 @@ let pictured run index =
 let same_json label expected actual = check string label (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
 
 (* The button asks the server, and the answer comes 900 ms later. The page also
-   has a spinner that never ends and a request whose answer it keeps open. *)
+   has a spinner that never ends, a request whose answer it keeps open and a
+   frame from another site, whose document ends where the page is not told. *)
 let panel_page = {js|
 const body = new Element('body', {box: [0, 0, 800, 600]}, [
   new Element('button', {box: [0, 0, 100, 40], text: 'Open', press() {
@@ -66,6 +67,7 @@ const body = new Element('body', {box: [0, 0, 800, 600]}, [
 show('https://app.slack.com/', body);
 tab.document.animations = [{playState: 'running', effect: {target: body, getComputedTiming: () => ({endTime: Infinity})}}];
 send({url: 'https://app.slack.com/stream', answered: 0, ends: false});
+send({url: 'https://pay.example.org/', type: 'Document', frame: 'F1', answered: 0, ends: false});
 |js}
 
 let test_one_run_presses_waits_and_looks () =
@@ -196,6 +198,13 @@ let test_a_click_says_what_took_it () =
         ^ "fillFrame(tab.body.children[0], new Element('body', {box: [0, 0, 298, 198]}, ["
         ^ "new Element('button', {box: [0, 0, 100, 40], text: 'Pay'})]));",
         "clicked", Some {|button "Pay"|};
+      "a button, while a frame beside it goes to another origin",
+        "const frame = new Element('iframe', {box: [200, 0, 300, 200]});"
+        ^ with_element {js|new Element('button', {box: [0, 0, 100, 40], text: 'Save', hold() {
+  frame.contentDocument.defaultView.removeEventListener = () => { throw new Error('this window is of another origin'); };
+  frame.contentDocument = null;
+}}), frame|js} ^ "fillFrame(frame, new Element('body'));",
+        "clicked", Some {|button "Save"|};
       "a frame that keeps its events to itself",
         with_element {js|new Element('iframe', {box: [0, 0, 100, 40], title: 'Checkout'})|js},
         "unseen", Some {|iframe "Checkout"|};
@@ -206,7 +215,7 @@ let test_a_click_says_what_took_it () =
 (* A top-level [let] or [class] of the page hides the window's own name. *)
 let test_a_page_may_use_the_same_names () =
   let run = run_on ~page:(panel_page ^ {js|
-vm.runInContext('let scrollX, scrollY, innerWidth, innerHeight, performance; class Node {}', tab.context);
+vm.runInContext('let scrollX, scrollY, innerWidth, innerHeight, performance, AbortController; class Node {}', tab.context);
 |js}) [look ["zoom",`Int 1]; click []; quiet 5000] in
   check bool "every step ran" true run.finished;
   check string "the picture has its place and the click on it" "[1]"

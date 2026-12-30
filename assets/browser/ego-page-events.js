@@ -120,14 +120,15 @@ function mascReplaceDocument(state, frame) {
     if (row.loader !== frame.loaderId && (frame.parentId === undefined || row.frame === frame.id)) row.lost = true;
 }
 // The requests that the page draws from: the newest, and those not finished.
-// The browser takes a document, a script or a picture to its end by itself.
-// A page may read the answer to its own request for ever, or never, so for
-// that one the answer is the end.
+// The browser takes a script or a picture to its end by itself. A page may read
+// the answer to its own request for ever, or never, so for that one the answer
+// is the end. It is for a document as well: from then on the document says how
+// far it is, and one from another site ends where this page is not told.
 function mascPageRequests(state) {
-  const own = ['XHR', 'Fetch'], parts = ['Document', 'Stylesheet', 'Script', 'Image', 'Font', ...own];
+  const answered = ['Document', 'XHR', 'Fetch'], parts = ['Stylesheet', 'Script', 'Image', 'Font', ...answered];
   const rows = state.rows.filter(row => parts.includes(row.type));
   return {newest: rows[rows.length - 1], open: rows.filter(row => state.open.get(row.id) === row && !row.lost
-    && !(own.includes(row.type) && row.response !== undefined))};
+    && !(answered.includes(row.type) && row.response !== undefined))};
 }
 // A console read passes capture: the events of the methods it names are the
 // ones its own Runtime.enable caused, so they go to it and not to the rest.

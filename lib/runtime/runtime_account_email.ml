@@ -229,7 +229,7 @@ let has_no_login_file provider =
 (* A provider declaring [account_home] would read this source: a Codex home
    holds its auth.json, and Claude Code finds its account file there. A named
    home is given none of the server's CLI credentials
-   ([Runtime_claude_environment_projection.inherited_names ~explicit_account]),
+   ([Runtime_claude_environment_projection.inherited_names Declared]),
    so its login file is the account it runs on. *)
 let home_source client ~account_home =
   match client with

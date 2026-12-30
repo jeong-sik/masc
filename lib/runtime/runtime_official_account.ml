@@ -145,7 +145,11 @@ let capture_home (type owner) ~(client : owner client) ~declaration
   let* environment, asked_names = match client with
     | Claude_code ->
       let names = Runtime_claude_environment_projection.inherited_names
-        ~explicit_account:(Option.is_some declaration) in
+        (match declaration with
+         | Some (_ : string) -> Runtime_claude_environment_projection.Declared
+         | None ->
+           Runtime_claude_environment_projection.Undeclared
+             {server_value = (fun name -> value name inherited)}) in
       Ok (Runtime_claude_environment_projection.of_inherited
         ~account_home:(Option.map (fun _ -> home) declaration)
         (claude_inherited ~names ~source ~home inherited), [])
@@ -177,7 +181,7 @@ let capture_on_key ~declaration ~key_file =
     (* The names a declared account keeps, whether or not a home is declared:
        no credential, provider choice or endpoint of the server stays beside
        the key. *)
-    let kept = Runtime_claude_environment_projection.inherited_names ~explicit_account:true in
+    let kept = Runtime_claude_environment_projection.(inherited_names Declared) in
     let names = match source with
       | Inherited_directory -> directory_variable Claude_code :: kept
       | Declared_directory | Inherited_user_home -> kept in

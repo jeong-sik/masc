@@ -4,50 +4,91 @@ let profile_directory_name = "anthropic"
 let profile_directory ~account_home = Filename.concat account_home profile_directory_name
 let api_key_variable = "ANTHROPIC_API_KEY"
 
-let inherited_names ~explicit_account =
-  let base_names =
-    [ "HOME"
-    ; "USER"
-    ; "PATH"
-    ; "TMPDIR"
-    ; "XDG_CONFIG_HOME"
-    ; "XDG_DATA_HOME"
-    ; "XDG_CACHE_HOME"
-    ; "SSL_CERT_FILE"
-    ; "SSL_CERT_DIR"
-    ; "LANG"
-    ; "LC_ALL"
-    ; "LC_CTYPE"
-    ; "TERM"
-    ; "NO_COLOR"
-    ]
-  in
-  let inherited_names =
-    base_names @
-    [ "CLAUDE_CONFIG_DIR"
-    ; api_key_variable; "ANTHROPIC_AUTH_TOKEN"; "ANTHROPIC_BASE_URL"
-    ; "ANTHROPIC_CUSTOM_HEADERS"; "ANTHROPIC_MODEL"
-    ; "ANTHROPIC_DEFAULT_OPUS_MODEL"; "ANTHROPIC_DEFAULT_SONNET_MODEL"
-    ; "ANTHROPIC_DEFAULT_HAIKU_MODEL"; "ANTHROPIC_SMALL_FAST_MODEL"
-    ; "CLAUDE_CODE_OAUTH_TOKEN"
-    ; "CLAUDE_CODE_USE_BEDROCK"; "CLAUDE_CODE_USE_VERTEX"
-    ; "CLAUDE_CODE_USE_FOUNDRY"; "CLAUDE_CODE_USE_MANTLE"
-    ; "ANTHROPIC_BEDROCK_BASE_URL"; "ANTHROPIC_VERTEX_BASE_URL"
-    ; "ANTHROPIC_VERTEX_PROJECT_ID"; "CLOUD_ML_REGION"
-    ; "CLAUDE_CODE_SKIP_BEDROCK_AUTH"; "CLAUDE_CODE_SKIP_VERTEX_AUTH"
-    ; "CLAUDE_CODE_SKIP_FOUNDRY_AUTH"
-    ; "AWS_ACCESS_KEY_ID"; "AWS_SECRET_ACCESS_KEY"; "AWS_SESSION_TOKEN"
-    ; "AWS_REGION"; "AWS_DEFAULT_REGION"; "AWS_PROFILE"
-    ; "AWS_CONFIG_FILE"; "AWS_SHARED_CREDENTIALS_FILE"; "AWS_BEARER_TOKEN_BEDROCK"
-    ; "GOOGLE_APPLICATION_CREDENTIALS"; "GOOGLE_CLOUD_PROJECT"
-    ; "ANTHROPIC_FOUNDRY_API_KEY"; "ANTHROPIC_FOUNDRY_RESOURCE"
-    ; "ANTHROPIC_FOUNDRY_BASE_URL"; "AZURE_TENANT_ID"; "AZURE_CLIENT_ID"; "AZURE_CLIENT_SECRET"
-    ]
-  in
-  inherited_names
-  |> List.filter (fun name ->
-    not explicit_account || List.mem name base_names)
+(* The 2.1.283 bundle reads a provider switch as on only for "1", "true",
+   "yes" or "on", ignoring case and surrounding space. *)
+let switch_on value =
+  List.mem (String.lowercase_ascii (String.trim value)) [ "1"; "true"; "yes"; "on" ]
+;;
 
+(* What Claude Code reads for Amazon Bedrock and for its Mantle endpoint,
+   which signs with the same AWS credentials
+   (code.claude.com/docs/en/amazon-bedrock, read 2026-12-30). *)
+let bedrock_names =
+  [ "ANTHROPIC_BEDROCK_BASE_URL"; "CLAUDE_CODE_SKIP_BEDROCK_AUTH"
+  ; "AWS_ACCESS_KEY_ID"; "AWS_SECRET_ACCESS_KEY"; "AWS_SESSION_TOKEN"
+  ; "AWS_REGION"; "AWS_DEFAULT_REGION"; "AWS_PROFILE"
+  ; "AWS_CONFIG_FILE"; "AWS_SHARED_CREDENTIALS_FILE"; "AWS_BEARER_TOKEN_BEDROCK"
+  ]
+;;
+
+let vertex_names =
+  [ "ANTHROPIC_VERTEX_BASE_URL"; "ANTHROPIC_VERTEX_PROJECT_ID"; "CLOUD_ML_REGION"
+  ; "CLAUDE_CODE_SKIP_VERTEX_AUTH"
+  ; "GOOGLE_APPLICATION_CREDENTIALS"; "GOOGLE_CLOUD_PROJECT"
+  ]
+;;
+
+let foundry_names =
+  [ "ANTHROPIC_FOUNDRY_API_KEY"; "ANTHROPIC_FOUNDRY_RESOURCE"
+  ; "ANTHROPIC_FOUNDRY_BASE_URL"; "CLAUDE_CODE_SKIP_FOUNDRY_AUTH"
+  ; "AZURE_TENANT_ID"; "AZURE_CLIENT_ID"; "AZURE_CLIENT_SECRET"
+  ]
+;;
+
+(* The switch that turns a cloud provider on, and the names read only then. *)
+let cloud_providers =
+  [ "CLAUDE_CODE_USE_BEDROCK", bedrock_names
+  ; "CLAUDE_CODE_USE_VERTEX", vertex_names
+  ; "CLAUDE_CODE_USE_FOUNDRY", foundry_names
+  ; "CLAUDE_CODE_USE_MANTLE", bedrock_names
+  ]
+;;
+
+let provider_switches = List.map fst cloud_providers
+
+let base_names =
+  [ "HOME"
+  ; "USER"
+  ; "PATH"
+  ; "TMPDIR"
+  ; "XDG_CONFIG_HOME"
+  ; "XDG_DATA_HOME"
+  ; "XDG_CACHE_HOME"
+  ; "SSL_CERT_FILE"
+  ; "SSL_CERT_DIR"
+  ; "LANG"
+  ; "LC_ALL"
+  ; "LC_CTYPE"
+  ; "TERM"
+  ; "NO_COLOR"
+  ]
+;;
+
+let account_names =
+  [ "CLAUDE_CONFIG_DIR"
+  ; api_key_variable; "ANTHROPIC_AUTH_TOKEN"; "ANTHROPIC_BASE_URL"
+  ; "ANTHROPIC_CUSTOM_HEADERS"; "ANTHROPIC_MODEL"
+  ; "ANTHROPIC_DEFAULT_OPUS_MODEL"; "ANTHROPIC_DEFAULT_SONNET_MODEL"
+  ; "ANTHROPIC_DEFAULT_HAIKU_MODEL"; "ANTHROPIC_SMALL_FAST_MODEL"
+  ; "CLAUDE_CODE_OAUTH_TOKEN"
+  ]
+;;
+
+type account =
+  | Declared
+  | Undeclared of { server_value : string -> string option }
+
+let inherited_names = function
+  | Declared -> base_names
+  | Undeclared { server_value } ->
+    let used (switch, names) =
+      match server_value switch with
+      | Some value when switch_on value -> names
+      | Some _ | None -> []
+    in
+    (* Bedrock and Mantle share their names, and a child takes a name once. *)
+    base_names @ account_names @ provider_switches
+    @ List.sort_uniq String.compare (List.concat_map used cloud_providers)
 ;;
 
 let of_inherited ~account_home inherited =

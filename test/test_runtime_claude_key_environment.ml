@@ -2,7 +2,10 @@
    (RFC a-persons-api-key-is-their-own-provider-account 3.4 and 5,
    "environment"). The server of the test has a value of its own under every
    name Claude Code takes a credential, a provider choice or an endpoint
-   from; the child gets none of them, and the key of the file once. *)
+   from; the child gets none of them, and the key of the file once.
+
+   A child on the account of the server gets the credentials of a cloud
+   provider only while the switch of that provider is on. *)
 
 module Account = Runtime_official_account
 module Names = Set.Make (String)
@@ -215,6 +218,44 @@ let test_no_key () =
       not_read "a credential document" ~key_file "key_unreadable"))
 ;;
 
+let aws_credentials =
+  [ "AWS_ACCESS_KEY_ID"; "AWS_SECRET_ACCESS_KEY"; "AWS_SESSION_TOKEN"; "AWS_BEARER_TOKEN_BEDROCK" ]
+;;
+
+let google_credentials = [ "GOOGLE_APPLICATION_CREDENTIALS" ]
+let azure_credentials = [ "ANTHROPIC_FOUNDRY_API_KEY"; "AZURE_CLIENT_SECRET" ]
+let cloud_credentials = aws_credentials @ google_credentials @ azure_credentials
+
+let switches =
+  [ "CLAUDE_CODE_USE_BEDROCK"
+  ; "CLAUDE_CODE_USE_VERTEX"
+  ; "CLAUDE_CODE_USE_FOUNDRY"
+  ; "CLAUDE_CODE_USE_MANTLE"
+  ]
+;;
+
+(* The server has every cloud credential. The child on its account has the
+   ones of the providers that [on] turns on, and no other. *)
+let test_cloud_credentials ~on ~expected () =
+  with_directory (fun home ->
+    on_the_server ~home ~config_directory:None (fun () ->
+      with_env
+        (List.map (fun switch -> switch, List.assoc_opt switch on) switches)
+        (fun () ->
+          let child = environment (Account.capture ~client:Account.Claude_code ~declaration:None) in
+          List.iter
+            (fun name ->
+              Alcotest.(check (list string))
+                name
+                (if List.mem name expected then [ "of-the-server-" ^ name ] else [])
+                (values name child))
+            cloud_credentials;
+          Alcotest.(check (list string))
+            "the key of the server is still the child's"
+            [ "of-the-server-" ^ api_key ]
+            (values api_key child))))
+;;
+
 let () =
   Alcotest.run
     "runtime_claude_key_environment"
@@ -223,6 +264,36 @@ let () =
         ; Alcotest.test_case "on the home of the user" `Quick test_undeclared
         ; Alcotest.test_case "on a directory the server chose" `Quick test_inherited_directory
         ; Alcotest.test_case "on a file that gives no key" `Quick test_no_key
+        ] )
+    ; ( "cloud credentials of the server"
+      , [ Alcotest.test_case "no provider is on" `Quick
+            (test_cloud_credentials
+               ~on:[]
+               ~expected:[])
+        ; Alcotest.test_case "a switch set to 0 is off" `Quick
+            (test_cloud_credentials
+               ~on:[ "CLAUDE_CODE_USE_BEDROCK", "0" ]
+               ~expected:[])
+        ; Alcotest.test_case "Bedrock" `Quick
+            (test_cloud_credentials
+               ~on:[ "CLAUDE_CODE_USE_BEDROCK", "1" ]
+               ~expected:aws_credentials)
+        ; Alcotest.test_case "Mantle signs with the AWS credentials" `Quick
+            (test_cloud_credentials
+               ~on:[ "CLAUDE_CODE_USE_MANTLE", "true" ]
+               ~expected:aws_credentials)
+        ; Alcotest.test_case "Vertex" `Quick
+            (test_cloud_credentials
+               ~on:[ "CLAUDE_CODE_USE_VERTEX", "1" ]
+               ~expected:google_credentials)
+        ; Alcotest.test_case "Foundry" `Quick
+            (test_cloud_credentials
+               ~on:[ "CLAUDE_CODE_USE_FOUNDRY", "1" ]
+               ~expected:azure_credentials)
+        ; Alcotest.test_case "Bedrock and Mantle together" `Quick
+            (test_cloud_credentials
+               ~on:[ "CLAUDE_CODE_USE_BEDROCK", "1"; "CLAUDE_CODE_USE_MANTLE", "1" ]
+               ~expected:aws_credentials)
         ] )
     ]
 ;;

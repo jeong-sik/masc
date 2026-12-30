@@ -701,6 +701,21 @@ let test_reply_capture_selects_the_original_append () =
     let read_exact ~turn id =
       Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref turn) ~id
     in
+    let reserved, reservation = Snapshot.reserve wire in
+    let write_reserved wire =
+      Snapshot.write_with_reservation (Some reservation)
+        ~config ~keeper ~trace_id:"trace-provider-input" ~absolute_turn:6
+        ~runtime_profile:"local" ~reply_request_node_id:(Some node_id)
+        ~automatic_memory_digest:None ~wire ~system_prompt:"same" ~messages:[ message ] ~tools:[]
+      |> Option.get
+    in
+    let copy = Wire.observation_of_yojson (Wire.observation_to_yojson wire) |> Result.get_ok in
+    check bool "identical bytes on another serialization cannot claim the reservation" false
+      (Keeper_reply_capture.equal_id reserved (write_reserved copy));
+    check bool "the original observation can claim its reservation" true
+      (Keeper_reply_capture.equal_id reserved (write_reserved wire));
+    check bool "the same reservation cannot be used twice" false
+      (Keeper_reply_capture.equal_id reserved (write_reserved wire));
     let first = capture "first reply input" [ [ 0 ] ] in
     write config 6;
     let retry = capture "retry input" [ [] ] in

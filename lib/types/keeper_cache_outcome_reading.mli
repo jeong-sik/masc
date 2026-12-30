@@ -81,8 +81,7 @@ type not_compared =
       { turn_ref : Ids.Turn_ref.t
       ; runtime_profile : string
       }
-      (** The turn's snapshot holds its last request, which another runtime
-          answered. *)
+      (** The archived input names another runtime. *)
 
 type prefix =
   | Compared of

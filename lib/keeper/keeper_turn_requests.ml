@@ -225,12 +225,14 @@ let keep_body t ~runtime_id ~body_bytes
     else projected_messages
   in
   (match t.runtime_attempt, serialized, messages with
-   | Some { checkpoint_owner = Masc_agent_core; usage_report = Each_agent_core_response;
-            routing_run_id; runtime_id = active; lane_attempt_index; _ },
-     Some wire, Some _
-     when String.equal active runtime_id && wire.body_bytes = body_bytes ->
-     Acc.prepare_request_capture accumulator
-       ~runtime_attempt:(routing_run_id, active, lane_attempt_index) wire
+   | Some attempt, Some wire, Some _
+     when String.equal attempt.runtime_id runtime_id && wire.body_bytes = body_bytes ->
+     (match attempt.checkpoint_owner, attempt.usage_report with
+      | Masc_agent_core, Each_agent_core_response ->
+        Acc.prepare_request_capture accumulator
+          ~runtime_attempt:(attempt.routing_run_id, runtime_id, attempt.lane_attempt_index) wire
+      | Official_client, (Each_agent_core_response | Client_usage_stream)
+      | Masc_agent_core, Client_usage_stream -> ())
    | (Some _ | None), (Some _ | None), (Some _ | None) -> ());
   let bound issued bind =
     match issued, messages with

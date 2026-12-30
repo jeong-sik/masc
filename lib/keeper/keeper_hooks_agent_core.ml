@@ -18,7 +18,7 @@ let emit_cost_event ~masc_root ~agent_name ~task_id ~trace_id ~keeper_turn_id
       ~agent_core_turn_ordinal ~model ~usage =
   Keeper_hooks_agent_core_cost_events.emit_cost_event
     ~masc_root ~agent_name ~task_id ~trace_id ~keeper_turn_id ~agent_core_turn_ordinal
-    ~model ~usage:(Sample usage)
+    ~model ~usage:(Sample usage) ?request_capture_id:None
 ;;
 
 let sse_turn_complete = "keeper_turn_complete"

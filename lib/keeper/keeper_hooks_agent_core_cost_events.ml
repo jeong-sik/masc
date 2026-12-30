@@ -208,10 +208,13 @@ let assemble ~partial_usage
         [ "routing_run_id", `Null; runtime_id_field, `Null; "lane_attempt_index", `Null ]
   in
   let capture_fields =
-    match usage_projection, runtime_attempt, request_capture_id with
-    | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request, Some _, Some id ->
-      [ request_capture_field, Keeper_reply_capture.id_to_json id ]
-    | (Cost_ledger.Raw_observation _ | Resolved_attempt_delta _ | Resolved_delta), _, _ -> []
+    match usage_projection with
+    | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request ->
+      (match runtime_attempt, request_capture_id with
+       | Some _, Some id -> [ request_capture_field, Keeper_reply_capture.id_to_json id ]
+       | None, _ | Some _, None -> [])
+    | Raw_observation (Turn_total | Conversation_cumulative | Usage_scope_unavailable)
+    | Resolved_attempt_delta _ | Resolved_delta -> []
   in
   let response_id =
     match usage_projection, response_id with

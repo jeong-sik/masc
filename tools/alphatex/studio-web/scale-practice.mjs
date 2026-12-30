@@ -2,6 +2,7 @@ import { makeOption } from './gp-option.mjs'
 import { drumChannel, scaleNames, scaleOf, tonics } from './harmony.mjs'
 import { kindLabel, neck } from './fretboard-neck.mjs'
 import { exerciseMidi, plainly } from './note-midi.mjs'
+import { selectScale } from './scale-finder-panel.mjs'
 import { scaleGroups, scaleLabel } from './scale-names.mjs'
 import { keyPlaces, neckPlaces, oneOctave, patterns, practiceOrder } from './scale-path.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
@@ -155,7 +156,7 @@ export function scalePractice(panel, { createPlayer, sound, quiet, began, previe
       stop()
       if (named) {
         ui.tonic.value = named.tonic
-        ui.scale.value = scaleNames.includes(named.scale) ? named.scale : 'major'
+        selectScale(ui.scale, named.scale)
       }
       choosePlaces()
       drawPath()

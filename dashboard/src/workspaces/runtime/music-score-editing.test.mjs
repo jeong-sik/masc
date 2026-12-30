@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { midiSourceFromTracks } from '../../../../tools/alphatex/midi-source.mjs'
 import { describePerformance } from '../../../../tools/alphatex/studio-performance.mjs'
+import { scalePractice } from '../../../../tools/alphatex/studio-web/scale-practice.mjs'
 import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
 import { scorePage, staffY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
 import { scoreLesson } from '../../../../tools/alphatex/studio-web/score-lesson.mjs'
@@ -386,6 +387,21 @@ it('plays a scale over and over in time, lights the fret that sounds, and stops 
   expect(player.stop).toHaveBeenCalled()
   expect(lit()).toEqual([])
   expect(drill('run').textContent).toBe('따라 치기')
+})
+
+it('practises a scale that the song put together by hand, and then the named one of the next song', () => {
+  const panel = document.createElement('details')
+  document.body.append(panel)
+  const practice = scalePractice(panel, Object.fromEntries(['createPlayer', 'sound', 'quiet', 'began', 'preview', 'fail'].map(name => [name, vi.fn()])))
+  onTestFinished(() => practice.close())
+  const track = { id: 'lead', notes: [], channel: 0, program: 27 }
+  const tonesOf = key => {
+    practice.update({ track, fretboard: scoreFretboard(undefined, track), key })
+    return panel.querySelector('[data-scale=tones]').textContent
+  }
+  panel.open = true
+  expect(tonesOf({ tonic: 'A', scale: '1 2 b3 5 6' })).toBe('A B C E F♯')
+  expect(tonesOf({ tonic: 'G', scale: 'major' })).toBe('G A B C D E F♯')
 })
 
 it('teaches one edit at a time on the practice score, and goes on only when it has been done', async () => {

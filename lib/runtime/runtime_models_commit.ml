@@ -85,15 +85,62 @@ type unasked_step =
       ; why : Runtime_account_fault.unread
       }
 
-let runtimes_in_use (config : Runtime_schema.config) ~account step =
-  List.concat_map snd (Runtime_schema.steps_by_place config)
-  |> List.concat_map (fun (answered : Runtime_schema.answered_step) ->
-    if Runtime_schema.same_question step answered.step then answered.calls else [])
-  |> List.filter_map (fun (call : Runtime_schema.step_call) ->
-    if String.equal call.account account then Runtime.get_runtime_by_id call.runtime_id else None)
+type check_plan =
+  { content : string
+  ; config : Runtime_schema.config
+  ; revision : config_source_revision
+  ; routing : Runtime.Routing.snapshot option
+  }
+
+let plan_checks ~content config =
+  let revision = config_source_revision_of_text content in
+  let routing = Runtime.Routing.capture_for_revision revision in
+  { content; config; revision; routing }
 ;;
 
-let runtime_of_step ?(include_in_use = true) ~content config step =
+let checked_revision plan = plan.revision
+
+(* An order may set a window of its own. Its routing id can differ from
+   that of this trial, while the provider, account and model still agree.
+   Conversely, the same id need not mean the same account after a reload. *)
+let same_target (trial : t) (loaded : t) =
+  Runtime_schema.equal_provider trial.provider loaded.provider
+  && String.equal trial.model.api_name loaded.model.api_name
+  && Runtime_execution.same_account_selection trial.execution loaded.execution
+  && Runtime_quota_window.scope_equal trial.quota_scope loaded.quota_scope
+  && Runtime_candidate_backpressure.same_candidate_binding
+       trial.candidate_backpressure
+       loaded.candidate_backpressure
+;;
+
+let runtimes_in_use { config; routing; _ } ~account ~runtime step =
+  let visit snapshot =
+    List.concat_map snd (Runtime_schema.steps_by_place config)
+    |> List.concat_map (fun (answered : Runtime_schema.answered_step) ->
+      if Runtime_schema.same_question step answered.step then answered.calls else [])
+    |> List.filter_map (fun (call : Runtime_schema.step_call) ->
+      if String.equal call.account account
+      then (
+        match Runtime.Routing.get_runtime_by_id snapshot call.runtime_id with
+        | Some loaded when same_target runtime loaded -> Some loaded
+        | Some _ | None -> None)
+      else None)
+  in
+  Option.fold ~none:[] ~some:visit routing
+;;
+
+let note_answered ~started_at { runtime; in_use; account = _ } =
+  let observe quota_scope (target : t) =
+    Runtime_candidate_standing.observe
+      ~candidate:(Some target.candidate_backpressure)
+      ~quota_scope
+      (Answered { started_at = Some started_at })
+  in
+  observe (Some (quota_scope_of_runtime runtime)) runtime;
+  List.iter (observe None) in_use
+;;
+
+let runtime_of_step ({ content; config; _ } as plan) step =
   let refused refusals = Cannot_be_asked refusals in
   let* account, alone =
     Runtime_models_edit.trial ~content config step |> Result.map_error refused
@@ -111,9 +158,7 @@ let runtime_of_step ?(include_in_use = true) ~content config step =
   in
   let invalid message = refused [ Runtime_models_edit.Invalid { path = ""; message } ] in
   match Runtime_config_load.runtimes_of_config alone with
-  | Ok [ runtime ] ->
-    let in_use = if include_in_use then runtimes_in_use config ~account step else [] in
-    Ok { account; runtime; in_use }
+  | Ok [ runtime ] -> Ok { account; runtime; in_use = runtimes_in_use plan ~account ~runtime step }
   | Ok ([] | _ :: _ :: _) -> Error (invalid "the step comes to no runtime")
   | Error failure -> Error (invalid (to_diagnostic_text ~config_path:"the step" failure))
 ;;

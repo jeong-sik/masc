@@ -758,6 +758,15 @@ let resolve_assignment (assigned_id : string) =
 module Routing = struct
   type snapshot = loaded_state
   let capture = runtime_state
+
+  let capture_for_revision revision =
+    let state = capture () in
+    match state.source with
+    | Some (loaded, _) when Runtime_config_projection.equal_config_source_revision revision loaded ->
+      Some state
+    | Some _ | None -> None
+  ;;
+
   let resolve_assignment = resolve_assignment_in
   let get_runtime_by_id = get_runtime_by_id_in
 end

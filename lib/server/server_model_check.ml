@@ -56,17 +56,18 @@ let request_of_body body =
 ;;
 
 type prepared =
-  { settings : settings
+  { plan : Runtime_models_commit.check_plan
   ; wanted : Runtime_schema.order_step list
-  ; identity : (string * Yojson.Safe.t) list option
+  ; identity : (string * Yojson.Safe.t) list
   }
 
-let prepare settings { steps; guard } =
+let prepare { content; config } { steps; guard } =
+  let plan = Runtime_models_commit.plan_checks ~content config in
   match guard with
-  | Unpinned -> Some { settings; wanted = steps; identity = None }
+  | Unpinned -> Some { plan; wanted = steps; identity = [] }
   | Pinned { check_id; expected_revision } ->
     let module Projection = Runtime_config_projection in
-    let revision = Projection.config_source_revision_of_text settings.content in
+    let revision = Runtime_models_commit.checked_revision plan in
     if Projection.equal_config_source_revision expected_revision revision
     then (
       let identity =
@@ -74,7 +75,7 @@ let prepare settings { steps; guard } =
         ; "source_revision", `String (Projection.config_source_revision_to_string revision)
         ]
       in
-      Some { settings; wanted = steps; identity = Some identity })
+      Some { plan; wanted = steps; identity })
     else None
 ;;
 
@@ -94,13 +95,6 @@ let seconds_since counter =
   Mtime.Span.(to_float_ns (Mtime_clock.count counter) /. to_float_ns s)
 ;;
 
-let note_answered ~started_at (runtime : Runtime_instance.t) =
-  Runtime_candidate_standing.observe
-    ~candidate:(Some runtime.candidate_backpressure)
-    ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime runtime))
-    (Answered { started_at = Some started_at })
-;;
-
 let silence_of failure =
   { code = Verification.failure_code failure
   ; message = Verification.failure_message failure
@@ -109,7 +103,8 @@ let silence_of failure =
   }
 ;;
 
-let ask ~env ({ runtime; in_use; account = _ } : Runtime_models_commit.asked_step) =
+let ask ~env (asked : Runtime_models_commit.asked_step) =
+  let runtime = asked.runtime in
   (* macOS TMPDIR sits under the /var -> /private/var symlink, and a runtime
      root must be its own realpath, as the runtime-verify command has it. *)
   match Runtime_process_folder.create ~purpose:"model-check" |> Unix.realpath with
@@ -138,7 +133,7 @@ let ask ~env ({ runtime; in_use; account = _ } : Runtime_models_commit.asked_ste
         result, seconds_since counter)
     in
     (* The account answered, whatever its answer is worth as a check. *)
-    if result.response then List.iter (note_answered ~started_at) (runtime :: in_use);
+    if result.response then Runtime_models_commit.note_answered ~started_at asked;
     (match result.failure with
      | None -> Ok { model = result.observed_model; seconds }
      (* A service need not say which model answered. *)
@@ -186,16 +181,12 @@ let not_asked ~identity ~step refusals : Yojson.Safe.t =
      @ identity)
 ;;
 
-let run ~env ~say { settings = { content; config }; wanted = steps; identity } =
-  (* A pinned check answers for the connection it actually asks. The live
-     registry may already associate the same binding ID with a new connection. *)
-  let include_in_use = Option.is_none identity in
-  let identity = Option.value identity ~default:[] in
+let run ~env ~say { plan; wanted = steps; identity } =
   let runtime_of step wanted =
     (* Each is planned on the whole file; the server's other fibers go on
        between them. *)
     Eio.Fiber.yield ();
-    match Runtime_models_commit.runtime_of_step ~include_in_use ~content config wanted with
+    match Runtime_models_commit.runtime_of_step plan wanted with
     | Ok asked -> Either.Right (step, asked)
     | Error (Cannot_be_asked refusals) -> Either.Left (not_asked ~identity ~step refusals)
     | Error (Account_unread { account; why }) ->

@@ -258,6 +258,10 @@ module Routing : sig
   type snapshot
 
   val capture : unit -> snapshot
+  val capture_for_revision : Runtime_config_projection.config_source_revision -> snapshot option
+  (** Only the publication built from that revision. A later lookup on the
+      snapshot still runs account authorization. *)
+
   val resolve_assignment : snapshot -> string -> [ `Lane of Runtime_lane.t | `Missing ]
   val get_runtime_by_id : snapshot -> string -> t option
 end

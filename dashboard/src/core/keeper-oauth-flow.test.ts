@@ -10,6 +10,7 @@ import {
   type KeeperOAuthFlowHandle,
 } from './keeper-oauth-flow'
 import { resourceCache } from './resource-cache'
+import { parseHttpsUrl, stripAnsi } from './setup-login-stream'
 import { ok } from '../lib/result'
 
 const frameListeners = new Set<(frame: ObserverFrame) => void>()
@@ -447,5 +448,14 @@ describe('A service that cannot read masc\'s client document', () => {
     expect(transport.writes.map(write => write.path)).toEqual([LOGIN_PATH, REFUSAL_PATH])
     expect(states.at(-1)).toMatchObject({ phase: 'failed', registerInstead: null })
     expect(settled).toBe(false)
+  })
+
+  it('strips colon-SGR, OSC-8 hyperlinks, and 2-byte Fe/Fp ESC around OAuth URLs via setup-login-stream', () => {
+    const decorated = '\x1b=\x1bM\x1b[38:2:0:200:100m\x1b]8;;https://auth.example.com/device?code=AB-12\x07https://auth.example.com/device?code=AB-12\x1b]8;;\x07\x1b[0m\x1b>'
+    const cleaned = stripAnsi(decorated)
+    expect(cleaned).toBe('https://auth.example.com/device?code=AB-12')
+    expect(parseHttpsUrl(`  ${cleaned}  `)).toBe('https://auth.example.com/device?code=AB-12')
+    expect(parseHttpsUrl('http://auth.example.com/device')).toBeNull()
+    expect(parseHttpsUrl('not a url')).toBeNull()
   })
 })

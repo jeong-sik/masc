@@ -56,7 +56,11 @@ import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
 import {
   DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
 } from '../config/constants'
-import type { ReviewObservation } from '../lib/review-observation'
+import { mapRelayReviewObservation, type ReviewObservation } from '../lib/review-observation'
+import {
+  formatVerificationCoverageDetails,
+  readVerificationCoverage,
+} from '../lib/verification-coverage'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 import type { AskProgress } from '../workspaces/work/ask-answer'
@@ -88,64 +92,24 @@ const shellVerificationRequestsQuery = graphql`
   }
 `
 
-type ShellRelayVerificationReview =
-  ShellVerificationRequestsQuery['response']['verificationRequests']['requests'][number]['review']
-
-function mapShellVerificationReview(
-  review: ShellRelayVerificationReview | null | undefined,
-): ReviewObservation {
-  if (!review) return { kind: 'absent' }
-  const detail = typeof review.detail === 'string' && review.detail.trim().length > 0 ? review.detail.trim() : null
-  switch (review.state) {
-    case 'UNOBSERVED':
-      return { kind: 'unobserved', detail }
-    case 'RUNNING':
-      return { kind: 'running', detail }
-    case 'EXECUTION_PENDING':
-      return { kind: 'execution_pending', detail }
-    case 'APPROVED':
-      return { kind: 'approved', detail }
-    case 'REJECTED':
-      return { kind: 'rejected', detail }
-    case 'SUPERSEDED':
-      return { kind: 'superseded', detail }
-    case 'UNAVAILABLE':
-      return { kind: 'stopped', cause: 'unavailable', detail }
-    case 'NOT_REVIEWED':
-      return { kind: 'stopped', cause: 'not_reviewed', detail }
-    case 'COMMIT_FAILED':
-      return { kind: 'stopped', cause: 'commit_failed', detail }
-    case 'EXECUTION_REPAIR_REQUIRED':
-      return { kind: 'stopped', cause: 'execution_repair_required', detail }
-    case 'FAILED':
-      return { kind: 'stopped', cause: 'failed', detail }
-    case 'CANCELLED':
-      return { kind: 'stopped', cause: 'cancelled', detail }
-    default: {
-      const unnamed: '%future added value' = review.state
-      return { kind: 'unrecognized', state: String(unnamed), detail }
-    }
-  }
-}
-
 function mapShellPendingVerifications(
   requests: ShellVerificationRequestsQuery['response']['verificationRequests']['requests'],
   workspaceId: string,
 ): readonly PendingVerificationItem[] {
   const items: PendingVerificationItem[] = []
   for (const row of requests) {
-    const requestId = typeof row.requestId === 'string' ? row.requestId.trim() : ''
-    const taskId = typeof row.taskId === 'string' ? row.taskId.trim() : ''
+    const requestId = asNonEmptyString(row.requestId)
+    const taskId = asNonEmptyString(row.taskId)
     if (!requestId || !taskId) continue
-    const title = typeof row.taskTitle === 'string' && row.taskTitle.trim().length > 0 ? row.taskTitle.trim() : taskId
-    const worker = typeof row.submittedBy === 'string' && row.submittedBy.trim().length > 0 ? row.submittedBy.trim() : null
+    const title = asNonEmptyString(row.taskTitle) ?? taskId
+    const worker = asNonEmptyString(row.submittedBy)
     items.push({
       requestId,
       taskId,
       title,
       worker,
       waitingSinceMs: readInstantMs(typeof row.createdAt === 'string' ? row.createdAt : null),
-      review: mapShellVerificationReview(row.review),
+      review: mapRelayReviewObservation(row.review),
       workspaceId,
     })
   }
@@ -1469,43 +1433,17 @@ function fetchSingleHitlSource(
           recordHitlIncidentOnce('verification', 'Verification queue response invalid', message)
           return
         }
-        const unresolvedTotal =
-          typeof vr.awaitingUnresolvedTotal === 'number'
-          && Number.isSafeInteger(vr.awaitingUnresolvedTotal)
-          && vr.awaitingUnresolvedTotal >= 0
-            ? vr.awaitingUnresolvedTotal
-            : null
-        const unreadableTotal =
-          typeof vr.unreadableTotal === 'number'
-          && Number.isSafeInteger(vr.unreadableTotal)
-          && vr.unreadableTotal >= 0
-            ? vr.unreadableTotal
-            : null
-        const backlogError =
-          typeof vr.backlogError === 'string' && vr.backlogError.trim().length > 0
-            ? vr.backlogError.trim()
-            : null
-        const backlogRecovery =
-          typeof vr.backlogRecovery === 'string' && vr.backlogRecovery.trim().length > 0
-            ? vr.backlogRecovery.trim()
-            : null
-        const details: string[] = []
-        if (unresolvedTotal !== null && unresolvedTotal > 0) {
-          details.push(`대기 기록 누락 ${unresolvedTotal}건`)
-        }
-        if (unreadableTotal !== null && unreadableTotal > 0) {
-          details.push(`읽기 불가 ${unreadableTotal}건`)
-        }
-        if (vr.truncated === true) details.push('일부 항목만 표시')
-        if (backlogError) {
-          const message = [backlogError, ...details].join(' · ')
+        const coverage = readVerificationCoverage(vr)
+        const details = formatVerificationCoverageDetails(coverage)
+        if (coverage.backlogError) {
+          const message = [coverage.backlogError, ...details].join(' · ')
           setHitlSourceState('verification', { kind: 'failed', message })
           recordHitlIncidentOnce('verification', 'Verification backlog read error', message)
           return
         }
         pendingVerifications.value = mapShellPendingVerifications(vr.requests, workspaceId)
-        if (backlogRecovery) {
-          const message = [backlogRecovery, ...details].join(' · ')
+        if (coverage.backlogRecovery) {
+          const message = [coverage.backlogRecovery, ...details].join(' · ')
           setHitlSourceState('verification', { kind: 'recovered', message })
           recordHitlIncidentOnce('verification', 'Verification backlog recovered', message)
         } else if (details.length > 0) {

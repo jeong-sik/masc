@@ -36,11 +36,12 @@ import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import type { ReviewObservation } from '../../lib/review-observation'
+import { mapRelayReviewObservation } from '../../lib/review-observation'
+import { readVerificationCoverage } from '../../lib/verification-coverage'
 import { inboxGoalsRead } from './inbox-goals'
 import { preloadWorkspaceMaterials } from './workspace-materials-preload'
 import { type VerificationLines, type VerificationRequestItem, type WorkspaceViewProps } from './types'
-import { asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
+import { asNonEmptyString, asString } from '../../lib/json-coerce'
 import { decodeFailed } from '../../core/transport'
 
 export const goalListKey = 'work:goals:list'
@@ -239,44 +240,6 @@ const goalsTabReadsVerificationRequestsQuery = graphql`
   }
 `
 
-type RelayVerificationReview =
-  GoalsTabReadsVerificationRequestsQuery['response']['verificationRequests']['requests'][number]['review']
-
-function mapVerificationReview(review: RelayVerificationReview | null | undefined): ReviewObservation {
-  if (!review) return { kind: 'absent' }
-  const detail = asNonEmptyString(review.detail)
-  switch (review.state) {
-    case 'UNOBSERVED':
-      return { kind: 'unobserved', detail }
-    case 'RUNNING':
-      return { kind: 'running', detail }
-    case 'EXECUTION_PENDING':
-      return { kind: 'execution_pending', detail }
-    case 'APPROVED':
-      return { kind: 'approved', detail }
-    case 'REJECTED':
-      return { kind: 'rejected', detail }
-    case 'SUPERSEDED':
-      return { kind: 'superseded', detail }
-    case 'UNAVAILABLE':
-      return { kind: 'stopped', cause: 'unavailable', detail }
-    case 'NOT_REVIEWED':
-      return { kind: 'stopped', cause: 'not_reviewed', detail }
-    case 'COMMIT_FAILED':
-      return { kind: 'stopped', cause: 'commit_failed', detail }
-    case 'EXECUTION_REPAIR_REQUIRED':
-      return { kind: 'stopped', cause: 'execution_repair_required', detail }
-    case 'FAILED':
-      return { kind: 'stopped', cause: 'failed', detail }
-    case 'CANCELLED':
-      return { kind: 'stopped', cause: 'cancelled', detail }
-    default: {
-      const unnamed: '%future added value' = review.state
-      return { kind: 'unrecognized', state: String(unnamed), detail }
-    }
-  }
-}
-
 function mapVerificationListResponse(
   data: GoalsTabReadsVerificationRequestsQuery['response'],
 ): Result<VerificationListRead, ApiError> {
@@ -317,16 +280,17 @@ function mapVerificationListResponse(
       requiredArtifacts,
       submittedEvidence,
       evidenceProjectionError: aggregateError !== null && aggregateError !== submittedError ? aggregateError : null,
-      review: mapVerificationReview(row.review),
+      review: mapRelayReviewObservation(row.review),
     })
   }
+  const coverage = readVerificationCoverage(vr)
   return ok({
     rows: items,
-    incomplete: vr.truncated === true
-      || (asSafeInt(vr.awaitingUnresolvedTotal) ?? 0) > 0
-      || (asSafeInt(vr.unreadableTotal) ?? 0) > 0
+    incomplete: coverage.truncated
+      || (coverage.unresolvedTotal ?? 0) > 0
+      || (coverage.unreadableTotal ?? 0) > 0
       || items.length < vr.requests.length,
-    recovery: asNonEmptyString(vr.backlogRecovery),
+    recovery: coverage.backlogRecovery,
   })
 }
 

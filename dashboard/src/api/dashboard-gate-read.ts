@@ -55,6 +55,11 @@ import type {
 } from '../types/gate'
 import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../lib/json-coerce'
 import { decodeFailed } from '../core/transport'
+import {
+  validateBoundExactAttempt,
+  validateExactDetailDisposition,
+  validatePreWorkerUnavailable,
+} from './exact-attempt-contract'
 
 const dashboardGateReadSummaryStatusFragment = graphql`
   fragment DashboardGateReadSummaryStatus_status on DashboardGateSummaryStatus @inline {
@@ -326,12 +331,6 @@ const dashboardGateQuery = graphql`
   }
 `
 
-const SHA256_RE = /^[0-9a-f]{64}$/
-const IDENTITY_UNBOUND_DETAIL =
-  'Exact-output terminalization stopped before an attempt identity was bound.'
-const PERSISTENCE_UNCERTAIN_DETAIL =
-  'Exact-output terminalization durability is not confirmed.'
-
 export function mapRelayApprovalQueuePhase(
   phase: DashboardGateApprovalQueuePhase,
 ): ApprovalQueuePhase | null {
@@ -491,46 +490,20 @@ export function mapRelayExactAttempt(
   switch (raw.__typename) {
     case 'DashboardGateExactAttemptUnbound':
       return { state: 'unbound' }
-    case 'DashboardGateExactAttemptBound': {
-      const approvalId = asNonEmptyString(raw.approvalId)
-      const inputHash = asNonEmptyString(raw.inputHash)
-      const sequence = asSafeInt(raw.sequence)
-      const slotId = asNonEmptyString(raw.slotId)
-      const callId = asNonEmptyString(raw.callId)
-      const planFingerprint = asNonEmptyString(raw.planFingerprint)
-      const requestBodySha256 = asNonEmptyString(raw.requestBodySha256)
-      const status = mapRelayExactAttemptStatus(raw.status)
-      const quarantineCause =
-        raw.quarantineCause == null ? null : mapRelayQuarantineCause(raw.quarantineCause)
-      if (
-        !approvalId
-        || !inputHash
-        || !SHA256_RE.test(inputHash)
-        || sequence === null
-        || sequence <= 0
-        || !slotId
-        || !callId
-        || !planFingerprint
-        || !requestBodySha256
-        || !SHA256_RE.test(requestBodySha256)
-        || !status
-        || (status === 'quarantined' ? quarantineCause === null : raw.quarantineCause != null)
-      ) {
-        return null
-      }
-      return {
-        state: 'bound',
-        approval_id: approvalId,
-        input_hash: inputHash,
-        sequence,
-        slot_id: slotId,
-        call_id: callId,
-        plan_fingerprint: planFingerprint,
-        request_body_sha256: requestBodySha256,
-        status,
-        quarantine_cause: quarantineCause,
-      }
-    }
+    case 'DashboardGateExactAttemptBound':
+      return validateBoundExactAttempt({
+        approvalId: asNonEmptyString(raw.approvalId),
+        inputHash: asNonEmptyString(raw.inputHash),
+        sequence: asSafeInt(raw.sequence),
+        slotId: asNonEmptyString(raw.slotId),
+        callId: asNonEmptyString(raw.callId),
+        planFingerprint: asNonEmptyString(raw.planFingerprint),
+        requestBodySha256: asNonEmptyString(raw.requestBodySha256),
+        status: mapRelayExactAttemptStatus(raw.status),
+        quarantineCause:
+          raw.quarantineCause == null ? null : mapRelayQuarantineCause(raw.quarantineCause),
+        hasRawQuarantineCause: raw.quarantineCause != null,
+      })
     default: {
       const unnamed: '%other' = raw.__typename
       void unnamed
@@ -555,28 +528,18 @@ export function mapRelaySummaryAttemptDisposition(
       return { code: 'in_flight' }
     case 'DashboardGateDispositionSettled':
       return { code: 'settled' }
-    case 'DashboardGateDispositionIdentityUnbound': {
-      const detail = asNonEmptyString(raw.operatorDetail)
-      return detail === IDENTITY_UNBOUND_DETAIL
-        ? { code: 'identity_unbound', operator_detail: detail }
-        : null
-    }
-    case 'DashboardGateDispositionPersistenceUncertain': {
-      const detail = asNonEmptyString(raw.operatorDetail)
-      return detail === PERSISTENCE_UNCERTAIN_DETAIL
-        ? { code: 'persistence_uncertain', operator_detail: detail }
-        : null
-    }
-    case 'DashboardGateDispositionPreWorkerUnavailable': {
-      const reasonCode = mapRelayPreWorkerUnavailableCode(raw.reasonCode)
-      const detail = typeof raw.operatorDetail === 'string' ? raw.operatorDetail : ''
-      if (!reasonCode || detail.length === 0 || detail.trim() !== detail) return null
-      return {
-        code: 'pre_worker_unavailable',
-        reason_code: reasonCode,
-        operator_detail: detail,
-      }
-    }
+    case 'DashboardGateDispositionIdentityUnbound':
+      return validateExactDetailDisposition('identity_unbound', asNonEmptyString(raw.operatorDetail))
+    case 'DashboardGateDispositionPersistenceUncertain':
+      return validateExactDetailDisposition(
+        'persistence_uncertain',
+        asNonEmptyString(raw.operatorDetail),
+      )
+    case 'DashboardGateDispositionPreWorkerUnavailable':
+      return validatePreWorkerUnavailable(
+        mapRelayPreWorkerUnavailableCode(raw.reasonCode),
+        raw.operatorDetail,
+      )
     default: {
       const unnamed: '%other' = raw.__typename
       void unnamed

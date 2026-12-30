@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { tomlBasicString } from '../../lib/toml-string'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
@@ -78,10 +79,6 @@ export interface PatchbayWebhooksDrawerProps {
   readonly onClose: () => void
   readonly inventoryRead?: WebhookInventoryRead
   readonly onRefreshAll: () => number | void
-}
-
-function tomlBasicString(value: string): string {
-  return JSON.stringify(value)
 }
 
 // The server carries both packages, so a declaration names one and never a

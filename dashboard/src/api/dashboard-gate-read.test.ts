@@ -21,6 +21,10 @@ import {
   readDashboardGateQueue,
   readDashboardGateRaw,
 } from './dashboard-gate-read'
+import {
+  IDENTITY_UNBOUND_DETAIL,
+  PERSISTENCE_UNCERTAIN_DETAIL,
+} from './exact-attempt-contract'
 import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlDashboardGateData,
@@ -114,12 +118,43 @@ describe('Query.dashboardGate Relay contract', () => {
   it.each([
     ['a sequence that never started', { sequence: 0 }],
     ['a short input hash', { inputHash: 'a'.repeat(63) }],
+    ['an uppercase input hash', { inputHash: 'A'.repeat(64) }],
     ['a request hash that is not one', { requestBodySha256: 'body' }],
     ['no slot', { slotId: ' ' }],
     ['a quarantine without its cause', { status: 'QUARANTINED' }],
     ['a cause without a quarantine', { quarantineCause: 'DOMAIN_INVALID_OUTPUT' }],
+    ['a future unknown cause without a quarantine', { quarantineCause: '%future added value' }],
   ] satisfies readonly (readonly [string, Partial<BoundAttempt>])[])('does not offer a retry of a judge attempt with %s', (_name, change) => {
     expect(mapRelayExactAttempt({ ...boundAttempt, ...change })).toBeNull()
+  })
+
+  it('enforces canonical detail strings and untrimmed pre-worker rejection on Relay dispositions', () => {
+    expect(mapRelaySummaryAttemptDisposition({
+      __typename: 'DashboardGateDispositionIdentityUnbound',
+      operatorDetail: IDENTITY_UNBOUND_DETAIL,
+    })).toEqual({ code: 'identity_unbound', operator_detail: IDENTITY_UNBOUND_DETAIL })
+    expect(mapRelaySummaryAttemptDisposition({
+      __typename: 'DashboardGateDispositionIdentityUnbound',
+      operatorDetail: PERSISTENCE_UNCERTAIN_DETAIL,
+    })).toBeNull()
+    expect(mapRelaySummaryAttemptDisposition({
+      __typename: 'DashboardGateDispositionPersistenceUncertain',
+      operatorDetail: PERSISTENCE_UNCERTAIN_DETAIL,
+    })).toEqual({ code: 'persistence_uncertain', operator_detail: PERSISTENCE_UNCERTAIN_DETAIL })
+    expect(mapRelaySummaryAttemptDisposition({
+      __typename: 'DashboardGateDispositionPreWorkerUnavailable',
+      reasonCode: 'START_RESERVED',
+      operatorDetail: ' reserved ',
+    })).toBeNull()
+    expect(mapRelaySummaryAttemptDisposition({
+      __typename: 'DashboardGateDispositionPreWorkerUnavailable',
+      reasonCode: 'START_RESERVED',
+      operatorDetail: 'reserved',
+    })).toEqual({
+      code: 'pre_worker_unavailable',
+      reason_code: 'start_reserved',
+      operator_detail: 'reserved',
+    })
   })
 
   it('reads DashboardGateQueueQuery ready and unavailable states cleanly', async () => {

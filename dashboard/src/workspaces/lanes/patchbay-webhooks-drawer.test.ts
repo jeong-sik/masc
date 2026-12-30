@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react'
 import { act, createEvent, fireEvent, render } from '@testing-library/react'
+import { parse as parseToml } from 'smol-toml'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
@@ -76,6 +77,70 @@ describe('the webhook drawer', () => {
     expect(String(posted[0]?.source_text)).not.toContain('manifest_path')
     expect(onSelect).toHaveBeenCalledWith(id)
     expect(onRefresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('escapes quotes, backslashes, DEL (U+007F), and lone surrogates into valid TOML 1.0 on creation', async () => {
+    const posted: Record<string, unknown>[] = []
+    const id = 'escaped-bot'
+    const runId = 'a"b\\c\u007f\uD800😀'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        posted.push(body)
+        return jsonResponse({
+          document: {
+            file_name: `${id}.toml`,
+            source_path: `/cfg/lane-addons/${id}.toml`,
+            source_text: String(body.source_text),
+            source_revision: 'c'.repeat(64),
+            installation_id: id,
+            enabled: true,
+            run_id: 'a"b\\c\u007f\uFFFD😀',
+            binding: { sources: [] },
+            webhook_ports: [],
+            validation: { valid: true, messages: [] },
+          },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="webhook"
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    const form = view.getByTestId('pb-wh-create-form')
+    const inputs = form.querySelectorAll('input')
+    await act(async () => {
+      fireEvent.input(inputs[0]!, { target: { value: id } })
+      fireEvent.input(inputs[1]!, { target: { value: runId } })
+    })
+    await act(async () => {
+      fireEvent.submit(form)
+    })
+
+    expect(posted).toHaveLength(1)
+    const sourceText = String(posted[0]?.source_text)
+    expect(sourceText).toContain('run_id = "a\\"b\\\\c\\u007f\uFFFD😀"')
+    const parsed = parseToml(sourceText) as Record<string, unknown>
+    expect(parsed.id).toBe(id)
+    expect(parsed.run_id).toBe('a"b\\c\u007f\uFFFD😀')
+    expect(parsed.package).toBe('webhook')
   })
 
   it('names the carried webhook package without asking for a path or reading the catalog', async () => {

@@ -16,6 +16,8 @@
 //
 // The words follow the Goals tab, which calls this same field "검토".
 
+import { asNonEmptyString } from './json-coerce'
+
 /** The outcomes of `Verification_run_registry.outcome`
  *  (lib/verification_run_registry.mli) that end a review with no decision
  *  committed. */
@@ -93,4 +95,62 @@ export function reviewObservationLabel(observation: ReviewObservation): string |
 /** The server's own words on the state, when the row carries them. */
 export function reviewObservationDetail(observation: ReviewObservation): string | null {
   return observation.kind === 'absent' ? null : observation.detail
+}
+
+export type RelayVerificationReviewState =
+  | 'UNOBSERVED'
+  | 'RUNNING'
+  | 'EXECUTION_PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'SUPERSEDED'
+  | 'UNAVAILABLE'
+  | 'NOT_REVIEWED'
+  | 'COMMIT_FAILED'
+  | 'EXECUTION_REPAIR_REQUIRED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | '%future added value'
+
+export interface RelayVerificationReviewInput {
+  readonly state: RelayVerificationReviewState
+  readonly detail?: string | null
+}
+
+/** Decode a GraphQL `VerificationReviewObservation` row into `ReviewObservation`. */
+export function mapRelayReviewObservation(
+  review: RelayVerificationReviewInput | null | undefined,
+): ReviewObservation {
+  if (!review) return { kind: 'absent' }
+  const detail = asNonEmptyString(review.detail)
+  switch (review.state) {
+    case 'UNOBSERVED':
+      return { kind: 'unobserved', detail }
+    case 'RUNNING':
+      return { kind: 'running', detail }
+    case 'EXECUTION_PENDING':
+      return { kind: 'execution_pending', detail }
+    case 'APPROVED':
+      return { kind: 'approved', detail }
+    case 'REJECTED':
+      return { kind: 'rejected', detail }
+    case 'SUPERSEDED':
+      return { kind: 'superseded', detail }
+    case 'UNAVAILABLE':
+      return { kind: 'stopped', cause: 'unavailable', detail }
+    case 'NOT_REVIEWED':
+      return { kind: 'stopped', cause: 'not_reviewed', detail }
+    case 'COMMIT_FAILED':
+      return { kind: 'stopped', cause: 'commit_failed', detail }
+    case 'EXECUTION_REPAIR_REQUIRED':
+      return { kind: 'stopped', cause: 'execution_repair_required', detail }
+    case 'FAILED':
+      return { kind: 'stopped', cause: 'failed', detail }
+    case 'CANCELLED':
+      return { kind: 'stopped', cause: 'cancelled', detail }
+    default: {
+      const unnamed: '%future added value' = review.state
+      return { kind: 'unrecognized', state: String(unnamed), detail }
+    }
+  }
 }

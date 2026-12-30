@@ -86,6 +86,8 @@ export function wizardInventory(
 }
 
 export interface WizardDraft {
+  /** A recovered request must still target this installation after a late refresh. */
+  readonly retry?: { readonly mode: 'create' | 'save'; readonly id: string } | null
   readonly choice: WizardTriggerChoice
   readonly direction: TriggerDirection
   readonly protocol: WebhookProtocol
@@ -255,6 +257,7 @@ export function inInstallation(draft: WizardDraft, installation: WebhookDeclarat
   const moved = {
     ...draft,
     ...names,
+    retry: null,
     installation: installation && pinned(installation),
     waiting: null,
     notice: null,
@@ -318,6 +321,9 @@ export function reconcileDraft(draft: WizardDraft, inventory: WizardInventory): 
       : { kind: 'start_over', notice: '선택한 모듈이 바뀌어 입력한 키와 주소를 지웠습니다. 연결을 다시 선택해 주세요.' }
   }
   if (inventory.loading) return { kind: 'stands', draft }
+  if (draft.retry?.mode === 'save') return {
+    kind: 'start_over', notice: '원래 파일을 찾지 못했습니다. 새 모듈을 만들기 전에 기존 모듈을 확인하세요.',
+  }
   if (inventory.read?.complete === false) {
     return { kind: 'start_over', notice: '목록을 일부만 불러와 선택한 모듈을 확인할 수 없습니다. 목록을 새로고침하고 다시 선택해 주세요.' }
   }

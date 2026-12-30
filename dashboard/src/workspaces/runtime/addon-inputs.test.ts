@@ -692,7 +692,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
     let revision = 'first'
     const doc = () => ({
       file_name: 'study.toml', source_path: `${dir}/study.toml`, installation_id: 'study',
-      source_revision: revision, source_text: `id = "study"\n# ${revision}`, enabled: true, run_id: 'study',
+      source_revision: revision, source_text: revision === 'saved' ? 'edited file' : `id = "study"\n# ${revision}`, enabled: true, run_id: 'study',
       binding: { sources: [], records: revision === 'saved' ? [...worker, grant] : worker },
       validation: { messages: [] },
     })
@@ -703,7 +703,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
         if (String(input) === path + '/edit') return jsonRes({ source_text: 'edited file' })
         if (String(input) === path) {
           revision = 'saved'
-          return jsonRes({ document: doc(), write: { state: 'saved', durability: 'durable' } })
+          return jsonRes({ document: doc(), application: 'pending_reconciliation', write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null } })
         }
       }
       return jsonRes({}, 404)
@@ -741,6 +741,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
 
   it('does not block record edits on runId mismatch, enforces records CAS, and opens editor on uneditable_form', async () => {
     let runId = 'run-a'
+    let storedText: string | undefined
     let records: unknown[] = [{ source_id: 'w', kind: 'wiki' }]
     let editMode: 'ok' | 'uneditable' = 'ok'
     const editCalls: unknown[] = []
@@ -752,7 +753,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
       enabled: true,
       run_id: runId,
       binding: { sources: [], records },
-      source_text: `id = "consumer"\nrun_id = "${runId}"\nenabled = true\n[binding]\nsources = []\n`,
+      source_text: storedText ?? `id = "consumer"\nrun_id = "${runId}"\nenabled = true\n[binding]\nsources = []\n`,
       validation: { messages: [] },
     })
 
@@ -768,14 +769,16 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
         return jsonRes({ source_text: `${parsed.source_text}# edited\n` })
       }
       if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
-        saveCalls.push(JSON.parse(String(init.body ?? '{}')))
+        const body = JSON.parse(String(init.body ?? '{}'))
+        saveCalls.push(body)
+        storedText = body.source_text
         const last = editCalls.at(-1) as { kind?: string; source_id?: string } | undefined
         if (last?.kind === 'remove_record') {
           records = []
         } else if (last?.kind === 'add_record') {
           records = [...records, { source_id: last.source_id, kind: 'board', visibilities: ['public'] }]
         }
-        return jsonRes({ document: doc(), write: { state: 'saved', durability: 'durable' } })
+        return jsonRes({ document: doc(), application: 'pending_reconciliation', write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null } })
       }
       return jsonRes({})
     }) as typeof fetch
@@ -869,7 +872,7 @@ describe('AddonDeclarationCard (binding.records CAS & runId independence)', () =
         saveCalls.push(body)
         enabled = !body.source_text.includes('enabled = false')
         runId = /run_id = "([^"]+)"/.exec(body.source_text)?.[1] ?? runId
-        return jsonRes({ document: doc(), write: { state: 'saved', durability: 'durable' } })
+        return jsonRes({ document: doc(), application: 'pending_reconciliation', write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null } })
       }
       return jsonRes({})
     }) as typeof fetch

@@ -2445,6 +2445,59 @@ describe('workspaces/runtime', () => {
     } finally { restore() }
   })
 
+  it('keeps an edited draft when the server answers a different write', async () => {
+    const { card, button, server, saves } = await mountDeclarationCard(declarationOn)
+    await act(() => button('TOML 열기').click())
+    await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
+    const typed = declarationOn + '# keep this draft\n'
+    const field = card().querySelector('textarea')!
+    field.value = typed
+    fireEvent.input(field)
+    const respond = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      const reply = await respond(input, init)
+      if (String(input) !== '/api/v1/lane-addons/declaration' || init?.method !== 'POST') return reply
+      const receipt = await reply.json()
+      return jsonResponse({ ...receipt, document: { ...receipt.document, source_path: '/different/quiz.toml' } })
+    }
+    await act(() => button('저장').click())
+    await vi.waitFor(() => expect(card().querySelector('[role="alert"]')).not.toBeNull())
+    expect(card().querySelector('textarea')?.value).toBe(typed)
+    expect(server.text).toBe(typed)
+    expect(saves).toHaveLength(1)
+  })
+
+  it('does not let a late background read reverse the next power action after a save', async () => {
+    const { server, refreshList, pressPower, power, saves, revisionOf } = await mountDeclarationCard(declarationOn)
+    const respond = globalThis.fetch
+    let held = false
+    let release = () => {}
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const first = declarationOn + '# external edit\n'
+    const off = declarationOff + '# external edit\n'
+    server.text = first
+    server.apply()
+    globalThis.fetch = async (input, init) => {
+      const reply = await respond(input, init)
+      if (!held && String(input).startsWith('/api/v1/lane-addons/declaration?')) {
+        held = true
+        await waiting
+      }
+      return reply
+    }
+    try {
+      await refreshList()
+      await vi.waitFor(() => expect(held).toBe(true))
+      await pressPower()
+      await vi.waitFor(() => expect(power().disabled).toBe(false))
+      expect(server.text).toBe(off)
+      await act(async () => { release() })
+      await pressPower()
+      expect(saves.at(-1)).toMatchObject({ source_text: first, expected_source_revision: revisionOf(off) })
+      expect(server.text).toBe(first)
+    } finally { release() }
+  })
+
   it('switches a declaration by its file while the list still shows what the server applied', async () => {
     const { card, power, pressPower, awaitsServer, refreshList, server, reads, saves, revisionOf } = await mountDeclarationCard(declarationOn)
     expect(power().textContent?.trim()).toBe('끄기')
@@ -2819,7 +2872,7 @@ describe('workspaces/runtime', () => {
       return {
         file_name: 'consumer.toml', source_path: path('consumer'), source_text: text, source_revision: revisionOf(text),
         installation_id: sources === undefined ? null : server.installationId,
-        desired_revision: sources === undefined ? null : 'rev-consumer', validation: { valid: sources !== undefined, messages: [] },
+        desired_revision: sources === undefined ? null : 'rev-consumer', validation: { valid: sources !== undefined, messages: sources === undefined ? ['invalid sources'] : [] },
         enabled: sources === undefined ? null : true, run_id: sources === undefined ? null : server.runId, binding: sources === undefined ? null : { sources },
       }
     }

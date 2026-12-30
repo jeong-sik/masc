@@ -4,6 +4,7 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok } from '../../lib/result'
+import { keepTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
@@ -17,6 +18,7 @@ export function setUpWebhooks(): void {
 
   afterEach(() => {
     cleanup()
+    keepTriggerTicket(triggerTicketKey(), null)
     vi.useRealTimers()
     vi.restoreAllMocks()
     globalThis.fetch = originalFetch
@@ -29,6 +31,22 @@ export function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'content-type': 'application/json' },
   })
+}
+
+/** Echo the text and port actually edited by this wizard, like the declaration service. */
+export function triggerEditor() {
+  const ports: { id: string; direction: string; port: string }[] = []
+  return {
+    ports,
+    edit(init?: RequestInit) {
+      const { source_text, change } = JSON.parse(String(init?.body))
+      if (change.kind === 'add_webhook') {
+        const { direction, output_id, action_id } = change.fields
+        ports.push({ id: change.webhook_id, direction, port: output_id ?? action_id })
+      }
+      return jsonResponse({ source_text: source_text + '\n[[webhooks]]\n' })
+    },
+  }
 }
 
 export const multiPortWebhookDecl: WebhookDeclarationInventory = {

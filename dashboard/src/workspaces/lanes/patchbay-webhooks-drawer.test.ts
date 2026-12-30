@@ -32,7 +32,8 @@ describe('the webhook drawer', () => {
             webhook_ports: [],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'created', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       return jsonResponse({}, 404)
@@ -175,7 +176,8 @@ describe('the webhook drawer', () => {
             ],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
@@ -280,7 +282,8 @@ describe('the webhook drawer', () => {
             webhook_ports: [],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'created', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       return jsonResponse({}, 404)
@@ -511,9 +514,10 @@ describe('the webhook drawer', () => {
       if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
       if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch]' })
       if (path.endsWith('/declaration') && init?.method === 'POST') return jsonResponse({
-        document: { ...document, source_revision: 'b'.repeat(64),
+        document: { ...document, source_text: JSON.parse(String(init.body)).source_text, source_revision: 'b'.repeat(64),
           webhook_ports: [{ id: git.id, direction: 'inbound', port: git.port }] },
-        write: { state: 'saved', durability: 'durable', detail: null },
+        application: 'pending_reconciliation',
+        write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
       })
       if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: git.id })
       return jsonResponse({}, 404)
@@ -527,6 +531,7 @@ describe('the webhook drawer', () => {
     `
     const view = render(drawer(1, { ...multiPortWebhookDecl, bindings: [] }))
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    await view.findByTestId('pb-trigger-wizard-done')
     expect(select).toHaveBeenCalledWith('webhook')
     const refreshed = { ...multiPortWebhookDecl, sourceRevision: 'b'.repeat(64), bindings: [git] }
     view.rerender(drawer(1, refreshed))
@@ -557,9 +562,10 @@ describe('the webhook drawer', () => {
       if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch-2]' })
       if (path.endsWith('/declaration') && init?.method === 'POST') {
         return jsonResponse({
-          document: { ...document, source_revision: 'b'.repeat(64),
+          document: { ...document, source_text: JSON.parse(String(init.body)).source_text, source_revision: 'b'.repeat(64),
             webhook_ports: [...document.webhook_ports, { id: 'git-watch-2', direction: 'inbound', port: 'git_watch' }] },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'git-watch-2' })
@@ -577,7 +583,7 @@ describe('the webhook drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch')) })
     await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-signal-arg'), { target: { value: '/project/b' } }) })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
-    expect(view.getByTestId('pb-wiz-command').textContent).toContain('"arg":"/project/b"')
+    expect((await view.findByTestId('pb-wiz-command')).textContent).toContain('"arg":"/project/b"')
     expect(view.container.querySelector('.pb-wiz-wire-node:last-child strong')?.textContent).toBe('keeper:review.in.ops')
     view.rerender(drawer(['git-watch', 'git-watch-2']))
     await act(async () => { fireEvent.click(view.getByTestId('pb-wh-mode-signals')) })

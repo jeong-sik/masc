@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import type { WizardWireOutcome } from './patchbay-wizard-wire'
-import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
 describe('keys and tokens in the wizard', () => {
   setUpWebhooks()
@@ -12,6 +12,7 @@ describe('keys and tokens in the wizard', () => {
   it.each([200, 409, 413, 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
     const calls: string[] = []
     const editedBaseTexts: string[] = []
+    const editor = triggerEditor()
     const createdTexts: string[] = []
     let keyAttempts = 0
 
@@ -32,16 +33,17 @@ describe('keys and tokens in the wizard', () => {
             enabled: true,
             run_id: 'default',
             binding: { sources: [] },
-            webhook_ports: [],
+            webhook_ports: editor.ports,
             validation: { valid: true, messages: [] },
           },
-          write: { state: body.mode === 'create' ? 'created' : 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: body.mode === 'create' ? 'created' : 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         editedBaseTexts.push(String(body.source_text))
-        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\n` })
+        return editor.edit(init)
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
         keyAttempts += 1
@@ -87,6 +89,7 @@ describe('keys and tokens in the wizard', () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
 
+    await view.findByTestId('pb-trigger-wizard-done')
     // Atomic single-write creation: declaration/edit precedes a single POST /declaration (mode: 'create').
     // The new module names the carried webhook package, so the catalog is not read.
     expect(editedBaseTexts).toHaveLength(1)
@@ -142,10 +145,10 @@ describe('keys and tokens in the wizard', () => {
     expect(view.queryByText('서명 키 다시 저장')).toBeNull()
     expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('temporary keystore lock')
+    expect((await view.findByTestId('pb-trigger-wizard-done')).textContent).not.toContain('temporary keystore lock')
   })
 
-  it('refreshes parent state if wizard unmounts after declaration save, warns on unsaved already_wired drafts, and respects IME Escape', async () => {
+  it.each(['leave', 'move'])('preserves the original connection during a key write (%s)', async scenario => {
     let resolveKeyProvision: ((res: Response) => void) | null = null
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -182,7 +185,8 @@ describe('keys and tokens in the wizard', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         }))
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -192,6 +196,26 @@ describe('keys and tokens in the wizard', () => {
       }
       return Promise.resolve(jsonResponse({}, 404))
     }) as typeof fetch
+
+    if (scenario === 'move') {
+      const wire = vi.fn()
+      const open = (id: string) => html`
+        <${PatchbayTriggerWizard} declarations=${[multiPortWebhookDecl]} keepers=${['maker']} groups=${[]}
+          initialChoiceId="sig-udp" wirePatch=${{ kind: 'saved', id, name: '방송', enabled: true }}
+          onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} onWireCable=${wire} />
+      `
+      const moved = render(open('north'))
+      expect(moved.getByTestId('pb-wiz-route-preview').textContent).toContain('방송 (north)')
+      fireEvent.submit(moved.getByTestId('pb-trigger-wizard-step2'))
+      await waitFor(() => expect(resolveKeyProvision).not.toBeNull())
+      moved.rerender(open('south'))
+      await act(async () => {
+        resolveKeyProvision?.(jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'udp-in' }))
+      })
+      expect(wire).not.toHaveBeenCalled()
+      expect(moved.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결을 건너뛰었습니다')
+      return
+    }
 
     const onRefreshAll = vi.fn()
     const view = render(html`
@@ -217,11 +241,8 @@ describe('keys and tokens in the wizard', () => {
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
     })
-    await act(async () => {
-      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    await waitFor(() => expect(resolveKeyProvision).not.toBeNull())
 
     // Unmount wizard while Step 3 (provision) is still pending after POST /declaration saved.
     view.unmount()
@@ -231,27 +252,15 @@ describe('keys and tokens in the wizard', () => {
     })
     expect(onRefreshAll).toHaveBeenCalledTimes(1)
 
-    // Changing patches between the declaration and wiring must not redirect a cable.
-    const wire = vi.fn()
-    const open = (id: string) => html`
+    const reopened = render(html`
       <${PatchbayTriggerWizard} declarations=${[multiPortWebhookDecl]} keepers=${['maker']} groups=${[]}
-        initialChoiceId="sig-udp" wirePatch=${{ kind: 'saved', id, name: '방송', enabled: true }}
-        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} onWireCable=${wire} />
-    `
-    resolveKeyProvision = null
-    const moved = render(open('north'))
-    expect(moved.getByTestId('pb-wiz-route-preview').textContent).toContain('방송 (north)')
-    fireEvent.submit(moved.getByTestId('pb-trigger-wizard-step2'))
-    await vi.waitFor(() => expect(resolveKeyProvision).not.toBeNull())
-    moved.rerender(open('south'))
-    await act(async () => {
-      resolveKeyProvision?.(jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'udp-in' }))
-    })
-    expect(wire).not.toHaveBeenCalled()
-    expect(moved.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결을 건너뛰었습니다')
-    moved.unmount()
+        initialChoiceId="sig-udp" onSelectInstallation=${vi.fn()} onRefreshAll=${onRefreshAll} />
+    `)
+    expect(reopened.getByTestId('pb-wiz-restored').textContent).toContain('webhook.toml')
+    expect(reopened.queryByTestId('pb-trigger-wizard-step2')).toBeNull()
+  })
 
-    // Unsaved already_wired draft renders honest warn banner instead of ok.
+  it('warns when the cable is only in an unsaved draft', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
@@ -287,7 +296,8 @@ describe('keys and tokens in the wizard', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -320,7 +330,7 @@ describe('keys and tokens in the wizard', () => {
     await act(async () => {
       fireEvent.submit(draftView.getByTestId('pb-trigger-wizard-step2'))
     })
-    expect(draftView.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
+    expect((await draftView.findByTestId('pb-wiz-wire-status')).getAttribute('data-tone')).toBe('warn')
     expect(draftView.getByTestId('pb-wiz-wire-status').textContent).toContain('아직 저장되지 않았습니다')
   })
 
@@ -361,7 +371,8 @@ describe('keys and tokens in the wizard', () => {
             webhook_ports: [{ id: 'ws-in', direction: 'inbound', port: 'websocket' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -418,6 +429,7 @@ describe('keys and tokens in the wizard', () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
 
+    await view.findByTestId('pb-trigger-wizard-done')
     // Reveal both secret and bridge token in the displayed command.
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wiz-fill-secret'))
@@ -452,6 +464,7 @@ describe('keys and tokens in the wizard', () => {
   it.each(['success', 'first', 'activate', 'replace', 'signal', 'too-large', 'correct-key'])('checks the selected declaration through the wizard (%s)', async conflict => {
     const provisionedKeys: string[] = []
     const submittedPorts: string[] = []
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -474,12 +487,13 @@ describe('keys and tokens in the wizard', () => {
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         const { change } = JSON.parse(String(init?.body))
         if (change.kind === 'add_webhook') submittedPorts.push(change.fields.output_id)
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
@@ -543,15 +557,15 @@ describe('keys and tokens in the wizard', () => {
       await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
     } else await act(async () => { fireEvent.click(quickBtn) })
     if (conflict === 'first' || conflict === 'signal' || conflict === 'too-large') {
+      await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
       expect(provisionedKeys).toHaveLength(1)
-      expect(onRefresh).toHaveBeenCalledTimes(1)
       expect(wired).toHaveLength(0)
       expect(onSignalConfigured).not.toHaveBeenCalled()
       expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
       expect(view.container.textContent).toContain(conflict === 'too-large' ? '키 길이' : '연결 설정이나 권한이 바뀌었습니다')
       return
     }
-    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    await view.findByTestId('pb-trigger-wizard-done')
     // The existing GitHub output belongs to another binding. Both the
     // edited declaration and the new cable must use the same free port.
     expect(submittedPorts).toEqual(['github_event_2'])
@@ -598,6 +612,7 @@ describe('keys and tokens in the wizard', () => {
     { choice: 'wh-google-calendar', bindingId: 'google-calendar', handler: 'installCalendarEvents' },
   ])('ends a quick $choice connection with its own code to paste, holding the new token only when asked', async ({ choice, bindingId, handler }) => {
     const provisionedKeys: string[] = []
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -615,12 +630,13 @@ describe('keys and tokens in the wizard', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
@@ -648,7 +664,7 @@ describe('keys and tokens in the wizard', () => {
       />
     `)
     await act(async () => { fireEvent.click(view.getByTestId(`pb-wiz-quick-${choice}`)) })
-    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    await view.findByTestId('pb-trigger-wizard-done')
     expect(provisionedKeys).toHaveLength(1)
     const code = () => view.getByTestId('pb-wiz-command').textContent ?? ''
     if (choice === 'wh-google-calendar') {
@@ -688,6 +704,7 @@ describe('keys and tokens in the wizard', () => {
   })
 
   it('hides redundant signing-key input for URL-token outbound webhooks (Discord) and auto-opens secret replace for Stripe inbound', async () => {
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -707,12 +724,13 @@ describe('keys and tokens in the wizard', () => {
         return jsonResponse(baseDoc)
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
@@ -751,19 +769,19 @@ describe('keys and tokens in the wizard', () => {
       fireEvent.input(view.getByTestId('pb-wiz-destination'), { target: { value: 'https://discord.com/api/webhooks/123456/tok' } })
     })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
-    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    await view.findByTestId('pb-trigger-wizard-done')
     expect(view.queryByTestId('pb-wiz-clear-secret')).toBeNull()
 
     // Reset and quick-connect Stripe inbound -> Step 3 auto-opens external Signing Secret replace form.
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-stripe')) })
-    expect(view.getByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+    await view.findByTestId('pb-wiz-replace-secret-form')
     expect(view.queryByText('키 복사')).toBeNull()
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('발급된 키 등록 필요')
     await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'whsec_fixture' } }) })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
+    expect((await view.findByTestId('pb-trigger-wizard-done')).textContent).not.toContain('발급된 키 등록 필요')
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
@@ -772,13 +790,13 @@ describe('keys and tokens in the wizard', () => {
     expect(setup.textContent).toContain('X-Vercel-Signature')
     fireEvent.input(view.getByLabelText('서명 키'), { target: { value: 'vendor-fixture-only' } })
     await act(async () => { fireEvent.submit(setup) })
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
+    expect((await view.findByTestId('pb-trigger-wizard-done')).textContent).not.toContain('발급된 키 등록 필요')
     expect(view.queryByTestId('pb-wiz-replace-secret-form')).toBeNull()
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
     fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-hmac')) })
-    expect(view.getByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+    await view.findByTestId('pb-wiz-replace-secret-form')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
     fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
     fireEvent.click(view.getByTestId('pb-wiz-choice-wh-hmac'))
@@ -792,7 +810,7 @@ describe('keys and tokens in the wizard', () => {
     expect(key.value).not.toBe('custom-secret-fixture')
     fireEvent.click(view.getByTestId('pb-wiz-custom-sender'))
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
+    expect((await view.findByTestId('pb-trigger-wizard-done')).textContent).not.toContain('발급된 키 등록 필요')
     expect(view.queryByTestId('pb-wiz-replace-secret-form')).toBeNull()
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
@@ -803,7 +821,7 @@ describe('keys and tokens in the wizard', () => {
     expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).not.toBe('provider-key-inbound')
     fireEvent.input(view.getByTestId('pb-wiz-destination'), { target: { value: 'https://example.test/events' } })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
-    const sent = view.getByTestId('pb-trigger-wizard-done').textContent
+    const sent = (await view.findByTestId('pb-trigger-wizard-done')).textContent
     expect(sent).toContain('X-Delivery-Id')
     expect(sent).not.toContain('Shopify')
   })

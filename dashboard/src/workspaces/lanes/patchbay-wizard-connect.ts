@@ -5,14 +5,9 @@
  * when the key is refused or the cable cannot be drawn.
  */
 
-import { apiGet, apiMutate, type ApiError } from '../../core'
-import type { Result } from '../../lib/result'
-import {
-  decodeDeclarationDocument,
-  decodeDeclarationReceipt,
-  type DeclarationDocument,
-  type DeclarationReceipt,
-} from '../runtime/addon-declaration'
+import type { ApiError } from '../../core'
+import type { DeclarationDocument, DeclarationWrite } from '../runtime/addon-declaration'
+import { readDeclaration, writeDeclaration } from '../runtime/addon-declaration-api'
 import {
   requestEditedText,
   type DeclarationEditChange,
@@ -52,8 +47,6 @@ import {
   type WizardTarget,
 } from './patchbay-wizard-draft'
 import { sameWiringTarget, type WizardPatchTarget, type WizardWireOutcome } from './patchbay-wizard-wire'
-
-const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 
 export const BINDING_CHANGED = '연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.'
 
@@ -98,7 +91,17 @@ export interface WizardRefusal {
   readonly advanced: boolean
 }
 
+export type TriggerWrite = Exclude<DeclarationWrite, { readonly mode: 'remove' }>
+
+export interface PendingTrigger {
+  readonly change: TriggerWrite
+  readonly installationId: string
+  readonly runId: string
+  readonly notice: string
+}
+
 export type ConnectResult =
+  | ({ readonly kind: 'pending' } & PendingTrigger)
   | { readonly kind: 'connected'; readonly completion: WizardCompletion; readonly held: HeldKeys }
   /** Nothing was saved. `reread`: the inventory is out of date. */
   | { readonly kind: 'refused'; readonly refusal: WizardRefusal; readonly reread: boolean }
@@ -153,14 +156,6 @@ export function provisionWebhookKey(
     : provisionInstallationWebhookKey(request)
 }
 
-/** The declaration file as it is on the server now. */
-export function readDeclaration(sourcePath: string): Promise<Result<DeclarationDocument, ApiError>> {
-  return apiGet<DeclarationDocument>(
-    `${DECLARATION_PATH}?source_path=${encodeURIComponent(sourcePath)}`,
-    { decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
-  )
-}
-
 // A read started before the save can still report the old revision. Once
 // the post-save read lands, an old revision means a rollback, even if the
 // client never saw the intervening version in the inventory.
@@ -205,6 +200,10 @@ export function checkDraft(
   if (!key.ok) return refuse(key.error)
 
   const installation = draftInstallation(draft, inventory)
+  if (draft.retry?.mode === 'save' && (installation === null
+    || installation.installationId !== draft.retry.id || webhookSelectionKey(installation) !== draft.installation?.key)) {
+    return refuse(BINDING_CHANGED)
+  }
   const typed = draft.identity
   const identity: WebhookIdentity = lockedIdentity(installation)
     ?? (typed.kind === 'keeper' ? { kind: 'keeper', keeper: typed.keeper.trim() } : typed)
@@ -262,6 +261,7 @@ function newDeclarationToml(id: string, runId: string, choice: WizardTriggerChoi
 
 interface Saved {
   readonly kind: 'saved'
+  readonly change: TriggerWrite
   readonly document: DeclarationDocument
   readonly installationId: string
   readonly runId: string
@@ -280,11 +280,25 @@ async function edited(
   return result.error.stale ? dropped(false) : refused(`${what} 실패: ${result.error.message}`)
 }
 
-async function writeDeclaration(body: Readonly<Record<string, unknown>>, what: string, wanted: () => boolean) {
-  const result = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, body, { decode: decodeDeclarationReceipt })
-  if (!wanted()) return dropped(result.ok)
-  if (result.ok) return { kind: 'written' as const, document: result.value.document }
-  return failed(what, result.error, result.error.kind === 'conflict_cas' || result.error.status === 409)
+type BeforeTriggerWrite = (pending: PendingTrigger) => Promise<boolean>
+
+async function saveTrigger(
+  change: TriggerWrite, installationId: string, runId: string, what: string, wanted: () => boolean,
+  beforeWrite: BeforeTriggerWrite,
+): Promise<Saved | Stopped> {
+  const prepared = await beforeWrite({
+    change, installationId, runId, notice: '저장 응답을 확인하기 전에는 같은 선언을 다시 읽으세요.',
+  })
+  if (!prepared || !wanted()) return dropped(false)
+  const result = await writeDeclaration(change)
+  if (!wanted() || result.kind === 'stale') return dropped(result.kind !== 'refused' && result.kind !== 'stale')
+  if (result.kind === 'refused') {
+    return failed(what, result.error, result.error.kind === 'conflict_cas' || result.error.status === 409)
+  }
+  // The server may already have published the change. Stop before installing
+  // a key or attaching a cable to an unverified declaration.
+  if (result.kind !== 'confirmed') return { kind: 'pending', change, installationId, runId, notice: result.message }
+  return { kind: 'saved', change, document: result.document, installationId, runId }
 }
 
 /** One write makes the module with its trigger in it, so a failure leaves no empty module behind. */
@@ -293,9 +307,10 @@ async function createModule(
   inventory: WizardInventory,
   wanted: () => boolean,
   say: (stage: string) => void,
+  beforeWrite: BeforeTriggerWrite,
 ): Promise<Saved | Stopped> {
   const { choice } = checked.draft
-  const installationId = newInstallationId(choice, inventory)
+  const installationId = checked.draft.retry?.id ?? newInstallationId(choice, inventory)
   const runId = 'default'
   say('2/4 트리거 잭 선언 생성 중...')
   const text = await edited(
@@ -304,11 +319,10 @@ async function createModule(
     '연결 구성', wanted,
   )
   if (text.kind !== 'text') return text
-  const written = await writeDeclaration(
-    { mode: 'create', file_name: `${installationId}.toml`, source_text: text.text },
-    '트리거 모듈 생성', wanted,
+  return saveTrigger(
+    { mode: 'create', fileName: `${installationId}.toml`, sourceText: text.text },
+    installationId, runId, '트리거 모듈 생성', wanted, beforeWrite,
   )
-  return written.kind === 'written' ? { kind: 'saved', document: written.document, installationId, runId } : written
 }
 
 /** Adds the trigger to a module, switching the module on when it is off. */
@@ -317,6 +331,7 @@ async function addToModule(
   installation: WebhookDeclarationInventory,
   wanted: () => boolean,
   say: (stage: string) => void,
+  beforeWrite: BeforeTriggerWrite,
 ): Promise<Saved | Stopped> {
   const read = await readDeclaration(installation.sourcePath)
   if (!wanted()) return dropped(false)
@@ -341,15 +356,54 @@ async function addToModule(
     text, { kind: 'add_webhook', webhookId: checked.webhookId, webhook: checked.spec }, '연결 추가', wanted,
   )
   if (added.kind !== 'text') return added
-  const written = await writeDeclaration({
-    mode: 'save',
-    file_name: current.fileName,
-    source_text: added.text,
-    expected_source_revision: current.sourceRevision,
-  }, '선언 저장', wanted)
-  return written.kind === 'written'
-    ? { kind: 'saved', document: written.document, installationId: installation.installationId, runId: installation.runId }
-    : written
+  return saveTrigger(
+    { mode: 'save', from: current, sourceText: added.text },
+    installation.installationId, installation.runId, '선언 저장', wanted, beforeWrite,
+  )
+}
+
+/** Reconciliation observes the original write without attempting another mutation. */
+export async function observePendingTrigger(
+  pending: PendingTrigger, checked: Pick<CheckedDraft, 'spec' | 'webhookId'>,
+  inventory: WizardInventory, refreshId: number | undefined,
+): Promise<'observed' | 'not_applied' | 'changed' | 'unknown'> {
+  const { change, installationId, runId } = pending
+  const fileName = change.mode === 'create' ? change.fileName : change.from.fileName
+  const listed = inventory.declarations.find(declaration => declaration.fileName === fileName)
+  const path = change.mode === 'save' ? change.from.sourcePath : listed?.sourcePath
+  if (path === undefined) {
+    const fresh = !inventory.loading && inventory.read?.complete === true
+      && refreshId !== undefined && inventory.read.id >= refreshId
+    if (!fresh) return 'unknown'
+    return inventory.declarations.some(declaration => declaration.installationId === installationId)
+      ? 'changed' : 'not_applied'
+  }
+
+  const read = await readDeclaration(path)
+  if (!read.ok) return 'unknown'
+  const document = read.value
+  const { spec, webhookId } = checked
+  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
+  if (document.fileName === fileName && document.installationId === installationId
+    && document.sourceText === change.sourceText && document.runId === runId
+    && document.enabled === true && document.messages.length === 0
+    && document.webhookPorts?.some(binding =>
+      binding.id === webhookId && binding.direction === spec.direction && binding.port === port,
+    ) === true) return 'observed'
+  if (change.mode === 'save' && document.sourceRevision === change.from.sourceRevision
+    && document.sourceText === change.from.sourceText) return 'not_applied'
+  return 'changed'
+}
+
+export async function retryPendingTrigger(pending: PendingTrigger): Promise<string> {
+  const outcome = await writeDeclaration(pending.change)
+  switch (outcome.kind) {
+    case 'confirmed': return '서버가 다시 보낸 저장을 확인했습니다. 현재 선언을 확인해 주세요.'
+    case 'refused': return outcome.error.message
+    case 'recheck':
+    case 'unknown': return outcome.message
+    case 'stale': return '현재 선언을 다시 확인해 주세요.'
+  }
 }
 
 /** The rack around the wizard. */
@@ -370,6 +424,7 @@ export async function connectTrigger(
     /** The rack as it is now. The saves take long enough for it to change. */
     readonly around: () => WizardSurroundings
     readonly say: (stage: string) => void
+    readonly beforeWrite: BeforeTriggerWrite
   },
 ): Promise<ConnectResult> {
   const { draft, key, identity, webhookId, spec, installation } = checked
@@ -377,8 +432,8 @@ export async function connectTrigger(
   const asked = around()
   say('1/4 트리거 모듈 준비 중...')
   const saved = installation === null
-    ? await createModule(checked, asked.inventory, wanted, say)
-    : await addToModule(checked, installation, wanted, say)
+    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite)
+    : await addToModule(checked, installation, wanted, say, run.beforeWrite)
   if (saved.kind !== 'saved') return saved
 
   const { document, installationId } = saved
@@ -391,8 +446,17 @@ export async function connectTrigger(
   const previousKey = installation && webhookSelectionKey(installation)
   const startOver = (notice = BINDING_CHANGED): ConnectResult => ({ kind: 'start_over', notice })
   const replaced = () => replacedBinding(around().inventory, source, previousKey)
-  if ((document.installationId !== undefined && document.installationId !== installationId)
-    || (installation && document.sourcePath !== installation.sourcePath) || replaced()) return startOver()
+  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
+  const runId = saved.runId
+  // Provision only the target named by the saved declaration. An older
+  // server may omit the port projection, but a supplied one must agree.
+  if (document.enabled !== true || document.runId !== runId
+    || (document.installationId !== undefined && document.installationId !== installationId)
+    || (document.webhookPorts !== null && !document.webhookPorts.some(binding =>
+      binding.id === webhookId && binding.direction === spec.direction && binding.port === port))
+    || (installation && document.sourcePath !== installation.sourcePath) || replaced()) {
+    return { kind: 'pending', change: saved.change, installationId, runId, notice: BINDING_CHANGED }
+  }
 
   say('3/4 서명 키 등록 중...')
   const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key)
@@ -409,8 +473,6 @@ export async function connectTrigger(
     }
   }
 
-  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
-  const runId = document.runId ?? saved.runId
   const jacks = plannedJacks(draft, target, { runId, installationId, port })
   let wireOutcome: WizardWireOutcome = { state: 'skipped', reason: '직접 연결 선택' }
   const now = around()

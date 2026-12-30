@@ -7,16 +7,10 @@ import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
-import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
-import {
-  decodeDeclarationDocument,
-  decodeDeclarationReceipt,
-  type DeclarationDocument,
-  type DeclarationReceipt,
-} from '../runtime/addon-declaration'
+import { readDeclaration, writeDeclaration } from '../runtime/addon-declaration-api'
 import { requestEditedText } from '../runtime/addon-inputs'
 import {
   buildSignalBridgeCommand,
@@ -50,7 +44,7 @@ import {
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
 import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
 import { PatchbayWebhookTunnelStrip } from './patchbay-webhook-tunnel-strip'
-import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
+import { PatchbayTriggerWizard, type WizardRecovery } from './patchbay-trigger-wizard'
 import type { WizardGroupOption } from './patchbay-wizard-draft'
 import type {
   WizardPatchActionOutcome,
@@ -60,7 +54,6 @@ import type {
 } from './patchbay-wizard-wire'
 import type { PatchbayTriggersTab } from '../../routes/paths'
 
-const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 
 export type PatchbayWebhooksDrawerTab = PatchbayTriggersTab
 
@@ -160,6 +153,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const [drawerTab, setDrawerTab] = useState<PatchbayWebhooksDrawerTab>(props.initialTab ?? 'webhooks')
   const tabSyncKey = open && props.initialTab !== undefined ? `${props.initialTab}|${props.tabRequestSeq ?? 0}` : null
   const [wizardChoice, setWizardChoice] = useState(props.initialChoiceId)
+  const wizardRecovery = useRef<WizardRecovery | null>(null)
   // Saving selects a module for management and logs. Only navigation or an
   // explicit module choice can ask the next trigger to reuse its wiring.
   const [wizardInstallation, setWizardInstallation] = useState(selectedInstallationId)
@@ -193,7 +187,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   }
   useEffect(() => {
     let epoch = currentSessionEpoch()
-    const clear = () => setSignalArgs({})
+    const clear = () => {
+      wizardRecovery.current = null
+      setSignalArgs({})
+    }
     const unsubscribe = sessionEpoch.subscribe((next) => {
       if (next !== epoch) clear()
       epoch = next
@@ -288,13 +285,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     const startEpoch = currentSessionEpoch()
     setDocBusy(true)
     setDocError(null)
-    const res = await apiGet<DeclarationDocument>(
-      `${DECLARATION_PATH}?source_path=${encodeURIComponent(sourcePath)}`,
-      {
-        signal: ctrl.signal,
-        decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
-      },
-    )
+    const res = await readDeclaration(sourcePath, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted) return
     if (!isEpochCurrent(startEpoch)) {
       if (docAbortRef.current === ctrl) setDocBusy(false)
@@ -338,10 +329,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     const stillActive = () =>
       mountedRef.current && isEpochCurrent(startEpoch) && activeSelectionRef.current === webhookSelectionKey(picked)
     setEditError(null)
-    const readRes = await apiGet<DeclarationDocument>(
-      `${DECLARATION_PATH}?source_path=${encodeURIComponent(targetPath)}`,
-      { decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
-    )
+    const readRes = await readDeclaration(targetPath)
     if (!stillActive()) return false
     if (!readRes.ok) {
       setDocError(readRes.error.message)
@@ -360,18 +348,21 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       if (!edited.error.stale) setEditError(edited.error.message)
       return false
     }
-    const saved = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
-      mode: 'save',
-      file_name: current.fileName,
-      source_text: edited.value,
-      expected_source_revision: current.sourceRevision,
-    }, { decode: decodeDeclarationReceipt })
-    if (!stillActive()) return false
-    if (!saved.ok) {
+    const saved = await writeDeclaration({ mode: 'save', from: current, sourceText: edited.value })
+    if (!stillActive() || saved.kind === 'stale') return false
+    if (saved.kind === 'refused') {
       setEditError(saved.error.message)
-      if (saved.error.kind === 'conflict_cas' || saved.error.status === 409) {
-        onRefreshAll()
-      }
+      if (saved.error.kind === 'conflict_cas' || saved.error.status === 409) onRefreshAll()
+      return false
+    }
+    if (saved.kind !== 'confirmed') {
+      setEditError(saved.message)
+      onRefreshAll()
+      return false
+    }
+    if (saved.document.installationId !== undefined && saved.document.installationId !== picked.installationId) {
+      setEditError(changedWebhookNotice(change))
+      onRefreshAll()
       return false
     }
     setDocError(null)
@@ -458,15 +449,15 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     try {
       const fileName = `${id}.toml`
       const sourceText = buildWebhookDeclarationToml({ id, runId, packageName })
-      const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
-        mode: 'create',
-        file_name: fileName,
-        source_text: sourceText,
-      }, { decode: decodeDeclarationReceipt })
-      if (!mountedRef.current || createGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+      const res = await writeDeclaration({ mode: 'create', fileName, sourceText })
+      if (!mountedRef.current || createGenRef.current !== gen || !isEpochCurrent(startEpoch) || res.kind === 'stale') return
+      if (res.kind === 'refused') {
         setCreateError(res.error.message)
+        return
+      }
+      if (res.kind !== 'confirmed' || (res.document.installationId !== undefined && res.document.installationId !== id)) {
+        setCreateError(res.kind === 'confirmed' ? '생성한 설치의 ID가 다릅니다. 모듈 목록을 확인하세요.' : res.message)
+        onRefreshAll()
         return
       }
       setCreateOpen(false)
@@ -614,6 +605,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             <div className="ap-error" role="alert">목록을 불러오지 못했습니다: ${props.error}</div>
           `}
           <${PatchbayTriggerWizard}
+            recoveryRef=${wizardRecovery}
             declarations=${declarations}
             loading=${props.loading}
             preferredInstallationId=${wizardInstallation}

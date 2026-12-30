@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import { readTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
-import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
 describe('the module that the wizard writes to', () => {
   setUpWebhooks()
@@ -49,7 +50,8 @@ describe('the module that the wizard writes to', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -74,12 +76,172 @@ describe('the module that the wizard writes to', () => {
     await act(async () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
+    await waitFor(() => expect(createdTexts).toHaveLength(1))
     expect(editedBaseTexts).toHaveLength(1)
     expect(editedBaseTexts[0]).toContain('package = "signal-triggers"\n')
     expect(editedBaseTexts[0]).not.toContain('manifest_path')
-    expect(createdTexts).toHaveLength(1)
     expect(createdTexts[0]).toContain('package = "signal-triggers"\n')
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
+  })
+
+  it.each(['wrong operation', 'other source', 'other run', 'other port', 'disk', 'owner', 'withheld', 'not applied'])(
+    'stops before credentials and wiring when creation needs verification (%s)', async issue => {
+      const edited = triggerEditor()
+      const writes: string[] = []
+      const refresh = vi.fn(() => 2)
+      const wire = vi.fn()
+      const select = vi.fn()
+      const requests: string[] = []
+      let failRead = issue === 'disk'
+      let published: { file_name: string; source_path: string; source_text: string; installation_id: string } | undefined
+      globalThis.fetch = async (input, init) => {
+        const url = String(input)
+        if (init?.method !== 'POST') {
+          if (published && url.endsWith(`?source_path=${encodeURIComponent(published.source_path)}`)) {
+            if (failRead) {
+              failRead = false
+              return jsonResponse({}, 503)
+            }
+            return jsonResponse({
+              ...published, source_revision: 'b'.repeat(64), enabled: true, run_id: 'default',
+              binding: { sources: [] }, webhook_ports: edited.ports, validation: { valid: true, messages: [] },
+            })
+          }
+          return jsonResponse({}, 404)
+        }
+        writes.push(url)
+        if (url.endsWith('/declaration/edit')) return edited.edit(init)
+        if (!url.endsWith('/declaration')) return jsonResponse({}, 400)
+        requests.push(String(init.body))
+        const body = JSON.parse(String(init.body))
+        if (issue === 'not applied' && requests.length === 1) return jsonResponse({})
+        published = {
+          file_name: body.file_name, source_path: `/cfg/lane-addons/${body.file_name}`,
+          source_text: body.source_text, installation_id: body.file_name.slice(0, -5),
+        }
+        return jsonResponse({
+          document: issue === 'withheld' ? null : {
+            file_name: body.file_name, source_path: `/cfg/lane-addons/${body.file_name}`,
+            source_text: issue === 'other source' ? 'id="other"' : body.source_text,
+            source_revision: 'b'.repeat(64), enabled: true, run_id: issue === 'other run' ? 'elsewhere' : 'default',
+            installation_id: body.file_name.slice(0, -5), binding: { sources: [] },
+            webhook_ports: issue === 'other port' ? [] : edited.ports, validation: { valid: true, messages: [] },
+          },
+          write: {
+            state: issue === 'wrong operation' ? 'saved' : 'created',
+            owner_recheck_required: issue === 'owner' || issue === 'withheld',
+            durability: issue === 'disk' ? 'unconfirmed' : 'durable',
+            detail: issue === 'disk' ? 'storage unavailable' : null,
+          },
+          application: 'pending_reconciliation',
+        })
+      }
+      const recoveryRef = { current: null }
+      const wizard = (declarations: readonly WebhookDeclarationInventory[], complete = false) =>
+        html`<${PatchbayTriggerWizard} declarations=${declarations} keepers=${['maker']} groups=${[]}
+          inventoryRead=${{ id: 2, complete }} recoveryRef=${recoveryRef}
+          onSelectInstallation=${select} onRefreshAll=${refresh} onWireCable=${wire} />`
+      const view = render(wizard([]))
+      await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp')) })
+      await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+      await view.findByTestId('pb-wiz-pending')
+      expect(writes).toEqual(['/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration'])
+      expect(wire).not.toHaveBeenCalled()
+      expect(select).not.toHaveBeenCalled()
+      expect(refresh).toHaveBeenCalled()
+      expect(view.queryByTestId('pb-trigger-wizard-step2')).toBeNull()
+      expect(view.queryByTestId('pb-wiz-choice-sig-udp')).toBeNull()
+      const verify = () => act(async () => { fireEvent.click(view.getByRole('button', { name: '저장한 선언 확인' })) })
+      await verify()
+      expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+      expect(view.queryByRole('button', { name: '같은 파일에 다시 저장' })).toBeNull()
+      if (issue === 'not applied') {
+        view.rerender(html`<div />`)
+        view.rerender(wizard([], true))
+        await verify()
+        await act(async () => { fireEvent.click(view.getByRole('button', { name: '같은 파일에 다시 저장' })) })
+        expect(requests).toEqual([requests[0], requests[0]])
+      }
+      if (!published) throw new Error('expected the first write to publish a declaration')
+      view.rerender(wizard([{
+        ...multiPortWebhookDecl,
+        installationId: published.installation_id, fileName: published.file_name, sourcePath: published.source_path,
+        sourceRevision: 'b'.repeat(64),
+      }]))
+      await verify()
+      if (issue === 'disk') {
+        expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+        expect(view.queryByRole('button', { name: '같은 파일에 다시 저장' })).toBeNull()
+        await verify()
+      }
+      expect(view.getByTestId('pb-wiz-observed').textContent).toContain(published.installation_id)
+      expect(select).toHaveBeenCalledWith(published.installation_id)
+      expect(wire).not.toHaveBeenCalled()
+      expect(writes).toEqual([
+        '/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration',
+        ...(issue === 'not applied' ? ['/api/v1/lane-addons/declaration'] : []),
+      ])
+    },
+  )
+
+  it('reopens a missing save against the original file after remount', async () => {
+    const edited = triggerEditor()
+    const writes: string[] = []
+    const filenames: string[] = []
+    let lookups = 0
+    let answer: (response: Response) => void = () => { throw new Error('save did not start') }
+    const blocked = new Promise<Response>(resolve => { answer = resolve })
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      writes.push(url)
+      if (url.endsWith('/declaration/edit')) return edited.edit(init)
+      if (url.endsWith('/declaration') && init?.method === 'POST') {
+        filenames.push(JSON.parse(String(init.body)).file_name)
+        return filenames.length === 1 ? blocked : jsonResponse({})
+      }
+      if (url.endsWith('?file_name=signal-hub.toml')) {
+        lookups++
+        if (lookups === 1) return jsonResponse({}, 404)
+        if (lookups === 2) return jsonResponse({ error: 'unavailable' }, 503)
+        return jsonResponse({ code: 'not_found', error: 'declaration file is absent', current: null }, 404)
+      }
+      return jsonResponse({}, 404)
+    }
+    const wizard = (complete = false, declarations: readonly WebhookDeclarationInventory[] = []) =>
+      html`<${PatchbayTriggerWizard} declarations=${declarations} keepers=${['maker']} groups=${[]}
+      inventoryRead=${{ id: 2, complete }} recoveryRef=${{ current: null }}
+      onSelectInstallation=${vi.fn()} onRefreshAll=${() => 2} />`
+    const view = render(wizard())
+    fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    const firstKey = (view.getByTestId('pb-wiz-secret') as HTMLInputElement).value
+    try {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+      await waitFor(() => expect(writes).toHaveLength(2))
+      const ticket = readTriggerTicket(triggerTicketKey())
+      expect(ticket).toMatchObject({ fileName: 'signal-hub.toml', bindingId: 'udp-in' })
+      expect(ticket).not.toHaveProperty('sourceText')
+      view.rerender(html`<div />`)
+      view.rerender(wizard())
+      expect(view.getByTestId('pb-wiz-restored').textContent).toContain('signal-hub.toml')
+      expect(view.queryByTestId('pb-wiz-choice-sig-udp')).toBeNull()
+    } finally {
+      await act(async () => { answer(jsonResponse({})) })
+    }
+    expect(writes).toHaveLength(2)
+    const check = () => act(async () => { fireEvent.click(view.getByRole('button', { name: '저장한 선언 확인' })) })
+    await check()
+    expect(view.queryByRole('button', { name: '같은 파일에 설정 다시 입력' })).toBeNull()
+    view.rerender(wizard(true))
+    await check()
+    expect(view.queryByRole('button', { name: '같은 파일에 설정 다시 입력' })).toBeNull()
+    await check()
+    fireEvent.click(view.getByRole('button', { name: '같은 파일에 설정 다시 입력' }))
+    expect(filenames).toHaveLength(1)
+    expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).not.toBe(firstKey)
+    view.rerender(wizard(true, [{ ...multiPortWebhookDecl, installationId: 'signal-hub' }]))
+    fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    await waitFor(() => expect(filenames).toEqual(['signal-hub.toml', 'signal-hub.toml']))
+    await waitFor(() => expect(view.getByTestId('pb-wiz-pending')).toBeTruthy())
   })
 
   it('shows the server refusing a new module whose package is not installed', async () => {
@@ -115,7 +277,7 @@ describe('the module that the wizard writes to', () => {
     await act(async () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
-    expect(view.getByTestId('pb-wiz-error').textContent).toContain(refusal)
+    expect((await view.findByTestId('pb-wiz-error')).textContent).toContain(refusal)
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/webhook-credentials')
     expect(onSelectInstallation).not.toHaveBeenCalled()
   })

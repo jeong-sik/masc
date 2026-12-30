@@ -49,7 +49,7 @@ import type { VirtualListHandle } from '../../components/primitives/virtual-list
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, previewUrl, type PackagePreview } from './addon-attach'
 import { RegistrationPreview, SnapshotRegistration } from './addon-registration-preview'
-import { DECLARATION_PATH, declarationWriteMessage, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
+import { writeDeclaration } from './addon-declaration-api'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
@@ -1276,21 +1276,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setCreateBusy(true)
     setCreateError(null)
     try {
-      const res = await apiMutate<DeclarationReceipt>(
-        'POST',
-        DECLARATION_PATH,
-        { mode: 'create', file_name: fileName, source_text: sourceText },
-        { decode: decodeDeclarationReceipt },
-      )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || createReqIdRef.current !== reqId) return
-      if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        setCreateError(res.error.message)
+      const receipt = await writeDeclaration({ mode: 'create', fileName, sourceText })
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || createReqIdRef.current !== reqId || receipt.kind === 'stale') return
+      if (receipt.kind === 'refused') {
+        setCreateError(receipt.error.message)
         return
       }
-      const receipt = res.value
-      const toastText = declarationWriteMessage(receipt, `${receipt.document.fileName} 선언 생성됨`)
-      pushShellToast(toastText, receipt.unconfirmed === null && !receipt.ownerRecheckRequired ? 'success' : 'info')
+      if (receipt.kind !== 'confirmed') {
+        setCreateError(receipt.message)
+        void loadAddons('manual')
+        return
+      }
+      pushShellToast(`${receipt.document.fileName} 선언 생성됨`, 'success')
       setCreateError(null)
       setCreateDraft(null)
       if (context !== launchContext.current) {

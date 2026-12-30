@@ -1058,6 +1058,37 @@ it('keeps the inspected passage under the mouse and preserves unapplied properti
   expect(field('seek').valueAsNumber).toBe(2880)
 })
 
+it('brings a selected key and its properties back with V or F without scrolling during a drag or a tab click', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
+  const { host, field } = await studio(kept.open(), 'Keys', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  const key = (target: HTMLElement, key: string) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  const strip = host.querySelector<HTMLElement>('.ms-roll-readout')!
+  const reveal = vi.spyOn(strip, 'scrollIntoView')
+  pointer('pointerdown', 70, 150)
+  key(roll, 'f')
+  expect(reveal).not.toHaveBeenCalled()
+  pointer('pointerup', 70, 150)
+  key(roll, 'v')
+  expect(field('paper').hidden).toBe(false)
+  expect(field('notePosition').closest('[hidden]')).not.toBeNull()
+  field('rollView').click()
+  expect(reveal).not.toHaveBeenCalled()
+  key(roll, 'v')
+  key(field('paper'), 'v')
+  expect(reveal).toHaveBeenCalledTimes(1)
+  expect(document.activeElement).toBe(roll)
+  expect(field('notePosition').closest('[hidden]')).toBeNull()
+  key(roll, 'f')
+  expect(reveal).toHaveBeenCalledTimes(2)
+  key(roll, 'i')
+  expect(document.activeElement).toBe(field('pitch'))
+  expect(field('pitch').valueAsNumber).toBe(60)
+  expect(field('undo').disabled).toBe(true)
+  expect(field('save').disabled).toBe(true)
+})
+
 it('follows edits and undo across pages and octaves without dropping a drag on a changed grid', async () => {
   const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
   const { field, files } = await studio(kept.open(), 'Keys', kept.reply)

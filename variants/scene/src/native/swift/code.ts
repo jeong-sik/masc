@@ -6,10 +6,7 @@ export const indented = (code: Code): string[] => code.map(line => (line ? STEP 
 /** `HStack {`, what stands in it, and its end. */
 export const block = (head: string, held: Code): string[] => [`${head} {`, ...indented(held), '}']
 /** What is done to a view stands below it: under its own end, or one step in where it ends in its first line. */
-export function changed(view: Code, changes: Code): string[] {
-  if (!changes.length) return [...view]
-  return [...view, ...(view.length > 1 && /^[})]/.test(view.at(-1)!) ? changes : indented(changes))]
-}
+export const changed = (view: Code, changes: Code): string[] => [...view, ...(view.some(line => /^[})]/.test(line)) ? changes : indented(changes))]
 
 export const number = (n: number): string => String(Math.round(n * 100) / 100 || 0)
 export const quoted = (text: string): string => `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n')}"`

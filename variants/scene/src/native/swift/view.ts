@@ -94,6 +94,9 @@ export function writeScreen({ body, over }: Screen, { ink, face, drawing, pictur
 
   const contentOf = (node: Node): Code => {
     if (isEmpty(node)) return ['Color.clear']
+    // One thing alone stands where the frame around it puts it.
+    const [only, second] = node.is === 'row' || node.is === 'column' ? node.kids : []
+    if (only && !second && (node.is === 'row' || node.is === 'column') && !node.scrolls && node.wraps === undefined && only.width.is !== 'part' && !only.pushes.top && !only.pushes.bottom) return viewOf(only, node.is, node.across)
     switch (node.is) {
       case 'words': return wordsOf(node)
       case 'row': return node.scrolls ? block('ScrollView(.horizontal, showsIndicators: false)', rowOf({ ...node, scrolls: false })) : rowOf(node)

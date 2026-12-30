@@ -3,6 +3,7 @@ import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import type { Loss } from '../loss.ts'
+import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px } from './looks.ts'
 import { type Along, BARE, type Cell, type End, type Field, type FieldKind, type Free, type Means, type Node, NOWHERE, type Placed, type Run, type Screen, type Sides, type Size, type Stack } from './screen.ts'
@@ -124,7 +125,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       const last = groups.at(-1)
       if (!isWords(kid) && !isInline(kid)) groups.push(kid)
       else if (Array.isArray(last)) last.push(kid)
-      else groups.push([kid])
+      // Spaces between blocks are nothing.
+      else if (!isBlank(kid)) groups.push([kid])
     }
     let below = inside.y
     const nodes = groups.flatMap((group): readonly Node[] => {
@@ -133,8 +135,9 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
         below = node.at ? node.at.y + node.at.h : below + gap + px(group.style['height'])
         return [{ ...node, apart: { ...node.apart, top: tenth(gap) } }]
       }
-      if (group.every(isBlank)) return []
-      const inner = lineOf(group, box, { ...inside, y: below }), seen = around(group.flatMap(k => (k.at ? [k.at] : []))), h = inner.is === 'words' ? inner.rows * inner.runs[0]!.type.lead : seen?.h ?? 0, y = seen ? middle(seen) - h / 2 : below, gap = y - below
+      // A browser puts the letters of a line in the middle of it, on a whole px above that.
+      const inner = lineOf(group, box, { ...inside, y: below }), seen = around(group.flatMap(k => (k.at ? [k.at] : []))), lead = inner.is === 'words' ? inner.runs[0]!.type.lead : 0, h = inner.is === 'words' ? inner.rows * lead : seen?.h ?? 0
+      const y = !seen ? below : inner.is === 'words' ? seen.y - Math.floor((h - seen.h) / 2) : seen.y, gap = y - below
       below = y + h
       return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]
     })
@@ -195,7 +198,11 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       const isAlone = node.is === 'column' || sits === 'start'
       return { column, row: r, across, down, x: 'stretch', y: 'stretch', node: node.is === 'column' ? { ...sized, ...ownOf(node), along: sits } as Node : isAlone ? sized : { ...sized, ...EMPTY, along: sits, kids: [{ ...PLAINLY, ...(node.at ? { at: node.at } : {}), width: FILLS, height: HUGS, ...ownOf(node) } as Node] } }
     })
-    const grid: Inner = { is: 'grid', columns: starts.map((x, i) => ({ is: 'fill', share: tenth((starts[i + 1] ?? right + gapX) - x - gapX) })), gapX, gapY: first && below ? Math.max(0, tenth(below.at.y - first.at.y - first.at.h)) : 0, cells }
+    // A column stays as wide as itself or one of its cells asked to be, where it came out so.
+    const columnsOf = (kids: readonly Kid[]): readonly LayoutBox[] => kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-column' ? Array.from({ length: Number(kid.attributes['span'] ?? 1) || 1 }, () => kid) : displayOf(kid) === 'table-column-group' ? columnsOf(kid.kids) : []))
+    const cols = columnsOf(box.kids), wants = (one: LayoutBox | undefined, w: number) => { const size = one && sizeOf(one, 'width', FLOW, () => undefined); return size?.is === 'fixed' && Math.abs(size.px - w) <= 1 }
+    const widths = starts.map((x, i) => { const w = tenth((starts[i + 1] ?? right + gapX) - x - gapX); return { w, asked: wants(cols[i], w) || all.some(({ cell, at }) => Math.abs(at.x - x) <= 1 && wants(cell, w)) } }), isOpen = widths.some(one => !one.asked)
+    const grid: Inner = { is: 'grid', columns: widths.map(({ w, asked }) => (asked && isOpen ? { is: 'fixed', px: w } : { is: 'fill', share: w })), gapX, gapY: first && below ? Math.max(0, tenth(below.at.y - first.at.y - first.at.h)) : 0, cells }
     const captions = box.kids.flatMap(kid => (!isWords(kid) && displayOf(kid) === 'table-caption' ? [nodeOf(kid, FLOW)] : [])), at = around(all.map(({ at }) => at))
     return captions.length ? { ...EMPTY, kids: [...captions, { ...PLAINLY, ...(at ? { at } : {}), width: FILLS, height: HUGS, ...grid }] } : grid
   }
@@ -240,5 +247,5 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   // The canvas takes the colour of html, or else of body.
   const ground = colourOf(root.style['background-color']) ?? colourOf(body.style['background-color']) ?? WHITE
   const look = { ...top.look, ground: top.look.ground.filter(paint => paint.is !== 'colour' || paint.colour !== ground) }
-  return { screen: { frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hungOf(page) }, lost: [...lost.values()] }
+  return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hungOf(page) }), lost: [...lost.values()] }
 }

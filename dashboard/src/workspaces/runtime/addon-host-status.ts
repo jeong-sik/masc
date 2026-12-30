@@ -59,6 +59,7 @@ interface HostStatusProps {
 
 export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: HostStatusProps) {
   const host = instance.host_requests
+  const stopping = instance.runtime_presence === 'live' && instance.stopping === true
   const live = instance.runtime_presence === 'live' && !instance.stopping
   const failed = live && instance.phase.kind === 'failed'
   const notice = failed
@@ -70,6 +71,10 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
   const heading = notice ? '요청 처리 확인 필요'
     : unlisted ? (live ? '첫 조회 대기' : '요청 목록 미확인')
       : partial ? '대기 목록 일부' : '요청 대기'
+  const scope = live ? 'Add-on 전체' : stopping ? '중지 중' : '이전 실행'
+  const unlistedNotice = live ? '아직 요청 목록을 확인하지 못했습니다.'
+    : stopping ? '첫 조회 전에 중지를 요청했습니다.'
+      : '요청 목록을 확인하기 전에 실행이 종료되었습니다.'
   const retry = failed && instance.stopping === false && !!instance.instance_id && !!instance.incarnation
     && unlisted && host?.can_retry_binding === true && retryBinding
   if (!notice && !requests.length && !partial) return null
@@ -83,9 +88,9 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
   return html`
     <section className="la-overview la-host-status" data-attention=${!!notice || undefined} aria-label="Add-on 요청">
       <div role="status">
-        <strong>${live ? 'Add-on 전체' : '이전 실행'} · ${heading}</strong>
+        <strong>${scope} · ${heading}</strong>
         ${notice && html`<p>${notice}</p>`}
-        ${unlisted && html`<p>${live ? '아직 요청 목록을 확인하지 못했습니다.' : '요청 목록을 확인하기 전에 실행이 종료되었습니다.'}
+        ${unlisted && html`<p>${unlistedNotice}
           ${retry && '관측 오류를 해결한 뒤 다시 관측을 요청하세요.'}</p>`}
         ${partial && !unlisted && html`<p>요청 목록의 일부만 확인했습니다. 표시된 건수는 전체 대기 건수와 다를 수 있습니다.</p>`}
       </div>

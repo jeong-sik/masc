@@ -50,7 +50,6 @@ it('only offers binding recovery for the live failed worker that can accept it',
   const view = render(panel({ ...failed, host_requests: blocked }))
   expect(screen.queryByRole('button', { name: '관측 다시 요청' })).toBeNull()
   for (const item of [
-    { ...failed, host_requests: blocked, stopping: true },
     { ...failed, host_requests: blocked, incarnation: '' },
     { ...failed, host_requests: { ...blocked, can_retry_binding: false } },
     { ...failed, host_requests: { ...blocked, cycles: 1 } },
@@ -64,6 +63,9 @@ it('only offers binding recovery for the live failed worker that can accept it',
   fireEvent.click(screen.getByRole('button', { name: '관측 다시 요청' }))
   expect(retry).toHaveBeenCalledOnce()
   expect(refresh).not.toHaveBeenCalled()
+  view.rerender(panel({ ...failed, host_requests: blocked, stopping: true }, retry))
+  expect(screen.getByRole('status').textContent).toContain('중지 중')
+  expect(screen.queryByRole('button')).toBeNull()
   view.rerender(panel({ ...failed, runtime_presence: 'retained', host_requests: blocked }, retry))
   expect(screen.getByRole('status').textContent).toContain('종료')
   expect(screen.queryByRole('button')).toBeNull()

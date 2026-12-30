@@ -545,20 +545,32 @@ let test_start_up_files_a_command_left_run_in_the_sandbox () =
         failf "outside the sandbox ran: %s" (In_channel.with_open_bin ran In_channel.input_all)))
 ;;
 
-(* The account's provider takes its key from the environment, so the client
-   has the key: without it Codex refuses the turn before it asks the model.
-   The command prints its whole environment. *)
-let account_key = "account-key-2a7f90"
-let account_key_variable = "OPENAI_API_KEY"
+(* The account's provider takes its key and three headers from the
+   environment, so the client has all four: without the key Codex refuses the
+   turn before it asks the model. A command gets only the one whose name holds
+   none of KEY, SECRET and TOKEN, which also shows that a command does inherit
+   what the client has. *)
+let account_key = "OPENAI_API_KEY", "account-key-2a7f90"
+let account_secret = "FIXTURE_SECRET", "account-secret-5c1e33"
+let account_token = "FIXTURE_TOKEN", "account-token-8b40d6"
+let account_region = "FIXTURE_REGION", "account-region-e91f27"
 
 let config_with_a_key ~base_url =
-  account_config ~base_url ^ Printf.sprintf "env_key = \"%s\"\n" account_key_variable
+  let header (name, _) = Printf.sprintf "\"x-%s\" = \"%s\"" name name in
+  account_config ~base_url
+  ^ Printf.sprintf "env_key = \"%s\"\nenv_http_headers = { %s }\n" (fst account_key)
+      (String.concat ", " (List.map header [ account_secret; account_token; account_region ]))
 ;;
 
 let test_a_command_does_not_get_the_key_of_the_account () =
   let cli_path = cli_path () in
   with_layout (fun layout ->
-    Masc_test_deps.with_process_env account_key_variable (Some account_key) (fun () ->
+    let with_variables =
+      List.fold_right
+        (fun (name, value) run () -> Masc_test_deps.with_process_env name (Some value) run)
+        [ account_key; account_secret; account_token; account_region ]
+    in
+    with_variables (fun () ->
       Eio_main.run (fun env ->
         let text =
           full_shell ~account_config:config_with_a_key
@@ -568,7 +580,14 @@ let test_a_command_does_not_get_the_key_of_the_account () =
         in
         if not (contains ~mark:("HOME is " ^ layout.shell_home) text)
         then fail ("the command did not run: " ^ text);
-        if contains ~mark:account_key text then fail ("the command has the account's key: " ^ text))))
+        List.iter
+          (fun (name, value) ->
+            if contains ~mark:value text then failf "the command has the account's %s: %s" name text)
+          [ account_key; account_secret; account_token ];
+        let name, value = account_region in
+        if not (contains ~mark:value text)
+        then failf "the command does not inherit %s: %s" name text))
+      ())
 ;;
 
 let () =

@@ -183,6 +183,7 @@ def install(
         return web.json_response({
             "programme": read(channel, None).fields,
             "occupied": room is not None,
+            "publisher": room.identity if room else None,
             "viewers": room.confirmed if room else 0,
             "auto_scenes": bool(automatic),
             "simulcast": "available" if isinstance(permission, Permit) else permission,

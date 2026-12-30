@@ -407,9 +407,12 @@ class LocalStudio(receiver.StationCase):
     async def test_rejoining_a_picture_cannot_follow_the_next_owner(self) -> None:
         async with asyncio.timeout(8):
             sender = await self.connect(SEND + "main")
-            self.assertIsNone((await sender.receive_json())["last_paint_ms"])
+            opened = await sender.receive_json()
+            self.assertIsNone(opened["last_paint_ms"])
             screen = await self.connect(WATCH + "main&follow=current")
             session = (await screen.receive_json())["transmission"]
+            self.assertEqual(opened["publisher"], session)
+            self.assertEqual((await (await self.local.get(STATUS)).json())["publisher"], session)
             await sender.send_bytes(FIRST)
             self.assertEqual(await screen.receive_bytes(), FIRST)
             await screen.close()
@@ -423,7 +426,10 @@ class LocalStudio(receiver.StationCase):
             await sender.close()
             self.assertEqual((await returned.receive()).type, WSMsgType.CLOSE)
             replacement = await self.connect(SEND + "main")
-            self.assertEqual((await replacement.receive_json())["painted"], 0)
+            new = await replacement.receive_json()
+            self.assertEqual(new["painted"], 0)
+            self.assertNotEqual(new["publisher"], session)
+            self.assertEqual((await (await self.local.get(STATUS)).json())["publisher"], new["publisher"])
             old = await self.connect(WATCH + "main&follow=" + session)
             self.assertEqual((await old.receive()).data, NOT_LIVE)
             other = await self.connect(WATCH + "main&follow=current")

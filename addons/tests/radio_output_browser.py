@@ -292,7 +292,7 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
     await asyncio.to_thread(subprocess.run, [
         *ANALYSIS, "ffmpeg", "-nostdin", "-loglevel", "error", "-xerror",
         "-f", "lavfi", "-i", "color=blue:s=960x540:r=12:d=6",
-        "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000:duration=6,volume=0:enable='between(t,2.5,3.5)'",
+        "-f", "lavfi", "-i", "aevalsrc='if(between(n,120000,167999),0,0.1*sin(2*PI*500*t))':s=48000:d=6",
         "-f", "lavfi", "-i", "sine=frequency=1500:sample_rate=48000:duration=6",
         "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "1:a", "-c:v", "libx264", "-threads:v", "1",
         "-preset", "ultrafast", "-g", "24", "-c:a", "aac", "-f", "hls", "-hls_time", "2",
@@ -401,19 +401,25 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
     saved = json.loads(data)
     check = saved["audio_comparison"]
     assert check["match"] and check["method"] == "aac_overlap"
+    edges = {}
     for key in ("tv", "radio"):
         (leading, trailing), = saved["input_overlaps"][key]
         assert leading["state"] == "air" and trailing["state"] == "ended"
         audio_track = next(row for row in saved[key]["streams"] if row["codec_type"] == "audio")
         at = 3 * 48000 + 1024 - check["start_samples"][key] + round(48000 * float(audio_track["start_time"]))
         assert leading["to_sample"] == trailing["from_sample"] == at
-        # Read the actual PCM independently and check both sides of the
-        # mapped point in the file. Decoder output starts at audio PTS 0.
+        # Read the decoded samples independently. The source switches to
+        # zero exactly 24,000 samples on either side of the state change.
         samples = pcm(folder / ("tv.mp4" if key == "tv" else "radio.m4a"))
-        index = at - round(48000 * float(audio_track["start_time"]))
-        assert not any(samples[index - 18000:index + 18000])
-        assert max(samples[index - 31000:index - 27000]) > 1000
-        assert max(samples[index + 27000:index + 31000]) > 1000
+        index = trailing["from_sample"] - round(48000 * float(audio_track["start_time"]))
+        before = max(i for i in range(index) if abs(samples[i]) >= 1000) + 1
+        after = next(i for i in range(index, len(samples)) if abs(samples[i]) >= 1000)
+        edges[key] = {"change": index, "last_tone_end": before, "next_tone_start": after,
+                      "start_error_samples": before - (index - 24000), "end_error_samples": after - (index + 24000)}
+        (folder / "input-edges.json").write_text(json.dumps(edges, indent=2))
+        # A single 500 Hz cycle (2 ms). An extra or missing AAC packet
+        # moves both edges by 1024 samples and cannot pass.
+        assert abs(before - (index - 24000)) < 96 and abs(after - (index + 24000)) < 96, edges
 
 
 class OutputExercise:

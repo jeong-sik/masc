@@ -491,7 +491,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     // New events may have closed during the browser's file download.
     const since = observed.completed - log.completed;
     assert(since >= 0);
-    assert.deepEqual(log.recent, observed.recent.slice(since));
+    const common = observed.recent.slice(since);
+    assert(common.length > 0);
+    assert.deepEqual(common, log.recent.slice(0, common.length));
     report.historyAtDownload = observed;
     const history = log.recent;
     const denied = history.find(row => row.state === "unapproved");
@@ -540,21 +542,39 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     // 24 fps. Observe two new browser paints and the first one's ACK.
     const painted = await monitor.evaluate(() => window.monitorPictures);
     await monitor.waitForFunction(n => window.monitorPictures >= n + 2, painted);
-    const postRevoke = (await readStatus()).transmission;
+    const retiring = await readStatus();
+    const postRevoke = retiring.transmission;
+    assert(retiring.publisher && retiring.publisher === joins[1]);
     report.acksAfterRevoke = postRevoke.painted - steady.painted;
     assert(report.acksAfterRevoke > 0);
     assert.equal(postRevoke.output.state, "revoked");
     await stopOnFirstPicture();
+    report.joins = joins.length;
+    assert.equal(report.joins, 2);
+    // A publisher close can still be in flight when the console receives
+    // the previous owner's status. Deliver that actual response once.
+    let staleStatus = false;
+    await desk.route("**/studio/status?*", route => {
+      staleStatus = true;
+      return route.fulfill({ json: retiring });
+    }, { times: 1 });
     await desk.click("#toggle");
+    await desk.waitForSelector("body:not([data-engaged]) #toggle:disabled");
+    assert(staleStatus);
     assert(await desk.isHidden("#encoder-state"));
     assert(await desk.isHidden("#silences"));
     assert.equal(await desk.locator("#silence-list li").count(), 0);
     assert.equal(await desk.getAttribute("#silence-save", "href"), null);
     assert(!(await desk.isChecked("#separate-jpeg")));
-    await monitor.waitForSelector("#studio-screen", { state: "hidden" });
-    assert.equal(await monitor.getAttribute("#studio-watch", "aria-pressed"), "false");
-    report.joins = joins.length;
-    assert.equal(joins.length, 2);
+    await desk.waitForSelector("#toggle:enabled");
+    assert(await desk.isHidden("#silences"));
+    // On an abnormal close the picture clears before the old owner is
+    // confirmed gone. Even the retry must stay bound to that publisher.
+    await monitor.waitForSelector("#studio-watch[aria-pressed=false]");
+    assert(await monitor.isHidden("#studio-screen"));
+    report.shutdownRetries = joins.length - report.joins;
+    assert(joins.slice(report.joins).every(token => token === retiring.publisher));
+    report.retiredStatusCleared = staleStatus;
     // A listener can press while the next channel's first on-air
     // response is still in flight. Release after that response is drawn.
     let showCinema;

@@ -17,5 +17,6 @@ let () =
        ; Test_server_login_http_patch_samples.suites
        ; Test_server_login_http_keys.suites
        ; Test_server_login_http_access.suites
+       ; Test_server_login_http_world_reviews.suites
        ; Test_server_login_http_observers.suites
        ])

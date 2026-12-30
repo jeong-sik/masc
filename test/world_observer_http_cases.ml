@@ -19,9 +19,10 @@ let row ?next ?(text = "기록") kind state title =
     ([ "kind", `String kind; "state", `String state; "title", `String title; "text", `String text ] @ link)
 ;;
 
-let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?period
+let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?period ?matches
       ?missing ?(incomplete = []) ?outside_view rows =
   let comparison = match compare_to with None -> [] | Some n -> [ "compare_to", `Int n ] in
+  let picked = match matches with None -> [] | Some n -> [ "memory_matches", `Int n ] in
   let limits = match outside_view with None -> [] | Some rows -> [ "outside_view", `List rows ] in
   let range = match period with
     | None -> []
@@ -33,7 +34,7 @@ let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?
     (`Assoc
        ([ "mode", `String mode; "theme", `String "사관"; "question", question; "focus", focus
         ; "evidence", `List rows; "incomplete", `List (List.map (fun k -> `String k) incomplete)
-        ] @ comparison @ range @ limits))
+        ] @ comparison @ range @ limits @ picked))
 ;;
 
 let sent call =
@@ -500,6 +501,32 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
     let active = versions.(7) in
     let just_active = scene ~focus:(`Int 1) [ current active ] in
     let whole = scene [ current active; current other; board ] in
+    let matches = scene ~matches:1 in
+    List.iter (fun body -> ignore (request 400 body []))
+      [ scene ~matches:0 [memory 1]; scene ~matches:2 [memory 1]
+      ; scene ~matches:1 ~focus:(`Int 1) [memory 1]
+      ; scene ~matches:1 ~period:(200., 202.) [memory 1]
+      ; matches [board]; matches [memory 1; memory 2]
+      ; matches [current active; memory 1] ];
+    List.iter (fun rows -> ignore (request 409 (matches rows) []))
+      [ [current private_]; [change denied]; [current versions.(6)]; [current active; current other] ];
+    let _, subset = request 200 (scene ~matches:2 [memory 3; memory 7])
+        [ select [2]; narrate "항구 7" [2]; supported ] in
+    (match subset with
+     | [ choose; draft; judge ] ->
+       check (list string) "only chosen changes reach selection" ["항구 3"; "항구 7"]
+         (List.map (field "title") (entries "catalog" choose));
+       List.iter (fun prompt ->
+         check bool "the model is told this is a selection without period coverage" true
+           (Json.member "memory_matches" prompt = `Int 2 && Json.member "memory_range" prompt = `Null))
+         subset;
+       List.iter (fun prompt ->
+         check (list int) "the selected change keeps its original number" [2] (numbers "evidence" prompt))
+         [draft; judge]
+     | _ -> fail "expected selection, draft and review of the chosen changes");
+    let _, calls = request 200 (matches [current active]) [select [1]; narrate "항구 8" [1]; supported] in
+    check (list string) "another visible memory stays outside this question" [active.claim]
+      (List.map (field "title") (entries "catalog" (List.hd calls)));
     (* The records have no stored relation. The reviewer must see a possible
        qualification without treating it as either proof or a known dispute. *)
     let _, sent = request 409 whole
@@ -534,6 +561,19 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
     on_response := ignore;
     ignore (request 409 just_active []);
     ignore (request 409 (scene [ current active ]) []);
+    ignore (request 409 (matches [current active]) []);
+    let neighbourhood = matches [current active; current other] in
+    let report, calls = request 200 neighbourhood [select [1]; narrate "검토할 기록" [1]; supported] in
+    (match calls with
+     | [ choose; draft; judge ] ->
+       check (list int) "a linked memory is not an independent match" [1] (numbers "catalog" choose);
+       check (list int) "the draft still reads the objection" [1; 2] (numbers "evidence" draft);
+       check (list int) "the reviewer must receive the uncited objection" [2]
+         (numbers "counterevidence" judge);
+       check (list int) "the reader can inspect the objection" [2] (ids "reviewed_memory" report)
+     | _ -> fail "expected the matching memory and its objection");
+    ignore (request 503 neighbourhood [select [2]; select [2]]);
+    ignore (request 503 neighbourhood [select [1]; narrate "무관한 답" [2]; narrate "무관한 답" [2]]);
     let edge = match !conflict with Some edge -> edge | None -> fail "edge write did not run" in
     let dated = `Assoc [ "kind", `String "memory"; "seq", `Int edge.created_seq ] in
     let _, sent = request 200 (scene [ dated; memory 8; row "candle" "disabled" "유통량" ])
@@ -620,5 +660,24 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
           ~from_fact_id:new_fact.fact_id ~to_fact_id:rule.fact_id ~kind:Contradicts ~reason:"closed"
           |> written)
       | _ -> ());
-    ignore (request 409 fresh [ select [ 1 ] ])
+    ignore (request 409 fresh [ select [ 1 ] ]);
+    on_response := ignore;
+    let warning = put "wf-new-warning" "Maintenance notice" in
+    let opening = put "wf-entry" "Open on Sunday" in
+    let unrelated = put "wf-ferry" "Ferry service" in
+    ignore (request 409 (scene ~matches:2 [current opening; current rule]) []);
+    let chosen = [current opening; current rule; current warning] in
+    ignore (request 409 (scene ~matches:2 (chosen @ [current unrelated])) []);
+    let _, calls = request 200 (scene ~matches:2 chosen)
+        [select [2]; narrate "일요일 정비 공지도 있습니다." [2; 3]; supported] in
+    (match calls with
+     | [ choose; draft; _ ] ->
+       check (list int) "only matches can start a selection" [1; 2] (numbers "catalog" choose);
+       check (list int) "only the selected match and its objection reach the draft" [2; 3]
+         (numbers "evidence" draft)
+     | _ -> fail "expected a neighbourhood for the selected match");
+    on_response := (function
+      | 1 -> ignore (put warning.fact_id "A different maintenance notice")
+      | _ -> ());
+    ignore (request 409 (scene ~matches:2 chosen) [select [2]])
 ;;

@@ -11,6 +11,7 @@ module Ids = Set_util.StringSet
 open Result.Syntax
 
 type reference = Change of int | Current of string * int
+type target = Scene | Pinned of int | Compare of int * int | Matches of int
 
 let reference json =
   match Fields.member "seq" json with
@@ -157,19 +158,28 @@ let history ~reads_keeper ~base_path ~period wanted =
 ;;
 
 (* Adding a contradiction does not increment either fact's revision.
-   Check membership against the same authorized snapshot as the text.
-   A pinned question must not grow to include unrelated facts. *)
-let covers_view ~positions ~focus ~wanted ~items ~facts ~edges =
-  match Option.bind focus (fun n -> Numbers.find_opt n items) with
-  | Some { version = Some (id, _); _ } ->
-    let adjacent ids (edge : World.world_edge) =
-      if String.equal edge.from_fact_id id then Ids.add edge.to_fact_id ids
-      else if String.equal edge.to_fact_id id then Ids.add edge.from_fact_id ids
-      else ids
-    in
-    let needed = List.fold_left adjacent (Ids.singleton id) edges in
-    Ids.cardinal needed = Facts.cardinal wanted && Ids.for_all (fun id -> Facts.mem id wanted) needed
-  | Some { version = None; _ } | None ->
+   Check the union of direct neighbours of the original choices only.
+   A neighbour of a neighbour cannot expand a question. *)
+let neighbourhood ~wanted ~edges roots =
+  let adjacent ids (edge : World.world_edge) =
+    if Ids.mem edge.from_fact_id roots then Ids.add edge.to_fact_id ids
+    else if Ids.mem edge.to_fact_id roots then Ids.add edge.from_fact_id ids
+    else ids
+  in
+  let needed = List.fold_left adjacent roots edges in
+  Ids.cardinal needed = Facts.cardinal wanted && Ids.for_all (fun id -> Facts.mem id wanted) needed
+;;
+
+let covers_view ~positions ~target ~wanted ~facts ~edges =
+  let roots pick = Facts.fold (fun id (n, _) ids ->
+    if pick n then Ids.add id ids else ids) wanted Ids.empty in
+  match target with
+  | Matches count ->
+    let chosen = roots (fun n -> n <= count) in
+    Ids.cardinal chosen = count && neighbourhood ~wanted ~edges chosen
+  | Pinned n when Facts.exists (fun _ (position, _) -> position = n) wanted ->
+    neighbourhood ~wanted ~edges (roots (Int.equal n))
+  | Pinned _ | Compare _ | Scene ->
     (match positions with
      | None -> List.length facts = Facts.cardinal wanted
      | Some selected ->
@@ -181,7 +191,7 @@ let covers_view ~positions ~focus ~wanted ~items ~facts ~edges =
          | Some _, Some _ | None, None -> true) edges)
 ;;
 
-let current ~reads_keeper ~base_path ~positions ~focus wanted =
+let current ~reads_keeper ~base_path ~positions ~target wanted =
   let* view = View.read ~reads_keeper ~base_path |> Result.map_error (fun _ -> Unavailable) in
   match view with
   | View.Missing -> Error Changed
@@ -200,7 +210,7 @@ let current ~reads_keeper ~base_path ~positions ~focus wanted =
     in
     let items = List.fold_left add Numbers.empty facts in
     if Numbers.cardinal items <> Facts.cardinal wanted
-       || not (covers_view ~positions ~focus ~wanted ~items ~facts ~edges)
+       || not (covers_view ~positions ~target ~wanted ~facts ~edges)
     then Error Changed
     else (
       let connect items (edge : World.world_edge) =
@@ -218,13 +228,16 @@ let current ~reads_keeper ~base_path ~positions ~focus wanted =
       Ok (without_period (List.fold_left connect items edges)))
 ;;
 
-let resolve ~base_path ~reads_keeper ~focus ~positions ~period references =
+let resolve ~base_path ~reads_keeper ~target ~positions ~period references =
   let rec collect changes facts = function
     | [] ->
       (match Numbers.is_empty changes, Facts.is_empty facts, period with
        | true, true, None -> Ok (without_period Numbers.empty)
-       | _, true, _ -> history ~reads_keeper ~base_path ~period changes
-       | true, false, None -> current ~reads_keeper ~base_path ~positions ~focus facts
+       | _, true, _ ->
+         (match target with
+          | Matches n when n <> Numbers.cardinal changes -> Error Invalid
+          | Matches _ | Scene | Compare _ | Pinned _ -> history ~reads_keeper ~base_path ~period changes)
+       | true, false, None -> current ~reads_keeper ~base_path ~positions ~target facts
        | _, false, _ -> Error Invalid)
     | (n, Change seq) :: rest ->
       if Numbers.mem seq changes then Error Invalid
@@ -236,19 +249,19 @@ let resolve ~base_path ~reads_keeper ~focus ~positions ~period references =
   collect Numbers.empty Facts.empty references
 ;;
 
-let read ~base_path ~reads_keeper ~focus ~period references =
-  if Option.exists (fun p -> Option.is_some focus || p.to_unix > Time_compat.now ()) period
+let read ~base_path ~reads_keeper ~target ~period references =
+  if Option.exists (fun p -> target <> Scene || p.to_unix > Time_compat.now ()) period
   then Error Invalid
-  else resolve ~base_path ~reads_keeper ~focus ~positions:None ~period references
+  else resolve ~base_path ~reads_keeper ~target ~positions:None ~period references
 ;;
 
-let recheck ~base_path ~reads_keeper ~focus references previous coverage =
-  let positions = match coverage, focus with
-    | Catalog, _ | Used _, Some _ -> None
-    | Used ns, None -> Some (Positions.of_list ns)
+let recheck ~base_path ~reads_keeper ~target references previous coverage =
+  let positions = match coverage, target with
+    | Catalog, _ | Used _, (Pinned _ | Compare _ | Matches _) -> None
+    | Used ns, Scene -> Some (Positions.of_list ns)
   in
   let period = Option.map fst previous.checked_period in
-  let* items = resolve ~base_path ~reads_keeper ~focus ~positions ~period references in
+  let* items = resolve ~base_path ~reads_keeper ~target ~positions ~period references in
   let agrees n before =
     match find items n with
     | None -> false

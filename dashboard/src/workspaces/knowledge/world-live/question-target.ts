@@ -1,5 +1,5 @@
 import { timeWindow, type TimeWindow } from '../../../core/time-window'
-import { evidence, sameRecord, type Mode, type Selection } from './narration'
+import { evidence, sameRecord, sameSelection, type Mode, type Selection } from './narration'
 import type { RecordView, Scene } from './scene'
 
 type Period = Scene['memory']['memoryPeriod']
@@ -30,11 +30,11 @@ export function bind(scene: Scene, pick: Selection | null, rows: readonly Record
   return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
 }
 
-/** Only the explicit whole-range control opts into a broader question.
+/** Only an explicit collection choice changes the question's scope.
  * Reading a row never narrows the range a question was written about. */
 export function draftAfterSelection(scene: Scene, pick: Selection, draft: Draft | null): Draft | null {
   if (!draft) return null
-  if (!pick.collection || draft.target?.pick.collection) return draft.answered ? null : draft
+  if (!pick.collection || sameSelection(pick, draft.target?.pick ?? null)) return draft.answered ? null : draft
   const { words, mode } = draft
   return { words, mode, target: words.trim() ? bind(scene, pick, evidence(scene, pick)) : null }
 }
@@ -50,7 +50,9 @@ function changed(scene: Scene, target: NonNullable<Draft['target']>, rows: reado
     // revision at the other end of each edge. Their rendering order can vary.
     return target.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i]))
   }
-  if (target.range !== memoryRange(scene) || !samePeriod(target.period, scene.memory.memoryPeriod)
+  // A result selection carries explicit addresses and never asserts
+  // period coverage. An unrelated arrival cannot move that selection.
+  if (target.range !== memoryRange(scene) || (!target.pick.matches && !samePeriod(target.period, scene.memory.memoryPeriod))
     || target.readGap !== scene.memory.readGap || target.records.length !== rows.length) return true
   const current = new Map(rows.map(row => [row.key, row]))
   return target.records.some(record => {
@@ -67,13 +69,15 @@ export function checkTarget(scene: Scene, target: Draft['target'] | undefined,
   const edited = changed(scene, target, rows)
   if (!requested) return { moved: edited, fresh: [] }
   const original = target.pick
-  const rangeChanged = !!requested.collection !== !!original.collection
+  const rangeChanged = (requested.collection || original.collection) && !sameSelection(requested, original)
   const elsewhere = requested.place === 'memory' && original.place === 'memory' && (rangeChanged
     || (requested.key !== null && (requested.key !== original.key || requested.compareTo !== original.compareTo)))
   if (elsewhere) return {
     moved: true, fresh: evidence(scene, requested),
     origin: !edited && rows[0] ? {
-      pick: original, label: original.collection ? '기억 전체' : rows[0].publicRef ?? rows[0].title,
+      pick: original, label: original.collection
+        ? original.matches ? `검색 결과 ${original.matches.length}건` : '기억 전체'
+        : rows[0].publicRef ?? rows[0].title,
     } : null,
   }
   if (requested.collection || (edited && rows.length)) return { moved: edited, fresh: edited ? rows : [] }

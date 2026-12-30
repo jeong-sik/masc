@@ -39,6 +39,7 @@ interface Edition {
   readonly question: string | null
   readonly started: number
   readonly count: number
+  readonly matches: number | undefined
   readonly gaps: ReturnType<typeof materials>['gaps']
   readonly memoryPeriod: Scene['memory']['memoryPeriod']
 }
@@ -54,7 +55,7 @@ function Scope({ gaps }: Pick<Edition, 'gaps'>) {
 
 // The catalog can contain every Task in the workspace. Build its preview
 // only on request and show one place at a time.
-function Preview({ rows, focused }: { rows: readonly RecordView[]; focused: boolean }) {
+function Preview({ rows, focused, matches }: { rows: readonly RecordView[]; focused: boolean; matches?: number }) {
   const [open, setOpen] = useState(false)
   const [place, setPlace] = useState<Place | null>(null)
   const places = open && !focused ? PLACES_IN_ORDER.filter(place => rows.some(row => row.place === place)) : []
@@ -69,7 +70,8 @@ function Preview({ rows, focused }: { rows: readonly RecordView[]; focused: bool
           ${PLACES[kind]} ${rows.filter(row => row.place === kind).length}
         </button>`)}
       </div>`}
-      <ol tabIndex=${0} aria-label="해설 서버에 보낼 기록 목록">${shown.map(row => html`<li key=${row.key}>${PLACES[row.place]} · ${description(row)}</li>`)}</ol>
+      <ol tabIndex=${0} aria-label="해설 서버에 보낼 기록 목록">${shown.map((row, i) => html`<li key=${row.key}>
+        ${matches === undefined ? PLACES[row.place] : i < matches ? '검색 결과' : '연결된 기억'} · ${description(row)}</li>`)}</ol>
     </div>`}
   </details>`
 }
@@ -110,7 +112,8 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
     <small>${mode === 'imagine' ? '가상 장면 · 기록에는 반영되지 않음' : 'AI 해설'} · ${formatTimeHmMs(started)} 장면</small>
     ${question && html`<b>${question}</b>`}
     <p>${story.text}</p>
-    <small>조회 ${edition.count}건 · 해설에 사용 ${story.selected.length}건 · 인용 ${story.sources.length}건</small>
+    <small>${edition.matches === undefined ? `조회 ${edition.count}건`
+      : resultScope(edition.matches, edition.count)} · 해설에 사용 ${story.selected.length}건 · 인용 ${story.sources.length}건</small>
     ${memoryPeriod && html`<small>기억 변경 조회 기간 · ${formatTimestampKo(memoryPeriod.bounds.from_unix)} ~ ${formatTimestampKo(memoryPeriod.bounds.to_unix)}
       <br />${observedChanges(memoryPeriod)}
       <br />보존 기록 중 읽을 수 있는 변경만 집계했습니다.${memoryPeriod.missing > 0 && ` 원문 근거 누락 ${memoryPeriod.missing}건.`}</small>`}
@@ -158,6 +161,10 @@ interface Props extends Pointer {
   readonly lost: boolean
 }
 
+function resultScope(matches: number, count: number) {
+  return `검색 결과 ${matches}건` + (count > matches ? ` · 직접 연결된 기억 ${count - matches}건` : '')
+}
+
 export function Guide({ scene, pick: requested, draft, compose, returnTo, theme, speaker, connected, lost, point, anchor, limits, lastRead }: Props) {
   const [reader] = useState(currentSessionEpoch)
   const [mode, setMode] = useState<Mode>(draft?.mode ?? 'observe')
@@ -172,9 +179,11 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
   const { run, loading, drop } = useLatestRead()
   const [last, setLast] = useState<{ reported: Scene | null; at: number } | null>(null)
   const material = materials(scene, pick)
-  const { rows, gaps, memoryPeriod } = material
+  const { rows, gaps, memoryPeriod, matches } = material
   const range = memoryRange(scene)
-  const collectionName = range === 'current' ? '현재 공유 기억 전체' : `최근 ${PERIOD_WORDS[range]} 변경 전체`
+  const collectionName = (choice: Extract<Selection, { collection: true }>) => choice.matches
+    ? `검색 결과 ${choice.matches.length}건`
+    : range === 'current' ? '현재 공유 기억 전체' : `최근 ${PERIOD_WORDS[range]} 변경 전체`
   const { moved, fresh, origin } = checkTarget(scene, target, requested, rows)
   const rebind = fresh[0] && (moved || fresh[0].key !== rows[0]?.key)
   const checkingMemory = lastRead && (!pick || pick.place === 'memory')
@@ -214,7 +223,7 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
         }
         const catalog = pick ? null : scene
         setLast({ reported: question === null ? catalog : null, at: started })
-        setEdition({ story: result.value, count: rows.length, gaps, mode, started, question, memoryPeriod })
+        setEdition({ story: result.value, count: rows.length, matches, gaps, mode, started, question, memoryPeriod })
       } else {
         setAutomatic(false)
         if (result.error.status === 413) setProblem(rows.length === 1
@@ -267,7 +276,7 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
       ask(question || null)
     }}>
       <div className="wl-flex">
-        <label htmlFor="wl-question">${pick?.collection ? collectionName : pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
+        <label htmlFor="wl-question">${pick?.collection ? collectionName(pick) : pick ? PLACES[pick.place] : '세계 전체'}에 관해</label>
         <label className="wl-imagine"><input type="checkbox" checked=${mode === 'imagine'} disabled=${loading}
           onChange=${(event: ChangeEvent<HTMLInputElement>) => {
             setAutomatic(false)
@@ -286,6 +295,8 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
         ${origin ? `${origin.label}에 쓰던 질문입니다. 읽는 기록과 질문 대상이 다릅니다.`
           : pick?.collection ? '작성할 때와 기억 목록이나 조회 범위가 달라졌습니다. 대상을 확인해야 보낼 수 있습니다.'
             : '작성 중인 질문의 기록이 달라졌거나 지금 확인되지 않습니다. 대상을 확인해야 보낼 수 있습니다.'}
+      </small>` : matches !== undefined && rows.length > 0 ? html`<small className="wl-subject" id="wl-subject">
+        ${resultScope(matches, rows.length)}을 대상으로 합니다. 검색어와 내 표시 내용은 보내지 않습니다.
       </small>` : pick?.collection && rows.length > 0 ? html`<small className="wl-subject" id="wl-subject">
         기억 ${rows.length}건에서 질문에 맞는 근거를 찾습니다. 다른 장소의 기록은 보내지 않습니다.
       </small>` : pick && !rows[0] ? html`<small className="wl-subject" id="wl-subject">
@@ -306,7 +317,7 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
         질문을 ${limits.questionChars}자 이내로 줄여 주세요. 입력한 내용은 그대로 두었습니다.
       </small>`}
       <div className="wl-flex">
-        ${!moved && html`<${Preview} rows=${rows} focused=${Boolean(pick)} />`}
+        ${!moved && html`<${Preview} rows=${rows} focused=${Boolean(pick)} matches=${matches} />`}
         <button type="submit" className="btn-primary" disabled=${!ready || loading || tooLong || (blank && mode === 'imagine')} aria-busy=${loading}>
           ${mode === 'imagine' ? '가상 장면 보기' : !blank ? '물어보기' : pick?.compareTo ? '변화 해설' : '지금 해설'}
         </button>
@@ -320,14 +331,15 @@ export function Guide({ scene, pick: requested, draft, compose, returnTo, theme,
             compose({ words, mode, target: next })
             setEdition(null)
             setProblem(null)
-          }}>질문 대상 변경 · ${requested?.collection ? collectionName : `${fresh[0].title} · ${fresh[0].line}`}</button>`}
+          }}>질문 대상 변경 · ${requested?.collection ? collectionName(requested) : `${fresh[0].title} · ${fresh[0].line}`}</button>`}
       <${Scope} gaps=${gaps} />
     </form>
     <small>${limits && `질문은 ${limits.questionChars}자까지 보낼 수 있습니다. `}
       ${(!pick || pick.place === 'memory') && (scene.memory.memoryScope === 'current'
       ? '서버가 현재 공유 중인 기억과 판, 제안한 Keeper, 연결을 원장에서 확인합니다. '
       : '서버가 변경 번호로 당시 기록을 원장에서 확인합니다. ')}
-      ${(!pick || pick.collection) && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
+      ${matches !== undefined ? '기본 모델이 선택한 검색 결과에서 자료를 고릅니다. '
+        : (!pick || pick.collection) && '기본 모델이 조회한 전체 목록의 제목, 상태, 작성자·담당자, 시각과 연결을 보고 자료를 고릅니다. '}
       ${(!pick || pick.place === 'memory') && '기억 문장은 비밀값을 가린 뒤 끝까지 읽습니다. 저장된 변경 요약과 관계 사유는 ' + excerpt}
       ${(!pick || pick.place !== 'memory') && '다른 장소의 제목과 세부 내용은 ' + excerpt}
       ${pick && !pick.collection ? '선택한 기록과 연결 자료' : '선별한 기록'}로 해설과 근거 검토를 따로 요청합니다.${' '}

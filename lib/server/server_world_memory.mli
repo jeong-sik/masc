@@ -2,6 +2,10 @@
     A current fact and the change that wrote it are distinct readings. *)
 
 type reference
+type target = Scene | Pinned of int | Compare of int * int | Matches of int
+(** [Matches n] fixes the first [n] memory addresses as the reader's
+    selection. Only their direct current neighbours may follow them. *)
+
 val reference : Yojson.Safe.t -> (reference, string) result
 
 type link = private
@@ -36,13 +40,13 @@ type period =
   }
 
 val read :
-  base_path:string -> reads_keeper:(string -> bool) -> focus:int option -> period:period option ->
+  base_path:string -> reads_keeper:(string -> bool) -> target:target -> period:period option ->
   (int * reference) list -> (t, error) result
 (** Numbered addresses in one request. The change log and the current shared
     facts have different scopes and may not be mixed. A missing address or
     a stale revision is [Changed], regardless of why it disappeared.
     For current facts the reader supplies all visible facts or, for a
-    pinned memory, exactly the focus and its direct neighbours. With a
+    pinned memory or matches, exactly the choices and their direct neighbours. With a
     period, every change that this reader can see in it must be present. *)
 
 type checked_period = private
@@ -63,12 +67,12 @@ val find : t -> int -> item option
 type coverage = Catalog | Used of int list
 
 val recheck :
-  base_path:string -> reads_keeper:(string -> bool) -> focus:int option ->
+  base_path:string -> reads_keeper:(string -> bool) -> target:target ->
   (int * reference) list -> t -> coverage -> (unit, error) result
 (** All original positions must still be readable with the same state for
     the counts. Once selection is complete, require the exact wording and
     connections only of the positions used, including counterevidence.
-    A pinned question always checks its full neighbourhood. *)
+    Pinned and filtered questions always check their full neighbourhood. *)
 
 val missing_relation : t -> bool
 val can_compare : t -> earlier:int -> later:int -> bool

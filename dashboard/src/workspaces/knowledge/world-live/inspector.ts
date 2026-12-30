@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { PERIOD_WORDS, PeriodSwitch } from '../../../components/common/period-switch'
 import { TIME_WINDOWS, timeWindow } from '../../../core/time-window'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
@@ -6,12 +6,12 @@ import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { ROUTE } from '../../../routes/paths'
-import { useReadingResults, type ReadingResults } from './reading-results'
+import { READING_PAGE, useReadingResults, type ReadingResults } from './reading-results'
 import { ReviewChoice, ReviewControls, ReviewLabel } from './review-controls'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, openPlace, report, type View } from './map'
-import { findFocus, laterChange } from './narration'
+import { evidence, findFocus, laterChange, sameSelection, type Selection } from './narration'
 import { relatedMemory } from './current-memory'
 import { ProposalSources } from './world-proposal'
 import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type MemoryPeer, type RecordView } from './scene'
@@ -93,7 +93,7 @@ function relativeLabel(link: MemoryPeer) {
 export function Selected({ scene, row, select, reader = false, exact = false }: Reading & { reader?: boolean; exact?: boolean }) {
   const [, ...links] = trail(scene, row)
   const group = participants(scene, row)
-  const peers = relatedMemory(scene, row)
+  const peers = relatedMemory(scene, [row])
   return html`<article className="wl-selected">
     <small>${row.line} ${timestamp(row)}${row.editions && ` · ${row.editions}`}</small>
     ${row.before && html`<p>${reader && html`<small>이전 문장</small>`}${row.before}</p><span aria-hidden="true">↓</span>`}
@@ -308,8 +308,68 @@ export function RecordQueue({ district, focus, memory, history, searchRef, resul
   </div>`
 }
 
-function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omit<View, 'pick'> & Search & {
-  pick: NonNullable<View['pick']>; showConflicts: () => void
+type Choice = Pick<View, 'scene' | 'select'> & { pick: Selection; results: ReadingResults }
+
+/** Never rebuild a question from the filter text. The queue already knows
+ * which records the reader found, including results past the first page. */
+export function CollectionOptions({ scene, pick, results, select, canAsk, disabled }: Choice & {
+  canAsk: boolean; disabled?: boolean
+}) {
+  const whole = !!pick.collection && !pick.matches
+  const filtered = canAsk && (!!results.term || results.reviewFilter !== 'ALL')
+  const selection: Selection | null = filtered
+    ? { place: 'memory', key: null, collection: true, matches: results.found.map(row => row.key) }
+    : null
+  const selected = sameSelection(pick, selection)
+  const first = openPlace(scene, 'memory')
+  return html`<div className="wl-actions">
+    ${selection && html`<button type="button" className="btn-ghost btn-sm"
+      aria-pressed=${selected} disabled=${disabled || !results.found.length}
+      onClick=${() => select(selected ? first : selection)}>
+      검색 결과 ${results.found.length}건 선택</button>`}
+    <button type="button" className="btn-ghost btn-sm" aria-pressed=${whole}
+      disabled=${disabled || !scene.memory.records.length}
+      onClick=${() => select(whole ? first : { place: 'memory', key: null, collection: true })}>
+      기억 전체 선택</button>
+  </div>`
+}
+
+export function CollectionSummary({ scene, pick, select }: Omit<Choice, 'results'>) {
+  const [limit, show] = useState(READING_PAGE)
+  if (!pick.collection) return null
+  if (!pick.matches) return html`<p role="status">이 범위의 기억 ${scene.memory.records.length}건을 모두 선택했습니다.
+    검색은 목록만 좁힙니다. 기억 하나를 누르면 그 기록을 선택합니다.</p>`
+  const selected = evidence(scene, pick)
+  if (!selected.length) return html`<p role="status">선택한 검색 결과를 모두 확인할 수 없습니다. 다시 선택하세요.</p>`
+  const matched = new Set(pick.matches)
+  const linked = selected.length - matched.size
+  return html`<div className="wl-chosen">
+    <p role="status"><strong>검색 결과 ${matched.size}건${linked > 0 && ` · 직접 연결된 기억 ${linked}건`}</strong>
+      <small>검색 조건을 바꿔도 선택은 유지됩니다. 원문을 눌러 확인하세요.</small></p>
+    <ol className="wl-queue" aria-label="질문에 선택한 기억">
+      ${selected.slice(0, limit).map(row => {
+        const primary = matched.has(row.key)
+        const links = row.place === 'memory' ? row.peers?.filter(edge => matched.has(edge.key)) : undefined
+        const roles = new Set(links?.map(edge => edge.kind))
+        return html`<li key=${row.key}>
+          <button type="button" onClick=${() => select(choose(row))}>
+            <small><b>${primary ? '검색 결과' : '직접 연결'}</b>
+              ${[...roles].map(kind => html`<b key=${kind} className=${kind === 'contradicts' ? 'wl-contradiction' : undefined}>
+                ${labelForWorldEdgeKind(kind)}</b>`)}
+              <span>${row.line} ${timestamp(row)}</span>
+            </small>
+            <span>${row.title}</span>
+          </button>
+        </li>`
+      })}
+    </ol>
+    ${selected.length > limit && html`<button type="button" className="btn-ghost btn-sm"
+      onClick=${() => show(limit + READING_PAGE)}>선택한 기억 더 보기</button>`}
+  </div>`
+}
+
+function Records({ scene, picture, pick, select, searchRef, showConflicts, canAsk }: Omit<View, 'pick'> & Search & {
+  pick: NonNullable<View['pick']>; showConflicts: () => void; canAsk: boolean
 }) {
   const { place } = pick
   const district = scene[place]
@@ -349,9 +409,8 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
             <button type="button" className="btn-ghost btn-sm" disabled=${!newer}
               onClick=${() => newer && results.pick(newer)}>다음 기록 →</button>
           </div>`}
-          <button type="button" className="btn-ghost btn-sm" aria-pressed=${Boolean(pick.collection)}
-            onClick=${() => select(pick.collection ? openPlace(scene, 'memory') : { place: 'memory', key: null, collection: true })}>
-            기억 전체 선택</button>
+          <${CollectionOptions} scene=${scene} select=${select} pick=${pick} results=${results}
+            canAsk=${canAsk} disabled=${district.state !== 'ready' || district.onlyAdditions} />
         </div>`}
         <div className="wl-paper" ...${scroll}>
           ${memory && focus && index < 0 && !results.outsideReview && (results.term || source) && html`<div className="wl-outside wl-flex">
@@ -380,8 +439,7 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
             <button type="button" className="btn-ghost btn-sm" disabled=${!focus}
               onClick=${() => focus && select(choose(focus))}>이 기록 고정</button>
           </div>`}
-          ${pick.collection && rows.length ? html`<p role="status">이 범위의 기억 ${rows.length}건을 모두 선택했습니다.
-            검색은 목록만 좁힙니다. 기억 하나를 누르면 그 기록을 선택합니다.</p>`
+          ${pick.collection && rows.length ? html`<${CollectionSummary} scene=${scene} pick=${pick} select=${select} />`
             : focus ? html`<${Selected} scene=${scene} row=${focus} select=${results.related} />`
             : html`<p className="wl-empty" role="status">${district.state !== 'ready' ? report(district, place)
               : pick.key ? '선택한 기록은 지금 이 목록에서 확인할 수 없습니다.' : '현재 표시할 기록이 없습니다.'}</p>`}
@@ -405,7 +463,7 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
   </section>`
 }
 
-export function Inspector(props: View & Search & { showConflicts: () => void }) {
+export function Inspector(props: View & Search & { showConflicts: () => void; canAsk: boolean }) {
   const { pick, scene } = props
   const scope = pick?.place === 'memory' ? scene.memory.memoryScope ?? 'changes' : pick?.place
   return pick ? html`<${Records} key=${scope} ...${props} />` : html`<${Digest} ...${props} />`

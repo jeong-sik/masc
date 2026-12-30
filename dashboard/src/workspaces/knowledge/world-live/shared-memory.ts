@@ -15,9 +15,9 @@ import { CuratorConflicts } from '../curator-conflicts'
 import type { ReaderSection } from '../world-memory-location'
 import { lastReadLabel, useMemoryDistrict } from './current-memory'
 import { Guide } from './guide'
-import { RecordQueue, Replacements, Selected, timestamp, useReadingPosition } from './inspector'
+import { CollectionOptions, CollectionSummary, RecordQueue, Replacements, Selected, timestamp, useReadingPosition } from './inspector'
 import { choose } from './map'
-import { findFocus, laterChange, type Selection } from './narration'
+import { findFocus, laterChange, sameSelection, type Selection } from './narration'
 import { draftAfterSelection, memoryRange, type Draft } from './question-target'
 import { useReadingResults, type ReadingPosition } from './reading-results'
 import { unread, type District, type Scene } from './scene'
@@ -160,7 +160,7 @@ function Pages({
   const scroll = useReadingPosition(pick.key, district.state === 'ready')
   function select(next: Selection | null) {
     if (!next || next.place !== 'memory') return
-    const same = !!next.collection === !!pick.collection && next.key === pick.key && next.compareTo === pick.compareTo
+    const same = sameSelection(next, pick)
     if (same && reading) return
     requested.current = 'paper'
     showPaper(true)
@@ -237,7 +237,7 @@ function Pages({
               }}>${results.source?.publicRef ? results.source.publicRef + ' ' : ''}${results.term ? '검색 결과로 돌아가기' : '목록으로 돌아가기'}</button>
             </div>`}
             ${pick.collection && district.state === 'ready'
-              ? html`<p>검색과 관계없이 이 범위의 기억 ${district.records.length}건을 모두 선택했습니다.</p>`
+              ? html`<${CollectionSummary} scene=${scene} pick=${pick} select=${select} />`
               : focus ? html`<${Selected} reader=${true} exact=${exact} scene=${scene} row=${focus} select=${results.related} />`
                 : html`<p className="wl-empty">${problem}</p>
                     ${history && html`<a href=${'#' + ROUTE.knowledgeMemory}>현재 기억 보기 →</a>`}`}
@@ -264,13 +264,9 @@ function Pages({
                   ask(!asking)
                 }}>${asking ? '질문 접기' : draft?.words && !draft.answered ? '쓰던 질문 열기' : 'AI에 질문'}</button>
               ${asking && html`<div>
-                ${!exact && section !== 'conflicts' && html`<button type="button" className="btn-ghost btn-sm"
-                  aria-pressed=${!!pick.collection} disabled=${!district.records[0] || !!lastRead}
-                  onClick=${() => {
-                    const first = district.records[0]
-                    if (first) select(pick.collection ? choose(first) : { place: 'memory', key: null, collection: true })
-                  }}>기억 전체 선택</button>`}
-                <${Guide} key=${JSON.stringify([pick.key, pick.compareTo, pick.collection && memoryRange(scene)])}
+                ${!exact && section !== 'conflicts' && html`<${CollectionOptions} scene=${scene} pick=${pick}
+                  select=${select} results=${results} canAsk=${canAsk} disabled=${district.state !== 'ready' || !!lastRead} />`}
+                <${Guide} key=${JSON.stringify([pick.key, pick.compareTo, pick.collection && memoryRange(scene), pick.collection && pick.matches])}
                   scene=${scene} pick=${pick} limits=${limits} lastRead=${lastRead}
                   draft=${draft} compose=${compose} returnTo=${select}
                   theme="공유 기억" speaker="기억 안내" connected=${false} lost=${observerStreamLost.value} />

@@ -183,6 +183,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     if (asked.focus === null) {
       if (asked.evidence.every(row => row.kind === 'memory' && row.fact_id)) {
         const sources = ['west-tide', 'west-tide-limit'].map(id => asked.evidence.findIndex(row => row.fact_id === id) + 1)
+        if (asked.memory_matches !== undefined) return route.fulfill({ json: {
+          text: '고른 기록은 썰물에도 부두를 쓴다고 합니다. 직접 연결된 기록은 이때 부두를 비우라고 합니다.',
+          selected: sources, sources, reviewed_memory: [],
+          runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'],
+          reviewer_runtime_id: 'gallery-reader',
+        } })
         const pier = asked.evidence.findIndex(row => row.fact_id === 'pier') + 1
         return route.fulfill({ json: {
           text: '기억 전체에서 썰물 때의 이용 규정 두 건을 찾았습니다. 서로 다른 내용을 담고 있습니다.',
@@ -836,6 +842,39 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')
   console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')
 
+  await shared.fill('썰물 때도')
+  await hit('검색 결과 1건 선택')
+  await words.fill('이 규정과 어긋나는 기록이 있어?')
+  const chosenMemories = world.getByRole('list', { name: '질문에 선택한 기억' })
+  const objection = chosenMemories.getByRole('button', { name: /직접 연결.*충돌.*비운다/ })
+  await objection.scrollIntoViewIfNeeded()
+  assert.equal(await chosenMemories.getByRole('button').count(), 2)
+  await capture(page, size + '-world-results-selected')
+  await objection.click()
+  assert(await world.getByRole('button', { name: '물어보기', exact: true }).isDisabled())
+  await hit('원래 기록으로')
+  assert.equal(await words.inputValue(), '이 규정과 어긋나는 기록이 있어?')
+  const preview = world.locator('.wl-guide form details')
+  await preview.locator('summary').click()
+  await preview.getByRole('list', { name: '해설 서버에 보낼 기록 목록' }).waitFor()
+  assert.equal(await preview.getByRole('listitem').count(), 2)
+  assert.equal(questions.length, 7)
+  await words.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-results')
+  await hit('물어보기')
+  await world.getByRole('button', { name: '근거 2 지도에서 보기' }).waitFor()
+  assert.equal(questions.length, 8)
+  const matches = questions.at(-1)
+  assert.equal(matches.memory_matches, 1)
+  assert.equal(matches.focus, null)
+  assert.equal(matches.memory_range, undefined)
+  assert.deepEqual(matches.evidence, questions[5].evidence)
+  assert(!JSON.stringify(matches).includes('썰물 때도'))
+  assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await world.locator('.wl-report').scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-results-answer')
+  console.info(size, 'World sent the match and its direct objection without other memories, filter text or automatic calls')
+
   // Visit the same source under the active filter. Four older completed
   // tasks are outside this window. Only one returned row needs a retry.
   await page.goto(origin + '/dashboard/#' + ROUTE.workTasks)
@@ -879,7 +918,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await warning.waitFor({ state: 'detached' })
   assert.equal(await filter.inputValue(), 'active')
   assert.equal(await row(task).count(), 1)
-  assert.equal(questions.length, 7)
+  assert.equal(questions.length, 8)
   console.info(size, 'The Task list recovered one unreadable row without changing filters or asking the narrator')
 
   await choose('glass')
@@ -920,5 +959,5 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     scope: 'CURRENT', seq: 44, version: reviewAt(44).version, decision: 'UNREVIEWED', expectedChangeId: reviewAt(44).changeId,
   }])
   assert.deepEqual(log.faults, [])
-  assert.equal(questions.length, 7)
+  assert.equal(questions.length, 8)
 }

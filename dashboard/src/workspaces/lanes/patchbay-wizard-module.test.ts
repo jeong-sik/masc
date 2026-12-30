@@ -352,7 +352,7 @@ describe('the module that the wizard writes to', () => {
         if (['late key', 'wrong receipt'].includes(scenario)) {
           expect(wire).not.toHaveBeenCalled()
           expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
-          if (scenario === 'late key') expect(view.getByRole('status').textContent).toContain('먼저 등록')
+          if (scenario === 'late key') expect(view.getByRole('status').textContent).toContain('기존 키를 변경하지 않았습니다')
         } else if (scenario === 'other patch') expect(wire).not.toHaveBeenCalled()
         else {
           expect(wire).toHaveBeenCalledOnce()

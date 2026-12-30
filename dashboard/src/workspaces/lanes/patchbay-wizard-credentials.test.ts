@@ -9,12 +9,13 @@ import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from
 describe('keys and tokens in the wizard', () => {
   setUpWebhooks()
 
-  it.each([200, 409, 413, 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
+  it.each([200, 409, 413, 'occupied', 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
     const calls: string[] = []
     const editedBaseTexts: string[] = []
     const editor = triggerEditor()
     const createdTexts: string[] = []
     let keyAttempts = 0
+    const createOnly: unknown[] = []
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -46,10 +47,12 @@ describe('keys and tokens in the wizard', () => {
         return editor.edit(init)
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
+        createOnly.push(JSON.parse(String(init.body)).create_only)
         keyAttempts += 1
         if (keyAttempts === 1) {
           return jsonResponse({ error: 'temporary keystore lock' }, 503)
         }
+        if (retryStatus === 'occupied') return jsonResponse({ code: 'credential_exists', error: 'conflict' }, 409)
         if (retryStatus === 409 || retryStatus === 413) return jsonResponse({ error: 'refused' }, retryStatus)
         return jsonResponse({ state: 'provisioned', installation_id: 'webhook-hub', binding_id: 'alert-discord' })
       }
@@ -136,6 +139,13 @@ describe('keys and tokens in the wizard', () => {
       fireEvent.click(retryBtn!)
     })
     expect(keyAttempts).toBe(2)
+    expect(createOnly).toEqual([true, true])
+    if (retryStatus === 'occupied') {
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).toContain('기존 키를 변경하지 않았습니다')
+      expect(wiredCalls).toHaveLength(1)
+      return
+    }
     if (retryStatus === 409 || retryStatus === 413) {
       expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
       expect(view.container.textContent).toContain(retryStatus === 413 ? '키 길이' : '연결 설정이나 권한이 바뀌었습니다')
@@ -463,6 +473,7 @@ describe('keys and tokens in the wizard', () => {
 
   it.each(['success', 'first', 'activate', 'replace', 'signal', 'too-large', 'correct-key'])('checks the selected declaration through the wizard (%s)', async conflict => {
     const provisionedKeys: string[] = []
+    const keyConditions: unknown[] = []
     const submittedPorts: string[] = []
     const editor = triggerEditor()
     const baseDoc = {
@@ -499,10 +510,12 @@ describe('keys and tokens in the wizard', () => {
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as {
           key: string
+          create_only?: boolean
           expected_source_revision: string
           installation_id: string
           binding_id: string
         }
+        keyConditions.push(body.create_only)
         provisionedKeys.push(`${body.expected_source_revision}:${body.key}`)
         if (conflict === 'too-large' || (conflict === 'correct-key' && provisionedKeys.length === 2)) {
           return jsonResponse({ error: 'too large' }, 413)
@@ -592,6 +605,7 @@ describe('keys and tokens in the wizard', () => {
     })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
     expect(provisionedKeys).toHaveLength(2)
+    expect(keyConditions).toEqual([true, undefined])
     expect(provisionedKeys[1]).toBe('rev-2:gh_vendor_secret_123456')
     if (conflict === 'replace') {
       expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()

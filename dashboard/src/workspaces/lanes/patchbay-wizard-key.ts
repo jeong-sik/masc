@@ -10,6 +10,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { needsWebhookKey, parseWebhookKey, WEBHOOK_PROTOCOL_INFO, type WebhookKey } from '../runtime/addon-webhooks'
 import {
   BINDING_CHANGED,
+  KEY_EXISTS,
   credentialFailure,
   credentialInputNotice,
   provisionWebhookKey,
@@ -38,7 +39,7 @@ export function UnregisteredKey(props: KeyActions & {
   const retry = (key: WebhookKey) => {
     if (!isEpochCurrent(completion.createdEpoch)) return
     void writes.run('retry_key', async (wanted) => {
-      const result = await provisionWebhookKey(identity, completion, key)
+      const result = await provisionWebhookKey(identity, completion, key, 'create')
       if (!wanted()) return
       if (result.ok) {
         props.onRegistered()
@@ -46,6 +47,7 @@ export function UnregisteredKey(props: KeyActions & {
         else pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
         return
       }
+      if (result.error.code === 'credential_exists') return props.onReplaced(KEY_EXISTS)
       switch (credentialFailure(result.error)) {
         case 'ignore': return
         case 'reselect': return props.onReplaced(BINDING_CHANGED)
@@ -108,7 +110,7 @@ export function WizardKeyBox(props: KeyActions & {
     if (!key.ok) return say({ message: key.error, invalid: true })
     void writes.run('replace_key', async (wanted) => {
       say(null)
-      const result = await provisionWebhookKey(completion.identity, completion, key.value)
+      const result = await provisionWebhookKey(completion.identity, completion, key.value, 'replace')
       if (!wanted()) return
       if (result.ok) {
         setForm(CLOSED)

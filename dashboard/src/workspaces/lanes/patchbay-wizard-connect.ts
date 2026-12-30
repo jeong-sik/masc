@@ -52,6 +52,7 @@ import { readTriggerFile } from './patchbay-wizard-write-ticket'
 import { sameWiringTarget, type WizardPatchTarget, type WizardWireOutcome } from './patchbay-wizard-wire'
 
 export const BINDING_CHANGED = '연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.'
+export const KEY_EXISTS = '이미 키가 등록되어 있습니다. 기존 키를 변경하지 않았습니다. 해당 모듈에서 키 상태를 확인하세요.'
 
 /** A trigger whose declaration is saved. */
 export interface WizardCompletion extends WebhookSource {
@@ -147,10 +148,10 @@ export function provisionWebhookKey(
   identity: WebhookIdentity,
   binding: Pick<WebhookSource, 'installationId' | 'sourceRevision'> & { readonly bindingId: string },
   key: WebhookKey,
-  createOnly = false,
+  intent: 'create' | 'replace',
 ) {
   const request = {
-    createOnly,
+    createOnly: intent === 'create',
     installationId: binding.installationId,
     bindingId: binding.bindingId,
     expectedSourceRevision: binding.sourceRevision,
@@ -511,14 +512,15 @@ export async function connectTrigger(
 
   say('3/4 서명 키 등록 중...')
   const recovering = observed !== undefined || draft.retry != null
-  const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key, recovering)
+  const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key, 'create')
   if (!wanted()) return dropped(true)
+  if (!provisioned.ok && provisioned.error.code === 'credential_exists') {
+    return { kind: 'pending', change: saved.change, installationId, runId, notice: KEY_EXISTS }
+  }
   if (recovering && (!provisioned.ok || replaced())) {
     const code = provisioned.ok ? 'declaration_changed' : provisioned.error.code
-    const notice = code === 'credential_exists'
-      ? '다른 키가 먼저 등록됐습니다. 키를 바꾸거나 케이블을 연결하지 않았습니다.'
-      : code === 'declaration_changed' ? BINDING_CHANGED
-        : '키 등록 결과를 확인하지 못해 배선을 멈췄습니다. 기존 트리거 설정에서 키 상태를 확인하세요.'
+    const notice = code === 'declaration_changed' ? BINDING_CHANGED
+      : '키 등록 결과를 확인하지 못해 배선을 멈췄습니다. 기존 트리거 설정에서 키 상태를 확인하세요.'
     return { kind: 'pending', change: saved.change, installationId, runId, notice }
   }
   if (replaced()) return startOver()

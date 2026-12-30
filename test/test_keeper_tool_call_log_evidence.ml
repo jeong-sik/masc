@@ -320,8 +320,43 @@ let test_execution_evidence_is_recorded_and_routes () =
     | _ -> Alcotest.fail "expected exactly one entry")
 
 let test_long_receipt_keeps_process_status () =
-  with_tmp_log (fun () ->
+  with_tmp_log_dir (fun base_path ->
     let module Command = Keeper_command_result in
+    let module Actions = Keeper_own_recent_actions in
+    let keeper_name = "omega" and trace = "command-history" in
+    let trace_id = Keeper_id.Trace_id.of_string trace |> Result.get_ok in
+    let record = Keeper_session_record.place ~base_path ~keeper_name in
+    let collect ~max_turns =
+      Keeper_tool_call_log.flush_now ();
+      match Result.bind (Keeper_session_record.conversation record ~trace_id)
+              (fun conversation -> Actions.collect ~config:(Workspace.default_config base_path)
+                ~conversation ~keeper_name ~max_turns) with
+      | Error detail -> Alcotest.fail detail
+      | Ok turns ->
+        List.map (fun (turn : Actions.turn) ->
+          let observation (call : Actions.call) = match call.outcome with
+            | Command_call { result; reply_failed = false; _ } -> result
+            | _ -> Alcotest.fail "command lost its observation in the retained history"
+          in
+          turn.turn_id, List.map observation turn.calls) turns
+    in
+    let outcome =
+      Alcotest.testable
+        (fun ppf result -> Format.pp_print_string ppf (Yojson.Safe.to_string (Command.to_json result)))
+        ( = )
+    in
+    let check = Alcotest.(check (list (pair int (list outcome)))) in
+    let log keeper_turn_id evidence =
+      Keeper_tool_call_log.log_call ~keeper_name ~trace_id:trace ~keeper_turn_id ~tool_name:"Execute"
+        ~input:(`Assoc [ "argv", `List [ `String "git"; `String "status" ] ])
+        ~output_text:"text withheld" ~duration_ms:1. ~wire_outcome:Tool_result.Ok
+        ~disposition:(Tool_result.Completed ()) ~execution_evidence:evidence ()
+    in
+    let emit turn result = log turn (`Assoc [ Command.evidence_field result ]) in
+    let zero = Command.Process (Unix.WEXITED 0) in
+    let nonzero = Command.Process (Unix.WEXITED 128) in
+    let first = [ zero; nonzero; zero; zero; zero; zero ] in
+    List.iter (emit 12) first;
     let large = String.make Keeper_tool_call_row.max_output_len 'x' in
     let command = Command.Timed_out (Keeper_tool_execute_input.Default 45.) in
     let metadata =
@@ -330,13 +365,12 @@ let test_long_receipt_keeps_process_status () =
         ; "via", `String "remote_ssh"
         ; Command.evidence_field command ]
     in
-    Keeper_tool_call_log.log_call
-      ~keeper_name:"omega" ~keeper_turn_id:12 ~tool_name:"Execute"
-      ~input:(`Assoc [ "argv", `List [ `String "git"; `String "status" ] ])
-      ~output_text:large ~duration_ms:1. ~wire_outcome:Tool_result.Ok
-      ~disposition:(Tool_result.Completed ())
-      ?execution_evidence:(Keeper_tool_call_log.execution_evidence_of_metadata
-        (Some (`Assoc [ "producer", metadata ]))) ();
+    (match Keeper_tool_call_log.execution_evidence_of_metadata
+             (Some (`Assoc [ "producer", metadata ])) with
+     | Some evidence -> log 12 evidence
+     | None -> Alcotest.fail "the authorized result lost its evidence");
+    let at_start = 12, first @ [ command ] in
+    check "a nonzero exit and a deadline survive the first read" [at_start] (collect ~max_turns:1);
     let rows = read_recent ~n:1 () in
     (match rows with
      | [ row ] ->
@@ -344,10 +378,15 @@ let test_long_receipt_keeps_process_status () =
         | `String _ -> ()
         | _ -> Alcotest.fail "fixture did not reach the bounded diagnostics path")
      | _ -> Alcotest.fail "missing Execute row");
-    match Keeper_own_recent_actions.turns_of_rows ~keeper_name:"omega" ~max_turns:1 rows with
-    | [ { calls = [ { outcome = Command_call { result; _ }; _ } ]; _ } ] ->
-      Alcotest.(check bool) "the next turn reads the original deadline" true (result = command)
-    | _ -> Alcotest.fail "a long receipt erased the command result")
+    let child = Command.Process (Unix.WEXITED 124) and started = Command.Started "run-15" in
+    emit 13 child;
+    emit 14 started;
+    emit 15 zero;
+    let later = [ 13, [child]; 14, [started]; 15, [zero] ] in
+    check "a later success never rewrites an earlier result"
+      (at_start :: later) (collect ~max_turns:4);
+    check "the selected conversation drops only the oldest turn"
+      later (collect ~max_turns:3))
 ;;
 
 let test_execution_evidence_metadata_round_trip () =

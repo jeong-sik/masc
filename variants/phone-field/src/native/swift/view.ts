@@ -137,8 +137,9 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     if (kind === 'range') { change('a slider', 'It is the one of the system.'); states.push(`@State private var ${name}: Double = ${number(Number(value) || 0)}`); return [`${call('Slider', [`value: $${name}`, ends && `in: ${ends.map(number).join('...')}`])}${says ? ` ${label}` : ''}`] }
     if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     states.push(`@State private var ${name} = ${quoted(value)}`)
-    // Without words of its own for an empty field the system would show there what it is called.
-    return changed([`${call('TextField', [`text: $${name}`, `prompt: ${textOf(hint)}${hint && `.foregroundStyle(${ink(hintInk)})`}`, kind === 'long text' && 'axis: .vertical'])} ${label}`], [set, '.textFieldStyle(.plain)'])
+    // Without words of its own for an empty field the system would show there what it is called, and iOS 26 shows them in its own font where they do not say theirs.
+    const prompt = `${textOf(hint)}${hint && `.run(${styled({ text: hint, type: { ...type, ink: hintInk } }).join(', ')})`}`
+    return changed([`${call('TextField', [`text: $${name}`, `prompt: ${prompt}`, kind === 'long text' && 'axis: .vertical'])} ${label}`], [set, '.textFieldStyle(.plain)'])
   }
 
   const contentOf = (node: Node): Code => {

@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Served by the editor's own web server, never by masc: ONLYOFFICE's code
+     runs here, apart from the dashboard that shows this page in a frame. The
+     dashboard sends one signed configuration and hears what happens to it. -->
+<html lang="ko">
+<meta charset="utf-8">
+<title>엑셀 편집</title>
+<style>html, body, #editor { height: 100%; margin: 0 }</style>
+<div id="editor"></div>
+<script src="api.js"></script>
+<script>
+  const tell = (kind, detail = null) => window.parent.postMessage({ kind, detail }, '*')
+  window.addEventListener('message', function start({ source, data }) {
+    if (source !== window.parent || data?.kind !== 'open') return
+    window.removeEventListener('message', start)
+    new DocsAPI.DocEditor('editor', {
+      ...data.config,
+      width: '100%',
+      height: '100%',
+      events: {
+        onDocumentReady: () => tell('ready'),
+        onDocumentStateChange: ({ data: changed }) => tell('changed', changed),
+        onError: ({ data: error }) => tell('error', error),
+      },
+    })
+  })
+  tell('waiting')
+</script>
+</html>

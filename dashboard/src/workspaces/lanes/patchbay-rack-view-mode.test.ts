@@ -161,11 +161,21 @@ describe('보기 and 편집', () => {
     expect(before?.textContent).not.toEqual(after?.textContent)
     await act(async () => { fireEvent.change(bar.getByTestId('recipe-trial-producer'), { target: { value: 'wkbl-front' } }) })
     expect(results.isConnected).toBe(false)
+    rehearse.mockResolvedValueOnce(err({
+      kind: 'validation', status: 400, code: null, message: 'Provide one example event for the draft.', retryable: false,
+    }))
+    await press('recipe-trial-run')
+    expect(bar.queryByTestId('pb-version-results')).toBeNull()
+    expect(bar.getByRole('alert').querySelector('details')).not.toBeNull()
     let answer!: (value: Awaited<ReturnType<Rehearse>>) => void
     rehearse.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
     await press('recipe-trial-run')
-    const [, latest, signal] = rehearse.mock.calls[1]!
+    await press('recipe-trial-run')
+    expect(rehearse).toHaveBeenCalledTimes(3)
+    const [, latest, signal] = rehearse.mock.calls[2]!
     expect(latest.sample.producer).toBe('wkbl-front')
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onRack('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
     await send(patchbayChanged())
     await waitFor(() => expect(signal.aborted).toBe(true))
     await act(async () => answer(ok({ kind: 'blocked', reason: 'old response' })))

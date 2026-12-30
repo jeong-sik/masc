@@ -209,9 +209,10 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
       assert.deepEqual(vars.turn, { keeperName: keeper, turnRef })
       const decision = { keeperName: keeper, toolName: 'outside_text_auto', heldTool: 'keeper_surface_post',
         decisionSource: 'AUTO_JUDGE', decisionKind: 'APPROVE', approvalId: 'checked', turnRef, resolvedAt: 1782522114,
-        approvalRef, recentSteps: [{ kind: 'REQUESTED', at: 1782522109 }, { kind: 'CONSUMED', at: 1782522116 },
-          { kind: 'ALLOWED', at: 1782522116 }],
-        continuationHistory: { boundary: 'LOG_START', runningSince: null, runningRef: null, attempts: [follow] } }
+        approvalRef, recentSteps: [{ kind: 'REQUESTED', at: 1782522109 },
+          ...(stage === 'approved' ? [] : [{ kind: 'CONSUMED', at: 1782522116 }, { kind: 'ALLOWED', at: 1782522116 }])],
+        continuationHistory: { boundary: 'LOG_START', runningSince: null, runningRef: null,
+          attempts: stage === 'approved' ? [] : [follow] } }
       return answer({ dashboardGate: {
         approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] },
         recentResolved: { __typename: 'DashboardGateRecentResolvedReady',
@@ -423,12 +424,19 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
   assert.deepEqual([gateReads, callReads], [[turnRef], []])
   assert.equal(await progress.locator('time').getAttribute('datetime'), new Date(1782522109 * 1000).toISOString())
   assert.ok(await fit(), 'The active receipt and its approval fit the trace')
-  await reveal(phone ? trace.locator('[data-stage="request"]') : trace)
   await trace.locator('[data-last-stage="pending"]').waitFor()
+  await reveal(trace)
   await capture(page, size + '-run-active')
-  stage = 'closed'
+  stage = 'approved'
   await changed('keeper_queue')
   await events.getByText('keeper_surface_read', { exact: true }).waitFor()
+  await trace.locator('[data-last-stage="approved"]').waitFor()
+  assert.equal(await trace.locator('[data-ack="confirmed"]').count(), 0)
+  assert.deepEqual(callReads, [turnRef], 'Approval alone must not fetch an unrelated follow-up')
+  await reveal(trace)
+  await capture(page, size + '-run-approved')
+  stage = 'closed'
+  notify({ dataset: 'dashboard_observation', topic: 'keeper_turns', scope: ['keeper', keeper], ts_unix: Date.now() / 1000 })
   assert.equal(await progress.locator('time').count(), 0, 'Closing the event retires the queue sample')
   await events.getByRole('listitem').filter({ hasText: '후속 도구 결과' }).getByText('keeper_surface_post', { exact: true }).waitFor()
   // The requests are independent. Check their identities and multiplicity,

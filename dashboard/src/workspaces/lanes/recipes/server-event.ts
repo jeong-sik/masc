@@ -83,7 +83,7 @@ export function ServerEvent({ trial, from, scope, ports, patch, before, revision
   const [keeper, setKeeper] = useState(fixedWorker ?? retry?.keeper ?? '')
   const [goal, setGoal] = useState(retry && retry.scope === scope ? retry.goal : canScope ? scope : '')
   const [answer, setAnswer] = useState<Rehearsal | null>(null)
-  const [error, report] = useState<string | null>(null)
+  const [error, report] = useState<{ message: string; detail?: string } | null>(null)
   const members = (context === 'member' || context === 'work') && owner?.kind === 'group'
     ? ports.groups.find(g => g.id === owner.id)?.members ?? [] : null
   const choices = ports.keepers.filter(name => !members || members.some(m => m.name === name))
@@ -107,13 +107,18 @@ export function ServerEvent({ trial, from, scope, ports, patch, before, revision
         }, signal)
         if (!wanted()) return
         if (res.ok) {
-          if (res.value.kind === 'blocked') report(`켤 수 없는 구성이라 시험하지 않았습니다. ${res.value.reason}`)
+          if (res.value.kind === 'blocked') report({ message: `켤 수 없는 구성이라 시험하지 않았습니다. ${res.value.reason}` })
           else setAnswer(res.value)
-        } else report(res.error.kind === 'conflict_cas'
-          ? '저장된 패치가 바뀌었습니다. 창을 닫고 최신 패치를 다시 확인하세요.'
-          : res.error.message)
+        } else if (res.error.kind === 'conflict_cas') {
+          report({ message: '저장된 패치가 바뀌었습니다. 창을 닫고 최신 패치를 다시 확인하세요.' })
+        } else if (before && res.error.status === 400) {
+          report({
+            message: '서버가 전후 시험을 거절했습니다. 사건과 연결을 확인하세요. 이전 버전의 서버에서는 전후 시험을 지원하지 않습니다.',
+            detail: res.error.message,
+          })
+        } else report({ message: res.error.message })
       } catch {
-        if (wanted()) report('서버에서 이 사건을 시험하지 못했습니다.')
+        if (wanted()) report({ message: '서버에서 이 사건을 시험하지 못했습니다.' })
       }
     })
   }
@@ -135,10 +140,14 @@ export function ServerEvent({ trial, from, scope, ports, patch, before, revision
     ${!turn && (context === 'member' || (owner?.kind === 'keeper' && context === 'fixed')) && html`
       <p>승인 예시는 작업에 연결되지 않은 가상 도구 요청입니다.</p>
     `}
-    <button type="button" className="pb-btn" data-testid="recipe-trial-run" onClick=${test} disabled=${!complete} aria-disabled=${loading}>
+    <button type="button" className="pb-btn" data-testid="recipe-trial-run" onClick=${test}
+      disabled=${!complete} aria-disabled=${loading || !complete} aria-busy=${loading}>
       ${loading ? '시험 중…' : before ? '같은 사건으로 비교' : canScope && goal ? '목표 연결 유무 비교' : '이 사건 시험'}
     </button>
-    ${error && html`<p role="alert" className="pb-recipe-warn">${error}</p>`}
+    ${error && html`<div role="alert" className="pb-recipe-warn">
+      ${error.message}
+      ${error.detail && html`<details><summary>서버 응답 보기</summary>${error.detail}</details>`}
+    </div>`}
     <div aria-live="polite" aria-busy=${loading}>
       ${answer && complete && result(answer, { account: trial.account, from, scope, keeper, goal })}
     </div>

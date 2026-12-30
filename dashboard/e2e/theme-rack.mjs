@@ -400,11 +400,14 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
     box => box.scrollWidth <= box.clientWidth + 1)))
   await result.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture(page, size + '-rack-draft-trial')
+  // Reproduce a key aimed at the body, e.g. when a focused control disappears.
+  await runTrial.evaluate(el => el.blur())
   await page.keyboard.press('Escape')
   await comparison.waitFor({ state: 'detached' })
   assert.ok(await review.evaluate(el => document.activeElement === el))
   assert.equal(await fullscreen.getAttribute('aria-pressed'), 'true')
   assert.ok(await timing.getByTestId('pb-wake-STEER').isVisible())
+  assert.equal(await timing.getByTestId('pb-wake-STEER').getAttribute('aria-pressed'), 'true')
   await fullscreen.click()
   const scale = await page.evaluate(() => {
     const style = document.documentElement.style

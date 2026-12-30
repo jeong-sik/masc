@@ -42,5 +42,6 @@
   color: var(--pb-blue);
   text-underline-offset: .2em;
 }
+.pb-other-inputs a span { display: inline-block; }
 .pb-other-inputs strong { color: var(--pb-ink); }
 .pb-other-inputs code { font-size: var(--fs-12); white-space: normal; }

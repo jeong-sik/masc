@@ -61,9 +61,11 @@ class StereoMeter:
     def add(self, block: bytes | None, end_frame: int, cue: Cue | None) -> float | None:
         # The encoder sees every block, including those between two status
         # reads. Only the same uninterrupted recording can keep a reminder.
-        if cue != self._cue:
-            self._cue, self._first_frame = cue, end_frame
-            self._reminder = None
+        if cue is not self._cue:
+            if cue is None or not cue.same_recording(self._cue):
+                self._first_frame = end_frame
+                self._reminder = None
+            self._cue = cue
         # None is one complete block of digital silence. Compute the mono
         # sum in Python integers, retaining the half sample until display.
         peak = 0
@@ -161,6 +163,10 @@ class Cue:
     @property
     def timing_key(self) -> tuple[str, float]:
         return self.segment, self.start
+
+    def same_recording(self, other: Cue | None) -> bool:
+        # Rescheduling the end of an item need not interrupt its decoder.
+        return other is not None and self.timing_key == other.timing_key and self.source == other.source
 
 
 def master(
@@ -319,9 +325,7 @@ class Soundtrack:
             cue = None
         offset = round((at - cue.start) * RATE) if cue else 0
         if cue != self.cue:
-            previous = self.cue
-            if (cue and previous and self.decoder
-                    and cue.timing_key == previous.timing_key and cue.source == previous.source
+            if (cue and self.decoder and cue.same_recording(self.cue)
                     and abs(offset - self.position) * self.sample_bytes < len(self.silence) / 2):
                 # Keep the decoder for a new end at the next slot. If this
                 # slot was already read and discarded, seek back to it.

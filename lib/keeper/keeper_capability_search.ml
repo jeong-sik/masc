@@ -80,11 +80,21 @@ let query db documents text =
        rows [])
 ;;
 
+(* Any one word finds a document: "jira issue" has to reach a Skill that says
+   "Jira" and never "issue". The whole text is one more term, so a document that
+   holds it in order scores higher without a weight of our own. Each term is
+   quoted: the SQLite tokenizer still owns punctuation and word boundaries, and
+   keeps the parts of a hyphenated name together. *)
+let literal_expression text =
+  text :: String_util.query_tokens text
+  |> List.sort_uniq String.compare
+  |> List.map Fts5_query.phrase
+  |> String.concat " OR "
+;;
+
 let search ~query:requested documents =
   let text,expression = match requested with
-    | Literal text ->
-      (* The SQLite tokenizer still owns punctuation and word boundaries. *)
-      text, Fts5_query.phrase text
+    | Literal text -> text, literal_expression text
     | Fts5 text -> text,text in
   if String.equal (String.trim text) ""
   then Error Empty_query

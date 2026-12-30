@@ -198,8 +198,11 @@ let test_literal_and_expression_search () =
     | Error error -> fail (Yojson.Safe.to_string (Search.error_to_yojson error)) in
   List.iter (fun text -> check (list string) "literal names survive query punctuation and operators"
       [text] (found (Search.Literal text))) ["preparation-stdout";"OR";"한글 \"인용\""];
-  check (list string) "literal text does not expand boolean operators" []
+  check (list string) "a literal operator is one more word to find"
+    ["OR";"preparation-stdout";"한글 \"인용\""]
     (found (Search.Literal "preparation-stdout OR 한글"));
+  check (list string) "the parts of a hyphenated name stay together" []
+    (found (Search.Literal "stdout-preparation"));
   check (list string) "explicit expressions retain boolean search"
     ["OR";"preparation-stdout"] (found (Search.Fts5 "\"preparation-stdout\" OR \"OR\""));
   (match Search.search ~query:(Search.Fts5 "preparation-stdout") documents with
@@ -210,6 +213,36 @@ let test_literal_and_expression_search () =
   | Error Search.Empty_query -> ()
   | Ok _ | Error (Search.Invalid_query _ | Search.Index_unavailable _) ->
     fail "empty literal query was not rejected"
+;;
+
+let test_literal_words_find_and_rank () =
+  let module Search = Masc.Keeper_capability_search in
+  let documents =
+    List.map
+      (fun (name, description) ->
+         Search.{ payload = name; name; description; invocation_name = None })
+      [ "jira-browser-read", "Read one Jira ticket in the browser."
+      ; "issue-notes", "Write down an open issue."
+      ; "release-steps", "Review each step, then release."
+      ; "ship-check", "Run the release review before shipping."
+      ; "calendar-plan", "Plan the week."
+      ; "photo-album", "Sort the pictures."
+      ; "radio-host", "Speak on air."
+      ; "music-pick", "Choose the next song."
+      ]
+  in
+  let ranked text =
+    match Search.search ~query:(Search.Literal text) documents with
+    | Ok hits -> List.map (fun hit -> hit.Search.document.payload) hits
+    | Error error -> fail (Yojson.Safe.to_string (Search.error_to_yojson error))
+  in
+  check (list string) "one matching word is enough, and other rows stay out"
+    [ "issue-notes"; "jira-browser-read" ]
+    (List.sort String.compare (ranked "jira issue"));
+  check (list string) "the row that holds the words in order comes first"
+    [ "ship-check"; "release-steps" ]
+    (ranked "release review");
+  check (list string) "words nothing holds find nothing" [] (ranked "slack channel")
 ;;
 
 let test_valid_instruction_and_exact_reference () =
@@ -1157,6 +1190,8 @@ let () =
             test_search_keeps_duplicate_exact_skill_references
         ; test_case "literal names and explicit search expressions" `Quick
             test_literal_and_expression_search
+        ; test_case "literal words find and rank" `Quick
+            test_literal_words_find_and_rank
         ; test_case "outside Tool and Skill search" `Quick
             test_search_includes_outside_tool_and_skill
         ; test_case "invalid Skill search isolation" `Quick

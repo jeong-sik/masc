@@ -455,6 +455,34 @@ let test_frozen_surface_lists_and_searches_operator_only_tool () =
   check bool "operator-only Tool search retains typed availability" true found
 ;;
 
+let test_capability_search_says_how_many_it_left_out () =
+  let capability_surface = Masc_test_deps.keeper_capability_surface () in
+  let search fields =
+    let result =
+      Masc.Keeper_tool_in_process_runtime.handle_capability_search
+        ~capability_surface
+        ~args:(`Assoc (("query", `String "keeper board") :: fields))
+        ()
+    in
+    match result.data with
+    | None -> fail "capability search omitted typed data"
+    | Some data ->
+      let open Yojson.Safe.Util in
+      ( data |> member "match_count" |> to_int
+      , data |> member "returned_count" |> to_int
+      , data |> member "matches" |> to_list
+        |> List.map (fun row -> row |> member "matched_name" |> to_string) )
+  in
+  let total, returned, names = search [] in
+  check int "five rows by default" 5 returned;
+  check bool "match_count counts the rows left out too" true (total > returned);
+  check int "returned_count counts the rows" returned (List.length names);
+  let same_total, one, first = search [ "limit", `Int 1 ] in
+  check int "a smaller answer reports the same total" total same_total;
+  check int "limit is honoured" 1 one;
+  check (list string) "the cut keeps the closest match" (List.take 1 names) first
+;;
+
 (* A surface with no deny and a sandbox that runs every Tool holds every
    model-visible descriptor. What it still does not hold is a name registered
    only in [Tool_dispatch] with no descriptor behind it, which is what this
@@ -814,6 +842,11 @@ let test_tools_search_error_reaches_agent_core_as_typed_payload () =
          "Agent Core receives the typed search error kind"
          "empty_query"
          Yojson.Safe.Util.(empty |> member "error" |> member "kind" |> to_string);
+       let no_rows = reject (`Assoc [ "query", `String "keeper"; "limit", `Int 0 ]) in
+       check string
+         "a limit outside the declared bounds is refused, not clamped"
+         "invalid_args"
+         Yojson.Safe.Util.(no_rows |> member "reason" |> to_string);
        let wrong_type = reject (`Assoc [ "query", `Int 3 ]) in
        check string
          "descriptor validation reaches Agent Core as typed data"
@@ -1284,6 +1317,8 @@ let suites =
         test_keeper_tools_list_names_the_model_visible_tools
       ; test_case "lists and searches operator-only Tools" `Quick
         test_frozen_surface_lists_and_searches_operator_only_tool
+      ; test_case "capability search says how many it left out" `Quick
+        test_capability_search_says_how_many_it_left_out
       ; test_case "Agent Core receives typed search failures" `Quick
         test_tools_search_error_reaches_agent_core_as_typed_payload
       ; test_case "descriptor route miss is typed runtime failure" `Quick

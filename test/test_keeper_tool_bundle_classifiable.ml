@@ -1182,7 +1182,8 @@ let test_attached_discovery_does_not_load_or_widen () =
   let open Yojson.Safe.Util in
   let search = tool "keeper_capability_search" in
   let lookup id query =
-    run_tool ~tool_use_id:id search (`Assoc ["query", `String query])
+    (* Which services can be found is asked here, not which come first. *)
+    run_tool ~tool_use_id:id search (`Assoc ["query", `String query; "limit", `Int 100])
     |> decode_tool_json ~base_path:config.base_path
   in
   let names result =

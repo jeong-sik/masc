@@ -16,9 +16,10 @@ name = "query"
 type = "string"
 required = true
 description = """
-Literal phrase from the task, capability name or description. Names such as \
-verify-before-claiming-done need no query-language quoting. SQLite tokenization and \
-ranking still apply; no match is not evidence that the capability is absent. \
+Words from the task, capability name or description, such as jira issue. A match \
+holds at least one of the words; SQLite BM25 puts the closest first. A hyphenated or \
+underscored name such as verify-before-claiming-done is one word and needs no quoting. \
+No match is not evidence that the capability is absent. \
 For boolean, prefix or column expressions, select syntax=fts5 explicitly."""
 
 [[params]]
@@ -26,4 +27,14 @@ name = "syntax"
 type = "string"
 enum = ["literal", "fts5"]
 default = "literal"
-description = "literal (default) searches one phrase and treats punctuation/operators as text. fts5 uses the explicit FTS5 expression grammar; for alternatives use query='browser OR screenshot'."
+description = "literal (default) searches the words and treats punctuation/operators as text. fts5 uses the explicit FTS5 expression grammar; to require every word use query='browser AND screenshot'."
+
+# One row is about 1.5 KB. Five stay below 16,384 bytes, the smallest inline
+# ceiling of a lane; above it the answer reaches the model as a preview.
+[[params]]
+name = "limit"
+type = "integer"
+default = 5
+minimum = 1
+maximum = 100
+description = "Most matches to return, best first (default: 5, max: 100). match_count in the answer counts every match; raise limit when the ones returned do not fit the task."

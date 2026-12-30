@@ -164,12 +164,17 @@ keeper 는 `keeper_skill` 도구 설명의 Available 목록에서 이름을 골�
 없이 각 Keeper의 다음 턴부터 바뀐다. 이 키를 `[[skills.sources]]` 줄 아래에 쓰면 그
 source의 필드로 읽혀 `[skills]` 표 전체가 거절된다.
 
-기본 검색은 입력 전체를 하나의 literal phrase로 찾는다. 하이픈이 있는 이름도
-`{"query":"verify-before-claiming-done"}`처럼 그대로 넘긴다. 따옴표나 `OR`도 검색할
-텍스트로 취급하며, 단어 경계와 순위는 SQLite tokenizer가 정한다.
+기본 검색은 띄어 쓴 단어 가운데 하나라도 있는 도구와 스킬을 찾는다.
+`{"query":"jira issue"}`는 이름이나 설명에 `jira`만 있는 스킬도 찾는다. 순위는 SQLite
+BM25가 정하고, 입력 전체가 그대로 이어져 있으면 점수가 더해진다. 하이픈이나 밑줄로
+이은 이름은 한 단어로 다룬다. `{"query":"verify-before-claiming-done"}`처럼 그대로
+넘긴다. 따옴표나 `OR`도 검색할 텍스트로 취급한다.
+
+답에는 가까운 순서로 5개가 실린다. 더 보려면 `limit`을 100까지 올린다.
+`match_count`는 찾은 전체 개수, `returned_count`는 답에 실린 개수다.
 
 대안·접두어·컬럼 조건 같은 FTS5 검색식은 `syntax`를 명시한다. 예를 들어
-`{"query":"browser OR screenshot","syntax":"fts5"}`는 두 단어 중 하나를 찾는다.
+`{"query":"browser AND screenshot","syntax":"fts5"}`는 두 단어가 모두 있는 것만 찾는다.
 명시한 검색식이 잘못되면 오류로 반환하며 literal 검색으로 자동 재시도하지 않는다.
 의미 검색이나 자동 번역은 하지 않으므로 결과가 없으면 작업에 맞는 다른 단어를 시도한다.
 

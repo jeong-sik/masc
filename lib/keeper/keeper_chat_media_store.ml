@@ -6,9 +6,8 @@
     canonical [/api/v1/attachments/att_<sha256>] URLs. Non-allowlisted model-generated formats (e.g.
     FLAC, AAC, PCM, video) are preserved via {!Attachment_store.put_opaque} as
     downloadable evidence rather than dropped.
-    {!Tool_blob_sweep.sweep_attachments} deletes unreferenced blobs, and the
-    server does not run it ([Server_tool_blob_sweep]). The voice-clip TTL sweep
-    only owns [<masc_dir>/audio]. *)
+    Nothing deletes them. The voice-clip TTL sweep only owns
+    [<masc_dir>/audio]. *)
 
 type persist_error =
   | Unsupported_source_type of Agent_core.Types.media_source_kind

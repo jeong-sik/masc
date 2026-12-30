@@ -6,23 +6,13 @@ module B = Tool_blob_store
 module O = Tool_output
 module M = Tool_blob_maintenance
 module S = Tool_blob_sweep
-module Att = Attachment_store
 module Board = Masc_board_handlers.Board_paths
-module Digest_set = Set.Make (Agent_core_sha256)
 
 let scope = Server_tool_blob_scope.scope
 
 let write path text =
   Fs_compat.mkdir_p (Filename.dirname path);
   Fs_compat.save_file path text
-;;
-
-let gif_with_rgb r g b =
-  Printf.sprintf
-    "GIF89a\x01\x00\x01\x00\x80\x00\x00%c%c%c\xff\xff\xff\x00\x00\x00\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b"
-    (Char.chr r)
-    (Char.chr g)
-    (Char.chr b)
 ;;
 
 let with_temp_root prefix f =
@@ -200,74 +190,23 @@ let test_exact_lane_payloads_keep_tool_blobs_live () =
     check int "only the orphan is unreferenced" 1 report.S.unreferenced
 ;;
 
-let test_chat_and_turn_events_protect_attachments_without_blob_parse () =
-  with_temp_root "gc-scope-event-attachments-" @@ fun base_path ->
-  let store = Att.create ~base_path in
-  let m_chat =
-    Att.put
-      ~origin:Att.User_upload
-      ~created_by:"op"
-      ~retention:Att.Durable
-      store
-      ~bytes:(gif_with_rgb 255 0 0)
-    |> Result.get_ok
+(* A text delta can end inside a marker, so the scan does not read event logs. *)
+let test_chat_and_turn_event_logs_do_not_stop_the_scan () =
+  with_temp_root "gc-scope-event-logs-" @@ fun base_path ->
+  let event_log dirname name =
+    write
+      (List.fold_left
+         Filename.concat
+         (Common.masc_dir_from_base_path ~base_path)
+         [ dirname; "k1"; name ])
+      "{\"type\":\"text_delta\",\"text\":\"[masc:blob \"}\n"
   in
-  let m_turn =
-    Att.put
-      ~origin:Att.User_upload
-      ~created_by:"op"
-      ~retention:Att.Durable
-      store
-      ~bytes:(gif_with_rgb 0 255 0)
-    |> Result.get_ok
-  in
-  let m_orphan =
-    Att.put
-      ~origin:Att.User_upload
-      ~created_by:"op"
-      ~retention:Att.Durable
-      store
-      ~bytes:(gif_with_rgb 0 0 255)
-    |> Result.get_ok
-  in
-  let masc_dir = Common.masc_dir_from_base_path ~base_path in
-  let chat_log =
-    List.fold_left
-      Filename.concat
-      masc_dir
-      [ Masc.Keeper_chat_event_log.events_dirname; "k1"; "op1.jsonl" ]
-  in
-  let turn_log =
-    List.fold_left
-      Filename.concat
-      masc_dir
-      [ Masc.Keeper_chat_event_log.turn_events_dirname; "k1"; "t1.jsonl" ]
-  in
-  write
-    chat_log
-    (Printf.sprintf
-       "{\"type\":\"text_delta\",\"text\":\"[masc:blob \"}\n\
-        {\"type\":\"attachment_emitted\",\"attachment_id\":\"%s\"}\n"
-       m_chat.Att.id);
-  write
-    turn_log
-    (Printf.sprintf
-       "{\"type\":\"attachment_emitted\",\"attachment_id\":\"%s\"}\n"
-       m_turn.Att.id);
-  (match S.scan ~unused_seconds:Masc_time_constants.day ~base_path ~scope with
-   | Error err -> fail (S.error_to_string err)
-   | Ok (report, _) ->
-     check (list string) "event logs stay classified cleanly" [] report.S.unclassified);
-  match S.scan_attachment_reachability ~base_path ~scope with
-  | Error err -> fail err
-  | Ok reach ->
-    check int "total attachment blobs" 3 reach.S.total_blobs;
-    check bool "chat event attachment stays live" true
-      (Digest_set.mem m_chat.Att.sha256 reach.S.live_sha256s);
-    check bool "turn event attachment stays live" true
-      (Digest_set.mem m_turn.Att.sha256 reach.S.live_sha256s);
-    check bool "orphan attachment is unreferenced" true
-      (Digest_set.mem m_orphan.Att.sha256 reach.S.unreferenced_sha256s)
+  event_log Masc.Keeper_chat_event_log.events_dirname "op1.jsonl";
+  event_log Masc.Keeper_chat_event_log.turn_events_dirname "t1.jsonl";
+  match S.scan ~unused_seconds:Masc_time_constants.day ~base_path ~scope with
+  | Error err -> fail (S.error_to_string err)
+  | Ok (report, _) ->
+    check (list string) "event logs stay classified" [] report.S.unclassified
 ;;
 
 let test_purge_cleans_config_keeper_sidecars_and_preserves_dotted_sibling () =
@@ -735,9 +674,9 @@ let () =
             `Quick
             test_verifier_execution_checkpoint_keeps_history_media_live
         ; test_case
-            "chat and turn event logs protect attachments without blob parsing"
+            "chat and turn event logs do not stop the scan"
             `Quick
-            test_chat_and_turn_events_protect_attachments_without_blob_parse
+            test_chat_and_turn_event_logs_do_not_stop_the_scan
         ] )
     ; ( "keeper_purge"
       , [ test_case

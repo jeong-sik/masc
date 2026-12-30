@@ -1884,10 +1884,7 @@ let test_uploads_resolve_at_the_keeper_boundary () =
       (outcomes = [if notice_delivered then Ok () else Error lost]))
     [true; false];
   let sha256 = match Attachment_store.parse_id image with Ok sha -> sha | Error detail -> fail detail in
-  (match Attachment_store.delete_unreferenced store ~sha256 with
-   | Ok true -> ()
-   | Ok false -> fail "missing chart fixture"
-   | Error detail -> fail detail);
+  Attachment_files.remove store ~sha256;
   let missing_voice = E.Audio_block
       { token = Voice_bridge_core.fresh_audio_token (); mime = "audio/mpeg"
       ; message_text = "not stored"; duration_sec = None } in

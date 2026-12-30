@@ -766,9 +766,7 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
       check bool "no unreviewed fallback" true (Option.is_none file.stand_in);
       (* This temporary fixture has no persistent references. Remove it
          during the review so a second lookup would find nothing. *)
-      (match Attachment_store.delete_unreferenced store ~sha256 with
-       | Ok true -> ()
-       | Ok false | Error _ -> fail "failed to expire the temporary fixture");
+      Attachment_files.remove store ~sha256;
       Eio.Fiber.yield ();
       let link =
         match draft.blocks with

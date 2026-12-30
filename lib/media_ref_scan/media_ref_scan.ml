@@ -369,7 +369,7 @@ let extract_html_media_refs content =
   |> reference_digests
 ;;
 
-(* Attachment GC reads raw store bytes, while a reader resolves the decoded
+(* A stored record is searched as raw bytes, while a reader resolves the decoded
    Markdown. Inside a JSON string a line break, quote or tab is escaped, so the
    reader's grammar (a [![[]/[]]] pair on one line, a URL end boundary) can fail
    on the raw bytes. This scan keeps only the parts no JSON escape touches: the

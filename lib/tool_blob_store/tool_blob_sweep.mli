@@ -96,63 +96,8 @@ val delete : unused -> (unit -> deletion) Seq.t
     leaves the rest to the next scan. A result written or read since the scan
     is kept ({!Tool_blob_store.delete_unused}). *)
 
-(** {1 Attachment reachability} *)
-
-type attachment_reachability =
-  { live_sha256s : Set.Make(Agent_core_sha256).t
-  ; total_blobs : int
-  ; unreferenced_sha256s : Set.Make(Agent_core_sha256).t
-  ; scanned_files : int
-  }
-
-val scan_attachment_reachability :
-  base_path:string ->
-  scope:Tool_blob_maintenance.scope ->
-  (attachment_reachability, string) result
-(** Read-only fail-closed reachability scan for {!Attachment_store}: walks every
-    in-scope durable store named by [scope] (including [keeper_chat/*.jsonl],
-    [board_posts.jsonl], [board_comments.jsonl], [keepers/], etc.), config
-    keeper files, and active ephemeral pins under
-    [<base>/.masc/attachments/ephemeral/] for canonical [att_<64hex>]
-    references and for the bare [/api/v1/media/<64hex>] and
-    [![[media:<64hex>]]] forms the wiki lint accepts
-    ({!Media_ref_scan.extract_bare_media_digests}), then computes live and
-    unreferenced digests against
-    [<base>/.masc/attachments/blobs/]. Fails closed with [Error _] on any
-    unreadable directory, consumer file, ephemeral pin dir, or blob shard.
-    Deletes nothing. *)
-
 val names_stored_bytes : base_path:string -> path:string -> Yojson.Safe.t -> bool
-(** Whether [json], stored in the file at [path] of an in-scope store, keeps a
-    blob or an attachment from being reclaimed. Without a file that keeps none,
-    the blob and attachment scans answer the same. A bare digest keeps neither:
-    in a file a store writes, only the [vision-kept-maintenance] command looks
-    for one. *)
-
-type attachment_sweep_report =
-  { total_blobs : int
-  ; live_blobs : int
-  ; unreferenced_blobs : int
-  ; deleted : int
-  ; retained_within_grace : int
-  ; delete_failures : int
-  ; blocked_by_unclassified : bool
-  }
-
-val sweep_attachments :
-  ?min_age_seconds:float ->
-  ?now:float ->
-  base_path:string ->
-  scope:Tool_blob_maintenance.scope ->
-  unit ->
-  (attachment_sweep_report, string) result
-(** Reclaim verified unreferenced {!Attachment_store} blobs older than
-    [min_age_seconds] (default 24 hours). The server does not run it: an
-    attachment is a person's original, which nothing can make again.
-    Fail-closed guarantees:
-    - Aborts with [Error _] (deleting nothing) if any consumer file/directory,
-      [ephemeral/] directory, or [blobs/] shard cannot be read.
-    - Refuses to delete ([blocked_by_unclassified = true], [deleted = 0]) when
-      {!Tool_blob_maintenance.unclassified_entries} is non-empty.
-    - Retains blobs whose latest blob/sidecar mtime is within [min_age_seconds]
-      of [now] and re-verifies ephemeral pins immediately before unlinking. *)
+(** Whether [json], stored in the file at [path] of an in-scope store, names a
+    tool result or an attachment. A tool result counts when the scan would keep
+    it for this record. A bare digest names neither: in a file a store writes,
+    only the [vision-kept-maintenance] command looks for one. *)

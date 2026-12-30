@@ -1001,7 +1001,9 @@ let test_sharding_layout () =
 let scan_ok ~base_path = Tool_result_sweep.scan_ok ~base_path ~scope
 let sweep_ok ~base_path = Tool_result_sweep.sweep_ok ~base_path ~scope
 
-(* Whether the server's scan can read the records, and what stopped it. *)
+(* Whether the server's scan can read the records, and what stopped it. Only a
+   scan that passed gives something to delete, so a failed one keeps every
+   blob. *)
 let scan_records ~base_path =
   match Tool_result_sweep.scan ~base_path ~scope with
   | Ok (_ : S.report * S.unused) -> Ok ()
@@ -1607,11 +1609,6 @@ let test_maintenance_keeps_wire_capture_reference_within_retention () =
 
 let test_maintenance_malformed_reference_fails_closed () =
   with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let blob =
-        B.put store ~bytes:"must survive malformed source" ~mime:"text/plain"
-        |> stored_ref_exn
-      in
       let source =
         Filename.concat
           (Common.masc_dir_from_base_path ~base_path)
@@ -1627,11 +1624,7 @@ let test_maintenance_malformed_reference_fails_closed () =
          Alcotest.failf
            "unexpected maintenance error: %s"
            (M.error_to_string error)
-       | Ok () -> Alcotest.fail "malformed reference reached deletion");
-      Alcotest.(check (option string))
-        "blob retained on malformed reference"
-        (Some "must survive malformed source")
-        (fetch_ok store ~sha256:blob.sha256))
+       | Ok () -> Alcotest.fail "the scan passed a malformed reference"))
 
 (* The bytes a build before #60643 wrote: every byte outside ASCII as \ddd. *)
 let test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview () =
@@ -1656,7 +1649,7 @@ let test_maintenance_marker_with_trailing_text_fails_closed () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let blob =
-        B.put store ~bytes:"must survive noncanonical source" ~mime:"text/plain"
+        B.put store ~bytes:"named with trailing text" ~mime:"text/plain"
         |> stored_ref_exn
       in
       let source =
@@ -1679,11 +1672,7 @@ let test_maintenance_marker_with_trailing_text_fails_closed () =
          Alcotest.failf
            "unexpected maintenance error: %s"
            (M.error_to_string error)
-       | Ok () -> Alcotest.fail "noncanonical reference reached deletion");
-      Alcotest.(check (option string))
-        "blob retained on noncanonical reference"
-        (Some "must survive noncanonical source")
-        (fetch_ok store ~sha256:blob.sha256))
+       | Ok () -> Alcotest.fail "the scan passed a noncanonical reference"))
 
 let test_maintenance_ignores_marker_embedded_in_prose () =
   with_temp_dir (fun base_path ->
@@ -2503,11 +2492,7 @@ let test_maintenance_rejects_malformed_typed_result_manifest () =
          Alcotest.check digest "exact malformed manifest" manifest.sha256 sha256
        | Error error ->
          Alcotest.failf "unexpected maintenance error: %s" (M.error_to_string error)
-       | Ok () -> Alcotest.fail "malformed typed manifest reached deletion");
-      Alcotest.(check (option string))
-        "malformed manifest abort preserves unrelated blobs"
-        (Some "survive malformed manifest")
-        (fetch_ok store ~sha256:survivor.sha256))
+       | Ok () -> Alcotest.fail "the scan passed a malformed typed manifest"))
 
 let test_maintenance_malformed_normalized_blob_fails_closed () =
   with_temp_dir (fun base_path ->
@@ -2639,13 +2624,9 @@ let test_maintenance_truncated_normalized_blob_fails_closed () =
            "unexpected truncated-reference error: %s"
            (M.error_to_string error)
        | Ok () ->
-         Alcotest.fail "truncated normalized reference reached deletion");
-      Alcotest.(check (option string))
-        "truncated normalized reference retains every blob"
-        (Some "survive truncated normalized ref")
-        (fetch_ok store ~sha256:reference.sha256))
+         Alcotest.fail "the scan passed a truncated normalized reference"))
 
-let test_maintenance_undecodable_rows_keep_every_blob () =
+let test_maintenance_undecodable_rows_stop_the_scan () =
   List.iter
     (fun shape ->
       with_temp_dir (fun base_path ->
@@ -2667,9 +2648,7 @@ let test_maintenance_undecodable_rows_keep_every_blob () =
            Alcotest.(check string) "exact unreadable source" source path;
            Alcotest.(check int) "exact unreadable row" 2 line
          | Error error -> Alcotest.fail (M.error_to_string error)
-         | Ok () -> Alcotest.fail "unreadable source authorized deletion");
-        Alcotest.(check (option string)) "a failed scan keeps the bytes"
-          (Some payload) (fetch_ok store ~sha256:reference.sha256);
+         | Ok () -> Alcotest.fail "the scan passed an unreadable source");
         Fs_compat.save_file source (Yojson.Safe.to_string
           (`Assoc ["output_ref", `String marker]) ^ "\n");
         let report, swept = sweep_ok ~base_path in
@@ -2716,7 +2695,7 @@ let test_maintenance_rejects_symbolic_link_durable_source () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let blob =
-        B.put store ~bytes:"must survive linked source" ~mime:"text/plain"
+        B.put store ~bytes:"named by a linked source" ~mime:"text/plain"
         |> stored_ref_exn
       in
       let outside = Filename.concat base_path "outside-consumer.json" in
@@ -2739,11 +2718,7 @@ let test_maintenance_rejects_symbolic_link_durable_source () =
          Alcotest.failf
            "unexpected linked-source error: %s"
            (M.error_to_string error)
-       | Ok () -> Alcotest.fail "symbolic-link source was silently skipped");
-      Alcotest.(check (option string))
-        "blob retained when source ownership is ambiguous"
-        (Some "must survive linked source")
-        (fetch_ok store ~sha256:blob.sha256))
+       | Ok () -> Alcotest.fail "symbolic-link source was silently skipped"))
 
 (* --- Repeated put: documents the atomicity contract --- *)
 
@@ -3131,9 +3106,9 @@ let () =
             `Quick
             test_maintenance_truncated_normalized_blob_fails_closed;
           Alcotest.test_case
-            "maintenance undecodable rows keep every blob"
+            "maintenance undecodable rows stop the scan"
             `Quick
-            test_maintenance_undecodable_rows_keep_every_blob;
+            test_maintenance_undecodable_rows_stop_the_scan;
           Alcotest.test_case
             "maintenance accepts canonical marker and blank rows"
             `Quick

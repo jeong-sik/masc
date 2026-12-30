@@ -801,10 +801,9 @@ let tool_blob_scope_scan_name = "tool blob scope"
 
 (* A file of a store this build removed is read by no scan of
    [validate_stores], and the blob sweep's scope classifies no such name.
-   While one exists neither the blob sweep nor attachment garbage collection
-   deletes anything (the [unclassified] field of [Tool_blob_sweep.report],
-   [blocked_by_unclassified] of attachment collection), so each one is named
-   here with the step that clears it. An unclassified entry does not refuse
+   While one exists the blob sweep deletes nothing (the [unclassified] field of
+   [Tool_blob_sweep.report]), so each one is named here with the step that
+   clears it. An unclassified entry does not refuse
    the deploy: no reader of this build opens the file. A scope that cannot be
    read is a failed scan, named in [Error] for the caller's failed list. *)
 let report_unclassified_scope_entries base_path =
@@ -832,8 +831,7 @@ let report_unclassified_scope_entries base_path =
      | [] -> ()
      | _ :: _ ->
        Printf.printf
-         "  while one exists the blob sweep and attachment collection delete \
-          nothing: delete what a changelog Fresh state required entry names, \
+         "  while one exists the blob sweep deletes nothing: delete what a changelog Fresh state required entry names, \
           or classify the name in Server_tool_blob_scope\n%!");
     Ok ()
 ;;

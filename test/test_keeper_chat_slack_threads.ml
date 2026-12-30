@@ -882,10 +882,7 @@ let test_local_media_delivery () =
        let restart = E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 } in
        let status = control [restart; reply_details ~turn_outcome:Outcome.Awaiting_gate_approval ""] in
        check int "one status after a new attempt" 1 (List.length status);
-       (match Attachment_store.delete_unreferenced store ~sha256:meta.sha256 with
-        | Ok true -> ()
-        | Ok false -> fail "missing chart fixture"
-        | Error detail -> fail detail);
+       Attachment_files.remove store ~sha256:meta.sha256;
        let blocks, outcomes =
          run_with ~upload_files:no_upload
            [ started; made tool_capture_meta.sha256

@@ -6,7 +6,6 @@
   eio
   eio_main
   masc
-  masc.attachment_store
   masc.board_handlers
   masc.config
   masc.config_dir_resolver

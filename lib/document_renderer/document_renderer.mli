@@ -290,8 +290,9 @@ val page_scaled_cache_path :
   max_px:int ->
   (string, string) result
 (** Cache path [<renditions>/<aa>/<source_sha256>/<renderer_key>/page-<n>_<px>.png]
-    for a downscaled page PNG derivative so both {!Attachment_store.delete_unreferenced}
-    and {!Attachment_store.prune_stale_renditions} reclaim it automatically. *)
+    for a downscaled page PNG derivative. It goes with the other renditions, when
+    {!Attachment_store} evicts the source and in
+    {!Attachment_store.prune_stale_renditions}. *)
 
 type pdf_error =
   | Pdf_refused of refusal

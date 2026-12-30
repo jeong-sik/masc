@@ -510,5 +510,5 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 
 - 기간으로 지우는 보관 한도는 없다(코드 읽기, 12-17).
 - Slack 에서 온 글은 Keeper 의 대화 기록(`.masc/keeper_chat/<keeper>.jsonl`)에 쌓인다. 이 기록은 그 Keeper 를 지울 때 지워진다(`lib/server/server_dashboard_http_delete_actions.ml`). Slack 주변 기록(attention, `.masc/external_attention/<keeper>.jsonl`)도 그때 같이 지워진다. 사람이 자기 대화를 지우는 길(`lib/server/server_keeper_conversation_purge.ml`)은 두 기록을 건드리지 않는다.
-- Keeper 를 지워도 남는 것이 있다. fork 에게 넘긴 글의 사본은 `.masc/keeper-forks.sqlite3` 에 남는다. 받은 첨부 파일도 남는다. 참조가 끊긴 첨부를 지우는 함수(`Attachment_store.delete_unreferenced`)는 있지만, 서버도 운영 명령도 부르지 않는다.
+- Keeper 를 지워도 남는 것이 있다. fork 에게 넘긴 글의 사본은 `.masc/keeper-forks.sqlite3` 에 남는다. 받은 첨부 파일도 남는다. 서버도 운영 명령도 받은 첨부를 지우지 않는다.
 - 보관 한도가 필요해지면 별도 RFC 로 다룬다.

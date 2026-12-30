@@ -341,10 +341,13 @@ let test_server_exact_body () = with_record Direct (fun config record ->
       [Keeper_mcp_view.Text, retained_output ()] in
   Dated_jsonl.append (Dated_jsonl.open_store location)
     (preview_row [raster 'a'] |> replace "mcp_view" (Keeper_mcp_view.to_json view));
-  let hashes = Tool_blob_maintenance.live_sha256s_in_tree ~base_path:config.base_path
-      ~root:(Dated_jsonl.Store.dir location) |> Result.get_ok in
-  Alcotest.(check (list string)) "gallery is a retention root without a model artifact"
-    [String.make 64 'a'] (List.map Agent_core_sha256.to_hex hashes);
+  let live = match Tool_blob_maintenance.live_references ~base_path:config.base_path
+      ~scope:Server_tool_blob_scope.scope with
+    | Ok live -> live
+    | Error error -> Alcotest.fail (Tool_blob_maintenance.error_to_string error) in
+  Alcotest.(check bool) "gallery is a retention root without a model artifact" true
+    (Tool_blob_maintenance.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
+       found || String.equal (String.make 64 'a') (Agent_core_sha256.to_hex sha256)));
   ignore (write_raw record (records (retained_output ())));
   let preconditions=Uri.encoded_of_query ["expected_base_path",[config.base_path];
     "expected_masc_root",[Filename.concat config.base_path Common.masc_dirname]] in

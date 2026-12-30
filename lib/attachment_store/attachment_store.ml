@@ -13,8 +13,8 @@ let max_thumb_px = 1280
 let default_poster_px = 640
 let transform_timeout_sec = 10.0
 
-(* Serialize metadata read-modify-write, durable promotions, ephemeral pin
-   pruning, and unreferenced deletions across concurrent systhreads/domains.
+(* Serialize metadata read-modify-write, durable promotions, and ephemeral pin
+   pruning across concurrent systhreads/domains.
    Never held across Process_eio subprocess calls.
 
    This must be a cooperative lock, not a [Stdlib.Mutex]: the critical
@@ -606,8 +606,7 @@ let thumb_path t ~sha256 ~variant_key ~ext =
 
 (* Eviction trace: the ephemeral LRU prune writes this small marker next to the
    deleted metadata after it removes an attachment's pin, metadata and bytes,
-   so a later lookup can tell "evicted" from "never stored". A purge via
-   [delete_unreferenced] removes the marker with everything else. *)
+   so a later lookup can tell "evicted" from "never stored". *)
 let evicted_marker_path t sha256 = meta_path t sha256 ^ ".evicted"
 ;;
 
@@ -896,25 +895,18 @@ let remove_renditions_for_sha256 t sha256 =
   | Ok Fs_compat.Owned_directory_missing | Error _ -> ()
 ;;
 
-let delete_unreferenced_unlocked t ~sha256 =
-  let bpath = blob_path t sha256 in
-  let mpath = meta_path t sha256 in
-  let existed = Sys.file_exists bpath || Sys.file_exists mpath in
+(* The bytes, the metadata and what was derived from them. *)
+let delete_files_unlocked t ~sha256 =
   try
     remove_thumbs_for_sha256 t sha256;
     remove_renditions_for_sha256 t sha256;
-    remove_file_if_exists mpath;
-    remove_file_if_exists bpath;
-    remove_file_if_exists (evicted_marker_path t sha256);
-    Ok existed
+    remove_file_if_exists (meta_path t sha256);
+    remove_file_if_exists (blob_path t sha256);
+    Ok ()
   with
   | Unix.Unix_error (code, fn, arg) ->
     Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
   | Sys_error msg -> Error msg
-;;
-
-let delete_unreferenced t ~sha256 =
-  with_store_lock (fun () -> delete_unreferenced_unlocked t ~sha256)
 ;;
 
 let evicted_marker_exists t ~sha256 =
@@ -928,8 +920,8 @@ let evicted_marker_exists t ~sha256 =
 
 (* Eviction markers are a bounded diagnostic trace: the newest markers name
    recent evictions, older ones would otherwise accumulate for the life of the
-   store because a marker only disappears when the same bytes are stored again
-   or purged. A marker whose mtime is older than this window is removed by the
+   store because a marker only disappears when the same bytes are stored again.
+   A marker whose mtime is older than this window is removed by the
    next sweep; after removal an absent lookup falls back to "most likely never
    stored" (the note says so) instead of naming an eviction that may be ancient. *)
 let evicted_marker_retention_seconds = 14.0 *. 24.0 *. 3600.0
@@ -1345,8 +1337,8 @@ let prune_ephemeral_keeper_unlocked
            in
            if safe_to_delete
            then (
-             (match delete_unreferenced_unlocked t ~sha256 with
-              | Ok _ ->
+             (match delete_files_unlocked t ~sha256 with
+              | Ok () ->
                 (* Metadata and bytes are gone; leave the one trace of the
                    eviction behind so an absent lookup can name it. *)
                 (match mark_ephemeral_evicted_unlocked t sha256 with
@@ -1358,7 +1350,7 @@ let prune_ephemeral_keeper_unlocked
                      detail)
               | Error detail ->
                 Printf.eprintf
-                  "masc.attachment_store: failed deleting unreferenced ephemeral blob %s: %s\n%!"
+                  "masc.attachment_store: failed deleting evicted ephemeral blob %s: %s\n%!"
                   (Agent_core_sha256.to_hex sha256)
                   detail);
              (* Keep the marker set bounded as evictions accumulate: a marker
@@ -1511,13 +1503,12 @@ let persist_verified
     in
     (* Write raw blob first so metadata never points to an absent blob.
        Verify ownership and content digest on any pre-existing blob: reuse only
-       when an owned regular file already matches [sha256] (touching its mtime
-       to reset GC grace), atomically repair an owned regular file whose bytes
-       are corrupt/truncated, and fail closed on symlink/ownership/I/O errors. *)
+       when an owned regular file already matches [sha256], atomically repair
+       an owned regular file whose bytes are corrupt/truncated, and fail closed
+       on symlink/ownership/I/O errors. *)
     let* () =
       match Fs_compat.sha256_owned_regular_file ~ownership_root:t.base_path bpath with
       | Ok (Some actual_sha) when String.equal actual_sha (Agent_core_sha256.to_hex sha256) ->
-        (try Unix.utimes bpath now now with Unix.Unix_error _ -> ());
         Ok ()
       | Ok (Some _) ->
         remove_thumbs_for_sha256 t sha256;
@@ -1796,141 +1787,6 @@ let promote_to_durable t ~readers digests =
     with_store_lock (fun () ->
       let* found = Masc_result_list.map readable digests in
       Masc_result_list.iter keep found)
-;;
-
-let list_all_ephemeral_pins t =
-  let open Result.Syntax in
-  let root = ephemeral_root t in
-  match Unix.lstat root with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Digest_set.empty
-  | exception Unix.Unix_error (code, fn, arg) ->
-    Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-  | { Unix.st_kind =
-        Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } ->
-    Error (Printf.sprintf "ephemeral root %s is not a directory" root)
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    let* keepers =
-      try Ok (Sys.readdir root |> Array.to_list) with
-      | Sys_error msg -> Error (Printf.sprintf "readdir(%s): %s" root msg)
-      | Unix.Unix_error (code, fn, arg) ->
-        Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-    in
-    List.fold_left
-      (fun acc_res keeper ->
-         let* acc = acc_res in
-         if not (is_valid_keeper_name keeper)
-         then Ok acc
-         else (
-           let dir = Filename.concat root keeper in
-           match Unix.lstat dir with
-           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok acc
-           | exception Unix.Unix_error (code, fn, arg) ->
-             Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-           | { Unix.st_kind = Unix.S_DIR; _ } ->
-             let* entries =
-               try Ok (Sys.readdir dir |> Array.to_list) with
-               | Sys_error msg -> Error (Printf.sprintf "readdir(%s): %s" dir msg)
-               | Unix.Unix_error (code, fn, arg) ->
-                 Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-             in
-             Ok
-               (List.fold_left
-                  (fun set name ->
-                     match Agent_core_sha256.of_hex name with
-                     | Ok sha256 -> Digest_set.add sha256 set
-                     | Error _ -> set)
-                  acc
-                  entries)
-           | { Unix.st_kind =
-                 Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-             ; _
-             } ->
-             Error (Printf.sprintf "ephemeral entry %s is not a directory" dir)))
-      (Ok Digest_set.empty)
-      keepers
-;;
-
-let list_all_blobs t =
-  let open Result.Syntax in
-  let root = blobs_root t in
-  match Unix.lstat root with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-  | exception Unix.Unix_error (code, fn, arg) ->
-    Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-  | { Unix.st_kind =
-        Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } ->
-    Error (Printf.sprintf "blobs root %s is not a directory" root)
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    let* shards =
-      try Ok (Sys.readdir root |> Array.to_list |> List.sort String.compare) with
-      | Sys_error msg -> Error (Printf.sprintf "readdir(%s): %s" root msg)
-      | Unix.Unix_error (code, fn, arg) ->
-        Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-    in
-    let* rev_digests =
-      List.fold_left
-        (fun acc_res shard ->
-           let* acc = acc_res in
-           if String.length shard <> 2 || not (String.for_all is_lower_hex_char shard)
-           then Ok acc
-           else (
-             let sdir = Filename.concat root shard in
-             match Unix.lstat sdir with
-             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok acc
-             | exception Unix.Unix_error (code, fn, arg) ->
-               Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-             | { Unix.st_kind = Unix.S_DIR; _ } ->
-               let* names =
-                 try Ok (Sys.readdir sdir |> Array.to_list |> List.sort String.compare) with
-                 | Sys_error msg -> Error (Printf.sprintf "readdir(%s): %s" sdir msg)
-                 | Unix.Unix_error (code, fn, arg) ->
-                   Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-               in
-               Ok
-                 (List.fold_left
-                    (fun acc name ->
-                       match Agent_core_sha256.of_hex name with
-                       | Ok sha256 when String.starts_with ~prefix:shard name -> sha256 :: acc
-                       | Ok _ | Error _ -> acc)
-                    acc
-                    names)
-             | { Unix.st_kind =
-                   Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-               ; _
-               } ->
-               Error (Printf.sprintf "blob shard %s is not a directory" sdir)))
-        (Ok [])
-        shards
-    in
-    Ok (List.rev rev_digests)
-;;
-
-let regular_file_mtime path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-  | exception Unix.Unix_error (code, fn, arg) ->
-    Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-  | { Unix.st_kind = Unix.S_REG; st_mtime; _ } -> Ok (Some st_mtime)
-  | { Unix.st_kind =
-        Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } ->
-    Error (Printf.sprintf "attachment entry %s is not a regular file" path)
-;;
-
-let blob_last_modified_at t ~sha256 =
-  let open Result.Syntax in
-  let* bm = regular_file_mtime (blob_path t sha256) in
-  let* mm = regular_file_mtime (meta_path t sha256) in
-  match bm, mm with
-  | None, None -> Ok None
-  | Some a, None -> Ok (Some a)
-  | None, Some b -> Ok (Some b)
-  | Some a, Some b -> Ok (Some (Float.max a b))
 ;;
 
 (* --- Image derivative generation (downscale / PNG transcode + thumbs cache) --- *)
@@ -2541,7 +2397,7 @@ let resize_png_to_cache_path
     | None -> Error (Not_an_image "expected image/png"))
 ;;
 
-(* --- Reachability scanning (att_<64hex> extractor) --- *)
+(* --- The att_<64hex> ids a text names --- *)
 
 let referenced_sha256_of_json_text text =
   let len = String.length text in

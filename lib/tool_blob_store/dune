@@ -31,6 +31,6 @@
   masc.config
   masc.attachment_store
   masc.json_field
-  ; Attachment reachability reads the reader's media reference grammar.
+  ; Whether a record names an attachment, by the reader's media references.
   masc.media_ref_scan
   masc.keeper_chat_operations))

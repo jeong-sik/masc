@@ -734,6 +734,20 @@ let test_import_route_docx_pdf_and_normalization () =
   Alcotest.(check bool) "PDF refusal retains its status" true (first.status = `Code 422);
   Alcotest.(check string) "same public refusal for different tool diagnostics"
     (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
+  let extracted = ref 0 in
+  let invalid_import fields =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> incr extracted; Ok [ "Rejected" ])
+      ~is_keeper ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc (("attachment_id", `String pdf_meta.id) :: fields))) ()
+  in
+  let import_id = Random_id.uuid_v7 () in
+  List.iter (fun fields ->
+    Alcotest.(check bool) "invalid attempt rejected before conversion" true
+      ((invalid_import fields).status = `Bad_request))
+    [ [ "import_id", `Null ]; [ "import_id", `String "unknown" ];
+      [ "import_id", `String import_id; "import_id", `String import_id ] ];
+  Alcotest.(check int) "no conversion" 0 !extracted;
   let pdf_import =
     Routes.import_draft
       ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Page one text"; "Page two text" ])
@@ -742,12 +756,19 @@ let test_import_route_docx_pdf_and_normalization () =
         (Yojson.Safe.to_string
            (`Assoc
               [ "attachment_id", `String pdf_meta.id
+              ; "import_id", `String import_id
               ; "title", `String "Imported Brief"
               ]))
       ()
   in
   Alcotest.(check bool) "pdf import returns 201 Created" true
     (pdf_import.status = `Created);
+  Alcotest.(check string) "import attempt" import_id (member "import_id" pdf_import.json |> text);
+  Alcotest.(check string) "imported source" pdf_meta.id
+    (member "source_attachment_id" pdf_import.json |> text);
+  Alcotest.(check string) "publication opened as draft"
+    (member "artifact" pdf_import.json |> member "id" |> text)
+    (member "draft" pdf_import.json |> member "target" |> member "artifact_id" |> text);
   Alcotest.(check string) "pdf source format" "pdf"
     (member "source_format" pdf_import.json |> text);
   Alcotest.(check string) "explicit title used" "Imported Brief"
@@ -798,11 +819,13 @@ let test_import_route_docx_pdf_and_normalization () =
         Unix.rename saved directory)
       (fun () ->
         Out_channel.with_open_bin directory (fun _ -> ());
+        let attempt = Random_id.uuid_v7 () in
         let response =
           Routes.import_draft
             ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Imported text" ])
             ~is_keeper ~config ~actor:"operator"
-            ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+            ~body:(Yojson.Safe.to_string
+                     (`Assoc [ "attachment_id", `String pdf_meta.id; "import_id", `String attempt ])) ()
         in
         Alcotest.(check bool) "import store failure returns 503" true
           (response.status = `Service_unavailable);
@@ -816,6 +839,12 @@ let test_import_route_docx_pdf_and_normalization () =
           | _ -> false
         in
         if expect_artifact_metadata then begin
+          Alcotest.(check string) "published before draft failure" "published"
+            (member "import_status" response.json |> text);
+          Alcotest.(check string) "this attempt" attempt (member "import_id" response.json |> text);
+          Alcotest.(check string) "this source" pdf_meta.id
+            (member "source_attachment_id" response.json |> text);
+          Alcotest.(check string) "this format" "pdf" (member "source_format" response.json |> text);
           let art_id = member "artifact_id" response.json |> text in
           let rev_num = member "revision" response.json |> int_of in
           let art_json = member "artifact" response.json in
@@ -839,6 +868,8 @@ let test_import_route_docx_pdf_and_normalization () =
               ("expected published artifact to persist when open_draft fails: "
                ^ Published_artifact_store.error_message err)
         end else begin
+          Alcotest.(check bool) "no success marker when publication fails" false
+            (has_field "import_status" || has_field "import_id" || has_field "source_attachment_id");
           Alcotest.(check bool) "no artifact_id when publish fails" false
             (has_field "artifact_id");
           Alcotest.(check bool) "no revision when publish fails" false

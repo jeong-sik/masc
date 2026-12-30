@@ -523,6 +523,19 @@ let renderer_refusal_response reason =
 let renderer_unavailable_response reason =
   refusal_response (Server_document_renderer_refusal.unavailable reason)
 
+let optional_attempt_id key fields =
+  match List.assoc_opt key fields with
+  | None -> Ok None
+  | Some (`String raw) ->
+    let* id = Draft_block.Draft_request_id.of_field key raw in
+    Ok (Some id)
+  | Some _ -> Error (key ^ " must be a canonical lowercase UUIDv7")
+
+let with_attempt_id key id fields =
+  match id with
+  | None -> fields
+  | Some id -> (key, `String (Draft_block.Draft_request_id.to_string id)) :: fields
+
 let export_draft ?runner ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then
     refusal Server_refusal.Code.(Draft Invalid_draft_export)
@@ -563,14 +576,7 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
             Ok (Some n)
           | Some _ -> Error "draft_revision must be a non-negative integer"
         in
-         let* export_id =
-           match List.assoc_opt "export_id" fields with
-           | None -> Ok None
-           | Some (`String raw) ->
-             let* id = Draft_block.Draft_request_id.of_field "export_id" raw in
-             Ok (Some id)
-           | Some _ -> Error "export_id must be a canonical lowercase UUIDv7"
-         in
+         let* export_id = optional_attempt_id "export_id" fields in
          Ok (format, expected_generation, draft_revision, export_id)
       in
       (match parsed with
@@ -594,13 +600,7 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
              ; "exports", `List (List.map Draft.export_record_to_json exports)
              ]
            in
-           let fields =
-             match export_id with
-             | None -> fields
-             | Some id ->
-               ("export_id", `String (Draft_block.Draft_request_id.to_string id)) :: fields
-           in
-           { status = `Created; json = `Assoc fields }
+           { status = `Created; json = `Assoc (with_attempt_id "export_id" export_id fields) }
          | Store.No_table ->
            refusal Server_refusal.Code.(Draft No_table)
              "draft contains no tables to export as xlsx"
@@ -891,7 +891,7 @@ let import_draft
     let parsed =
       let* fields =
         exact_fields
-          [ "attachment_id"; "title"; "summary"; "task_id"; "goal_id" ]
+          [ "attachment_id"; "title"; "summary"; "task_id"; "goal_id"; "import_id" ]
           json
       in
       let* sha256 =
@@ -900,16 +900,17 @@ let import_draft
         | Some _ | None ->
           Error "attachment_id must be a canonical att_<64hex> identifier"
       in
+      let* import_id = optional_attempt_id "import_id" fields in
       let* title = Published_artifact.optional_text "title" fields in
       let* summary = Published_artifact.optional_text "summary" fields in
       let* task_id = Published_artifact.link_update "task_id" fields in
       let* goal_id = Published_artifact.link_update "goal_id" fields in
-      Ok (sha256, title, summary, task_id, goal_id)
+      Ok (sha256, title, summary, task_id, goal_id, import_id)
     in
     (match parsed with
      | Error msg ->
        refusal Server_refusal.Code.(Draft Invalid_draft_import) msg
-     | Ok (sha256, title_opt, summary_opt, task_id, goal_id) ->
+     | Ok (sha256, title_opt, summary_opt, task_id, goal_id, import_id) ->
        let base_path = config.Workspace.base_path in
        let store = Attachment_store.create ~base_path in
        let loaded =
@@ -1041,6 +1042,12 @@ let import_draft
                     | Error msg ->
                       refusal Server_refusal.Code.(Draft Invalid_draft_import) msg
                     | Ok pub_req ->
+                      let source =
+                        with_attempt_id "import_id" import_id
+                          [ "source_attachment_id", `String meta.Attachment_store.id
+                          ; "source_format", `String (Document_renderer.format_token doc_fmt)
+                          ]
+                      in
                       let created =
                         Systhread_host.run ~label:"artifact-draft-import-publish" (fun () ->
                           match
@@ -1056,11 +1063,12 @@ let import_draft
                              | Error err ->
                                let base_resp = open_error_response err in
                                let extra =
-                                 [ "artifact_id", `String art.id
+                                 [ "import_status", `String "published"
+                                 ; "artifact_id", `String art.id
                                  ; "revision", `Int pub_rev.revision
                                  ; "artifact",
                                    Published_artifact.summary_to_json ~id:art.id pub_rev
-                                 ]
+                                 ] @ source
                                in
                                let json =
                                  match base_resp.json with
@@ -1086,14 +1094,11 @@ let import_draft
                          { status = `Created
                          ; json =
                              `Assoc
-                               [ "status", `String "imported"
-                               ; "source_attachment_id", `String meta.Attachment_store.id
-                               ; "source_format",
-                                 `String (Document_renderer.format_token doc_fmt)
-                               ; "artifact",
-                                 Published_artifact.summary_to_json ~id:art.id pub_rev
-                               ; "draft", full_view_json ~mention_statuses view
-                               ]
+                               ([ "status", `String "imported"
+                                ; "artifact",
+                                  Published_artifact.summary_to_json ~id:art.id pub_rev
+                                ; "draft", full_view_json ~mention_statuses view
+                                ] @ source)
                          })))))))
 
 type post_subroute =

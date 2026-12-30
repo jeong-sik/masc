@@ -21,6 +21,9 @@ type hook_accumulator =
     (** The renderer-issued proof from the latest assembly. [None] means the
         assembly hook has not produced a value yet. Prefix coverage and empty
         carrier presence are preserved inside the immutable proof. *)
+  ; mutable injected_context_bytes : int option
+    (** Bytes of the fresh context messages in the last observed local
+        handoff of this assembly. Cleared for every new assembly or attempt. *)
   ; mutable issued_ordinary_digest :
       (string * Keeper_memory_os_recall.ordinary_digest_proof) option
     (** The fresh ordinary digest and the exact Outside_context carrier issued
@@ -58,6 +61,13 @@ val set_delivered_source_invalidations :
 (** Overwrite the delivered source-bound invalidations for the active runtime
     attempt alongside the exact [keepers_dir] from which they were read
     (clears to [None] when [invalidations] is empty). *)
+
+val record_assembly :
+  hook_accumulator ->
+  prompt_blocks:Turn_record.prompt_block list ->
+  Keeper_context_assembly.t ->
+  unit
+(** Issue the next request's context. Its handoff is still unknown. *)
 
 val extra_system_context_receipt :
   hook_accumulator -> Keeper_context_assembly.receipt option

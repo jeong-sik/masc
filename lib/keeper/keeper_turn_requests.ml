@@ -72,6 +72,9 @@ let begin_attempt t attempt =
   t.runtime_attempt <- Some attempt;
   t.evidence <- Evidence.empty;
   t.reply <- None;
+  (* A fallback can need the previous assembly to project the admitted
+     source again. Its new handoff cannot inherit the previous one's bytes. *)
+  t.accumulator.injected_context_bytes <- None;
   t.accumulator.issued_ordinary_digest <- None
 ;;
 
@@ -101,7 +104,9 @@ let prompt_context_presence_for_owner
 
 (* A request's messages without the turn's own context, which is measured
    apart. *)
-let conversation t ~checkpoint_owner ?fleet_context messages =
+type input_stage = Projection | Handoff
+
+let conversation t ~stage ~checkpoint_owner ?fleet_context messages =
   let presence =
     prompt_context_presence_for_owner
       ~checkpoint_owner
@@ -112,10 +117,17 @@ let conversation t ~checkpoint_owner ?fleet_context messages =
     | None -> presence.outside_context_present
     | Some fleet_context -> Keeper_fleet_context.outside_present fleet_context
   in
-  Keeper_agent_prompt_metrics.provider_content_of_transmitted
-    ~outside_context_present
-    ~prompt_context_present:presence.system_context_present
-    ~messages
+  let prompt_context_present = presence.system_context_present in
+  match stage with
+  | Projection ->
+    Keeper_agent_prompt_metrics.provider_content_of_transmitted
+      ~outside_context_present ~prompt_context_present ~messages
+  | Handoff ->
+    Keeper_agent_prompt_metrics.inspect_transmitted
+      ~outside_context_present ~prompt_context_present ~messages
+    |> Result.map (fun (input : Keeper_agent_prompt_metrics.transmitted_input) ->
+      t.accumulator.injected_context_bytes <- input.context_bytes;
+      input.conversation)
 ;;
 
 let without_repeated_fleet_list t messages =
@@ -129,6 +141,7 @@ let without_repeated_fleet_list t messages =
 ;;
 
 let project t (source : Keeper_history_projection.t) messages =
+  t.accumulator.injected_context_bytes <- None;
   match source messages with
   | Error _ as error ->
     t.evidence <- Evidence.observe_projection Evidence.Unprojected t.evidence;
@@ -136,7 +149,7 @@ let project t (source : Keeper_history_projection.t) messages =
   | Ok messages ->
     let messages, fleet_context = without_repeated_fleet_list t messages in
     let conversation =
-      conversation t ~checkpoint_owner:(checkpoint_owner t) ?fleet_context messages
+      conversation t ~stage:Projection ~checkpoint_owner:(checkpoint_owner t) ?fleet_context messages
     in
     t.evidence
     <- Evidence.observe_projection ?fleet_context (Evidence.Projected conversation) t.evidence;
@@ -175,6 +188,7 @@ let attribute_sent t ~runtime_id ~tools projected_messages =
       Some
         (conversation
            t
+           ~stage:Handoff
            ~checkpoint_owner:(Some Runtime_execution.Masc_agent_core)
            ?fleet_context
            messages)
@@ -257,6 +271,7 @@ let compare_with_previous t ~runtime_id ~tools =
 ;;
 
 let note_sent t ~runtime_id ~body_bytes ~serialized ~projected_messages =
+  t.accumulator.injected_context_bytes <- None;
   Keeper_request_wire_observation.record ~keeper_name:t.keeper_name ~runtime_id ~body_bytes;
   let tools =
     Keeper_agent_tool_surface.on_the_wire ~agent_cell:t.agent_cell ~built:t.built_tools
@@ -267,6 +282,7 @@ let note_sent t ~runtime_id ~body_bytes ~serialized ~projected_messages =
 ;;
 
 let note_handed_to_client t ~runtime_id ~tools ~transmitted =
+  t.accumulator.injected_context_bytes <- None;
   t.previous <- Keeper_projection_change.Request_not_digested;
   attribute
     t
@@ -277,7 +293,7 @@ let note_handed_to_client t ~runtime_id ~tools ~transmitted =
      | Keeper_official_client_host.Held_by_client_session ->
        Error Keeper_agent_prompt_metrics.Client_session_holds_input
      | Keeper_official_client_host.Whole_input_transmitted messages ->
-       conversation t ~checkpoint_owner:(Some Runtime_execution.Official_client) messages
+       conversation t ~stage:Handoff ~checkpoint_owner:(Some Runtime_execution.Official_client) messages
        |> Result.map_error unresolved)
 ;;
 

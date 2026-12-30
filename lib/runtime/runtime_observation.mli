@@ -84,11 +84,16 @@ type host_acceptance =
   | Rejected of string
 (** The host's response contract decision, separate from runtime execution. *)
 
+type prompt_handoff =
+  | Client_prompt_sent
+  | Handoff_unobserved
+
 type execution_evidence =
   | Captured_execution
-  | Uncaptured_failure of string
+  | Uncaptured_failure of { detail : string; handoff : prompt_handoff }
 (** [Uncaptured_failure] retains the runtime boundary's failure when its
-    result carries no execution capture. It cannot identify provider attempts. *)
+    result carries no execution capture. It cannot identify provider attempts.
+    An official client can separately attest that it sent its input. *)
 
 type runtime_observation = {
   observation_id : string;
@@ -238,6 +243,7 @@ val host_acceptance_to_json : host_acceptance option -> Yojson.Safe.t
 
 val observe_uncaptured_failure :
   runtime_id:string ->
+  handoff:prompt_handoff ->
   ?keeper_name:string ->
   ?turn_id:int ->
   error:string ->

@@ -948,8 +948,8 @@ let assemble_hooks
                    text; Keeper instructions reuse the prompt-metrics fingerprint
                    (sha256 of the sanitized rendered system prompt) —
                    the digest the prompt store already records. *)
-                acc.prompt_blocks <- request.prompt_blocks;
-                acc.extra_system_context_assembly <- Some extra_system_context_assembly;
+                Keeper_run_tools_hook_accumulator.record_assembly acc
+                  ~prompt_blocks:request.prompt_blocks extra_system_context_assembly;
                 let extra_context_receipt = extra_system_context_assembly.receipt in
                 (match runtime_manifest_context, runtime_manifest_append with
                  | Some manifest_context, Some append_manifest ->

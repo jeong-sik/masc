@@ -127,6 +127,7 @@ let observation ~keeper_name ?turn_id ~runtime_id
      | Some observation -> Some (accept observation)
      | None ->
        Option.map (fun _ -> Runtime_observation.observe_uncaptured_failure
+         ~handoff:Client_prompt_sent
          ~runtime_id ~keeper_name ?turn_id ~error:(Agent_core.Error.to_string error) ())
          prompt_sent_at)
 ;;

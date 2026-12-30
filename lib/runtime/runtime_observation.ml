@@ -61,7 +61,13 @@ let client_session_field : client_session -> string * Yojson.Safe.t = function
 ;;
 
 type host_acceptance = Accepted | Rejected of string
-type execution_evidence = Captured_execution | Uncaptured_failure of string
+type prompt_handoff =
+  | Client_prompt_sent
+  | Handoff_unobserved
+
+type execution_evidence =
+  | Captured_execution
+  | Uncaptured_failure of { detail : string; handoff : prompt_handoff }
 
 type runtime_observation = {
   observation_id : string;
@@ -292,17 +298,24 @@ let host_acceptance_to_json = function
 
 let execution_evidence_to_json = function
   | Captured_execution -> `Assoc ["status", `String "captured"]
-  | Uncaptured_failure error ->
-    `Assoc ["status", `String "uncaptured_failure"; "error_message", `String error]
+  | Uncaptured_failure { detail; handoff } ->
+    `Assoc
+      [ "status", `String "uncaptured_failure"
+      ; "error_message", `String detail
+      ; "prompt_handoff",
+        (match handoff with
+         | Client_prompt_sent -> `String "client_prompt_sent"
+         | Handoff_unobserved -> `Null)
+      ]
 
 (* The two rows below tie an outcome to its observation, so they are INFO, like
    the execution terminal above. Most failures have a warning of their own, from
    the adapter or the pipeline, and the turn names its attempts when none
    answered. A spent quota or a lost connection that the next model made up for
    may have this row alone. *)
-let observe_uncaptured_failure ~runtime_id ?keeper_name ?turn_id ~error () =
+let observe_uncaptured_failure ~runtime_id ~handoff ?keeper_name ?turn_id ~error () =
   let observation_id = Agent_core.Event_bus.fresh_id () in
-  let execution_evidence = Uncaptured_failure error in
+  let execution_evidence = Uncaptured_failure { detail = error; handoff } in
   let observation = runtime_observation_of_candidates ~observation_id ~runtime_id
     ~selected_model:None ~attempt_details_source:"runtime_failure_without_capture" () in
   let details = `Assoc

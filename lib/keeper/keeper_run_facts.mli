@@ -17,8 +17,16 @@ type answer =
           a turn that was handed no observation. *)
   }
 
+type contact =
+  | No_contact_observed
+  | Provider_attempt_observed
+  | Client_handoff_observed
+
 type facts =
   { answer : answer option
+  ; contact : contact
+      (** Evidence across the whole candidate walk. A later refusal
+          cannot erase an earlier attempt or a confirmed client send. *)
   ; runtime : Runtime_observation.runtime_observation option
       (** The answering candidate's. When none answered, the last one that was
           observed. *)

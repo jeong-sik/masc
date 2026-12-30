@@ -796,6 +796,7 @@ val continues : transcript -> earlier:transcript -> bool
 
 val fold_back :
   ?from:int ->
+  ?on_unreadable:('acc -> at:int -> ('acc, 'stop) Private_jsonl_scan.step) ->
   transcript ->
   init:'acc ->
   f:('acc -> at:int -> chat_message -> ('acc, 'stop) Private_jsonl_scan.step) ->
@@ -803,8 +804,11 @@ val fold_back :
 (** The rows of [transcript], the last one first, until [f] stops. [at] is the
     byte a row starts at. With [from], the [rows_end] of an earlier opening that
     [transcript] continues, only the rows added since then. A row that does not
-    decode is reported and left out, as in {!load_all}. [Error] when a read
-    failed, or the file was cut or replaced since it was opened. *)
+    decode is reported and left out, as in {!load_all}. For a reader that
+    needs to know whether two rows were adjacent, [on_unreadable] receives
+    a dropped nonblank row's position in the same reverse order as [f].
+    [Error] when a read failed, or the file was cut or replaced since it
+    was opened. *)
 
 val find_back :
   base_dir:string -> keeper_name:string -> (chat_message -> 'a option) ->

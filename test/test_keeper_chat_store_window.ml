@@ -139,7 +139,7 @@ let test_recent_direct_context_renders_prior_reply_and_tool_evidence () =
       Alcotest.(check bool) "tool args are not prompt evidence" false
         (String_util.contains_substring rendered {|{"limit":20}|}))
 
-let with_direct_calls f =
+let with_direct_calls ?(before_read = fun _ -> ()) f =
   with_eio_fs (fun () ->
     let base_dir = temp_base_path "direct-tools" in
     Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
@@ -159,6 +159,7 @@ let with_direct_calls f =
         ~content:"Which change shipped?" () |> Result.get_ok |> ignore;
       K.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key ~surface ~turn_ref
         ~tool_calls:(List.mapi call names) ~content:"Verified the change." () |> Result.get_ok |> ignore;
+      before_read (chat_path ~base_dir ~keeper_name);
       let rows = K.load_all ~base_dir ~keeper_name in
       let recent limit = MS.collect_recent_direct_conversation ~limit ~config ~meta () in
       f ~rows ~recent ~names))
@@ -197,6 +198,34 @@ let test_recent_direct_tool_sequences () =
       check (list string) "each committed name in its original place" names
         (List.concat_map (fun (name, count) -> List.init count (fun _ -> name)) runs)
   | _ -> fail "expected the answer, evidence and original question"
+
+let test_tool_gap () =
+  let open Alcotest in
+  let before_read path =
+    let inject line =
+      if String.trim line = "" then line
+      else
+        let record = Yojson.Safe.from_string line in
+        if Yojson.Safe.Util.member "execution_id" record = `String "step-17"
+        then "{\n" ^ line
+        else line
+    in
+    let updated = read_file path |> String.split_on_char '\n' |> List.map inject in
+    write_file path (String.concat "\n" updated)
+  in
+  with_direct_calls ~before_read @@ fun ~rows ~recent ~names ->
+  check (list string) "the ordinary reader still returns all readable calls" names
+    (List.filter_map (fun (row : K.chat_message) -> row.tool_call_name) rows);
+  match recent 4 with
+  | [question; first; second; reply] ->
+      check string "earlier valid input remains visible" "Which change shipped?" question.content;
+      check string "later valid reply remains visible" "Verified the change." reply.content;
+      let steps = list (pair string int) in
+      check steps "calls before the broken row" ["keeper_skill", 1; "Execute", 16]
+        (read_sequence first);
+      check steps "calls after the broken row" ["Execute", 16; "Read", 1; "Execute", 2]
+        (read_sequence second)
+  | _ -> fail "unreadable row did not separate the two sequences"
 
 let test_recent_direct_tool_boundaries () =
   let open Alcotest in
@@ -906,5 +935,7 @@ let suites =
             test_recent_direct_context_omits_voice_audio_self_echo
       ; Alcotest.test_case "recent context is owner-direct only" `Quick
             test_direct_owner_context_excludes_connector_turns
+      ; Alcotest.test_case "unreadable rows separate contiguous tool slots" `Quick
+            test_tool_gap
       ] )
   ]

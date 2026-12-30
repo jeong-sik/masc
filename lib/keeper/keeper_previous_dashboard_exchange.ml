@@ -13,6 +13,7 @@ type t =
   | End
 
 let start = Start
+let interrupted = End
 let seeking = function
   | Current _ | Answer _ -> true
   | Start | Missing _ | End -> false

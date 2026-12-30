@@ -73,24 +73,36 @@ let has_kind kind messages =
 
 (* Both tool variants have the same display role. A verified receipt
    carries a note in the header without parsing any transcript text. *)
+type statement = Quoted | Before_approval
+
 type assistant_line =
-  | Own_line
+  | Own_line of statement
   | Operator_reply of Outside_text_writer.identity
 
 type direct_line_role =
   | User of Outside_text_writer.identity list
   | Assistant of assistant_line
   | Previous_dashboard_user of Outside_text_writer.identity list
-  | Previous_dashboard_assistant
+  | Previous_dashboard_assistant of statement
   | Tool_call
   | Delegation_receipt
 
 let direct_line_role_to_label = function
   | User (_ : Outside_text_writer.identity list) -> "user"
-  | Assistant (Own_line | Operator_reply _) -> "assistant"
+  | Assistant (Own_line Quoted | Operator_reply _) -> "assistant"
+  | Assistant (Own_line Before_approval) -> "assistant_before_approval"
   | Previous_dashboard_user _ -> "previous_dashboard_user"
-  | Previous_dashboard_assistant -> "previous_dashboard_assistant"
+  | Previous_dashboard_assistant Quoted -> "previous_dashboard_assistant"
+  | Previous_dashboard_assistant Before_approval -> "previous_dashboard_assistant_before_approval"
   | Tool_call | Delegation_receipt -> "tool_call"
+
+let statement (row : Keeper_chat_store.chat_message) =
+  (* Connector replies already in the regular preview share the same
+     persistence contract. No extra connector history is selected here. *)
+  let waiting = Option.bind row.delivery_provenance
+      Keeper_chat_delivery_identity.request_before_approval in
+  if Option.is_some row.turn_ref && Option.is_some waiting then Before_approval else Quoted
+;;
 
 (* An operator's reply is an assistant row the Discord reply route writes: the
    Keeper's account posted it and the operator wrote it, so its writer is on
@@ -98,19 +110,9 @@ let direct_line_role_to_label = function
    posts. *)
 let assistant_line (m : Keeper_chat_store.chat_message) =
   match m.delivery_provenance with
-  | Some { Keeper_chat_delivery_identity.delivery_key = Operator_reply (_ : Keeper_chat_delivery_identity.Request_id.t); transcript_slot = _ } ->
-    Operator_reply (Keeper_surface_read.user_line_writer m)
-  | Some
-      { Keeper_chat_delivery_identity.delivery_key =
-          ( Operation (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Operation_checkpoint _ | Operation_native _
-          | Workspace_message (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Connector_message (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Approval_lifecycle (_ : Keeper_chat_delivery_identity.Request_id.t)
-          | Autonomous_turn _ )
-      ; transcript_slot = _
-      }
-  | None -> Own_line
+  | Some p when Keeper_chat_delivery_identity.is_operator_reply p.delivery_key ->
+      Operator_reply (Keeper_surface_read.user_line_writer m)
+  | Some _ | None -> Own_line (statement m)
 
 type recent_direct_line = {
   role : direct_line_role;
@@ -215,7 +217,7 @@ let recent_direct_line ?current_input (m : Keeper_chat_store.chat_message) =
            let speaker_label =
              match role with
              | Operator_reply _ -> Some operator_reply_label
-             | Own_line -> None
+             | Own_line _ -> None
            in
            Some { role = Assistant role; speaker_label; content })
       | Keeper_chat_store.Role.Tool ->
@@ -272,14 +274,17 @@ let finish lines =
       let line = { role = Tool_call; speaker_label = None; content = Sequence.content calls } in
       (line, None) :: lines.selected
 
+(* An omitted or unreadable row still separates runs. *)
+let separate lines =
+  let selected = finish lines in
+  if lines.left <= 0 then Private_jsonl_scan.Stop selected
+  else Private_jsonl_scan.Continue { lines with selected; pending = None }
+;;
+
 let select lines ~row line =
   let open Private_jsonl_scan in
   match line with
-  | None ->
-      (* An omitted row still separates runs. *)
-      let selected = finish lines in
-      if lines.left <= 0 then Stop selected
-      else Continue { lines with selected; pending = None }
+  | None -> separate lines
   | Some (line : recent_direct_line) ->
       match Sequence.prepend ~max_bytes:recent_direct_content_max_len ~later:lines.pending
               ~name:line.content row with
@@ -391,7 +396,7 @@ let earlier_lines previous =
           let writers = Keeper_surface_read.user_line_writers question in
           let question = { first with role = Previous_dashboard_user writers } in
           if shown then [question]
-          else [question; { second with role = Previous_dashboard_assistant }]
+          else [question; { second with role = Previous_dashboard_assistant (statement answer) }]
       | None, _ | Some _, None -> []
 ;;
 
@@ -406,6 +411,14 @@ let collect_recent_direct_conversation
      limit. A burst of addressed copies or passive rows must not displace the
      last exchange. *)
   let supplied row = is_conversation_row row && is_current_user_input current_input row in
+  let gap conversation (lines, previous) ~at =
+    if at < Keeper_session_record.chat_start conversation
+    then Private_jsonl_scan.Stop (finish lines, previous)
+    else
+      match separate lines with
+      | Continue rest -> Private_jsonl_scan.Continue (rest, Previous.interrupted)
+      | Stop selected -> Private_jsonl_scan.Stop (selected, Previous.interrupted)
+  in
   let take conversation (lines, previous) ~at (row : Keeper_chat_store.chat_message) =
     if limit <= 0 || at < Keeper_session_record.chat_start conversation
     then Private_jsonl_scan.Stop (finish lines, previous)
@@ -442,7 +455,8 @@ let collect_recent_direct_conversation
        let receipts = with_delegation_receipts ~config ~keeper_name:meta.name ~conversation in
        let project lines previous = earlier_lines previous @ receipts lines in
        let init = selection limit, Previous.start in
-       (match Keeper_chat_store.fold_back transcript ~init ~f:(take conversation) with
+       (match Keeper_chat_store.fold_back ~on_unreadable:(gap conversation)
+                transcript ~init ~f:(take conversation) with
         | Ok (Reached_end (lines, previous)) -> project (finish lines) previous
         | Ok (Stopped (lines, previous)) -> project lines previous
         (* The dropped read is reported, and the turn goes on without the lines. *)
@@ -462,7 +476,7 @@ let writers lines =
         Outside_text_laws.entry_writers (Outside_text_laws.Embedded writers)
       | Assistant (Operator_reply writer) ->
         Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
-      | Assistant Own_line | Previous_dashboard_assistant | Tool_call | Delegation_receipt -> [])
+      | Assistant (Own_line _) | Previous_dashboard_assistant _ | Tool_call | Delegation_receipt -> [])
     lines
 ;;
 

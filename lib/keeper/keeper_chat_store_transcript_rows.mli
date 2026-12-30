@@ -1,7 +1,7 @@
 (** The rows of a transcript: the two row readers and the captured row.
 
-    [parse_transcript_row] reads one line to a redacted message, and is [None]
-    for a blank line and for one that does not decode, which it reports.
+    [parse_transcript_row] reads one line to a redacted message and
+    distinguishes blank lines from ones it reports as unreadable.
     [parse_transcript_row_strict] reads it to a message, a blank or an
     unreadable error at a [transcript_position].
     [parse_transcript_rows] reads the text of many rows the first way and
@@ -40,7 +40,7 @@ val parse_transcript_row_strict :
 val parse_transcript_row :
   path:string ->
   redaction:Keeper_secret_redaction.t ->
-  string -> chat_message option
+  string -> [ `Blank | `Unreadable | `Message of chat_message ]
 
 val parse_transcript_rows :
   path:string ->

@@ -6,6 +6,15 @@ import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.
 // Confine both transports to this isolated page. The normal terminal
 // renderer, keyboard events and WebSocket protocol still run in the browser.
 export async function terminalFixture(page) {
+  // Vite preview omits the installed dashboard's per-response style
+  // protection. Exercise dynamic terminal styles with the same restrictions.
+  await page.route(url => url.pathname === '/dashboard/', async route => {
+    const response = await route.fetch()
+    const nonce = 'd29ya3NwYWNlLXRlcm1pbmFs'
+    const body = (await response.text()).replace('</head>', '<meta property="csp-nonce" nonce="' + nonce + '"></head>')
+    const policy = "style-src 'self' 'nonce-" + nonce + "'; style-src-attr 'unsafe-inline'; connect-src 'self'"
+    await route.fulfill({ response, body, headers: { ...response.headers(), 'content-security-policy': policy } })
+  })
   const seen = { opens: [], keys: '', sizes: [], acks: 0, connections: 0, changed: false }
   await page.routeWebSocket(url => url.pathname === '/api/v1/infra/sandboxes/workspace-pool/terminal', socket => {
     seen.connections++
@@ -79,6 +88,13 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   await dialog.getByText('직접 입력 중').waitFor()
   const rows = text => dialog.locator('.xterm-rows').filter({ hasText: text }).waitFor()
   await rows('guest ready')
+  const styled = await dialog.locator('.xterm-rows').evaluate(el => {
+    const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const green = text.nextNode()?.parentElement
+    return document.querySelector('meta[property="csp-nonce"]') && !!green &&
+      getComputedStyle(green).color !== getComputedStyle(el).color
+  })
+  assert(styled, 'ANSI foreground must render under the installed style policy')
   await page.keyboard.type('pwd')
   await action('Enter')
   await rows('/masc-work/builder')

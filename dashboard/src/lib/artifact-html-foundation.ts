@@ -45,23 +45,7 @@ function serializeDoctype(doctype: DocumentType | null): string {
   return `<!DOCTYPE ${doctype.name}>\n`
 }
 
-const DASHBOARD_STYLE_NONCE_META = 'meta[property="csp-nonce"]'
-
-/**
- * The style nonce of this answer of the dashboard page, from the
- * `<meta property="csp-nonce">` the server puts in its head (the name Vite's
- * own loader reads). Undefined where the page has none: the dev server and
- * tests send no content security policy, so no sheet needs one.
- */
-export function readDashboardStyleNonce(
-  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
-): string | undefined {
-  const meta = doc?.querySelector<HTMLMetaElement>(DASHBOARD_STYLE_NONCE_META)
-  if (!meta) return undefined
-  // A browser hides the attribute once the page has a policy; the property keeps it.
-  const nonce = meta.nonce || meta.getAttribute('nonce') || ''
-  return nonce === '' ? undefined : nonce
-}
+export { readDashboardStyleNonce } from './dashboard-style-nonce'
 
 // A preview is an iframe srcdoc, and a srcdoc document runs under the policy
 // of the dashboard page. That policy lets in a <style> only when it carries the

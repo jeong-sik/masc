@@ -2,6 +2,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { readDashboardStyleNonce } from '../../lib/dashboard-style-nonce'
 
 export type Target = Readonly<{ keeper: string; worker: string; generation: string; revision: string }>
 export type TerminalStatus = { kind: 'connecting' | 'ready' } | { kind: 'closed'; reason: string }
@@ -26,6 +27,26 @@ function reason(code: number): string {
   }
 }
 
+// xterm's DOM renderer creates styles for character metrics and ANSI
+// colours. Give only those sheets the response nonce before insertion.
+// Never change document.createElement or the page's policy globally.
+function rendererDocument(doc: Document): Document {
+  const nonce = readDashboardStyleNonce(doc)
+  if (!nonce) return doc
+  const create = (name: string, options?: ElementCreationOptions) => {
+    const element = doc.createElement(name, options)
+    if (element.localName === 'style') element.nonce = nonce
+    return element
+  }
+  return new Proxy(doc, {
+    get(target, property) {
+      if (property === 'createElement') return create
+      const value: unknown = Reflect.get(target, property, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
 // Called only after confirmation. One transport per user action. A new
 // socket never inherits queued keystrokes or output from the old one.
 export function attach(host: HTMLElement, target: Target, update: (status: TerminalStatus) => void): Connection {
@@ -34,6 +55,7 @@ export function attach(host: HTMLElement, target: Target, update: (status: Termi
   if (url.origin !== location.origin || !['http:', 'https:'].includes(url.protocol)) throw new Error('origin')
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
   const terminal = new Terminal({
+    documentOverride: rendererDocument(host.ownerDocument),
     cursorBlink: true, cursorStyle: 'bar', scrollback: 2000, fontSize: 14, lineHeight: 1.22,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', disableStdin: true,
     allowTransparency: false, screenReaderMode: true,

@@ -314,11 +314,22 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
       else
         Update_reply_failure.read_err_reply ~now
           ~fail:(fun { settle_failed_read } m' ->
-            (* Another keeper's cached conversation is not this read's
-               value, so the failure settles as if the slot held nothing. *)
+            (* Another keeper's or another conversation's cached snapshot is not
+               this read's value, so the failure settles as if the slot held
+               nothing. *)
             let held =
               match Observed.to_option m'.personal_keepers.conversation with
               | Some (ckid, _) when not (String.equal ckid keeper_id) ->
+                  Observed.unreported
+              | Some (_, snap)
+                when not
+                       (match conversation_id with
+                       | None ->
+                           Option.equal String.equal snap.conversation_id
+                             snap.current_conversation_id
+                       | Some wanted ->
+                           Option.equal String.equal snap.conversation_id
+                             (Some wanted)) ->
                   Observed.unreported
               | Some _ | None -> m'.personal_keepers.conversation
             in

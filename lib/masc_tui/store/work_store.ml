@@ -107,6 +107,7 @@ type t = {
   harness_scroll_offset : int;
   verification_evidence :
     (string * Wire_verification.verification_evidence_bundle) Observed.t;
+  verification_evidence_target : string option;
   verification_evidence_auth_denied : bool;
   verification_summary : Wire_verification.verification_summary Observed.t;
   verification_rocq : Wire_verification.verification_rocq Observed.t;
@@ -181,6 +182,7 @@ let empty =
     harness_selected_index = Some 0;
     harness_scroll_offset = 0;
     verification_evidence = Observed.unreported;
+    verification_evidence_target = None;
     verification_evidence_auth_denied = false;
     verification_summary = Observed.unreported;
     verification_rocq = Observed.unreported;
@@ -1981,13 +1983,49 @@ let apply_verification_evidence ~observed_at ~verification_id bundle t =
       Observed.settle
         (Observed.answer ~observed_at (verification_id, bundle))
         t.verification_evidence;
+    verification_evidence_target = Some verification_id;
     verification_evidence_auth_denied = false;
   }
 
-let mark_verification_evidence_denied ~at ~reason t =
+let select_verification_evidence ~verification_id t =
+  let same_target =
+    match t.verification_evidence_target with
+    | Some vid -> String.equal vid verification_id
+    | None -> (
+        match Observed.to_option t.verification_evidence with
+        | Some (vid, _) -> String.equal vid verification_id
+        | None -> false)
+  in
+  if same_target then t
+  else
+    {
+      t with
+      verification_evidence = Observed.unreported;
+      verification_evidence_target = Some verification_id;
+    }
+
+let reserve_verification_evidence ~verification_id ~read t =
+  let base =
+    match t.verification_evidence_target, Observed.to_option t.verification_evidence with
+    | Some vid, _ when String.equal vid verification_id -> t.verification_evidence
+    | None, Some (vid, _) when String.equal vid verification_id ->
+        t.verification_evidence
+    | Some _, _ | None, Some _ | None, None -> Observed.unreported
+  in
+  {
+    t with
+    verification_evidence = Observed.reserve read base;
+    verification_evidence_target = Some verification_id;
+  }
+
+let mark_verification_evidence_denied ?verification_id ~at ~reason t =
   {
     t with
     verification_evidence = Observed.failed ~reason ~retryable:false ~at;
+    verification_evidence_target =
+      (match verification_id with
+      | Some _ as vid -> vid
+      | None -> t.verification_evidence_target);
     verification_evidence_auth_denied = true;
   }
 

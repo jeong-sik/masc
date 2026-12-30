@@ -117,6 +117,7 @@ type t = {
   harness_scroll_offset : int;
   verification_evidence :
     (string * Wire_verification.verification_evidence_bundle) Observed.t;
+  verification_evidence_target : string option;
   verification_evidence_auth_denied : bool;
   verification_summary : Wire_verification.verification_summary Observed.t;
   verification_rocq : Wire_verification.verification_rocq Observed.t;
@@ -469,8 +470,16 @@ val apply_verification_evidence :
   Wire_verification.verification_evidence_bundle ->
   t ->
   t
+val select_verification_evidence : verification_id:string -> t -> t
+(** Reset [verification_evidence] when opening a different verification
+    inspector so another verification's non-retryable failure or cached value
+    does not block or mask this verification's fetch. *)
+val reserve_verification_evidence :
+  verification_id:string -> read:Observed.read -> t -> t
+(** Record an in-flight verification evidence GET for [verification_id],
+    dropping a cached value belonging to a different verification first. *)
 val mark_verification_evidence_denied :
-  at:Clock.Mono.t -> reason:string -> t -> t
+  ?verification_id:string -> at:Clock.Mono.t -> reason:string -> t -> t
 val apply_verification_summary :
   observed_at:Clock.Mono.t -> Wire_verification.verification_summary -> t -> t
 val apply_verification_rocq :

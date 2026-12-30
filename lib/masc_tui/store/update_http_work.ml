@@ -574,8 +574,8 @@ let verification_evidence ~now
             (m, [])
           else
             let work =
-              Work_store.mark_verification_evidence_denied ~at:now
-                ~reason:(Msg.http_error_detail err) m.work
+              Work_store.mark_verification_evidence_denied ~verification_id
+                ~at:now ~reason:(Msg.http_error_detail err) m.work
             in
             ({ m with work }, [])
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
@@ -586,10 +586,16 @@ let verification_evidence ~now
               ~fail:
                 (fun { settle_failed_read } ->
                   (on_work (fun (x : Work_store.t) ->
+                     let held =
+                       match Observed.to_option x.verification_evidence with
+                       | Some (vid, _) when not (String.equal vid verification_id) ->
+                           Observed.unreported
+                       | Some _ | None -> x.verification_evidence
+                     in
                      {
                        x with
-                       verification_evidence =
-                         settle_failed_read x.verification_evidence;
+                       verification_evidence = settle_failed_read held;
+                       verification_evidence_target = Some verification_id;
                      })))
               ~source:Health.Source_client_http ~ko:"검증 증거 조회"
               ~en:"Verification evidence fetch" err m)

@@ -193,6 +193,10 @@ val finish_board_upload :
   upload_id:int -> (Wire_attachment.t, string) result ->
   board_attachments -> board_attachments option
 (** A result belongs to its open form only while this upload is pending. *)
+val clear_pending_board_uploads : board_attachments -> board_attachments * int
+(** Drop pending board upload IDs whose replies belonged to a closed epoch
+    while keeping already attached [files]. Returns the updated attachments and
+    the number of pending uploads cleared. *)
 
 val popup_choice : context:popup_context -> t -> string option
 (** The trigger explicitly chosen in this context, if any. *)

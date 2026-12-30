@@ -927,13 +927,33 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         return_overlay = close_dialog_of_old_process after.nav.return_overlay;
       }
     in
-    let inline_modal =
-      Option.bind after.inline_modal
-        (fun (modal : Model.inline_modal_state) ->
+    let inline_modal, board_uploads_interrupted =
+      match after.inline_modal with
+      | None -> (None, false)
+      | Some (modal : Model.inline_modal_state) -> (
           let overlay = Some (Nav.Inline_action modal.kind) in
-          Option.map
-            (fun _ -> { modal with submitting = false; note_prefill_id = None })
-            (close_dialog_of_old_process overlay))
+          match close_dialog_of_old_process overlay with
+          | None -> (None, false)
+          | Some _ ->
+              let board_draft, dropped =
+                match modal.board_draft with
+                | Model.Workspace_post files ->
+                    let cleared, n = Drafts.clear_pending_board_uploads files in
+                    (Model.Workspace_post cleared, n)
+                | Model.Attachment_conflict files ->
+                    let cleared, n = Drafts.clear_pending_board_uploads files in
+                    (Model.Attachment_conflict cleared, n)
+                | Model.Direct_draft | Model.Direct_review _ ->
+                    (modal.board_draft, 0)
+              in
+              ( Some
+                  {
+                    modal with
+                    submitting = false;
+                    note_prefill_id = None;
+                    board_draft;
+                  }
+              , dropped > 0 ))
     in
     let ask_modal =
       Option.bind after.ask_modal (fun (modal : Model.ask_modal) ->
@@ -1038,11 +1058,20 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
       |> Armed_actions.disarm_keeper_stop
       |> Update_models.lost
     in
-    if outcome_unknown then
+    let next =
+      if outcome_unknown then
+        Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make
+             ~ko:"개인 Keeper 요청의 결과를 확인하지 못했습니다. 세션을 다시 확인한 뒤 대화를 확인하세요."
+             ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting.")
+          next
+      else next
+    in
+    if board_uploads_interrupted then
       Model.with_toast ~now ~level:Model.Toast_warning
         (Say.make
-           ~ko:"개인 Keeper 요청의 결과를 확인하지 못했습니다. 세션을 다시 확인한 뒤 대화를 확인하세요."
-           ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting.")
+           ~ko:"연결이 갱신되어 진행 중이던 게시판 첨부 업로드를 취소했습니다. 필요하면 다시 첨부하세요."
+           ~en:"Session reconnected while a board attachment upload was in progress. Re-attach if needed.")
         next
     else next
 
@@ -1305,6 +1334,80 @@ let reserve_first_reads ~now (m : Model.t) cmds =
          | Cmd.Get_keeper_memory_os_internals { keeper } ->
              memory (Memory.memory_os_internals_for ~keeper)
                (Memory.set_memory_os_internals ~keeper)
+         | Cmd.Get_keeper_memory_journal { keeper; _ } ->
+             let active_keeper =
+               match Model.selected_keeper_name m with
+               | Some _ as name -> name
+               | None -> m.knowledge.memory_diff_keeper
+             in
+             if Option.fold ~none:true ~some:(String.equal keeper) active_keeper then
+               let base =
+                 match Observed.to_option m.knowledge.keeper_memory_journal with
+                 | Some (k, _) when not (String.equal k keeper) -> Observed.unreported
+                 | Some _ | None -> m.knowledge.keeper_memory_journal
+               in
+               {
+                 m with
+                 knowledge =
+                   { m.knowledge with keeper_memory_journal = Observed.reserve read base };
+               }
+             else m
+         | Cmd.Get_keeper_memory_health { keeper = None } ->
+             wait m.knowledge.keeper_memory_health (fun keeper_memory_health ->
+                 { m with knowledge = { m.knowledge with keeper_memory_health } })
+         | Cmd.Get_keeper_memory_health { keeper = Some keeper } ->
+             let active_keeper =
+               match Model.selected_keeper_name m with
+               | Some _ as name -> name
+               | None -> m.knowledge.memory_diff_keeper
+             in
+             if Option.fold ~none:true ~some:(String.equal keeper) active_keeper then
+               let base =
+                 match Observed.to_option m.knowledge.memory_health_keeper with
+                 | Some (k, _) when not (String.equal k keeper) -> Observed.unreported
+                 | Some _ | None -> m.knowledge.memory_health_keeper
+               in
+               {
+                 m with
+                 knowledge =
+                   { m.knowledge with memory_health_keeper = Observed.reserve read base };
+               }
+             else m
+         | Cmd.Get_keeper_runtime_trace { keeper; _ } ->
+             if
+               Option.fold ~none:true ~some:(String.equal keeper)
+                 (Model.selected_keeper_name m)
+             then
+               { m with infra = Infra_store.reserve_runtime_trace ~keeper ~read m.infra }
+             else m
+         | Cmd.Get_verification_evidence { verification_id; _ } ->
+             let matches_inspector =
+               match Model.active_inspector m with
+               | Some (Nav.Verification_inspector vid) ->
+                   String.equal vid verification_id
+               | Some
+                   ( Nav.Tool_inspector _
+                   | Nav.Skill_inspector _
+                   | Nav.Exact_run_inspector _
+                   | Nav.File_inspector _ )
+               | None ->
+                   false
+             in
+             if matches_inspector then
+               {
+                 m with
+                 work =
+                   Work_store.reserve_verification_evidence ~verification_id ~read
+                     m.work;
+               }
+             else m
+         | Cmd.Get_auth_keeper_conversation { keeper_id; conversation_id } ->
+             {
+               m with
+               personal_keepers =
+                 Personal_keepers_store.reserve_conversation ~keeper_id
+                   ~conversation_id ~read m.personal_keepers;
+             }
          | Cmd.Get_config_schema target
            when Config_store.equal_config_target target m.config.target ->
              wait m.config.schema (fun schema ->

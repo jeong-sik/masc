@@ -195,6 +195,8 @@ let apply_keepers ~observed_at (rows : Wire_personal_keepers.personal_keeper lis
     own_keeper_forbidden = None;
     selected_keeper_idx = next_idx;
     selected_keeper_id = next_id;
+    conversation =
+      if keeper_changed then Observed.unreported else t.conversation;
     requested_conversation_id =
       if keeper_changed then None else t.requested_conversation_id;
     conversation_forbidden =
@@ -234,6 +236,21 @@ let apply_conversation ~observed_at ~keeper_id
       | Some _ | None -> None);
   }
 
+let reserve_conversation ~keeper_id ~conversation_id ~read t =
+  let matches_selection =
+    Option.equal String.equal (selected_keeper_id t) (Some keeper_id)
+    && Option.equal String.equal t.requested_conversation_id conversation_id
+  in
+  if not matches_selection then t
+  else
+    let base =
+      match Observed.to_option t.conversation with
+      | Some (ckid, _) when not (String.equal ckid keeper_id) ->
+          Observed.unreported
+      | Some _ | None -> t.conversation
+    in
+    { t with conversation = Observed.reserve read base }
+
 let mark_own_keeper_forbidden ~at ~reason t =
   {
     t with
@@ -270,6 +287,7 @@ let select_keeper_by_id kid t =
     t with
     selected_keeper_idx = next_idx;
     selected_keeper_id = Some kid;
+    conversation = if changed then Observed.unreported else t.conversation;
     requested_conversation_id =
       if changed then None else t.requested_conversation_id;
     selected_conv_idx = if changed then 0 else t.selected_conv_idx;
@@ -332,14 +350,71 @@ let select_conversation_by_delta ~delta t =
 let set_requested_conversation cid t =
   { t with requested_conversation_id = cid; transcript_scroll = 0 }
 
-let wrapped_line_count ~avail text =
-  let avail = Int.max 8 avail in
-  let lines = String.split_on_char '\n' text in
-  List.fold_left
-    (fun acc line ->
-      let w = Masc_tui_term.Grapheme.display_width line in
-      acc + Int.max 1 ((w + avail - 1) / avail))
-    0 lines
+let wrap_transcript_text ~width ~prefix ~cont_prefix text =
+  let module G = Masc_tui_term.Grapheme in
+  let clean = Chat_secrets.scrub_secrets_in_text text in
+  let max_w = Int.max 12 width in
+  let prefix = G.sanitize_controls prefix in
+  let cont_prefix = G.sanitize_controls cont_prefix in
+  let first_avail = Int.max 8 (max_w - G.display_width prefix) in
+  let cont_avail = Int.max 8 (max_w - G.display_width cont_prefix) in
+  let sanitize_line raw =
+    String.map (function '\r' | '\t' -> ' ' | c -> c) raw
+    |> G.sanitize_controls
+  in
+  let wrap_first_line sanitized =
+    if G.display_width sanitized <= first_avail then [ prefix ^ sanitized ]
+    else
+      let used_w = ref 0 in
+      let cut = ref 0 in
+      let stopped = ref false in
+      G.iter_sanitized_clusters sanitized
+        (fun ~start_offset:_ ~end_offset ~cell_width ->
+          if not !stopped then
+            if !cut > 0 && !used_w + cell_width > first_avail then
+              stopped := true
+            else begin
+              used_w := !used_w + cell_width;
+              cut := end_offset
+            end);
+      let len = String.length sanitized in
+      let head = String.sub sanitized 0 !cut in
+      if !cut >= len then [ prefix ^ head ]
+      else
+        let rest = String.sub sanitized !cut (len - !cut) in
+        (prefix ^ head)
+        :: List.map (fun s -> cont_prefix ^ s) (G.wrap_line ~width:cont_avail rest)
+  in
+  let wrap_cont_line sanitized =
+    List.map (fun s -> cont_prefix ^ s) (G.wrap_line ~width:cont_avail sanitized)
+  in
+  let lines = String.split_on_char '\n' clean in
+  let acc, _ =
+    List.fold_left
+      (fun (acc, is_first) raw ->
+        let sanitized = sanitize_line raw in
+        let wrapped =
+          if is_first then wrap_first_line sanitized
+          else wrap_cont_line sanitized
+        in
+        (List.rev_append wrapped acc, false))
+      ([], true) lines
+  in
+  List.rev acc
+
+let keeper_list_window ~total ~avail ~selected =
+  if total <= 0 || avail <= 0 then (0, 0)
+  else
+    let budget =
+      if total <= avail then total
+      else if avail >= 5 then avail - 3
+      else avail
+    in
+    let start, _ =
+      Masc_tui_ui.Table.compute_viewport ~total_rows:total
+        ~viewport_rows:(Int.max 1 budget) ~scroll:0 ~selected:(Some selected)
+    in
+    (start, Int.min budget (Int.max 0 (total - start)))
 
 let max_transcript_scroll ~pane_w ~pane_h t =
   let inner_w = Int.max 0 (pane_w - 2) in
@@ -372,8 +447,19 @@ let max_transcript_scroll ~pane_w ~pane_h t =
     + (if matches_sel t.turn_in_flight then 1 else 0)
     + if matches_sel t.last_turn_error then 1 else 0
   in
-  (* Header line (Keeper/Runtime) + conv list + Turns hairline + banners. *)
-  let used_top = 1 + conv_rows + 1 + banner_rows in
+  (* Header line (Keeper/Runtime) + banners + conv list & Turns hairline (or
+     status row when no snapshot is loaded for this Keeper). *)
+  let used_top =
+    match snap_opt with
+    | Some _ -> 1 + conv_rows + 1 + banner_rows
+    | None ->
+        let status_rows =
+          match t.conversation with
+          | Observed.Loading _ | Observed.Failed _ -> 1
+          | Observed.Value _ | Observed.Absent | Observed.Unreported -> 0
+        in
+        1 + banner_rows + status_rows
+  in
   let avail = Int.max 1 (inner_h - footer_h - used_top) in
   let total_lines =
     let snap_lines =
@@ -385,13 +471,17 @@ let max_transcript_scroll ~pane_w ~pane_h t =
             List.fold_left
               (fun acc (turn : Wire_personal_keepers.conversation_turn) ->
                 let user_lines =
-                  wrapped_line_count ~avail:(Int.max 8 (cw - 5)) turn.message
+                  List.length
+                    (wrap_transcript_text ~width:cw ~prefix:"You: "
+                       ~cont_prefix:"     " turn.message)
                 in
                 let reply_lines =
                   match turn.outcome with
                   | Wire_personal_keepers.Turn_answered { text; model; _ } ->
-                      let pfx_w = String.length model + 10 in
-                      wrapped_line_count ~avail:(Int.max 8 (cw - pfx_w)) text
+                      List.length
+                        (wrap_transcript_text ~width:cw
+                           ~prefix:(Printf.sprintf "Keeper (%s): " model)
+                           ~cont_prefix:"  " text)
                   | Wire_personal_keepers.Turn_failed _
                   | Wire_personal_keepers.Turn_unrecorded _ ->
                       1
@@ -403,10 +493,14 @@ let max_transcript_scroll ~pane_w ~pane_h t =
       List.fold_left
         (fun acc (ep : ephemeral_turn) ->
           let user_lines =
-            wrapped_line_count ~avail:(Int.max 8 (cw - 5)) ep.message
+            List.length
+              (wrap_transcript_text ~width:cw ~prefix:"You: "
+                 ~cont_prefix:"     " ep.message)
           in
           let ans_lines =
-            wrapped_line_count ~avail:(Int.max 8 (cw - 2)) ep.answer.text
+            List.length
+              (wrap_transcript_text ~width:cw ~prefix:"  " ~cont_prefix:"  "
+                 ep.answer.text)
           in
           acc + user_lines + 1 + ans_lines + 1)
         0 ephemeral

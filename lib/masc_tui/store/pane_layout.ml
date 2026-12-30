@@ -399,6 +399,26 @@ let split_v_ratio ~(gap : int) (r : Rect.t) (ratio : float) : Rect.t * Rect.t =
   ( Rect.make ~x:r.x ~y:r.y ~w:r.w ~h:th
   , Rect.make ~x:r.x ~y:(r.y + th + gap) ~w:r.w ~h:bh )
 
+let personal_keepers_panes ~(bp : Model.breakpoint) (rect : Rect.t) =
+  if Rect.is_empty rect then (Rect.empty, Rect.empty)
+  else if rect.w >= 88 then
+    let gap =
+      match bp with
+      | Model.Wide -> 2
+      | Model.Standard | Model.Compact | Model.Micro -> 1
+    in
+    let avail = max 0 (rect.w - gap) in
+    let lw = max 28 (min (avail - 36) (avail * 36 / 100)) in
+    let lw = max 0 (min avail lw) in
+    let rw = max 0 (avail - lw) in
+    ( Rect.make ~x:rect.x ~y:rect.y ~w:lw ~h:rect.h
+    , Rect.make ~x:(rect.x + lw + gap) ~y:rect.y ~w:rw ~h:rect.h )
+  else
+    let top_h = min rect.h (max 6 (rect.h * 42 / 100)) in
+    let bot_h = max 0 (rect.h - top_h) in
+    ( Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:top_h
+    , Rect.make ~x:rect.x ~y:(rect.y + top_h) ~w:rect.w ~h:bot_h )
+
 let pane_rects m =
   let br = body_rect m in
   let gap_h = match m.Model.breakpoint with Model.Wide -> 2 | Model.Standard | Model.Compact | Model.Micro -> 1 in
@@ -471,7 +491,7 @@ let pane_rects m =
             Knowledge_panes.in_focus_order ~bp:(layout_breakpoint m) br m
         | Nav.Keepers ->
             if Model.is_personal_keepers_mode m then
-              let l, r = split_h_ratio ~gap:gap_h br 0.36 in
+              let l, r = personal_keepers_panes ~bp:m.Model.breakpoint br in
               [ l; r ]
             else
               let left_w = Sidebar_layout.keeper_split_left_width ~total_w:br.w ~gap:gap_h m in

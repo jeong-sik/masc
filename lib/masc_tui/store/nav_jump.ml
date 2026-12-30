@@ -54,6 +54,7 @@ let sync_config_for_keeper_view (m : Model.t) =
                   sync_config_for_keeper_tab ~name
                     ~tab:m.fleet.keeper_dive_tab m.config;
                 knowledge;
+                infra = Infra_store.sync_runtime_trace_keeper ~keeper:name m.infra;
               }
           | Nav.Keepers, None ->
               {
@@ -274,7 +275,9 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
       keeper_context;
       config;
       knowledge;
-      infra = { m.infra with show_raw_json = false };
+      infra =
+        Infra_store.sync_runtime_trace_keeper ~keeper:name
+          { m.infra with show_raw_json = false };
       runtime = { m.runtime with pending_addon_decl_path = None };
       inline_modal = None;
       ask_modal = (if keep_ask then m.ask_modal else None);

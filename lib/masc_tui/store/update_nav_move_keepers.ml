@@ -207,41 +207,91 @@ let move_identity ~delta ~embedded ~name (m : Model.t) (dir : Keymap.move_dir) =
   in
   ({ m with keeper_context }, [])
 
-let move_memory ~delta ~embedded ~name ~viewport_rows (m : Model.t) =
-  if
-    not
-      (Knowledge_state.equal_keeper_memory_subview
-         m.knowledge.keeper_memory_subview
-         Knowledge_state.Kmem_diff_flow)
-  then
-    let max_scroll =
-      Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded m ~name
-        ~tab:Nav.Keeper_memory
-    in
-    let knowledge =
-      match m.knowledge.keeper_memory_subview with
-      | Knowledge_state.Kmem_facts_tree -> (
-          match Knowledge_memory_store.memory_facts_for_keeper ~keeper:name m.knowledge
-          with
-          | Some facts ->
-              let cnt = List.length (Memory_diagram_open.keeper_facts_categories facts) in
-              Knowledge_memory_store.move_facts_selection ~count:cnt ~delta m.knowledge
-          | None -> m.knowledge)
-      | Knowledge_state.Kmem_diff_flow
-      | Knowledge_state.Kmem_health
-      | Knowledge_state.Kmem_journal ->
-          m.knowledge
-    in
+let move_facts_tree ~delta ~embedded ~name (m : Model.t) (dir : Keymap.move_dir) =
+  let content_w, content_h =
+    Chat_transcript.keeper_content_rect_size ~embedded ~model:m
+  in
+  let subbar_h = if content_h >= 4 then 1 else 0 in
+  let body_h = max 1 (content_h - subbar_h) in
+  let pad_x = Pane_layout.card_pad_x m ~width:content_w in
+  let inner_w = max 1 (content_w - (2 * pad_x)) in
+  let lines_of knowledge =
+    Memory_detail_lines.keeper_memory_subview_lines ~width:inner_w ~name knowledge
+  in
+  let scroll_only () =
+    let total = List.length (lines_of m.knowledge) in
+    let max_scroll = max 0 (total - body_h) in
     let keeper_detail_scroll_offset =
-      Store_scroll.clamp_scroll ~max_scroll (m.nav.keeper_detail_scroll_offset + delta)
+      Store_scroll.clamp_scroll ~max_scroll
+        (m.nav.keeper_detail_scroll_offset + delta)
     in
-    ( {
-        m with
-        nav = { m.nav with keeper_detail_scroll_offset };
-        knowledge;
-      }
-    , [] )
-  else
+    ({ m with nav = { m.nav with keeper_detail_scroll_offset } }, [])
+  in
+  match dir with
+  | Keymap.Page_up | Keymap.Page_down | Keymap.Left | Keymap.Right ->
+      scroll_only ()
+  | Keymap.Up | Keymap.Down | Keymap.Home | Keymap.End -> (
+      match Knowledge_memory_store.memory_facts_for_keeper ~keeper:name m.knowledge with
+      | None -> scroll_only ()
+      | Some facts ->
+          let cnt = List.length (Memory_diagram_open.keeper_facts_categories facts) in
+          if cnt <= 0 then scroll_only ()
+          else
+            let knowledge =
+              Knowledge_memory_store.move_facts_selection ~count:cnt ~delta m.knowledge
+            in
+            let lines = lines_of knowledge in
+            let total_rows = List.length lines in
+            let selected_line =
+              List.find_index
+                (fun (ln : Detail_text.styled_line) ->
+                  match ln.tone with
+                  | Detail_text.Line_selected -> true
+                  | Detail_text.Line_plain
+                  | Detail_text.Line_section
+                  | Detail_text.Line_ok
+                  | Detail_text.Line_warn
+                  | Detail_text.Line_error
+                  | Detail_text.Line_accent ->
+                      false)
+                lines
+            in
+            let keeper_detail_scroll_offset =
+              match dir with
+              | Keymap.Home -> 0
+              | Keymap.Up | Keymap.Down | Keymap.End
+              | Keymap.Page_up | Keymap.Page_down | Keymap.Left | Keymap.Right ->
+                  let start, _ =
+                    Masc_tui_ui.Table.compute_viewport ~total_rows
+                      ~viewport_rows:body_h
+                      ~scroll:m.nav.keeper_detail_scroll_offset
+                      ~selected:selected_line
+                  in
+                  start
+            in
+            ( {
+                m with
+                nav = { m.nav with keeper_detail_scroll_offset };
+                knowledge;
+              }
+            , [] ))
+
+let move_memory ~delta ~embedded ~name ~viewport_rows (m : Model.t)
+    (dir : Keymap.move_dir) =
+  match m.knowledge.keeper_memory_subview with
+  | Knowledge_state.Kmem_facts_tree ->
+      move_facts_tree ~delta ~embedded ~name m dir
+  | Knowledge_state.Kmem_health | Knowledge_state.Kmem_journal ->
+      let max_scroll =
+        Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded m ~name
+          ~tab:Nav.Keeper_memory
+      in
+      let keeper_detail_scroll_offset =
+        Store_scroll.clamp_scroll ~max_scroll
+          (m.nav.keeper_detail_scroll_offset + delta)
+      in
+      ({ m with nav = { m.nav with keeper_detail_scroll_offset } }, [])
+  | Knowledge_state.Kmem_diff_flow ->
     let has_matching_reading =
       match m.knowledge.memory_reading with
       | Some entry ->
@@ -355,7 +405,7 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.mov
           | Nav.Keeper_identity ->
               move_identity ~delta ~embedded ~name m dir
           | Nav.Keeper_memory ->
-              move_memory ~delta ~embedded ~name ~viewport_rows m
+              move_memory ~delta ~embedded ~name ~viewport_rows m dir
           | Nav.Keeper_work_sandbox ->
               let max_scroll =
                 Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded m ~name

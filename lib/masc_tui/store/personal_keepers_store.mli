@@ -74,6 +74,15 @@ val apply_conversation :
   Wire_personal_keepers.conversation_snapshot ->
   t ->
   t
+val reserve_conversation :
+  keeper_id:string ->
+  conversation_id:string option ->
+  read:Observed.read ->
+  t ->
+  t
+(** Record an in-flight conversation GET for [(keeper_id, conversation_id)]
+    when it matches the current selection. Preserves a cached snapshot for the
+    same Keeper while transitioning failed/empty slots to {!Observed.Loading}. *)
 
 val mark_own_keeper_forbidden : at:Clock.Mono.t -> reason:string -> t -> t
 val mark_conversation_forbidden : at:Clock.Mono.t -> reason:string -> t -> t
@@ -88,6 +97,14 @@ val select_keeper_by_id : string -> t -> t
 val move_keeper_selection : delta:int -> t -> t
 val select_conversation_by_delta : delta:int -> t -> t * conv_fetch_target
 val set_requested_conversation : string option -> t -> t
+val wrap_transcript_text :
+  width:int -> prefix:string -> cont_prefix:string -> string -> string list
+(** Scrub secrets, strip control/escape sequences once, and wrap text on UAX #29
+    grapheme boundaries with [prefix] on the first row and [cont_prefix] on
+    continuation rows. Shared by transcript rendering and scroll bounds. *)
+val keeper_list_window : total:int -> avail:int -> selected:int -> int * int
+(** Compute [(start_idx, visible_count)] keeping [selected] in view when drawing
+    [total] personal Keepers in [avail] rows. *)
 val max_transcript_scroll : pane_w:int -> pane_h:int -> t -> int
 val scroll_transcript : ?max_scroll:int -> delta:int -> t -> t
 

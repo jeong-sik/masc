@@ -7,6 +7,10 @@
       read the attachment): starts an edit of a workbook that {!opens_for_editing}
       and returns its [ticket], the [editor] and the signed [configuration] to
       open it with.
+    - [POST /api/v1/office-editor/trials/<sha256>] (as for [edits]): has the
+      editor save that workbook with nothing changed and tells what it lost, as
+      [{ "features": [{ "feature", "had", "lost", "examples" }], "gone": [...] }]
+      ({!Document_renderer.workbook_losses}).
     - [GET /api/v1/office-editor/saves/<ticket>] ([CanReadState]):
       {!Office_edit_saves.t} as [{ "being_edited": <bool>, "closings": <int>,
       "saves": [...] }]. A save has the fields of {!Office_edit_saves.save_fields},
@@ -14,10 +18,14 @@
       shown.
     - [GET /api/v1/office-editor/documents/<ticket>]: the workbook, for the
       editor's server alone.
+    - [GET /api/v1/office-editor/trials/<name>.docbuilder] and [<name>.xlsx]: the
+      script and the workbook of a trial that runs now, for the editor's server.
     - [POST /api/v1/office-editor/saves/<ticket>]: what the editor's server says
       about the edit. A save becomes a new attachment; the original stays.
 
-    The last two check that server's signature themselves. *)
+    The last three check that server's signature themselves. It does not sign its
+    request for the workbook of a trial; the secret name in that address stands
+    for the signature ({!Office_editor.Trial}). *)
 
 type connected =
   { editor : Public_base_url.t

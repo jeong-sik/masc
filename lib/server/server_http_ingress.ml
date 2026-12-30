@@ -235,7 +235,9 @@ let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
 let is_office_editor_allowed_request (request : Httpun.Request.t) =
   let by_ticket prefix = Option.is_some (Office_editor.ticket_at ~prefix request.target) in
   match request.meth with
-  | `GET -> by_ticket Office_editor.documents_prefix
+  | `GET ->
+    by_ticket Office_editor.documents_prefix
+    || Option.is_some (Office_editor.Trial.file_at request.target)
   | `POST -> by_ticket Office_editor.saves_prefix
   | `HEAD | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other _ -> false
 ;;

@@ -454,6 +454,12 @@ alone. With browser storage disabled the setting lasts for the page visit.
 If **Unmute Audio** appears below the listening controls, tap it to retry
 playback.
 
+With **Automatic** or **YouTube**, an untuned visible page can prepare
+the YouTube script when the current track names a YouTube video. A
+spoken introduction, station audio and the upcoming playlist do not
+start that request. The player can still load a service when playback
+needs it.
+
 The YouTube player sits below the listening controls. It can start automatically
 when the tab is visible and more than half the player is in view. In the
 background, the receiver can go straight to another connected copy or a

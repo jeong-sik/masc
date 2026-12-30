@@ -3081,6 +3081,39 @@ let test_a_file_in_an_answer_is_a_stored_file () = with_fixture (fun env _ confi
   detach config id;
   await_phase clock config id "detached")
 
+(* A worker can say that a picture is for the Keeper alone, as what it saw of a
+   screen is. It is stored and named to the Keeper like any other. The files
+   that the reply hands over leave it out. *)
+let test_a_picture_for_the_keeper_is_no_file_of_the_reply () = with_fixture (fun env _ config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  let keeper_name = "fixture-keeper" in
+  let id = attach_exporting config dir "picture-answer" ["fixture_pictures"] in
+  let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
+  await clock (fun () -> match exports () with [_] -> true | _ -> false);
+  let picture grey audience =
+    let png = unwrap (Rgb_png.encode ~width:1 ~height:1 ~rgb:(String.make 3 grey)) in
+    `Assoc (["type", `String "image"; "mimeType", `String "image/png"; "data", `String (Base64.encode_string png)]
+      @ (match audience with
+         | [] -> []
+         | roles -> ["annotations", `Assoc ["audience", `List (List.map (fun role -> `String role) roles)]])) in
+  state.reply := Some (unwrap (Mcp_protocol.Mcp_types.tool_result_of_yojson
+    (`Assoc ["content", `List [picture 'a' []; picture 'b' ["assistant"]; picture 'c' ["user"; "assistant"]]])));
+  let execution = Keeper_lane_addon_runtime.call ~config ~keeper_name ~export:(List.hd (exports ()))
+      ~arguments:(`Assoc []) in
+  let data = match execution.data with Some data -> data | None -> fail "the answer has no data" in
+  let stored key = List.map (text key) (Yojson.Safe.Util.to_list (member "content" data)) in
+  let told = Option.value ~default:[] execution.content_blocks
+    |> List.filter_map (function Llm_provider.Types.Text text -> Some text | _ -> None) |> String.concat "\n" in
+  check bool "the Keeper can read each of them again" true
+    (List.for_all (String_util.contains_substring told) (stored "attachment_id"));
+  (match stored "artifact" with
+   | [unmarked; _for_the_keeper; for_both] ->
+       check (list string) "the reply hands over those that the user may see" [unmarked; for_both]
+         (List.map Agent_core_sha256.to_hex execution.made_attachments)
+   | _ -> fail "each picture is stored once");
+  detach config id;
+  await_phase clock config id "detached")
+
 (* The next observation of [id] is held inside the fake worker until the
    returned release runs; the number is the observe call it holds. *)
 let with_holdable_observation f =
@@ -3360,6 +3393,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "a host port still observes after a declared read" `Quick
     test_a_host_port_still_observes_after_a_declared_read;
   test_case "a file in an answer is a stored file" `Quick test_a_file_in_an_answer_is_a_stored_file;
+  test_case "a picture for the Keeper is no file of the reply" `Quick
+    test_a_picture_for_the_keeper_is_no_file_of_the_reply;
   test_case "a consumer refused during a call captures again" `Quick
     test_a_consumer_refused_during_a_call_captures_again;
   test_case "machine notices keep effect order" `Quick test_machine_notices_keep_effect_order;

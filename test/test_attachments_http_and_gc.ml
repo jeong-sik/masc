@@ -1510,26 +1510,30 @@ let test_gc_keeps_what_a_panel_question_names () =
     in
     let asked = put 31 in
     let orphan = put 32 in
-    let no_answer : Panel_types.deliberation_evidence =
-      { question = Printf.sprintf "Is ![[media:%s]] ready to publish?" (hex asked)
-      ; panel = []
-      ; judge = Error Panel_types.Timeout
-      ; judges = []
-      ; panel_usage = Panel_types.empty_usage
-      ; judge_usage = Panel_types.empty_usage
-      ; tool_trace = Panel_types.empty_tool_trace
-      ; seat_routes = []
-      }
+    let question = Printf.sprintf "Is ![[media:%s]] ready to publish?" (hex asked) in
+    let usage = Panel_types.reported_usage ~input:1 ~output:1 in
+    let evidence =
+      Panel_types.
+        { question
+        ; panel = [ Answered { model = "reader"; answer = "yes"; usage } ]
+        ; output = Returned (Panel_seat "reader")
+        ; judges = []
+        ; panel_usage = usage
+        ; judge_usage = empty_usage
+        ; tool_trace = empty_tool_trace
+        ; seat_routes = []
+        }
+    in
+    let record =
+      Panel_evidence_store.
+        { run_id = "patchbay-panel:asked"
+        ; preset = "review"
+        ; target = Patchbay_signal_target { patch_id = "p"; cable_id = "c" }
+        ; body = Run_evidence evidence
+        }
     in
     let masc_dir = Common.masc_dir_from_base_path ~base_path in
-    (match
-       Panel_evidence_store.write_terminal ~masc_dir
-         { run_id = "patchbay-panel:asked"
-         ; preset = "review"
-         ; target = Patchbay_signal_target { patch_id = "p"; cable_id = "c" }
-         ; body = Settled_evidence no_answer
-         }
-     with
+    (match Panel_evidence_store.write_terminal ~masc_dir record with
      | Ok _ -> ()
      | Error err -> Alcotest.fail err);
     match

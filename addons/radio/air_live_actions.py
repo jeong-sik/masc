@@ -55,7 +55,7 @@ from news_wire import selected_article
 from panel_mix import Backchannel
 from programme_music import Opening
 from reading_clock import ReadingEnd, SongReady
-from script_desk import Approval, panel_report
+from script_desk import Approval, checked_reference
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.air")
@@ -193,6 +193,7 @@ class AirLiveActionsMixin:
         self_review: dict | None = None,
         excerpt_id: str | None = None,
         report: dict | None = None,
+        script_source: dict | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -211,7 +212,7 @@ class AirLiveActionsMixin:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval, excerpt_id=excerpt_id,
-                self_review=self_review,
+                self_review=self_review, script_source=script_source,
                 break_note=break_note, report=report, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, panel_reply_id=panel_reply_id, request_id=request_id,
@@ -314,6 +315,7 @@ class AirLiveActionsMixin:
         self_review: dict | None = None,
         excerpt_id: str | None = None,
         report: dict | None = None,
+        script_source: dict | None = None,
         allow_station_music: bool | None = None,
         ask_guest: str | None = None,
         no_reply: bool = False,
@@ -414,7 +416,11 @@ class AirLiveActionsMixin:
 
         check_panel_turn(st, ch, ts)
         if report is not None:
-            report = panel_report(report, datetime.fromtimestamp(ts, st.tz()).date())
+            report = checked_reference(report, datetime.fromtimestamp(ts, st.tz()).date(), "published_on")
+        if script_source is not None:
+            if not actor or clean_guest or (delivery or st.script_delivery) != Delivery.SCRIPTED:
+                raise ValueError("Use script_source only on a scripted presenter line without a guest invitation")
+            script_source = checked_reference(script_source, datetime.fromtimestamp(ts, st.tz()).date(), "checked_on")
         req_row = None
         if request_id is not None:
             req_id = token(request_id)
@@ -463,6 +469,7 @@ class AirLiveActionsMixin:
                 "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
                 "thread_id": thread_id, "request_id": request_id,
                 **({"panel_report": report} if report else {}),
+                **({"script_source": script_source} if script_source else {}),
                 **({"allow_station_music": allow_station_music}
                    if track and not request_id and allow_station_music is not None else {}),
                 **({"break_note": plain(break_note, PRIVATE_NOTE_MAX)} if break_note is not None else {}),

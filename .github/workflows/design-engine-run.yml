@@ -24,10 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: macos-26, what: swift-pages }
-          - { os: macos-26, what: swift-pages-18 }
-          - { os: ubuntu-24.04, what: rn-pages }
-          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: rn-phones }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

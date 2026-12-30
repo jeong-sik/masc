@@ -944,8 +944,9 @@ instructions = "Inspect the assigned files and report the evidence."
 ```
 
 Use `network_mode = "inherit"` for tasks that need network access. On the
-dashboard, choose **제한 없음** under **인터넷 접근** in the Keeper's settings, or
-when you create the Keeper. It applies from the next turn.
+dashboard, choose **제한 없음** under **인터넷 접근** in the row of the Keeper on
+the Sandboxes screen, in the Keeper's settings, or when you create the Keeper.
+It applies from the next turn.
 
 ### One isolated Apple microVM Keeper
 

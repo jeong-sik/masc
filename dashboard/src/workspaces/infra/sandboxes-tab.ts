@@ -34,6 +34,7 @@ import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordTe
 import { normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
 import { Ago } from './repos-sections'
 import { FirecrackerWorkspaces, poolChannelLabel } from './firecracker-workspaces'
+import { useInternetAccess } from './keeper-internet-access'
 import type { WorkspaceViewProps } from './types'
 import './sandboxes.css'
 import { RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
@@ -121,6 +122,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
       const socket = socketCellWord(guest)
       const shim = shimWord(guest.shim)
       const spec = guestSpecWord(guest)
+      const network = networkWord(guest.network)
       return matchesEveryWord(filterQuery, [
         guest.keeper,
         guest.guestName,
@@ -132,6 +134,8 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
         shim.raw,
         spec.text,
         spec.raw,
+        network.text,
+        network.raw,
       ])
     })
   }, [fleet, filterQuery])
@@ -198,6 +202,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
   }
   const usesMicroVm = fleet !== null && fleet.guests.length > 0
   const measuredAt = fleet?.probe.measuredAt ?? null
+  const internet = useInternetAccess(measuredAt)
   const probeFailed = fleet !== null && fleet.probe.kind.kind === 'known' && fleet.probe.kind.code === 'error'
 
   const noneFound = filterActive ? '검색 결과 없음' : undefined
@@ -221,6 +226,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
       </header>
 
       ${problem !== null && html`<div role="alert" className="ap-error">${problem}</div>`}
+      ${internet.problem !== null && html`<div role="alert" className="ap-error">${internet.problem}</div>`}
       ${mayRead && html`<${FirecrackerWorkspaces} pools=${fleet?.pools ?? []}
         visiblePools=${filteredPools} filtering=${filterActive}
         guests=${filteredGuests} measuredAt=${measuredAt} onOpen=${openKeeperSandboxConfig}
@@ -280,14 +286,14 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           `}
           ${usesMicroVm && shimNeedsAction(fleet.shim) && html`<${ShimNotice} shim=${fleet.shim} />`}
           ${usesMicroVm && html`
-            <${MicroVmTable} guests=${filteredGuests} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
+            <${MicroVmTable} guests=${filteredGuests} access=${internet.access} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
           <${ShimsNotPlaced} items=${fleet.shimsNotPlaced} />
           ${fleet.pools.length > 0 && html`
             <${SshPoolTable} pools=${filteredPools} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
           ${fleet.docker.length > 0 && html`
-            <${DockerTable} keepers=${filteredDocker} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
+            <${DockerTable} keepers=${filteredDocker} access=${internet.access} onOpen=${openKeeperSandboxConfig} emptyText=${noneFound} />
           `}
           <${MissingList} items=${missing} />
         </div>

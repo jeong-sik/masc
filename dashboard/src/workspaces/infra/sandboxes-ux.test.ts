@@ -9,6 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-support/sandboxes-graphql'
 import { InfraWorkspace } from './index'
+import type { InternetAccess } from './keeper-internet-access'
 import type { DockerKeeper, MicroVmGuest } from './sandboxes-model'
 import { DockerTable, MicroVmTable } from './sandboxes-tables'
 import { sortByPriority, toneRank } from './sandboxes-keyboard'
@@ -180,11 +181,12 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
       { keeper: 'dk-warn', network: { kind: 'unknown', raw: 'bridge' } },
       { keeper: 'dk-ok-2', network: { kind: 'known', code: 'inherit' } },
     ]
+    const access: InternetAccess = { choices: new Map(), choose: vi.fn() }
     render(
       html`
         <div>
-          <${MicroVmTable} guests=${guests} onOpen=${vi.fn()} />
-          <${DockerTable} keepers=${docker} onOpen=${vi.fn()} />
+          <${MicroVmTable} guests=${guests} access=${access} onOpen=${vi.fn()} />
+          <${DockerTable} keepers=${docker} access=${access} onOpen=${vi.fn()} />
         </div>
       `,
       { container },

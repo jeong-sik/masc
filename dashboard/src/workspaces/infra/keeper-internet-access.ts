@@ -1,0 +1,113 @@
+/**
+ * Infra > Sandboxes: a Keeper's internet access, changed from its row. The choice is written to the Keeper's file, as
+ * its settings do, and holds from the Keeper's next turn.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  KEEPER_NETWORK_FIELD, fetchConfigSchemaApi, patchOpForField, postConfigPatchApi,
+} from '../../api/config-schema'
+import { apiMutateV2, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core'
+import { configChoiceWord } from '../../lib/config-choice-words'
+import { isRecord } from '../../lib/type-guards'
+import { pushShellToast } from '../../shell/shell-state'
+import type { NetworkMode } from './sandboxes-model'
+
+/** A choice made here. The row shows it until a measurement that began after the save has arrived: one that was already
+ *  running may still have read the file from before it. */
+interface Choice {
+  readonly to: NetworkMode
+  readonly stage: 'saving' | 'saved' | 'measuring'
+}
+
+type Choices = ReadonlyMap<string, Choice>
+
+const NO_CHOICES: Choices = new Map()
+
+export interface InternetAccess {
+  /** The choices that the last measurement does not have yet, by Keeper. */
+  readonly choices: Choices
+  readonly choose: (keeper: string, to: NetworkMode) => void
+}
+
+/** Null when it is written, or else what went wrong. */
+async function writeInternetAccess(keeper: string, to: NetworkMode): Promise<string | null> {
+  const target = `keeper:${keeper}`
+  const file = await fetchConfigSchemaApi(target)
+  if (!file.ok) return file.error.message
+  const field = file.value.categories.flatMap(({ fields }) => fields)
+    .find(({ full_key }) => full_key === KEEPER_NETWORK_FIELD)
+  const change = field?.writable ? patchOpForField(field, to) : null
+  if (change === null) return '이 Keeper의 설정 파일에서는 바꿀 수 없습니다.'
+  const written = await postConfigPatchApi({
+    target, expectedSha256: file.value.file_sha256, dryRun: false, changes: [change],
+  })
+  return written.ok ? null : written.error.message
+}
+
+export function useInternetAccess(measuredAt: number | null): {
+  readonly access: InternetAccess
+  readonly problem: string | null
+} {
+  const epoch = sessionEpoch.value
+  const [choices, setChoices] = useState(NO_CHOICES)
+  const [problem, setProblem] = useState<string | null>(null)
+  const latest = useRef(NO_CHOICES)
+
+  const put = useCallback((next: Choices) => {
+    latest.current = next
+    setChoices(next)
+  }, [])
+  const set = useCallback((keeper: string, choice: Choice | undefined) => {
+    const next = new Map(latest.current)
+    if (choice) next.set(keeper, choice)
+    else next.delete(keeper)
+    put(next)
+  }, [put])
+
+  /** Has the server measure what was saved so far. It starts nothing while a measurement runs. */
+  const measure = useCallback(async () => {
+    const asked = [...latest.current].filter(([, { stage }]) => stage === 'saved')
+    if (asked.length === 0) return
+    const mine = currentSessionEpoch()
+    const answer = await apiMutateV2<unknown>('POST', '/api/v1/infra/sandboxes/probe', {})
+    if (!isEpochCurrent(mine) || !answer.ok || !isRecord(answer.value) || answer.value.refresh_started !== true) return
+    for (const [keeper, choice] of asked) {
+      if (latest.current.get(keeper) === choice) set(keeper, { ...choice, stage: 'measuring' })
+    }
+  }, [set])
+
+  useEffect(() => {
+    put(NO_CHOICES)
+    setProblem(null)
+  }, [epoch, put])
+
+  // A new measurement is here.
+  useEffect(() => {
+    const kept = [...latest.current].filter(([, { stage }]) => stage !== 'measuring')
+    if (kept.length < latest.current.size) put(new Map(kept))
+    void measure()
+  }, [measuredAt, measure, put])
+
+  const choose = useCallback((keeper: string, to: NetworkMode) => {
+    const before = latest.current.get(keeper)
+    if (before?.stage === 'saving') return
+    const mine = currentSessionEpoch()
+    set(keeper, { to, stage: 'saving' })
+    setProblem(null)
+    void (async () => {
+      const trouble = await writeInternetAccess(keeper, to)
+      if (!isEpochCurrent(mine)) return
+      if (trouble !== null) {
+        set(keeper, before)
+        setProblem(`${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${trouble}`)
+        return
+      }
+      set(keeper, { to, stage: 'saved' })
+      pushShellToast(`${keeper}의 인터넷 접근: ${configChoiceWord(KEEPER_NETWORK_FIELD, to)}. 다음 턴부터 적용됩니다.`, 'success')
+      await measure()
+    })()
+  }, [measure, set])
+
+  return { access: useMemo(() => ({ choices, choose }), [choices, choose]), problem }
+}

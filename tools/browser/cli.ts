@@ -25,7 +25,8 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { home: { type: 'string' }, browser: { type: 'string' }, headless: { type: 'boolean' }, eval: { type: 'string', short: 'e' }, version: { type: 'boolean' } },
 })
-const place = home(values.home ?? (platform() === 'darwin' ? join(homedir(), 'Library/Application Support/masc-browser') : join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local/state'), 'masc-browser')))
+// The server passes these variables on (lib/browser_addon_environment.ml), so a login from a shell finds the profile that the Keepers use.
+const place = home(values.home ?? (platform() === 'darwin' ? join(homedir(), 'Library/Application Support/masc-browser') : join(process.env['XDG_DATA_HOME'] || join(homedir(), '.local/share'), 'masc-browser')))
 const shared = ['--home', place.folder, ...(values.browser === undefined ? [] : ['--browser', values.browser]), ...(values.headless ? ['--headless'] : [])]
 const host = [fileURLToPath(import.meta.url), ...shared, 'host']
 

@@ -413,8 +413,3 @@ val resolve_output : deliberation_evidence -> (resolved_output, string) result
 (** Look up the selected answers or the exact failed step. An ambiguous
     reference or an inconsistent result is a record error. A model failure
     is a valid observation whose private details must stay in the store. *)
-
-(** 앞 심판의 종합을 meta 심판 프롬프트에 실을 lossless 텍스트로 렌더한다.
-    [judge_synthesis]의 7필드 + 닫힌 합 [decision]을 모두 보존한다(resolved_answer 한 줄로
-    collapse하지 않음 — CLAUDE.md 워크어라운드 #2 회피). 빈 리스트는 "(none)". 순수. *)
-val render_prior_synthesis : judge_synthesis -> string

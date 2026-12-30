@@ -1696,7 +1696,8 @@ it('brings back a tie and a louder note that were undone before a save', async (
   await press('apply', 'save')
   pointer('pointerdown', 68, 150)
   pointer('pointerup', 68, 150)
-  await press('tie', 'undo', 'undo', 'save')
+  field('editTools').querySelector<HTMLButtonElement>('[data-edit=hold]')!.click()
+  await press('undo', 'undo', 'save')
   await press('redo', 'redo', 'save')
   expect(kept.open().tracks[0]!.notes).toEqual([
     expect.objectContaining({ tick: 0, duration: 480, velocity: 90 }), expect.objectContaining({ tick: 960, duration: 240, velocity: 120 })])

@@ -16,6 +16,8 @@ export function scoreEditBar(host, actions) {
   host.innerHTML = `
     <output data-edit="scope" aria-label="고른 자리"></output>
     <span data-edit="hint">음을 누르면 길이와 높이를, 빈 곳이나 마디 번호를 누르면 마디를 여기서 바꿉니다.</span>
+    <span data-edit="original">원본 연주는 그대로 두고 사본에서 고칩니다.</span>
+    <button data-tool="convert" title="모든 트랙의 MIDI 연주를 새 곡으로 열고 원본을 남깁니다">편집용 MIDI 사본 만들기</button>
     <div class="ms-group" data-edit="notes" role="group" aria-label="고른 음">
       <button data-edit="shorter" title="길이를 절반으로 ( [ )">짧게</button>
       <button data-edit="longer" title="길이를 두 배로 ( ] ) · 음 끝을 끌어도 됩니다">길게</button>
@@ -24,18 +26,13 @@ export function scoreEditBar(host, actions) {
       <button data-edit="rest" title="음을 쉼표로 바꿉니다 (R)">쉼표</button>
       <button data-edit="down" title="반음 내리기 (↓)">반음 ↓</button>
       <button data-edit="up" title="반음 올리기 (↑)">반음 ↑</button>
-    </div>
-    <div class="ms-group" data-edit="clip" role="group" aria-label="복사와 붙여넣기">
-      <select data-edit="tracks" aria-label="복사할 트랙"><option value="">이 트랙</option><option value="every">모든 트랙</option></select>
-      <button data-edit="copy" title="복사 (⌘C·Ctrl+C)">복사</button>
-      <button data-edit="cut" title="잘라내기 (⌘X·Ctrl+X)">잘라내기</button>
-      <button data-edit="paste" title="고른 마디부터 덮어씁니다. 다른 트랙을 고르고 누르면 그 트랙에 붙습니다 (⌘V·Ctrl+V)">붙여넣기</button>
-      <button data-edit="pasteBetween" title="복사한 만큼 새 마디를 앞에 넣고 붙입니다">사이에 붙여넣기</button>
+      <button data-edit="repeat" title="고른 음을 바로 뒤 박부터 한 번 더 넣습니다 (⌘D·Ctrl+D)">음 복제</button>
     </div>
     <div class="ms-group" data-edit="bars" role="group" aria-label="고른 마디">
       <button data-edit="before" title="고른 마디 수만큼 빈 마디를 앞에 넣습니다">＋ 앞에</button>
       <button data-edit="after" title="고른 마디 수만큼 빈 마디를 뒤에 넣습니다">＋ 뒤에</button>
-      <button data-tool="duplicate" title="고른 마디를 바로 뒤에 한 번 더 넣습니다 (⌘D·Ctrl+D)">한 번 더</button>
+      <button data-edit="pasteBetween" title="복사한 만큼 새 마디를 앞에 넣고 붙입니다">사이에 붙여넣기</button>
+      <button data-tool="duplicate" title="고른 마디를 바로 뒤에 한 번 더 넣습니다 (⌘D·Ctrl+D)">마디 복제</button>
       <button data-edit="remove" title="모든 트랙에서 고른 마디를 지우고 뒤를 당깁니다">마디 삭제</button>
     </div>
     <details class="ms-popover" data-edit="meterMenu">
@@ -86,10 +83,9 @@ export function scoreEditBar(host, actions) {
         <p data-edit="varyHint" role="status"></p>
       </div>
     </details>
-    <button data-edit="toBars" title="음 대신 이 음이 있는 마디를 고릅니다">마디 고치기</button>
-    <button data-edit="delete" title="고른 음 지우기 (Delete)">음 삭제</button>`
+    <button data-edit="toBars" title="음 대신 이 음이 있는 마디를 고릅니다">마디 고치기</button>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-edit]')].map(el => [el.dataset.edit, el]))
-  ui.duplicate = host.querySelector('[data-tool=duplicate]')
+  for (const name of ['duplicate', 'convert']) ui[name] = host.querySelector('[data-tool=' + name + ']')
   const menus = [ui.meterMenu, ui.signMenu, ui.keyMenu, ui.varyMenu]
   const only = kept => { for (const menu of menus) if (menu !== kept) menu.open = false }
   const close = () => only(null)
@@ -109,23 +105,20 @@ export function scoreEditBar(host, actions) {
     if (el.tagName === 'FORM') el.onsubmit = event => { event.preventDefault(); run(() => fn(event.submitter), true) }
     else el.onclick = event => run(fn, event.detail > 0)
   }
-  const everyTrack = () => !ui.tracks.hidden && ui.tracks.value === 'every'
   const count = () => state.range.lastBar - state.range.firstBar + 1
   for (const name of ['shorter', 'longer', 'dot']) on(name, () => actions.lengthen(name))
   on('hold', () => actions.command('tie'))
   on('rest', () => actions.command('rest'))
-  on('delete', () => actions.command('delete'))
+  on('repeat', actions.repeat)
   on('down', () => actions.transform('transpose', -1))
   on('up', () => actions.transform('transpose', 1))
-  on('copy', () => actions.copy(everyTrack()))
-  on('cut', () => actions.cut(everyTrack()))
-  on('paste', () => actions.paste())
-  on('pasteBetween', () => actions.paste(true))
+  on('pasteBetween', actions.pasteBetween)
   on('before', () => actions.bars({ kind: 'insert', count: count(), after: false }))
   on('after', () => actions.bars({ kind: 'insert', count: count(), after: true }))
   on('duplicate', () => actions.bars({ kind: 'duplicate' }))
   on('remove', () => actions.bars({ kind: 'delete' }))
   on('toBars', actions.editBar)
+  on('convert', actions.convert)
   ui.unit.append(...units.map(unit => new Option(String(unit), String(unit))))
   ui.meterChoices.append(...meters.map(text => {
     const button = document.createElement('button')
@@ -234,7 +227,7 @@ export function scoreEditBar(host, actions) {
     close()
   })
   host.addEventListener('focusout', event => { if (event.relatedTarget && !host.contains(event.relatedTarget)) close() })
-  return function draw(next) {
+  function draw(next) {
     if (!next || state?.song.id !== next.song.id || state?.range?.startTick !== next.range?.startTick ||
       state?.range?.endTick !== next.range?.endTick) close()
     state = next
@@ -246,15 +239,13 @@ export function scoreEditBar(host, actions) {
     writeLabel(ui.scope, notes ? '음 ' + picked.size + '개' : bars
       ? (range.firstBar === range.lastBar ? range.firstBar : range.firstBar + '–' + range.lastBar) + '마디' : '')
     updateControl(ui.scope, { hidden: !notes && !bars })
-    updateControl(ui.hint, { hidden: notes || bars })
+    updateControl(ui.hint, { hidden: notes || bars || !writable })
+    updateControl(ui.original, { hidden: writable })
+    updateControl(ui.convert, { hidden: canStructure || notes && writable })
     updateControl(ui.notes, { hidden: !notes || !writable })
-    updateControl(ui.delete, { hidden: !notes || !writable })
+    updateControl(ui.hold, { disabled: !next.canTie })
     updateControl(ui.toBars, { hidden: !notes || !range })
-    updateControl(ui.clip, { hidden: !notes && !bars })
-    updateControl(ui.tracks, { hidden: !bars || next.tracks.length < 2 })
-    updateControl(ui.cut, { hidden: !writable })
-    updateControl(ui.paste, { hidden: notes || !writable, disabled: !copied })
-    updateControl(ui.pasteBetween, { hidden: !bars || !canStructure || copied !== 'bars' })
+    updateControl(ui.pasteBetween, { hidden: copied !== 'bars' })
     updateControl(ui.bars, { hidden: !bars || !canStructure })
     updateControl(ui.meterMenu, { hidden: !bars || !canStructure })
     updateControl(ui.keyMenu, { hidden: !bars || !canStructure })
@@ -267,4 +258,12 @@ export function scoreEditBar(host, actions) {
       writeLabel(ui.signNow, key ? keyLabel(key) : '')
     }
   }
+  // From outside this row, where the meter of the song is shown.
+  function openMeter() {
+    if (ui.meterMenu.hidden) return false
+    ui.meterMenu.open = true
+    ui.beats.focus()
+    return true
+  }
+  return { draw, openMeter }
 }

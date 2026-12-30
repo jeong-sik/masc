@@ -68,6 +68,11 @@ it('picks the notes that a drag passes within one bar, and whole bars once it le
   expect(actions.selectRange).toHaveBeenCalledWith(0, 1920)
 })
 
+const press = (host, id) => {
+  host.querySelector('[data-el=paper] [data-note-id=' + id + '] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  host.querySelector('[data-el=paper]').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+}
+
 /** The whole Studio with two guitar parts of two bars. */
 async function studio(parts, bridge = {}) {
   const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
@@ -105,14 +110,14 @@ const lead = notes => ({ id: 'lead', name: 'Lead', channel: 0, program: 27, note
 const second = notes => ({ id: 'second', name: 'Second', channel: 1, program: 27, notes })
 
 it('copies a bar of one track over a bar of another track, and undoes that in one step', async () => {
-  const { field, edit, bar, choose, saved } = await studio([
+  const { field, bar, choose, saved } = await studio([
     lead([note('a', 0, 64), note('b', 960, 67)]), second([note('x', 1920, 50, 1920), note('y', 0, 52)]),
   ])
   bar(1)
-  edit('copy').click()
+  field('copyNotes').click()
   choose('Second')
   bar(2)
-  edit('paste').click()
+  field('pasteNotes').click()
   field('undo').click()
   expect(field('save').disabled).toBe(true)
   field('redo').click()
@@ -122,44 +127,92 @@ it('copies a bar of one track over a bar of another track, and undoes that in on
 })
 
 it('copies what sounds in a bar, and leaves what sounds past the bar that it goes over', async () => {
-  const { edit, bar, choose, saved } = await studio([lead([note('a', 960, 64, 1920)]), second([note('x', 960, 50, 1920)])])
+  const { field, bar, choose, saved } = await studio([lead([note('a', 960, 64, 1920)]), second([note('x', 960, 50, 1920)])])
   bar(2)
-  edit('copy').click()
+  field('copyNotes').click()
   choose('Second')
   bar(1)
-  edit('paste').click()
+  field('pasteNotes').click()
   expect((await saved()).notes).toEqual({ Lead: [[960, 64, 1920]], Second: [[0, 64, 960], [1920, 50, 960]] })
 })
 
 it('pastes every copied track or none of them', async () => {
-  const { host, field, edit, bar, choose, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)]), second([note('x', 0, 50)])])
+  const { host, field, bar, choose, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)]), second([note('x', 0, 50)])])
   bar(1)
-  edit('tracks').value = 'every'
-  edit('copy').click()
+  field('copyTracks').value = 'every'
+  field('copyNotes').click()
   choose('Second')
   host.querySelector('[data-tool=drop]').click()
   bar(2)
-  edit('paste').click()
+  field('pasteNotes').click()
   expect(field('message').textContent).toContain('Second')
   expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480], [1920, 67, 480]] })
 })
 
 it('cuts bars to rests and pastes them between other bars of every track', async () => {
-  const { edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)]), second([note('x', 0, 50), note('y', 1920, 52)])])
+  const { field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)]), second([note('x', 0, 50), note('y', 1920, 52)])])
   bar(2)
-  edit('tracks').value = 'every'
-  edit('cut').click()
+  field('copyTracks').value = 'every'
+  field('cutNotes').click()
   bar(1)
   edit('pasteBetween').click()
   expect((await saved()).notes).toEqual({ Lead: [[0, 67, 480], [1920, 64, 480]], Second: [[0, 52, 480], [1920, 50, 480]] })
+})
+
+it('cuts only the picked note when the button is pressed twice, and pastes it at the place that it came from', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 67)])])
+  press(host, 'a')
+  field('cutNotes').click()
+  field('cutNotes').click()
+  expect([...field('paper').querySelectorAll('[data-note-id]')].every(({ dataset }) => dataset.noteId === 'b')).toBe(true)
+  expect(field('paper').querySelector('[data-note-id=b]')).toBeTruthy()
+  field('pasteNotes').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480], [960, 67, 480]] })
+})
+
+it('marks the note value of the picked note, and a rhythm changes that note from the value that it has', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64, 480), note('b', 1920, 67)])])
+  const value = () => [...host.querySelectorAll('[data-tool=palette] button')].findIndex(button => button.getAttribute('aria-pressed') === 'true')
+  const next = value()
+  press(host, 'a')
+  expect([1, 2, 4, 8][value()]).toBe(4)
+  expect(value()).not.toBe(next)
+  expect(host.querySelector('[data-tool=palette]').contains(field('feel'))).toBe(true)
+  field('rollView').click()
+  expect(field('rollTools').contains(field('feel'))).toBe(true)
+  field('scoreView').click()
+  press(host, 'a')
+  field('feel').value = 'dotted'
+  field('feel').dispatchEvent(new Event('change'))
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 720], [1920, 67, 480]] })
+})
+
+it('repeats the bars that are selected, and opens the meter of the selected note from the transport', async () => {
+  const change = vi.fn()
+  const { host, field, edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {
+    createPlayer: () => ({ play() {}, change, move() {}, stop() {}, close() {} }),
+  })
+  bar(2)
+  field('loop').click()
+  expect(change.mock.lastCall[1].repeat).toEqual({ startTick: 1920, endTick: 3840 })
+  // Another selection does not change what repeats.
+  bar(1)
+  expect([field('loopA').value, field('loopB').value]).toEqual(['4', '8'])
+  field('loop').click()
+  expect(change.mock.lastCall[1].repeat).toBeNull()
+  // The bar was selected while another one repeated. Selecting it again takes it over.
+  bar(1)
+  expect([field('loopA').value, field('loopB').value]).toEqual(['0', '4'])
+  press(host, 'b')
+  field('meter').click()
+  expect([edit('meterMenu').open, edit('notes').hidden]).toEqual([true, true])
 })
 
 it('makes the picked note longer from the row of buttons, pushing the next note of the same pitch and then tying it', async () => {
   const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 64), note('c', 1920, 60)])])
   bar(1)
   expect(edit('notes').hidden).toBe(true)
-  host.querySelector('[data-el=paper] [data-note-id=a] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
-  host.querySelector('[data-el=paper]').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  press(host, 'a')
   expect(edit('notes').hidden).toBe(false)
   expect(edit('scope').textContent).toBe('음 1개')
   edit('longer').click()
@@ -180,7 +233,7 @@ it('saves, asks a Keeper for a variation of the selected bars, and puts the answ
     arrangements: { action, notify }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
   })
   bar(2)
-  edit('cut').click()
+  field('cutNotes').click()
   bar(1)
   edit('varyMenu').open = true
   await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
@@ -237,7 +290,7 @@ it('does not send the bars when the song could not be saved first', async () => 
     arrangements: { action, notify: vi.fn() }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
   })
   bar(2)
-  edit('cut').click()
+  field('cutNotes').click()
   bar(1)
   edit('varyMenu').open = true
   await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
@@ -297,7 +350,7 @@ it('plays a scale over and over in time, lights the fret that sounds, and stops 
     players.push(player)
     return player
   }
-  const { host, field, edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], { createPlayer })
+  const { host, field, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], { createPlayer })
   const before = players.length
   const drill = name => host.querySelector('[data-el=scalePractice] [data-scale=' + name + ']')
   field('scales').click()
@@ -329,7 +382,7 @@ it('plays a scale over and over in time, lights the fret that sounds, and stops 
   drill('run').click()
   player.stop.mockClear()
   bar(2)
-  edit('cut').click()
+  field('cutNotes').click()
   expect(player.stop).toHaveBeenCalled()
   expect(lit()).toEqual([])
   expect(drill('run').textContent).toBe('따라 치기')
@@ -353,7 +406,6 @@ it('teaches one edit at a time on the practice score, and goes on only when it h
   expect(at()).toBe(1)
   field('insert').click()
   expect(at()).toBe(2)
-  expect(marked()).toEqual([edit('longer')])
   // A change that was not asked for does not count.
   const first = () => host.querySelector('[data-el=paper] [data-note-id] rect')
   const pick = () => {
@@ -361,6 +413,7 @@ it('teaches one edit at a time on the practice score, and goes on only when it h
     field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
   }
   pick()
+  expect(marked()).toEqual([edit('longer')])
   edit('up').click()
   expect(at()).toBe(2)
   edit('longer').click()
@@ -370,16 +423,20 @@ it('teaches one edit at a time on the practice score, and goes on only when it h
   pick()
   for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
   expect(at()).toBe(5)
+  // Bars go in only once bars are selected. A picked note has to be let go of first.
+  expect(marked()).toEqual([edit('toBars')])
   // The note over the bar line is cut in two by the bar that goes between.
   bar(1)
   edit('after').click()
   expect(at()).toBe(6)
   bar(1)
-  edit('copy').click()
+  expect(marked()).toEqual([field('copyNotes')])
+  field('copyNotes').click()
+  expect(marked()).toEqual([field('pasteNotes')])
   choose('Second')
   bar(2)
   expect(at()).toBe(6)
-  edit('paste').click()
+  field('pasteNotes').click()
   expect(at()).toBe(7)
   edit('beats').value = '3'
   edit('unit').value = '4'

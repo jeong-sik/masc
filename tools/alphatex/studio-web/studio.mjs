@@ -21,6 +21,7 @@ import { emptySheet, instrumentFor, playable, staffFor, stringsFor, withSection,
 import { editBars, scoreSong, writtenEnd } from './score-bars.mjs'
 import { scoreWorkspace } from './score-workspace.mjs'
 import { scoreLesson } from './score-lesson.mjs'
+import { fretAt } from './score-fingering.mjs'
 import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
 import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
@@ -120,7 +121,6 @@ export function mountStudio(host, bridge) {
         <button data-el="exportWave" aria-haspopup="dialog" hidden>오디오 내보내기</button>
         <button data-el="original">원본 다운로드</button></div></details>
     </header>
-    <p class="ms-message" data-el="message" role="status"></p>
     <div class="ms-start" data-el="start" hidden>
       <div class="ms-start-grid" aria-hidden="true"></div>
       <div class="ms-start-pane">
@@ -149,12 +149,14 @@ export function mountStudio(host, bridge) {
       <div class="ms-transport">
         <div class="ms-controls"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
-        <span class="ms-tempo" data-el="meter" title="악보의 빠르기와 박자"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
+        <button class="ms-tempo" data-el="meter" title="이 마디의 빠르기와 박자 바꾸기"></button><input data-el="seek" type="range" aria-label="재생 위치" min="0">
         <div class="ms-practice"><label>빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
           <button data-el="scales" title="음계를 골라 지판을 보며 메트로놈에 맞춰 칩니다">스케일 연습</button><button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
-        <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button>
-          <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
-          <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
+        <details class="ms-popover ms-loop" data-el="loopMenu"><summary>구간 반복 <span data-el="loopNow">끔</span></summary>
+          <div><button data-el="loop" aria-pressed="false">A–B 반복</button>
+            <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
+            <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label>
+            <p>4분음표로 센 자리입니다.<br>마디를 고르면 그 마디로 맞춥니다.</p></div></details>
       </div>
       <section class="ms-arrangement" aria-label="Arrangement">
         <div class="ms-arr-title">
@@ -182,38 +184,43 @@ export function mountStudio(host, bridge) {
             <option value=".75">75%</option><option value="1" selected>100%</option>
             <option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option>
           </select>
-          <div data-el="rollTools" class="ms-tools"><label>음가·Snap <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
-            <label>리듬 <select data-el="feel"><option value="straight">기본</option><option value="dotted">점음표</option><option value="double-dotted">겹점음표</option><option value="triplet">셋잇단음표</option></select></label>
-            <div class="ms-group" data-el="rollZoom"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
-            <div class="ms-group" data-el="rollOctave"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
-            <div class="ms-group"><button data-el="undo" aria-label="실행 취소" title="실행 취소">↶</button><button data-el="redo" aria-label="다시 실행" title="다시 실행">↷</button></div>
+          <div data-el="rollTools" class="ms-tools"><label>음 길이·격자 <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
+            <label data-el="feelLabel">리듬 <select data-el="feel"><option value="straight">기본</option><option value="dotted">점음표</option><option value="double-dotted">겹점음표</option><option value="triplet">셋잇단음표</option></select></label>
+            <button data-el="setLength" title="고른 음을 이 길이와 리듬으로 바꿉니다">고른 음에 적용</button>
+            <div class="ms-group"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
+            <div class="ms-group"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
           </div>
         </div>
         <div class="ms-score-tools" data-el="scoreTools" hidden></div>
-        <div class="ms-edit-bar" data-el="editTools" role="toolbar" aria-label="고른 음과 마디 편집" hidden></div>
+        <div class="ms-edit-row" data-el="editRow">
+          <div class="ms-group"><button data-el="undo" title="실행 취소 (⌘Z·Ctrl+Z)">↶ 실행 취소</button><button data-el="redo" aria-label="다시 실행" title="다시 실행 (⇧⌘Z·Ctrl+Shift+Z)">↷</button></div>
+          <div class="ms-group" role="group" aria-label="복사와 붙여넣기">
+            <button data-el="copyNotes" title="고른 음이나 마디 복사 (⌘C·Ctrl+C)">복사</button>
+            <button data-el="cutNotes" title="고른 음이나 마디를 잘라내고 쉼표로 남깁니다 (⌘X·Ctrl+X)">잘라내기</button>
+            <button data-el="pasteNotes" title="음은 커서에, 마디는 고른 마디부터 덮어씁니다. 다른 트랙을 고르고 누르면 그 트랙에 붙습니다 (⌘V·Ctrl+V)">붙여넣기</button></div>
+          <button data-el="delete" title="고른 음 지우기 (Delete)">음 지우기</button>
+          <select data-el="copyTracks" aria-label="복사하고 잘라낼 트랙" hidden><option value="">이 트랙</option><option value="every">모든 트랙</option></select>
+          <div class="ms-edit-bar" data-el="editTools" role="toolbar" aria-label="고른 음과 마디 편집" hidden></div>
+        </div>
         <div data-el="score" class="ms-score" tabindex="0" role="region" title="마디 클릭으로 이동, Shift+클릭으로 구간 반복" aria-label="원본 악보"></div>
         <div data-el="editor" class="ms-editor">
           <div data-el="paper" hidden></div>
           <p data-el="unavailable" role="status" hidden></p>
           <div class="ms-roll" data-el="roll"></div>
-          <div class="ms-inspector" data-el="properties" role="group" aria-label="음표 속성">
-            <span data-el="notePosition" class="ms-note-position"></span>
-            <span class="ms-note-name" data-el="noteName"></span>
-            <select data-el="timeUnit" aria-label="음표 시간 단위" title="시작과 길이의 단위 · 곡 처음은 0 · 1박은 4분음표"><option value="beat">박</option><option value="tick">틱</option></select>
-            <label title="MIDI 음높이 0–127">음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
-            <label title="곡 처음부터의 위치 · 0부터 시작합니다.">시작 <input data-el="tick" type="number" min="0" step="any"></label>
-            <label title="선택한 단위로 음표의 길이를 조절합니다.">길이 <input data-el="duration" type="number" min="0" step="any"></label>
-            <label title="MIDI 세기 1–127">세기 <input data-el="velocity" type="number" min="1" max="127"></label>
-            <button data-el="insert" title="입력 후 다음 위치로 진행 (피아노롤에서 Enter)">음표 입력 ↵</button>
-            <button data-el="rest" title="선택한 음표를 쉼표로 바꾸거나 커서를 한 음가만큼 진행 (피아노롤에서 R)">쉼표 R</button>
-            <button data-el="tie" title="다음 박까지 이어서 울립니다. 바로 뒤에 같은 음이 있으면 하나로 잇습니다 (T)">붙임줄 T</button>
-            <button data-el="setLength" title="선택한 음표에 현재 음가와 리듬 적용">음가 적용</button>
-            <button data-el="quantize" title="선택한 음표의 시작을 격자에 맞춤 (피아노롤에서 Q)">격자 맞춤</button>
-            <button data-el="apply" title="선택한 음표에 적용 (입력 칸에서 Enter)">적용</button>
-            <button data-el="cancelProperties" title="속성 입력 취소 (Esc)" disabled>취소</button><button data-el="delete">삭제</button>
-            <div class="ms-group"><button data-el="copyNotes" title="선택한 음표 복사 (피아노롤에서 ⌘C·Ctrl+C)">복사</button>
-              <button data-el="pasteNotes" title="복사한 음표를 커서나 재생 위치의 박에 붙여넣기 (피아노롤에서 ⌘V·Ctrl+V)">붙여넣기</button>
-              <button data-el="repeatNotes" title="선택한 음표를 바로 뒤 박부터 한 번 더 (피아노롤에서 ⌘D·Ctrl+D)">반복</button></div>
+          <div class="ms-inspector" data-el="properties" role="group" aria-label="음표 속성"><span class="ms-note-name" data-el="noteName"></span>
+            <button data-el="insert" title="음을 넣고 다음 자리로 갑니다 (Enter)">음 넣기 ↵</button>
+            <button data-el="rest" title="고른 음을 쉼표로 바꾸거나 음 하나 길이만큼 건너뜁니다 (R)">쉼표 R</button>
+            <span data-el="entryHint"></span>
+            <div class="ms-note-values" data-el="noteValues">
+              <span data-el="notePosition" class="ms-note-position"></span>
+              <select data-el="timeUnit" aria-label="음표 시간 단위" title="시작과 길이의 단위 · 곡 처음은 0 · 1박은 4분음표"><option value="beat">박</option><option value="tick">틱</option></select>
+              <label title="MIDI 음높이 0–127">음높이 <input data-el="pitch" type="number" min="0" max="127"></label>
+              <label title="곡 처음부터의 위치 · 0부터 시작합니다.">시작 <input data-el="tick" type="number" min="0" step="any"></label>
+              <label title="선택한 단위로 음표의 길이를 조절합니다.">길이 <input data-el="duration" type="number" min="0" step="any"></label>
+              <label title="MIDI 세기 1–127">세기 <input data-el="velocity" type="number" min="1" max="127"></label>
+              <button data-el="apply" title="고른 음에 적용합니다 (입력 칸에서 Enter)">적용</button>
+              <button data-el="cancelProperties" title="속성 입력을 취소합니다 (Esc)" disabled>취소</button>
+              <button data-el="quantize" title="고른 음의 시작을 격자에 맞춥니다 (Q)">격자 맞춤</button></div>
           </div>
         </div>
       </section>
@@ -224,8 +231,10 @@ export function mountStudio(host, bridge) {
         <details class="ms-score-coach" data-el="coach" hidden></details>
         <details class="ms-arrange-panel" data-el="arrangePanel" hidden></details>
       </div>
-      <section class="ms-lesson" data-el="lesson" aria-label="따라 하며 배우기" hidden></section>
     </section>
+    <div class="ms-notice" data-el="notice" hidden><div><p class="ms-message" data-el="message" role="status"></p>
+      <button data-el="closeMessage" aria-label="알림 닫기" title="알림 닫기">×</button></div></div>
+    <section class="ms-lesson" data-el="lesson" aria-label="따라 하며 배우기" hidden></section>
   </section>`
   const ui = Object.fromEntries(Array.from(host.querySelectorAll('[data-el]'), (el) => [el.dataset.el, el]))
   let song, timing,
@@ -376,11 +385,14 @@ export function mountStudio(host, bridge) {
       option.title = option.disabled ? unavailable : ''
     }
   }
-  const message = (text) => {
-    if (active()) writeLabel(ui.message, text)
+  const message = (text, failed = false) => {
+    if (!active()) return
+    writeLabel(ui.message, text)
+    updateControl(ui.notice, { hidden: !text })
+    ui.notice.classList.toggle('is-error', failed)
   }
   function fail(error) {
-    message(error?.message ?? String(error))
+    message(error?.message ?? String(error), true)
   }
   // Keep events from this editor in input order. A slow or unavailable Lane
   // cannot delay editing, and its failure never replaces the musician's error.
@@ -568,10 +580,19 @@ export function mountStudio(host, bridge) {
       return { engine: bridge.notationEngine, zip, source: decode(source.data) }
     },
   })
+  // A and B follow what repeats, and until then the bars that are selected.
+  function showLoop() {
+    if (loop) writeBounds(loop)
+    updateControl(ui.loop, { pressed: !!loop })
+    ui.loopMenu.classList.toggle('is-on', !!loop)
+    const bars = loop && selectionSpan(timing, loop.startTick, loop.endTick - 1, horizon())
+    writeLabel(ui.loopNow, !loop ? '끔' : bars?.startTick === loop.startTick && bars.endTick === loop.endTick
+      ? barsOf(bars) + '마디' : 'A–B')
+  }
   function resetLoop() {
     loop = null
     practice.reset()
-    ui.loop.setAttribute('aria-pressed', 'false')
+    showLoop()
     ui.loopA.value = 0
     ui.loopB.value = song.meters[0].numerator * 4 / song.meters[0].denominator
   }
@@ -591,7 +612,7 @@ export function mountStudio(host, bridge) {
     if (fromStart && range) seek(range.startTick)
     else adjust()
     roll.repeat(range)
-    ui.loop.setAttribute('aria-pressed', String(!!range))
+    showLoop()
     updateArrangement()
     drawNotation()
   }
@@ -787,7 +808,7 @@ export function mountStudio(host, bridge) {
     remove: () => editFromRoll(removeNotes),
     copy: copySelection,
     cut: () => editFromRoll(cutSelection),
-    paste: () => ui.pasteNotes.click(),
+    paste: () => editFromRoll(() => pasteNotes()),
     repeat: duplicateSelection,
     key: (pitch) => {
       if (busy || !track()) return
@@ -799,10 +820,12 @@ export function mountStudio(host, bridge) {
   const notation = scoreWorkspace(ui, { ...bridge, arrangements, active }, {
     message,
     inspect: inspectNote,
-    command(name) { ui[name].click() },
+    command: name => name === 'insert' ? ui.insert.click()
+      : editFromRoll({ rest: enterRest, tie: tieNotes, quantize: quantizeNotes, delete: removeNotes }[name]),
     copy: copySelection,
-    cut: everyTrack => editFromRoll(() => cutSelection(everyTrack)),
-    paste: insert => editFromRoll(() => clipboard?.kind === 'bars' ? pasteBars(insert) : pasteNotes()),
+    cut: () => editFromRoll(cutSelection),
+    paste: () => editFromRoll(() => pasteNotes()),
+    pasteBetween: () => editFromRoll(() => pasteBars(true)),
     repeat: duplicateSelection,
     resize(ids, by) {
       if (busy || !track() || sourceOnly()) return
@@ -925,7 +948,7 @@ export function mountStudio(host, bridge) {
       ui.snap.selectedIndex = index
       configureRhythm()
       drawRoll()
-      if (picked.length) ui.setLength.click()
+      if (picked.length) editFromRoll(() => resizeNotes(() => step()))
       ui.paper.focus({ preventScroll: true })
     },
     go(direction) {
@@ -998,14 +1021,33 @@ export function mountStudio(host, bridge) {
     stop(false)
     ui.paper.focus({ preventScroll: true })
   } })
+  function canTie() {
+    const t = track(), n = lead()
+    return !!n && !(picked.length === 1 && repeatsAtEnd(t, n) && !tieTarget(draft, t, n))
+  }
+  // The note value that a length is written with. Dots and triplets belong to that value.
+  const writtenAs = duration => [...ui.snap.options].findIndex(({ value }) =>
+    [...ui.feel.options].some(feel => rhythmTicks(song.ppq, Number(value), feel.value) === duration))
+  // Of what is picked, or else of what goes in next.
+  function writtenLength() {
+    const notes = pickedNotes()
+    if (!notes.length) return ui.snap.selectedIndex
+    return notes.every(note => note.duration === notes[0].duration) ? writtenAs(notes[0].duration) : -1
+  }
   function drawNotation() {
     if (!song || song.kind === 'audio' || inspecting || !track()) return
     const state = { song: timing, draft, track: track(), tracks: all(), view, range, rangeAnchor, loop, dirty: dirty(), songEnd, horizon: horizon(),
-      copied: clipboard?.kind,
+      copied: clipboard?.kind, canTie: canTie(), lengthIndex: writtenLength(),
       canVary: !!(proposals && bridge.keeperAccess) && !song.id.startsWith('native-'),
       writable: writable(), busy, picked: new Set(picked), entry, step: step(), tick, playing: mode === 'playing',
       profile: ui.profile.value, scale: Number(ui.paperZoom.value),
       isPart: draft.parts.includes(track()), lastPart: song.kind === 'phrase' && draft.parts.length === 1 }
+    const nothing = !picked.length && !range, locked = busy || !state.writable
+    updateControl(ui.copyNotes, { disabled: busy || nothing })
+    updateControl(ui.cutNotes, { disabled: locked || nothing })
+    updateControl(ui.pasteNotes, { disabled: locked || !clipboard })
+    updateControl(ui.delete, { disabled: locked || !picked.length })
+    updateControl(ui.copyTracks, { hidden: !!picked.length || !range || state.tracks.length < 2 })
     notation.draw(state)
     inputs.update(state)
     lesson.update({ ...state, undone: future.length })
@@ -1317,10 +1359,15 @@ export function mountStudio(host, bridge) {
     propertyInput = undefined
     return changeNotes((n) => ({ ...move(n), ...typed }))
   }
+  // The score keeps these fields folded until they are asked for. The roll always shows them.
+  let inspectingNote = false
   function inspectNote() {
     if (busy) return
     if (!lead()) return message(notices('속성을 편집할 음표를 먼저 선택하세요.'))
     if (ui.apply.disabled) return message(notices('원본 트랙의 음표는 읽기 전용입니다.'))
+    inspectingNote = view === 'score'
+    showView()
+    showSaveState(pendingValues())
     ui.pitch.focus({ preventScroll: true })
     ui.pitch.select()
     ui.properties.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -1351,6 +1398,9 @@ export function mountStudio(host, bridge) {
       drawRoll()
       updateProposalPanel()
     } else if (!commitProperties()) return
+    inspectingNote = false
+    showView()
+    showSaveState()
     if (view === 'score') {
       ui.paper.focus({ preventScroll: true })
       ui.paper.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -1383,10 +1433,12 @@ export function mountStudio(host, bridge) {
     drawRoll()
   }
   const barsOf = ({ firstBar, lastBar }) => firstBar === lastBar ? firstBar : firstBar + '–' + lastBar
+  const everyTrackChosen = () => !ui.copyTracks.hidden && ui.copyTracks.value === 'every'
   // The notes that are picked, or else the bars.
-  function copySelection(everyTrack = false) {
+  function copySelection() {
     if (picked.length) return copyNotes()
     if (busy || !range || !track()) return
+    const everyTrack = everyTrackChosen()
     // Every track goes back to its own, so only those that take notes are copied.
     const tracks = everyTrack ? all().filter(t => writableTrack(t)) : [track()]
     if (!tracks.length) return sourceOnly()
@@ -1394,19 +1446,23 @@ export function mountStudio(host, bridge) {
     message(notices(barsOf(range) + '마디를 복사했습니다. 붙이면 고른 마디부터 덮어씁니다.'))
     drawRoll()
   }
-  function cutSelection(everyTrack = false) {
+  function cutSelection() {
+    if (busy || !track()) return
     if (picked.length) {
       copyNotes()
-      return removeNotes()
+      removeNotes()
+      // Cutting once more must not take the rest of the bar along.
+      if (!picked.length) clearSelection()
+      return
     }
-    if (busy || !range || !track() || sourceOnly()) return
-    const bars = range, tracks = everyTrack ? all().filter(t => writableTrack(t)) : [track()]
-    copySelection(everyTrack)
+    if (!range || sourceOnly()) return
+    const bars = range, tracks = everyTrackChosen() ? all().filter(t => writableTrack(t)) : [track()]
+    copySelection()
     replaceBars(inPlace(bars, tracks.map(t => ({ t, notes: [] }))), bars)
     message(notices(barsOf(bars) + '마디를 잘라냈습니다. 마디는 쉼표로 남습니다.'))
   }
   function duplicateSelection() {
-    if (picked.length) return ui.repeatNotes.click()
+    if (picked.length) return editFromRoll(repeatNotes)
     if (range && !busy) editFromRoll(() => editWholeBars({ kind: 'duplicate' }))
   }
   function editWholeBars(edit, toEnd = false) {
@@ -1581,7 +1637,7 @@ export function mountStudio(host, bridge) {
   }
   function showSaveState(pending = false) {
     updateControl(ui.save, { disabled: !song || inspecting || busy || !(dirty() || pending) })
-    updateControl(ui.cancelProperties, { disabled: busy || !pending })
+    updateControl(ui.cancelProperties, { disabled: busy || !pending && !inspectingNote })
     writeLabel(ui.saved, pending ? '속성 입력 중' : dirty() ? '편집 중' : '저장됨')
   }
   function inputProperties(changed) {
@@ -1627,8 +1683,6 @@ export function mountStudio(host, bridge) {
       meter: (v) => meterAt(timing, v),
     })
     const at = n ?? insertionPoint(), chosen = pickedNotes()
-    const label = n || entry ? pitchName(at.pitch) : editable ? '새 음' : '원본'
-    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : label)
     // Where the picked notes differ, a field is empty until a value is typed for all.
     mixed = ['duration', 'velocity'].filter((field) => chosen.some((note) => note[field] !== n[field]))
     for (const field of ['duration', 'velocity']) {
@@ -1654,15 +1708,27 @@ export function mountStudio(host, bridge) {
     noteClock.describe(!!propertyInput)
     const locked = busy || !editable
     const disabled = locked || !n
-    for (const button of [ui.apply, ui.delete, ui.quantize, ui.repeatNotes]) updateControl(button, { disabled })
+    for (const button of [ui.apply, ui.quantize]) updateControl(button, { disabled })
     updateControl(ui.setLength, { disabled: disabled || chosen.every((note) => note.duration === step()) })
-    updateControl(ui.tie, { disabled: disabled || picked.length === 1 && repeatsAtEnd(t, n) && !tieTarget(draft, t, n) })
-    updateControl(ui.copyNotes, { disabled: busy || !n })
-    updateControl(ui.pasteNotes, { disabled: locked || !clipboard })
     updateControl(ui.insert, { disabled: locked })
     updateControl(ui.rest, { disabled: locked })
     showSaveState(!!propertyInput)
     drawNotation()
+    labelEntry(n, at)
+  }
+  // The place that the next key works on, in the words of the instrument. The string of a
+  // note is known only once the score is drawn.
+  function labelEntry(n, at) {
+    const frets = view === 'score' && track().channel !== 9 && ['score-tab', 'tab'].includes(ui.profile.value)
+    const instrument = frets && instrumentFor(draft.sheet, track())
+    const string = frets && (n ? notation.stringOf(n.id) : entry?.string)
+    const fret = string ? fretAt(instrument, string, at.pitch) : null
+    writeLabel(ui.noteName, picked.length > 1 ? picked.length + '개 음' : !n && !entry ? '고른 음 없음'
+      : (fret === null ? '' : string + '번 줄 ' + fret + '프렛 · ') + pitchName(at.pitch))
+    writeLabel(ui.entryHint, view !== 'score' || n || !writable() ? ''
+      : ui.profile.value === 'numbered' ? '1~7로 음을 고르고 Enter나 화살표로 넣으세요.'
+        : !frets ? '넣을 자리를 누르고 Enter를 누르세요.'
+          : entry ? '프렛 번호를 치고 Enter나 화살표로 넘어가세요.' : 'TAB 줄의 빈 칸을 누르고 프렛 번호를 치세요.')
   }
   function drawScore(updateCursor = true) {
     if (inspecting || view !== 'source' || !score || !song) return
@@ -1724,6 +1790,7 @@ export function mountStudio(host, bridge) {
     const next = selectionSpan(timing, start, end, horizon())
     rangeAnchor = next ? start : undefined
     rangeFocus = next ? end : undefined
+    if (next && !loop) writeBounds(next)
     if (range?.startTick === next?.startTick && range?.endTick === next?.endTick) return
     range = next
     updateProposalPanel()
@@ -1820,8 +1887,13 @@ export function mountStudio(host, bridge) {
   }
   function showView() {
     const source = view === 'source', staff = view === 'score', piano = view === 'roll'
-    updateControl(ui.rollTools, { hidden: source })
-    for (const control of [ui.rollZoom, ui.rollOctave, ui.roll]) updateControl(control, { hidden: !piano })
+    // The rhythm stands with the note values, which each view has in another row.
+    if (piano !== ui.rollTools.contains(ui.feelLabel)) {
+      if (piano) ui.setLength.before(ui.feelLabel)
+      else ui.scoreTools.querySelector('[data-tool=palette]').append(ui.feelLabel)
+    }
+    updateControl(ui.noteValues, { hidden: !piano && !inspectingNote && !pendingValues() })
+    for (const control of [ui.rollTools, ui.roll]) updateControl(control, { hidden: !piano })
     for (const option of ui.profile.options) {
       if (option.value !== 'slash' && option.value !== 'numbered') continue
       if (source && option.selected) ui.profile.value = 'score-tab'
@@ -1967,6 +2039,7 @@ export function mountStudio(host, bridge) {
     song = s
     propertyInput = propertyError = drawnValues = undefined
     noteClock.set('beat')
+    inspectingNote = false
     inspecting = false
     baseline = initialDraft(s)
     draft = baseline
@@ -2242,8 +2315,8 @@ export function mountStudio(host, bridge) {
     message(notices('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
       + (reimported ? ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.' : ' 실행 취소로 되돌릴 수 있습니다.')))
   }
-  // What comes in from elsewhere waits until no pointer is down: its message
-  // moves the page, and would move it under a drag.
+  // What comes in from elsewhere waits until no pointer is down, so that the
+  // score does not change under a drag.
   const held = new Set()
   let handsOff
   const press = (e) => { if (e.button === 0) held.add(e.pointerId) }
@@ -2835,9 +2908,16 @@ export function mountStudio(host, bridge) {
     high = Math.max(rows() - 1, high - 12)
     drawRoll()
   })
-  ui.snap.onchange = ui.feel.onchange = () => {
+  ui.snap.onchange = () => {
     configureRhythm()
     drawRoll()
+  }
+  // In the score a rhythm also changes the picked notes, each from the note value that it has.
+  ui.feel.onchange = () => {
+    configureRhythm()
+    drawRoll()
+    if (view === 'score' && picked.length) editFromRoll(() => resizeNotes(ticks =>
+      rhythmTicks(song.ppq, Number(ui.snap.options[writtenAs(ticks)]?.value), ui.feel.value) ?? ticks))
   }
   function zoomRoll(direction, fraction) {
     if (direction) {
@@ -2859,15 +2939,27 @@ export function mountStudio(host, bridge) {
   ui.zoom.onchange = () => zoomRoll(0)
   listen(ui.insert, () => addNote(values(), true, view === 'score' ? entry?.string : undefined))
   listen(ui.rest, enterRest)
-  listen(ui.tie, tieNotes)
   listen(ui.setLength, () => resizeNotes(() => step()))
   listen(ui.quantize, quantizeNotes)
   listen(ui.apply, () => finishProperties(false))
   listen(ui.cancelProperties, () => finishProperties(true))
-  listen(ui.delete, removeNotes)
-  listen(ui.copyNotes, copyNotes)
-  listen(ui.pasteNotes, pasteNotes)
-  listen(ui.repeatNotes, repeatNotes)
+  // After a click the keyboard goes on with the score. A key that pressed the button stays
+  // on it, for the next press.
+  for (const [button, edit] of [[ui.delete, removeNotes], [ui.copyNotes, copySelection], [ui.cutNotes, cutSelection],
+    [ui.pasteNotes, pasteNotes]]) button.onclick = event => {
+    editFromRoll(edit)
+    if (event.detail && view === 'score') ui.paper.focus({ preventScroll: true })
+  }
+  listen(ui.closeMessage, () => message(''))
+  // The meter and the tempo of the selected bars, or else of the one that plays.
+  listen(ui.meter, () => {
+    if (busy || !track()) return
+    if (!range) markRange(selectedTrack, tick, tick)
+    picked = []
+    entry = null
+    drawRoll()
+    if (!notation.openMeter()) message('이 곡의 빠르기와 박자는 편집용 MIDI 사본에서 바꿉니다.')
+  })
   function undo(from, to) {
     if (!busy && from.length) {
       stopTake()

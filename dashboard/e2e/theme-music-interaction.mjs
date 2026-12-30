@@ -352,7 +352,7 @@ export async function checkInteraction(page, app, directory, fonts) {
   assert.equal(await chart.evaluate(node => node.open), false)
   assert.equal(await panel.locator('[data-compose=scope]').textContent(), '2마디')
   assert.equal(await panel.locator('[data-compose=next]').textContent(), '3마디 첫 음')
-  assert.equal(await el('copyNotes').isEnabled(), false)
+  assert.equal(await el('delete').isEnabled(), false)
   assert.equal(await app.locator('[data-tool=clear]').isEnabled(), true)
   console.info('MUSIC_BAR_MAP first visit selected the second measure without copying a note')
   await summary.click()

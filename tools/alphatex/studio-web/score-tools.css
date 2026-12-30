@@ -37,11 +37,9 @@
   color: var(--brass-1);
   white-space: nowrap;
 }
-.music-studio .ms-score-tools :is(button,summary,input,select) {
-  min-height: 25px;
-  font-size: 12px;
-  padding: 3px 7px;
-}
+/* The dashboard keeps room for the arrow at the end of a select. */
+.music-studio :is(.ms-score-tools, .ms-edit-row) :is(button, summary, input, select) { min-height: 25px; font-size: 12px; padding-block: 3px }
+.music-studio :is(.ms-score-tools, .ms-edit-row) :is(button, summary, input) { padding-inline: 7px }
 .ms-score-tools .ms-popover > div {
   left: 0;
   right: auto;
@@ -72,6 +70,7 @@
   color: var(--brass-1);
 }
 .ms-note-palette { display: flex; align-items: stretch; gap: 2px; margin-inline-start: auto }
+.ms-note-palette label { align-self: center; margin-inline-start: 7px; color: var(--fg-2); font-size: 12px }
 .music-studio .ms-note-palette button {
   /* Bravura draws the flags above the notehead. Keep both the ink and
      WebKit's hit area inside the button, including on a wrapped row. */
@@ -88,9 +87,10 @@
   background: var(--selection-bg);
 }
 .ms-document .ms-score-tools .ms-popover > div { z-index: 4 }
-.ms-edit-bar {
+/* What is always there comes first and keeps its place. */
+.ms-edit-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: 4px 9px;
   /* One row of buttons high, with its padding and border, even when it holds
@@ -103,16 +103,26 @@
   color: var(--fg-2);
   font-size: 12px;
 }
+.ms-edit-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1 1 16rem;
+  gap: 4px 9px;
+  min-height: 25px;
+  min-width: 0;
+  padding-inline-start: 9px;
+  border-inline-start: 1px solid var(--line-2);
+}
 .ms-edit-bar [data-edit=scope] { color: var(--brass-1); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap }
 .ms-edit-bar .ms-group { flex-wrap: wrap }
 .ms-edit-bar summary { gap: 5px }
-.music-studio .ms-edit-bar :is(button, summary, input, select) { min-height: 25px; font-size: 12px; padding: 3px 8px }
 .ms-edit-bar .ms-popover > div { left: 0; right: auto; width: max-content; max-width: min(22rem, 82cqi); line-height: 1.55; z-index: 4 }
 .ms-edit-bar form { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
 .ms-edit-bar textarea { width: 100%; box-sizing: border-box; font: inherit }
 .ms-edit-bar input[type=number] { width: 4.5rem; font-variant-numeric: tabular-nums }
 @container (max-width: 840px) {
-  .ms-document .ms-edit-bar { position: relative }
+  .ms-document .ms-edit-row { position: relative }
   .ms-document .ms-edit-bar .ms-popover { position: static }
   .ms-document .ms-edit-bar .ms-popover > div { left: 8px; right: auto; box-sizing: border-box }
   .ms-document .ms-score-tools { position: relative }
@@ -120,14 +130,17 @@
   .ms-document .ms-score-tools .ms-popover > div { left: 8px; right: auto; box-sizing: border-box }
   .ms-document .ms-score-tools .ms-score-help > div { left: auto; right: 8px }
   .ms-score-tools form { flex-wrap: wrap }
-  .music-studio .ms-document > .ms-transport { position: static }
-  .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: 18rem }
+  .music-studio .ms-document > .ms-transport { position: relative }
+  .ms-document .ms-loop { position: static }
+  .ms-document .ms-loop > div { left: 8px; right: auto; top: 100% }
+  .music-studio .ms-document.is-scoring .ms-score-surface { flex-basis: max(18rem, 60cqh) }
 }
 @container (max-width: 480px) {
-  .music-studio .ms-edit-bar :is(button, summary, select) { min-height: var(--mobile-touch-target-min, 44px) }
+  .music-studio .ms-edit-row :is(button, summary, select) { min-height: var(--mobile-touch-target-min, 44px) }
+  .ms-edit-bar { flex-basis: 100%; border-inline-start: 0; padding-inline-start: 0 }
   .ms-score-tools .ms-tuning { grid-template-columns: minmax(0, 1fr) }
   .ms-score-tools .ms-tuning > div { display: grid }
-  .ms-note-palette { margin-inline-start: 0; flex: auto }
+  .ms-note-palette { margin-inline-start: 0; flex: auto; flex-wrap: wrap }
   .music-studio .ms-note-palette button {
     flex: 1 1 var(--mobile-touch-target-min, 44px);
     min-width: 26px;
@@ -135,13 +148,14 @@
     font-size: 22px;
   }
 }
-/* The lesson stays in view under the score, whatever is scrolled. */
+/* The lesson stays in view under the document, whatever is scrolled in it. */
 .ms-lesson:not([hidden]) {
-  order: 4; position: sticky; bottom: 0; z-index: 3;
+  flex: none;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px;
   padding: 9px 14px; font-size: 13px; line-height: 1.55;
   background: var(--bg-2); border-top: 2px solid var(--brass-1);
 }
 .ms-lesson > [role=status] { flex: 1 1 20rem; color: var(--fg-1) }
+.ms-lesson [data-lesson=done] { color: var(--ok-fg) }
 .ms-lesson strong { color: var(--brass-1); margin-inline-end: 6px }
 .music-studio .is-lesson-target { outline: 2px solid var(--brass-1); outline-offset: 2px }

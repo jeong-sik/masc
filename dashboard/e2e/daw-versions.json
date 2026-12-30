@@ -1,0 +1,137 @@
+{
+  "base": "5e5d044765adc7def15abe293b5fc40b20a3bee1",
+  "head": "5e15b18c2e7d33ae0e0d6fb4d4823f4de69e9781",
+  "files": {
+    "studio-web/note-index.mjs": {
+      "base": "ed5584d388da4da0b54271250c5866db0fc108d2",
+      "change": "0922781221faa83af09bff857101d7d3f791a3be",
+      "table": [
+        [
+          38,
+          19
+        ]
+      ]
+    },
+    "studio-web/piano-roll.mjs": {
+      "base": "a44e616c2f035fc926f41cc69c95a977c9b4ba97",
+      "change": "b888899bf322914dbbe200d52237bdc9d2e3d90b",
+      "table": [
+        [
+          946,
+          4,
+          "  const observer = new ResizeObserver(redraw)"
+        ],
+        [
+          593,
+          1,
+          "    cursor.hidden = !at || at.tick < first || at.tick >= last || at.pitch > high || at.pitch <= high - rows"
+        ],
+        [
+          521,
+          1,
+          "    painted = { gutter, beat, ruler }"
+        ],
+        [
+          516,
+          3,
+          "    ctx.font = canvasFont"
+        ],
+        [
+          509,
+          3,
+          "    const result = paint(canvas)"
+        ],
+        [
+          110,
+          1,
+          "  return { ctx, width, height }"
+        ],
+        [
+          103,
+          1
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "5ebf2e20aeb3d0079fd2b35cff9c378d9fb9fa8f",
+      "change": "503b8d92b718c6eebf7ce74dbf07eeb8ba7b3ea8",
+      "table": [
+        [
+          2340,
+          2,
+          "    ui.seek.max = maxTick",
+          "    ui.seek.step = 1"
+        ],
+        [
+          2322,
+          6,
+          "    ui.undo.disabled = busy || !past.length",
+          "    ui.redo.disabled = busy || !future.length",
+          "    ui.scoreView.disabled = !track()",
+          "    ui.sourceView.hidden = !score || !song.tracks.some((t) => t.id === selectedTrack)",
+          "    ui.printHost.hidden = !track()",
+          "    ui.printHost.inert = busy"
+        ],
+        [
+          2299,
+          7,
+          "    ui.original.hidden = !audio && !song.source",
+          "    ui.gpTextCopy.hidden = !bridge.notationEngine || song.kind !== 'gp' || !song.source || !gpBinaryFile(song.source.name)",
+          "    ui.exportGp.hidden = song.id.startsWith('native-') || (!song.gpSource && !['phrase', 'midi', 'dawproject'].includes(song.kind))",
+          "    ui.gpEditor.hidden = !bridge.notationEngine || (song.kind === 'gp' ? !score : ui.exportGp.hidden)",
+          "    ui.scoreFromProject.hidden = !canTranscribe || song.kind === 'gp' || ui.exportGp.hidden",
+          "    ui.exportWave.hidden = audio || !bridge.renderWave",
+          "    ui.cprShow.hidden = song.kind !== 'cubase' || !song.source"
+        ],
+        [
+          2284,
+          1,
+          "    ui.warnings.hidden = inspecting || !song?.warnings?.length"
+        ],
+        [
+          2282,
+          1,
+          "    ui.fileMenu.hidden = !song || inspecting"
+        ],
+        [
+          2277,
+          4,
+          "    ui.document.hidden = !song || inspecting || audio",
+          "    ui.audio.hidden = !audio || inspecting",
+          "    ui.start.hidden = !!song || inspecting",
+          "    ui.inspect.hidden = !inspecting"
+        ],
+        [
+          1534,
+          1,
+          "    const edited = new Map(changes)",
+          "    setNotes(t.notes.map((n) => edited.get(n) ?? n), { positions: finger ? [finger] : [] })"
+        ],
+        [
+          1516,
+          3,
+          "    const savedTracks = draft.sourceTie?.tracks ?? song.tracks",
+          "    const saved = draft.tracks.includes(t) && new Set(savedTracks.find(({ id }) => id === t.id)?.notes.map((n) => n.id))",
+          "    return note => saved && !saved.has(note.id) ? { ...note, port: portAt(t, note.tick) } : note"
+        ],
+        [
+          1368,
+          1,
+          "    ui.program.disabled = ui.level.disabled = ui.pan.disabled = busy"
+        ],
+        [
+          1362,
+          3,
+          "    ui.program.value = String(program ?? '')",
+          "    ui.level.value = String(level)",
+          "    ui.pan.value = String(pan)"
+        ],
+        [
+          31,
+          1,
+          "import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'"
+        ]
+      ]
+    }
+  }
+}

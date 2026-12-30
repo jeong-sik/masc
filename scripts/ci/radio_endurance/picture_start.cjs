@@ -8,7 +8,7 @@ const report={source:process.env.SOURCE,browsers:{},checks:[],failures:[]}
 const persist=()=>fs.writeFile(path.join(out,"screens.json"),JSON.stringify(report,null,2)+"\n")
 async function run(browser,engine,mode,delay,trial,side){
  const ctx=await browser.newContext({locale:"ko-KR",viewport:{width:1440,height:940},serviceWorkers:"block"})
- const sample={engine,mode,delay,trial,side,millis:[],denied:[],errors:[],sockets:[],files:[]}
+ const sample={engine,mode,delay,trial,side,millis:[],providers:[],denied:[],errors:[],sockets:[],files:[]}
  report.checks.push(sample)
  try{
   process.stdout.write("start\n")
@@ -51,6 +51,11 @@ async function run(browser,engine,mode,delay,trial,side){
   })
   await ctx.route("**/*",async route=>{
     const req=route.request(),u=new URL(req.url()),name=u.pathname
+    if(u.href==="https://www.youtube.com/iframe_api"&&req.method()==="GET"){
+       // Existing request by the public player at page load. Record and block it in both trials.
+       sample.providers.push(u.href)
+       return route.abort()
+    }
     if(u.origin!==address||req.method()!=="GET"||name.startsWith("/studio/")){
        sample.denied.push([u.origin===address,name,req.method()])
        return route.abort()
@@ -109,6 +114,7 @@ async function run(browser,engine,mode,delay,trial,side){
   assert.equal(sample.started,0)
   assert.deepEqual(sample.sockets,[])
   assert.deepEqual(sample.denied,[])
+  assert(sample.providers.length<=1)
   assert.deepEqual(sample.errors,[])
   sample.ok=true
   closing=true

@@ -167,6 +167,7 @@ describe('the cable that the wizard plugs in', () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
 
+    await view.findByTestId('pb-trigger-wizard-done')
     // Verify all 4 real backend steps executed with fresh sourceRevision and real Patchbay TOML cable.
     expect(savedRevisions).toEqual(['a'.repeat(64)])
     expect(provisionedBodies).toHaveLength(1)
@@ -312,7 +313,7 @@ describe('the cable that the wizard plugs in', () => {
     await act(async () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
-    const pokeBtn = view.getByTestId('pb-wiz-test-poke')
+    const pokeBtn = await view.findByTestId('pb-wiz-test-poke')
 
     await act(async () => {
       bumpSessionEpoch()
@@ -344,6 +345,7 @@ describe('the cable that the wizard plugs in', () => {
     await act(async () => {
       fireEvent.submit(retryView.getByTestId('pb-trigger-wizard-step2'))
     })
+    await retryView.findByTestId('pb-trigger-wizard-done')
     const retryBtn = Array.from(retryView.container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('서명 키 다시 저장'),
     )

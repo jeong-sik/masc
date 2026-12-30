@@ -531,6 +531,7 @@ describe('the webhook drawer', () => {
     `
     const view = render(drawer(1, { ...multiPortWebhookDecl, bindings: [] }))
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    await view.findByTestId('pb-trigger-wizard-done')
     expect(select).toHaveBeenCalledWith('webhook')
     const refreshed = { ...multiPortWebhookDecl, sourceRevision: 'b'.repeat(64), bindings: [git] }
     view.rerender(drawer(1, refreshed))
@@ -582,7 +583,7 @@ describe('the webhook drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch')) })
     await act(async () => { fireEvent.input(view.getByTestId('pb-wiz-signal-arg'), { target: { value: '/project/b' } }) })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
-    expect(view.getByTestId('pb-wiz-command').textContent).toContain('"arg":"/project/b"')
+    expect((await view.findByTestId('pb-wiz-command')).textContent).toContain('"arg":"/project/b"')
     expect(view.container.querySelector('.pb-wiz-wire-node:last-child strong')?.textContent).toBe('keeper:review.in.ops')
     view.rerender(drawer(['git-watch', 'git-watch-2']))
     await act(async () => { fireEvent.click(view.getByTestId('pb-wh-mode-signals')) })

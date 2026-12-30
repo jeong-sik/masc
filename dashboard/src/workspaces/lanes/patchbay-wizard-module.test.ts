@@ -76,10 +76,10 @@ describe('the module that the wizard writes to', () => {
     await act(async () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
+    await waitFor(() => expect(createdTexts).toHaveLength(1))
     expect(editedBaseTexts).toHaveLength(1)
     expect(editedBaseTexts[0]).toContain('package = "signal-triggers"\n')
     expect(editedBaseTexts[0]).not.toContain('manifest_path')
-    expect(createdTexts).toHaveLength(1)
     expect(createdTexts[0]).toContain('package = "signal-triggers"\n')
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
   })
@@ -144,6 +144,7 @@ describe('the module that the wizard writes to', () => {
       const view = render(wizard([]))
       await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp')) })
       await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+      await view.findByTestId('pb-wiz-pending')
       expect(writes).toEqual(['/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration'])
       expect(wire).not.toHaveBeenCalled()
       expect(select).not.toHaveBeenCalled()
@@ -248,7 +249,7 @@ describe('the module that the wizard writes to', () => {
     await act(async () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
-    expect(view.getByTestId('pb-wiz-error').textContent).toContain(refusal)
+    expect((await view.findByTestId('pb-wiz-error')).textContent).toContain(refusal)
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/webhook-credentials')
     expect(onSelectInstallation).not.toHaveBeenCalled()
   })

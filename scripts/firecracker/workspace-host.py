@@ -732,6 +732,7 @@ def update_shim(base, files, source, expected_port, *, worker=False):
             restored = inspect_worker(base, files, source, expected_port)
             if (restored["state"] == "running" and restored["name"] == name
                     and restored["usage"]["shim_source"] == previous
+                    and (usage.get("scheduler") is None or restored["usage"].get("scheduler") is not None)
                     and restored["usage"].get("worker_hash") == usage["worker_hash"]):
                 report("restored")
         raise

@@ -97,8 +97,11 @@ class Mac(unittest.TestCase):
         # A non-zero exit may carry proof of restoration. Do not infer
         # it from an unchanged sample, a timeout, or a different worker.
         marker = b"masc-pool-previous-service-ready-v1\n"
+        missing_report = current
+        current = {**current, "usage": {**current["usage"], "scheduler": {"capacity": {}}}}
         for error, observed, restored in (
             (subprocess.CalledProcessError(1, "shell", output=marker), current, True),
+            (subprocess.CalledProcessError(1, "shell", output=marker), missing_report, False),
             (subprocess.CalledProcessError(1, "shell", output=marker), {**current, "name": "different"}, False),
             (subprocess.CalledProcessError(1, "shell", output=marker), upgraded, False),
             (subprocess.CalledProcessError(1, "shell", output=b""), current, False),
@@ -184,14 +187,16 @@ idle_sec = 30
         self.contents["previous_worker"] = sha256(package.read_bytes()).hexdigest().encode()
         self.probe.return_value = b"ready\n" + json.dumps({
             "source_identity": NEW, "capabilities": ["masc-workspace-ticket-v1"]}).encode()
-        self.operator.return_value = b'{"ok":false}'
+        self.operator.side_effect = [b'{"ok":false}', b'{"ok":true,"result":{}}']
         receipt = io.StringIO()
         with redirect_stdout(receipt), self.assertRaises(ValueError):
             self.update(self.bundle, worker=True)
         self.assertEqual(package.read_bytes(), b"original worker")
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertEqual(receipt.getvalue(), "masc-pool-previous-service-ready-v1\n")
-        self.operator.return_value = b'{"ok":true,"result":{"capacity":{}}}'
+        requests = [json.loads(call.kwargs["input"]) for call in self.operator.call_args_list]
+        self.assertEqual([r["operation"] for r in requests], ["workspace_overview", "workspace_activity"])
+        self.operator.side_effect = None
         self.update(self.bundle, worker=True)
         self.assertEqual(package.read_bytes(), b"new worker")
         self.assertEqual(tomllib.loads(self.config.read_text())["shim_source"], NEW)
@@ -272,6 +277,17 @@ idle_sec = 30
             self.update(self.bundle)
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertFalse(receipt.getvalue())
+
+    def test_a_stale_pool_socket_cannot_confirm_a_restore(self):
+        self.ready.side_effect = [TimeoutError("new service failed"), None]
+        self.operator.side_effect = subprocess.CalledProcessError(1, "compute-operator")
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(subprocess.CalledProcessError):
+            self.update(self.bundle)
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertEqual(self.started[-1], self.before)
+        self.assertFalse(receipt.getvalue())
+        self.probe.assert_not_called()
 
     def test_an_operator_edit_during_drain_is_preserved(self):
         operator = self.before.replace(b"idle_sec = 30", b"idle_sec = 60")

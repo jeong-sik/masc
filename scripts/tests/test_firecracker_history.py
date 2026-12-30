@@ -88,7 +88,42 @@ class UsageWindow(unittest.TestCase):
             history.handoff(0.1, probe=False)
             self.assertIsNone(history.snapshot([]))
 
-    def test_clock_correction_detected_by_a_read_never_replays_future_counts(self):
+    def test_a_brief_clock_jump_during_a_read_does_not_schedule_a_purge(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        start = HOUR * 5000
+        with patch("workspace_history.time") as wall:
+            wall.time.return_value = start
+            with closing(History(folder)) as history:
+                history.booted()
+                wall.time.return_value -= 72 * HOUR
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["interrupted"], start - 72 * HOUR)
+                self.assertFalse(sample["hours"])
+                wall.time.return_value = start + 30
+                history.handoff(0.1, probe=False)
+            with closing(History(folder)) as history:
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sum(h["boots"] for h in sample["hours"]), 1)
+                self.assertEqual(sum(h["wait_ms"] for h in sample["hours"]), 100)
+                self.assertIsNone(sample["interrupted"])
+
+    def test_live_duration_across_a_recording_boundary_survives_release_and_restart(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        start = HOUR * 5000
+        with patch("workspace_history.time") as wall:
+            wall.time.return_value = start + 1
+            with closing(History(folder)) as history:
+                current = history.snapshot([(4.0, True)])
+                assert current is not None
+                self.assertEqual(current["since"], start - 3)
+                self.assertEqual([h["idle_ms"] for h in current["hours"]], [3000, 1000])
+                history.span(4.0, idle=True)
+            with closing(History(folder)) as history:
+                self.assertEqual(history.snapshot([]), current)
+
+    def test_clock_correction_at_a_write_never_replays_future_counts(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         start = HOUR * 5000
         with patch("workspace_history.time") as wall:
@@ -105,12 +140,13 @@ class UsageWindow(unittest.TestCase):
                 self.assertEqual(sample["interrupted"], start + HOUR)
                 self.assertEqual(sum(h["requests"] for h in sample["hours"]), 0)
                 self.assertEqual(history.db.total_changes, before)
+                history.handoff(0, probe=True)
                 wall.time.return_value += HOUR
                 history.handoff(0.1, probe=False)
             with closing(History(folder)) as history:
                 sample = history.snapshot([])
                 assert sample is not None
-                self.assertEqual(sample["interrupted"], start + HOUR)
+                self.assertEqual(sample["interrupted"], start + 2 * HOUR)
                 self.assertEqual(sum(h["wait_ms"] for h in sample["hours"]), 100)
                 self.assertEqual(sum(h["boots"] for h in sample["hours"]), 1)
 

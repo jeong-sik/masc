@@ -41,7 +41,7 @@ def checked(value: int) -> int:
     return value
 
 
-def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -> None:
+def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -> int:
     """An interval contributes once per VM, even if two users overlapped.
 
     Measure elapsed time with the monotonic clock. Anchor it at the end of
@@ -49,6 +49,7 @@ def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -
     """
     end = int(now * 1000)
     start = max(end - round(elapsed * 1000), oldest(now) * 1000)
+    since = start // 1000
     while start < end:
         bucket = start // (1000 * HOUR) * HOUR
         stop = min(end, (bucket + HOUR) * 1000)
@@ -58,6 +59,7 @@ def add_span(rows: dict[int, Hour], now: float, elapsed: float, *, idle: bool) -
         else:
             row.busy_ms += stop - start
         start = stop
+    return since
 
 
 class History:
@@ -76,7 +78,6 @@ class History:
         self.failed_hour: int | None = None
         self.since = 0
         self.latest = 0
-        self.rewind: int | None = None
         self._open(int(time.time()))
 
     def _open(self, now: int) -> None:
@@ -102,7 +103,7 @@ class History:
                     INSERT INTO workspace_observation VALUES(1,?,?,1)
                     ON CONFLICT(singleton) DO UPDATE SET
                         interrupted=CASE WHEN recording=1 OR excluded.interrupted IS NOT NULL
-                            THEN excluded.since ELSE interrupted END, recording=1
+                            THEN MAX(COALESCE(interrupted,0),excluded.since) ELSE interrupted END, recording=1
                 """, (now, interrupted))
                 self.since, prior = db.execute(
                     "SELECT since, interrupted FROM workspace_observation WHERE singleton=1"
@@ -110,27 +111,23 @@ class History:
                 last, = db.execute("SELECT MAX(hour) FROM workspace_hours").fetchone()
                 self.latest = max(checked(self.since), checked(prior) if prior is not None else 0,
                                   checked(last) if last is not None else 0)
-                self._observe_clock(now)
-                self._correct_clock(db)
-                db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
+                self._window(db, now)
             self.failed_hour = None
         except sqlite3.Error:
             self.failed()
 
-    def _observe_clock(self, now: float) -> None:
-        # Never merge a future bucket with real work once its hour arrives.
-        # A dashboard read only marks the cutoff in memory until a write.
-        if int(now) < self.latest:
-            self.rewind = min(int(now), self.rewind or int(now))
-        self.latest = int(now)
-
-    def _correct_clock(self, db: sqlite3.Connection) -> None:
-        if self.rewind is None:
-            return
-        self.since = min(self.since, self.rewind)
-        db.execute("DELETE FROM workspace_hours WHERE hour > ?", (hour(self.rewind),))
-        db.execute("UPDATE workspace_observation SET since=?, interrupted=?", (self.since, self.rewind))
-        self.rewind = None
+    def _window(self, db: sqlite3.Connection, now: int) -> None:
+        # Only the clock on a write can retire buckets. A transient jump
+        # during a read must not schedule a later deletion. Cover the full
+        # affected interval in subsequent warnings, even if time jumps back.
+        if now < self.latest:
+            self.since = min(self.since, now)
+            db.execute("DELETE FROM workspace_hours WHERE hour > ?", (hour(now),))
+            db.execute("""
+                UPDATE workspace_observation SET since=?, interrupted=MAX(COALESCE(interrupted,0),?)
+            """, (self.since, self.latest))
+        db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
+        self.latest = now
 
     def failed(self) -> None:
         logging.exception("Workspace usage history unavailable")
@@ -144,7 +141,6 @@ class History:
         if self.db is not None:
             try:
                 with self.db:
-                    self._correct_clock(self.db)
                     self.db.execute("UPDATE workspace_observation SET recording=0")
                 self.db.close()
                 self.db = None
@@ -164,28 +160,31 @@ class History:
     def span(self, elapsed: float, *, idle: bool) -> None:
         now = time.time()
         rows: dict[int, Hour] = {}
-        add_span(rows, now, elapsed, idle=idle)
-        self._persist(now, rows)
+        since = add_span(rows, now, elapsed, idle=idle)
+        self._persist(now, rows, since=since)
 
-    def _persist(self, now: float, rows: dict[int, Hour]) -> None:
+    def _persist(self, now: float, rows: dict[int, Hour], *, since: int | None = None) -> None:
         # Only a real event may retry. A locked/full volume cannot cause
         # every connection or dashboard refresh to open a new database.
         if rows and self.failed_hour is not None and hour(now) != self.failed_hour:
             self._open(int(now))
         if self.db is None or not rows:
             return
-        self._observe_clock(now)
         try:
             with self.db:
-                self._correct_clock(self.db)
-                self.db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
+                self._window(self.db, int(now))
+                # The monotonic lease can predate the current recording
+                # origin after recovery. Preserve it across UTC boundaries.
+                if since is not None and since < self.since:
+                    self.since = since
+                    self.db.execute("UPDATE workspace_observation SET since=?", (since,))
                 self.db.executemany("""
                     INSERT INTO workspace_hours VALUES(?,?,?,?,?,?,?)
                     ON CONFLICT(hour) DO UPDATE SET
                         boots=boots+excluded.boots, requests=requests+excluded.requests,
                         probes=probes+excluded.probes, wait_ms=wait_ms+excluded.wait_ms,
                         busy_ms=busy_ms+excluded.busy_ms, idle_ms=idle_ms+excluded.idle_ms
-                """, [(key, *astuple(delta)) for key, delta in rows.items() if key + HOUR > self.since])
+                """, [(key, *astuple(delta)) for key, delta in rows.items()])
         except sqlite3.Error:
             self.failed()
 
@@ -193,7 +192,6 @@ class History:
         if self.db is None:
             return None
         now = time.time()
-        self._observe_clock(now)
         try:
             observation = self.db.execute(
                 "SELECT since, interrupted FROM workspace_observation WHERE singleton=1"
@@ -203,18 +201,18 @@ class History:
             since, interrupted = observation
             checked(since)
             if interrupted is not None:
-                checked(interrupted)
-            if self.rewind is not None:
-                since = min(since, self.rewind)
-                interrupted = self.rewind
+                interrupted = min(checked(interrupted), int(now))
+            if int(now) < self.latest:
+                since = min(since, int(now))
+                interrupted = int(now)
             rows = {checked(r[0]): Hour(*map(checked, r[1:])) for r in self.db.execute(
                 "SELECT hour, boots, requests, probes, wait_ms, busy_ms, idle_ms FROM workspace_hours "
-                "WHERE hour BETWEEN ? AND ?", (oldest(now), hour(self.rewind or now))
+                "WHERE hour BETWEEN ? AND ?", (oldest(now), hour(now))
             )}
         except sqlite3.Error:
             self.failed()
             return None
         for elapsed, idle in spans:
-            add_span(rows, now, min(elapsed, now - since), idle=idle)
+            since = min(since, add_span(rows, now, elapsed, idle=idle))
         return {"since": since, "as_of": int(now), "interrupted": interrupted,
                 "hours": [{"at": key, **vars(rows[key])} for key in sorted(rows)]}

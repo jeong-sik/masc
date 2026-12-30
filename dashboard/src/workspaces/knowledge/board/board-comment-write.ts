@@ -11,9 +11,13 @@ const writeMutation = graphql`
       __typename
       ... on BoardCommentAdded {
         comment @appendNode(connections: $connections, edgeTypeName: "BoardCommentEdge") {
+          id
           commentId
+          content
+          parent { id }
           createdAt
           post {
+            id
             replyCount
           }
           ...BoardAuthorKarma_entry

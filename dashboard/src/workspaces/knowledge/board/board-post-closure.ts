@@ -12,6 +12,15 @@ const closeMutation = graphql`
   mutation BoardPostClosureCloseMutation($input: CloseBoardPostInput!) {
     closeBoardPost(input: $input) {
       ...BoardEntryWrite_result
+      ... on BoardEntryWritten {
+        entry {
+          id
+          ... on BoardPost {
+            closed { summary }
+            successor { postId }
+          }
+        }
+      }
     }
   }
 `
@@ -19,6 +28,15 @@ const reopenMutation = graphql`
   mutation BoardPostClosureReopenMutation($input: ReopenBoardPostInput!) {
     reopenBoardPost(input: $input) {
       ...BoardEntryWrite_result
+      ... on BoardEntryWritten {
+        entry {
+          id
+          ... on BoardPost {
+            closed { summary }
+            successor { postId }
+          }
+        }
+      }
     }
   }
 `

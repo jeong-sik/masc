@@ -180,8 +180,9 @@ class DraftRoundtrip(unittest.TestCase):
         self.assertEqual(len(footers), 1)
         self.assertEqual(len(list(body.iter(WORD + "footerReference"))), 1)
         # A cell of a Word table cuts off a picture that is wider than itself.
-        self.assertEqual([len(list(held.iter(WORD + "drawing"))) for held in body.iter(WORD + "tbl")], [0, 0, 0])
-        channels = list(body.iter(WORD + "tbl"))[1]
+        tables = list(body.iter(WORD + "tbl"))
+        self.assertEqual([number for number, held in enumerate(tables) if any(held.iter(WORD + "drawing"))], [])
+        channels = tables[1]
         name, count, note = [int(column.get(WORD + "w")) for column in channels.iter(WORD + "gridCol")]
         self.assertGreater(note, 2 * max(name, count), "the columns lost the widths of the page")
         sides = [

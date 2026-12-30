@@ -1,7 +1,7 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { PageFrame } from '../../components/common/page-frame'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { randomUuid } from '../../lib/uuid'
 import { callOperator, currentAdmin } from './addon-operator'
 import { MAX_PREVIEW_BASE64, previewSchema, type Progress, type WorkshopDelivery, type WorkshopRun } from './addon-workshop-model'
 import type { QuestionTarget } from './addon-workshop-request'
@@ -69,44 +69,6 @@ export function WorkshopLinks({ progress, run }: { progress: Progress; run: stri
   </div>`
 }
 
-// srcdoc inherits the dashboard's ban on inline scripts and styles. Use the
-// dedicated sandboxed frame, whose only input is a one-shot port. No private
-// HTML, request IDs or credentials are part of the frame URL or the parent DOM.
-function PageFrame({ page, epoch, phone, failed }: {
-  page: string; epoch: number; phone: boolean; failed: (error: Result) => void
-}) {
-  const frame = useRef<HTMLIFrameElement>(null)
-  useLayoutEffect(() => {
-    const node = frame.current!
-    const id = randomUuid()
-    const url = new URL('/dashboard/workshop-preview-frame', location.origin)
-    url.hash = id
-    const disconnect = () => {
-      window.removeEventListener('message', receive)
-      window.clearTimeout(timer)
-    }
-    const receive = (event: MessageEvent<unknown>) => {
-      if (event.source !== node.contentWindow || event.origin !== 'null' ||
-        !isRecord(event.data) || event.data.kind !== 'masc-workshop-frame-v1' ||
-        event.data.id !== id || event.ports.length !== 1 || !currentAdmin(epoch)) return
-      disconnect()
-      const port = event.ports[0]!
-      try { port.postMessage(page) }
-      catch { failed('unavailable') }
-      finally { port.close() }
-    }
-    const timer = window.setTimeout(() => {
-      disconnect()
-      if (currentAdmin(epoch)) failed('unavailable')
-    }, 20000)
-    window.addEventListener('message', receive)
-    node.src = url.href
-    return disconnect
-  }, [page, epoch, failed])
-  return html`<iframe className="lw-preview-frame" title="전체 페이지 미리보기" sandbox="allow-scripts"
-      ref=${frame} referrerPolicy="no-referrer" data-phone=${phone}></iframe>`
-}
-
 async function readPreview(target: QuestionTarget, { run, revision, views }: Selection, index: number, signal: AbortSignal): Promise<Result> {
   const { instance, epoch } = target
   const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
@@ -142,6 +104,8 @@ function PageDialog({ target, selection, close }: { target: QuestionTarget; sele
   const [result, setResult] = useState<Result | null>(null)
   const [phone, setPhone] = useState(false)
   const [index, setIndex] = useState(0)
+  const allowed = useCallback(() => currentAdmin(target.epoch), [target.epoch])
+  const failed = useCallback(() => setResult('unavailable'), [])
   useLayoutEffect(() => {
     const box = dialog.current!
     box.showModal()
@@ -176,7 +140,8 @@ function PageDialog({ target, selection, close }: { target: QuestionTarget; sele
           <p role="alert">${messages[result]}</p>
           <button type="button" className="btn-ghost" onClick=${() => { close(); target.refresh() }}>진행 상황 새로고침</button>
         </div>`
-        : html`<${PageFrame} page=${result.document} epoch=${target.epoch} phone=${phone} failed=${setResult} />`}
+        : html`<${PageFrame} page=${result.document} title="전체 페이지 미리보기" allowed=${allowed} failed=${failed}
+          className=${phone ? 'lw-preview-frame lw-preview-frame--phone' : 'lw-preview-frame'} />`}
     </dialog>
   `
 }

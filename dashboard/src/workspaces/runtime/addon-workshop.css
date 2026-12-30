@@ -261,7 +261,7 @@ button.lw-link { color: var(--fg-2); font: inherit; background: none; padding: 0
 .lw-phone[aria-pressed="true"] { color: var(--ok-fg); background: var(--bg-2); }
 /* The frame shows an authored page. Keep the preview's own canvas intact. */
 .lw-preview-frame { height: 100%; width: 100%; margin-inline: auto; border: 0; background: white; }
-.lw-preview-frame[data-phone="true"] { max-width: 390px; }
+.lw-preview-frame--phone { max-width: 390px; }
 .lw-preview > p, .lw-preview-error { place-self: center; text-align: center; padding: var(--sp-3); }
 .lw-preview-error p { margin-bottom: var(--sp-3); }
 @media (max-width: 480px) {

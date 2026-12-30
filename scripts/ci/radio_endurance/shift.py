@@ -205,9 +205,9 @@ async def radio(client,station,children):
     previous_add=StereoMeter.add
     windows=[]
     costs=[]
-    def observe_meter(meter,block,end_frame):
+    def observe_meter(meter,block,end_frame,*args):
         before=time.thread_time_ns()
-        peak=previous_add(meter,block,end_frame)
+        peak=previous_add(meter,block,end_frame,*args)
         costs.append(time.thread_time_ns()-before)
         if not end_frame%meter.window:windows.append(meter.latest)
         return peak

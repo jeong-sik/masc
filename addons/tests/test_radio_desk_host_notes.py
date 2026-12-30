@@ -629,7 +629,8 @@ class HostNotes(ScriptDeskCase):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
         self.cfg_live.reload_strict()
         lines = []
-        for text in ("새벽이에요.", "저는 일찍 여는 가게가 늘 궁금했어요.", "누구보다 먼저 의자를 꺼내는 사람은 언제 앉을까요?",
+        for text in ("새벽이에요.", "아직 거리가 조용하네요.", "골목 끝에 불이 하나 켜졌어요.",
+                     "저는 일찍 여는 가게가 늘 궁금했어요.", "누구보다 먼저 의자를 꺼내는 사람은 언제 앉을까요?",
                      "저라면 창문 쪽을 볼 거예요. 손님이 오실까 자꾸 문 쪽을 보게 되거든요."):
             ref = await self.draft(track_id=None, text=text)
             await self.review(EDITOR, **ref, decision="approve")
@@ -665,6 +666,14 @@ class HostNotes(ScriptDeskCase):
             private = await self.call(who, "radio_scripts", script_id=draft["script_id"])
             self.assertNotIn("first_line", str(private))
         self.store.db.execute("UPDATE segments SET programme_key='other' WHERE id=?", (lines[1]["id"],))
+        # Another programme interrupted the slot. Four turns have since
+        # aired, the last of them after a wall clock rollback.
+        resumed = await self.host_lines()
+        self.assertEqual([s["aired_text"] for s in resumed["lines"]], expected)
+        self.assertEqual(resumed["first_line"]["voice_segment_id"], lines[2]["id"])
+        revised = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(revised["recent_host_lines"]["first_line"], resumed["first_line"])
+        self.store.db.execute("UPDATE segments SET programme_key='other' WHERE id=?", (lines[3]["id"],))
         remains = await self.host_lines()
         self.assertEqual(len(remains["lines"]), 2)
         self.assertNotIn("first_line", remains)

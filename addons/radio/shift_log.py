@@ -144,15 +144,16 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
-              "line_window": 1 if first else HOST_LINE_WINDOW,
+              "line_window": HOST_LINE_WINDOW,
               "now": now, "archived": archived, "reference": reference,
               "floor": bounds[0] if archived else int(store.get_meta(f"host_lines_through:{channel}", "0")),
               "ceiling": bounds[1]}
-    # For the first complete turn, bound the search to this channel and
-    # time slot before ordering by playout sequence. A later interruption
-    # invalidates even an apparent opening in the same scheduled slot.
+    # The last three can be limited before the interruption check because
+    # that check can only remove older turns. For the first line, consider
+    # the whole slot and select the earliest survivor before joining notes.
     index = "INDEXED BY idx_segments_airtime" if first else ""
-    order = "ASC" if first else "DESC"
+    recent = "" if first else "ORDER BY start_seq DESC LIMIT :line_window"
+    earliest = "ORDER BY l.start_seq LIMIT 1" if first else ""
     rows = store.db.execute(
         f"""WITH lines AS (
                SELECT id, text, ends_at, duration, start_seq FROM segments s {index}
@@ -164,7 +165,20 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)
-                ORDER BY start_seq {order} LIMIT :line_window
+                {recent}
+           ), uninterrupted AS (
+               SELECT l.* FROM lines l
+                WHERE :archived OR l.start_seq > COALESCE((
+                   SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
+                    -- Put the tight bound first. On an unanalyzed database
+                    -- SQLite can otherwise choose zero for the index seek.
+                    WHERE later.start_seq>=(SELECT MIN(start_seq) FROM lines) AND later.start_seq>0
+                      AND later.channel=:channel
+                      AND (later.programme_key IS NOT :key OR EXISTS (
+                          SELECT 1 FROM channel_closures c WHERE c.segment_id=later.id AND c.channel=:channel
+                      ))
+                ), 0)
+                {earliest}
            ), songs AS (
                SELECT i.intro_segment_id, MAX(t.start_seq) AS start_seq, c.artist, c.title
                  FROM segments t JOIN track_intros i ON i.track_segment_id=t.id
@@ -177,21 +191,11 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
            )
            SELECT l.id AS voice_segment_id, l.text AS aired_text, l.ends_at AS ended_at, l.duration AS seconds,
                   s.artist, s.title, json_extract(v.copy_json,'$.self_review') AS self_review, v.feedback
-             FROM lines l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
+             FROM uninterrupted l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
              LEFT JOIN radio_scripts r ON r.voice_segment_id=l.id AND r.author=:host
                   AND r.channel=:channel AND r.state='queued'
              LEFT JOIN radio_script_versions v ON v.script_id=r.script_id AND v.revision=r.revision
                   AND v.decision='approve'
-            WHERE :archived OR l.start_seq > COALESCE((
-               SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
-                -- Put the tight bound first. On an unanalyzed database
-                -- SQLite can otherwise choose zero for the index seek.
-                WHERE later.start_seq>=(SELECT MIN(start_seq) FROM lines) AND later.start_seq>0
-                  AND later.channel=:channel
-                  AND (later.programme_key IS NOT :key OR EXISTS (
-                      SELECT 1 FROM channel_closures c WHERE c.segment_id=later.id AND c.channel=:channel
-                  ))
-            ), 0)
             ORDER BY l.start_seq DESC""", params)
     lines = []
     for row in rows:

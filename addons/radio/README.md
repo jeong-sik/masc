@@ -252,8 +252,9 @@ participating Keepers through Patchbay cables.
 
   When the first complete host turn is older than all three lines,
   `recent_host_lines.first_line` shows just its spoken text, segment ID and
-  end time to the current presenter and assigned reviewer. It stays outside
-  the three choices for a new `self_review`. Compare the roles in a new
+  end time to the current presenter and assigned reviewer. If another
+  programme interrupted this slot, the first line comes from the resumed
+  show. It stays outside the three choices for a new `self_review`. Compare the roles in a new
   introduction with what listeners were told earlier. The first version
   can also be wrong. Check the underlying source before approving a claim.
 

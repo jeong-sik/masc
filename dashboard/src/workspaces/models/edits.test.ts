@@ -5,6 +5,7 @@ import { writtenOf } from './also-changed'
 import { addSteps, moveStep, putStep, removeSteps, stepAt, type StepAt } from './chain-edits'
 import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
+import { newOrder } from './order-edits'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
 import { alsoChanged, draftOf, howItThinks, isUnfinished, mannerLost, readyFor, takesEffort, usesTools, withAdded, withDraft, withKnownTools, withModel, type StepDraft } from './step-draft'
@@ -243,6 +244,38 @@ it('writes down what an account said of a model it listed, and asks for the rest
     change: 'describe_model', service: 'router', model: 'nova', max_context: 262_144, tools_support: true, images_support: true,
   })
   expect(isUnfinished(withModel(before, null, { service: 'router', model: 'nova', listed: { ...listed, window: null } }))).toBe(true)
+})
+
+it('requires a new choice before reusing listed capabilities on a different revision', () => {
+  const settings = makeExample({
+    media: [{ seat: 'READS_IMAGES', step: null, answersNow: null, picked: null }],
+    services: [...makeExample().services, makeService('router', [makeAccount('desk', 0)], { kind: 'API' })],
+  })
+  const moved = { ...settings, revision: 'r2' }
+  const listed = { model: 'nova', window: 262_144, takesTools: true, takesImages: true, efforts: ['low'], thinkingSwitch: false }
+  const ref = { service: 'router', model: listed.model, listed, foundOn: ['desk'] }
+  const draft = withModel(settings, null, ref)
+  const edits = [
+    addSteps(MAIN, [draft]),
+    setSeat('reads_images', null, draft),
+    replaceModel(settings, sol, draft, {}),
+    newOrder(settings, { name: 'another', drafts: [draft], window: null, everybody: false }),
+  ]
+  for (const edit of edits) {
+    expect(edit.draw(settings)).not.toBeNull()
+    expect(edit.draw(moved)).toBeNull()
+  }
+  expect(readyFor(moved, draft, ['order'])).toBe(false)
+  const wanted = { effort: null, window: null, limit: null }
+  const fresh = { ...ref, listed: { ...listed, window: 32768 } }
+  const after = withAdded(moved, [draft], fresh, wanted)
+  expect(after[1]?.described?.window).toBe(32768)
+  expect(addSteps(MAIN, after).draw(moved)).toBeNull()
+  expect(addSteps(MAIN, after.slice(1)).draw(moved)).not.toBeNull()
+  const typed = withModel(settings, null, { service: ref.service, model: ref.model })
+  const shared = withAdded(settings, [draft], typed, wanted).slice(1)
+  expect(shared[0]?.described).toEqual(draft.described)
+  expect(addSteps(MAIN, shared).draw(moved)).toBeNull()
 })
 
 it('describes a model once when two steps of one list call it', () => {

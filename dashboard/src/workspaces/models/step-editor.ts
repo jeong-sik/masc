@@ -18,7 +18,7 @@ import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
 import {
-  alsoChanged, isSameManner, mannerLost, mannerOf, readyFor, withAdded, withDraft, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Wanted,
+  alsoChanged, isSameManner, mannerLost, mannerOf, needsListing, readyFor, withAdded, withDraft, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Wanted,
 } from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
@@ -116,8 +116,9 @@ export function StepEditor(props: StepEditorProps) {
   const [asked, setAsked] = useState(() => mannerOf(begun[0]))
   /** The drafts as they would be saved. */
   const ready = drafts.map((entry) => withKnownTools(stored, entry))
-  const readyDraft = ready[at]
-  const unfinished = ready.flatMap((entry, index) => (readyFor(stored, entry, uses) ? [] : [index]))
+  const expired = drafts.flatMap((entry, index) => (needsListing(stored, entry) ? [index] : []))
+  const readyDraft = expired.includes(at) ? undefined : ready[at]
+  const unfinished = ready.flatMap((entry, index) => (expired.includes(index) || readyFor(stored, entry, uses) ? [] : [index]))
   const form = useInSight<HTMLFormElement>(draft ? `${draft.service} ${draft.model}` : '')
 
   const change = saving.field((next: StepDraft) => {
@@ -131,7 +132,7 @@ export function StepEditor(props: StepEditorProps) {
       setDrafts(withAdded(stored, drafts, ref, wanted))
       return setAt(drafts.length)
     }
-    if (draft?.service === service && draft.model === model) {
+    if (draft?.service === service && draft.model === model && !needsListing(stored, draft)) {
       return wanted.effort === null && wanted.window === null ? undefined : change(withWanted(draft, wanted))
     }
     // Back at the model it came from, a step is what it was. Back at the service, it has its accounts and values again.
@@ -150,14 +151,14 @@ export function StepEditor(props: StepEditorProps) {
     setDrafts(drafts.filter((_, i) => i !== index))
     setAt(Math.max(0, at > index || at === drafts.length - 1 ? at - 1 : at))
   })
-  const canSave = isReady && drafts.length > 0 && unfinished.length === 0
-  const edit = drafts.length > 0 ? props.edit(ready) : null
+  const canSave = isReady && drafts.length > 0 && expired.length === 0 && unfinished.length === 0
+  const edit = drafts.length > 0 && expired.length === 0 ? props.edit(ready) : null
   // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings
   // have what is chosen. What a person has begun to say of a model is not in it until all of it is said.
-  const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
+  const isUntouched = !many && expired.length === 0 && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0)
   const isSaid = saving.unsaved?.why.kind === 'gone' && resolveCopy(saving.unsaved.edit.gone ?? GONE) === reach
-  const lost = many || !draft ? null : mannerLost(asked, draft)
+  const lost = many || !draft || expired.includes(at) ? null : mannerLost(asked, draft)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
   return html`
@@ -188,10 +189,14 @@ export function StepEditor(props: StepEditorProps) {
         <div className="mdl-editor-side">
           <${Fields} saving=${saving}>
             ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} takesLimit=${props.onLimit !== undefined} onAt=${setAt} onDrop=${drop} />`}
-            ${draft && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
+            ${expired.length > 0 && html`<p role="alert" className="ap-field-error">${many ? say(
+              `설정이 바뀌었습니다. ${expired.map((i) => from + i + 1).join(', ')}번 모델을 빼고 새 목록에서 다시 선택하세요.`,
+              `Settings changed. Remove model ${expired.map((i) => from + i + 1).join(', ')} and choose again from the new list.`,
+            ) : say('설정이 바뀌었습니다. 새 목록에서 모델을 다시 선택하세요.', 'Settings changed. Choose the model again from the new list.')}</p>`}
+            ${draft && !expired.includes(at) && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
             ${lost && html`<p className="mdl-hint" data-tone="rest">${mannerLostWords(lost)}</p>`}
             ${leftBehind.length > 0 && html`<p className="mdl-hint" data-tone="rest">${leftBehindWords(leftBehind)}</p>`}
-            ${drafts.length > 0 && props.foot?.(ready)}
+            ${drafts.length > 0 && expired.length === 0 && props.foot?.(ready)}
           <//>
           ${readyDraft && html`<${AlsoChanged} edit=${edit} model=${readyDraft} here=${props.caller} />`}
           <${ContextDrops} edit=${edit} />

@@ -17,6 +17,11 @@ export interface NewOrderForm {
   readonly everybody: boolean
 }
 
+const reselect = {
+  ko: '새 설정에서 순서를 만들지 못했습니다. 순서 이름과 모델 목록을 다시 확인하세요.',
+  en: 'Could not create this order in the new settings. Check the order name and the model list again.',
+}
+
 const quoted = (name: string): BilingualCopy => chainWords({ kind: 'order', name })
 
 /** `before` is what the person sees now: the sentence after the save counts by it. */
@@ -30,10 +35,11 @@ export function newOrder(before: ModelSettings, { name, drafts, window, everybod
     deed: everybody
       ? { ko: `${words.ko}를 만들고 모든 Keeper를 옮긴 것`, en: `making ${words.en} and moving every Keeper to it` }
       : { ko: `${words.ko}를 만든 것`, en: `making ${words.en}` },
-    gone: { ko: '그 사이에 같은 이름의 순서가 생겼습니다.', en: 'Somebody made an order of this name meanwhile.' },
+    gone: drafts.some((draft) => draft.listedOn !== undefined) ? reselect : { ko: '그 사이에 같은 이름의 순서가 생겼습니다.', en: 'Somebody made an order of this name meanwhile.' },
     draw: (settings) => {
       if (orderNamed(settings, name)) return null
       const described = drawDescribed(settings, drafts)
+      if (!described) return null
       const order: ModelOrder = {
         name,
         contextLimit: window,
@@ -62,7 +68,7 @@ export function newOrderFor(before: ModelSettings, form: Omit<NewOrderForm, 'eve
     title: { ko: `${keeper} Keeper가 쓸 ${words.ko} 만들기`, en: `Make ${words.en} for ${keeper}` },
     says: withSizes({ ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮겼습니다.`, en: `Made ${words.en} and moved ${keeper} to it.` }, form.drafts),
     deed: { ko: `${words.ko}를 만들고 ${keeper} Keeper를 옮긴 것`, en: `making ${words.en} and moving ${keeper} to it` },
-    gone: {
+    gone: form.drafts.some((draft) => draft.listedOn !== undefined) ? reselect : {
       ko: '그 사이에 같은 이름의 순서가 생겼거나 Keeper가 없어졌습니다.',
       en: 'Somebody made an order of this name meanwhile, or the Keeper is gone.',
     },

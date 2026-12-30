@@ -19,7 +19,7 @@ import { foundApartAt, mergedBy, replaceModel } from './replace-edit'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving } from './saving'
 import {
-  ALL_EFFORTS, howItThinks, isDescribedByHand, readyFor, takesEffort, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Thinks,
+  ALL_EFFORTS, howItThinks, isDescribedByHand, needsListing, readyFor, takesEffort, withKnownTools, withModel, withWanted, type ModelRef, type StepDraft, type Thinks,
   type Wanted,
 } from './step-draft'
 import { DescribeField, foundWords, passedWords } from './step-fields'
@@ -117,7 +117,8 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
   const places = used?.places ?? []
   // Most models are called by an order, so until one is chosen on the left the list shows what an order takes.
   const uses: readonly StepUse[] = used ? places.map((place) => useOf(place.in)) : ['order']
-  const draft = chosen && withKnownTools(stored, chosen)
+  const expired = chosen && needsListing(stored, chosen)
+  const draft = chosen && !expired ? withKnownTools(stored, chosen) : null
   const offer = draft ? offerOf(stored, draft.service, draft.model) : undefined
   const thinks = draft && howItThinks(stored, draft)
   const takesNone = thinks?.efforts?.length === 0
@@ -189,7 +190,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
               />
             </div>
           </div>
-          ${chosen && isDescribedByHand(offer) && html`
+          ${chosen && !expired && isDescribedByHand(offer) && html`
             <${DescribeField} key=${`${chosen.service}/${chosen.model}`} draft=${chosen} uses=${uses} onChange=${saving.field(setChosen)} />
           `}
           ${used && html`<${Places} used=${used} thinks=${thinks} keeps=${draft !== null && effort === KEEP} />`}
@@ -234,6 +235,9 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
               />
             </div>
           `}
+          ${expired && html`<p className="ap-field-error" role="alert">${say(
+            '설정이 바뀌었습니다. 새 목록에서 모델을 다시 선택하세요.', 'Settings changed. Choose the model again from the new list.',
+          )}</p>`}
           ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 선택하세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
         ${draft && html`<${FoundOnPlaces} places=${places} draft=${draft} />`}

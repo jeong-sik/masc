@@ -142,6 +142,7 @@ function chainEdit(
     deed,
     draw: (settings) => {
       const described = drawDescribed(settings, drafts)
+      if (!described) return null
       return drawSteps(described, chain, (steps) => change(steps, described))
     },
     changes: (drawn, before) => [...describeChanges(before, stepsOf(drawn, chain) ?? [], drafts), ...writeChain(drawn, chain)],

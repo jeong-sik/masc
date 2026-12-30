@@ -1,13 +1,13 @@
 import { expect, it, vi } from 'vitest'
 import { fakeLineServer } from '../../test-support/model-line'
-import { glm, makeExample, makeOrder, makeStep, opus, sol } from '../../test-support/model-settings'
+import { glm, makeAccount, makeExample, makeOrder, makeService, makeStep, opus, sol } from '../../test-support/model-settings'
 import { addSteps, moveStep, stepAt } from './chain-edits'
 import type { ModelSettings, ModelStep } from './model-types'
 import { removeOrder, renameOrder, setContextCap } from './order-edits'
 import { replaceModel } from './replace-edit'
 import type { SaveAnswer } from './save'
 import { createSaveLine, isUnheard, withOut, type SaveLine, type Way } from './save-line'
-import { draftOf } from './step-draft'
+import { draftOf, withModel } from './step-draft'
 import { useAsSpare } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -55,6 +55,22 @@ it.each<[string, ModelSettings, string, readonly string[]]>([
   server.saves(at('r3', [sol, opus, glm, luna]))
   expect((await line.save(addLuna)).kind).toBe(kind)
   expect(server.sent.map(({ revision }) => revision)).toEqual(revisions)
+})
+
+it('never retries a model listing on a different file even when the order itself is unchanged', async () => {
+  const settings = makeExample({ services: [...first.services, makeService('router', [makeAccount('desk', 0)], { kind: 'API' })] })
+  const { server, line } = begin(settings)
+  const listed = { model: 'nova', window: 32768, takesTools: true, takesImages: null, efforts: null, thinkingSwitch: false }
+  const step = withModel(settings, null, { service: 'router', model: 'nova', listed, foundOn: ['desk'] })
+  const add = addSteps(MAIN, [step])
+  server.next(() => {
+    server.now = { ...settings, revision: 'r2' }
+    return conflict()
+  })
+  expect((await line.save(add)).kind).toBe('gone')
+  expect((await line.save(add)).kind).toBe('gone')
+  expect(server.sent.map(({ revision }) => revision)).toEqual(['r1'])
+  expect(line.told.value).toBeNull()
 })
 
 it('asks before it removes an order whose models somebody has changed meanwhile', async () => {

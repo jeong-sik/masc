@@ -102,6 +102,29 @@ it('asks the account on demand, then saves the first order after a failed lookup
   await saveFirstOrder(own)
 })
 
+it('requires choosing the listed model again when settings move after the pick', async () => {
+  const offer = { model: 'nova', window: 8192, takesTools: true, takesImages: false, efforts: [], thinkingSwitch: false }
+  vi.spyOn(catalogue, 'listModels')
+    .mockResolvedValueOnce({ kind: 'listed', models: [offer] })
+    .mockResolvedValueOnce({ kind: 'listed', models: [{ ...offer, window: 128_000 }] })
+  const form = await openOwnServer()
+  const choose = async () => {
+    fireEvent.click(form.getByRole('option', { name: /계정에서 더 찾기/ }))
+    fireEvent.click(await form.findByRole('option', { name: /^nova/ }))
+  }
+  await choose()
+  await act(async () => {
+    server.held.value = server.now = { ...withoutModel, services: [own], revision: 'new' }
+  })
+  expect(form.getByRole('alert')).toBeTruthy()
+  await act(async () => { fireEvent.submit(form.getByTestId('models-step-editor')) })
+  expect(server.sent).toHaveLength(0)
+  fireEvent.click(form.getByRole('button', { name: /nova 제거/ }))
+  await choose()
+  await saveFirstOrder(own)
+  expect(server.sent[0]?.revision).toBe('new')
+})
+
 async function saveFirstOrder(service: typeof own) {
   const form = within(screen.getByTestId('models-new-order'))
   const nova = makeOffer('nova', { window: 128_000, takesImages: false, efforts: [], described: true })

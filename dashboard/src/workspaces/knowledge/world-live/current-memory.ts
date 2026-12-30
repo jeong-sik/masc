@@ -62,7 +62,7 @@ export function currentMemory(now: WorldMemoryNow): District {
     })
   }
   const missing = now.claims.size - records.length
-  return { ...ready(records, missing ? `판을 확인할 수 없는 기억 ${missing}건이 있습니다.` : null, missing > 0),
+  return { ...ready(records, missing ? `판을 확인할 수 없는 기억 ${missing}건이 있습니다.` : null, { readGap: missing > 0 }),
     memoryScope: 'current' }
 }
 

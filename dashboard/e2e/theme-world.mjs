@@ -154,7 +154,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
         ] } })
       case 'TaskSourcesExecutionQuery':
         return data({ tasks: { __typename: 'TasksSnapshot', currentTasks: [task],
-          backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 } } })
+          backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 4, cancelled: 0 } } })
       case 'PulseCandleLedgerQuery':
         return data(gqlCandleLedgerReady({ totalEvents: 42, supply: {
           issuedMilli: '134000', burnedMilli: '26000', circulatingMilli: '108000', activeKeepers: 6,
@@ -396,7 +396,9 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   if (size === 'phone') await theme.selectOption('samguk')
   else assert.equal(await theme.inputValue(), 'city')
   await world.getByRole('button', { name: /· 월드 메모리 · 2건/ }).waitFor()
-  await world.getByRole('button', { name: /· Board · 2건/ }).waitFor()
+  const square = world.getByRole('button', { name: /· Board ·/ })
+  const older = world.getByRole('link', { name: 'Board에서 이전 글 보기' })
+  await older.waitFor()
   await world.getByRole('button', { name: /· Goal · 1건/ }).waitFor()
   const dawn = world.getByRole('group', { name: '활동 중인 Keeper' }).getByRole('button', { name: /dawn/ })
   await dawn.waitFor()
@@ -408,6 +410,14 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     return rects.every((a, i) => rects.slice(i + 1).every(b =>
       a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom))
   }), 'Two locations cover one another')
+  await square.click()
+  const listed = world.getByRole('region', { name: '장소 기록' })
+  const more = listed.getByRole('link', { name: 'Board에서 이전 글 보기' })
+  assert.equal(await more.getAttribute('href'), '#' + ROUTE.knowledgeBoard)
+  await more.scrollIntoViewIfNeeded()
+  await capture(page, size + '-world-coverage')
+  await hit('전체 장면')
+  await world.getByRole('region', { name: '현재 장면' }).waitFor()
   if (size === 'phone') {
     await hit('해설로 이동 ↓')
     assert(await world.getByRole('region', { name: '세계 해설' }).evaluate(el => {
@@ -449,6 +459,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await hit('근거 1 지도에서 보기')
   assert.equal(await progress.count(), 0)
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
+  assert.deepEqual(questions[0].outside_view, [{ kind: 'task', read_gap: false }])
   await capture(page, size + '-world-guide')
   // A manually chosen second pin can disappear while the first stays
   // live. Keep the report open and return the marker to that live Goal.
@@ -513,6 +524,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await world.getByRole('button', { name: '근거 1 지도에서 보기' }).waitFor()
   assert.deepEqual(questions[1].evidence.map(row => row.kind), ['memory'])
   assert.equal(questions[1].memory_range, undefined)
+  assert.equal(questions[1].outside_view, undefined)
   const selectedLink = () => world.getByRole('link', { name: /월드 메모리에서 열기/ }).getAttribute('href')
   const earlier = worldMemoryEventHref(46)
   assert.equal(await selectedLink(), earlier)
@@ -631,6 +643,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.deepEqual(questions[3].evidence.find(row => row.seq === 47), { kind: 'memory', seq: 47 })
   assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
+  assert.deepEqual(questions[3].outside_view, [{ kind: 'board', read_gap: false }, { kind: 'task', read_gap: false }])
   const report = world.locator('.wl-report')
   await report.locator('summary').click()
   await report.scrollIntoViewIfNeeded()

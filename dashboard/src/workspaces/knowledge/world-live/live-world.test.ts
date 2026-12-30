@@ -47,12 +47,14 @@ interface RequestBody {
   question: string | null
   focus: number | null
   incomplete: string[]
+  outside_view?: { kind: string; read_gap: boolean }[]
   memory_range?: { from_unix: number; to_unix: number; missing_evidence: number }
   evidence: { kind: string; title?: string; ref?: string; text?: string; state?: string; next?: number
     seq?: number; fact_id?: string; revision?: number }[]
 }
 
-function openWorld({ revision = 2, ledger = true, crew = ['han'], initial = undefined as WorldMemorySaid | undefined } = {}) {
+function openWorld({ revision = 2, ledger = true, crew = ['han'], initial = undefined as WorldMemorySaid | undefined,
+  olderTasks = 0, unreadableTask = false } = {}) {
   const log = fakeWorldLog([change(1, '부두 공사'), change(2, '부두 개방')])
   const board = fakeBoard([
     fakePost('private', { visibility: 'DIRECT', title: '비공개 편지' }),
@@ -131,8 +133,9 @@ function openWorld({ revision = 2, ledger = true, crew = ['han'], initial = unde
       }))
       case 'TaskSourcesExecutionQuery': return Response.json({ data: { tasks: {
         __typename: 'TasksSnapshot',
-        currentTasks: [task('task-1', '관련 없는 배', null), task('task-2', '선체 수리', 'goal-1')],
-        backlog: { todo: 0, claimed: 0, inProgress: 2, awaitingVerification: 0, done: 0, cancelled: 0 },
+        currentTasks: [task('task-1', '관련 없는 배', null), task('task-2', '선체 수리', 'goal-1'),
+          ...(unreadableTask ? [task('task-broken', '', null)] : [])],
+        backlog: { todo: 0, claimed: 0, inProgress: unreadableTask ? 3 : 2, awaitingVerification: 0, done: olderTasks, cancelled: 0 },
       } } })
       case 'TaskSourcesPlanningQuery': return Response.json({ data: { planning: {
         __typename: 'PlanningSnapshot',
@@ -1749,6 +1752,24 @@ it('withholds unreviewed text and citations outside the selected evidence', asyn
   expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
 })
 
+it.each([
+  { olderTasks: 0, unreadableTask: true },
+  { olderTasks: 7, unreadableTask: false },
+  { olderTasks: 7, unreadableTask: true },
+])('keeps the Task window separate from a row that could not be read ($olderTasks, $unreadableTask)', async inputs => {
+  const { view, host, click } = openWorld(inputs)
+  await view.findByRole('button', { name: /· Task · .*2건/ })
+  await view.findByRole('button', { name: /· Goal · 2건/ })
+  const cast = within(await view.findByRole('group', { name: '활동 중인 Keeper' }))
+  fireEvent.click(await cast.findByRole('button', { name: /han/ }))
+  click('지금 해설')
+  await waitFor(() => expect(host.requests).toHaveLength(1))
+  const sent = host.requests[0]!
+  expect(sent.incomplete).toEqual(['task'])
+  expect(sent.outside_view).toEqual(inputs.olderTasks ? [{ kind: 'task', read_gap: inputs.unreadableTask }] : undefined)
+  expect(sent.evidence.map(row => row.ref)).toEqual([undefined, 'task-2', 'goal-1'])
+})
+
 it('keeps older listed posts in the square and reports only real gaps to the guide', async () => {
   const { view, host, board, click } = openWorld()
   await view.findByRole('button', { name: /· Board · 1건/ })
@@ -1762,13 +1783,24 @@ it('keeps older listed posts in the square and reports only real gaps to the gui
   await view.findByText('사관의 답변')
   expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'board', state: 'public', title: '도착 예정' }])
   expect(host.requests[0]?.incomplete).not.toContain('board')
+  expect(host.requests[0]?.outside_view).toBeUndefined()
   board.posts.push(...Array.from({ length: 12 }, (_, i) => fakePost('earlier-' + i)))
   click('다시 읽기')
   const place = within(view.getByRole('region', { name: '장소 기록' }))
-  await place.findByText(/최근 공개·내부 글 일부/)
+  const older = await place.findByRole('link', { name: 'Board에서 이전 글 보기' })
+  expect(older.getAttribute('href')).toBe('#' + ROUTE.knowledgeBoard)
   click('지금 해설')
   await waitFor(() => expect(host.requests[1]?.incomplete).toContain('board'))
+  expect(host.requests[1]?.outside_view).toEqual([{ kind: 'board', read_gap: false }])
   expect(host.requests[1]?.evidence).toEqual(host.requests[0]?.evidence)
+  board.unreadableSources = ['COMMENTS']
+  click('다시 읽기')
+  await view.findByRole('button', { name: /· Board · 확인/ })
+  expect(place.getByRole('link', { name: 'Board에서 이전 글 보기' }).getAttribute('href')).toBe('#' + ROUTE.knowledgeBoard)
+  click('지금 해설')
+  await waitFor(() => expect(host.requests[2]?.incomplete).toEqual(['board']))
+  expect(host.requests[2]?.outside_view).toEqual([{ kind: 'board', read_gap: true }])
+  expect(host.requests[2]?.evidence).toEqual(host.requests[1]?.evidence)
   expect(board.faults).toEqual([])
 })
 

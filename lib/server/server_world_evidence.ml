@@ -233,13 +233,43 @@ let read_period json =
      | _ -> Error "invalid memory range")
 ;;
 
+(* A listing can stop at its normal boundary and also have a read error.
+   Only the two windowed sources may refine an existing gap. Neither can
+   downgrade missing evidence found by the ledger. *)
+let outside_view fields incomplete =
+  let* rows =
+    if List.mem_assoc "outside_view" fields
+    then Fields.required_list_field (`Assoc fields) "outside_view"
+    else Ok []
+  in
+  let read row =
+    let* _ = Fields.object_fields ~context:"listing limit" ~required:[ "kind"; "read_gap" ] row in
+    let* source = kind (Fields.member "kind" row) in
+    let* read_gap = Fields.required_bool_field row "read_gap" in
+    match source with
+    | (Board | Task) when List.mem source incomplete -> Ok (source, read_gap)
+    | Board | Task | Turn | Goal | Candle | Memory -> Error "unexpected listing limit"
+  in
+  let* limits = Fields.decode_list "outside_view" read rows in
+  let rec encode seen = function
+    | [] -> Ok []
+    | (source, read_gap) :: rest ->
+      if List.mem source seen then Error "duplicate listing limit"
+      else
+        let+ tail = encode (source :: seen) rest in
+        `Assoc [ "kind", string (kind_name source); "read_gap", `Bool read_gap ] :: tail
+  in
+  let+ items = encode [] limits in
+  match items with [] -> [] | _ -> [ "outside_view", `List items ]
+;;
+
 let read body =
   let* fields = Server_json_object_body.fields body in
   let json = `Assoc fields in
   let* _ =
     Fields.object_fields ~context:"world observation"
       ~required:[ "mode"; "theme"; "question"; "focus"; "evidence"; "incomplete" ]
-      ~optional:[ "compare_to"; "memory_range" ] json
+      ~optional:[ "compare_to"; "memory_range"; "outside_view" ] json
   in
   let* period = read_period json in
   let* mode = Fields.required_string_field json "mode" in
@@ -255,6 +285,7 @@ let read body =
   let* compare_to = Fields.optional_int_field json "compare_to" in
   let* incomplete = Fields.required_list_field json "incomplete" in
   let* incomplete = Fields.decode_list "incomplete" kind incomplete in
+  let* limits = outside_view fields incomplete in
   let* rows = Fields.required_list_field json "evidence" in
   let* rows = Fields.decode_list "evidence" record rows in
   let rows = Array.of_list rows in
@@ -287,7 +318,7 @@ let read body =
       ; "question", Json_encode.option (fun text -> string (mask text)) words
       ; "focus", Json_encode.option integer focus
       ; "compare_to", Json_encode.option integer compare_to
-      ]
+      ] @ limits
     in
     { scope = context; inputs = rows; mandatory = required; incomplete; period })
 ;;

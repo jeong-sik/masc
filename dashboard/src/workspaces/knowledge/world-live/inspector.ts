@@ -5,6 +5,7 @@ import { TASK_STATUS_COPY } from '../../../lib/copy'
 import { formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
+import { ROUTE } from '../../../routes/paths'
 import { useReadingResults, type ReadingResults } from './reading-results'
 import { ReviewChoice, ReviewControls, ReviewLabel } from './review-controls'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
@@ -35,6 +36,15 @@ function WorkStates({ records }: { records: readonly RecordView[] }) {
   return Array.from(totals.values(), ({ label, count }) => `${label} ${count}건`).join(' · ')
 }
 
+function ReadingNotes({ place, district }: { place: RecordView['place']; district: District }) {
+  return html`
+    ${place === 'board' && district.outsideView && html`<small>
+      최근 공개·내부 글 일부만 표시합니다. <a href=${`#${ROUTE.knowledgeBoard}`}>Board에서 이전 글 보기</a>
+    </small>`}
+    ${district.note && html`<small>${district.note}</small>`}
+  `
+}
+
 function Digest({ scene, select }: View) {
   return html`<section aria-label="현재 장면">
     <div className="wl-flex"><h2>지금 이곳에서</h2><small>장소를 누르면 기록을 따라갑니다</small></div>
@@ -51,7 +61,7 @@ function Digest({ scene, select }: View) {
             ${work.length > 0 && ` · ${work.map(item => item.title).join(' → ')}`}` : report(district, place)}</span>
           ${district.reportRead ? html`<small>갱신 중</small>` : row && place !== 'task' && timestamp(row)}
         </button>
-        ${district.note && html`<small>${district.note}</small>`}
+        <${ReadingNotes} place=${place} district=${district} />
       </li>`
     })}</ul>
     <small>${scene.memory.memoryScope === 'current'
@@ -364,7 +374,7 @@ function Records({ scene, picture, pick, select, searchRef, showConflicts }: Omi
           </div>` : html`<p role="status">비교하던 후속 변경을 이 기간에 확인할 수 없습니다.</p>`)}
           ${district.memoryPeriod && html`<p><small>현재 권한으로 읽을 수 있는 보존 기록만 집계합니다.<br />
             ${observedChanges(district.memoryPeriod)}</small></p>`}
-          ${district.note && html`<small>${district.note}</small>`}
+          <${ReadingNotes} place=${place} district=${district} />
         </div>
       </div>
       ${!memory && queue}

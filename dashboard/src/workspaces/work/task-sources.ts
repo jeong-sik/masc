@@ -183,7 +183,10 @@ export interface PlanningTasks {
 
 export interface ExecutionTasks {
   readonly tasks: readonly TaskItem[]
+  /** Outside the server's currentTasks window. */
   readonly omitted: number
+  /** Returned in currentTasks but not decoded. */
+  readonly unreadable: number
   readonly retained: boolean
 }
 
@@ -471,8 +474,9 @@ async function fetchExecutionTasks(signal: AbortSignal): Promise<Result<Executio
       }
       const { todo, claimed, inProgress, awaitingVerification, done, cancelled } = tasksResult.backlog
       const backlogTotal = todo + claimed + inProgress + awaitingVerification + done + cancelled
-      const omitted = Math.max(0, backlogTotal - tasks.length)
-      return ok({ tasks, omitted, retained: false })
+      const omitted = Math.max(0, backlogTotal - tasksResult.currentTasks.length)
+      const unreadable = tasksResult.currentTasks.length - tasks.length
+      return ok({ tasks, omitted, unreadable, retained: false })
     }
     default: {
       const _exhaustive: '%other' = tasksResult.__typename

@@ -30,6 +30,7 @@ import {
   canAccessAdmin,
   canAccessMemberWorkspace,
   sessionEpoch,
+  workspacePrefix,
   workspaceTargets,
   type AuthSession,
 } from '../core/auth'
@@ -191,6 +192,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
   const activeWsId = activeWorkspaceId.value
   const activeWs = targets.find((t) => t.id === activeWsId) ?? targets[0]
   const principal = principalLabel(session)
+  const mounted = Boolean(workspacePrefix())
 
   useEffect(() => {
     if (!open) return
@@ -269,8 +271,9 @@ function AccountWorkspaceSwitcher(): ReactElement {
 
       ${open && html`
         <div className="ap-popover ap-switcher-menu" role="menu" aria-label="계정 및 작업 공간">
+          ${(session.kind === 'signed_in' || session.kind === 'signed_out' || session.kind === 'account_changed') && html`
           <div className="ap-popover-section">
-            <div className="ap-popover-eyebrow">운영자 계정</div>
+            <div className="ap-popover-eyebrow">계정</div>
             ${session.kind === 'signed_in' && html`
               <div className="ap-switcher-identity-row">
                 <div>
@@ -308,7 +311,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
               </div>
             `}
 
-            ${session.kind === 'signed_out' && (session.authMethods.google || session.authMethods.github) && html`
+            ${session.kind === 'signed_out' && !mounted && (session.authMethods.google || session.authMethods.github) && html`
               <div className="ap-switcher-oauth">
                 <a href="/" className="btn-primary ap-w-full" data-testid="switcher-signin-link" onClick=${keepScreenForSignIn}>
                   로그인 (${[
@@ -319,7 +322,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
               </div>
             `}
 
-            ${session.kind === 'signed_out' && session.authMethods.local_operator && html`
+            ${session.kind === 'signed_out' && (mounted || session.authMethods.local_operator) && html`
               <div className="ap-switcher-oauth">
                 <button
                   type="button"
@@ -327,7 +330,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                   data-testid="switcher-local-login-btn"
                   onClick=${() => { setOpen(false); keepScreenForSignIn(); navigate(ROUTE.account) }}
                 >
-                  로컬 운영자 로그인 →
+                  ${mounted ? '이 작업 공간의 로그인 안내 →' : '로컬 운영자 로그인 →'}
                 </button>
               </div>
             `}
@@ -348,6 +351,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
               </div>
             `}
           </div>
+          `}
 
           <div className="ap-popover-section">
             <div className="ap-popover-eyebrow">작업 공간</div>
@@ -373,7 +377,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
                 `
               })}
             </div>
-            ${!(session.kind === 'signed_out' && session.authMethods.local_operator) && html`
+            ${(session.kind === 'signed_in' || (session.kind === 'signed_out' && !mounted && !session.authMethods.local_operator)) && html`
               <button
                 type="button"
                 className="ap-popover-item ap-popover-foot-action"

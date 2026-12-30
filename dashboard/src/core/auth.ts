@@ -248,7 +248,8 @@ export function sameOriginBasePath(baseUrl: string): string | null {
   }
 }
 
-function workspacePrefix(): string | null {
+/** Only a non-empty prefix denotes a separate path on this site. */
+export function workspacePrefix(): string | null {
   const activeId = activeWorkspaceId.peek()
   const target = workspaceTargets.peek().find((t) => t.id === activeId)
   const rawBase = target?.baseUrl?.trim()
@@ -293,15 +294,15 @@ function parseRole(raw: unknown): UserRole | null {
 
 // Path-mounted workspaces can have independent browser logins. A change
 // in another tab is authoritative only for the same mount.
-function accountMarkerKey(): string {
+export function workspaceStorageKey(key: string): string {
   const prefix = workspacePrefix()
-  return prefix ? ACCOUNT_MARKER_STORAGE_KEY + ':' + prefix : ACCOUNT_MARKER_STORAGE_KEY
+  return prefix ? key + ':' + prefix : key
 }
 
 function readAccountMarker(): string | null {
   try {
     if (typeof localStorage === 'undefined') return null
-    return asNonEmptyString(localStorage.getItem(accountMarkerKey()))
+    return asNonEmptyString(localStorage.getItem(workspaceStorageKey(ACCOUNT_MARKER_STORAGE_KEY)))
   } catch {
     return null
   }
@@ -310,8 +311,9 @@ function readAccountMarker(): string | null {
 function writeAccountMarker(accountId: string | null): void {
   try {
     if (typeof localStorage === 'undefined') return
-    if (accountId === null) localStorage.removeItem(accountMarkerKey())
-    else localStorage.setItem(accountMarkerKey(), accountId)
+    const key = workspaceStorageKey(ACCOUNT_MARKER_STORAGE_KEY)
+    if (accountId === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, accountId)
   } catch { /* storage unavailable */ }
 }
 
@@ -516,7 +518,7 @@ async function readBrowserSession(
       csrfToken,
       authMethods,
       workspaceId,
-      ...(configured && serverWorkspaceId !== null ? { reportedWorkspaceId: serverWorkspaceId } : {}),
+      ...(serverWorkspaceId !== null ? { reportedWorkspaceId: serverWorkspaceId } : {}),
       ...(rawShared === true ? { contentAccess: 'shared_read_only' } : {}),
     }
   } finally {
@@ -970,7 +972,7 @@ export function installAuthLifecycleGuards(
   }
 
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== accountMarkerKey()) return
+    if (event.key !== workspaceStorageKey(ACCOUNT_MARKER_STORAGE_KEY)) return
     const cur = authSession.peek()
     if (cur.kind !== 'signed_in' && cur.kind !== 'access_denied') return
     if (event.newValue !== browserAccountId(cur)) leaveSession(cur, event.newValue)

@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { previewFetch } from '../fixtures/browser-schedules/requests.ts'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
+import { readObserverCursor } from '../src/lib/observer-protocol.ts'
 import boardList from '../src/__generated__/BoardListQuery.graphql.ts'
 import boardPost from '../src/__generated__/BoardPostQuery.graphql.ts'
 import boardFeed from '../src/__generated__/FeedBoardPostsQuery.graphql.ts'
@@ -274,8 +275,10 @@ async function answer(request, response, missing, observers, held) {
       // The authenticated observer flushes its private stream immediately.
       // Keep the proxy from serving a buffered or cached answer to a new tab.
       const observing = path === '/api/v1/auth/events'
+      const cursor = observing ? readObserverCursor(new Headers(request.headers)) : null
       response.writeHead(200, observing ? {
         ...observerHeaders, 'Cache-Control': 'private, no-store', 'X-Accel-Buffering': 'no', Connection: 'close',
+        ...(cursor?.instance === instance && { 'x-masc-sse-replay': 'resumed' }),
       } : observerHeaders)
       if (observing) response.flushHeaders()
       response.write(': connected\n\n')

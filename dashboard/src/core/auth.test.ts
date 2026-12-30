@@ -840,7 +840,9 @@ describe('core/auth', () => {
     expect(activeWorkspaceId.peek()).toBe('dock')
     registerWorkspaceTargets([{ id: 'default', label: 'Home' }, { id: 'dock', label: 'Dock', baseUrl: '/quay' }])
     expect(resolveWorkspaceUrl('/graphql')).toBe('/graphql')
-    await bootstrapAuthSession({ fetchImpl: read })
+    const registered = currentSessionEpoch()
+    expect(await refreshSessionCsrf(read)).toBe('dock')
+    expect(currentSessionEpoch()).toBe(registered)
     expect(resolveWorkspaceUrl('/graphql')).toBe('/graphql')
     selectWorkspace('dock')
     server = 'default'

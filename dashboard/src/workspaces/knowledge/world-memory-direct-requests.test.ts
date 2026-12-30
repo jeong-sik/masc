@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
-import { makeSignedInSession } from '../../test-support/auth-session'
+import { makeSignedInSession, withWorkspaceRead } from '../../test-support/auth-session'
 import { WorldMemoryDirectRequestComparison, WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
 
 function json(value: unknown, status = 200) {
@@ -232,15 +232,8 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
       .mockResolvedValueOnce(response('bert', 'atlas', [request('revoked', 'Running', '2026-12-02T00:00:00Z')]))
       .mockResolvedValueOnce(indexing())
       .mockResolvedValue(json({ error: 'Forbidden' }, 403))
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
-      if (String(input).endsWith('/api/v1/auth/whoami')) {
-        return Promise.resolve(json({
-          principal: { kind: 'human', id: 'acct-admin-1' },
-          role: 'admin',
-        }))
-      }
-      return readRequests(input, init)
-    }))
+    const session = authSession.peek()
+    vi.stubGlobal('fetch', withWorkspaceRead(session, readRequests))
     const view = render(history())
     const receipt = (await view.findByRole('listitem')).querySelector('details')!
     const summary = receipt.querySelector('summary')!
@@ -254,6 +247,7 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     expect(receipt.isConnected).toBe(false)
     expect(view.queryByText('직접 요청 기록을 준비하고 있습니다.')).toBeNull()
     await vi.advanceTimersByTimeAsync(6_000)
+    expect(authSession.peek()).toBe(session)
     expect(readRequests).toHaveBeenCalledTimes(3)
   })
 

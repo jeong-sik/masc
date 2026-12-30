@@ -1890,6 +1890,11 @@ export function dismissShellToast(id: number): void {
   toastsSignal.value = toastsSignal.peek().filter((t) => t.id !== id)
 }
 
+function clearShellToasts(): void {
+  for (const id of shellToastTimers.keys()) clearShellToastTimer(id)
+  toastsSignal.value = []
+}
+
 // ── Observer / Epoch Reactive Bridge ────────────────────────────────────
 
 export function installShellObservers(fetchImpl?: typeof fetch): () => void {
@@ -1954,6 +1959,8 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     batch(() => {
       const overlay = activeOverlay.peek()
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
+      // A toast can name a private item and carry a button for that item.
+      clearShellToasts()
       inboxDecisions.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
@@ -2028,9 +2035,6 @@ export function resetShellStateForTests(): void {
   abortAllHitlSources()
   hitlIncidentLastSig.clear()
   rejectedHitlSources.clear()
-  for (const id of [...shellToastTimers.keys()]) {
-    clearShellToastTimer(id)
-  }
   batch(() => {
     viewportWidth.value = 1440
     viewportHeight.value = 900
@@ -2060,7 +2064,7 @@ export function resetShellStateForTests(): void {
     hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
     hitlLoading.value = false
     hostDiskReading.value = null
-    toastsSignal.value = []
+    clearShellToasts()
     clearBuildConnectionInfo()
   })
 }

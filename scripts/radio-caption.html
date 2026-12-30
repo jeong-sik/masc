@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MASC Radio · 자막 녹화</title>
+<style>
+  :root { color-scheme:dark; --line:#39393f; --text:#f4f1e8; --cool:#b6bec7; --mark:#ffc685; --sound:#94e8d3;
+    background:#101116; color:var(--text); font:16px/1.54 system-ui,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif }
+  * { min-width:0; box-sizing:border-box }
+  body { margin:auto; max-width:1280px; padding:clamp(16px,5vw,60px); padding-top:24px; word-break:keep-all; overflow-wrap:anywhere }
+  header,.heading,.modes,footer,.label { display:flex; gap:10px 18px; flex-wrap:wrap; justify-content:space-between; align-items:center }
+  header { border-bottom:1px solid var(--line); font-size:.82rem; color:var(--cool); padding-bottom:16px }
+  header b { color:var(--mark); letter-spacing:.16em; display:inline-flex; gap:11px; align-items:center }
+  h1,h2,p { margin:0 }
+  h1 { font:700 clamp(1.95rem,4vw,3.5rem)/1.24 ui-serif,Georgia,"AppleMyungjo","Noto Serif CJK KR",serif; letter-spacing:-.05em }
+  h2 { font-size:1.05rem }
+  .heading { margin:26px 0 24px }
+  .modes { background:#23252e; padding:4px; gap:0; border-radius:10px }
+  button { border:0; color:inherit; background:transparent; font:inherit; text-align:left; cursor:pointer; border-radius:6px }
+  .modes button { padding:10px 18px; font-size:.9rem; font-weight:700 }
+  button:hover { background:#292c35 }
+  button:focus-visible,a:focus-visible { outline:3px solid var(--sound); outline-offset:1px }
+  [aria-pressed=true] { color:#17130d; background:var(--mark)!important }
+  main { display:grid; grid-template-columns:1.7fr 1fr; gap:clamp(24px,3.5vw,48px); align-items:start }
+  video { display:block; width:100%; aspect-ratio:16/9; background:#050609; border-radius:10px }
+  audio { width:100%; margin:16px 0 }
+  [hidden] { display:none!important }
+  #reading { min-height:7em; padding:18px 0; white-space:pre-line; line-height:1.6; font-weight:500; font-size:clamp(1.05rem,1.55vw,1.3rem) }
+  #listening { color:var(--sound); font-size:.87rem; border-top:1px solid var(--line); padding-top:16px }
+  #alert,#limits { color:var(--mark); margin-bottom:12px }
+  #alert:empty { display:none }
+  .label { padding-bottom:13px; border-bottom:1px solid var(--line) }
+  #count,time { color:var(--cool); font:.83rem/1.6 ui-monospace,monospace; font-variant-numeric:tabular-nums }
+  ol { margin:0 -4px; padding:2px 4px; list-style:none; max-height:min(64vh,38rem); overflow-y:auto; scrollbar-width:thin }
+  li { border-bottom:1px solid var(--line) }
+  li button { display:grid; width:100%; padding:13px 8px; gap:4px; font-size:.94rem; white-space:pre-line }
+  li button[aria-current=true],li button[aria-current=true] time { color:var(--mark) }
+  li button[aria-current=true] { box-shadow:inset 3px 0 var(--mark); padding-left:16px; background:#25232a }
+  a { text-underline-offset:4px; color:var(--sound); padding:.65em 0 }
+  footer { border-top:1px solid var(--line); margin-top:28px; padding-top:12px; justify-content:flex-start; font-size:.88rem }
+  @media (max-width:790px) { main { grid-template-columns:1fr; gap:10px } .heading { margin:18px 0 } ol { max-height:52vh }
+    #reading { padding:14px 0; min-height:5.2em } .modes { width:100% } .modes button { text-align:center; flex:1 } }
+</style>
+<header>
+  <b><svg aria-hidden="true" width="36" height="24" viewBox="0 0 36 24">
+    <path stroke="currentColor" stroke-linecap="round" stroke-width="2.25" d="M2 10v4m5-8v12m5-15v18m5-12v6m5-11v16m5-13v10m5-7v4"/>
+  </svg>MASC RADIO</b>
+  <span>자막 녹화</span>
+</header>
+<div class="heading">
+  <h1></h1>
+  <div class="modes" role="group" aria-label="재생 방식">
+    <button id="picture" aria-pressed="true">영상과 소리</button>
+    <button id="sound" aria-pressed="false">소리만</button>
+  </div>
+</div>
+<p id="limits" hidden>원본 녹화가 지정한 방송 기준을 벗어났거나 일부 값을 측정할 수 없었습니다.</p>
+<main>
+  <section aria-label="재생">
+    <video id="tv" controls playsinline preload="metadata" src="tv.mp4" aria-label="자막 영상"></video>
+    <p id="listening" hidden>소리만 듣는 중</p>
+    <audio id="radio" hidden controls preload="metadata" src="radio.m4a" aria-label="라디오"></audio>
+    <p id="reading"></p>
+    <p id="alert" role="status"></p>
+  </section>
+  <section aria-label="전체 자막">
+    <div class="label"><h2>자막을 눌러 듣기</h2><span id="count"></span></div>
+    <ol></ol>
+  </section>
+</main>
+<footer>
+  <a href="tv.mp4" download>자막 영상 MP4</a>
+  <a href="tv.vtt" download>영상 자막 VTT</a>
+  <a href="radio.m4a" download>라디오 M4A</a>
+  <a href="radio.vtt" download>라디오 자막 VTT</a>
+  <a href="captions.json">파일과 자막 확인 기록</a>
+</footer>
+<script type="application/json" id="data">/*CAPTIONS*/</script>
+<script>
+  "use strict";
+  const get = id => document.getElementById(id);
+  const data = JSON.parse(get("data").textContent);
+  const { cues, radio_offset_ms: offset } = data;
+  const tv = get("tv"), radio = get("radio"), list = document.querySelector("ol");
+  let active = tv, shown = -1;
+  document.querySelector("h1").textContent = data.title;
+  document.title = data.title + " · MASC Radio";
+  get("limits").hidden = data.within_limits !== false;
+  get("count").textContent = cues.length + "개";
+  get("reading").lang = list.lang = data.language;
+
+  const shift = () => active === tv ? 0 : offset;
+  const now = () => active.currentTime * 1000 - shift();
+  function sync() {
+    const at = now();
+    let low = 0, high = cues.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (cues[mid].end <= at) low = mid + 1;
+      else high = mid;
+    }
+    const index = low < cues.length && at >= cues[low].begin ? low : -1;
+    if (shown === index) return;
+    if (shown >= 0) buttons[shown].removeAttribute("aria-current");
+    shown = index;
+    get("reading").textContent = index < 0 ? "" : cues[index].text;
+    if (index >= 0) {
+      const button = buttons[index];
+      button.setAttribute("aria-current", "true");
+      if (list.contains(document.activeElement) || list.matches(":hover")) return;
+      const rect = button.getBoundingClientRect(), view = list.getBoundingClientRect();
+      if (rect.top < view.top || rect.bottom > view.bottom)
+        list.scrollTop += rect.top - view.top - view.height / 3;
+    }
+  }
+  function seek(ms, play) {
+    const next = active;
+    get("alert").textContent = "";
+    const end = Number.isFinite(next.duration) ? next.duration : Infinity;
+    next.currentTime = Math.max(0, Math.min(end, (ms + shift()) / 1000));
+    sync();
+    if (play) next.play().catch(error => {
+      if (next === active && error.name !== "AbortError")
+        get("alert").textContent = "재생 버튼을 눌러 보세요. 재생할 수 없으면 아래에서 파일을 내려받으세요.";
+    });
+  }
+  function select(player) {
+    if (active === player) return;
+    const at = now(), play = !active.paused;
+    active.pause();
+    active.hidden = true;
+    player.muted = active.muted;
+    player.volume = active.volume;
+    player.playbackRate = active.playbackRate;
+    active = player;
+    active.hidden = false;
+    get("listening").hidden = active !== radio;
+    get("picture").setAttribute("aria-pressed", String(player === tv));
+    get("sound").setAttribute("aria-pressed", String(player === radio));
+    seek(at, play);
+  }
+  const buttons = cues.map(cue => {
+    const item = document.createElement("li"), button = document.createElement("button");
+    const time = document.createElement("time");
+    const seconds = Math.floor(cue.begin / 1000);
+    const pad = n => String(n).padStart(2, "0");
+    time.textContent = [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60].map(pad).join(":");
+    time.dateTime = "PT" + cue.begin / 1000 + "S";
+    button.append(time, cue.text);
+    button.onclick = () => seek(cue.begin, true);
+    item.append(button);
+    list.append(item);
+    return button;
+  });
+  let redraw;
+  function follow() {
+    sync();
+    if (!active.paused) redraw = requestAnimationFrame(follow);
+  }
+  for (const p of [tv,radio]) {
+    for (const event of ["timeupdate","seeked","loadedmetadata","pause","ended"]) p.addEventListener(event, sync);
+    p.onplay = () => {
+      if (p !== active) return p.pause();
+      cancelAnimationFrame(redraw);
+      follow();
+    };
+    p.onerror = () => {
+      if (p === active) get("alert").textContent = "이 브라우저에서 열 수 없는 파일은 아래에서 내려받아 주세요.";
+    };
+  }
+  get("sound").onclick = () => select(radio);
+  get("picture").onclick = () => select(tv);
+  // Some browsers cannot display an embedded MP4 text stream. Keep
+  // the transcript visible and also offer native captions where possible.
+  function captions() {
+    if (tv.textTracks.length || !window.VTTCue) return;
+    const track = tv.addTextTrack("captions", data.title, data.language);
+    track.mode = "hidden";
+    for (const cue of cues) {
+      const text = cue.text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+      track.addCue(new VTTCue(cue.begin / 1000, cue.end / 1000, text));
+    }
+  }
+  if (tv.readyState) captions();
+  else tv.addEventListener("loadedmetadata", captions, {once:true});
+  sync();
+</script>
+</html>

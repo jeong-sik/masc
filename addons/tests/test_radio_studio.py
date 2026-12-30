@@ -50,6 +50,45 @@ FIRST = b"\xff\xd8\xffone\xff\xd9"
 SECOND = b"\xff\xd8\xffsecond\xff\xd9"
 
 
+class CaptionExport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.script = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts" / "radio-caption.py"))
+
+    def test_two_vtt_clocks_keep_the_same_utterance_and_pause(self) -> None:
+        parse = self.script["parse"]
+        align = self.script["align"]
+        rows = parse("WEBVTT\n\n1\n00:01.250 --> 00:02.000\n하루 · 지금은\n쉬어 가요.\n\n"
+                     "00:00:02.000 --> 00:00:03.025\n[잠시 쉼]\n")
+        self.assertEqual(parse(self.script["vtt"](rows)), rows)
+        track = {"codec_type": "audio", "sample_rate": "48000", "duration": "4"}
+        report = {
+            "capture_verified": True, "publisher_check": "confirmed", "audio_match": True,
+            "audio_comparison": {"match": True, "method": "aac_overlap", "tv_minus_radio_samples": 1024,
+                                 "common_packets": 187},
+            "tv": {"streams": [{**track, "start_time": ".005"}]},
+            "radio": {"streams": [{**track, "start_time": "0"}]},
+        }
+        shift, audio = align(report, rows)
+        self.assertEqual(shift, 16)
+        self.assertEqual([(c.begin, c.end, c.text) for c in audio],
+                         [(1266, 2016, "하루 · 지금은\n쉬어 가요."), (2016, 3041, "[잠시 쉼]")])
+        with self.assertRaises(ValueError):
+            align({**report, "publisher_check": "changed"}, rows)
+        with self.assertRaises(ValueError):
+            align({**report, "capture_verified": False}, rows)
+        for bad in ("00:00.000 --> 00:00.500", "00:03.750 --> 00:04.000"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                align(report, parse(f"WEBVTT\n\n{bad}\n소리\n"))
+
+    def test_a_caption_cannot_silently_disappear_or_change_the_previous_cue(self) -> None:
+        for bad in ("00:59.999 --> 00:60.000\n글", "00:00.500 --> 00:01.200\n겹침",
+                    "00:02.000 --> 00:02.000\n빈 구간", "00:02.000 --> 00:03.000\n<b>글</b>",
+                    "NOTE skip", "00:02.000 --> 00:03.000 align:left\n위치", "00:02.000 --> 00:03.000\n"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.script["parse"](f"WEBVTT\n\n00:00.100 --> 00:01.000\n처음\n\n{bad}\n")
+
+
 class RecordedInput(unittest.TestCase):
     def test_old_station_cannot_describe_an_ongoing_silent_run(self) -> None:
         module = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_input_silence.py"

@@ -1177,6 +1177,61 @@ retries a denied play request or switches sources after those three seconds.
 If playback fails, open one of the links below the controls in a local HLS
 player.
 
+#### Export a recording with reviewed captions
+
+Create a separate viewing copy from the two measured files. Time your
+own UTF-8 WebVTT captions to `tv.mp4`. Identify who is speaking and include
+meaningful sounds and pauses. Review both the wording and the timing for
+the recording you plan to use. The exporter only reads the caption file
+you supply. The console's public titles, private scripts and calls are
+never a source of dialogue captions.
+
+```sh
+python3 -B scripts/radio-caption.py --recording artifacts/aircheck \
+  --captions reviewed.ko.vtt --language kor --title "오늘의 방송" \
+  --out artifacts/aircheck-ko
+```
+
+Supply a new output directory and a three-letter MP4 language code
+(default `kor`). Use plain [WebVTT](https://www.w3.org/TR/webvtt1/)
+with one or more non-overlapping cues. Cue numbers are optional.
+Start with `WEBVTT` on its own line. Separate cues with a blank line.
+Use a dot and three decimal places for seconds. Omit styling, comments,
+positioning and tags. If the encoder changes cue text or timing on readback,
+export fails. A short example follows.
+
+```text
+WEBVTT
+
+00:00:01.200 --> 00:00:03.500
+유진 · 방송실입니다.
+
+00:00:04.000 --> 00:00:06.000
+[두 사람이 잠시 쉬어 갑니다]
+```
+
+Open `index.html` locally. Select any line to play it, or switch
+between picture and sound while playing or paused. The MP4 has a
+selectable text track. External players can load `tv.vtt` for the
+video or `radio.vtt` for the audio recording. The second file
+accounts for an extra leading AAC packet and both audio start times.
+WebVTT times are rounded to milliseconds. Keep all cues inside the
+verified common audio interval. Outside that interval a switch stops
+at the closest available position in the selected recording.
+
+Use a trusted `measurement.json` from a completed aircheck with a
+confirmed publisher and matching audio. The exporter checks both file
+hashes, copies the M4A and uses [FFmpeg stream copy](https://ffmpeg.org/ffmpeg.html#Streamcopy)
+for the picture and audio in the MP4. It compares each track's packet
+hashes and presentation times in order, then checks the embedded
+captions. `captions.json` records the text, timing, source and output
+hashes, packet counts and any requested programme verdict. A failed
+programme check stays visible in the player.
+
+The checks cannot authenticate an edited report, verify the words
+against speech or authorize distribution. The copy contains the media
+and all supplied captions. Review permissions before sharing.
+
 #### Measure an aircheck after going off air
 
 To keep the analysis off the playout machine, record without running

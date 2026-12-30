@@ -829,6 +829,7 @@ class PanelTurns(ScriptDeskCase):
         approved = await self.review(EDITOR, **draft, decision="approve", feedback="반복한 횟수가 들립니다.")
         choices = await self.panel_choices()
         self.assertNotIn("panel_song_intro", choices)
+        self.assertNotIn("panel_comment", choices)
         cue = choices["panel_followup"]
         self.assertEqual(cue["basis"], "prepared")
         self.assertEqual(cue["reply_segment_id"], approved["voice_segment_id"])
@@ -945,9 +946,12 @@ class PanelTurns(ScriptDeskCase):
         self.music_review_show()
         speech, _, _ = await self.aired_panel_pair()
         choice = (await self.panel_choices())[option]
-        fields = ({"delivery": "scripted", "text": "발소리만으로 누군지 알았어요?"} if option == "panel_followup"
-                  else {"track_id": self.track["id"], "text": "발걸음에 맞춰 {song} 듣겠습니다.",
-                        "break_note": "계단을 오르던 발소리와 비슷한 박자."})
+        fields = {
+            "panel_followup": {"delivery": "scripted", "text": "발소리만으로 누군지 알았어요?"},
+            "panel_comment": {"text": "발소리가 그치니까 저까지 숨을 참게 돼요."},
+            "panel_song_intro": {"track_id": self.track["id"], "text": "발걸음에 맞춰 {song} 듣겠습니다.",
+                                 "break_note": "계단을 오르던 발소리와 비슷한 박자."},
+        }[option]
         item = await self.call("host-a", **choice["suggested_call"], **fields, consent=True)
         ref = {"script_id": item["script_id"], "revision": item["revision"]}
         grant = self.event(ref)
@@ -978,13 +982,16 @@ class PanelTurns(ScriptDeskCase):
     async def test_pending_followup_stays_with_the_answer_that_prompted_it(self):
         await self._older_panel_choice_cannot_follow_a_new_answer("panel_followup")
 
+    async def test_pending_comment_stays_with_the_answer_that_prompted_it(self):
+        await self._older_panel_choice_cannot_follow_a_new_answer("panel_comment")
+
     async def test_pending_panel_song_stays_with_the_answer_that_prompted_it(self):
         await self._older_panel_choice_cannot_follow_a_new_answer("panel_song_intro")
 
     async def test_revision_cannot_move_a_question_to_the_next_answer(self):
         await self._older_panel_choice_cannot_follow_a_new_answer("panel_followup", revising=True)
 
-    async def test_same_answer_cannot_reserve_both_a_followup_and_a_song(self):
+    async def test_one_answer_cannot_reserve_two_host_turns(self):
         self.music_review_show()
         await self.aired_panel_pair()
         choices = await self.panel_choices()
@@ -993,13 +1000,16 @@ class PanelTurns(ScriptDeskCase):
         song = dict(choices["panel_song_intro"]["suggested_call"],
                     track_id=self.track["id"], text="발걸음에 맞춰 {song} 듣겠습니다.",
                     break_note="계단을 오르던 발소리와 비슷한 박자.", consent=True)
+        comment = dict(choices["panel_comment"]["suggested_call"],
+                       text="발소리가 그치니까 저까지 숨을 참게 돼요.", consent=True)
         self.assertEqual(ask["panel_reply_id"], song["panel_reply_id"])
-        for option in (ask, song):
+        self.assertEqual(comment["panel_reply_id"], song["panel_reply_id"])
+        for option in (ask, song, comment):
             wrong = {**option, "panel_reply_id": "0" * 64}
             error = await self.call("host-a", **wrong, rejected=True)
             self.assertEqual(error["code"], "queue_changed")
             await self.call("host-a", **{**option, "queue_revision": ""}, rejected=True)
-        for first, second in ((ask, song), (song, ask)):
+        for first, second in ((ask, song), (song, ask), (comment, ask), (song, comment)):
             item = await self.call("host-a", **first)
             error = await self.call("host-a", **second, rejected=True)
             self.assertEqual(error["code"], "pending_script")
@@ -1025,6 +1035,58 @@ class PanelTurns(ScriptDeskCase):
         draft = await self.answer_draft(ask, text="북소리보다 건반은 어때요?", callout_guest="host-b")
         await self.review(EDITOR, **draft, decision="approve", feedback="다른 악기를 물었어요.")
         self.assertNotIn("panel_followup", await self.panel_choices())
+
+    async def test_presenter_can_answer_with_a_reviewed_comment_without_inviting_or_promising_music(self):
+        self.music_review_show()
+        self.cfg.write_text(self.cfg.read_text().replace(
+            "[station]", "[station]\nexplicit_panel_turns = true\nauto_dj_enabled = false"))
+        self.cfg_live.reload_strict()
+        speech, ask_id, answer = await self.aired_panel_pair(finish=False)
+        self.assertNotIn("panel_comment", await self.panel_choices())
+        self.now += 7
+        await self.air.tick()
+        for reader in ("guest-c", None):
+            self.assertNotIn("panel_comment", await self.panel_choices(reader))
+        self.assertNotIn("panel_comment", json.dumps(self.air.public_on_air("main")))
+        offer = (await self.panel_choices())["panel_comment"]
+        call = offer["suggested_call"]
+        self.assertEqual(offer["required"], ["text", "consent"])
+        self.assertEqual(call["thread_id"], speech["thread_id"])
+        self.assertEqual(call["panel_reply_id"], self.store.get_panel_ask(ask_id)["reply_segment_id"])
+        self.assertEqual(call["delivery"], "scripted")
+        self.assertTrue(call["no_reply"])
+        for key in ("ask_guest", "question", "text", "consent", "track_id", "break_note", "request_id"):
+            self.assertNotIn(key, call)
+        words = "이상하네요. 저는 발소리가 뚝 끊기니까 그때부터 무서웠어요."
+        before = list(self.voice.calls)
+        await self.call("host-a", **call, text=words, consent=False, rejected=True)
+        await self.call("host-a", **call, text=words, consent=True, ask_guest="guest-c", rejected=True)
+        for delivery in ("ad_lib", None):
+            altered = {k: v for k, v in call.items() if k != "delivery"}
+            if delivery:
+                altered["delivery"] = delivery
+            await self.call("host-a", **altered, text=words, consent=True, rejected=True)
+        self.assertFalse(self.store.queued_segments())
+        self.assertEqual((await self.panel_choices())["panel_comment"], offer)
+        draft = await self.call("host-a", **call, text=words, consent=True)
+        ref = {"script_id": draft["script_id"], "revision": draft["revision"]}
+        copy = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(copy["aired_dialogue"]["latest"]["answer"], answer)
+        self.assertEqual(self.voice.calls, before)
+        self.assertNotIn("panel_comment", await self.panel_choices())
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        line = self.store.current_segment("main")
+        self.assertEqual(line["id"], approved["voice_segment_id"])
+        self.assertEqual(line["thread_id"], speech["thread_id"])
+        self.assertEqual(line["text"], words)
+        self.assertFalse(line["track_id"])
+        self.assertEqual(self.store.count_open_panel_asks(), 0)
+        self.assertFalse(self.store.queued_segments())
+        self.now = line["ends_at"]
+        await self.air.tick()
+        self.assertEqual((await self.after_reply())["host_comment"]["text"], words)
+        self.assertNotIn("panel_comment", await self.panel_choices())
 
     async def test_ended_reply_offers_a_question_alongside_music_without_making_either_decision(self):
         self.music_review_show()
@@ -1357,7 +1419,7 @@ class PanelTurns(ScriptDeskCase):
         self.assertIsNone(await self.panel_song_cue())
         # Replacing the revision on an old suggestion must not transfer it to another answer.
         current = await self.call("host-a", "radio_status", channel="main", discussion=True)
-        for name, fields in (("panel_followup", {"delivery": "scripted"}),
+        for name, fields in (("panel_followup", {"delivery": "scripted"}), ("panel_comment", {}),
                              ("panel_song_intro", {"track_id": self.track["id"], "break_note": "발소리와 박자"})):
             call = dict(choices[name]["suggested_call"], **fields, queue_revision=current["queue_revision"])
             error = await self.call("host-a", **call, text="발소리 이야기로 돌아갈까요?", consent=True, rejected=True)

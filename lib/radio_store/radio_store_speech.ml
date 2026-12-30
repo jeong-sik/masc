@@ -92,11 +92,11 @@ let invitation (ctx : Clock.context) checks ~actor ~speaker (r : request) (said 
   let choice = Laws.intention ctx.station.explicit_panel_turns continuing asking said.closing
       (Option.is_some said.prompt) in
   let suggestion = Laws.suggestion (Option.is_some actor) (Option.is_some r.revision)
-      (Option.is_some r.track) choice in
+      (Option.is_some r.track) (said.delivery = Some Config.Scripted) choice in
   if choice = Invalid_turn then
     invalid "Name a guest for a question, or use no_reply with the thread for a solo line"
   else if Option.is_some said.reply && not suggestion then
-    invalid "Choose the suggested follow-up or a closing song using the thread and queue revision"
+    invalid "Use the suggested thread and queue revision, and scripted delivery for a solo response without a song"
   else if Option.equal String.equal said.guest (Some speaker) then invalid "You cannot invite yourself"
   else
     let* () = require checks.guest said.guest in

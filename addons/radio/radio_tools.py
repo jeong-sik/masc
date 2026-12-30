@@ -191,8 +191,8 @@ TOOL_SPECS = {
         "When returning from a guest, check curation.offer even without a separate cue. "
         "Use music_reserve_only=true with just channel for a short copy of the reserve and next_break. "
         "Only a presenter can introduce an offer, by scripted delivery for independent review. "
-        "Check next_break audio readiness, next_cue_at and an optional "
-        "panel_followup to ask about an answer or panel_song_intro to close with music, "
+        "Check next_break audio readiness, next_cue_at and optional presenter choices "
+        "(panel_comment to respond, panel_followup to invite another turn, panel_song_intro for music), "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions and pending request counts. channel.today has local time and recent on-air material. "
@@ -220,7 +220,7 @@ TOOL_SPECS = {
         "If you already signed off, invite a fresh question without thread_id. "
         "To challenge the answer or add a new angle, keep the thread and name the guest. "
         "As presenter, take a guest's question seriously. Respond to the detail that changed your "
-        "thinking or made you disagree. Choose whether to follow up or close. Never write their reply.",
+        "thinking or made you disagree. A response can stand on its own. Never write their reply.",
         closed({"channel": STR, "discussion": BOOL, "music_reserve_only": BOOL, "desk_only": BOOL,
                 "airplay_offset": {"type": "integer", "minimum": 0}, "airplay_at": {"type": "number"},
                 "chart": {"type": "string", "enum": ["apple_music"]}, "queue_offset": {
@@ -281,8 +281,9 @@ TOOL_SPECS = {
         "Include a dated panel_report from a real source only when opening a new guest thread "
         "with show.review_panel_sources enabled. Omit it on follow-ups. "
         "The desk reviews it even for ad_lib. Invited guests see the approved citation. "
-        "Ask the full question in text. Include your response to the guest in the same text when following up. "
-        "To close, send thread_id with no_reply=true and omit ask_guest. A solo close reserves no song. "
+        "Put the full spoken invitation in text. You can offer a thought for the guest to pick up. "
+        "For your own response alone, send thread_id with no_reply=true and omit ask_guest. "
+        "Use next_break.panel_comment for a scripted reaction to an aired answer without booking music. "
         "Usually omit question "
         "(optional private prompt, never spoken). Continue with thread_id and no track_id for follow-ups. "
         "Follow an unexpected detail in the answer. When the conversation ends, introduce a verified track "
@@ -293,7 +294,7 @@ TOOL_SPECS = {
         "With review_repeated_questions, an already answered question can return in_review even for ad_lib. "
         "For scripted intros track_id selects the recording. Write artist, title and distinguishing version "
         "as spoken on this show. Skip upload labels. "
-        "If curious, use next_break.panel_followup with your question and consent. No song. "
+        "To hear more, use next_break.panel_followup with your spoken invitation and consent. No song. "
         "For a prepared answer, read the matching queued reply and submit for review before it airs. "
         "Keep unanswered material private. If leaving for music, use next_break.panel_song_intro if available. "
         "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
@@ -319,7 +320,7 @@ TOOL_SPECS = {
             "no_reply": BOOL,
             "panel_reply_id": {
                 **STR, "maxLength": 64,
-                "description": "Return with the queue_revision from a suggested follow-up or song introduction.",
+                "description": "Keep the queue_revision and this reply ID with the suggested presenter turn.",
             },
             "question": {**STR, "maxLength": 240},
             "thread_id": STR,

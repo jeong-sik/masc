@@ -901,6 +901,7 @@ let () =
                    station "feedback expires when the author revises" Radio_script_cases.revision;
                    station "a guest receives feedback on the original panel line" Radio_script_cases.guest ];
       "presenter turns", [
+        station "a host can respond to an aired answer without another invitation or song" Radio_speech_cases.spoken_comment;
         station "the answer changes during the recording" Radio_speech_cases.during_recording;
         station "using the same microphone turn twice rolls the question back" Radio_speech_cases.consumed_once;
         station "a requested track finishes exactly at handover"

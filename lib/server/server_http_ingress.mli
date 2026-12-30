@@ -52,6 +52,11 @@ val serve_table
     405 or the 404 of the router, [OPTIONS] included. It takes the table and
     {!serve} takes a router, so neither is handed the routes of the other.
 
+    The Excel editor's host ({!Server_request_authority.Office_editor_host})
+    reaches here what {!is_office_editor_allowed_request} allows, under a limit
+    of its own. A webhook tunnel's host reaches nothing here: it has
+    {!webhook_http1_handler}.
+
     A handler exception is answered as by {!serve}. Both entries use the same
     request-owner relay when the connection runs on the HTTP serving domain. *)
 

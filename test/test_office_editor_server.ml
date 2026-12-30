@@ -202,13 +202,24 @@ let with_editor ~on_request env (status, body) use =
           use (Printf.sprintf "http://127.0.0.1:%d" port))))
 ;;
 
-let dispatch router ~meth ~target ~authorization =
+(* A request as it comes to a running server: admitted by its Host, then given
+   to the table. *)
+let dispatch table ~meth ~target ~authorization =
   let written = Buffer.create 256 in
+  let trust_policy =
+    Result.get_ok
+      (Server_request_authority.make_trust_policy
+         ~bind_host:"127.0.0.1"
+         ~bind_port:8935
+         ~https_port:None
+         ~explicit_base_url:None)
+  in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
-      Masc.Http_server_eio.Router.dispatch
-        router
-        (Httpun.Reqd.request reqd)
+      Ingress.serve_table
+        ~table
+        ~client_addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+        (Server_request_authority.classify_http1_request ~trust_policy (Httpun.Reqd.request reqd))
         (Masc.Http_reqd.of_httpun reqd))
   in
   let text =
@@ -293,13 +304,13 @@ let with_edit ?(on_request = fun () -> ()) env answer use =
                     let edit = { edit with document = meta.sha256 } in
                     let secret = Option.get (Office_editor.Secret.of_string key) in
                     let ticket = Office_editor.ticket ~secret edit in
-                    let router = Routes.add_routes (Masc.Http_server_eio.Router.create ()) in
-                    use ~base_path ~store ~edit ~ticket ~router)))))
+                    let table = Server_account_table.make ~seen:ignore Routes.add_routes in
+                    use ~base_path ~store ~edit ~ticket ~table)))))
 ;;
 
-let report_a_save ~router ~ticket ~editing status =
+let report_a_save ~table ~ticket ~editing status =
   dispatch
-    router
+    table
     ~meth:"POST"
     ~target:(Office_editor.saves_prefix ^ ticket)
     ~authorization:
@@ -313,23 +324,27 @@ let report_a_save ~router ~ticket ~editing status =
 ;;
 
 let the_editor_reads_the_workbook env () =
-  with_edit env (200, "") (fun ~base_path:_ ~store:_ ~edit:_ ~ticket ~router ->
+  with_edit env (200, "") (fun ~base_path:_ ~store:_ ~edit:_ ~ticket ~table ->
     let target = Office_editor.documents_prefix ^ ticket in
     let status, answer =
-      dispatch router ~meth:"GET" ~target ~authorization:(signed [ "url", `String (masc ^ target) ])
+      dispatch table ~meth:"GET" ~target ~authorization:(signed [ "url", `String (masc ^ target) ])
     in
     Alcotest.(check int) "read" 200 status;
     Alcotest.(check bool) "the same bytes" true (String.ends_with ~suffix:original answer);
     Alcotest.(check int)
       "without the editor's signature"
       403
-      (fst (dispatch router ~meth:"GET" ~target ~authorization:"Bearer none")))
+      (fst (dispatch table ~meth:"GET" ~target ~authorization:"Bearer none"));
+    Alcotest.(check int)
+      "its host reaches nothing else"
+      403
+      (fst (dispatch table ~meth:"GET" ~target:"/api/v1/office-editor" ~authorization:"Bearer none")))
 ;;
 
 let a_save_becomes_a_new_attachment env () =
   let edited = workbook "edited" in
-  with_edit env (200, edited) (fun ~base_path ~store ~edit ~ticket ~router ->
-    Alcotest.(check int) "heard" 200 (report_a_save ~router ~ticket ~editing:edit 6);
+  with_edit env (200, edited) (fun ~base_path ~store ~edit ~ticket ~table ->
+    Alcotest.(check int) "heard" 200 (report_a_save ~table ~ticket ~editing:edit 6);
     match (ok (Saves.read ~base_path ~edit)).saves with
     | [ { still_open = true; outcome = Saves.Saved copy; edited_at = _ } ] ->
       let bytes sha256 = Result.get_ok (Attachment_store.get_bytes_by_sha256 store ~sha256) in
@@ -339,8 +354,8 @@ let a_save_becomes_a_new_attachment env () =
 ;;
 
 let a_save_of_the_original_leaves_it_alone env () =
-  with_edit env (200, original) (fun ~base_path ~store ~edit ~ticket ~router ->
-    Alcotest.(check int) "heard" 200 (report_a_save ~router ~ticket ~editing:edit 2);
+  with_edit env (200, original) (fun ~base_path ~store ~edit ~ticket ~table ->
+    Alcotest.(check int) "heard" 200 (report_a_save ~table ~ticket ~editing:edit 2);
     same "no copy" [ "closed"; "the original of 60 from closing" ] (recorded ~base_path ~edit);
     match Attachment_store.get_meta_by_sha256 store ~sha256:edit.document with
     | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) -> ()
@@ -350,11 +365,11 @@ let a_save_of_the_original_leaves_it_alone env () =
 let a_file_that_did_not_come_is_asked_for_again env () =
   let requests = ref 0 in
   with_edit ~on_request:(fun () -> incr requests) env (500, "")
-    (fun ~base_path ~store:_ ~edit ~ticket ~router ->
+    (fun ~base_path ~store:_ ~edit ~ticket ~table ->
     Alcotest.(check int)
       "a server error, so the editor sends it again"
       503
-      (report_a_save ~router ~ticket ~editing:edit 2);
+      (report_a_save ~table ~ticket ~editing:edit 2);
     Alcotest.(check bool) "the mock editor received the download" true (!requests > 0);
     same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
@@ -363,12 +378,12 @@ let a_file_that_did_not_come_is_asked_for_again env () =
    before anything is typed, and when it can write the file only the second
    time. *)
 let an_edit_goes_on_after_a_lost_connection env () =
-  with_edit env (200, workbook "edited") (fun ~base_path ~store:_ ~edit ~ticket ~router ->
+  with_edit env (200, workbook "edited") (fun ~base_path ~store:_ ~edit ~ticket ~table ->
     let report status =
       Alcotest.(check int)
         (Printf.sprintf "status %d is heard" status)
         200
-        (report_a_save ~router ~ticket ~editing:edit status)
+        (report_a_save ~table ~ticket ~editing:edit status)
     in
     List.iter report [ 1; 4 ];
     same "nobody is there" [ "closed" ] (recorded ~base_path ~edit);

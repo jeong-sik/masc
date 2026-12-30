@@ -35,10 +35,6 @@ let connection () =
    editor there would receive them. *)
 let connection_for_dashboard () =
   match connection (), Server_request_authority.current () with
-  | Connected _, (Some _ | None)
-    when Option.is_some (Runtime_account_access.current_multi_account_zone ()) ->
-    (* The table of an account server refuses the host the editor calls. *)
-    Misconfigured "a server with accounts does not open workbooks for editing"
   | Connected { editor; _ }, Some authority
     when String.equal editor.origin.authority.host (Server_request_authority.host authority) ->
     Misconfigured

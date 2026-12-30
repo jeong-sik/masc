@@ -283,7 +283,7 @@ Representative code paths:
 
 masc ships no spreadsheet editor. With an ONLYOFFICE Docs server at another host
 name, a member can edit an `.xlsx` attachment; with nothing set, a workbook is
-only shown. A server with accounts does not open workbooks for editing.
+only shown.
 
 | Key or variable | Default | Effect |
 | --- | --- | --- |

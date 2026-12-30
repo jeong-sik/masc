@@ -283,11 +283,13 @@ let tunnel_rate_limit_key request_authority =
 ;;
 
 (* A host admitted for one purpose: what it may ask, how the rest is refused,
-   and the rate limit its callers share, as they come through one address. *)
+   the rate limit its callers share, as they come through one address, and
+   whether a socket of its own serves it on a running server. *)
 type one_purpose =
   { allows : Httpun.Request.t -> bool
   ; refuse : Http_reqd.t -> unit
   ; rate_limit_key : string
+  ; has_own_socket : bool
   }
 
 let one_purpose_of request_authority =
@@ -299,12 +301,14 @@ let one_purpose_of request_authority =
       { allows = is_webhook_tunnel_allowed_request
       ; refuse = respond_webhook_tunnel_scope_refused
       ; rate_limit_key = tunnel_rate_limit_key request_authority
+      ; has_own_socket = true
       }
   | Server_request_authority.Office_editor_host ->
     Some
       { allows = is_office_editor_allowed_request
       ; refuse = respond_office_editor_scope_refused
       ; rate_limit_key = "office-editor:" ^ Server_request_authority.host request_authority
+      ; has_own_socket = false
       }
 ;;
 
@@ -349,10 +353,18 @@ let admitted_to_table ~table ~client_addr ~request_authority request reqd =
   in
   Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
     match purpose with
-    | Some purpose -> refuse_out_of_purpose purpose reqd
-    | None -> (
-      let path = Http.Request.path request in
-      if try_client_rate_limit_block ~exempt:(health_probe_exempt ~path request) ~client_addr reqd
+    | Some purpose when purpose.has_own_socket || not (purpose.allows request) ->
+      refuse_out_of_purpose purpose reqd
+    | Some _ | None -> (
+      let limited =
+        match purpose with
+        | Some purpose ->
+          try_client_rate_limit_block_with_key ~exempt:false ~rl_key:purpose.rate_limit_key reqd
+        | None ->
+          let path = Http.Request.path request in
+          try_client_rate_limit_block ~exempt:(health_probe_exempt ~path request) ~client_addr reqd
+      in
+      if limited
       then ()
       else
         answering_failures reqd (fun () ->

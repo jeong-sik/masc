@@ -178,15 +178,11 @@
   container-name: dtable;
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-1);
   overflow: hidden;
   transition: border-color var(--t-fast) var(--ease);
-}
-
-.dtable-wrap:focus-within {
-  border-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
 }
 
 /* Keep :focus-within on the table itself. In WebKit a descendant
@@ -306,7 +302,7 @@
 
 .dtable td {
   padding: var(--sp-2) var(--sp-3);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   color: var(--fg-1);
   vertical-align: middle;
 }
@@ -375,7 +371,7 @@
   .dtable tbody, .dtable tr, .dtable td { display: block; width: 100%; }
   .dtable tr {
     padding: var(--sp-3);
-    border-bottom: 1px solid var(--line-1);
+    border-bottom: 1px solid var(--line-quiet);
     display: flex;
     flex-direction: column;
     gap: var(--sp-1);
@@ -445,7 +441,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
@@ -455,12 +451,6 @@
 .ap-shell:not([data-mobile="true"]) :is(.md-master, .md-detail) {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-}
-
-.md-master:focus-within,
-.md-detail:focus-within {
-  border-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
-  box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
 }
 
 /* The pane switch belongs to the narrow layout; the wide one shows both panes. */
@@ -503,9 +493,28 @@
 
 /* A pane takes the focus when the other one gets hidden, and the switch sits
    in a box that clips. Their focus rings are drawn inside, where no ancestor
-   cuts a side off. */
+   cuts a side off. Landmarks use a subtle 1px ring at default contrast; high-contrast
+   and forced-colors keep the full 2px outline. */
 .md-master:focus-visible,
-.md-detail:focus-visible,
+.md-detail:focus-visible {
+  outline: 1px solid color-mix(in oklch, var(--focus) 55%, transparent);
+  outline-offset: -1px;
+}
+
+:root[data-contrast="high"] .md-master:focus-visible,
+:root[data-contrast="high"] .md-detail:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .md-master:focus-visible,
+  :root:not([data-contrast="normal"]) .md-detail:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+}
+
 .md-switch-btn:focus-visible {
   outline-offset: -2px;
 }
@@ -594,14 +603,6 @@
   display: none;
 }
 
-/* One pane at a time: the pane that holds the focus is the only one there, so
-   marking it says nothing, and the tap that opens a row framed the whole page.
-   A keyboard still gets its focus ring. */
-.ap-shell[data-mobile="true"] :is(.md-master, .md-detail):focus-within {
-  border-color: var(--line-1);
-  box-shadow: none;
-}
-
 .ap-shell[data-mobile="true"] .md-split[data-pane="detail"] > .md-switch {
   display: flex;
   border: none;
@@ -656,10 +657,6 @@
   z-index: calc(var(--z-drawer) + 1);
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease);
-}
-
-.qpeek:focus-within {
-  border-left-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
 }
 
 .qpeek[data-wide="true"] {
@@ -805,7 +802,7 @@
   gap: var(--sp-3);
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
 }
 
@@ -1585,8 +1582,8 @@
 .ap-disclosure {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-lg);
   background: var(--bg-1);
   min-width: 0;
 }
@@ -1600,7 +1597,7 @@
   min-height: var(--btn-h, 32px);
   padding: var(--sp-2) var(--sp-3);
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--fg-2);
   font-size: var(--fs-12);
@@ -1654,7 +1651,7 @@
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   min-width: 0;
 }
 
@@ -2056,16 +2053,12 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   align-items: stretch;
   gap: var(--sp-0);
   padding: var(--sp-0);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
   max-width: 100%;
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease);
-}
-
-.ap-seg:focus-within {
-  border-color: var(--focus);
 }
 
 .ap-seg-btn {

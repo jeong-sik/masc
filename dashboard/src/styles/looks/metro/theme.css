@@ -35,11 +35,11 @@
   --radius-lg: 14px;
   --radius-xl: 18px;
   --card-radius: 16px;
-  --card-border: var(--line-1);
+  --card-border: var(--line-quiet);
   --field-radius: var(--radius-md);
   --field-border: var(--line-2);
   --button-radius: var(--radius-lg);
-  --button-ghost-border: var(--line-2);
+  --button-ghost-border: var(--line-quiet);
   --input-edge-border: color-mix(in oklch, var(--fg-1) 62%, transparent);
 
   --look-heading: 'Dashboard Gothic', 'Dashboard Barlow', var(--font-sans);

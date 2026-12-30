@@ -35,10 +35,10 @@
   --radius-lg: var(--r-1);
   --radius-xl: var(--r-2);
   --card-radius: var(--r-0);
-  --card-border: var(--line-1);
+  --card-border: var(--line-quiet);
   --field-border: var(--line-2);
   --button-radius: var(--r-0);
-  --button-ghost-border: var(--line-1);
+  --button-ghost-border: transparent;
   --input-edge-border: color-mix(in oklch, var(--fg-1) 56%, transparent);
   --look-heading: 'Dashboard Yeonsung', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
   --look-paper:

@@ -29,7 +29,7 @@
   align-self: flex-start;
   padding: var(--sp-1);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
 }
 .sm-switch > [role="status"] { align-self: center; padding-inline: var(--sp-1); color: var(--warn-fg); font-size: var(--fs-12); }
@@ -65,20 +65,10 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  transition: box-shadow var(--t-fast) var(--ease);
-}
-
-.kn-pane-col:focus-within {
-  box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
 }
 
 .kn-pane-col:not(:focus-within) {
   --kn-row-selection: var(--selection-bg-inactive);
-}
-
-/* A phone shows the list alone, so it has no other pane to stand out from. */
-.ap-shell[data-mobile="true"] .kn-pane-col:focus-within {
-  box-shadow: none;
 }
 
 .kn-pane-col > .vlist {
@@ -101,7 +91,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   min-width: 0;
 }
 
@@ -301,7 +291,7 @@
 
 .kn-md-panel {
   padding: var(--sp-4) var(--sp-5);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
   font-size: var(--fs-14);
@@ -320,7 +310,7 @@
 .kn-md-panel .markdown-content > :is(h1, h2) {
   margin-block: var(--sp-5) var(--sp-2);
   padding-bottom: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .kn-md-panel .markdown-content > :is(h1, h2):first-child {
@@ -366,7 +356,6 @@
 }
 
 .kn-toolbar {
-  background-image: var(--look-panel, none);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -437,7 +426,7 @@
   min-height: 40px;
   flex: none;
   padding: var(--sp-2) var(--card-pad);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
   min-width: 0;
@@ -458,7 +447,7 @@
   width: 100%;
   padding: var(--sp-2) var(--sp-3);
   border: none;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -636,7 +625,7 @@
 .kn-textarea {
   padding: var(--sp-1) var(--sp-3);
   border-radius: var(--field-radius);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   background: var(--input-bg);
   color: var(--input-fg);
   font-size: var(--fs-13);
@@ -698,7 +687,7 @@
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-2);
   background-image: var(--look-panel, none);
@@ -864,7 +853,7 @@
   gap: var(--sp-1);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
   min-width: 0;

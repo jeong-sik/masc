@@ -33,8 +33,8 @@
   --k-12: oklch(0.775 0.105 330);
   --field-border: var(--line-2);
   --input-edge-border: var(--line-3);
-  --button-ghost-border: var(--line-1);
-  --card-border: var(--line-1);
+  --button-ghost-border: transparent;
+  --card-border: var(--line-quiet);
   --card-radius: var(--r-3);
   --button-radius: var(--r-3);
   --look-heading: var(--font-sans);

@@ -137,7 +137,7 @@
 }
 
 :root[data-dashboard-look] :is(.ap-rail-brand, .ap-rail-footer) {
-  border-color: var(--line-2);
+  border-color: var(--line-quiet);
 }
 
 /* Paper and ink remain legible without translucency or the decorative layer. */

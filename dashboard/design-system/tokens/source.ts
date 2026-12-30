@@ -249,6 +249,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('color-fg-muted', 'var(--fg-3)', 'role', 'color'))
   out.push(t('color-fg-disabled', 'var(--fg-4)', 'role', 'color'))
 
+  out.push(t('line-quiet', mix('line-1', 50), 'semantic', 'color', 'whisper-quiet structural divider and container hairline'))
   out.push(t('color-border-subtle', 'var(--line-1)', 'role', 'color'))
   out.push(t('color-border-default', 'var(--line-1)', 'role', 'color'))
   out.push(t('color-border-strong', 'var(--line-2)', 'role', 'color'))
@@ -343,7 +344,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   // Mix in OKLab so a warm canvas keeps a blue accent blue.
   out.push(t('selection-bg', 'color-mix(in oklab, var(--focus) 15%, var(--bg-1))', 'role', 'color'))
   out.push(t('selection-bg-inactive', 'color-mix(in oklab, var(--selection-bg) 65%, var(--bg-1))', 'role', 'color'))
-  out.push(t('selection-border', 'color-mix(in oklab, var(--focus) 78%, var(--line-1))', 'role', 'color'))
+  out.push(t('selection-border', 'color-mix(in oklab, var(--focus) 42%, var(--line-1))', 'role', 'color'))
 
   // Interactive component slots
   out.push(t('button-primary-bg', 'var(--cta-bg)', 'role', 'color'))
@@ -479,6 +480,8 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = (() => {
     t('bg-4', 'oklch(0.220 0.000 0)', 'raw', 'color'),
     t('line-1', 'oklch(0.580 0.004 70)', 'raw', 'color'),
     t('line-2', 'oklch(0.740 0.004 70)', 'raw', 'color'),
+    t('line-quiet', 'var(--line-1)', 'semantic', 'color'),
+    t('selection-border', 'color-mix(in oklab, var(--focus) 78%, var(--line-1))', 'role', 'color'),
     t('card-border', 'var(--line-2)', 'role', 'color'),
     t('field-border', 'var(--line-2)', 'role', 'color'),
     t('input-edge-border', 'var(--line-2)', 'role', 'color'),
@@ -529,6 +532,8 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = (() => {
     t('bg-4', 'oklch(0.875 0.000 0)', 'raw', 'color'),
     t('line-1', 'oklch(0.450 0.004 70)', 'raw', 'color'),
     t('line-2', 'oklch(0.280 0.004 70)', 'raw', 'color'),
+    t('line-quiet', 'var(--line-1)', 'semantic', 'color'),
+    t('selection-border', 'color-mix(in oklab, var(--focus) 78%, var(--line-1))', 'role', 'color'),
     t('card-border', 'var(--line-2)', 'role', 'color'),
     t('field-border', 'var(--line-2)', 'role', 'color'),
     t('input-edge-border', 'var(--line-2)', 'role', 'color'),

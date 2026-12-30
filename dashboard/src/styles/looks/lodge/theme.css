@@ -30,8 +30,8 @@
   --idle-fg: oklch(0.862 0.021 156);
   --input-edge-border: color-mix(in oklch, var(--fg-1) 48%, transparent);
   --field-border: var(--line-2);
-  --card-border: var(--line-1);
-  --button-ghost-border: var(--line-1);
+  --card-border: var(--line-quiet);
+  --button-ghost-border: transparent;
   --card-radius: var(--r-1);
   --button-radius: var(--r-2);
   --look-heading: Georgia, 'AppleMyungjo', 'Nanum Myeongjo', Batang, serif;

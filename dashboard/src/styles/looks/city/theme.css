@@ -6,8 +6,8 @@
   --bg-2: oklch(0.269 0.055 289);
   --bg-3: oklch(0.300 0.058 288);
   --bg-4: oklch(0.334 0.063 286);
-  --line-1: oklch(0.402 0.069 287);
-  --line-2: oklch(0.498 0.079 279);
+  --line-1: oklch(0.375 0.045 287);
+  --line-2: oklch(0.465 0.058 279);
   --line-3: oklch(0.618 0.077 266);
   --fg-1: oklch(0.970 0.032 82);
   --fg-2: oklch(0.876 0.032 346);
@@ -28,9 +28,9 @@
   --stalled-fg: oklch(0.850 0.121 321);
   --idle: oklch(0.742 0.028 277);
   --idle-fg: oklch(0.835 0.034 272);
-  --card-border: var(--line-1);
+  --card-border: var(--line-quiet);
   --field-border: var(--line-2);
-  --button-ghost-border: var(--line-1);
+  --button-ghost-border: transparent;
   --input-edge-border: color-mix(in oklch, var(--fg-1) 50%, transparent);
   --radius-sm: var(--r-1);
   --radius-md: var(--r-2);

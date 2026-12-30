@@ -203,6 +203,7 @@
   --color-fg-secondary: var(--fg-2);
   --color-fg-muted: var(--fg-3);
   --color-fg-disabled: var(--fg-4);
+  --line-quiet: color-mix(in oklch, var(--line-1) 50%, transparent);
   --color-border-subtle: var(--line-1);
   --color-border-default: var(--line-1);
   --color-border-strong: var(--line-2);
@@ -279,7 +280,7 @@
   --white-8: color-mix(in oklch, var(--fg-1) 8%, transparent);
   --selection-bg: color-mix(in oklab, var(--focus) 15%, var(--bg-1));
   --selection-bg-inactive: color-mix(in oklab, var(--selection-bg) 65%, var(--bg-1));
-  --selection-border: color-mix(in oklab, var(--focus) 78%, var(--line-1));
+  --selection-border: color-mix(in oklab, var(--focus) 42%, var(--line-1));
   --button-primary-bg: var(--cta-bg);
   --button-primary-fg: var(--cta-fg);
   --button-primary-border: transparent;
@@ -398,6 +399,8 @@
   --bg-4: oklch(0.220 0.000 0);
   --line-1: oklch(0.580 0.004 70);
   --line-2: oklch(0.740 0.004 70);
+  --line-quiet: var(--line-1);
+  --selection-border: color-mix(in oklab, var(--focus) 78%, var(--line-1));
   --card-border: var(--line-2);
   --field-border: var(--line-2);
   --input-edge-border: var(--line-2);
@@ -456,6 +459,8 @@
     --bg-4: oklch(0.220 0.000 0);
     --line-1: oklch(0.580 0.004 70);
     --line-2: oklch(0.740 0.004 70);
+    --line-quiet: var(--line-1);
+    --selection-border: color-mix(in oklab, var(--focus) 78%, var(--line-1));
     --card-border: var(--line-2);
     --field-border: var(--line-2);
     --input-edge-border: var(--line-2);
@@ -514,6 +519,8 @@
   --bg-4: oklch(0.875 0.000 0);
   --line-1: oklch(0.450 0.004 70);
   --line-2: oklch(0.280 0.004 70);
+  --line-quiet: var(--line-1);
+  --selection-border: color-mix(in oklab, var(--focus) 78%, var(--line-1));
   --card-border: var(--line-2);
   --field-border: var(--line-2);
   --input-edge-border: var(--line-2);
@@ -572,6 +579,8 @@
     --bg-4: oklch(0.875 0.000 0);
     --line-1: oklch(0.450 0.004 70);
     --line-2: oklch(0.280 0.004 70);
+    --line-quiet: var(--line-1);
+    --selection-border: color-mix(in oklab, var(--focus) 78%, var(--line-1));
     --card-border: var(--line-2);
     --field-border: var(--line-2);
     --input-edge-border: var(--line-2);
@@ -717,6 +726,7 @@
   --color-fg-secondary: var(--color-fg-secondary);
   --color-fg-muted: var(--color-fg-muted);
   --color-fg-disabled: var(--color-fg-disabled);
+  --color-line-quiet: var(--line-quiet);
   --color-border-subtle: var(--color-border-subtle);
   --color-border-default: var(--color-border-default);
   --color-border-strong: var(--color-border-strong);

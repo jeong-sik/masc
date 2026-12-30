@@ -6,8 +6,8 @@
   --bg-2: oklch(0.246 0.058 300);
   --bg-3: oklch(0.282 0.062 300);
   --bg-4: oklch(0.312 0.060 300);
-  --line-1: oklch(0.382 0.066 304);
-  --line-2: oklch(0.482 0.082 305);
+  --line-1: oklch(0.330 0.040 304);
+  --line-2: oklch(0.435 0.056 305);
   --line-3: oklch(0.596 0.079 298);
   --fg-1: oklch(0.960 0.032 88);
   --fg-2: oklch(0.853 0.028 324);
@@ -29,9 +29,9 @@
   --idle: oklch(0.735 0.021 293);
   --idle-fg: oklch(0.798 0.021 293);
   --input-edge-border: color-mix(in oklch, var(--fg-1) 48%, transparent);
-  --card-border: var(--line-1);
+  --card-border: var(--line-quiet);
   --field-border: var(--line-2);
-  --button-ghost-border: var(--line-1);
+  --button-ghost-border: transparent;
   --radius-md: 4px;
   --radius-lg: 8px;
   --button-radius: 8px 8px 4px 4px;

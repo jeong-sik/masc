@@ -682,7 +682,9 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              else Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Tab] 이동 · [Enter] 전송 · [Esc] 취소"
                     ~en:"[Ctrl+Y] Copy field · [Tab] Next · [Enter] Submit · [Esc] Cancel")
       | Nav.Harness_overrule _ when
-          (match modal.correction_recovery with Some (Model.Reviewed_label _) -> true | _ -> false) ->
+          (match modal.correction_recovery with
+           | Some (Model.Reviewed_label _) -> true
+           | Some (Model.Checking_label _) | None -> false) ->
           Say.resolve lang
             (Say.make ~ko:"[Tab] 필드 · [Ctrl+P] 새 판정 기록 · [Esc] 닫기"
                ~en:"[Tab] Field · [Ctrl+P] Append judgment · [Esc] Close")

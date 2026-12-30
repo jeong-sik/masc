@@ -1025,9 +1025,9 @@ run `validate-stores` again before starting the new server.
 
 ### Moving decision settings to System One
 
-The v0.93.1 default `runtime.toml` includes `[typesafeai]` even if you
-never configured a decision key. A build with
-[System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one)
+The v0.93.1 and v0.94.0 default `runtime.toml` files include `[typesafeai]`
+even if you never configured a decision key. v0.95.0, the first release with
+[System One routes](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one),
 refuses that header. A direct start with the old file opens model setup
 without starting Keepers. The new `masc restart` detects the old header
 before stopping the running server. That check cannot protect tools on
@@ -1154,8 +1154,8 @@ Docker Keeper, and sync no repository registered in a Keeper's folder. If a Keep
 a Docker, SSH or microVM sandbox or answers through an official client, follow the same
 guide **before you install one**.
 
-If you build from `main` after `v0.93.0`, also check
-[the API changes since 0.93.0 (Korean)](guides/upgrade-after-0.93.ko.md)
+If you upgrade from `v0.93.0` or earlier to `v0.93.1` or later, also check
+[the API changes made in 0.93.1 (Korean)](guides/upgrade-after-0.93.ko.md)
 before switching the server. These changes affect memory, Task verification,
 shared prompts and Wiki clients.
 

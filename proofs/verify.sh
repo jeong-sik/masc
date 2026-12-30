@@ -257,14 +257,35 @@ prove_composition() {
   rocq_compile "${load_path[@]}" Composition.v
 }
 
-# Prints the syntax tree of an OCaml source, without positions and comments.
-# Rocq folds the same code at other places on macOS than on Linux, and writes
-# each type as a doc comment, which the parser would keep.
+# Rocq emits doc comments that can wrap differently across platforms. Disable
+# docstring attachment in the compiler lexer so comparisons preserve literals
+# and explicit attributes without comparing the generated documentation.
+build_syntax_tree() (
+  cd "$WORK"
+  cat > syntax_tree.ml <<'OCAML'
+let () =
+  let path = Sys.argv.(1) in
+  Lexer.handle_docstrings := false;
+  Clflags.locations := false;
+  Warnings.parse_options false "-a" |> ignore;
+  try
+    In_channel.with_open_bin path (fun input ->
+      let lexbuf = Lexing.from_channel input in
+      Location.init lexbuf path;
+      if Filename.check_suffix path ".mli" then
+        Printast.interface Format.std_formatter (Parse.interface lexbuf)
+      else
+        Printast.implementation Format.std_formatter (Parse.implementation lexbuf));
+    Format.pp_print_flush Format.std_formatter ()
+  with error ->
+    Location.report_exception Format.err_formatter error;
+    exit 1
+OCAML
+  ocamlopt -I +compiler-libs ocamlcommon.cmxa syntax_tree.ml -o syntax_tree
+)
+
 syntax_tree() {
-  local kind=-impl
-  if [[ "$1" == *.mli ]]; then kind=-intf; fi
-  sed 's/(\*\*/(*/g' "$1" > compared
-  ocamlopt -w -a -stop-after parsing -dparsetree -dno-locations "$kind" compared 2>&1
+  "$WORK/syntax_tree" "$1" 2>&1
 }
 
 check_suite() {
@@ -324,7 +345,6 @@ check_suite() {
       # The report publishes the committed file, now known to be this code.
       cp "$committed" "$base.$ext"
     done
-    rm compared
   fi
 
   echo "OK: $proof_dir ($total/$total declarations closed, $expected_theorems listed, 0 Obj.magic, warnings clean, $comparison)"
@@ -342,6 +362,9 @@ while IFS= read -r spec <&3; do
   (prove_composition "$spec")
 done 3< "$WORK/prove_composition"
 echo "=== Checking assumptions and extractions ==="
+if [[ "$BLESS" == 0 && -s "$WORK/check_suite" ]]; then
+  build_syntax_tree
+fi
 side_by_side check_suite
 
 if [[ "$BLESS" -eq 1 ]]; then

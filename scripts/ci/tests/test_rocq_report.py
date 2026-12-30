@@ -190,6 +190,7 @@ class VerificationReportTest(unittest.TestCase):
         directory = self.root / "proofs/sample"
         (directory / "Sample.v").write_text(
             "Definition accept (n : bool) := n.\n"
+            "Definition marker : bool := true.\n"
             "Example ordinary : True := I.\n"
             "Class Label (A : Type) := name : A.\n"
             "#[global] Instance enabled : Label bool := true.\n"
@@ -202,7 +203,8 @@ class VerificationReportTest(unittest.TestCase):
             "Print Assumptions ok.\nPrint Assumptions other.\n")
         (directory / "Extract.v").write_text(
             "From Stdlib Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
-            'Extraction "sample_laws.ml" accept.\n')
+            'Extract Constant marker => "(String.length {|(**|} = 3)".\n'
+            'Extraction "sample_laws.ml" accept marker.\n')
 
         def verify(*args, success=True):
             result = subprocess.run(
@@ -242,10 +244,14 @@ class VerificationReportTest(unittest.TestCase):
         )
         good = target.read_bytes()
         # The same code, folded elsewhere and with another comment.
-        target.write_bytes(good.replace(b"let ", b"let\n    ").replace(b"(** val", b"(** the  val"))
+        rewrapped = good.replace(b"let ", b"let\n    ").replace(b"(** val", b"(** the  val")
+        target.write_bytes(rewrapped + b"\n(**)\n")
         self.assertNotEqual(target.read_bytes(), good)
         verify()
         self.assertEqual(json.loads(verify("--json"))["suites"], receipt["suites"])
+        self.assertIn(b"{|(**|}", good)
+        target.write_bytes(good.replace(b"{|(**|}", b"{|(*|}"))
+        verify(success=False)
         target.write_bytes(b"let let\n")
         verify(success=False)
         target.write_bytes(good + b"x")

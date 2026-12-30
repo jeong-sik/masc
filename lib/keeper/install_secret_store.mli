@@ -4,14 +4,13 @@
 
     {b Place.} [<base-path>/.masc/install-secrets/]. It follows the rule of
     RFC §3 for every place that holds a secret:
-    - outside the config root ([<base-path>/.masc/config]), which Docker and
-      microVM Keepers mount read-only;
+    - outside the config root ([<base-path>/.masc/config]);
     - outside [<base-path>/.masc/secrets/], whose files are projected into
       Docker Keepers;
     - outside shell startup files;
     - outside every host path a Docker or microVM Keeper mounts with [-v]
-      (the playground under [.masc/playground/], the config root, the
-      board/task/goal stores, the GitHub identity and [.masc/microvm/]).
+      (the playground under [.masc/playground/], the board/task/goal stores,
+      the GitHub identity and [.masc/microvm/]).
 
     {b A record} is one of two sources, never both:
     - [Local]: the file [<place>/<record>] holding the value. It must be a

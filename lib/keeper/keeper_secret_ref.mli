@@ -71,8 +71,7 @@ val read_scopes :
     [OP_SERVICE_ACCOUNT_TOKEN] from the token file runtime.toml names, and
     HOME; nothing else from the server's environment. When no scope holds a
     reference it reads neither the token nor runs [op]. A missing setting, a
-    token file under the config root or [secrets_dir] (both read by Keeper
-    sandboxes), or a failed [op]
+    token file under the config root or [secrets_dir], or a failed [op]
     stores [Read_failed] for each reference it covers. [on_read] runs after
     each reference, so a caller under a progress watchdog can report that it
     is not stuck. The token file must be absolute, owned by the server's user in a

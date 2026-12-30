@@ -544,7 +544,7 @@ esac
     Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok image) ~network_mode ()
   in
   let name = Keeper_turn_sandbox_runtime.For_testing.keeper_docker_container_name runtime in
-  let earlier = earlier_of ~image name in
+  let earlier = earlier_of ~base_path:config.Workspace.base_path ~image name in
   Alcotest.(check bool) "the two have different names" false (String.equal earlier name);
   let earlier_container =
     Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) earlier
@@ -580,8 +580,26 @@ let test_a_container_of_an_earlier_version_is_not_used ~earlier_runs () =
   let (_ : string list) =
     check_an_earlier_container_is_not_used ~earlier_runs
       ~network_mode:Keeper_types_profile_sandbox.Network_none
-      ~earlier_of:(fun ~image name ->
+      ~earlier_of:(fun ~base_path:_ ~image name ->
         String.sub name 0 (String.rindex name '-' + 1) ^ Agent_core_sha256.hex image)
+  in
+  ()
+;;
+
+(* An earlier version mounted the server's configuration folder, and a container
+   keeps its mounts. Its name covered the image and the folder of the account
+   files, but not the shared parts of [.masc]. *)
+let test_a_container_with_the_config_folder_is_not_used ~earlier_runs () =
+  let (_ : string list) =
+    check_an_earlier_container_is_not_used ~earlier_runs
+      ~network_mode:Keeper_types_profile_sandbox.Network_none
+      ~earlier_of:(fun ~base_path ~image name ->
+        let identity_dir =
+          Keeper_sandbox_runtime.docker_user_identity_dir ~base_path
+            ~uid:(Unix.getuid ()) ~gid:(Unix.getgid ())
+        in
+        String.sub name 0 (String.rindex name '-' + 1)
+        ^ Agent_core_sha256.hex (String.concat "\000" [ Agent_core_sha256.hex image; identity_dir ]))
   in
   ()
 ;;
@@ -593,7 +611,7 @@ let test_a_container_on_the_host_network_is_not_used ~earlier_runs () =
   let arguments =
     check_an_earlier_container_is_not_used ~earlier_runs
       ~network_mode:Keeper_types_profile_sandbox.Network_inherit
-      ~earlier_of:(fun ~image:_ name ->
+      ~earlier_of:(fun ~base_path:_ ~image:_ name ->
         String.concat "-"
           (List.map
              (function "bridge" -> "inherit" | segment -> segment)
@@ -659,6 +677,12 @@ let suites =
       ; Alcotest.test_case
             "a running container of an earlier version is not adopted"
             `Quick (test_a_container_of_an_earlier_version_is_not_used ~earlier_runs:true)
+      ; Alcotest.test_case
+            "a stopped container with the configuration folder is not used"
+            `Quick (test_a_container_with_the_config_folder_is_not_used ~earlier_runs:false)
+      ; Alcotest.test_case
+            "a running container with the configuration folder is not used"
+            `Quick (test_a_container_with_the_config_folder_is_not_used ~earlier_runs:true)
       ; Alcotest.test_case
             "a stopped container on the host network is not used"
             `Quick (test_a_container_on_the_host_network_is_not_used ~earlier_runs:false)

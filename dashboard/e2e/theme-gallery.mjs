@@ -19,6 +19,7 @@ import { themeFixtures } from './theme-fixtures.mjs'
 import { checkConversations } from './theme-conversations.mjs'
 import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
 import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
+import { checkKeeperServices } from './keeper-services.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
@@ -208,6 +209,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       })
     }
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
+    if (journey === 'keeper-services') return await checkKeeperServices({ page, origin, size, capture })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -430,6 +432,7 @@ try {
   // Walked in this order. --journeys chooses some of them.
   const journeys = [
     'keeper-prompt',
+    'keeper-services',
     'world',
     'constitution',
     'memory-jobs',

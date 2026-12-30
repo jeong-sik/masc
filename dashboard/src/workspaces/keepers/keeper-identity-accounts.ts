@@ -174,7 +174,7 @@ export function RevokeChoice({ providerLabel, checked, onChange, when = '해제�
       </label>
       ${checked
         ? html`<span id=${hintId} className="kp-identity-account-problem">같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.</span>`
-        : html`<span id=${hintId} className="kp-identity-account-note">고르지 않으면 서비스에는 로그인이 남습니다. 완전히 끊으려면 서비스의 계정 설정에서 끊으세요.</span>`}
+        : html`<span id=${hintId} className="kp-identity-account-note">고르지 않으면 서비스에는 로그인이 남습니다.</span>`}
       ${limit !== undefined && html`<span className="kp-identity-account-note">${limit}</span>`}
     </div>
   `

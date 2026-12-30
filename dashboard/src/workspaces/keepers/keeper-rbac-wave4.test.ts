@@ -773,8 +773,9 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
       draftInput.value = 'unsaved-config-draft'
       draftInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    openKeeperSettings('k-alpha', 'connections')
+    openKeeperSettings('k-alpha', 'services')
     await waitFor(() => expect(providersFetchCount).toBe(1))
+    openKeeperSettings('k-alpha', 'secrets')
     const secretNameInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 이름"]')!
     const secretValueInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')!
     expect(secretNameInput).not.toBeNull()

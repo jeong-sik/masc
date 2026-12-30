@@ -60,6 +60,7 @@ import {
   parseKeeperEntityTab,
   routeAddress,
   type KeeperEntityTab,
+  type KeeperSettingsSection,
 } from '../routes/router'
 import { KeeperSegmentBar } from './keeper-segment-bar'
 import './shell-ux.css'
@@ -858,7 +859,7 @@ export function TopBar(): ReactElement {
       ${!tabsInBar && mobileSubtabs}
       ${mobile && keeperId && html`
         <${KeeperSegmentBar} className="ap-l2-bar ap-keeper-l2-bar" tab=${parseKeeperEntityTab(route.entityTab)} query=${route.query}
-          onSelect=${(tab: KeeperEntityTab, section?: 'connections') => navigate(keeperTabAddress(keeperId, route.query, tab, section))} />
+          onSelect=${(tab: KeeperEntityTab, section?: KeeperSettingsSection) => navigate(keeperTabAddress(keeperId, route.query, tab, section))} />
       `}
     <//>
   `

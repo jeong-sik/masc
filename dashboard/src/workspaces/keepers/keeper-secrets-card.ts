@@ -1,9 +1,10 @@
 /** The environment variables a Keeper's commands get: the names that are saved, each with its own delete, and one form that saves another. */
 
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { isSubmitEnter } from '../../lib/keyboard'
 import { readFailureMessage } from '../../lib/read-failure'
 import {
   fetchKeeperSecretsApi,
@@ -126,7 +127,11 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
         `)}
       </ul>
     `}
-    <div className="kp-secret-fields">
+    <div className="kp-secret-fields" onKeyDown=${(event: KeyboardEvent) => {
+      if (!isSubmitEnter(event) || event.repeat || !(event.target instanceof HTMLInputElement)) return
+      event.preventDefault()
+      void save()
+    }}>
       <label className="ap-field">
         <span>이름</span>
         <input ref=${nameRef} type="text" className="kp-input mono" placeholder="ENV_VAR_NAME" readOnly=${busy !== null}
@@ -147,8 +152,6 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
           <option value="shared">${SCOPE_NAME.shared}</option>
         </select>
       </label>
-    </div>
-    <div className="kp-lifecycle-bar">
       <button type="button" className="btn-primary" aria-disabled=${busy !== null} onClick=${() => void save()}>
         ${busy === 'save' ? '저장 중…' : '시크릿 저장'}
       </button>

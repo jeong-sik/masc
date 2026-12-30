@@ -1,0 +1,224 @@
+/* The services of a Keeper beside the one picked from them (oauth-service-list.ts). One line for each service. */
+
+.ap-service-split > :is(.md-master, .md-detail) {
+  padding: var(--sp-2);
+}
+
+.ap-service-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.ap-service-list h4 {
+  margin: var(--sp-1) 0 0;
+  padding-inline: var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.ap-service-list h4[data-tone="warn"] {
+  color: var(--warn-fg);
+}
+
+.ap-service-list > p {
+  padding-inline: var(--sp-2);
+}
+
+.ap-service-list ul,
+.ap-service-choices,
+.ap-service-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ap-service-item {
+  --identity-mark-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-0) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-1);
+  text-align: start;
+  cursor: pointer;
+}
+
+.ap-service-item:hover {
+  background: var(--bg-3);
+}
+
+.ap-service-item[aria-current="true"] {
+  background: var(--selection-bg);
+}
+
+.ap-service-add[aria-current="true"] {
+  border-color: var(--focus);
+}
+
+/* A phone lists the services with none shown beside them. */
+:where(:root[data-mobile="true"]) .ap-service-split[data-pane="master"] .ap-service-item[aria-current="true"] {
+  background: transparent;
+}
+
+.ap-service-item:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.ap-service-item > .ap-service-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-service-brief {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-service-item[data-standing="attention"] > .ap-service-brief,
+.ap-service-note[data-standing="attention"] {
+  color: var(--warn-fg);
+}
+
+.ap-service-note[data-standing="on"] {
+  color: var(--ok-fg);
+}
+
+.ap-service-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr));
+  gap: 0 var(--sp-2);
+}
+
+.ap-service-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.ap-service-back {
+  align-self: start;
+}
+
+.ap-service-head {
+  --identity-mark-size: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-width: 0;
+}
+
+.ap-service-head h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.ap-service-head > .ap-input {
+  flex: 1 1 10rem;
+  max-width: 20rem;
+}
+
+.ap-service-head > .ap-service-switch {
+  margin-inline-start: auto;
+}
+
+.ap-service-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: 0 var(--sp-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.ap-service-switch::after {
+  content: '';
+  width: 30px;
+  height: 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: radial-gradient(circle at 8px 50%, var(--fg-2) 5.5px, transparent 6px) var(--bg-3);
+}
+
+.ap-service-switch[aria-checked="true"]::after {
+  border-color: var(--ok-fg);
+  background: radial-gradient(circle at calc(100% - 8px) 50%, var(--ok-fg) 5.5px, transparent 6px) var(--bg-3);
+}
+
+.ap-service-switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ap-service-switch:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* What ends the login stands away from what keeps it. */
+.ap-service-detail > .ap-service-actions > .kp-btn-danger:last-child {
+  margin-inline-start: auto;
+}
+
+/* The folded parts share a line, and an open one takes the whole of it. */
+.ap-service-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-4);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.ap-service-more > :is(details[open], :has(> details[open]), :has(> .ap-service-note)) {
+  flex-basis: 100%;
+}
+
+.ap-service-more summary {
+  padding-block: var(--sp-1);
+  cursor: pointer;
+}
+
+.ap-service-more > .ap-remote-setup {
+  margin-top: 0;
+}
+
+.ap-service-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.ap-service-tools code {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-3);
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .ap-service-item[aria-current="true"] { outline: 1px solid Highlight; }
+  .ap-service-switch::after { background: Canvas; }
+  .ap-service-switch[aria-checked="true"]::after { background: Highlight; }
+}

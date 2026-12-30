@@ -1,0 +1,81 @@
+/* The colour of each outside service, for the marks that show it (identity-mark.ts) and for the tool timeline.
+   A service whose brand is black or white takes the text colour. A service without a glyph shows a letter, and its
+   colour here only tells the letters apart.
+   All have about the same lightness, so that a mark reads on a light and on a dark surface. */
+
+[data-provider] { --identity-ink: initial; }
+
+:is(
+  [data-provider="attio"], [data-provider="betterstack"], [data-provider="calcom"],
+  [data-provider="circleci"], [data-provider="gitbook"], [data-provider="github"],
+  [data-provider="klaviyo"], [data-provider="netlify"], [data-provider="notion"],
+  [data-provider="posthog"], [data-provider="prisma"], [data-provider="railway"], [data-provider="render"],
+  [data-provider="replicate"], [data-provider="resend"], [data-provider="sanity"],
+  [data-provider="square"], [data-provider="vercel"]
+) { --identity-ink: var(--fg-1); }
+[data-provider="monday"] { --identity-ink: light-dark(oklch(0.500 0.170 12), oklch(0.800 0.116 12)); }
+:is(
+  [data-provider="asana"], [data-provider="gmail"], [data-provider="incidentio"],
+  [data-provider="todoist"], [data-provider="youtube"]
+) { --identity-ink: light-dark(oklch(0.530 0.191 28), oklch(0.799 0.115 27)); }
+:is(
+  [data-provider="figma"], [data-provider="figmadesktop"], [data-provider="hubspot"],
+  [data-provider="postman"]
+) { --identity-ink: light-dark(oklch(0.500 0.170 36), oklch(0.800 0.116 36)); }
+:is([data-provider="cloudflare"], [data-provider="grafana"], [data-provider="substack"]) { --identity-ink: light-dark(oklch(0.500 0.136 48), oklch(0.800 0.120 48)); }
+[data-provider="honeycomb"] { --identity-ink: light-dark(oklch(0.500 0.107 72), oklch(0.800 0.120 72)); }
+[data-provider="googleslides"] { --identity-ink: light-dark(oklch(0.516 0.136 65), oklch(0.838 0.136 83)); }
+:is([data-provider="huggingface"], [data-provider="paddle"]) { --identity-ink: light-dark(oklch(0.500 0.102 96), oklch(0.800 0.120 96)); }
+[data-provider="ramp"] { --identity-ink: light-dark(oklch(0.500 0.107 108), oklch(0.800 0.120 108)); }
+[data-provider="granola"] { --identity-ink: light-dark(oklch(0.500 0.118 120), oklch(0.800 0.120 120)); }
+[data-provider="apify"] { --identity-ink: light-dark(oklch(0.500 0.138 132), oklch(0.800 0.120 132)); }
+:is([data-provider="imessage"], [data-provider="mongodb"]) { --identity-ink: light-dark(oklch(0.500 0.162 144), oklch(0.800 0.120 144)); }
+[data-provider="newrelic"] { --identity-ink: light-dark(oklch(0.500 0.121 156), oklch(0.800 0.120 156)); }
+:is(
+  [data-provider="buildkite"], [data-provider="googlechat"], [data-provider="googledrive"],
+  [data-provider="googlesheets"], [data-provider="mintlify"], [data-provider="spotify"],
+  [data-provider="supabase"]
+) { --identity-ink: light-dark(oklch(0.501 0.129 155), oklch(0.801 0.109 161)); }
+:is(
+  [data-provider="customerio"], [data-provider="greenhouse"], [data-provider="neon"],
+  [data-provider="pagerduty"], [data-provider="upstash"], [data-provider="zendesk"]
+) { --identity-ink: light-dark(oklch(0.495 0.104 165), oklch(0.826 0.106 163)); }
+[data-provider="turso"] { --identity-ink: light-dark(oklch(0.500 0.090 180), oklch(0.800 0.120 180)); }
+:is(
+  [data-provider="intercom"], [data-provider="intercomeu"], [data-provider="storyblok"],
+  [data-provider="tavily"]
+) { --identity-ink: light-dark(oklch(0.500 0.085 192), oklch(0.800 0.120 192)); }
+:is([data-provider="canva"], [data-provider="perplexity"]) { --identity-ink: light-dark(oklch(0.500 0.085 204), oklch(0.800 0.120 204)); }
+[data-provider="airtable"] { --identity-ink: light-dark(oklch(0.500 0.097 228), oklch(0.800 0.120 228)); }
+[data-provider="telegram"] { --identity-ink: light-dark(oklch(0.500 0.114 240), oklch(0.800 0.112 240)); }
+:is([data-provider="contentful"], [data-provider="deepl"]) { --identity-ink: light-dark(oklch(0.500 0.149 252), oklch(0.800 0.103 252)); }
+[data-provider="atlassian"] { --identity-ink: light-dark(oklch(0.523 0.231 262), oklch(0.776 0.116 255)); }
+:is(
+  [data-provider="algolia"], [data-provider="amplitude"], [data-provider="box"],
+  [data-provider="calendly"], [data-provider="dropbox"], [data-provider="googlecalendar"],
+  [data-provider="googlecontacts"], [data-provider="googledocs"], [data-provider="googletasks"],
+  [data-provider="paypal"], [data-provider="rudderstack"], [data-provider="webflow"], [data-provider="wix"]
+) { --identity-ink: light-dark(oklch(0.523 0.196 260), oklch(0.775 0.116 257)); }
+[data-provider="close"] { --identity-ink: light-dark(oklch(0.500 0.170 264), oklch(0.800 0.100 264)); }
+:is(
+  [data-provider="discord"], [data-provider="mercury"], [data-provider="miro"], [data-provider="prismic"],
+  [data-provider="shortcut"]
+) { --identity-ink: light-dark(oklch(0.500 0.170 276), oklch(0.800 0.101 276)); }
+:is(
+  [data-provider="activepieces"], [data-provider="clickup"], [data-provider="flagsmith"],
+  [data-provider="linear"], [data-provider="mixpanel"], [data-provider="rootly"], [data-provider="stripe"]
+) { --identity-ink: light-dark(oklch(0.479 0.160 276), oklch(0.808 0.100 283)); }
+:is([data-provider="gong"], [data-provider="make"], [data-provider="runpod"], [data-provider="sentry"]) { --identity-ink: light-dark(oklch(0.496 0.181 297), oklch(0.782 0.123 299)); }
+:is([data-provider="braze"], [data-provider="datadog"]) { --identity-ink: light-dark(oklch(0.459 0.179 299), oklch(0.777 0.136 301)); }
+[data-provider="slack"] { --identity-ink: light-dark(oklch(0.472 0.184 332), oklch(0.802 0.138 329)); }
+[data-provider="fireflies"] { --identity-ink: light-dark(oklch(0.500 0.170 348), oklch(0.800 0.120 348)); }
+
+/* Slack has no glyph in identity-glyphs.ts: its letter stands on the brand's colours. */
+.ct-view [data-provider="slack"] .identity-mark-monogram,
+.identity-mark-brand[data-provider="slack"] > .identity-mark-monogram {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(130deg, oklch(0.615 0.098 207), oklch(0.395 0.139 316) 47%, oklch(0.500 0.174 4));
+  color: oklch(0.99 0 0);
+  font-weight: 720;
+}

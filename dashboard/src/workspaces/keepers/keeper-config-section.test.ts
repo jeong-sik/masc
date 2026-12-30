@@ -6,8 +6,9 @@ import {
   keeperMemoryKeeper,
 } from '../../test-support/keeper-memory-graphql'
 import { html } from '../../lib/html'
-import { act, render, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, fireEvent, waitFor, within } from '@testing-library/react'
 import { gqlScheduledAutomationPageData, isScheduledAutomationPageRead } from '../../test-support/gate-graphql'
+import { openService } from '../../test-support/keeper-services'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { shellToasts } from '../../shell/shell-state'
@@ -66,8 +67,8 @@ describe('the settings that a link opens', () => {
     fireEvent(select, new Event('change', { bubbles: true }))
     expect(cfg.container.textContent).toContain('저장하지 않은 변경 1개')
 
-    openKeeperSettings('code-reviewer-sister', 'connections')
-    fireEvent.click(await cfg.findByRole('button', { name: 'GitHub 끄기' }))
+    openKeeperSettings('code-reviewer-sister', 'services')
+    fireEvent.click(await cfg.findByRole('switch', { name: 'GitHub 사용' }))
     await waitFor(() =>
       expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('GitHub 비활성화'))).toBe(true),
     )
@@ -78,8 +79,9 @@ describe('the settings that a link opens', () => {
     const search = cfg.getByRole('searchbox', { name: '추가할 서비스 검색' })
     fireEvent.input(search, { target: { value: 'missing' } })
     expect(cfg.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
-    expect(cfg.getByRole('button', { name: 'GitHub 끄기' })).toBeTruthy()
+    expect(within(cfg.getByRole('list', { name: '추가할 서비스' })).queryAllByRole('button')).toHaveLength(0)
     fireEvent.input(search, { target: { value: 'slAcK' } })
+    await openService(cfg.container, 'Slack')
     const settings = cfg.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(settings)
     const client = cfg.getByLabelText('OAuth Client ID')

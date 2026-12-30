@@ -46,7 +46,7 @@ import {
   type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
-import { isConnectionsSection, type ResolvedRoute } from '../../routes/router'
+import { keeperSettingsSectionOf, type ResolvedRoute } from '../../routes/router'
 import { connectorTimelinePath, keeperToolsPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
 import { SettingsSaveBar, type EditNotice } from '../settings/settings-save-bar'
@@ -137,11 +137,10 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
 
 function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
   const routeSection = props.route.query.section
-  const connections = isConnectionsSection(routeSection)
   const canManage = canAccessKeeperPrivateContent(props.ownership, authSession.value)
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
-      ${!connections ? html`
+      ${keeperSettingsSectionOf(routeSection) !== 'connections' ? html`
         <section className="kp-card" data-testid="keeper-config-person-notice" role="status">
           <div className="kp-card-head">
             <h3>${resolveCopy(KEEPER_GROUP_COPY.settings)}</h3>
@@ -207,7 +206,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
   const addAccountOpener = useRef<HTMLButtonElement | null>(null)
   const addAccountFormId = useId()
-  const connectId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
   const accountBusyTokenRef = useRef<number | null>(null)
@@ -254,12 +252,14 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const providersAbortRef = useRef<AbortController | null>(null)
   activeKeeperRef.current = keeperName
   const routeSection = props.route.query.section
-  const connections = isConnectionsSection(routeSection)
-  // What a save answers is drawn under the settings, so not while the connections are on screen.
-  const isDockShown = useRef(!connections)
-  useLayoutEffect(() => { isDockShown.current = !connections }, [connections])
+  const screen = keeperSettingsSectionOf(routeSection)
+  // What a save answers is drawn under the settings, so not while another screen of the tab is shown.
+  const isDockShown = useRef(screen === null)
+  useLayoutEffect(() => { isDockShown.current = screen === null }, [screen])
+  // The messengers link to the Slack service when the Keeper is offered it.
+  const readsServices = screen === 'services' || screen === 'connections'
   const broughtTo = useRef<string | null>(null)
-  // Another address, or the same one after the connections, is asked for anew. The cleanup runs before the groups look.
+  // Another address, or the same one after another screen, is asked for anew. The cleanup runs before the groups look.
   useEffect(() => () => { broughtTo.current = null }, [keeperName, routeSection])
   useEffect(() => {
     providerBusyRef.current.clear()
@@ -375,9 +375,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const offerSharing = (prov: KeeperAttachedProvider, account: string): (() => void) | null =>
     canShareOwnLogin(prov, account) ? () => setSharingOwn({ provider: prov.provider, account }) : null
 
-  // A chip's failure names its account: with several chips the alert alone does not say which one failed.
+  // A failure stays while another service is opened, so it names what failed.
   const failureOf = (prov: KeeperAttachedProvider, account: string | undefined, message: string) =>
-    account === undefined ? message : `${accountLabel(prov, account)}: ${message}`
+    `${accountLabel(prov, account)}: ${message}`
 
   const refreshIdentity = async (prov: KeeperAttachedProvider, account?: string) => {
     const cur = authSession.peek()
@@ -478,7 +478,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   }
 
   const openClient = (prov: KeeperAttachedProvider, opener: HTMLButtonElement | null, account = DEFAULT_ACCOUNT) => {
-    if (clientDrawer !== null) return
+    if (clientBusy || clientDrawer?.provider === prov.provider) return
     oauthFocus.opener.current = opener
     setClientDrawer({
       provider: prov.provider,
@@ -572,12 +572,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   }, [loadSchema, adminLocked])
 
   useEffect(() => {
-    if (!connections || !canReadOAuth) return
+    if (!readsServices || !canReadOAuth) return
     void loadProviders()
     return () => {
       providersAbortRef.current?.abort()
     }
-  }, [connections, canReadOAuth, loadProviders])
+  }, [readsServices, canReadOAuth, loadProviders])
 
   const allFields = useMemo(
     () => (schema ? schema.categories.flatMap((c) => c.fields) : []),
@@ -695,7 +695,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   return html`
     <div className="kp-scroll-pane" data-keeper-tab="config">
-      ${!connections && html`
+      ${screen === null && html`
       ${!adminLocked && html`<${KeeperOrderCard} key=${`order-${keeperName}`} keeperName=${keeperName} />`}
       <section className="kp-card kp-config-card" aria-label=${resolveCopy(SETTINGS_CARD_TITLE)}>
         <div className="kp-card-head">
@@ -790,45 +790,44 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       `}
 
-      ${connections && html`
-      <div className="kp-grid-2 kp-config-connections">
-        <section className="kp-connect-side" aria-labelledby=${`${connectId}-in`}>
-          <h3 id=${`${connectId}-in`}>이 Keeper를 부르는 곳</h3>
-          ${canReadOAuth && html`
-            <${KeeperMessengerCard}
-              keeperName=${keeperName}
-              slackBot=${adminLocked ? null : html`
-                <${KeeperSlackBot} keeperName=${keeperName} canManagePeople=${canManagePeople} routeSection=${routeSection}
-                  servicePath=${slackService && keeperToolsPath(keeperName, slackService.provider)} />
-              `}
-            />
-          `}
-          ${canManagePeople && html`<${KeeperSlackPeople} route=${props.route} keeperName=${keeperName} ownership=${ownership} />`}
-          <${KeeperWebhooksCard} key=${keeperName} keeperName=${keeperName} canManage=${canManagePeople} />
-        </section>
-
-        <section className="kp-connect-side" aria-labelledby=${`${connectId}-out`}>
-          <h3 id=${`${connectId}-out`}>이 Keeper가 쓰는 서비스</h3>
-          <section className="kp-card" aria-label="서비스 로그인" data-testid="keeper-service-logins">
-            <div className="kp-card-head">
-              <h3 ref=${oauthFocus.heading} tabIndex=${-1}>서비스 로그인</h3>
-              <div className="kp-pill-row">
-                ${!adminLocked && html`<a className="btn-ghost btn-sm"
-                  href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
-                ${canReadOAuth && providers?.some(heldUnderAnyAccount) && html`
-                  ${adminLocked
-                    ? html`<span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>`
-                    : html`<a className="kp-pill" href=${'#' + connectorTimelinePath({ kind: 'services', keeper: keeperName })}>연결됨 ${providers.filter(heldUnderAnyAccount).length}</a>`}
+      ${screen === 'connections' && html`
+        <div className=${canManagePeople ? 'kp-grid-2 kp-config-connections' : 'kp-config-connections'}>
+          <div className="kp-connect-side">
+            ${canReadOAuth && html`
+              <${KeeperMessengerCard}
+                keeperName=${keeperName}
+                slackBot=${adminLocked ? null : html`
+                  <${KeeperSlackBot} keeperName=${keeperName} canManagePeople=${canManagePeople} routeSection=${routeSection}
+                    servicePath=${slackService && keeperToolsPath(keeperName, slackService.provider)} />
                 `}
+              />
+            `}
+            <${KeeperWebhooksCard} key=${keeperName} keeperName=${keeperName} canManage=${canManagePeople} />
+          </div>
+          ${canManagePeople && html`<${KeeperSlackPeople} route=${props.route} keeperName=${keeperName} ownership=${ownership} />`}
+        </div>
+      `}
+
+      ${screen === 'services' && html`
+        <section className="kp-config-connections kp-services" aria-label="서비스 로그인" data-testid="keeper-service-logins">
+          <div className="kp-card-head">
+            <h3 ref=${oauthFocus.heading} tabIndex=${-1}>서비스 로그인</h3>
+            ${!adminLocked && html`
+              <div className="kp-pill-row">
+                ${providers?.some(heldUnderAnyAccount) && html`<a className="btn-ghost"
+                  href=${'#' + connectorTimelinePath({ kind: 'services', keeper: keeperName })}>서비스 활동</a>`}
+                <a className="btn-ghost"
+                  href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>
               </div>
-            </div>
-            ${!canReadOAuth
-              ? html`
-                  <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
-                    로그인한 구성원만 연결을 볼 수 있습니다.
-                  </div>
-                `
-              : html`
+            `}
+          </div>
+          ${!canReadOAuth
+            ? html`
+                <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
+                  로그인한 구성원만 연결을 볼 수 있습니다.
+                </div>
+              `
+            : html`
             ${providers && !providers.some(heldUnderAnyAccount) && html`
               <div className="kp-roster-sub">로그인하면 다음 턴부터 이 Keeper가 그 서비스를 도구로 씁니다.</div>
             `}
@@ -845,105 +844,6 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 <${RefreshButton} label="연결 다시 불러오기" onRefresh=${loadProviders} />
               </div>
             `}
-            ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
-            ${canMutateOAuth && activeOAuthFlow && html`
-              <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
-                <div className="kp-card-head">
-                  <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick=${() => {
-                      oauthFlowRef.current?.cancel()
-                      setActiveOAuthFlow(null)
-                    }}
-                  >
-                    닫기
-                  </button>
-                </div>
-                <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
-                <div className="kp-pill-row">
-                  ${activeOAuthFlow.authorizeUrl && html`
-                    <a
-                      className="btn-primary"
-                      href=${activeOAuthFlow.authorizeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      OAuth 인증 페이지 열기 ↗
-                    </a>
-                  `}
-                  ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      data-testid="keeper-config-oauth-register-instead"
-                      onClick=${() => {
-                        const registerInstead = activeOAuthFlow.registerInstead
-                        if (!registerInstead) return
-                        oauthFlowRef.current?.cancel()
-                        oauthFlowRef.current = registerInstead()
-                      }}
-                    >
-                      앱을 등록해 다시 로그인
-                    </button>
-                  `}
-                  ${activeOAuthFlow.deviceCode && html`
-                    <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
-                  `}
-                </div>
-              </div>
-            `}
-            ${canMutateOAuth && clientDrawer && html`
-              <${OAuthClientForm}
-                draft=${clientDrawer}
-                busy=${clientBusy}
-                focus=${oauthFocus}
-                onClose=${() => setClientDrawer(null)}
-                onEdit=${setClientDrawer}
-                onSubmit=${async (ev: SyntheticEvent) => {
-                  ev.preventDefault()
-                  const cur = authSession.peek()
-                  if (!canAdminOperatorKeeper(ownership, cur) || clientBusyTokenRef.current !== null || !clientDrawer.clientId.trim()) return
-                  const targetKeeper = keeperName
-                  const startEpoch = currentSessionEpoch()
-                  const submittedLabel = clientDrawer.providerLabel
-                  const token = ++nextBusyTokenRef.current
-                  clientBusyTokenRef.current = token
-                  setClientBusy(true)
-                  try {
-                    const res = await saveKeeperOAuthClient({
-                      provider: clientDrawer.provider,
-                      account: clientDrawer.account,
-                      clientId: clientDrawer.clientId,
-                      clientSecret: clientDrawer.clientSecret,
-                      scopes: clientDrawer.scopes,
-                    })
-                    if (
-                      !mountedRef.current
-                      || activeKeeperRef.current !== targetKeeper
-                      || !isEpochCurrent(startEpoch)
-                      || !canAdminOperatorKeeper(ownership, authSession.peek())
-                      || clientBusyTokenRef.current !== token
-                    ) return
-                    if (!res.ok) {
-                      setOauthError(`앱 등록 실패: ${res.error.message}`)
-                      return
-                    }
-                    setOauthError(null)
-                    pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
-                    oauthFocus.restoreAfterSave()
-                    setClientDrawer(null)
-                    void loadProviders()
-                  } finally {
-                    if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch) && clientBusyTokenRef.current === token) {
-                      clientBusyTokenRef.current = null
-                      if (mountedRef.current) setClientBusy(false)
-                    }
-                  }
-                }}
-              />
-            `}
             ${providers === null
               ? !providerReadError && html`<div className="kp-empty" role="status">연결 확인 중…</div>`
               : providers.length === 0
@@ -952,13 +852,120 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                   <${OAuthServiceList}
                     providers=${providers}
                     preferredProvider=${preferredProvider}
+                    linkRequest=${props.route}
+                    notices=${html`
+                      ${oauthError && html`<div className="ap-error" role="alert">${oauthError}</div>`}
+                      ${canMutateOAuth && activeOAuthFlow && html`
+                        <div className="kp-block-card kp-block-card--tool" data-testid="keeper-config-oauth-flow" role="status">
+                          <div className="kp-card-head">
+                            <strong>${activeOAuthFlow.providerLabel} · ${activeOAuthFlow.phase}</strong>
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick=${() => {
+                                oauthFlowRef.current?.cancel()
+                                setActiveOAuthFlow(null)
+                              }}
+                            >
+                              닫기
+                            </button>
+                          </div>
+                          <div className="kp-roster-sub">${activeOAuthFlow.message}</div>
+                          <div className="kp-pill-row">
+                            ${activeOAuthFlow.authorizeUrl && html`
+                              <a
+                                className="btn-primary"
+                                href=${activeOAuthFlow.authorizeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                OAuth 인증 페이지 열기 ↗
+                              </a>
+                            `}
+                            ${activeOAuthFlow.phase === 'awaiting_user' && activeOAuthFlow.registerInstead && html`
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                data-testid="keeper-config-oauth-register-instead"
+                                onClick=${() => {
+                                  const registerInstead = activeOAuthFlow.registerInstead
+                                  if (!registerInstead) return
+                                  oauthFlowRef.current?.cancel()
+                                  oauthFlowRef.current = registerInstead()
+                                }}
+                              >
+                                앱을 등록해 다시 로그인
+                              </button>
+                            `}
+                            ${activeOAuthFlow.deviceCode && html`
+                              <span className="kp-pill" data-tone="brass">${activeOAuthFlow.deviceCode}</span>
+                            `}
+                          </div>
+                        </div>
+                      `}
+                    `}
+                    renderSwitch=${(prov: KeeperAttachedProvider) => {
+                      if (!canMutateOAuth || !heldUnderAnyAccount(prov)) return null
+                      const isProvBusy = providerBusy.has(prov.provider)
+                      return html`
+                        <button
+                          type="button"
+                          role="switch"
+                          className="ap-service-switch"
+                          disabled=${prov.switch_problem != null}
+                          aria-checked=${prov.enabled !== false}
+                          aria-disabled=${prov.switch_problem != null || isProvBusy}
+                          aria-busy=${isProvBusy}
+                          aria-label=${`${prov.provider_label} 사용`}
+                          onClick=${async () => {
+                            if (prov.switch_problem != null) return
+                            const cur = authSession.peek()
+                            if (!canAdminOperatorKeeper(ownership, cur)) return
+                            const targetKeeper = keeperName
+                            const token = beginProviderBusy(prov.provider)
+                            if (token === null) return
+                            const startEpoch = currentSessionEpoch()
+                            const next = !(prov.enabled ?? true)
+                            try {
+                              const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
+                              if (!isProviderTokenCurrent(prov.provider, token, targetKeeper, startEpoch)) return
+                              if (res.ok) {
+                                setOauthError(null)
+                                pushShellToast(`${prov.provider_label} ${next ? '활성화' : '비활성화'}`, 'success')
+                              } else {
+                                setOauthError(failureOf(prov, undefined, res.error.message))
+                              }
+                              void loadProviders()
+                            } finally {
+                              endProviderBusy(prov.provider, token, targetKeeper, startEpoch)
+                            }
+                          }}
+                        >
+                          ${prov.enabled === false ? '꺼짐' : '켜짐'}
+                        </button>
+                      `
+                    }}
                     renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => {
                       const { held, setup, readied, editAccount, promptSetup, consentNeeded, form } = keeperLoginOptions(prov)
                       const accountAction = form?.label
                       const loginInProgress = activeOAuthFlow?.provider === prov.provider
                         && activeOAuthFlow.phase !== 'completed' && activeOAuthFlow.phase !== 'failed'
+                      const isProvBusy = providerBusy.has(prov.provider)
+                      // A login that is alone needs no row of its own: what is done with it stands here.
+                      const soleLogin = held && !hasOtherAccounts(prov)
+                      const clientLocked = clientBusy || clientDrawer?.provider === prov.provider
                       return html`
                       <div className="ap-service-actions">
+                        ${soleLogin && prov.accounts.some(entry => entry.loginEndedAt !== undefined) && html`
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            aria-label=${`${prov.provider_label} 다시 로그인`}
+                            onClick=${() => startLogin(prov)}
+                          >
+                            다시 로그인
+                          </button>
+                        `}
                         ${prov.login_kept_here && html`
                           ${consentNeeded && html`
                             <span className="ap-service-note">기본 앱 저장됨 · 사용자 동의 필요</span>
@@ -966,7 +973,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           ${readied.map(account => html`
                             <button key=${account} type="button" className="btn-primary"
                               aria-label=${`${prov.provider_label} ${account} 계정으로 Keeper 연결`}
-                              disabled=${clientDrawer !== null}
+                              disabled=${clientLocked}
                               onClick=${() => startLogin(prov, account)}>
                               ${account} 계정으로 Keeper 연결
                             </button>
@@ -974,120 +981,29 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           ${promptSetup && html`<span className="ap-service-note">
                             ${setup?.state === 'problem' ? '기본 앱 설정을 확인하세요.' : '기본 계정으로 연결하려면 먼저 앱을 등록하세요.'}
                           </span>`}
-                          <button
-                            type="button"
-                            className=${promptSetup ? 'btn-primary' : 'btn-ghost'}
-                            disabled=${clientDrawer !== null}
-                            aria-label=${`${prov.provider_label} 앱 설정`}
-                            onClick=${(event: MouseEvent<HTMLButtonElement>) => openClient(prov, event.currentTarget, editAccount)}
-                          >
-                            앱 설정
-                          </button>
                         `}
-                        ${held
-                          ? (() => {
-                              const isProvBusy = providerBusy.has(prov.provider)
-                              return html`
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                disabled=${prov.switch_problem != null}
-                                aria-disabled=${prov.switch_problem != null || isProvBusy}
-                                aria-busy=${isProvBusy}
-                                aria-label=${`${prov.provider_label} ${prov.enabled === false ? '켜기' : '끄기'}`}
-                                onClick=${async () => {
-                                  if (prov.switch_problem != null) return
-                                  const cur = authSession.peek()
-                                  if (!canAdminOperatorKeeper(ownership, cur)) return
-                                  const targetKeeper = keeperName
-                                  const token = beginProviderBusy(prov.provider)
-                                  if (token === null) return
-                                  const startEpoch = currentSessionEpoch()
-                                  const next = !(prov.enabled ?? true)
-                                  try {
-                                    const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
-                                    if (!isProviderTokenCurrent(prov.provider, token, targetKeeper, startEpoch)) return
-                                    if (res.ok) {
-                                      setOauthError(null)
-                                      pushShellToast(`${prov.provider_label} ${next ? '활성화' : '비활성화'}`, 'success')
-                                    } else {
-                                      setOauthError(res.error.message)
-                                    }
-                                    void loadProviders()
-                                  } finally {
-                                    endProviderBusy(prov.provider, token, targetKeeper, startEpoch)
-                                  }
-                                }}
-                              >
-                                ${prov.enabled === false ? '켜기' : '끄기'}
-                              </button>
-                              ${!hasOtherAccounts(prov) && html`
-                                ${prov.accounts.some(entry => entry.loginEndedAt !== undefined) && html`
-                                  <button
-                                    type="button"
-                                    className="btn-primary"
-                                    aria-label=${`${prov.provider_label} 다시 로그인`}
-                                    onClick=${() => startLogin(prov)}
-                                  >
-                                    다시 로그인
-                                  </button>
-                                `}
-                                <button
-                                  type="button"
-                                  className="btn-ghost"
-                                  aria-disabled=${isProvBusy}
-                                  aria-busy=${isProvBusy}
-                                  aria-label=${`${prov.provider_label} 도구 갱신`}
-                                  onClick=${() => void refreshIdentity(prov)}
-                                >
-                                  갱신
-                                </button>
-                                ${canShareOwnLogin(prov, DEFAULT_ACCOUNT) && html`
-                                  <button
-                                    type="button"
-                                    className="btn-ghost"
-                                    aria-label=${`${prov.provider_label} 로그인 같이 쓰기`}
-                                    onClick=${() => setSharingOwn({ provider: prov.provider, account: DEFAULT_ACCOUNT })}
-                                  >
-                                    같이 쓰기
-                                  </button>
-                                `}
-                                <button
-                                  type="button"
-                                  className="kp-btn-danger"
-                                  aria-disabled=${isProvBusy}
-                                  aria-busy=${isProvBusy}
-                                  aria-label=${`${prov.provider_label} 연결 해제`}
-                                  onKeyDown=${preventRepeatedEnter}
-                                  onClick=${() => void detachIdentity(prov)}
-                                >
-                                  해제
-                                </button>
-                              `}
-                            `
-                            })()
-                          : prov.gh_hostname !== undefined ? html`
-                              <button type="button" className="btn-primary"
-                                aria-label=${`${prov.provider_label} 기존 로그인으로 연결`}
-                                disabled=${loginInProgress}
-                                onClick=${() => connectGithub(prov, 'existing')}>
-                                기존 로그인으로 연결
-                              </button>
-                              <button type="button" className="btn-ghost"
-                                aria-label=${`${prov.provider_label} 새 기기 로그인`}
-                                disabled=${loginInProgress}
-                                onClick=${() => connectGithub(prov, 'device')}>
-                                새 기기 로그인
-                              </button>
-                              <span className="ap-service-note">
-                                같은 계정으로 기기 승인을 반복하면 다른 Keeper의 로그인이 취소될 수 있습니다.
-                                전용 토큰은 터미널에서 <code>masc keeper-github set-token --keeper ${keeperName}</code>으로 등록하세요.
-                              </span>
-                            ` : !setup && html`
-                              <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
-                                names=${prov.registration_client_names ?? []} apps=${prov.apps}
-                                onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
-                            `}
+                        ${!held && (prov.gh_hostname !== undefined ? html`
+                          <button type="button" className="btn-primary"
+                            aria-label=${`${prov.provider_label} 기존 로그인으로 연결`}
+                            disabled=${loginInProgress}
+                            onClick=${() => connectGithub(prov, 'existing')}>
+                            기존 로그인으로 연결
+                          </button>
+                          <button type="button" className="btn-ghost"
+                            aria-label=${`${prov.provider_label} 새 기기 로그인`}
+                            disabled=${loginInProgress}
+                            onClick=${() => connectGithub(prov, 'device')}>
+                            새 기기 로그인
+                          </button>
+                          <span className="ap-service-note">
+                            같은 계정으로 기기 승인을 반복하면 다른 Keeper의 로그인이 취소될 수 있습니다.
+                            전용 토큰은 터미널에서 <code>masc keeper-github set-token --keeper ${keeperName}</code>으로 등록하세요.
+                          </span>
+                        ` : !setup && html`
+                          <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
+                            names=${prov.registration_client_names ?? []} apps=${prov.apps}
+                            onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
+                        `)}
                         ${accountAction && html`
                           <button
                             type="button"
@@ -1103,10 +1019,111 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             ${accountAction}
                           </button>
                         `}
+                        ${soleLogin && canShareOwnLogin(prov, DEFAULT_ACCOUNT) && html`
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            aria-label=${`${prov.provider_label} 로그인 같이 쓰기`}
+                            onClick=${() => setSharingOwn({ provider: prov.provider, account: DEFAULT_ACCOUNT })}
+                          >
+                            같이 쓰기
+                          </button>
+                        `}
+                        ${soleLogin && html`
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            aria-disabled=${isProvBusy}
+                            aria-busy=${isProvBusy}
+                            aria-label=${`${prov.provider_label} 도구 갱신`}
+                            onClick=${() => void refreshIdentity(prov)}
+                          >
+                            갱신
+                          </button>
+                        `}
+                        ${prov.login_kept_here && html`
+                          <button
+                            type="button"
+                            className=${promptSetup ? 'btn-primary' : 'btn-ghost'}
+                            disabled=${clientLocked}
+                            aria-label=${`${prov.provider_label} 앱 설정`}
+                            onClick=${(event: MouseEvent<HTMLButtonElement>) => openClient(prov, event.currentTarget, editAccount)}
+                          >
+                            앱 설정
+                          </button>
+                        `}
+                        ${held && html`
+                          <a className="btn-ghost"
+                            href=${'#' + connectorTimelinePath({ kind: 'service', service: prov.provider, keeper: keeperName })}
+                            aria-label=${`${prov.provider_label} 활동 보기`}>활동 보기</a>
+                        `}
+                        ${soleLogin && html`
+                          <button
+                            type="button"
+                            className="kp-btn-danger"
+                            aria-disabled=${isProvBusy}
+                            aria-busy=${isProvBusy}
+                            aria-label=${`${prov.provider_label} 연결 해제`}
+                            onKeyDown=${preventRepeatedEnter}
+                            onClick=${() => void detachIdentity(prov)}
+                          >
+                            해제
+                          </button>
+                        `}
                       </div>
                     `
                     } : undefined}
                     renderDetail=${(prov: KeeperAttachedProvider) => html`
+                      ${canMutateOAuth && clientDrawer?.provider === prov.provider && html`
+                        <${OAuthClientForm}
+                          draft=${clientDrawer}
+                          busy=${clientBusy}
+                          focus=${oauthFocus}
+                          onClose=${() => setClientDrawer(null)}
+                          onEdit=${setClientDrawer}
+                          onSubmit=${async (ev: SyntheticEvent) => {
+                            ev.preventDefault()
+                            const cur = authSession.peek()
+                            if (!canAdminOperatorKeeper(ownership, cur) || clientBusyTokenRef.current !== null || !clientDrawer.clientId.trim()) return
+                            const targetKeeper = keeperName
+                            const startEpoch = currentSessionEpoch()
+                            const submittedLabel = clientDrawer.providerLabel
+                            const token = ++nextBusyTokenRef.current
+                            clientBusyTokenRef.current = token
+                            setClientBusy(true)
+                            try {
+                              const res = await saveKeeperOAuthClient({
+                                provider: clientDrawer.provider,
+                                account: clientDrawer.account,
+                                clientId: clientDrawer.clientId,
+                                clientSecret: clientDrawer.clientSecret,
+                                scopes: clientDrawer.scopes,
+                              })
+                              if (
+                                !mountedRef.current
+                                || activeKeeperRef.current !== targetKeeper
+                                || !isEpochCurrent(startEpoch)
+                                || !canAdminOperatorKeeper(ownership, authSession.peek())
+                                || clientBusyTokenRef.current !== token
+                              ) return
+                              if (!res.ok) {
+                                setOauthError(`앱 등록 실패: ${res.error.message}`)
+                                return
+                              }
+                              setOauthError(null)
+                              pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
+                              oauthFocus.restoreAfterSave()
+                              setClientDrawer(null)
+                              void loadProviders()
+                            } finally {
+                              if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch) && clientBusyTokenRef.current === token) {
+                                clientBusyTokenRef.current = null
+                                if (mountedRef.current) setClientBusy(false)
+                              }
+                            }
+                          }}
+                        />
+                      `}
                       ${hasOtherAccounts(prov) && html`
                         <${IdentityAccountChips}
                           providerLabel=${prov.provider_label}
@@ -1182,9 +1199,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     `}
                   />
                 `}
-                `}
-          </section>
+          `}
+        </section>
+      `}
 
+      ${screen === 'secrets' && html`
+        <div className="kp-config-connections">
           <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
             ${!canMutateSecrets
               ? html`
@@ -1194,8 +1214,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 `
               : html`<${KeeperSecretsCard} key=${keeperName} keeperName=${keeperName} mayChange=${() => canAdminOperatorKeeper(ownership, authSession.peek())} />`}
           </section>
-        </section>
-      </div>
+        </div>
       `}
     </div>
   `

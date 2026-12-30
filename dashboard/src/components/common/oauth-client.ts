@@ -118,10 +118,11 @@ export function useOAuthFocus(providers: readonly unknown[] | null, client: OAut
     if (input.current) input.current.focus()
     else if (restore.current) {
       const button = opener.current
-      if (document.activeElement === document.body) {
-        const target = button?.isConnected && !button.disabled ? button : heading.current
-        target?.focus()
-      }
+      const active = document.activeElement
+      const usable = button?.isConnected === true && !button.disabled
+      // The pane around the form may have taken the focus when the form went. The button in it is nearer.
+      if (active === document.body) (usable ? button : heading.current)?.focus()
+      else if (usable && active?.contains(button)) button.focus()
     }
     restore.current = false
   }, [client?.provider])

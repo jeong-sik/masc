@@ -355,25 +355,16 @@ describe('KeeperMessengerCard', () => {
     )
     openKeeperSettings('sangsu', 'connections')
 
-    const connections = view.container.querySelector('.kp-grid-2.kp-config-connections')
-    expect(connections).not.toBeNull()
-
-    const messengerCard = within(connections as HTMLElement).getByTestId('keeper-messenger-card')
-    const oauthCard = within(connections as HTMLElement).getByRole('region', { name: '서비스 로그인' })
-
-    await waitFor(() => {
-      expect(within(messengerCard).getByTestId('keeper-slack-bot-card')).toBeTruthy()
-      expect(within(oauthCard).getByText('연결됨 1')).toBeTruthy()
-    })
-
-    // Exact heading name preserved for focus recovery tests in keeper-config-tab.test.ts.
-    expect(within(oauthCard).getByRole('heading', { name: '서비스 로그인' })).toBeTruthy()
-    expect(within(oauthCard).getByRole('link', { name: '도구 호출 기록' }).getAttribute('href'))
-      .toBe('#/keepers?view=connectors&tools=sangsu')
+    const messengerCard = await view.findByTestId('keeper-messenger-card')
+    expect(await within(messengerCard).findByTestId('keeper-slack-bot-card')).toBeTruthy()
     expect(within(messengerCard).queryByRole('group', { name: 'Slack' })).toBeNull()
-    // The two sides say who calls this Keeper and what it uses, so the cards do not explain it again.
-    const inbound = within(connections as HTMLElement).getByRole('region', { name: '이 Keeper를 부르는 곳' })
-    const outbound = within(connections as HTMLElement).getByRole('region', { name: '이 Keeper가 쓰는 서비스' })
-    expect(inbound.contains(messengerCard) && outbound.contains(oauthCard)).toBe(true)
+    expect(view.queryByTestId('keeper-service-logins')).toBeNull()
+
+    openKeeperSettings('sangsu', 'services')
+    const services = within(view.getByTestId('keeper-service-logins'))
+    expect(await services.findByRole('group', { name: 'GitHub' })).toBeTruthy()
+    expect(services.getByRole('link', { name: '도구 호출 기록' }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&tools=sangsu')
+    expect(view.queryByTestId('keeper-messenger-card')).toBeNull()
   })
 })

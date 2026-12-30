@@ -1,29 +1,29 @@
 /* The accounts of one attached service (keeper-identity-accounts.ts). */
 
 .kp-identity-accounts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-2);
-  margin: var(--sp-1) 0 0;
+  margin: 0;
   padding: 0;
+  border-top: 1px solid var(--line-1);
   list-style: none;
 }
 
+/* One line for each account: its name and state, then what can be done with it at the end. */
 .kp-identity-account {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
   min-width: 0;
-  padding: 2px var(--sp-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-pill);
+  padding-block: var(--sp-1);
+  border-bottom: 1px solid var(--line-1);
   font-size: var(--fs-12);
 }
 
-.kp-identity-account[data-state="unreadable"],
-.kp-identity-account[data-state="ended"] {
-  border-color: var(--warn-border);
+.kp-identity-account > button:first-of-type {
+  margin-inline-start: auto;
+}
+
+.kp-identity-account:is([data-state="unreadable"], [data-state="ended"]) {
   background: var(--warn-soft);
 }
 
@@ -48,9 +48,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
-  margin-top: var(--sp-1);
   font-size: var(--fs-12);
   color: var(--fg-2);
+}
+
+.kp-identity-revoke label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
 }
 
 .kp-identity-account-hint,
@@ -74,7 +79,6 @@
 .kp-shared-logins {
   display: grid;
   gap: var(--sp-1);
-  margin-top: var(--sp-2);
 }
 
 .kp-shared-logins ul,
@@ -89,16 +93,17 @@
 .kp-shared-login {
   display: grid;
   gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  padding-block: var(--sp-1);
+  border-top: 1px solid var(--line-1);
   font-size: var(--fs-12);
 }
 
-.kp-shared-login[data-state="unreadable"],
-.kp-shared-login[data-state="ended"] {
-  border-color: var(--warn-border);
+.kp-shared-login:is([data-state="unreadable"], [data-state="ended"]) {
   background: var(--warn-soft);
+}
+
+.kp-shared-login-row > button:first-of-type {
+  margin-inline-start: auto;
 }
 
 .kp-shared-login-row,

@@ -410,32 +410,10 @@
 .ct-services small, .ct-choices small { color: var(--fg-3); font-weight: 500; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 /* One service mark across the filter menus, headers and rows.
    The trailing check in a selected menu item keeps its own control color. */
-.ct-view [data-provider] > :where(.identity-mark, svg:first-child) { color: var(--info-fg); }
+.ct-view [data-provider] > :where(.identity-mark, svg:first-child),
+.ct-view [data-provider] .identity-mark { color: var(--identity-ink, var(--info-fg)); }
 .ct-view [data-provider="masc-ask"] > svg:first-child { color: light-dark(oklch(0.531 0.160 295), oklch(0.800 0.119 300)); }
 .ct-view [data-provider="masc-approval"] > svg:first-child, .ct-view [data-provider="masc-gate"] > svg:first-child { color: var(--warn-fg); }
-.ct-view [data-provider="atlassian"] .identity-mark { color: light-dark(oklch(0.523 0.231 262), oklch(0.776 0.116 255)); }
-.ct-view [data-provider="slack"] .identity-mark { color: light-dark(oklch(0.472 0.184 332), oklch(0.802 0.138 329)); }
-.ct-view [data-provider="sentry"] .identity-mark { color: light-dark(oklch(0.496 0.181 297), oklch(0.782 0.123 299)); }
-.ct-view [data-provider="googledrive"] .identity-mark, .ct-view [data-provider="googlesheets"] .identity-mark,
-.ct-view [data-provider="googlechat"] .identity-mark, .ct-view [data-provider="spotify"] .identity-mark { color: light-dark(oklch(0.501 0.129 155), oklch(0.801 0.109 161)); }
-.ct-view [data-provider="googledocs"] .identity-mark, .ct-view [data-provider="googlecalendar"] .identity-mark,
-.ct-view [data-provider="googletasks"] .identity-mark,
-.ct-view [data-provider="googlecontacts"] .identity-mark { color: light-dark(oklch(0.523 0.196 260), oklch(0.775 0.116 257)); }
-.ct-view [data-provider="googleslides"] .identity-mark { color: light-dark(oklch(0.516 0.136 65), oklch(0.838 0.136 83)); }
-.ct-view [data-provider="gmail"] .identity-mark, .ct-view [data-provider="youtube"] .identity-mark { color: light-dark(oklch(0.530 0.191 28), oklch(0.799 0.115 27)); }
-.ct-view [data-provider="linear"] .identity-mark { color: light-dark(oklch(0.479 0.160 276), oklch(0.808 0.100 283)); }
-.ct-view [data-provider="pagerduty"] .identity-mark,
-.ct-view [data-provider="zendesk"] .identity-mark { color: light-dark(oklch(0.495 0.104 165), oklch(0.826 0.106 163)); }
-.ct-view [data-provider="github"] .identity-mark,
-.ct-view [data-provider="vercel"] .identity-mark { color: var(--ct-ink); }
-.ct-view [data-provider="datadog"] .identity-mark { color: light-dark(oklch(0.459 0.179 299), oklch(0.777 0.136 301)); }
-.ct-view [data-provider="slack"] .identity-mark-monogram {
-  border: 0;
-  background: linear-gradient(130deg, oklch(0.615 0.098 207), oklch(0.395 0.139 316) 47%, oklch(0.500 0.174 4));
-  font-weight: 720;
-  color: oklch(0.99 0 0);
-  border-radius: var(--radius-sm);
-}
 
 .ct-controls select { max-width: min(16rem, 100%); }
 .ct-dates + .ct-dates { margin-top: var(--sp-2); }

@@ -1,13 +1,16 @@
 import { SegmentedControl } from '../components/primitives/segmented-control'
 import { KEEPER_SEGMENT_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
-import { keeperNavGroupOf, keeperSegmentOf, keeperSegmentsOf, type KeeperEntityTab, type KeeperSegment, type ResolvedRoute } from '../routes/router'
+import {
+  keeperNavGroupOf, keeperSegmentOf, keeperSegmentsOf,
+  type KeeperEntityTab, type KeeperSegment, type KeeperSettingsSection, type ResolvedRoute,
+} from '../routes/router'
 
 interface KeeperSegmentBarProps {
   readonly tab: KeeperEntityTab
   readonly query: ResolvedRoute['query']
   readonly className: string
-  readonly onSelect: (tab: KeeperEntityTab, section?: 'connections') => void
+  readonly onSelect: (tab: KeeperEntityTab, section?: KeeperSettingsSection) => void
 }
 
 /** The second row of one Keeper's navigation. The top bar draws it on a phone, the Keeper's header elsewhere. */
@@ -24,7 +27,19 @@ export function KeeperSegmentBar({ tab, query, className, onSelect }: KeeperSegm
         options=${segments.map((segment) => ({
           value: segment, label: resolveCopy(KEEPER_SEGMENT_COPY[segment], lang), testId: `keeper-l2-${segment}`,
         }))}
-        onChange=${(next: KeeperSegment) => next === 'connections' ? onSelect('config', next) : onSelect(next)}
+        onChange=${(next: KeeperSegment) => {
+          switch (next) {
+            case 'connections':
+            case 'services':
+            case 'secrets':
+              return onSelect('config', next)
+            case 'work-sandbox':
+            case 'files':
+            case 'prompt':
+            case 'config':
+              return onSelect(next)
+          }
+        }}
       />
     </div>
   `

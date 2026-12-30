@@ -10,6 +10,7 @@ import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
+import { openService } from '../../test-support/keeper-services'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { keeperFieldCopy } from './keeper-config-copy'
 import { settingsPagePath } from '../settings/settings-catalog'
@@ -284,7 +285,7 @@ describe('Keeper connections', () => {
   beforeEach(() => {
     resourceCache.clearAll()
     resetAuthStateForTests()
-    resetRouterForTests('/keepers/alpha/config?section=connections')
+    resetRouterForTests('/keepers/alpha/config?section=services')
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
   })
 
@@ -312,6 +313,7 @@ describe('Keeper connections', () => {
   }
 
   it('links to the Slack request patch of an operator Keeper without issuing an invitation', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=connections')
     const requests: string[] = []
     const view = setup((url, init) => {
       if (url.startsWith(SLACK_GUESTS_PATH) || url.startsWith(SLACK_GUEST_CODES_PATH)) {
@@ -375,7 +377,7 @@ describe('Keeper connections', () => {
     expect(view.getByLabelText('컨텍스트 크기 (토큰)')).toBe(editor)
     expect(editor.value).toBe('8192')
 
-    openKeeperSettings('alpha', 'connections')
+    openKeeperSettings('alpha', 'services')
     await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
     expect(within(view.getByRole('region', { name: '서비스 로그인' })).getByRole('alert').textContent).toContain('응답 시간')
     await retry(view.getByRole('button', { name: '연결 다시 불러오기' }))
@@ -387,7 +389,27 @@ describe('Keeper connections', () => {
     expect(writes).toEqual([])
   })
 
+  it('saves a secret with Enter in one of its fields, once for one press', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
+    const writes: unknown[] = []
+    const view = setup((url, init) => {
+      if (url.endsWith('/secrets')) writes.push(JSON.parse(String(init?.body)))
+      return json({ ok: true, secret_projection: { error: null, saved_env: [] } })
+    })
+    fireEvent.input(view.getByLabelText('시크릿 이름'), { target: { value: 'EXAMPLE_KEY' } })
+    const value = view.getByLabelText('시크릿 값')
+    fireEvent.input(value, { target: { value: 'fixture' } })
+    // An Enter that ends a composition belongs to the input method.
+    fireEvent.keyDown(value, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(value, { key: 'Enter', repeat: true })
+    expect(writes).toEqual([])
+    fireEvent.keyDown(value, { key: 'Enter' })
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({ name: 'EXAMPLE_KEY', value: 'fixture' })
+  })
+
   it('locks secret edits and duplicate actions while saving, keeping the draft after rejection', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
     const writes: string[] = []
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
@@ -415,6 +437,7 @@ describe('Keeper connections', () => {
   })
 
   it('deletes a saved secret from its own row, and still can while the server refuses to give the Keeper its secrets', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
     const row = (scope: string, name: string, source = 'file') => ({ scope, name, source })
     const reference = row('shared', 'TOKEN', 'reference')
     const own = row('keeper', 'TOKEN')
@@ -443,6 +466,7 @@ describe('Keeper connections', () => {
   })
 
   it('offers no secret form for a Keeper the server has no record of', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
     const view = setup(url => url.endsWith('/composite')
       ? json({ error: 'keeper "sangsu" not found' }, 404)
       : json({ providers: [github] }))
@@ -450,7 +474,7 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
   })
 
-  it('maintains a rejected operation when refreshing provider data and keeps problems outside the picker', async () => {
+  it('keeps a refused switch on screen while the services are read again and another one is opened', async () => {
     let reads = 0
     const view = setup(url => {
       if (url.includes('/attached-tools')) {
@@ -462,9 +486,15 @@ describe('Keeper connections', () => {
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       return json({ error: { message: 'switch refused' } }, 400)
     })
-    fireEvent.click(await view.findByRole('button', { name: 'GitHub 끄기' }))
+    // The one that needs a person is opened first.
+    expect(await view.findByText(/expired/)).toBeTruthy()
+    await openService(view.container, 'GitHub')
+    fireEvent.click(view.getByRole('switch', { name: 'GitHub 사용' }))
+    const refused = () => view.getByText(/switch refused/).closest('[role=alert]')
+    await waitFor(() => expect(refused()?.textContent).toContain('GitHub'))
+    await openService(view.container, 'Slack')
     expect(await view.findByText(/needs auth/)).toBeTruthy()
-    expect(view.getByText(/switch refused/).closest('[role=alert]')).not.toBeNull()
+    expect(refused()).not.toBeNull()
   })
 
   it.each([true, false])('recovers removed focus after disconnect only if it did not move (stay %s)', async stay => {
@@ -483,7 +513,9 @@ describe('Keeper connections', () => {
     if (!stay) other.focus()
     answer(json({ providers: [{ ...github, attached: false }] }))
     await waitFor(() => expect(disconnect.isConnected).toBe(false))
-    expect(document.activeElement).toBe(stay ? view.getByRole('heading', { name: '서비스 로그인' }) : other)
+    // The detail stays with the service, which can now be connected again.
+    expect(view.getByRole('button', { name: 'GitHub 연결' })).toBeTruthy()
+    expect(document.activeElement).toBe(stay ? view.getByRole('region', { name: '서비스 설정' }) : other)
   })
 
   // The attached-tools reply as the server gives it, and every write with its body.
@@ -687,7 +719,7 @@ describe('Keeper connections', () => {
     const popup = { closed: false, close: vi.fn(), location: { href: '' } }
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     const { view, writes } = setupAccounts(() => [{ ...slack, attached: false, accounts: [], login_kept_here: true, several_accounts: true }])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Slack')
     fireEvent.click(view.getByRole('button', { name: 'Slack 여러 Keeper로 로그인' }))
     fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
     fireEvent.click(view.getByRole('button', { name: '로그인' }))
@@ -816,7 +848,7 @@ describe('Keeper connections', () => {
       ...slack, login_kept_here: true, app_required: true, client_secret_required: true,
       apps: [{ account: 'default', app_state: { kind: 'problem', scope_state: 'restricted' } }],
     }])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Slack')
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
     const form = view.getByRole('form', { name: 'Slack 앱 설정' })
     const ui = within(form)
@@ -836,7 +868,7 @@ describe('Keeper connections', () => {
       provider: 'publicapp', provider_label: 'Public', login_kept_here: true, app_required: true,
       apps: [{ account: 'default', app_state: { kind: 'problem', scope_state: 'unreadable' } }],
     }])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Public')
     fireEvent.click(view.getByRole('button', { name: 'Public 앱 설정' }))
     const form = view.getByRole('form', { name: 'Public 앱 설정' })
     const ui = within(form)
@@ -856,7 +888,7 @@ describe('Keeper connections', () => {
       apps: [{ account: 'default', app_state: { kind: 'none' } }],
       apps_problem: 'Permission denied',
     }])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Slack')
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
     const alert = view.getByText(/다른 계정의 앱 목록을 읽지 못했습니다/).closest('[role=alert]')
     expect(alert?.textContent).toContain('Permission denied')
@@ -891,7 +923,7 @@ describe('Keeper connections', () => {
         gh_hostname: 'git.example', attached: false,
       }] })
     })
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Company')
     fireEvent.click(await view.findByRole('button', { name: 'Company 기존 로그인으로 연결' }))
     await waitFor(() => expect(view.getByTestId('keeper-config-oauth-flow').textContent)
       .toContain(accepted ? 'completed' : 'failed'))
@@ -928,7 +960,7 @@ describe('Keeper connections', () => {
         ? { authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 }
         : { keeper: 'alpha', provider: service.provider, attached: true })
     })
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, service.provider_label)
     const appForm = view.queryByRole('button', { name: `${service.provider_label} 앱 설정` })
     expect(appForm !== null).toBe(service.login_kept_here)
     const action = 'gh_hostname' in service ? '새 기기 로그인' : '연결'
@@ -1209,7 +1241,7 @@ describe('Keeper connections', () => {
 
   it('offers another account only where the server says the service keeps several apart', async () => {
     const { view } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: [], accounts: [], several_accounts: false }])
-    expect(await view.findByRole('button', { name: 'Slack 끄기' })).toBeTruthy()
+    expect(await view.findByRole('switch', { name: 'Slack 사용' })).toBeTruthy()
     expect(view.queryByRole('button', { name: 'Slack 계정 추가' })).toBeNull()
   })
 
@@ -1223,8 +1255,9 @@ describe('Keeper connections', () => {
       },
       { ...slack, provider: 'linear', provider_label: 'Linear' },
     ])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Linear')
     expect(view.queryByRole('button', { name: 'Linear 계정 추가' })).toBeNull()
+    await openService(view.container, 'Slack')
     expect(view.queryByText(/기본 계정으로 연결하려면/)).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
     const form = within(view.getByRole('form', { name: 'Slack 앱 설정' }))
@@ -1242,7 +1275,7 @@ describe('Keeper connections', () => {
       ...slack, login_kept_here: true, app_required: true, mcp_url: 'https://mcp.slack.com/mcp',
       apps: ['default', 'work'].map(account => ({ account, app_state: { kind: 'on_file' } })),
     }])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Slack')
     expect(view.getByRole('button', { name: 'Slack Keeper 연결' })).toBeTruthy()
     expect(view.queryByRole('button', { name: 'Slack work 계정으로 Keeper 연결' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Slack 다른 계정·공유' }))
@@ -1267,9 +1300,9 @@ describe('Keeper connections', () => {
       provider,
       { ...provider, provider: 'unreadable', provider_label: 'Other', accounts_problem: 'Permission denied' },
     ])
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    expect(await view.findByRole('button', { name: 'Other 계정 추가' })).toBeTruthy()
     expect(view.queryByRole('button', { name: /Other .*계정으로 Keeper 연결/ })).toBeNull()
-    expect(view.getByRole('button', { name: 'Other 계정 추가' })).toBeTruthy()
+    await openService(view.container, 'Slack')
     expect(view.getByRole('button', { name: 'Slack work 계정으로 Keeper 연결' })).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: 'Slack home 계정으로 Keeper 연결' }))
     await waitFor(() => expect(writes).toHaveLength(1))
@@ -1408,7 +1441,7 @@ describe('Keeper connections', () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
     const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [{ ...slack, login_kept_here: true }] }))
-    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    await openService(view.container, 'Slack')
     const opener = view.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(opener)
     const client = view.getByLabelText('OAuth Client ID')
@@ -1449,9 +1482,7 @@ describe('Keeper connections', () => {
     })
 
     const detachGithub = await view.findByRole('button', { name: 'GitHub 연결 해제' })
-    const toggleGithub = view.getByRole('button', { name: 'GitHub 끄기' })
-    const detachSlack = view.getByRole('button', { name: 'Slack 연결 해제' })
-    const toggleSlack = view.getByRole('button', { name: 'Slack 끄기' })
+    const toggleGithub = view.getByRole('switch', { name: 'GitHub 사용' })
 
     // Repeated Enter on detach must be prevented to avoid accidental chain-detach
     expect(fireEvent.keyDown(detachGithub, { key: 'Enter', repeat: true })).toBe(false)
@@ -1469,20 +1500,63 @@ describe('Keeper connections', () => {
     expect(writes.filter((w) => (w.body as { provider?: string }).provider === 'github')).toHaveLength(1)
 
     // Another provider (Slack) stays independent and actionable while GitHub is busy
-    expect(detachSlack.getAttribute('aria-busy')).toBe('false')
+    await openService(view.container, 'Slack')
+    const toggleSlack = view.getByRole('switch', { name: 'Slack 사용' })
+    expect(view.getByRole('button', { name: 'Slack 연결 해제' }).getAttribute('aria-busy')).toBe('false')
     expect(toggleSlack.getAttribute('aria-busy')).toBe('false')
     fireEvent.click(toggleSlack)
     await waitFor(() => {
       expect(writes.some((w) => (w.body as { provider?: string }).provider === 'slack')).toBe(true)
     })
 
+    await openService(view.container, 'GitHub')
+    const busy = () => [
+      view.getByRole('button', { name: 'GitHub 연결 해제' }),
+      view.getByRole('switch', { name: 'GitHub 사용' }),
+    ].map(control => control.getAttribute('aria-busy'))
+    expect(busy()).toEqual(['true', 'true'])
     await act(async () => {
       resolveDisconnect(json({ deleted: { use_of_shared_login: false } }))
     })
-    await waitFor(() => {
-      expect(detachGithub.getAttribute('aria-busy')).toBe('false')
-      expect(toggleGithub.getAttribute('aria-busy')).toBe('false')
+    await waitFor(() => expect(busy()).toEqual(['false', 'false']))
+  })
+
+  it('opens the app form with the service it is for, and leaves the others free', async () => {
+    const service = { attached: false, login_kept_here: true }
+    const view = setup(() => json({ providers: [
+      { ...service, provider: 'linear', provider_label: 'Linear' },
+      { ...service, provider: 'notion', provider_label: 'Notion' },
+    ] }))
+    await openService(view.container, 'Linear')
+    fireEvent.click(view.getByRole('button', { name: 'Linear 앱 설정' }))
+    fireEvent.input(view.getByLabelText('OAuth Client ID'), { target: { value: 'half-typed' } })
+    await openService(view.container, 'Notion')
+    expect(view.queryByRole('form')).toBeNull()
+    expect((view.getByRole('button', { name: 'Notion 앱 설정' }) as HTMLButtonElement).disabled).toBe(false)
+    await openService(view.container, 'Linear')
+    expect((view.getByLabelText('OAuth Client ID') as HTMLInputElement).value).toBe('half-typed')
+  })
+
+  it('stays with a service once its login works again, and opens the linked one each time a link is followed', async () => {
+    let ended = true
+    const view = setup(url => {
+      if (url.includes('/identity-refresh')) ended = false
+      const account = { account: 'default', tool_count: 1, discovered_at: 1 }
+      return json({ providers: [
+        { ...github, enabled: true, tools: ['a'], accounts: [account] },
+        { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [ended ? { ...account, login_ended_at: 1 } : account] },
+      ] })
     })
+    const shown = () => view.getAllByRole('group').map(group => group.getAttribute('aria-label'))
+    fireEvent.click(await view.findByRole('button', { name: 'Slack 도구 갱신' }))
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Slack 다시 로그인' })).toBeNull())
+    expect(shown()).toContain('Slack')
+
+    act(() => { navigate('/keepers/alpha/config?section=oauth&provider=github') })
+    expect(await view.findByRole('group', { name: 'GitHub' })).toBeTruthy()
+    await openService(view.container, 'Slack')
+    act(() => { navigate('/keepers/alpha/config?section=oauth&provider=github') })
+    await waitFor(() => expect(shown()).toContain('GitHub'))
   })
 })
 
@@ -2536,8 +2610,8 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
     expect(view.queryByLabelText(nameOf(untouchedCatField))).toBeNull()
   })
 
-  it('draws the settings again when the address drops ?section=connections', async () => {
-    resetRouterForTests('/keepers/alpha/config?section=connections')
+  it('draws the settings again when the address drops ?section=services', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=services')
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)

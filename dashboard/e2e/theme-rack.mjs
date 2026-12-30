@@ -292,6 +292,8 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
     assert.ok(layout.width > 0 && layout.overflow <= 1)
     assert.deepEqual(layout.outside, [])
   }
+  const viewport = page.viewportSize()
+  if (size === 'phone') await resizeDashboard(page, { width: 320, height: 568 })
   await page.getByTestId('pb-flow-chip-1').filter({ hasText: 'office-docs' }).click()
   const jump = page.getByRole('button', { name: '선택한 연결 보기' })
   const exposed = el => {
@@ -300,6 +302,7 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   }
   assert.ok(await jump.evaluate(exposed), 'A route press should reveal the settings jump without scrolling the list')
   await capture(page, size + '-rack-route-jump')
+  if (size === 'phone') await resizeDashboard(page, viewport)
   await jump.click()
   const edit = inspector.getByRole('button', { name: '이 연결 편집' })
   assert.ok(await edit.evaluate(el => {
@@ -373,21 +376,35 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   }, fraction)
   const start = await scrollTo(0)
   const initial = await checkDraftBar(bar, size, 'start')
+  const checkPanel = async (position, state) => {
+    if (size !== 'desktop') return
+    const panel = await inspector.boundingBox()
+    assert.ok(panel && panel.height > 0 && panel.y + panel.height <= position.top + 1,
+      'The settings panel must fit above the save bar at ' + state + ' ' + JSON.stringify({ panel, position }))
+  }
+  await checkPanel(initial, 'page top')
+  if (size === 'desktop') {
+    for (const button of [inspector.getByTestId('pb-cable-pulse'), save]) {
+      assert.ok(await button.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)))
+      }), 'The whole preview and save buttons should be reachable at the top of the office rack')
+    }
+  }
+  await capture(page, size + '-rack-draft-start')
   assert.ok(await scrollTo(0.5) > start, 'The rack did not scroll')
   const middle = await checkDraftBar(bar, size, 'middle')
   assert.ok(Math.abs(initial.bottom - middle.bottom) <= 1, 'The draft actions moved while scrolling')
+  await checkPanel(middle, 'page middle')
   const bank = page.getByTestId('pb-connected')
   await bank.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   const scrolled = await checkDraftBar(bar, size, 'scroll')
-  if (size === 'desktop') {
-    const panel = await inspector.boundingBox()
-    assert.ok(panel && panel.y + panel.height <= scrolled.top + 1, 'Draft actions overlap the sticky inspector')
-  }
+  await checkPanel(scrolled, 'connected rack')
   await capture(page, size + '-rack-draft-bar')
   const fullscreen = page.getByTestId('pb-fullscreen-toggle')
   await fullscreen.click()
   await bank.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-  await checkDraftBar(bar, size, 'fullscreen')
+  await checkPanel(await checkDraftBar(bar, size, 'fullscreen'), 'fullscreen')
   const review = bar.getByRole('button', { name: '변경 검토' })
   await review.click()
   const comparison = page.getByRole('dialog', { name: '패치 버전 비교' })
@@ -436,6 +453,20 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   assert.ok(await timing.getByTestId('pb-wake-STEER').isVisible())
   assert.equal(await timing.getByTestId('pb-wake-STEER').getAttribute('aria-pressed'), 'true')
   await fullscreen.click()
+  // Exercise the width where the inspector changes columns, and a short
+  // phone. Keep the same open draft through every resize.
+  try {
+    const sizes = size === 'phone' ? [[320, 568], [390, 844]] : [[1280, 720], [1366, 768]]
+    for (const [width, height] of sizes) {
+      await resizeDashboard(page, { width, height })
+      await checkFit()
+      await preview('open')
+      await checkDraftBar(bar, size, width + 'x' + height)
+      await capture(page, size + '-rack-preview-' + width + '-' + height)
+    }
+  } finally {
+    await resizeDashboard(page, viewport)
+  }
   const scale = await page.evaluate(() => {
     const style = document.documentElement.style
     const prior = style.getPropertyValue('--ui-scale')
@@ -740,6 +771,11 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   const wires = connected.locator('[data-pb-wire]')
   await wires.nth(office.cables.length).waitFor({ state: 'attached' })
   assert.equal(await wires.count(), office.cables.length + 1)
+  const selectedRoute = page.getByTestId('pb-flow-chip-' + (office.cables.length + 1))
+  assert.equal(await selectedRoute.getAttribute('aria-current'), 'true')
+  const currentJump = page.getByRole('button', { name: '선택한 연결 보기' })
+  assert.ok(await currentJump.evaluate(button => button.previousElementSibling?.getAttribute('aria-current') === 'true'),
+    'A collapsed list must keep the settings jump with the selected route')
   await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'added connection')
   const save = page.getByTestId('patchbay-save-btn')
   assert(await save.isEnabled(), 'Connecting the receiver did not edit the draft')

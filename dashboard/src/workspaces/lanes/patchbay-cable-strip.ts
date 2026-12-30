@@ -42,6 +42,7 @@ import {
 } from './patchbay-rack-helpers'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import type { SignalWave } from './patchbay-signal-flow'
+import { outputFields } from '../../patchbay/patchbay-output-fields'
 import { FilterField } from './patchbay-cable-filters'
 import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
@@ -188,8 +189,9 @@ export function CableStrip(props: CableStripProps) {
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'
   const source = parseOutJack(cable.fromJack)
   const route = connectorRoute(cable)
-  // Add-on producers have no Keeper actor to exclude. Keep an existing flag editable.
-  const canExcludeAuthor = cable.excludeActor || (source !== null && source.owner.kind !== 'addon')
+  const fields = outputFields(source)
+  // Let the user explicitly remove a stored exclusion on an actorless event.
+  const canExcludeAuthor = cable.excludeActor || fields.canNameActor
   const toolCalls = judgesToolCalls(cable)
   const signature = cableSignature(cable)
   const [preview, setPreview] = useState<{
@@ -199,6 +201,7 @@ export function CableStrip(props: CableStripProps) {
   } | null>(null)
   const lastPreview = preview?.route === signature ? preview : null
   const check = useRef<HTMLDivElement>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     // Keep the result and its trigger together across both scroll containers.
     // Only clicking preview creates a result. Returning to an earlier
@@ -330,7 +333,7 @@ export function CableStrip(props: CableStripProps) {
       `}
       ${!internalSeat && !connector && !ownerMentions && !toolCalls && html`
         <${FilterField}
-          cable=${cable}
+          source=${source} fields=${fields} whenFilter=${cable.whenFilter}
           locked=${locked}
           tools=${props.tools}
           gateChoices=${props.gateChoices}
@@ -354,7 +357,12 @@ export function CableStrip(props: CableStripProps) {
         disabled=${locked}
         aria-pressed=${cable.excludeActor}
         title="작업을 일으킨 Keeper 본인은 대상에서 제외합니다"
-        onClick=${() => onChange({ excludeActor: !cable.excludeActor })}
+        onClick=${(event: SyntheticEvent<HTMLButtonElement>) => {
+          // Removing a legacy exclusion also removes this button. Keep
+          // keyboard navigation at the next action in the same settings.
+          if (!fields.canNameActor && event.currentTarget === document.activeElement) previewButton.current?.focus()
+          onChange({ excludeActor: !cable.excludeActor })
+        }}
       >
         작성자 본인 제외
       </button>`}
@@ -368,6 +376,7 @@ export function CableStrip(props: CableStripProps) {
           <button
             type="button"
             className=${inspector ? 'pb-btn pb-try-route' : 'pb-btn pb-btn--sm pb-btn--pulse'}
+            ref=${previewButton}
             data-testid="pb-cable-pulse"
             data-walkthrough-target=${targetAttr('pb-cable-pulse')}
             onClick=${previewCable}

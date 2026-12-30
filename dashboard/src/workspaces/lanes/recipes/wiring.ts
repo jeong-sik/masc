@@ -2,7 +2,7 @@ import { inJack, moduleAddrKey, outJack, type InPortName } from '../../../lib/pa
 import { validatePatchSlug } from '../../../lib/patchbay-slug'
 import { gateText, parseGate, type Gate, type GateLeaf } from '../../../patchbay/patchbay-gate'
 import {
-  canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, isFusionSeat, newCable, parseInJack, parseOutJack,
+  actorExclusion, canConnectJacks, createEmptyPatch, encodeFilterExpr, GOAL_PHASE_OPTIONS, isFusionSeat, newCable, parseInJack, parseOutJack,
   nextUniqueSlug, rejectReasonCode, renderPatchToml, verdictBranch, verdictSwitch, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbayTemplate, type PatchbayWakeMode,
 } from '../../../patchbay/patchbay-model'
@@ -53,7 +53,7 @@ export interface Route {
   readonly delivery: 'dispatch_one' | 'route_owner' | 'broadcast' | 'quorum'
   readonly count: string
   readonly wake: PatchbayWakeMode
-  /** Until the operator chooses, follow the same receiver default as a cable plugged by hand. */
+  /** Until the operator chooses, follow the same event and receiver defaults as a cable plugged by hand. */
   readonly excludeActor: boolean | null
   readonly idleOnly: boolean
   readonly guard: Extract<GateLeaf, { kind: 'approval_clear' | 'goal_phase' }> | null
@@ -95,6 +95,22 @@ function condition(row: Route, groupId: string | undefined): Gate | null {
 function alternate(value: string, ports: Ports): string | null {
   const target = ports.targets.get(value)
   return target ? inJack(target.value, target.group ? 'dispatch_one' : 'inbox') : null
+}
+
+/**
+ * Use the same output and receiver as compose. The alternative gets the
+ * original event even when the primary recipient gets a panel result.
+ */
+export function routeActorExclusion(row: Route, ports: Ports, panel: PanelChoice | null, panels: readonly Panel[]) {
+  const output = panel?.route === row.key
+    ? panels.find(p => p.templateId === panel.templateId)?.settled
+    : row.source
+  if (!output) return null
+  const primary = actorExclusion(output, destination(row, ports), row.excludeActor)
+  if (primary !== null) return { checked: primary, alternativeOnly: false }
+  if (row.otherwise === null) return null
+  const alternative = actorExclusion(row.source, alternate(row.otherwise, ports), row.excludeActor)
+  return alternative === null ? null : { checked: alternative, alternativeOnly: true }
 }
 
 // A Keeper's or group's verdict is narrower than the workspace stream.
@@ -183,7 +199,7 @@ export function compose(options: {
     const whenFilter = goal ? encodeFilterExpr({ kind: 'goal', value: goal, raw: '' }) : 'any'
     if (whenFilter === null) return '연결할 목표를 다시 선택하세요.'
     const fresh = {
-      ...newCable(cables, from, to),
+      ...newCable(cables, from, to, { excludeActor: rule?.excludeActor ?? null }),
       whenFilter,
       gate: gate ? gateText(gate) : null,
     }
@@ -200,7 +216,7 @@ export function compose(options: {
         count: input.port.kind === 'group_quorum' && input.port.required > 1 ? `count-${rule.key}` : null,
       })
     }
-    cables.push({ ...fresh, wake: rule.wake, excludeActor: rule.excludeActor ?? fresh.excludeActor })
+    cables.push({ ...fresh, wake: rule.wake })
     return null
   }
   let verdictSplit: Composition['verdictSplit'] = null

@@ -11,7 +11,7 @@ import { Endpoint } from './endpoint'
 import { RouteEditor } from './route-editor'
 import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
-import { canSplit, compose, newRoute, scopedSignals, type Field, type Panel, type PanelChoice, type RecipientField, type Route } from './wiring'
+import { canSplit, compose, newRoute, routeActorExclusion, scopedSignals, type Field, type Panel, type PanelChoice, type RecipientField, type Route } from './wiring'
 import { ChooseAlerts, receiverStatus, SignalPath, stepForField, WizardSteps, type WizardStep } from './wizard'
 
 export interface DraftOptions {
@@ -146,6 +146,7 @@ export function Composer(props: DraftOptions & {
   }
   const editor = (row: Route) => html`
     <${RouteEditor} key=${row.key} row=${row} ports=${ports} recipients=${targets} isAdmin=${isAdmin}
+      exclusion=${routeActorExclusion(row, ports, panel, panels)}
       panel=${panel?.route === row.key} change=${(changes: Partial<Route>) => update(row.key, changes)}
       fillMissing=${fillMissing(row)} setup=${isAdmin ? '#' + ROUTE.lanesAddons : null}
       guidance=${guided ? {

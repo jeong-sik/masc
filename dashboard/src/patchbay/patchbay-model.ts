@@ -6,6 +6,7 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
+import { outputFields } from './patchbay-output-fields'
 import { declaresGuestList, writerFilterLabel } from './patchbay-writer-filter'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
@@ -949,10 +950,15 @@ export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, 
   return (from !== null && addresses.has(from.module)) || (to !== null && addresses.has(to.module))
 }
 
-/** Whether a new cable starts out passing over the Keeper that caused the event: it does where the event picks one
- *  member of a group, so the one that rang is not handed its own event. */
-export function skipsActorAtFirst(toJack: string): boolean {
-  const port = parseInJack(toJack)?.port.kind
+/**
+ * null means this output cannot name an actor. A fresh wire may skip the
+ * sender only when the event can actually identify one. Default to skipping
+ * them for a single group seat, unless the operator has chosen otherwise.
+ */
+export function actorExclusion(fromJack: string, toJack: string | null, chosen: boolean | null): boolean | null {
+  if (!outputFields(parseOutJack(fromJack)).canNameActor) return null
+  if (chosen !== null) return chosen
+  const port = toJack === null ? null : parseInJack(toJack)?.port.kind
   return port === 'group_dispatch_one' || port === 'group_route_owner'
 }
 
@@ -961,6 +967,7 @@ export function newCable(
   existing: readonly PatchbayCable[],
   fromJack: string,
   toJack: string,
+  settings?: { readonly excludeActor: boolean | null },
 ): PatchbayCable {
   return {
     id: nextUniqueSlug('cable', existing.map((c) => c.id)),
@@ -968,7 +975,7 @@ export function newCable(
     toJack,
     wake: 'NOW',
     whenFilter: bringsOwnerMentions({ fromJack }) ? NO_CHANNEL_YET : 'any',
-    excludeActor: skipsActorAtFirst(toJack),
+    excludeActor: actorExclusion(fromJack, toJack, settings?.excludeActor ?? null) ?? false,
     gate: null,
     lastSubjectKey: null,
     lastFiredAt: null,

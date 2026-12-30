@@ -1,12 +1,10 @@
-/** The event on the selected output determines what a filter can inspect.
- * Patchbay_producer.envelope supplies the references. Patchbay_signal.filter_matches_envelope
- * reads verdicts and tool names from the fact itself, not from the references. */
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import {
-  encodeFilterExpr, humanFilterLabel, humanToolName, parseFilterExpr, parseOutJack,
+  encodeFilterExpr, humanFilterLabel, humanToolName, parseFilterExpr,
   type ParsedFilterKind, type ParsedOutJack, type PatchbayCable, type PatchbayToolPort,
 } from '../../patchbay/patchbay-model'
+import type { outputFields } from '../../patchbay/patchbay-output-fields'
 import type { GateBuilderContext } from './patchbay-rack-helpers'
 
 type Kind = Exclude<ParsedFilterKind, 'custom'>
@@ -15,90 +13,23 @@ const names: Record<Kind, string> = {
   has_ref_task: '작업 첨부됨', has_ref_goal: '목표 첨부됨', has_ref_verification: '검증 첨부됨',
   has_ref_addon_output: 'Add-on 출력', tool: '특정 도구', goal: '특정 목표',
 }
-const goals = ['has_ref_goal', 'goal'] as const
-const tasks = ['has_ref_task', ...goals] as const
-const submissions = ['has_ref_verification', ...tasks] as const
-const verdicts = ['verdict_approved', 'verdict_rejected', ...submissions] as const
-const addon = ['has_ref_addon_output'] as const
-
-/** A switch or gate passes its input on. A module's "all" output takes the
- * union of its events. Never infer an event from the spelling of a jack ID. */
-function filtersFor({ port, owner }: ParsedOutJack): readonly Kind[] {
-  switch (port.kind) {
-    case 'addon_output':
-    case 'addon_action_completed': return addon
-    case 'goal_event': return goals
-    case 'task_created':
-    case 'task_claimed':
-    case 'task_started':
-    case 'task_done':
-    case 'task_cancelled':
-    case 'check_passed':
-    case 'check_failed':
-    case 'check_stopped':
-    case 'check_invalid': return tasks
-    case 'task_submitted': return submissions
-    case 'verdict_approved': return ['verdict_approved', ...submissions]
-    case 'verdict_rejected':
-    case 'verdict_stopped': return ['verdict_rejected', ...submissions]
-    case 'approval_requested':
-    case 'approval_approved':
-    case 'approval_rejected': return ['tool', ...tasks]
-    case 'tool_called':
-    case 'tool_succeeded':
-    case 'tool_failed': return ['tool']
-    case 'utility_fire':
-    case 'switch_branch': return ['tool', ...verdicts, ...addon]
-    case 'all':
-      switch (owner.kind) {
-        case 'domain':
-          switch (owner.source) {
-            case 'tasks': return submissions
-            case 'verifier': return verdicts
-            case 'goals': return goals
-            case 'board': return []
-          }
-        case 'addon': return addon
-        case 'goal': return goals
-        case 'tool': return ['tool']
-        case 'group':
-        case 'keeper': return ['tool', ...verdicts]
-        case 'utility': return ['tool', ...verdicts, ...addon]
-        case 'schedule':
-        case 'fusion':
-        case 'walk': return []
-      }
-    case 'board_event':
-    case 'turn_closed':
-    case 'group_all_idle':
-    case 'schedule_tick':
-    case 'fusion_settled':
-    case 'fusion_degraded':
-    case 'walk_answered':
-    case 'walk_blocked':
-    case 'walk_failed':
-    case 'connector_message':
-    case 'connector_answer':
-    case 'owner_mention':
-    case 'tool_input': return []
-  }
-}
 
 interface FilterProps {
-  readonly cable: PatchbayCable
+  readonly source: ParsedOutJack | null
+  readonly fields: ReturnType<typeof outputFields>
+  readonly whenFilter: string
   readonly locked: boolean
   readonly tools: readonly PatchbayToolPort[]
   readonly gateChoices: GateBuilderContext
   readonly onChange: (fields: Pick<PatchbayCable, 'whenFilter'>) => void
 }
 
-export function FilterField({ cable, locked, tools, gateChoices, onChange }: FilterProps) {
-  const source = parseOutJack(cable.fromJack)
+export function FilterField({ source, fields, whenFilter, locked, tools, gateChoices, onChange }: FilterProps) {
   const { goalFilterIds, goalTitleById } = gateChoices
-  const { kind, value, raw: current } = parseFilterExpr(cable.whenFilter)
+  const { kind, value, raw: current } = parseFilterExpr(whenFilter)
   // Each option names one complete filter. Choosing a kind can never pick the
   // first goal or tool, or replace a missing choice with "any".
-  const available = source === null ? [] : filtersFor(source)
+  const available = fields.filters
   const options: { filter: string; label: string; kind: Kind }[] = []
   const add = (kind: Kind, label: string, value = '') => {
     const filter = encodeFilterExpr({ kind, value, raw: '' })
@@ -141,8 +72,8 @@ export function FilterField({ cable, locked, tools, gateChoices, onChange }: Fil
       disabled=${locked || source === null || (!existing && available.length === 0)}
       value=${current}
       onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-        const whenFilter = e.currentTarget.value
-        if (options.some(o => o.filter === whenFilter)) onChange({ whenFilter })
+        const selection = e.currentTarget.value
+        if (options.some(o => o.filter === selection)) onChange({ whenFilter: selection })
       }}>
       ${existing && html`<option disabled value=${current}>현재 설정 · ${humanFilterLabel(current)}</option>`}
       ${options.filter(o => o.kind !== 'goal' && o.kind !== 'tool').map(show)}

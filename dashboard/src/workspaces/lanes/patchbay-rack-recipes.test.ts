@@ -242,6 +242,36 @@ describe('choosing work recipes in the rack', () => {
     ])
   })
 
+  it('applies actor exclusion only to events that can name one, including after a source change', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(available(), { transport })
+    await configure('01')
+    click('recipe-include-1')
+    select('recipe-to-0', 'group:builders')
+    select('recipe-to-2', 'group:reviewers')
+    const submission = within(q('recipe-to-0')!.closest('section')!)
+    const addon = within(q('recipe-to-2')!.closest('section')!)
+    const label = '사건 작성자 제외'
+    expect(submission.getByLabelText<HTMLInputElement>(label).checked).toBe(true)
+    expect(addon.queryByLabelText(label)).toBeNull()
+    fireEvent.change(submission.getByLabelText('수신 방식'), { target: { value: 'broadcast' } })
+    fireEvent.click(submission.getByLabelText(label))
+    select('recipe-event-0', 'reviews')
+    expect(submission.queryByLabelText(label)).toBeNull()
+    expect(submission.queryByRole('button', { name: '작성자 제외 기본값 복원' })).toBeNull()
+    select('recipe-event-0', 'submit')
+    expect(submission.getByLabelText<HTMLInputElement>(label).checked).toBe(true)
+    select('recipe-event-0', 'reviews')
+    click('recipe-apply')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
+    expect(packet.cables).toMatchObject([
+      { from: change, to: inJack('group:builders', 'broadcast'), exclude_actor: false },
+      { from: change, to: inJack('group:reviewers', 'dispatch_one'), exclude_actor: false },
+    ])
+  })
+
   it.each([3, 1])('repairs a shortage for %i seats and retries the same event only on request', async required => {
     authSession.value = makeSignedInSession()
     const stalled = outJack('domain:verifier', 'verdict_stopped')
@@ -399,10 +429,15 @@ describe('choosing work recipes in the rack', () => {
     const transport = makeMockTransport([])
     await mountRack(available(), { transport })
     await configure('64')
-    select('recipe-panel', 'fusion-trio')
     select('recipe-to-0', 'keeper:coordinator')
+    const first = within(q('recipe-to-0')!.closest('section')!)
+    fireEvent.click(first.getByLabelText('사건 작성자 제외'))
+    select('recipe-panel', 'fusion-trio')
+    expect(first.queryByLabelText('사건 작성자 제외')).toBeNull()
     select('recipe-failure', 'keeper:auditor')
     select('recipe-guard-0', 'approval_clear')
+    select('recipe-otherwise-0', 'group:builders')
+    expect(first.getByLabelText<HTMLInputElement>('대체 경로에서 사건 작성자 제외').checked).toBe(true)
     click('recipe-include-1')
     click('recipe-apply')
     expect(patchSelect().value).toBe('recipe-64')
@@ -428,8 +463,9 @@ describe('choosing work recipes in the rack', () => {
     expect(packet.patch).toMatchObject({ enabled: false, operator_authority: true })
     expect(packet.cables).toEqual(expect.arrayContaining([
       expect.objectContaining({ from: board, to: inJack('fusion:trio', 'deliberate'), gate: 'approval_clear' }),
-      expect.objectContaining({ from: outJack('fusion:trio', 'settled'), to: inJack('keeper:coordinator', 'inbox') }),
-      expect.objectContaining({ from: outJack('fusion:trio', 'degraded'), to: inJack('keeper:auditor', 'inbox') }),
+      expect.objectContaining({ from: outJack('fusion:trio', 'settled'), to: inJack('keeper:coordinator', 'inbox'), exclude_actor: false }),
+      expect.objectContaining({ from: outJack('fusion:trio', 'degraded'), to: inJack('keeper:auditor', 'inbox'), exclude_actor: false }),
+      expect.objectContaining({ from: board, to: inJack('group:builders', 'dispatch_one'), gate: 'not(approval_clear)', exclude_actor: true }),
     ]))
     expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'fusion_final', preset: 'trio' }))
   })
@@ -707,6 +743,9 @@ describe('choosing work recipes in the rack', () => {
 // Check the selectable routes as graphs. Disabled or unbound input is covered by the live-rack cases.
 it('can wire and trace every suggested route with a populated inventory', () => {
   const ports = recipePorts(['coordinator', 'auditor'])
+  const withoutActor = new Set([
+    exampleOutput.output, exampleOutput.acted, exampleOutput.reviews, exampleOutput.lineage, exampleOutput.idle,
+  ])
   for (const recipe of recipes) {
     const routes = recipe.wires.map(([signal, role], key) => ({
       ...newRoute(key, role, signal, ports), target: ['group:builders', 'keeper:auditor', 'keeper:coordinator'][key % 3]!,
@@ -722,7 +761,7 @@ it('can wire and trace every suggested route with a populated inventory', () => 
       const cable = patch.cables.find(c => c.fromJack === row.source && wave.reachedJacks.includes(c.toJack)
         && c.toJack === inJack(row.target, ports.targets.get(row.target)?.group ? 'dispatch_one' : 'inbox'))
       expect(cable && parseInJack(cable.toJack)).toBeTruthy()
-      expect(cable?.excludeActor).toBe(!!ports.targets.get(row.target)?.group)
+      expect(cable?.excludeActor).toBe(!!ports.targets.get(row.target)?.group && !withoutActor.has(row.source))
     }
   }
 })

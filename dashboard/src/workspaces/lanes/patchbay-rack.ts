@@ -133,7 +133,7 @@ import { usePatchSaves, type LatestRack } from './patchbay-rack-save'
 import { rackScopeOf, type RackMode, type RackView } from './patchbay-rack-scope'
 import { BottomShelf, shelfJacks, TopShelf, type BottomShelfProps, type TopShelfProps } from './patchbay-rack-shelves'
 import { useRackSignals } from './patchbay-rack-signals'
-import { PreviewBranches, TracePicker, WiringGuide } from './patchbay-rack-workspace'
+import { PreviewBranches, TracePicker, useInspectorRoom, WiringGuide } from './patchbay-rack-workspace'
 import { useRackSnapshot } from './patchbay-rack-snapshot'
 import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-rack-status'
 import { useRackSync } from './patchbay-rack-sync'
@@ -1096,6 +1096,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
   const guideTarget = connection.target
   const inspecting = onLivePatch && !forms.naming && armedOutJack === null && selected !== null
+  useInspectorRoom(cableInspectorRef, inspecting, fullscreen)
   useLayoutEffect(() => {
     if (outsideTrace) {
       inspectorFocus.current = null

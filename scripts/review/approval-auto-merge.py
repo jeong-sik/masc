@@ -742,32 +742,8 @@ def submit(repo, selected, head, scope):
     return hand_off(repo, outcome) if outcome['status'] in UNSETTLED else outcome
 
 
-MAIN_BUILD_WORKFLOW = 'main-minimal-build.yml'
-
-
-def wake_main_build(repo):
-    """A bot merge emits no push event, so the main build never starts.
-
-    Dispatch it here. A failed dispatch must not change the merge verdict:
-    the merge already happened and this call cannot undo it.
-    """
-    try:
-        operation = subprocess.run(
-            ['gh', 'api', '--method', 'POST',
-             f'repos/{repo}/actions/workflows/{MAIN_BUILD_WORKFLOW}/dispatches',
-             '-f', 'ref=main'],
-            capture_output=True, text=True, check=False, timeout=120)
-    except (OSError, subprocess.SubprocessError) as error:
-        # The merge already happened; a wake that cannot run must stay a
-        # recorded miss and never escape into the merge verdict.
-        return {'dispatched': False, 'exit_code': None,
-                'stderr': f'{type(error).__name__}: {error}'[:300]}
-    return {'dispatched': operation.returncode == 0,
-            'exit_code': operation.returncode,
-            'stderr': (operation.stderr or '').strip()[:300]}
-
-
-_WAKE = {'repo': None, 'enabled': False}
+# Where a completed merge is cleaned up after. A dry run cleans up nothing.
+_CLEANUP = {'repo': None, 'enabled': False}
 
 
 def reports_a_completed_merge(result):
@@ -775,8 +751,8 @@ def reports_a_completed_merge(result):
 
     Three paths reach a merged verdict: submit() after `gh pr merge`, the
     auto-merge arming readback, and a resumed Native Stack receipt whose
-    follow() saw every member merged. All three must wake the main build; a
-    dry run and an unsettled receipt must not.
+    follow() saw every member merged. All three must clean up after the merge;
+    a dry run and an unsettled receipt must not.
     '''
     if not isinstance(result, dict):
         return False
@@ -786,91 +762,23 @@ def reports_a_completed_merge(result):
     return isinstance(inner, dict) and inner.get('status') == 'merged'
 
 
-def existing_main_build(repo: str, commit: str) -> int | None:
-    """Check an exact main commit, never the PR head or a branch proof run."""
-    data = read(f'repos/{repo}/actions/workflows/{MAIN_BUILD_WORKFLOW}/runs'
-                f'?branch=main&head_sha={commit}')
-    if not isinstance(data, dict) or not isinstance(data.get('workflow_runs'), list):
-        raise ValueError('expected a main build run list')
-    for run in data['workflow_runs']:
-        if (not isinstance(run, dict) or run.get('head_sha') != commit
-                or run.get('head_branch') != 'main'
-                or run.get('path') != f'.github/workflows/{MAIN_BUILD_WORKFLOW}'
-                or run.get('event') not in ('push', 'schedule', 'workflow_dispatch')
-                or type(run.get('id')) is not int or run['id'] <= 0):
-            continue
-        active = (run.get('status') in ('pending', 'queued', 'in_progress')
-                  and 'conclusion' in run and run['conclusion'] is None)
-        passed = run.get('status') == 'completed' and run.get('conclusion') == 'success'
-        if active or passed:
-            return run['id']
-    return None
-
-
-def newer_main(repo: str, merge_sha: str) -> str | None:
-    """Resolve the dispatch target only if it includes this earlier merge."""
-    # main is the base here. A merge behind it has no commits to paginate,
-    # and the response gives us both the resolved main SHA and the ancestor.
-    comparison = read(f'repos/{repo}/compare/main...{merge_sha}?per_page=1')
-    if not isinstance(comparison, dict):
-        raise ValueError('expected the comparison of main and the merge')
-    if comparison.get('status') in ('identical', 'ahead', 'diverged'):
-        return None
-    if comparison.get('status') != 'behind':
-        raise ValueError('unknown comparison status for main and the merge')
-    base = comparison.get('base_commit')
-    ancestor = comparison.get('merge_base_commit')
-    behind = comparison.get('behind_by')
-    if (not isinstance(base, dict) or not isinstance(ancestor, dict)
-            or ancestor.get('sha') != merge_sha or type(behind) is not int or behind <= 0
-            or type(comparison.get('ahead_by')) is not int or comparison['ahead_by'] != 0):
-        raise ValueError('cannot confirm the earlier merge is an ancestor of main')
-    tip = base.get('sha')
-    if not isinstance(tip, str) or not SHA.fullmatch(tip) or tip == merge_sha:
-        raise ValueError('invalid successor of the merge on main')
-    return tip
-
-
-def wake_if_already_merged(repo, number):
-    '''Wake the main build for a merge that finished before this run looked.
+def merged_before_this_run(repo, number):
+    '''Whether a hold met a pull request that GitHub had already merged.
 
     An auto-merge reservation lets GitHub merge on its own schedule. This run
     then finds the pull request already closed and holds with "is not open and
-    ready", so `reports_a_completed_merge` stays false and nothing dispatches.
-    A bot merge emits no push event either, so the merge commit reaches main
-    with no build run at all.
-
-    A manual merge also produces a push run. Reuse it or an earlier wake
-    for this commit. Only dispatch on a confirmed merge.
+    ready", so `reports_a_completed_merge` stays false although the branch and
+    the linked issues of that merge still need the cleanup.
     '''
     try:
-        current = pull(repo, number)
+        return pull(repo, number).get('merged') is True
     except (ValueError, TypeError, KeyError, OSError,
             subprocess.SubprocessError) as error:
         # This runs while unwinding a hold. An unreadable pull request must
         # stay a recorded miss and never replace the hold with a crash.
-        return {'dispatched': False, 'exit_code': None,
-                'stderr': f'{type(error).__name__}: {error}'[:300]}
-    if current.get('merged') is not True:
-        return None
-    merge_sha = current.get('merge_commit_sha')
-    if isinstance(merge_sha, str) and SHA.fullmatch(merge_sha):
-        try:
-            target = merge_sha
-            run = existing_main_build(repo, target)
-            if run is None:
-                # A newer push can replace the pending build of this merge.
-                # Dispatching ref=main would replace the newer build in turn.
-                tip = newer_main(repo, merge_sha)
-                if tip is not None:
-                    target = tip
-                    run = existing_main_build(repo, target)
-        except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as error:
-            # A failed lookup says nothing about whether a bot merge has a build.
-            return dict(wake_main_build(repo), lookup_error=f'{type(error).__name__}: {error}'[:300])
-        if run is not None:
-            return {'dispatched': False, 'existing_run': run, 'existing_sha': target}
-    return wake_main_build(repo)
+        print(f'approval-auto-merge: could not read #{number} again: '
+              f'{type(error).__name__}: {error}', file=sys.stderr)
+        return False
 
 
 def delete_merged_head(repo, number):
@@ -1002,11 +910,10 @@ def requested_quota_retry():
 
 
 def emit(result):
-    if _WAKE['enabled'] and reports_a_completed_merge(result):
+    if _CLEANUP['enabled'] and reports_a_completed_merge(result):
         numbers = merged_numbers(result)
-        result['main_build'] = wake_main_build(_WAKE['repo'])
-        result['head_branches'] = delete_merged_heads(_WAKE['repo'], numbers)
-        result['linked_issues'] = close_linked_issues(_WAKE['repo'], numbers)
+        result['head_branches'] = delete_merged_heads(_CLEANUP['repo'], numbers)
+        result['linked_issues'] = close_linked_issues(_CLEANUP['repo'], numbers)
     output = json.dumps(result, ensure_ascii=False, indent=2)
     print(output, flush=True)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
@@ -1027,8 +934,8 @@ def main():
         repo = os.environ['GITHUB_REPOSITORY']
         if REVIEWS.REPO.fullmatch(repo) is None:
             raise ValueError('invalid repository')
-        _WAKE['repo'] = repo
-        _WAKE['enabled'] = not args.dry_run
+        _CLEANUP['repo'] = repo
+        _CLEANUP['enabled'] = not args.dry_run
         _ADMISSION['ends_at_quota'] = not args.dry_run
         if args.hand_off_now:
             WAIT_SECONDS = 0
@@ -1071,14 +978,12 @@ def main():
                   'files': error.files, 'reason': str(error)}
     except (Hold, STACKS.MergedDuringRead) as error:
         result = {'status': 'held', 'reason': str(error)}
-        if _WAKE['enabled']:
+        if _CLEANUP['enabled']:
             if _ADMISSION['ends_at_quota']:
                 CLIENT.deadline = CLIENT.clock()  # this read must not sleep either
-            woken = wake_if_already_merged(_WAKE['repo'], number)
-            if woken is not None:
-                result['main_build'] = woken
-                result['head_branches'] = delete_merged_heads(_WAKE['repo'], [number])
-                result['linked_issues'] = close_linked_issues(_WAKE['repo'], [number])
+            if merged_before_this_run(_CLEANUP['repo'], number):
+                result['head_branches'] = delete_merged_heads(_CLEANUP['repo'], [number])
+                result['linked_issues'] = close_linked_issues(_CLEANUP['repo'], [number])
     except GET.QuotaWaitCutShort as error:
         # `on_quota` already emitted status=rate_limited with retry_at.
         print(f'approval-auto-merge: ended at a quota during admission, no merge was '

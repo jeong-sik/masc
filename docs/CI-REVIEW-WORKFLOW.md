@@ -67,9 +67,10 @@ top pull request. On a pull request, `type-check` compiles GitHub's merge commit
 for the PR's target branch and logs its SHA. Restoring Dune artifacts from main
 does not change the source checkout. `rocq-proofs` checks proofs and extracted OCaml parity
 of the suites a PR can affect
-when it changes proof inputs or extracted `lib/**/*_laws.ml(i)`. It checks every
-suite when the PR changes `scripts/ci/tests/test_rocq_*.py`, the workflow or its
-selector.
+when it changes proof inputs or extracted `lib/**/*_laws.ml(i)`. A change to
+`scripts/ci/tests/test_rocq_*.py`, the workflow or its selector runs the
+verifier's tests and the suites the PR affects. A change to the verifier under
+`proofs/` checks every suite.
 A native stack runs this check at the top. If the only proof inputs edited
 are existing Markdown documents under `proofs/`, an ordinary PR skips the
 prover after checking that both trees have regular files with mode 100644.
@@ -98,6 +99,11 @@ The `changes` job passes every changed path to the Dune suite selector,
 including deletions and both names of a move. It reads the diff once, keeps
 paths in a NUL-delimited file and shares one checkout with the radio tests.
 Only the optional `targeted-ocaml` job needs a second runner for these suites.
+When a change into main reaches more than 60 suites (`WIDEST_SELECTION` in
+`scripts/ci/pr_targeted_suites.py`), the job runs the ones the PR edits and the
+ones declared for its modules. The job summary gives both numbers and the log of
+`changes` lists every selected suite. Main runs all of them at set times. To run
+the rest on the branch first, name them in a `test.yml` dispatch.
 At the top of a native stack targeting `main`, the diff starts at the commit
 GitHub merged the lowest remaining layer into. The selector follows first
 parents through the two-parent layer merges to the first single-parent
@@ -134,27 +140,17 @@ dispatch. A skipped job provides no test result.
 other than main, or on a tag push.
 
 PR type-check calls `alphatex-native.yml` for changes under `tools/alphatex/`,
-to that workflow or to `scripts/ci/alphatex_native_scope.py`. On a registered
+to that workflow or to `scripts/build-alphatex-linux.sh`. On a registered
 stack, only the top PR runs it. The diff includes the lower layers even when
 the top layer only edits documentation. The selected macOS job now belongs
 to the PR workflow that automatic merge waits for. For a full manual run,
 dispatch `alphatex-native.yml` directly.
 
-The Alphatex job keeps its JavaScript suite and installation checks on web
-changes. It omits the standalone Swift probes only for ordinary PRs to main
-whose checkout matches the selected base and PR head, with changes to Studio web
-modules or styles and optionally dashboard sources, UI tests, documentation
-or the top-level `tools/alphatex/test/*.test.mjs` entries run by Node.
-Changing only tests still runs the full job. So does changing a test helper,
-since the native probes import shared fixtures from `test/helpers/`.
-The probes and their helpers do not read `studio-web/` or the Node test
-entries. Update `scripts/ci/alphatex_native_scope.py` if that changes.
-
-GitHub can build the merge against a newer main than the event names.
-The caller passes the base it actually compared (`suite_since`). The macOS
-job verifies the checkout's merge SHA, first parent and second parent
-against the run's SHA, that base and the PR head respectively. If any
-value is missing or differs, it runs both suites.
+Each of these PRs runs the JavaScript suite on macOS. The Swift probes there and
+the Linux job run when the diff touches the native programs, what compiles them
+or `test/helpers/` (`ALPHATEX_NATIVE_DIRS` in `scripts/ci/pr_source_changes.py`),
+and on a PR from or into a release branch. The probes also import modules from
+the package root. A change to those alone is tried on main once a day.
 
 The native step holds one CoreMIDI client while Bash runs the Swift probes.
 It creates no ports or endpoints. This keeps MIDIServer alive while the next
@@ -162,14 +158,8 @@ probe compiles, even when the previous probe closed the last client on the
 runner. Each probe still creates and closes its own resources. A client
 startup error or a failed test fails the step.
 
-Manual runs, release branches, feature bases and events carrying stack
-metadata keep the full job. Before stack registration, the first event for
-the bottom PR can target main without stack metadata. That event uses the
-ordinary PR rule on the bottom layer's own diff. If Git cannot read the
-parents or the diff, the selector warns and keeps both suites enabled.
-
-The operator-authorized `main-minimal-build.yml` runs on each push to main and
-at minutes 7 and 37: it builds the server, TUI and deployment preflight
+The operator-authorized `main-minimal-build.yml` runs on main at minutes 7 and
+37: it builds the server, TUI and deployment preflight
 executables in one Dune invocation, type-checks the whole tree with
 `dune build @check`, and verifies and builds the dashboard (`relay:check`,
 `typecheck`, `check:unreached`, and `vite build`).
@@ -180,14 +170,20 @@ repeated work. Each main build saves the Dune cache that a pull request's
 type-check and selected suites start from.
 Its `proofs` job proves every Rocq suite unless an earlier run proved the same
 inputs, since a pull request proves only the suites it can affect.
-Builds are serialized without cancelling the active build. A newer run replaces
-one that still waits and checks main as it is by then, so a commit can go
-without a run of its own.
+Builds are serialized without cancelling the active build. Merges between two
+ticks share one run, so a commit can go without a run of its own.
 Scheduling may be delayed; this does not guarantee a build within 30 minutes.
 This observation does not approve a PR or replace full Release/Tag checks.
 A `workflow_dispatch` run targeting a branch other than main executes as a
 proof run without reading or saving a main build receipt or filing a
 main-health issue.
+
+The operator-authorized `main-scheduled-checks.yml` tries on main what a pull
+request leaves out: every OCaml suite four times a day, unless the last run
+passed on the same commit, and once a day every dashboard screen in Chromium and
+WebKit and the Swift and ALSA probes of the music terminal. A failure goes to
+the open `main-health` issue with the failed cases and a link to the commits
+since the last run that passed.
 
 Ordinary behavior verification dispatches `test.yml` with explicit suites.
 Prefer short, lightweight checks; about
@@ -283,7 +279,7 @@ when that coverage is needed; it does not grant merge permission.
 `pr-type-check.yml`, which passes the suites a pull request's changes select.
 Run full stack regression manually when the combined changes warrant it.
 Select the top branch in `test.yml` and leave `suite` empty. Record the SHA and
-run URL. Stack size and time of day do not trigger a full run. Release
+run URL. Stack size does not trigger a full run; the scheduled ones test main. Release
 candidates still need every stage of `release-candidate.yml` at the candidate SHA.
 After a restack, two runs can check the same PR merge ref and merge commit.
 At the top of the stack, the first attempts of these `synchronize` runs queue
@@ -340,8 +336,8 @@ changed path. This includes deleted paths. A named file, a missing declaration
 or an unreadable include sends the decision to a full checkout. A dashboard
 change still gets its own dashboard checks.
 
-Only manual dispatch accepts an empty `suite`. On a PR, an empty selection
-starts no test job. If selection fails, the optional
+A PR run refuses an empty `suite`, which means the full suite. On a PR, an empty
+selection starts no test job. If selection fails, the optional
 `targeted-ocaml` job fails before setup. Check the checkout and selection
 steps in `changes`, then rerun all jobs. A checkout failure also fails
 `changes` when the required radio tests need that checkout. The full checkout
@@ -493,8 +489,8 @@ TUI screen text, layout and row order are not release behavior, so the selection
 contains no PTY scenario.
 
 DOS/Play, voice, presentation generation and the remaining broad feature/visual
-regressions remain available through explicit `workflow_dispatch` on the full Test path (`suite` empty
-in `test.yml`). They are not silently skipped inside a run that
+regressions run on main in `main-scheduled-checks.yml`, and on another ref through
+explicit `workflow_dispatch` on the full Test path (`suite` empty in `test.yml`). They are not silently skipped inside a run that
 claims full coverage. Reproduce a behavior failure locally, fix it and pass the
 same scenario before submitting another candidate; RC is the integration check,
 not the first debugging loop. Historical receipts retain their original scope.

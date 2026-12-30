@@ -660,9 +660,25 @@ class PullRequestChecks(unittest.TestCase):
         self.run_git("mv", source, "editor.mjs")
         self.run_git("commit", "-qm", "move out of package")
         self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["alphatex"], True)
-        for path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py"):
-            self.assertIs(self.decision(self.commit(path, "updated\n"))["alphatex"], True)
         self.assertIs(self.decision(self.commit("tools/alphatex-other/file", "text\n"))["alphatex"], False)
+
+    def test_the_native_probes_run_for_what_they_are_built_from(self) -> None:
+        for path in ("tools/alphatex/native/Clock.swift", "tools/alphatex/native-programs.mjs",
+                     "tools/alphatex/test/helpers/loopback-card.mjs", "scripts/build-alphatex-linux.sh",
+                     ".github/workflows/alphatex-native.yml"):
+            with self.subTest(path=path):
+                plan = self.decision(self.commit(path, "native\n"))
+                self.assertEqual((plan["alphatex"], plan["alphatex_native"]), (True, True))
+        for path in ("tools/alphatex/studio-web/view.css", "tools/alphatex/arrangement.mjs",
+                     "tools/alphatex/test/engine.test.mjs"):
+            merge = self.commit(path, "script\n")
+            for head, native in (("topic", False), ("release/v1.2.3", True)):
+                with self.subTest(path=path, head=head):
+                    self.env["GITHUB_HEAD_REF"] = head
+                    plan = self.decision(merge)
+                    self.assertEqual((plan["alphatex"], plan["alphatex_native"]), (True, native))
+        docs = self.decision(self.commit("docs/music.md", "guide\n"))
+        self.assertEqual((docs["alphatex"], docs["alphatex_native"]), (False, False))
 
     def test_only_the_stack_top_tests_design_engine_even_when_it_only_edits_docs(self) -> None:
         base = self.commit("docs/base.md", "main\n")
@@ -782,12 +798,13 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["rocq"], True)
         self.assertEqual(plan["rocq_since"], base)
 
-    def test_a_change_to_how_proofs_are_checked_proves_every_suite(self) -> None:
+    def test_a_change_to_how_proofs_are_checked_runs_the_check_on_what_it_affects(self) -> None:
         for path in (*SOURCES.CHECK_DEFINITIONS, "scripts/ci/tests/test_rocq_selection.py"):
             with self.subTest(path=path):
+                base = self.run_git("rev-parse", "HEAD")
                 plan = self.decision(self.commit(path, "changed\n"))
                 self.assertIs(plan["rocq"], True)
-                self.assertIsNone(plan["rocq_since"])
+                self.assertEqual(plan["rocq_since"], base)
 
     def test_a_release_proves_every_suite_whatever_it_changes(self) -> None:
         version = self.commit("dune-project", "(lang dune 3.0)\n")

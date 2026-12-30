@@ -5,16 +5,19 @@ name: Alphatex native harnesses
 # else in CI runs this set of probes. The harnesses that decide on the scripted
 # MIDI driver open no device, and run on Linux as well. There the MIDI programs
 # also play to the ALSA sequencer. The JavaScript suite exercises Studio
-# imports and the installed bundle, including on browser-only pull requests.
+# imports and the installed bundle on every pull request that changes this
+# package. The probes run when it changes what they are built from
+# (scripts/ci/pr_source_changes.py), and once a day on main
+# (main-scheduled-checks.yml), which also covers the modules they import.
 on:
   workflow_dispatch: {}
   # PR type-check selects the entire stack's diff at the top, including
   # when only a lower layer touches this package.
   workflow_call:
     inputs:
-      since:
-        description: Base of the merge diff used to select this job
-        type: string
+      native:
+        description: Also compile and run the Swift and ALSA probes
+        type: boolean
         required: true
 
 permissions:
@@ -29,26 +32,17 @@ concurrency:
 jobs:
   linux:
     name: Run the alphatex harnesses on Linux
+    if: github.event_name == 'workflow_dispatch' || inputs.native
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - name: Check the inputs to the Swift probes
-        id: scope
-        env:
-          SINCE: ${{ inputs.since }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
-        run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: Swift toolchain
         run: swiftc --version
       - name: Harnesses on the scripted MIDI driver
-        if: steps.scope.outputs.web_only != 'true'
         run: |
           set -euo pipefail
           # A harness that compiles through this helper names no Apple tool.
@@ -63,7 +57,6 @@ jobs:
           done
           exit "$status"
       - name: ALSA and a kernel that has it
-        if: steps.scope.outputs.web_only != 'true'
         run: |
           set -euo pipefail
           bash scripts/ci/apt-refresh.sh
@@ -73,7 +66,6 @@ jobs:
       # steps below run the bytes that would ship.
       - name: Build and install the Linux programs of a release
         id: programs
-        if: steps.scope.outputs.web_only != 'true'
         run: |
           set -euo pipefail
           version="$(sed -n 's/^(version \(.*\))$/\1/p' dune-project)"
@@ -113,17 +105,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Read the actual PR merge and both parents without a file-list API.
-          fetch-depth: 2
-      - name: Check the inputs to the Swift probes
-        id: scope
-        env:
-          # The event can still name an older main than the merge GitHub built.
-          SINCE: ${{ inputs.since }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          STACK_JSON: ${{ toJSON(github.event.pull_request.stack) }}
-        run: python3 scripts/ci/alphatex_native_scope.py >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -150,7 +131,7 @@ jobs:
           corepack prepare pnpm@12.26.0 --activate
           pnpm install --frozen-lockfile
       - name: Native Swift harnesses
-        if: steps.scope.outputs.web_only != 'true'
+        if: github.event_name == 'workflow_dispatch' || inputs.native
         shell: xcrun swift tools/alphatex/test/helpers/with-core-midi.swift "{0}"
         run: |
           set -euo pipefail

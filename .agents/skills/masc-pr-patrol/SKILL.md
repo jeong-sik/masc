@@ -140,6 +140,7 @@ gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: app
 - CI 가 없다는 이유로 PR 을 Draft 로 되돌리거나 승인을 미루지 않는다.
 - 필수 검사 `changes`·`type-check`·`rocq-proofs` 는 병합할 때 GitHub 이 확인한다.
 - `type-check` 실패는 main과 원인을 대조한다. 검사한 커밋은 `references/misleading-output.md`대로 확인한다.
+- 바꾼 모듈을 쓰는 시험이 60개를 넘는 PR 은 직접 고친 시험만 돈다. 나머지는 main 에서 하루 네 번 돌고, 실패하면 `main-health` 이슈에 남는다. 꼭 먼저 봐야 할 시험이 있으면 그 이름을 리뷰에 적는다.
 - `dashboard/` 변경은 `gh pr checks <N> --repo jeong-sik/masc`로 확인한다. 필수 검사가 아니므로 결과 전에 병합될 수 있다. 진행 중이면 미확인으로 적고, 실패가 드러낸 결함은 변경 요청에 담는다.
 
 ## 판정을 남긴다

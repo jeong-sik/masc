@@ -31,6 +31,15 @@ INTEGRATION_DEPENDENCIES = {
     "Graphql_keepers": ("test_graphql_keepers", "test_tui_graphql_keepers_roster"),
 }
 
+# A selection larger than this keeps to the suites the pull request edits and
+# the ones declared above for its modules. Every suite runs on main at set
+# times (main-scheduled-checks.yml). Of 110 passing selections from 2026-12-28
+# to 2026-12-30, 21 were larger. The pull requests had edited 288 of the 5210
+# suites that ran, and in the 41 failing runs of those days this rule would
+# have left one fault in product code for main to find.
+WIDEST_SELECTION = 60
+
+
 def changed_module(path):
     name = path.stem
     return name[0].upper() + name[1:]
@@ -150,6 +159,25 @@ def require_declarations(repo_root: Path) -> None:
         raise StanzaError("incomplete Dune declarations")
 
 
+def edits(changed, sources):
+    return any(source in changed or source.with_suffix(".mli") in changed for source in sources)
+
+
+def own_suites(repo_root, changed_paths, selected):
+    """The part of a selection the change edits, or that is declared for its modules."""
+    changed = set(changed_paths)
+    declared = {
+        suite
+        for path in changed if path.suffix in OCAML_SUFFIXES
+        for suite in INTEGRATION_DEPENDENCIES.get(changed_module(path), ())
+    }
+    sources = enumerate_suite_sources(repo_root, system="linux")
+    return {
+        suite: reasons for suite, reasons in selected.items()
+        if suite in declared or edits(changed, sources[suite])
+    }
+
+
 def select_suites(repo_root, changed_paths):
     changed = set(changed_paths)
     named = selection_inputs(repo_root, changed)
@@ -174,10 +202,10 @@ def select_suites(repo_root, changed_paths):
         reasons = set(named.get(suite, ()))
         for dep_module in declared.get(suite, ()):
             reasons.add(f"{dep_module} (declared integration dependency)")
+        if edits(changed, sources):
+            reasons.add("changed test")
         entries = []
         for source in sources:
-            if source in changed or source.with_suffix(".mli") in changed:
-                reasons.add("changed test")
             absolute_source = repo_root / source
             if modules and absolute_source.is_file():
                 source_refs = references_in(absolute_source)
@@ -258,6 +286,9 @@ def main():
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--probe-empty", action="store_true",
                         help="report only selections proved empty without source files")
+    parser.add_argument("--into-main", action="store_true",
+                        help="the change goes to main, where every suite runs at set times: "
+                             f"of more than {WIDEST_SELECTION} suites, print only the pull request's own")
     args = parser.parse_args()
     data = sys.stdin.buffer.read()
     if data and not data.endswith(b"\0"):
@@ -281,6 +312,15 @@ def main():
     print(f"Selected {len(selected)} suite(s)", file=sys.stderr)
     for suite, reasons in selected.items():
         print(f"  {suite}: {', '.join(reasons)}", file=sys.stderr)
+    if args.into_main and len(selected) > WIDEST_SELECTION:
+        own = own_suites(args.repo_root, paths, selected)
+        note = (f"This change reaches {len(selected)} suites. The pull request runs its own {len(own)}, "
+                "and main runs every suite at set times (main-scheduled-checks.yml).")
+        print(note, file=sys.stderr)
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as output:
+                output.write(note + "\n")
+        selected = own
     print(",".join(selected))
 
 

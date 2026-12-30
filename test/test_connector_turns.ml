@@ -1269,9 +1269,9 @@ let test_turn_collaboration ~long () =
      its time range, must still include the dispatch. *)
   if long then close_turn_at ws "alpha" ~opened:open_selected (ws.now -. 30.)
   else close_turn ws "alpha" ~opened:open_selected ~closes:1 ();
-  let finish number stimuli =
+  let finish ?outcome number stimuli =
     let opened = open_turn ws "alpha" ~stimuli number in
-    close_turn ws "alpha" ~opened ~closes:number ()
+    close_turn ws "alpha" ?outcome ~opened ~closes:number ()
   in
   let read ?(number = 1) reads_keeper =
     let turn = Ids.Turn_ref.to_string (turn_ref "alpha" number) in
@@ -1303,6 +1303,14 @@ let test_turn_collaboration ~long () =
   finish 3 [returned "beta" "delegated"; returned "beta" "delegated"];
   finish 4 [Turn_log.Hitl {approval = "delegated"}; returned "beta" "another";
             returned "private" "delegated"];
+  (* A later unsuccessful intake cannot add another confirmed return.
+     Stale_save is also recorded for an error or exception during a turn. *)
+  let other_attempts =
+    [Turn_log.Errored; Turn_log.Save_failed; Turn_log.Stale_save;
+     Turn_log.Close_missing; Turn_log.Rolled_over]
+  in
+  List.iteri (fun i outcome -> finish ~outcome (5 + i) [returned "beta" "delegated"])
+    other_attempts;
   Alcotest.(check bool) "redelivery is confirmed only on the completed intake" true
     (match branches (read ~number:3 visible) with
      | [row] -> member "relation" row = `String "RECEIVED"
@@ -1422,9 +1430,10 @@ let test_turn_collaboration ~long () =
           close_turn_at ws keeper ~write ~opened ws.now
         done)
     in
-    page_after "alpha" 4;
+    let last_attempt = 4 + List.length other_attempts in
+    page_after "alpha" last_attempt;
     page_after "beta" 9;
-    let later = 5 + Keeper_turn_log_finished.page_size in
+    let later = last_attempt + Keeper_turn_log_finished.page_size + 1 in
     finish later [returned "beta" "delegated"; returned "beta" "another"];
     let after = read (fun keeper -> not (String.equal keeper "private")) in
     let sent = Yojson.Safe.Util.to_list (member "branches" after)

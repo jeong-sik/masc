@@ -18,6 +18,11 @@
     A row carries the writer's state, the alarms on and their level,
     where the Keeper's latest request started against the read end, what is
     unread, how far reading stands, the last asks, and Memory.
+    While [asking], [admitted_at_start] counts the slots in the declaration
+    captured by the ask. [admitted_now] counts slots in the writer's held
+    declaration or is null when absent. [about_lane_now] compares the full
+    values with {!Librarian_level.lane_value_held_now}, including slot order,
+    targets and windows. Counts say nothing about free seats or dispatch.
     An [unusable] slot of [last_read] includes [answer_rejection], the
     closed {!Librarian_answer.rejection_kind} without decoder details.
 

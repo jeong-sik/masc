@@ -755,18 +755,30 @@ let test_search_loses_its_subject () =
 let start_queued ~clock ~base_url ~while_waiting start =
   let module Exact = Agent_core.Exact_output in
   let module Admission = Llm_provider.Provider_admission in
+  (* Embedded targets need a registered provider and a model declaration.
+     The binding supplies the loopback address and its own synthetic key. *)
+  let capabilities =
+    { Llm_provider.Capabilities.default_capabilities with
+      supports_response_format_json = true
+    ; supports_structured_output = true
+    ; max_context_tokens = Some 65_536
+    ; max_output_tokens = Some F.fixture_max_output_tokens
+    }
+  in
   let binding = Llm_provider.Provider_config.make
-      ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"curator-fixture" ~model_id:"fixture"
+      ~kind:Llm_provider.Provider_config.OpenAI_compat ~provider_id:"openai" ~model_id:"curator-fixture"
       ~base_url ~api_key:"fixture-only" ~request_path:"/v1/chat/completions"
-      ~model_capabilities_override:{ Llm_provider.Capabilities.default_capabilities with
-                                     supports_response_format_json = true }
+      ~model_capabilities_override:capabilities
       ~max_concurrent_requests:1 ~connect_timeout_s:F.fixture_post_connect_timeout_seconds ()
   in
   let target : Exact.declared_target =
     { target_ref = "fixture.queued"; binding; credential = Credential_resolved binding.api_key
-    ; body_timeout_s = Some F.fixture_post_body_timeout_seconds; model_declaration = No_model_declaration }
+    ; body_timeout_s = Some F.fixture_post_body_timeout_seconds; model_declaration = Declared_model capabilities }
   in
-  let catalog = Exact.load_resolver_snapshot ~catalog:(Exact.Embedded_with_targets [target]) () |> Result.get_ok in
+  let catalog =
+    Exact.load_resolver_snapshot ~catalog:(Exact.Embedded_with_targets [target]) ()
+    |> Result.map_error Runtime_exact_output_registry.resolver_snapshot_error_to_string |> get
+  in
   ignore (F.publish_registry ~lane_id:curator_lane_id ~slot_ids:[target.target_ref] catalog);
   Admission.with_admission ~config:binding (fun () ->
     start ();

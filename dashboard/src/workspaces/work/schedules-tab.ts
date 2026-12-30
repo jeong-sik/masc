@@ -27,7 +27,7 @@ import { ScheduleNotesPanel } from './schedule-notes-panel'
 import {
   loadSchedulePage, schedulePageKey, scheduleReadTopics, SCHEDULE_READ_TTL_MS, SCHEDULE_READS,
 } from './schedule-read'
-import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
+import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, scheduleWriteTone, writeSchedule } from './schedule-write'
 import {
   isTerminalSchedule, runStatus, scheduleDate,
   scheduleKey, schedulePagePath, scheduleRepeatLabel, scheduleStatus,
@@ -266,6 +266,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     let saved: Selection | null = null
     try {
       let message: string
+      let tone: 'success' | 'info' | 'warning' = 'success'
       if (removesHistory) {
         const { pruned_count: count } = await pruneSchedules(row && instance
           ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
@@ -274,14 +275,14 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       } else {
         const written = await writeSchedule(kind, row, args)
         if (!written.ok) throw new Error(written.error)
-        const id = written.value.scheduleId ?? row?.scheduleId
-        const instanceId = written.value.scheduleInstanceId
-        if (id && instanceId && kind !== 'cancel') saved = { scheduleId: id, scheduleInstanceId: instanceId }
-        message = scheduleWriteNotice(kind)
+        const { scheduleId, scheduleInstanceId } = written.value
+        if (kind !== 'cancel') saved = { scheduleId, scheduleInstanceId }
+        message = scheduleWriteNotice(kind, written.value)
+        tone = scheduleWriteTone(written.value)
       }
       if (!ownsAction()) return
       setScheduleDialog(null)
-      pushShellToast(message, 'success')
+      pushShellToast(message, tone)
     } catch (err) {
       if (!ownsAction()) return
       setScheduleActionError(err instanceof Error ? err.message : String(err))

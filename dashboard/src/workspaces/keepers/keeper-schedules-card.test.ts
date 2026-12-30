@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import lookup from '../../api/fixtures/scheduled-automation-lookup-found.json'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { err, ok } from '../../lib/result'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import {
@@ -150,6 +151,23 @@ function field(name: string): HTMLInputElement | HTMLTextAreaElement {
   return found
 }
 
+function registered(input: unknown) {
+  if (!isRecord(input) || typeof input.schedule_id !== 'string' || typeof input.due_at_iso !== 'string') {
+    throw new Error('A schedule id and first run are required')
+  }
+  const due = Math.floor(Date.parse(input.due_at_iso) / 1000)
+  return {
+    ...lookup.request,
+    schedule_id: input.schedule_id,
+    schedule_instance_id: 'new-instance',
+    prior_instance_ids: [],
+    due_at: due, next_due_at: due, due_at_iso: input.due_at_iso, next_due_at_iso: input.due_at_iso,
+    payload: { kind: 'masc.keeper_wake', body: { keeper_name: KEEPER, message: input.message } },
+    recurrence: { kind: 'one_shot' }, recurrence_kind: 'one_shot', recurrence_summary: 'one shot',
+    payload_kind: 'masc.keeper_wake', payload_target: 'keeper:' + KEEPER, payload_keeper_name: KEEPER,
+  }
+}
+
 function submitDialog(): void {
   const form = document.querySelector('.wk-schedule-form')
   if (!form) throw new Error('the schedule dialog is not open')
@@ -238,8 +256,11 @@ describe('Keeper schedules card', () => {
     fireEvent.change(document.querySelector('.wk-schedule-form input[type="date"]')!, { target: { value: '2030-01-02' } })
     fireEvent.change(field('when'), { target: { value: '03:04' } })
 
-    answerPage(listing([wake('inbox-summary', 'Inbox summary')]))
-    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: { schedule_instance_id: 'new-instance' } }) as never)
+    vi.mocked(apiMutate).mockImplementation(async (_method, _url, input) => {
+      const data = registered(input)
+      answerPage(listing([wake(data.schedule_id, 'Inbox summary', { ...data, payload_summary: 'Inbox summary' })]))
+      return ok({ ok: true, data }) as never
+    })
     submitDialog()
 
     await waitFor(() => expect(titles(view.container)).toEqual(['Inbox summary']))
@@ -247,6 +268,7 @@ describe('Keeper schedules card', () => {
     const [method, path, body] = vi.mocked(apiMutate).mock.calls[0]!
     expect([method, path]).toEqual(['POST', '/api/v1/tools/masc_schedule_create'])
     expect(body).toEqual({
+      schedule_id: expect.any(String),
       keeper_name: KEEPER,
       message: 'Summarise the inbox.',
       recurrence_kind: 'one_shot',
@@ -257,6 +279,33 @@ describe('Keeper schedules card', () => {
     expect(document.activeElement).toBe(create)
     expect(fireEvent.keyDown(create, { key: 'Enter', repeat: true })).toBe(false)
     expect(fireEvent.keyDown(create, { key: 'Enter', repeat: true, isComposing: true })).toBe(true)
+  })
+
+  it('keeps the id and the message when a success lacks a row, then recognizes the earlier creation', async () => {
+    answerPage(listing([]))
+    const view = renderCard()
+    await waitFor(() => expect(pagesAsked()).toHaveLength(1))
+    fireEvent.click(button(view.container, '새 예약'))
+    fireEvent.change(field('message'), { target: { value: 'Only once' } })
+    fireEvent.change(document.querySelector('.wk-schedule-form input[type="date"]')!, { target: { value: '2030-01-02' } })
+    fireEvent.change(field('when'), { target: { value: '03:04' } })
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({ ok: true, data: {} }) as never)
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form [role="alert"]')).not.toBeNull())
+    expect(field('message').value).toBe('Only once')
+    expect(shellToasts.value).toEqual([])
+    expect(apiMutate).toHaveBeenCalledTimes(1)
+    const input = vi.mocked(apiMutate).mock.calls[0]![2]
+    const existing = registered(input)
+    const data = { status: 'error', error_kind: 'schedule_already_exists', schedule_id: existing.schedule_id,
+      existing_instance_id: existing.schedule_instance_id, existing }
+    vi.mocked(apiMutate).mockResolvedValueOnce(
+      err({ kind: 'http', status: 400, message: 'duplicate', body: { ok: false, data } }) as never,
+    )
+    submitDialog()
+    await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
+    expect(vi.mocked(apiMutate).mock.calls[1]![2]).toEqual(input)
+    expect(shellToasts.value.map(t => t.tone)).toEqual(['info'])
   })
 
   it('cancels a schedule by its id and the instance it expects, and keeps the dialog on a refusal', async () => {
@@ -291,7 +340,13 @@ describe('Keeper schedules card', () => {
     fireEvent.click(cancel)
     fireEvent.change(field('reason'), { target: { value: 'No longer needed.' } })
     answerPage(listing([]))
-    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: {} }) as never)
+    const cancelled_by = { id: 'operator', kind: 'human_operator' }
+    const reason = 'No longer needed.'
+    const schedule = wake('morning-brief', 'Morning brief', {
+      status: 'cancelled', schedule_instance_id: 'edited-instance', cancelled_at: 120,
+      next_due_at: null, cancellation: { cancelled_by, reason },
+    })
+    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: { status: 'ok', reason, schedule, cancelled_by } }) as never)
     submitDialog()
     await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
     expect(vi.mocked(apiMutate).mock.calls.at(-1)).toEqual(['POST', '/api/v1/tools/masc_schedule_cancel', {
@@ -311,7 +366,13 @@ describe('Keeper schedules card', () => {
     fireEvent.click(button(view.container, '수정'))
     expect((field('message') as HTMLTextAreaElement).value).toBe('Read the inbox.')
     fireEvent.change(field('message'), { target: { value: 'Read the inbox and the calendar.' } })
-    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data: { schedule_instance_id: 'edited-instance' } }) as never)
+    const data = wake('morning-brief', 'Morning brief', {
+      schedule_instance_id: 'edited-instance', edited_at: 120, prior_instance_ids: [],
+      payload: { kind: 'masc.keeper_wake', body: {
+        keeper_name: KEEPER, title: 'Morning brief', message: 'Read the inbox and the calendar.',
+      } },
+    })
+    vi.mocked(apiMutate).mockResolvedValue(ok({ ok: true, data }) as never)
     submitDialog()
 
     await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())

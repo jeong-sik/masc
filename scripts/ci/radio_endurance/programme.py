@@ -37,11 +37,30 @@ def render(audio):
         delay=(1300 if extended else 900) if i==0 else 125
         pause=2.99 if extended and i==4 else .10
         filters=f"highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000,adelay={delay}:all=1,apad=pad_dur={pause},asetpts=N/SR/TB"
-        media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
+        spacing={}
+        if extended:
+            mono=media("-i","pipe:0","-af","highpass=f=75,loudnorm=I=-23:TP=-2:LRA=7,aresample=48000",
+                "-ac","1","-ar","48000","-f","s16le","pipe:1",content=wav)
+            pcm=np.frombuffer(mono,dtype="<i2")
+            hot=np.flatnonzero(np.abs(pcm.astype(np.int32))>=33)
+            assert hot.size>4800
+            first,last=int(hot[0]),int(hot[-1])+1
+            before=(1400 if i==0 else 440)*48
+            after=(2540 if i==4 else 650 if i==len(program)-1 else 170)*48
+            a=max(0,first-before);b=min(len(pcm),last+after)
+            quiet=np.r_[pcm[:a],pcm[b:]]
+            spacing=dict(leading=before,trailing=after,trimmed_samples=len(quiet),
+                max_removed=int(np.max(np.abs(quiet.astype(np.int32)),initial=0)))
+            assert spacing["max_removed"]<33
+            raw=np.pad(pcm[a:b],(before-(first-a),after-(b-last))).astype("<i2")
+            media("-f","s16le","-ac","1","-ar","48000","-i","pipe:0","-c:a","libmp3lame","-b:a","160k",str(file),
+                content=raw.tobytes())
+        else:
+            media("-i","pipe:0","-af",filters,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","160k",str(file),content=wav)
         raw=decode(file)
         duration=len(raw)/48000
         assert duration>4 and np.max(np.abs(raw))>1024
-        line=dict(index=i,style=style,speaker=name,title=title,scene=scene,text=words,start=start,seconds=duration,
+        line=dict(index=i,spacing=spacing,style=style,speaker=name,title=title,scene=scene,text=words,start=start,seconds=duration,
             file=file.name,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),synthesis_seconds=round(time.monotonic()-then,3))
         line["slot"]=math.ceil(duration*30)/30
         start+=line["slot"]
@@ -188,6 +207,9 @@ async def exercise():
             await asyncio.to_thread(edition.listener,out)
             await asyncio.to_thread(feature.verify,out)
             await asyncio.to_thread(edition.captions,out)
+            mobile=feature.read(out/"mobile.json")
+            assert mobile["selected"]==len(turns),mobile["turns"]
+            assert not mobile["programmeGaps"],mobile["programmeGaps"]
     finally:
         if routes:
             for job in routes:job.cancel()

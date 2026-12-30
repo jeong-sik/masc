@@ -59,7 +59,7 @@ module.exports=async function open(browser,site,out){
        node.port.onmessage=async e=>{
           if("stop" in e.data){
             await Promise.all(writes)
-            done({rate:ctx.sampleRate,stop:e.data.stop,blocks:writes.length,...diag})
+            done({rate:ctx.sampleRate,...e.data,blocks:writes.length,...diag})
           }else{
             const bytes=new Uint8Array(e.data.wave.buffer)
             writes.push(window.pushPCM(e.data.start,btoa(String.fromCharCode(...bytes))))
@@ -68,6 +68,10 @@ module.exports=async function open(browser,site,out){
      })
      meter.connect(node);node.connect(ctx.destination)
    })
+   // Leave the tap running for a full second before the station starts.
+   // Keep that pre-roll in the evidence, including any cold starts.
+   const stamp=await page.evaluate(()=>meter.context.currentTime)
+   await page.waitForFunction(t=>meter.context.currentTime>=t+1,stamp)
    await save()
  }catch(err){report.errors.push(String(err));await save();throw err}
  return {
@@ -97,14 +101,21 @@ module.exports=async function open(browser,site,out){
      const pcm=Buffer.concat(blocks.map(x=>x.pcm))
      report.first=blocks[0].start
      report.frames=pcm.length/2
-     report.gaps=blocks.filter((row,i)=>i&&blocks[i-1].start+blocks[i-1].pcm.length/2!==row.start).map(x=>x.start)
+     report.gaps=blocks.flatMap((row,i)=>{
+       if(!i)return []
+       const expected=blocks[i-1].start+blocks[i-1].pcm.length/2
+       return expected===row.start?[]:[{expected,got:row.start,skipped:row.start-expected}]
+     })
+     report.missing=report.gaps.reduce((a,b)=>a+b.skipped,0)
+     report.firstVoice=Math.floor(got.started[0][1]*got.rate)
+     report.programmeGaps=report.gaps.filter(g=>g.got>report.firstVoice)
      report.selected=report.turns.filter(row=>row.label?.includes(row.expected)&&row.name===row.speaker&&row.width===960&&!row.hidden).length
      await fs.writeFile(path.join(out,"listener.s16le"),pcm)
      await save()
      assert.deepEqual(report.errors,[])
      assert.equal(blocks.length,got.blocks)
-     assert.equal(report.frames,got.stop-report.first)
-     assert.equal(report.gaps.length,0)
+     assert.deepEqual(report.gaps,got.holes)
+     assert.equal(report.frames+report.missing,got.stop-report.first)
      assert.equal(report.turns.length,script.length)
    }
  }

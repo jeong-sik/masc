@@ -14,7 +14,7 @@ def listener(out):
     stream=data["output"]
     rate=stream["rate"]
     raw=(out/"listener.s16le").read_bytes()
-    assert len(raw)==data["frames"]*2 and not data["gaps"] and not data["errors"]
+    assert len(raw)==data["frames"]*2 and not data["errors"]
     with wave.open(str(out/"listener.wav"),"wb") as wav:
         wav.setparams((1,2,rate,0,"NONE","not compressed"))
         wav.writeframes(raw)
@@ -32,7 +32,7 @@ def listener(out):
     assert duration>20 and np.max(np.abs(pcm))>0
     chapter=dict(rate=rate,samples=len(pcm),seconds=duration,sha256=digest(out/"listener.wav"),
         pcm=hashlib.sha256(raw).hexdigest(),loudest_dbfs=20*math.log10(float(np.max(np.abs(pcm)))),
-        intervals=intervals,streams=len(stream["started"]),snapshots=data["selected"])
+        missing=data.get("missing"),gaps=data.get("gaps"),programme_gaps=data.get("programmeGaps"),intervals=intervals,streams=len(stream["started"]),snapshots=data["selected"])
     store(out/"listening.json",chapter)
     print("public",chapter,flush=True)
     (out/"listener.s16le").unlink()

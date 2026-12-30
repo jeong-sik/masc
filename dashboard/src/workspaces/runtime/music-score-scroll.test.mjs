@@ -24,7 +24,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
   const host = document.createElement('div')
   let capture
   Object.defineProperties(host, {
-    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, value: 320 },
+    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, configurable: true, value: 320 },
     scrollTop: { writable: true, value: 0 }, scrollLeft: { writable: true, value: 0 },
     setPointerCapture: { value(id) { capture = id } },
     hasPointerCapture: { value(id) { return capture === id } },
@@ -156,6 +156,38 @@ it('scrolls past bar 12, keeps the clicked head and range in place, and restores
   expect(host.scrollTop).toBe(position)
   expect(actions.seek).not.toHaveBeenCalled()
   expect(host.querySelector('.ms-sheet')).toBe(sheet)
+})
+
+it('draws only the row of an edited note again, as a score opened with the edit has it', () => {
+  const { host, draw, hit, initial } = editor()
+  const rows = () => [...host.querySelectorAll('.ms-sheet-system')]
+  const before = rows(), untouched = hit(0)
+  draw({ picked: new Set(['n0', 'n4']) })
+  const notes = initial.track.notes.map(n => n.id === 'n4' ? { ...n, pitch: 65 } : n)
+  draw(part(notes))
+  const after = rows()
+  expect(after).toHaveLength(before.length)
+  expect(after.map((row, i) => row === before[i])).toEqual(after.map(row => !row.querySelector('[data-bar="5"]')))
+  expect(after.some(row => row.querySelector('[data-bar="5"]'))).toBe(true)
+  expect(hit(0)).toBe(untouched)
+  expect(hit(0).closest('.is-picked')).toBeTruthy()
+  expect(hit(4).closest('.is-picked')).toBeTruthy()
+  const fresh = editor(notes)
+  fresh.draw({ picked: new Set(['n0', 'n4']) })
+  expect(host.innerHTML).toBe(fresh.host.innerHTML)
+})
+
+it('does not ask for the size of the page for an edit, nor as the music plays on', () => {
+  const { host, surface, draw, hit, initial } = editor()
+  let asked = 0
+  const { clientHeight } = host
+  Object.defineProperty(host, 'clientHeight', { configurable: true, get() { asked++; return clientHeight } })
+  const before = hit(0)
+  draw(part(initial.track.notes.map(n => n.id === 'n0' ? { ...n, pitch: 65 } : n)))
+  expect(hit(0)).not.toBe(before)
+  for (let tick = 0; tick < 12 * ticks; tick += 240) surface.position(tick, true)
+  expect(host.scrollTop).toBeGreaterThan(0)
+  expect(asked).toBe(0)
 })
 
 it('colors a shared stem for all its notes, a slash for any of them, and clears the last modifier pick', () => {
@@ -302,7 +334,7 @@ it('picks the edited attack of a selected note and the original attack after und
   expect(actions.pickAt).toHaveBeenLastCalledWith({ ids: ['n0'], startTick: 0, tick: 0 })
 })
 
-it('keeps drag pitch at double zoom and invalidates geometry for edited notes and undo', () => {
+it('keeps drag pitch at double zoom, and puts the head where an edit and its undo put the note', () => {
   const { actions, host, initial, hit, center, draw, pointer } = editor()
   draw({ scale: 2 })
   const head = hit(0), from = center(head)
@@ -311,9 +343,7 @@ it('keeps drag pitch at double zoom and invalidates geometry for edited notes an
   pointer(host, 'pointermove', to)
   pointer(host, 'pointerup', to)
   expect(actions.move).toHaveBeenCalledWith(['n0'], { tick: 0, pitch: 1 })
-  const before = host.querySelector('.ms-sheet')
   draw(part([{ ...note(0), pitch: 65 }]))
-  expect(host.querySelector('.ms-sheet')).not.toBe(before)
   expect(center(hit(0))).toEqual(to)
   draw({ ...initial, scale: 2 })
   expect(center(hit(0))).toEqual(from)

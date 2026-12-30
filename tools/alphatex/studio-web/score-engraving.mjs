@@ -342,6 +342,7 @@ export function paintScore(root, page, state) {
   const systems = new Map(), music = group(sheet, 'ms-sheet-systems')
   const markers = group(sheet, 'ms-sheet-markers')
   const head = line(markers, 0, 0, 0, 0, 1.8)
+  head.classList.add('ms-sheet-playhead')
   const cursor = group(markers, 'ms-sheet-entry')
   const reach = group(sheet, 'ms-sheet-length')
   let activeRange, picked = new Set()
@@ -383,8 +384,8 @@ export function paintScore(root, page, state) {
   // pointer can still be down on a head when another page comes into view.
   function viewport(next, selection) {
     page = next
-    const keep = new Set(page.rows.map(row => row.top))
-    for (const [top, system] of systems) if (!keep.has(top)) {
+    const keep = new Set(page.rows)
+    for (const [top, system] of systems) if (!keep.has(system.row)) {
       system.node.remove()
       systems.delete(top)
     }
@@ -409,12 +410,20 @@ export function paintScore(root, page, state) {
           if (picked.size) mark(target)
         }
         if (activeRange) markBars(system, activeRange)
-        systems.set(row.top, { ...system, byNote })
+        systems.set(row.top, { ...system, row, byNote })
       }
       previous = systems.get(row.top).node
     }
   }
   viewport(page, state)
+  // After an edit only the rows that look different are drawn again.
+  function update(next, source) {
+    state = source
+    sheet.setAttribute('width', next.width * state.scale)
+    sheet.setAttribute('height', next.height * state.scale)
+    sheet.setAttribute('viewBox', '0 0 ' + next.width + ' ' + next.height)
+    viewport(next, source)
+  }
   function showEntry(entry, finger) {
     if (cursor.firstChild) cursor.replaceChildren()
     if (!entry) return
@@ -464,7 +473,7 @@ export function paintScore(root, page, state) {
       if (text) label(reach, right, y - 14, text, 'ms-sheet-entry-name')
     }
   }
-  return { head, highlight, pick, showEntry, showLength, viewport }
+  return { head, highlight, pick, showEntry, showLength, update, viewport }
 }
 
 export function atTick(page, tick) {

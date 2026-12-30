@@ -2533,6 +2533,33 @@ it('starts where the page stands, and over again where nothing is left to play',
   expect(last()).toMatchObject({ how: 'move', tick: 1919 })
 })
 
+it('leaves the seek bar alone for less than a pixel, and shows the exact place once paused', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, heard, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  moveTo(480)
+  moveTo(481)
+  expect(field('seek').value).toBe('480')
+  field('play').click()
+  expect(field('seek').value).toBe('481')
+})
+
+it('lets a key move the seek bar on from the place that sounds, not from the last pixel', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 })
+  const { field, heard, moveTo } = await studio({ id: 'song', title: 'Song', revision: 'r1', kind: 'midi', source: null, parts: [], midi,
+    ...describePerformance({ kind: 'midi' }, midi) }, 'Bass')
+  field('play').click()
+  await vi.waitFor(() => expect(heard).toEqual([[60]]))
+  moveTo(480)
+  moveTo(482)
+  expect(field('seek').value).toBe('480')
+  // The browser adds its step to the value once the page has seen the key.
+  field('seek').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  expect(field('seek').value).toBe('482')
+})
+
 // Beside a band's score each of these has Chrome lay the page out again for 30 ms,
 // and the song that plays runs out of sound.
 it('moves the playhead without a new text node or a question for sizes', async () => {

@@ -56,6 +56,7 @@
 .ms-sheet .is-picked .ms-sheet-hit { fill:var(--selection-bg); stroke:var(--focus); stroke-width:1px }
 .ms-sheet .is-picked .ms-sheet-number { stroke:var(--selection-bg); color:var(--fg-1) }
 .ms-sheet-markers { color:var(--focus); pointer-events:none }
+.ms-sheet-playhead { will-change:transform }
 .ms-sheet-length { color:var(--focus) }
 .ms-sheet-length > line { opacity:.55; stroke-linecap:round }
 .ms-sheet-grip { cursor:ew-resize }

@@ -35,9 +35,12 @@ let day_minutes = Wire_model_metrics.models_chart_window_minutes
 (* The fleet percentage and its history describe one population. A
    runtime slice and a model slice may cover different requests. *)
 let cache_day (t : Runtime_state.t) =
+  (* A missing percentage is never stale by itself, so the age of the
+     snapshot goes with it. *)
   let snapshot parent pct buckets =
-    let pct = if Observed.is_stale parent then Observed.invalidate pct else pct in
-    pct, buckets
+    let old = Observed.is_stale parent in
+    let pct = if old then Observed.invalidate pct else pct in
+    old || Observed.is_stale pct, (pct, buckets)
   in
   let runtime = match Observed.to_option t.runtime_metrics with
     | Some r when r.state = Wire_runtime_metrics.Runtime_metrics_ready
@@ -54,9 +57,9 @@ let cache_day (t : Runtime_state.t) =
       Some (snapshot t.models_metrics m.fleet_cache_hit_pct buckets)
     | Some _ | None -> None
   in
-  let available = List.filter_map Fun.id [runtime; models] in
-  let fresh, stale = List.partition (fun (pct, _) -> not (Observed.is_stale pct)) available in
-  match List.find_opt (fun (pct, _) -> Observed.is_value pct) (fresh @ stale) with
+  let stale, fresh = List.partition fst (List.filter_map Fun.id [runtime; models]) in
+  let days = List.map snd (fresh @ stale) in
+  match List.find_opt (fun (pct, _) -> Observed.is_value pct) days with
   | Some day -> day
   | None ->
     (* A fleet sum can overflow even when individual hours were measured. *)
@@ -64,7 +67,7 @@ let cache_day (t : Runtime_state.t) =
       List.exists (fun (b : Wire_model_metrics.aggregated_metrics_bucket) ->
         Option.is_some b.cache_hit_pct) hours
     in
-    match List.find_opt measured available with
+    match List.find_opt measured days with
     | Some day -> day
     | None -> Observed.unreported, []
 

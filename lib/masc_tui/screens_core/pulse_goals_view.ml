@@ -53,32 +53,20 @@ let top_keepers (model : Model.t) =
   |> List.take 3 |> List.map name
 
 type footer_line =
-  | Standing of { top : string; velocity : string }
-      (** The Keepers with the most turns, and the tokens a minute. *)
+  | Standing of string  (** The Keepers with the most turns. *)
   | Unlinked_tasks of int
 
 (* The figures of the day are in the band at the top of the screen, so only
    what it leaves out stands here. The Tasks without a Goal come first when
    there is no room for both. *)
 let footer (model : Model.t) ~rows =
-  let top =
+  let standing =
     match top_keepers model with
-    | [] -> ""
+    | [] -> []
     | names ->
         let names = String.concat ", " names in
-        Say.resolve model.lang (Say.make ~ko:("상위: " ^ names) ~en:("Top: " ^ names))
-  in
-  let velocity =
-    match Pulse_hero_cells.latest_velocity model with
-    | None -> ""
-    | Some (up, down) ->
-        let rate glyph tokens =
-          Glyph.to_utf8 glyph ^ " " ^ Format_val.format_value Format_val.Count tokens
-        in
-        rate Glyph.Delta_up up ^ " " ^ rate Glyph.Delta_down down
-  in
-  let standing =
-    match (top, velocity) with "", "" -> [] | top, velocity -> [ Standing { top; velocity } ]
+        [ Standing
+            (Say.resolve model.lang (Say.make ~ko:("상위: " ^ names) ~en:("Top: " ^ names))) ]
   in
   let is_unlinked (task : Wire_tasks.task) =
     match task.goal_link with Wire_tasks.Unlinked -> true | Wire_tasks.Linked _ -> false
@@ -203,10 +191,9 @@ let draw_goals grid ~inner ~(content : Rect.t) ~theme ~(model : Model.t) ~goals 
 let draw_footer_line grid ~(content : Rect.t) ~theme ~(model : Model.t) ~y line =
   let clip = Rect.make ~x:content.x ~y ~w:content.w ~h:1 in
   match line with
-  | Standing { top; velocity } ->
-      Render_util.put_left_right grid ~clip ~y ~left_text:top
-        ~left_style:(Typography.structure theme) ~right_text:velocity
-        ~right_style:(Typography.whisper theme)
+  | Standing top ->
+      Pulse_card.put grid ~clip ~x:content.x ~w:content.w
+        ~style:(Typography.structure theme) top
   | Unlinked_tasks count ->
       let tone = Theme.Status_attention in
       let count = Render_util.int_s count in

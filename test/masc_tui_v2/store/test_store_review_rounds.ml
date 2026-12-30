@@ -1360,6 +1360,19 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (Observed.invalidate selected) 94.5 [at, Some 94.5];
   verify_cache "a short snapshot cannot explain a day"
     (Observed.known ~observed_at:t1 { actual with window_minutes = 60 }) 94.5 [at, Some 94.5];
+  let hours_only =
+    { m7.runtime with
+      runtime_metrics =
+        Observed.invalidate
+          (Observed.known ~observed_at:t1
+             { actual with fleet_cache_hit_pct = Observed.unreported });
+      models_metrics =
+        Observed.known ~observed_at:t1
+          { mm with fleet_cache_hit_pct = Observed.unreported } }
+  in
+  Alcotest.(check (list (pair (float 0.) (option (float 0.001)))))
+    "without a daily rate the fresh hours still beat stale ones" [at, Some 94.5]
+    (Runtime_spend_store.cache_hit_series_24h hours_only);
   let short =
     { m7.runtime with
       runtime_metrics = Observed.unreported;

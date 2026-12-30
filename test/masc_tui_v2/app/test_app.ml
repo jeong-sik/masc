@@ -8,6 +8,7 @@ let () =
        ; Test_app_decisions.suites
        ; Test_app_addons.suites
        ; Test_app_board.suites
+       ; Test_app_lifecycle.suites
        ; Test_app_local_programs.suites
        ; Test_app_reads.suites
        ; Test_app_keeper_writes.suites

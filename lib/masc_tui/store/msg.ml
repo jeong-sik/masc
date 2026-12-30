@@ -680,11 +680,6 @@ type http_reply =
       modal_submission_id : int option;
       result : (Wire_keeper_control.keeper_operator_note, http_error) result;
     }
-  | Reply_keeper_control of {
-      keeper : string;
-      label : Say.t;
-      result : (unit, http_error) result;
-    }
   | Reply_keeper_run_next of {
       keeper : string;
       request_id : string;

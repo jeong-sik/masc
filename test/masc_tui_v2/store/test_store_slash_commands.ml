@@ -299,9 +299,7 @@ let test_slash_popup_keeps_draft_arguments () =
     List.filter_map
       (function
         | Cmd.Http_post { req = Cmd.Post_keeper_lifecycle { keeper; op; _ }; _ } ->
-            Some (keeper, `Lifecycle op)
-        | Cmd.Http_post { req = Cmd.Post_keeper_directive { keeper; _ }; _ } ->
-            Some (keeper, `Directive)
+            Some (keeper, op)
         | _ -> None)
       cmds
   in
@@ -322,7 +320,7 @@ let test_slash_popup_keeps_draft_arguments () =
   in
   Alcotest.(check bool) "Enter stops alpha, the keeper the draft names" true
     (keeper_requests down_cmds
-     = [ ("alpha", `Lifecycle Wire_keeper_lifecycle.Keeper_shutdown) ]);
+     = [ ("alpha", Wire_keeper_lifecycle.Keeper_shutdown) ]);
   (* After "/c" the popup ranks /ctl first. The draft spells /config, so Enter
      opens Settings with the query instead of sending "/ctl pause" to beta. *)
   let config_m, config_cmds =

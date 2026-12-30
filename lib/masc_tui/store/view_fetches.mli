@@ -121,9 +121,10 @@ val bootstrap_fetches : Model.t -> Cmd.t list
 (** Initial/recovery fetch batch emitted after a healthy [/health] handshake,
     {!confirming_message_fetches} included. *)
 
-val keeper_lifecycle_refresh_fetches : name:string -> Model.t -> Cmd.t list
+val keeper_lifecycle_refresh_fetches : ?refresh_context:bool -> name:string -> Model.t -> Cmd.t list
 (** Immediate post-mutation refresh after a Keeper lifecycle reply (success,
     HTTP 202 partial resume, or non-mismatch failure/error): always refreshes
     [Get_keepers_roster], plus the active Keeper tab when currently viewing
-    [name] on [4 Keepers]. *)
+    [name] on [4 Keepers]. [refresh_context] also reconciles the shell,
+    turns and selected Keeper context after a runtime change. *)
 

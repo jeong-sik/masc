@@ -378,6 +378,9 @@ let memory_capture_requests ~force ~keeper (m : Model.t) =
   then [Cmd.Get_keeper_prompt_captures { keeper; limit = Memory_turns.limit Memory_turns.Hundred }]
   else []
 
+let turn_records_request name =
+  Cmd.Get_keeper_context_turn_records { keeper = name; limit = Some 50; turn_ref = None }
+
 let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
     (m : Model.t) =
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
@@ -390,8 +393,7 @@ let fetches_for_keeper_context ?(include_cache_outcome = false) ~force ~name
     []
     |> add_if
          (needs_fetch ~force ks.turn_records)
-         (Cmd.Get_keeper_context_turn_records
-            { keeper = name; limit = Some 50; turn_ref = None })
+         (turn_records_request name)
     |> add_if
          (needs_next_request
           && (force || not ks.next_request_absent)
@@ -2130,15 +2132,26 @@ let bootstrap_fetches (m : Model.t) =
   |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
   |> Rbac_policy.filter_cmds m.auth_session
 
-let keeper_lifecycle_refresh_fetches ~name (m : Model.t) =
+let keeper_lifecycle_refresh_fetches ?(refresh_context = false) ~name (m : Model.t) =
+  let selected =
+    Option.is_none (Model.active_inspector m)
+    && Nav.equal_workspace m.nav.workspace Nav.Keepers
+    && Option.equal String.equal (Model.selected_keeper_name m) (Some name)
+  in
   let tab_reqs =
-    if
-      Option.is_none (Model.active_inspector m)
-      && Nav.equal_workspace m.nav.workspace Nav.Keepers
-      && Option.equal String.equal (Model.selected_keeper_name m) (Some name)
-    then fetches_for_keeper_tab ~force:true ~name ~tab:m.fleet.keeper_dive_tab m
+    if selected then fetches_for_keeper_tab ~force:true ~name ~tab:m.fleet.keeper_dive_tab m
     else []
   in
-  dedup_reqs (Cmd.Get_keepers_roster :: tab_reqs)
+  let context =
+    if not refresh_context then []
+    else
+      let shared = [Cmd.Get_dashboard_shell; Cmd.Get_keeper_turns] in
+      if not selected then shared
+      else
+        let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
+        turn_records_request name :: shared
+        |> add_if (not ks.checkpoints_auth_denied) (Cmd.Get_keeper_checkpoints { keeper = name })
+  in
+  dedup_reqs (Cmd.Get_keepers_roster :: tab_reqs @ context)
   |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
   |> Rbac_policy.filter_cmds m.auth_session

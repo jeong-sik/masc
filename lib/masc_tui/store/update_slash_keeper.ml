@@ -9,15 +9,6 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
         Some (String.trim t)
     | Some _ | None -> Model.target_keeper m
   in
-  let expected_ws () =
-    Option.map
-      (fun (ws : Wire_common.workspace_identity) ->
-        {
-          Wire_common.base_path = ws.base_path;
-          masc_root = ws.masc_root;
-        })
-      m.server_identity.workspace
-  in
   let no_keeper () =
     ( Model.with_toast ~now ~level:Model.Toast_warning
         (Say.make ~ko:"대상 Keeper를 먼저 선택하거나 이름을 입력하세요"
@@ -32,45 +23,15 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
         m
     , [] )
   in
+  let send ?(needs_workspace = false) dispatch =
+    match resolve_keeper () with
+    | None -> no_keeper ()
+    | Some _ when needs_workspace && Option.is_none (Model.expected_workspace_of m) -> no_workspace ()
+    | Some name -> dispatch ~now ~name m
+  in
   match action with
-  | Slash.Ctl_boot -> (
-      match resolve_keeper () with
-      | None -> no_keeper ()
-      | Some keeper ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("Keeper 부팅 요청 중: " ^ keeper)
-                 ~en:("Booting keeper: " ^ keeper))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_keeper_control_lifecycle
-                      { keeper; action = `Boot; expected_workspace = None };
-                };
-            ] ))
-  | Slash.Ctl_up -> (
-      match resolve_keeper () with
-      | None -> no_keeper ()
-      | Some keeper ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("Keeper 시작(up) 요청 중: " ^ keeper)
-                 ~en:("Starting keeper (up): " ^ keeper))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_keeper_control_lifecycle
-                      {
-                        keeper;
-                        action = `Up;
-                        expected_workspace = expected_ws ();
-                      };
-                };
-            ] ))
+  | Slash.Ctl_boot -> send Update_action_steps.dispatch_keeper_boot
+  | Slash.Ctl_up -> send Update_action_steps.dispatch_keeper_ctl_up
   | Slash.Ctl_shutdown -> (
       match resolve_keeper () with
       | None -> no_keeper ()
@@ -90,74 +51,9 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
       | None -> no_keeper ()
       | Some keeper ->
           Nav_forms.open_inline_modal m (Nav.Keeper_clear_form keeper))
-  | Slash.Ctl_pause -> (
-      match (resolve_keeper (), expected_ws ()) with
-      | None, _ -> no_keeper ()
-      | Some _, None -> no_workspace ()
-      | Some keeper, Some expected_workspace ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("Keeper 일시정지 요청 중: " ^ keeper)
-                 ~en:("Pausing keeper: " ^ keeper))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_keeper_directive
-                      {
-                        keeper;
-                        directive = Wire_keeper_control.Directive_pause;
-                        expected_workspace;
-                      };
-                };
-            ] ))
-  | Slash.Ctl_wakeup -> (
-      match (resolve_keeper (), expected_ws ()) with
-      | None, _ -> no_keeper ()
-      | Some _, None -> no_workspace ()
-      | Some keeper, Some expected_workspace ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("Keeper 깨우기 요청 중: " ^ keeper)
-                 ~en:("Waking keeper: " ^ keeper))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_keeper_directive
-                      {
-                        keeper;
-                        directive = Wire_keeper_control.Directive_wakeup;
-                        expected_workspace;
-                      };
-                };
-            ] ))
-  | Slash.Ctl_resume -> (
-      match (resolve_keeper (), expected_ws ()) with
-      | None, _ -> no_keeper ()
-      | Some _, None -> no_workspace ()
-      | Some keeper, Some expected_workspace ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make ~ko:("Keeper 재개 요청 중: " ^ keeper)
-                 ~en:("Resuming keeper: " ^ keeper))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_keeper_directive
-                      {
-                        keeper;
-                        directive =
-                          Wire_keeper_control.Directive_resume
-                            { operator_operation_id = Random_id.uuid_v7 () };
-                        expected_workspace;
-                      };
-                };
-            ] ))
+  | Slash.Ctl_pause -> send ~needs_workspace:true Update_action_steps.dispatch_keeper_pause
+  | Slash.Ctl_wakeup -> send ~needs_workspace:true Update_action_steps.dispatch_keeper_wakeup
+  | Slash.Ctl_resume -> send ~needs_workspace:true Update_action_steps.dispatch_keeper_resume
   | Slash.Ctl_checkpoints -> (
       match resolve_keeper () with
       | None -> no_keeper ()

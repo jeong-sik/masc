@@ -82,7 +82,7 @@ let suites =
               Alcotest.(check bool)
                 "Keeper_turn_complete auto-refreshes viewed Keeper_context"
                 true has_turn_records_refetch;
-              (* 2. /ctl resume emits Post_keeper_directive with non-empty UUID & workspace *)
+              (* 2. /ctl resume emits Post_keeper_lifecycle with non-empty UUID & workspace *)
               let _m_res, res_cmds =
                 Update.execute_slash ~now:t0 m_ws
                   (Slash.Ctl { action = Slash.Ctl_resume; target = Some "alpha" })
@@ -93,18 +93,18 @@ let suites =
                     | Cmd.Http_post
                         {
                           req =
-                            Cmd.Post_keeper_directive
+                            Cmd.Post_keeper_lifecycle
                               {
                                 keeper = "alpha";
-                                directive =
-                                  Wire_keeper_control.Directive_resume
-                                    { operator_operation_id };
-                                expected_workspace;
+                                op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id };
+                                expected_workspace = Some (base_path, _);
+                                modal_submission_id = None;
+                                _;
                               };
                           _;
                         } ->
                         String.length operator_operation_id > 8
-                        && String.equal expected_workspace.base_path "/tmp/w4"
+                        && String.equal base_path "/tmp/w4"
                     | _ -> false)
                   res_cmds
               in
@@ -165,8 +165,9 @@ let suites =
                      | Cmd.Http_post
                          {
                            req =
-                             Cmd.Post_keeper_control_lifecycle
-                               { keeper = "alpha"; action = `Shutdown; _ };
+                             Cmd.Post_keeper_lifecycle
+                               { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_shutdown;
+                                 modal_submission_id = Some _; _ };
                            _;
                          } ->
                          true

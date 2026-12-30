@@ -33,7 +33,7 @@ val encode_keeper_up_body :
 val encode_keeper_clear_body :
   reason:string -> preserve_system_prompt:bool -> Yojson.Safe.t
 val encode_keeper_directive_body :
-  expected_workspace:Wire_common.expected_workspace ->
+  ?expected_workspace:Wire_common.expected_workspace ->
   keeper_directive ->
   Yojson.Safe.t
 val operator_note_max_bytes : int

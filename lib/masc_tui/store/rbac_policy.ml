@@ -240,9 +240,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_board_delete _
   | Cmd.Post_keeper_lifecycle _
   | Cmd.Post_keeper_purge _
-  | Cmd.Post_keeper_control_lifecycle _
-  | Cmd.Post_keeper_clear _
-  | Cmd.Post_keeper_directive _
   | Cmd.Post_keeper_checkpoints _
   | Cmd.Post_discord_reply _
   | Cmd.Post_keeper_operator_note _

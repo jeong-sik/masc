@@ -488,21 +488,6 @@ type post_request =
       ask_id : string;
       answers : (string * Wire_approvals.ask_response) list;
     }
-  | Post_keeper_control_lifecycle of {
-      keeper : string;
-      action : [ `Boot | `Up | `Shutdown | `Reset ];
-      expected_workspace : Wire_common.expected_workspace option;
-    }
-  | Post_keeper_clear of {
-      keeper : string;
-      reason : string;
-      preserve_system_prompt : bool;
-    }
-  | Post_keeper_directive of {
-      keeper : string;
-      directive : Wire_keeper_control.keeper_directive;
-      expected_workspace : Wire_common.expected_workspace;
-    }
   | Post_keeper_checkpoints of {
       keeper : string;
       action : [ `Preview_purge | `Apply_purge | `Delete_history of string list ];
@@ -1059,16 +1044,6 @@ let post_request_path = function
   | Post_lane_addon_detach (Nav.Remove_inactive _) -> Wire_lane_addons.lane_addon_declaration_save_path
   | Post_lane_addon_action _ -> Wire_lane_addons.lane_addon_actions_path
   | Post_lane_addon_ask_answer _ -> Wire_lane_addons.lane_addon_ask_answer_path
-  | Post_keeper_control_lifecycle { keeper; action; _ } -> (
-      match action with
-      | `Boot -> Wire_keeper_control.keeper_boot_path ~keeper
-      | `Up -> Wire_keeper_control.keeper_up_path ~keeper
-      | `Shutdown -> Wire_keeper_control.keeper_shutdown_path ~keeper
-      | `Reset -> Wire_keeper_control.keeper_reset_path ~keeper)
-  | Post_keeper_clear { keeper; _ } ->
-      Wire_keeper_control.keeper_clear_path ~keeper
-  | Post_keeper_directive { keeper; _ } ->
-      Wire_keeper_control.keeper_directive_path ~keeper
   | Post_keeper_checkpoints { keeper; _ } ->
       Wire_keeper_checkpoints.keeper_checkpoints_path ~keeper
   | Post_discord_reply { request; _ } -> Wire_discord_reply.path request
@@ -1295,15 +1270,6 @@ let post_request_body = function
   | Post_lane_addon_ask_answer { declaration_id; ask_id; answers } ->
       Wire_lane_addons.encode_lane_addon_ask_answer ~declaration_id ~ask_id
         ~answers ()
-  | Post_keeper_control_lifecycle { action = `Up; expected_workspace; _ } ->
-      Wire_keeper_control.encode_keeper_up_body ?expected_workspace ()
-  | Post_keeper_control_lifecycle { action = `Boot | `Shutdown | `Reset; _ } ->
-      `Assoc []
-  | Post_keeper_clear { reason; preserve_system_prompt; _ } ->
-      Wire_keeper_control.encode_keeper_clear_body ~reason ~preserve_system_prompt
-  | Post_keeper_directive { directive; expected_workspace; _ } ->
-      Wire_keeper_control.encode_keeper_directive_body ~expected_workspace
-        directive
   | Post_keeper_checkpoints { action = `Preview_purge; _ } ->
       Wire_keeper_checkpoints.encode_checkpoint_purge_body ~apply:false
   | Post_keeper_checkpoints { action = `Apply_purge; _ } ->
@@ -1616,7 +1582,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_harness_overrule _
   | Post_oauth_identity_switch _
   | Post_oauth_disconnect _
-  | Post_keeper_directive _
   | Post_discord_reply _
   | Post_keeper_operator_note _
   | Post_keeper_run_next _
@@ -1660,8 +1625,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_setup_login_start _
   | Post_repo_add _
   | Post_github_token _
-  | Post_keeper_control_lifecycle _
-  | Post_keeper_clear _
   | Post_keeper_checkpoints _
   | Post_mcp_tools_list _
   | Post_mcp_tools_call _
@@ -1673,7 +1636,7 @@ let wait_for_post : post_request -> post_wait = function
       {
         op =
           Wire_keeper_lifecycle.(
-            Keeper_boot | Keeper_shutdown | Keeper_resume _ | Keeper_reset);
+            Keeper_boot | Keeper_up | Keeper_shutdown | Keeper_resume _ | Keeper_clear _ | Keeper_reset);
         _;
       } ->
       Within heavy_timeout_sec
@@ -1745,9 +1708,6 @@ let request_answered_by : post_request -> Answer_guard.request option = function
   | Post_lane_addon_attach _
   | Post_lane_addon_detach _
   | Post_lane_addon_action _
-  | Post_keeper_control_lifecycle _
-  | Post_keeper_clear _
-  | Post_keeper_directive _
   | Post_keeper_checkpoints _
   | Post_discord_reply _
   | Post_keeper_operator_note _

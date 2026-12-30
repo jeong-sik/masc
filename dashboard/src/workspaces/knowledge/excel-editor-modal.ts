@@ -84,6 +84,8 @@ function kept(saves: readonly OfficeSave[]): {
   }
 }
 
+const NOT_STARTED = '엑셀 편집을 시작하지 못했습니다'
+
 const describeEditorError = (detail: unknown): string =>
   isRecord(detail) && typeof detail.errorDescription === 'string'
     ? detail.errorDescription
@@ -140,12 +142,20 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
     const controller = new AbortController()
     void trySave({ sha256 }, { signal: controller.signal, fetchImpl }).then((tried) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-      if (!tried.ok) setState({ kind: 'untried', detail: tried.error.message })
-      else if (tried.value.features.length === 0 && tried.value.gone.length === 0) accept()
-      else setState({ kind: 'warned', losses: tried.value })
+      if (!tried.ok) {
+        setState({ kind: 'failed', title: NOT_STARTED, detail: tried.error.message })
+        return
+      }
+      if (tried.value.kind === 'unknown') {
+        setState({ kind: 'untried', detail: tried.value.detail })
+        return
+      }
+      const { losses } = tried.value
+      if (losses.features.length === 0 && losses.gone.length === 0) accept()
+      else setState({ kind: 'warned', losses })
     })
     return () => controller.abort()
-  }, [accept, accepted, canEdit, epoch, fetchImpl, sha256])
+  }, [accept, accepted, attempt, canEdit, epoch, fetchImpl, sha256])
 
   useEffect(() => {
     if (!canEdit || !accepted) return undefined
@@ -156,7 +166,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
         setEdit(started.value)
         setState({ kind: 'opening', slow: false })
       } else {
-        setState({ kind: 'failed', title: '엑셀 편집을 시작하지 못했습니다', detail: started.error.message })
+        setState({ kind: 'failed', title: NOT_STARTED, detail: started.error.message })
       }
     })
     return () => controller.abort()
@@ -292,7 +302,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
     setChanged(false)
     setNews(NO_NEWS)
     setNewsError(null)
-    setState({ kind: 'starting' })
+    setState({ kind: accepted ? 'starting' : 'trying' })
     setAttempt((n) => n + 1)
   }
   const download = async (edited: AttachmentRef) => {

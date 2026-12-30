@@ -6,7 +6,7 @@
  */
 
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
-import type { Result } from '../lib/result'
+import { ok, type Result } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
 import { decodeAttachmentRef, type AttachmentRef } from './attachments'
 
@@ -53,6 +53,14 @@ const LossesSchema = Schema.Struct({
 })
 
 export type SaveLosses = typeof LossesSchema.Type
+
+export type SaveTrial =
+  | { readonly kind: 'told'; readonly losses: SaveLosses }
+  /** The file may be edited, and nobody could tell what a save loses. */
+  | { readonly kind: 'unknown'; readonly detail: string }
+
+/** masc has no comparison (503), the converter cannot read the file (422), or this build cannot read the answer. */
+const isUnknown = ({ kind, status }: ApiError) => status === 503 || status === 422 || kind === 'decode'
 
 const EditSchema = Schema.Struct({
   ticket: Schema.NonEmptyString,
@@ -134,15 +142,17 @@ export function fetchOfficeEditorState(
   return apiGet(OFFICE_EDITOR_PATH, { ...options, decode: decodeState })
 }
 
-/** Has the editor save the file with nothing changed, and tells what that loses. */
-export function trySave(
+/** Has the editor save the file with nothing changed. An error is one that an edit of the file would meet too. */
+export async function trySave(
   attachment: Pick<AttachmentRef, 'sha256'>,
   options: OfficeEditorRequestOptions = {},
-): Promise<Result<SaveLosses, ApiError>> {
-  return apiMutate('POST', `${OFFICE_EDITOR_PATH}/trials/${attachment.sha256}`, undefined, {
+): Promise<Result<SaveTrial, ApiError>> {
+  const answer = await apiMutate('POST', `${OFFICE_EDITOR_PATH}/trials/${attachment.sha256}`, undefined, {
     ...options,
     decode: Schema.decodeUnknownSync(LossesSchema),
   })
+  if (answer.ok) return ok({ kind: 'told', losses: answer.value })
+  return isUnknown(answer.error) ? ok({ kind: 'unknown', detail: answer.error.message }) : answer
 }
 
 export function startOfficeEdit(

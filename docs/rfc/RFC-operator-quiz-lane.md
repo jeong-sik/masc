@@ -831,10 +831,6 @@ Day to day:
 - **Q2. GitHub credential.** Decided: K3 reads merged PRs and review comments with the server's `[repositories] github_token_file` token, read-only, as the PR overview does (`lib/server/server_repository_pulls.mli`). No separate credential is introduced.
 - **Q3. Leftover history.** Decided: L13 keeps the released `CHANGELOG.md` lines (`CHANGELOG.md:5479`, `:5605-5606`) and the evidence manifests that only list file hashes. They record what shipped or what a past run read; they do not describe the current system.
 
-### 13.3 Open-book study (2026-12-30)
-
-The operator chose to have the package automatically organize currently allowed material by topic, use only those notes for new questions and keep the notes available during the quiz. This applies to scheduled and manual rounds.
-
 ### 13.3 Review responses (2026-10-20)
 
 Reviews on #44114 at heads `817c0e6d10f` and `2f0972b5ff2`.
@@ -859,6 +855,10 @@ Reviews on #44114 at heads `817c0e6d10f` and `2f0972b5ff2`.
 be-sleepers' second comment items 1, 2 and 6 restate first-comment items 4, 2 and 6 with constitution references; the rows above answer both. Its item 2 also withdrew the earlier request for a session cap or expiry, which matches the event-based ends in §4.9.
 
 Q3 stays as decided. be-sleepers' first comment preferred deleting the leftover history; the operator chose to keep the released lines (§13.2), and the second comment agrees they do not conflict with `legacy_residue`.
+
+### 13.4 Open-book study (2026-12-30)
+
+The operator chose to have the package automatically organize currently allowed material by topic, use only those notes for new questions and keep the notes available during the quiz. This applies to scheduled and manual rounds.
 
 ## 14. Success criterion
 

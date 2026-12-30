@@ -228,13 +228,13 @@ let keep_author store (session : Session.t) ~scope (request : Bodies.author_requ
         (Event.Exact_requested { session_id; request_id; output = Exact_output.Author; digest; phase = Some request.phase },
          [ Event.Author_context_recorded { session_id; request_id; history_scope = scope } ]))
 
-let request_notes store (session : Session.t) ~history ~scope records =
+let request_notes store (session : Session.t) ~history ~scope ~on_empty records =
   let request_id = Bodies.author_request_id session in
   let failed reason = Ok (Quiz_course_laws.The_reason
       (Event.Session_failed { session_id = session.session_id; reason })) in
   let rec go scope records =
     match Quiz_course_laws.when_all_is_read records (Quiz_course_laws.told Grading.open_debt scope history) with
-    | Nothing_to_ask -> failed Failure.No_material
+    | Nothing_to_ask -> failed on_empty
     | Ask_for_questions ->
       let* request = notes_body store session ~history ~scope records in
       if store.fits request.body then keep_author store session ~scope request

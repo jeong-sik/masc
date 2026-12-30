@@ -94,6 +94,23 @@ let no_shortcut state =
     true (listing quiz = [] && state_of quiz third_id = "failed");
   json "only the terminal size refusal counts" (`Int 1) (refusals (W.observe (W.start state)))
 
+let refusal_of_history_only state =
+  let quiz = quiz state in
+  let earlier = asked quiz [first_quote] in
+  answer quiz earlier [Q.Parts.Response.Chose ["a"]];
+  quiz.host.author <- (fun _ -> None);
+  let id, first = prepare quiz "history" in
+  let input = exact_payload first in
+  check "only an already mastered item remains" true
+    (get "material" input = `List [] && items (get "items" input) <> []);
+  send quiz first (`Assoc ["status", `String "input_refused"; "kind", `String "context_overflow"]);
+  restart quiz;
+  check "the empty reduction retains the refusal and does not send an empty request" true
+    (listing quiz = [] && Session.failure (session quiz id) =
+       Some (Q.Parts.Failure.Author_input_refused
+               { request_id = str (get "request_id" first); refusal = "context_overflow" }));
+  json "a refusal of history alone counts once" (`Int 1) (refusals (W.observe (W.start state)))
+
 let refusal_narrows_the_book state =
   let quiz = quiz state in
   let id, first = prepare quiz "narrow" in
@@ -168,6 +185,7 @@ let cases =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   [case "the checked open book survives rebind, restart, answering and review" only_the_kept_notes_can_be_asked;
    case "empty and mixed proposals cannot bypass note preparation" no_shortcut;
+   case "a rejected review history can shrink to nothing" refusal_of_history_only;
    case "question retries can only narrow their book" refusal_narrows_the_book;
    case "the logged phase must match the retained body" changed_phase_stops_dispatch;
    case "an unscoped request cannot restart" unscoped_request_cannot_restart;

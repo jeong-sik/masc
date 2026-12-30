@@ -88,7 +88,8 @@ let deliver_read store sessions (session : Session.t) request result =
     | None ->
       let* history = Store.history after sessions in
       let* records = Store.material store after ~history in
-      let* once_read = Store.request_notes store after ~history ~scope:History_scope.All records in
+      let* once_read = Store.request_notes store after ~history ~scope:History_scope.All
+          ~on_empty:Failure.No_material records in
       read_last once_read
 
 let events = function
@@ -98,13 +99,14 @@ let events = function
 (* A size refusal can narrow a scope. Once notes exist, even a retry can
    only use notes from the refused request, never the underlying records. *)
 let reduce store sessions session ~request_id (payload : Bodies.author_payload) refusal =
-  let exhausted () = Ok (Course.The_reason (failed session (Failure.Author_input_refused { request_id; refusal }))) in
+  let refused = Failure.Author_input_refused { request_id; refusal } in
+  let exhausted () = Ok (Course.The_reason (failed session refused)) in
   let scope = payload.history_scope in
   let* requested = match payload.input with
     | Records { material; _ } ->
       let* history = Store.history session sessions in
       (match Course.after_a_refusal Grading.open_debt history scope material with
-       | Some (scope, records) -> Store.request_notes store session ~history ~scope records
+       | Some (scope, records) -> Store.request_notes store session ~history ~scope ~on_empty:refused records
        | None -> exhausted ())
     | Notes notes ->
       (match Course.smaller notes with

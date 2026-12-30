@@ -218,6 +218,7 @@ let run_named
     ?(continue_from_checkpoint = false)
     ?event_bus
     ?on_runtime_observation
+    ?on_attempt_effect
     ?on_request_wire_observation
     ?on_reply_request
     ?on_request_attribution
@@ -765,14 +766,18 @@ let run_named
         ; quota_reset_at = None
         }
       in
-      match runtime.Runtime_instance.execution with
-      | Runtime_execution.Codex_app_server config ->
-        run_official (Keeper_official_client_candidate.run_codex config)
-      | Runtime_execution.Acp config ->
-        run_official (Keeper_official_client_candidate.run_acp config)
-      | Runtime_execution.Claude_code config ->
-        run_official (Keeper_official_client_candidate.run_claude_code config)
-      | Runtime_execution.Agent_core sealed -> run_agent_core sealed)
+      let finished =
+        match runtime.Runtime_instance.execution with
+        | Runtime_execution.Codex_app_server config ->
+          run_official (Keeper_official_client_candidate.run_codex config)
+        | Runtime_execution.Acp config ->
+          run_official (Keeper_official_client_candidate.run_acp config)
+        | Runtime_execution.Claude_code config ->
+          run_official (Keeper_official_client_candidate.run_claude_code config)
+        | Runtime_execution.Agent_core sealed -> run_agent_core sealed
+      in
+      Option.iter (fun observe -> observe finished.effect_disposition) on_attempt_effect;
+      finished)
   in
   Keeper_lane_walk.run
     { lane_id = assignment_id

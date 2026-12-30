@@ -74,6 +74,7 @@ let broadcast_resolved_turn_complete
 ;;
 
 type tool_stream_observation =
+  | Attempt_effect of Keeper_provider_attempt_effect.t
   | Runtime_attempt_started of
       { runtime_id : string
       ; lane_attempt_index : int

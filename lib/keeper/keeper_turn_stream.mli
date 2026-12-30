@@ -31,6 +31,11 @@ val on_observation :
     been published as a protocol error; whether the turn goes on is the
     caller's to say. *)
 
+val effect_attempted : t -> bool
+(** Whether any candidate in this turn reported an effect-capable attempt.
+    Neither a tool's presence on the stream nor missing evidence proves this.
+    A later candidate cannot retract the observation. *)
+
 val tool_occurrence :
   t -> Agent_core.Tool_contract.Invocation.t -> Keeper_chat_events.tool_stream_occurrence option
 (** A question before execution can have an exact row, even for an empty

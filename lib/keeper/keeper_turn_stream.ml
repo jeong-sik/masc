@@ -12,6 +12,7 @@ type t =
   ; publish_event : Events.keeper_chat_event -> unit
   ; mutex : Eio.Mutex.t
   ; mutable bridge : Bridge.state
+  ; mutable effect_attempted : bool
   ; mutable closed : bool
   }
 
@@ -25,6 +26,7 @@ let create ~base_path ~redaction ~generation ~stored_attachments ~publish =
   ; publish_event = publish
   ; mutex = Eio.Mutex.create ()
   ; bridge = Bridge.empty_state ~generation ()
+  ; effect_attempted = false
   ; closed = false
   }
 ;;
@@ -160,6 +162,12 @@ let on_client_report t ~attempt : Keeper_client_event.t -> (unit, string) result
 
 let on_observation t : Keeper_hooks_agent_core.tool_stream_observation -> (unit, string) result
   = function
+  | Attempt_effect reading ->
+    while_open t ~closed:(Ok ()) (fun () ->
+      (match reading with
+       | Keeper_provider_attempt_effect.Effect_attempted -> t.effect_attempted <- true
+       | No_effect_observed | Observation_unavailable -> ());
+      Ok ())
   | Client_reported { attempt; event } -> on_client_report t ~attempt event
   | Runtime_attempt_started { runtime_id; lane_attempt_index; checkpoint_owner = _ } ->
     while_open t ~closed:(Ok ()) (fun () ->
@@ -189,6 +197,7 @@ let close t =
     t.bridge)
 ;;
 
+let effect_attempted t = serialized t (fun () -> t.effect_attempted)
 let tool_calls t = Calls.to_tool_calls t.calls
 let tool_calls_for_failure t = Calls.to_tool_calls_for_failure t.calls
 let calls_are_sealed t = Calls.current_scope_is_sealed t.calls

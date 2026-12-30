@@ -39,6 +39,7 @@ let on_event t event = Keeper_stream_tool_accum.on_event t.accum event
 let on_tool_stream_observation t
     (observation : Keeper_hooks_agent_core.tool_stream_observation) =
   match observation with
+  | Keeper_hooks_agent_core.Attempt_effect _ -> ()
   | Keeper_hooks_agent_core.Runtime_attempt_started _ ->
     let (_ : Keeper_chat_events.runtime_attempt_scope_disposition) =
       Keeper_stream_tool_accum.start_runtime_attempt t.accum

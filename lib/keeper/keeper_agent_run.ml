@@ -950,6 +950,11 @@ let run_turn
                              (fun callback -> callback ~runtime_id ~dispatch ~error)
                              on_runtime_attempt_failed)
                       ~on_runtime_observation:(Keeper_run_facts.runtime_observed run_facts)
+                      ?on_attempt_effect:
+                        (Option.map
+                           (fun observe reading ->
+                              observe (Keeper_hooks_agent_core.Attempt_effect reading))
+                           on_tool_stream_observation)
                       ~on_model_input_window_observation:(Requests.note_window requests)
                       ~on_response_observed_model_input:(Requests.note_answered_start requests)
                       ~on_refused_model_input:(Requests.note_refused_start requests)

@@ -1714,7 +1714,7 @@ type account =
 
 (* One Keeper turn over an order that asks [accounts] one after the other.
    [check_turn] gets how the turn ended while the runtimes are still loaded. *)
-let walk_turn ~base_path ~keeper_name ~script ~check_turn accounts =
+let walk_turn ?on_attempt_effect ~base_path ~keeper_name ~script ~check_turn accounts =
   let config_path = Filename.concat base_path "runtime.toml" in
   Out_channel.with_open_bin config_path (fun output ->
     Printf.fprintf output
@@ -1770,6 +1770,7 @@ max-context = 200000
             | Error detail -> fail detail);
            let turn =
              Keeper_turn_driver.run_named
+               ?on_attempt_effect
                ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
                ~raw_trace:None
                ~walk_owner:Keeper_walk_owner.One_shot_walk
@@ -1838,13 +1839,19 @@ let test_the_model_after_a_call_of_the_first ~driver ~scenario ~next ~asks_next 
   let keeper_name = "after-" ^ scenario in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     let next_marker = cwd_marker ^ ".next" in
+    let observed = ref [] in
     walk_turn
+      ~on_attempt_effect:(fun reading -> observed := reading :: !observed)
       ~base_path
       ~keeper_name
       ~script
       ~check_turn:(fun turn ->
         check bool "the first model was asked" true (exists (cwd_marker ^ ".prompts"));
         check bool "the next model was asked" asks_next (exists (next_marker ^ ".prompts"));
+        check int "one reading for each returning candidate"
+          (if asks_next then 2 else 1) (List.length !observed);
+        check bool "only the unexplained call poses a repeat risk" (not asks_next)
+          (List.mem Keeper_provider_attempt_effect.Effect_attempted !observed);
         match turn, asks_next with
         | Ok _, true -> ()
         | Ok _, false -> fail "a model answered after a call that nothing explains"

@@ -5,6 +5,7 @@
 import { expectNullableStringField, expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
 import { decodeImageIssue, type PackagePreview } from './addon-attach'
 import { isNonBlank, isStringArray } from '../../lib/type-guards'
+import { tomlBasicString } from '../../lib/toml-string'
 import { recordFields } from './addon-inputs'
 import { QUIZ_PACKAGE, startingRecords, studyZoneOf, type StudyInstall } from './study-install'
 import { THEME_STUDIO_PACKAGE } from './theme-studio-contract'
@@ -189,12 +190,6 @@ export function declarationInput(choices: DeclarationChoices): InitialDeclaratio
 
 const TOML_SUFFIX = '.toml'
 const FILENAME_CONTROL_CHAR = /[\u0000-\u001f\u007f]/
-const LONE_SURROGATE = /\p{Cs}/gu
-
-function tomlBasicString(value: string): string {
-  const safe = value.replace(LONE_SURROGATE, '\uFFFD')
-  return JSON.stringify(safe).replace(/\u007f/g, '\\u007f')
-}
 
 /** Suggest a unique installation `id` from `baseId`, appending `-2`, `-3`, ... when already taken. */
 export function suggestedInstallationId(baseId: string, takenIds: readonly string[]): string {

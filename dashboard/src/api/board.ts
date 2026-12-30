@@ -3,6 +3,13 @@ import { asInt, asNonEmptyString, asNumber, asString } from '../lib/json-coerce'
 import { isRecord } from '../lib/type-guards'
 import { normalizeKeeperApprovalOrigin } from '../lib/keeper-approval-origin'
 import { decodeApprovalQueuePhase } from '../lib/gate-approval-labels'
+import {
+  EXACT_ATTEMPT_SHA256_RE,
+  validateBoundExactAttempt,
+  validateExactDetailDisposition,
+  validatePreWorkerUnavailable,
+  type PreWorkerUnavailableReasonCode,
+} from './exact-attempt-contract'
 import type {
     KeeperApprovalCableHandover, KeeperApprovalQueueItem, KeeperExactAttemptState,
     KeeperExactAttemptStatus, KeeperExactAttemptQuarantineCause,
@@ -145,13 +152,6 @@ export function normalizeKeeperExactAttempt(raw: unknown): KeeperExactAttemptSta
       'quarantine_cause',
     ])
   ) return null
-  const approvalId = asString(raw.approval_id, '').trim()
-  const inputHash = asString(raw.input_hash, '').trim()
-  const sequence = asInt(raw.sequence)
-  const slotId = asString(raw.slot_id, '').trim()
-  const callId = asString(raw.call_id, '').trim()
-  const planFingerprint = asString(raw.plan_fingerprint, '').trim()
-  const requestBodySha256 = asString(raw.request_body_sha256, '').trim()
   const status = typeof raw.status === 'string' && EXACT_ATTEMPT_STATUSES.has(raw.status)
     ? raw.status as KeeperExactAttemptStatus
     : null
@@ -160,32 +160,26 @@ export function normalizeKeeperExactAttempt(raw: unknown): KeeperExactAttemptSta
     && EXACT_ATTEMPT_QUARANTINE_CAUSES.has(raw.quarantine_cause)
       ? raw.quarantine_cause as KeeperExactAttemptQuarantineCause
       : null
-  if (
-    !approvalId
-    || !/^[0-9a-f]{64}$/.test(inputHash)
-    || typeof sequence !== 'number'
-    || sequence <= 0
-    || !slotId
-    || !callId
-    || !planFingerprint
-    || !/^[0-9a-f]{64}$/.test(requestBodySha256)
-    || !status
-    || (status === 'quarantined'
-      ? quarantineCause === null
-      : raw.quarantine_cause !== null)
-  ) return null
-  return {
-    state: 'bound',
-    approval_id: approvalId,
-    input_hash: inputHash,
-    sequence,
-    slot_id: slotId,
-    call_id: callId,
-    plan_fingerprint: planFingerprint,
-    request_body_sha256: requestBodySha256,
+  return validateBoundExactAttempt({
+    approvalId: asNonEmptyString(raw.approval_id),
+    inputHash: asNonEmptyString(raw.input_hash),
+    sequence: asInt(raw.sequence),
+    slotId: asNonEmptyString(raw.slot_id),
+    callId: asNonEmptyString(raw.call_id),
+    planFingerprint: asNonEmptyString(raw.plan_fingerprint),
+    requestBodySha256: asNonEmptyString(raw.request_body_sha256),
     status,
-    quarantine_cause: quarantineCause,
-  }
+    quarantineCause,
+    hasRawQuarantineCause: raw.quarantine_cause !== null,
+  })
+}
+
+function normalizePreWorkerUnavailableReason(raw: unknown): PreWorkerUnavailableReasonCode | null {
+  return raw === 'auto_judge_unavailable'
+    || raw === 'mode_state_invalid'
+    || raw === 'start_reserved'
+    ? raw
+    : null
 }
 
 export function normalizeKeeperSummaryAttemptDisposition(
@@ -198,35 +192,15 @@ export function normalizeKeeperSummaryAttemptDisposition(
     case 'settled':
       return hasOnlyKeys(raw, ['code']) ? { code: raw.code } : null
     case 'identity_unbound':
-    case 'persistence_uncertain': {
-      const operatorDetail = asString(raw.operator_detail, '').trim()
-      const expectedDetail = raw.code === 'identity_unbound'
-        ? 'Exact-output terminalization stopped before an attempt identity was bound.'
-        : 'Exact-output terminalization durability is not confirmed.'
-      return operatorDetail === expectedDetail
-        && hasOnlyKeys(raw, ['code', 'operator_detail'])
-        ? { code: raw.code, operator_detail: operatorDetail }
-        : null
-    }
-    case 'pre_worker_unavailable': {
-      const reasonCode = raw.reason_code
-      const operatorDetail = raw.operator_detail
-      return (
-        reasonCode === 'auto_judge_unavailable'
-        || reasonCode === 'mode_state_invalid'
-        || reasonCode === 'start_reserved'
+    case 'persistence_uncertain':
+      if (!hasOnlyKeys(raw, ['code', 'operator_detail'])) return null
+      return validateExactDetailDisposition(raw.code, asNonEmptyString(raw.operator_detail))
+    case 'pre_worker_unavailable':
+      if (!hasOnlyKeys(raw, ['code', 'reason_code', 'operator_detail'])) return null
+      return validatePreWorkerUnavailable(
+        normalizePreWorkerUnavailableReason(raw.reason_code),
+        raw.operator_detail,
       )
-        && typeof operatorDetail === 'string'
-        && operatorDetail.length > 0
-        && operatorDetail.trim() === operatorDetail
-        && hasOnlyKeys(raw, ['code', 'reason_code', 'operator_detail'])
-        ? {
-            code: raw.code,
-            reason_code: reasonCode,
-            operator_detail: operatorDetail,
-          }
-        : null
-    }
     default:
       return null
   }
@@ -293,7 +267,7 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     !id
     || !keeperName
     || !toolName
-    || !/^[0-9a-f]{64}$/.test(inputHash)
+    || !EXACT_ATTEMPT_SHA256_RE.test(inputHash)
     || typeof sequence !== 'number'
     || sequence <= 0
   ) return null

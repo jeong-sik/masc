@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   asNullableIsoTimestamp,
   normalizeKeeperApprovalQueueItem,
+  normalizeKeeperExactAttempt,
+  normalizeKeeperSummaryAttemptDisposition,
 } from './board'
+import {
+  IDENTITY_UNBOUND_DETAIL,
+  PERSISTENCE_UNCERTAIN_DETAIL,
+} from './exact-attempt-contract'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -506,5 +512,47 @@ describe('normalizeKeeperApprovalQueueItem', () => {
         },
       }),
     ).toBeNull()
+  })
+})
+
+describe('exact-attempt & disposition fail-closed REST contract', () => {
+  const validBound = {
+    state: 'bound',
+    approval_id: 'approval-1',
+    input_hash: 'a'.repeat(64),
+    sequence: 7,
+    slot_id: 'judge.slot',
+    call_id: 'call-1',
+    plan_fingerprint: 'plan-1',
+    request_body_sha256: 'c'.repeat(64),
+    status: 'completed',
+    quarantine_cause: null,
+  }
+
+  it.each([
+    ['non-positive sequence', { sequence: 0 }],
+    ['uppercase input hash', { input_hash: 'A'.repeat(64) }],
+    ['short request hash', { request_body_sha256: 'c'.repeat(63) }],
+    ['quarantined without cause', { status: 'quarantined', quarantine_cause: null }],
+    ['non-quarantined with known cause', { status: 'completed', quarantine_cause: 'cancellation' }],
+    ['non-quarantined with unknown raw cause', { status: 'completed', quarantine_cause: 'unknown_cause' }],
+  ])('rejects bound attempt with %s', (_label, override) => {
+    expect(normalizeKeeperExactAttempt({ ...validBound, ...override })).toBeNull()
+  })
+
+  it('enforces canonical detail strings and untrimmed pre_worker_unavailable rejection', () => {
+    expect(normalizeKeeperSummaryAttemptDisposition({
+      code: 'identity_unbound',
+      operator_detail: IDENTITY_UNBOUND_DETAIL,
+    })).toEqual({ code: 'identity_unbound', operator_detail: IDENTITY_UNBOUND_DETAIL })
+    expect(normalizeKeeperSummaryAttemptDisposition({
+      code: 'identity_unbound',
+      operator_detail: PERSISTENCE_UNCERTAIN_DETAIL,
+    })).toBeNull()
+    expect(normalizeKeeperSummaryAttemptDisposition({
+      code: 'pre_worker_unavailable',
+      reason_code: 'start_reserved',
+      operator_detail: ' reserved ',
+    })).toBeNull()
   })
 })

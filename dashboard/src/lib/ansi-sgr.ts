@@ -205,9 +205,9 @@ function applySgrParams(rawParams: string, state: MutableStyle): void {
 // 1. CSI sequences: `\x1b[` + parameter bytes + intermediate bytes + final byte
 // 2. OSC sequences: `\x1b]` ... terminated by BEL (`\x07`) or ST (`\x1b\\`)
 // 3. DCS/SOS/PM/APC sequences terminated by ST (`\x1b\\`)
-// 4. 2-byte ESC sequences
+// 4. 2-byte ESC sequences: Fe (0x40-0x5F except '[') and Fp (0x30-0x3F: e.g. ESC =, ESC >, ESC 7, ESC 8)
 const ANSI_TOKEN_RE =
-  /\x1b\[([0-9:;?]*)([ -/]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g
+  /\x1b\[([0-9:;?]*)([ -/]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[0-Z\\-_]/g
 
 function pushSpan(spans: AnsiSpan[], text: string, style: AnsiStyle): void {
   if (text.length === 0) return

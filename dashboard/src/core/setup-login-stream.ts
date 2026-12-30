@@ -14,6 +14,8 @@ import {
   sessionEpoch,
 } from './auth'
 import { apiMutate, ssePostHeaders, type ApiError } from './transport'
+import { stripAnsi } from '../lib/ansi-sgr'
+import { parseUrl } from '../lib/parse-url'
 import type { Result } from '../lib/result'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
@@ -49,22 +51,14 @@ export interface StreamSetupLoginOutcome {
   readonly error: string | null
 }
 
-const ANSI_ESCAPE_RE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~])/g
-
-export function stripAnsi(text: string): string {
-  return text.replace(ANSI_ESCAPE_RE, '')
-}
+export { stripAnsi }
 
 export function parseHttpsUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
   if (!trimmed) return null
-  try {
-    const parsed = new URL(trimmed)
-    return parsed.protocol === 'https:' ? parsed.toString() : null
-  } catch {
-    return null
-  }
+  const parsed = parseUrl(trimmed)
+  return parsed?.protocol === 'https:' ? parsed.toString() : null
 }
 
 export function decodeSetupLoginReceipt(

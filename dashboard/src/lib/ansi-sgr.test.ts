@@ -54,4 +54,9 @@ describe('ansi-sgr', () => {
     expect(spans[0]!.style.fg).toBeTruthy()
     expect(stripAnsi(input)).toBe('<script>alert(1)</script>')
   })
+
+  it('strips colon-SGR, OSC-8 hyperlinks, DCS, and 2-byte Fe/Fp ESC around URLs cleanly', () => {
+    const raw = '\x1b=\x1bM\x1bP+q\x1b\\\x1b[38:2:0:200:100m\x1b]8;;https://auth.example.com/device\x07https://auth.example.com/device\x1b]8;;\x07\x1b[0m\x1b>'
+    expect(stripAnsi(raw)).toBe('https://auth.example.com/device')
+  })
 })

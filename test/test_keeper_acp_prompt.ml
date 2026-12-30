@@ -105,7 +105,7 @@ let test_new_run_can_deliver_text () =
   let sent = resume first [] (Some notice) in
   check bool "the notice required an address" true (Outbox.carrier_form first = By_address);
   (* An address in the session does not prove that the model could read
-     its contents. Offline maintenance may also remove the temporary blob. *)
+     its contents. The server may also have deleted the temporary blob. *)
   let store = Tool_blob_store.create ~base_path in
   Fs_compat.remove_tree (Tool_blob_store.root_dir store);
   let next = resume (fresh ()) sent.held_context None in

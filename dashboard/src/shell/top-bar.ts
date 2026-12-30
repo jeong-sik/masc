@@ -2,7 +2,7 @@
  * Slim Proposal A+ Top Bar (`50px`).
  *
  * Left:   Vercel-style Account & Workspace Switcher (`[Avatar · @principal (role) / Workspace ▾]`)
- *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
+ *         — workspace selection checks the new session before starting the stream.
  * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs).
  * Right:  Theme, `[⌘K]` and `[알림 (N)]` stay. The rest shows only while it has something to say: low disk, a server that
  *         starts, a lost stream or two different builds (with a connection and build popover), `[승인·질문 (N)]`,
@@ -29,11 +29,11 @@ import {
   bootstrapAuthSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
-  selectWorkspace,
   sessionEpoch,
   workspaceTargets,
   type AuthSession,
 } from '../core/auth'
+import { switchWorkspace } from './switch-workspace'
 import {
   observerConnected,
   observerLastEventId,
@@ -363,12 +363,8 @@ function AccountWorkspaceSwitcher(): ReactElement {
                     className=${`ap-popover-item${selected ? ' is-selected' : ''}`}
                     data-workspace-target=${target.id}
                     onClick=${() => {
-                      const changed = selectWorkspace(target.id)
                       setOpen(false)
-                      if (changed) {
-                        pushShellToast(`작업 공간 전환: ${target.label}`, 'info')
-                        void startObserverStream()
-                      }
+                      switchWorkspace(target)
                     }}
                   >
                     <span>${target.label}</span>

@@ -54,9 +54,11 @@ export type AuthSession =
       readonly email: string | null
       readonly displayName: string
       readonly role: UserRole
-      readonly csrfToken: string
+      readonly csrfToken: string | null
       readonly authMethods: AuthMethods
       readonly workspaceId: string
+      /** A server behind a named target can change without changing the address. */
+      readonly reportedWorkspaceId?: string
       readonly contentAccess?: 'shared_read_only'
     }
   | {
@@ -80,17 +82,16 @@ const DEFAULT_AUTH_METHODS: AuthMethods = Object.freeze({
   local_operator: false,
 })
 
-// Volatile in-memory CSRF secret — wiped on pagehide / sign-out / epoch change.
-let activeCsrfToken: string | null = null
-let lastRecheckAt = 0
-let recheckInFlight: Promise<void> | null = null
+// A pending check and its cooldown belong to the session that asked.
+let lastRecheck: { epoch: number; startedAt: number; pending: boolean } | null = null
 
 export const authSession = signal<AuthSession>({ kind: 'probing' })
 export const sessionEpoch = signal<number>(1)
-export const workspaceTargets = signal<readonly WorkspaceTarget[]>([
+const initialTargets: readonly WorkspaceTarget[] = Object.freeze([
   { id: 'default', label: 'Default Workspace' },
 ])
-export const activeWorkspaceId = signal<string>('default')
+export const workspaceTargets = signal<readonly WorkspaceTarget[]>(initialTargets)
+export const activeWorkspaceId = signal<string>(initialTargets[0]!.id)
 
 export const isAuthenticated = computed<boolean>(() => authSession.value.kind === 'signed_in')
 
@@ -188,23 +189,26 @@ export function consumeBootstrapObserverCursor(epoch: number): ObserverCursor | 
 
 export function getActiveCsrfToken(): string | null {
   const s = authSession.peek()
-  if (s.kind === 'signed_in') {
-    return activeCsrfToken ?? s.csrfToken
-  }
-  return null
+  return s.kind === 'signed_in' ? s.csrfToken : null
 }
 
 export function wipeTransientSecrets(): void {
-  activeCsrfToken = null
+  const session = authSession.peek()
+  if (session.kind === 'signed_in' && session.csrfToken !== null) {
+    authSession.value = { ...session, csrfToken: null }
+  }
 }
 
 export function registerWorkspaceTargets(targets: readonly WorkspaceTarget[]): void {
-  const list = targets.length > 0 ? [...targets] : [{ id: 'default', label: 'Default Workspace' }]
+  const list = targets.length > 0 ? Object.freeze([...targets]) : initialTargets
+  const selected = workspaceTargets.peek().find(t => t.id === activeWorkspaceId.peek())
+  const before = workspacePrefix() ?? ''
   batch(() => {
-    workspaceTargets.value = Object.freeze(list)
-    if (!list.some((t) => t.id === activeWorkspaceId.peek())) {
-      selectWorkspace(list[0]!.id)
+    workspaceTargets.value = list
+    if (!selected || !list.some(t => t.id === selected.id)) {
+      if (selectWorkspace(list[0]!.id)) return
     }
+    if (before !== (workspacePrefix() ?? '')) bumpSessionEpoch()
   })
 }
 
@@ -244,21 +248,24 @@ export function sameOriginBasePath(baseUrl: string): string | null {
   }
 }
 
+function workspacePrefix(): string | null {
+  const activeId = activeWorkspaceId.peek()
+  const target = workspaceTargets.peek().find((t) => t.id === activeId)
+  const rawBase = target?.baseUrl?.trim()
+  return rawBase ? sameOriginBasePath(rawBase) ?? '' : null
+}
+
 /**
- * Resolves a dashboard API/SSE path against the active `WorkspaceTarget.baseUrl`
+ * Resolves dashboard API, session and SSE paths against the active `WorkspaceTarget.baseUrl`
  * when configured as a same-origin path prefix (e.g. `"/ws/alpha"`).
  * A `baseUrl` that leads to another origin is refused fail-closed so same-origin
  * session cookies and CSRF headers are never leaked across origins.
  */
 export function resolveWorkspaceUrl(path: string): string {
-  const activeId = activeWorkspaceId.peek()
-  const target = workspaceTargets.peek().find((t) => t.id === activeId)
-  const rawBase = target?.baseUrl?.trim()
-  if (!rawBase) return path
-
+  const prefix = workspacePrefix()
+  if (prefix === null) return path
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
-  const prefix = sameOriginBasePath(rawBase)
-  return prefix === null ? normalizedPath : `${prefix}${normalizedPath}`
+  return `${prefix}${normalizedPath}`
 }
 
 function isSupportedAccountMode(raw: unknown): boolean {
@@ -284,10 +291,17 @@ function parseRole(raw: unknown): UserRole | null {
   return null
 }
 
+// Path-mounted workspaces can have independent browser logins. A change
+// in another tab is authoritative only for the same mount.
+function accountMarkerKey(): string {
+  const prefix = workspacePrefix()
+  return prefix ? ACCOUNT_MARKER_STORAGE_KEY + ':' + prefix : ACCOUNT_MARKER_STORAGE_KEY
+}
+
 function readAccountMarker(): string | null {
   try {
     if (typeof localStorage === 'undefined') return null
-    return asNonEmptyString(localStorage.getItem(ACCOUNT_MARKER_STORAGE_KEY))
+    return asNonEmptyString(localStorage.getItem(accountMarkerKey()))
   } catch {
     return null
   }
@@ -296,8 +310,8 @@ function readAccountMarker(): string | null {
 function writeAccountMarker(accountId: string | null): void {
   try {
     if (typeof localStorage === 'undefined') return
-    if (accountId === null) localStorage.removeItem(ACCOUNT_MARKER_STORAGE_KEY)
-    else localStorage.setItem(ACCOUNT_MARKER_STORAGE_KEY, accountId)
+    if (accountId === null) localStorage.removeItem(accountMarkerKey())
+    else localStorage.setItem(accountMarkerKey(), accountId)
   } catch { /* storage unavailable */ }
 }
 
@@ -376,7 +390,7 @@ function readSessionProbe(
   cancelSignal?: AbortSignal,
 ): Promise<SessionProbe> {
   return withBootstrapTimeout(async (signal) => {
-    const response = await fetchImpl(path, {
+    const response = await fetchImpl(resolveWorkspaceUrl(path), {
       method: 'GET',
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
@@ -422,8 +436,6 @@ async function readBrowserSession(
     const res = await sessionPromise
     if (!isCurrent()) return authSession.peek()
     if (res.status === 401 || res.status === 403) {
-      activeCsrfToken = null
-      writeAccountMarker(null)
       return { kind: 'signed_out', authMethods }
     }
     if (!res.ok) {
@@ -434,17 +446,13 @@ async function readBrowserSession(
     const csrfToken = asNonEmptyString(sessionBody?.csrf_token)
     const rawShared = sessionBody?.reads_shared_source
     if (sessionBody === null || userId === null || csrfToken === null) {
-      activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /auth/session returned malformed payload' }
     }
     if (rawShared !== undefined && typeof rawShared !== 'boolean') {
-      activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /auth/session returned malformed reads_shared_source' }
     }
 
     if (previousAccountId !== null && previousAccountId !== userId) {
-      activeCsrfToken = null
-      writeAccountMarker(userId)
       return {
         kind: 'account_changed',
         previousAccountId,
@@ -463,38 +471,28 @@ async function readBrowserSession(
     const whoRes = await whoamiPromise
     if (!isCurrent()) return authSession.peek()
     if (whoRes.status === 401) {
-      activeCsrfToken = null
-      writeAccountMarker(null)
       return { kind: 'signed_out', authMethods }
     }
     if (whoRes.status === 403) {
-      activeCsrfToken = null
-      writeAccountMarker(userId)
       return { kind: 'access_denied', lastAccountId: userId, authMethods }
     }
     if (!whoRes.ok) {
-      activeCsrfToken = null
       return { kind: 'unavailable', reason: `GET /api/v1/auth/whoami failed (${whoRes.status})` }
     }
     const whoBody = whoRes.payload as AuthWhoamiWirePayload | null
     if (whoBody === null) {
-      activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned malformed payload' }
     }
     const principalKind = whoBody.principal?.kind
     const principalId = asNonEmptyString(whoBody.principal?.id)
     if (principalKind !== 'human' || principalId === null) {
-      activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami did not return a human principal' }
     }
     const role = parseRole(whoBody.role)
     if (role === null) {
-      activeCsrfToken = null
       return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned unsupported role' }
     }
     if (principalId !== userId) {
-      activeCsrfToken = null
-      writeAccountMarker(principalId)
       return {
         kind: 'account_changed',
         previousAccountId: userId,
@@ -504,19 +502,11 @@ async function readBrowserSession(
     }
 
     if (!isCurrent()) return authSession.peek()
-    activeCsrfToken = csrfToken
-    const prevWorkspaceId = activeWorkspaceId.peek()
     const serverWorkspaceId = asNonEmptyString(whoBody.workspace_id) ?? asNonEmptyString(sessionBody.workspace_id)
-    const workspaceId = serverWorkspaceId ?? prevWorkspaceId
-    // Bootstrap commits its workspace with the session and stream position.
-    // An earlier epoch notification would start a fresh stream without them.
-    if (!prefetched && workspaceId !== prevWorkspaceId) {
-      batch(() => {
-        activeWorkspaceId.value = workspaceId
-        bumpSessionEpoch()
-      })
-    }
-    writeAccountMarker(userId)
+    // Only the unconfigured dashboard takes its workspace name from the
+    // server. Once targets are registered, the picker owns the address.
+    const configured = workspaceTargets.peek() !== initialTargets
+    const workspaceId = configured ? activeWorkspaceId.peek() : serverWorkspaceId ?? activeWorkspaceId.peek()
     return {
       kind: 'signed_in',
       accountId: userId,
@@ -526,6 +516,7 @@ async function readBrowserSession(
       csrfToken,
       authMethods,
       workspaceId,
+      ...(configured && serverWorkspaceId !== null ? { reportedWorkspaceId: serverWorkspaceId } : {}),
       ...(rawShared === true ? { contentAccess: 'shared_read_only' } : {}),
     }
   } finally {
@@ -645,7 +636,7 @@ async function bootstrapAuthSessionInternal(
     // probes on signed-out browsers.
     const requestHealth = (credentials: RequestCredentials) => fetchWithBootstrapTimeout(
       fetchImpl,
-      '/health',
+      resolveWorkspaceUrl('/health'),
       {
         method: 'GET',
         credentials,
@@ -715,30 +706,7 @@ async function bootstrapAuthSessionInternal(
     const observerCursor = whoamiAnswer ? readObserverCursor(whoamiAnswer.headers) : null
     if (!isCurrent()) return authSession.peek()
 
-    const workspace = next.kind === 'signed_in' && next.workspaceId !== activeWorkspaceId.peek()
-      ? next.workspaceId : null
-    const shouldBumpEpoch = workspace !== null || (
-      next.kind === 'account_changed'
-      || (prevAccountId !== null && next.kind === 'signed_out')
-      || (next.kind === 'access_denied' && prev.kind !== 'access_denied')
-      || (next.kind === 'signed_in' && (
-        prev.kind === 'signed_out'
-        || prev.kind === 'access_denied'
-        || prev.kind === 'account_changed'
-        || prev.kind === 'unavailable'
-        || (prev.kind === 'signed_in' && (
-          prev.accountId !== next.accountId
-          || prev.role !== next.role
-          || prev.contentAccess !== next.contentAccess
-        ))
-      ))
-    )
-
-    batch(() => {
-      if (workspace !== null) activeWorkspaceId.value = workspace
-      if (shouldBumpEpoch) {
-        bumpSessionEpoch()
-      }
+    applySessionTransition(prev, next, shouldBumpEpoch => {
       if (fetchImpl === globalThis.fetch) {
         bootstrapHealthHandoff = { epoch: currentSessionEpoch(), payload: health, capturedAt: Date.now() }
       }
@@ -750,7 +718,6 @@ async function bootstrapAuthSessionInternal(
         observerCursor !== null && (prev.kind !== 'signed_in' || shouldBumpEpoch)
           ? { epoch: currentSessionEpoch(), cursor: observerCursor }
           : null
-      authSession.value = next
     })
     return next
   } catch (error) {
@@ -769,32 +736,52 @@ async function bootstrapAuthSessionInternal(
   }
 }
 
+/** Publish the account, role, workspace, token and optional stream position
+ * together. Only callers still in their starting epoch may reach this point. */
 function applySessionTransition(
-  cur: Extract<AuthSession, { readonly kind: 'signed_in' }>,
+  prev: AuthSession,
   next: AuthSession,
+  handoff?: (changed: boolean) => void,
 ): void {
-  if (next.kind === 'account_changed' || next.kind === 'signed_out' || next.kind === 'access_denied') {
-    activeCsrfToken = null
-    batch(() => {
-      bumpSessionEpoch()
-      authSession.value = next
-    })
-    return
-  }
-  if (next.kind === 'signed_in') {
-    batch(() => {
-      if (cur.role !== next.role || cur.contentAccess !== next.contentAccess) {
-        bumpSessionEpoch()
-      }
-      authSession.value = next
-    })
-  }
+  const workspace = next.kind === 'signed_in' && next.workspaceId !== activeWorkspaceId.peek()
+    ? next.workspaceId : null
+  const shouldBumpEpoch = workspace !== null || (
+    next.kind === 'account_changed'
+    || ((prev.kind === 'signed_in' || prev.kind === 'access_denied') && next.kind === 'signed_out')
+    || (next.kind === 'access_denied' && prev.kind !== 'access_denied')
+    || (next.kind === 'signed_in' && (
+      prev.kind === 'signed_out'
+      || prev.kind === 'access_denied'
+      || prev.kind === 'account_changed'
+      || prev.kind === 'unavailable'
+      || (prev.kind === 'signed_in' && (
+        prev.accountId !== next.accountId
+        || prev.reportedWorkspaceId !== next.reportedWorkspaceId
+        || prev.role !== next.role
+        || prev.contentAccess !== next.contentAccess
+      ))
+    ))
+  )
+  batch(() => {
+    if (workspace !== null) activeWorkspaceId.value = workspace
+    if (shouldBumpEpoch) bumpSessionEpoch()
+    switch (next.kind) {
+      case 'signed_out': writeAccountMarker(null); break
+      case 'signed_in':
+      case 'access_denied': writeAccountMarker(browserAccountId(next)); break
+      case 'account_changed': writeAccountMarker(next.nextAccountId); break
+      case 'probing':
+      case 'unavailable': break
+    }
+    handoff?.(shouldBumpEpoch)
+    authSession.value = next
+  })
 }
 
 /**
  * Re-reads `/auth/session` and `/api/v1/auth/whoami` to refresh an expired CSRF token
  * or detect role/account changes.
- * Returns the fresh token or null if the account changed or session expired.
+ * Returns a token only to requests that still belong to the same epoch.
  */
 export async function refreshSessionCsrf(
   fetchImpl: typeof fetch = globalThis.fetch,
@@ -802,7 +789,6 @@ export async function refreshSessionCsrf(
   const cur = authSession.peek()
   if (cur.kind !== 'signed_in') return null
   const startEpoch = currentSessionEpoch()
-  const prevWs = activeWorkspaceId.peek()
   const next = await readBrowserSession(
     fetchImpl,
     cur.authMethods,
@@ -810,15 +796,13 @@ export async function refreshSessionCsrf(
     DEFAULT_BOOTSTRAP_TIMEOUT_MS,
     () => isEpochCurrent(startEpoch),
   ).catch(() => null)
-  if (next === null) return null
-  const workspaceBumpedBySelf = activeWorkspaceId.peek() !== prevWs
-  if (!isEpochCurrent(startEpoch) && !workspaceBumpedBySelf) return null
+  if (next === null || !isEpochCurrent(startEpoch)) return null
   if (next.kind === 'unavailable') {
     authSession.value = next
     return null
   }
   applySessionTransition(cur, next)
-  return next.kind === 'signed_in' ? next.csrfToken : null
+  return isEpochCurrent(startEpoch) && next.kind === 'signed_in' ? next.csrfToken : null
 }
 
 type BrowserAccount = Extract<AuthSession, { readonly kind: 'signed_in' | 'access_denied' }>
@@ -830,7 +814,6 @@ function browserAccountId(session: BrowserAccount) {
 /** The browser is signed in as another account now, or as nobody. */
 function leaveSession(session: BrowserAccount, nextAccountId: string | null): void {
   const { authMethods } = session
-  activeCsrfToken = null
   batch(() => {
     bumpSessionEpoch()
     authSession.value = nextAccountId === null
@@ -862,7 +845,7 @@ export async function signOutDeniedSession(fetchImpl: typeof fetch = globalThis.
     const token = asNonEmptyString(body?.csrf_token)
     if (!probe.ok || !account || !token) return false
     if (account !== denied.lastAccountId) return finish(account)
-    const response = await fetchWithBootstrapTimeout(fetchImpl, '/auth/logout', {
+    const response = await fetchWithBootstrapTimeout(fetchImpl, resolveWorkspaceUrl('/auth/logout'), {
       method: 'POST', credentials: 'same-origin', redirect: 'error',
       headers: { [SESSION_CSRF_HEADER]: token },
     }, DEFAULT_BOOTSTRAP_TIMEOUT_MS)
@@ -902,7 +885,6 @@ export function reconcileSessionWhoami(
   }
 
   if (observedRole === 'unrecognised') {
-    activeCsrfToken = null
     batch(() => {
       bumpSessionEpoch()
       authSession.value = {
@@ -939,10 +921,13 @@ export function reconcileDeniedWhoami(expectedEpoch: number): void {
 export function recheckSession(fetchImpl: typeof fetch = globalThis.fetch): void {
   if (authSession.peek().kind !== 'signed_in') return
   const now = Date.now()
-  if (recheckInFlight !== null || now - lastRecheckAt < RECHECK_COOLDOWN_MS) return
-  lastRecheckAt = now
   const startEpoch = currentSessionEpoch()
-  recheckInFlight = readSessionProbe(fetchImpl, '/api/v1/auth/whoami', DEFAULT_BOOTSTRAP_TIMEOUT_MS).then((whoRes) => {
+  if (lastRecheck?.epoch === startEpoch
+    && (lastRecheck.pending || now - lastRecheck.startedAt < RECHECK_COOLDOWN_MS)) return
+  const check = { epoch: startEpoch, startedAt: now, pending: true }
+  lastRecheck = check
+  void readSessionProbe(fetchImpl, '/api/v1/auth/whoami', DEFAULT_BOOTSTRAP_TIMEOUT_MS).then((whoRes) => {
+    if (lastRecheck !== check || !isEpochCurrent(startEpoch)) return
     if (whoRes.status === 401) {
       reconcileSessionWhoami(startEpoch, null)
       return
@@ -956,11 +941,16 @@ export function recheckSession(fetchImpl: typeof fetch = globalThis.fetch): void
     if (whoBody?.principal?.kind !== 'human') return
     const principalId = asNonEmptyString(whoBody.principal.id)
     if (principalId === null) return
-    reconcileSessionWhoami(startEpoch, principalId, parseRole(whoBody.role) ?? 'unrecognised')
+    batch(() => {
+      reconcileSessionWhoami(startEpoch, principalId, parseRole(whoBody.role) ?? 'unrecognised')
+      // A role change starts an epoch whose identity this response just
+      // verified. Keep the cooldown for those views only.
+      if (authSession.peek().kind === 'signed_in') check.epoch = currentSessionEpoch()
+    })
   }).catch(() => {
     // The server could not be asked. The session stays as it is.
   }).finally(() => {
-    recheckInFlight = null
+    check.pending = false
   })
 }
 
@@ -980,7 +970,7 @@ export function installAuthLifecycleGuards(
   }
 
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== ACCOUNT_MARKER_STORAGE_KEY) return
+    if (event.key !== accountMarkerKey()) return
     const cur = authSession.peek()
     if (cur.kind !== 'signed_in' && cur.kind !== 'access_denied') return
     if (event.newValue !== browserAccountId(cur)) leaveSession(cur, event.newValue)
@@ -991,7 +981,6 @@ export function installAuthLifecycleGuards(
     const cur = authSession.peek()
     if (cur.kind !== 'signed_in') return
     const startEpoch = currentSessionEpoch()
-    const prevWs = activeWorkspaceId.peek()
     void readBrowserSession(
       fetchImpl,
       cur.authMethods,
@@ -999,8 +988,7 @@ export function installAuthLifecycleGuards(
       DEFAULT_BOOTSTRAP_TIMEOUT_MS,
       () => isEpochCurrent(startEpoch),
     ).then((next) => {
-      const workspaceBumpedBySelf = activeWorkspaceId.peek() !== prevWs
-      if (!isEpochCurrent(startEpoch) && !workspaceBumpedBySelf) return
+      if (!isEpochCurrent(startEpoch) || next.kind === 'unavailable') return
       applySessionTransition(cur, next)
     }).catch(() => { /* transient offline on tab focus */ })
   }
@@ -1018,14 +1006,13 @@ export function installAuthLifecycleGuards(
 
 export function resetAuthStateForTests(): void {
   clearBootstrapHandoffs()
-  wipeTransientSecrets()
-  lastRecheckAt = 0
-  recheckInFlight = null
+  lastRecheck = null
+  writeAccountMarker(null)
   batch(() => {
     authSession.value = { kind: 'probing' }
     sessionEpoch.value = 1
-    activeWorkspaceId.value = 'default'
-    workspaceTargets.value = Object.freeze([{ id: 'default', label: 'Default Workspace' }])
+    activeWorkspaceId.value = initialTargets[0]!.id
+    workspaceTargets.value = initialTargets
   })
   writeAccountMarker(null)
 }

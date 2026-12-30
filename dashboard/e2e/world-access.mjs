@@ -122,6 +122,60 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const account = page.locator('[data-member-id="example"]')
   await account.locator('[data-action="toggle-access"]').click()
   await describe(account, admin, 'member')
+
+  // Both pickers must ask the selected server. Hold the new identity
+  // check open while making sure no reader inherits the first role.
+  const mount = '/other-dock'
+  const probes = []
+  const unexpected = []
+  const release = Promise.withResolvers()
+  await page.route(url => url.origin === origin && url.pathname.startsWith(mount + '/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname.slice(mount.length)
+    if (request.method() !== 'GET' || request.headers()['x-masc-csrf-token']) unexpected.push(path)
+    switch (path) {
+      case '/health/ready': return route.fulfill({ json: { ready: true } })
+      case '/health':
+        probes.push(path)
+        return route.fulfill({ json: { account_mode: 'Multi_account' } })
+      case '/auth/session':
+        probes.push(path)
+        return route.fulfill({ json: { user_id: 'other', csrf_token: 'other-only' } })
+      case '/api/v1/auth/whoami':
+        probes.push(path)
+        await release.promise
+        return route.fulfill({ status: 403, body: '' })
+      default:
+        unexpected.push(path)
+        return route.fulfill({ status: 403, body: '' })
+    }
+  })
+  await visit(ROUTE.accountProfile)
+  const profile = page.getByTestId('account-profile-tab')
+  await profile.getByPlaceholder('예: 스테이징 MASC').fill('Dock')
+  await profile.getByPlaceholder('/workspace-b').fill(mount)
+  await profile.getByRole('button', { name: '작업 공간 추가' }).click()
+  const dock = profile.locator('[data-ws-row="dock"]')
+  try {
+    await Promise.all([
+      page.waitForRequest(request => on(mount + '/api/v1/auth/whoami')(new URL(request.url()))),
+      dock.getByRole('button', { name: '전환', exact: true }).click(),
+    ])
+    await profile.waitFor({ state: 'detached' })
+    assert.deepEqual(unexpected, [])
+  } finally {
+    release.resolve()
+  }
+  await gate.waitFor()
+  assert.deepEqual(new Set(probes), new Set(['/api/v1/auth/whoami', '/auth/session', '/health']))
+  await page.getByTestId('account-workspace-switcher').click()
+  const home = page.locator('[data-workspace-target="default"]')
+  await home.waitFor()
+  await capture(page, size + '-world-access-switch')
+  await home.click()
+  await dock.getByRole('button', { name: '전환', exact: true }).waitFor()
+  assert.equal(new URL(page.url()).hash, '#' + ROUTE.accountProfile)
+  assert.deepEqual(unexpected, [])
   assert.deepEqual(writes, [])
-  console.info(size, 'World access', { visits, catalog, writes, settingsOpenedSeparately: true })
+  console.info(size, 'World access', { visits, catalog, probes, writes, settingsOpenedSeparately: true })
 }

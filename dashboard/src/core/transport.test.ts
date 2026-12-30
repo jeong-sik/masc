@@ -268,13 +268,15 @@ describe('core/transport', () => {
     if (res.ok) expect(res.value.items).toEqual([1, 2, 3])
   })
 
-  it.each(['switch', 'refusal'])('drops stale in-flight responses after a workspace %s', async change => {
+  it.each(['switch', 'refusal', 'late success'])('drops stale in-flight responses after a workspace %s', async change => {
     authSession.value = makeSignedInSession()
     let resolveFetch!: (res: Response) => void
     const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
       return new Promise<Response>((resolve, reject) => {
         resolveFetch = resolve
-        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        if (change !== 'late success') {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }
       })
     })
 
@@ -282,7 +284,7 @@ describe('core/transport', () => {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
 
-    if (change === 'refusal') {
+    if (change !== 'switch') {
       const checked: string[] = []
       await apiGet('/api/v1/dashboard/logs', { fetchImpl: async input => {
         checked.push(String(input))
@@ -294,9 +296,13 @@ describe('core/transport', () => {
       bumpSessionEpoch()
     }
     expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
-    resolveFetch(jsonResponse({ stale: true }))
-
     const res = await pending
+    if (change === 'late success') {
+      const stale = jsonResponse({ stale: true })
+      resolveFetch(stale)
+      await Promise.resolve()
+      expect(stale.bodyUsed).toBe(false)
+    }
     expect(res.ok).toBe(false)
     if (!res.ok) {
       expect(res.error.kind).toBe('epoch_stale')

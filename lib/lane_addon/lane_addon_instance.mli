@@ -69,10 +69,21 @@ type host_issue =
     take precedence in this projection. A detail is the failure's own text and
     may be blank. This diagnostic grants no execution or result authority. *)
 
+type model_attempt = {
+  job : string;
+  (** The lane key the host actually resolved for this declaration and output. *)
+  http_429_observed : bool;
+  (** A response in this attempt's own generation walk had status 429.
+      False also covers a missing response. This neither sets a retry
+      time nor says that every provider refused the request. *)
+}
+
 type exact_wait = {
   request_id : string;
   output : string;
   reason : Lane_addon_exact.not_final;
+  model_attempt : model_attempt option;
+  (** Absent when this pass never reached lane resolution. *)
 }
 (** An original exact request waiting at the last host cycle. This is an
     observation, never authority to retry or declare its result. *)

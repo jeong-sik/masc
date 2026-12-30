@@ -582,7 +582,12 @@ export interface LaneAddonInstanceRow {
     readonly cycles?: number
     readonly can_retry_binding?: boolean
     readonly waiting_complete?: boolean
-    readonly waiting?: readonly { readonly request_id: string; readonly reason: Record<string, unknown> }[]
+    readonly waiting?: readonly {
+      readonly request_id: string
+      readonly reason: Record<string, unknown>
+      /** This attempt only. Absent on earlier servers and before lane resolution. */
+      readonly model?: { readonly job: string; readonly http_429_observed: boolean }
+    }[]
     readonly issue?: Record<string, unknown> | null
   }
 }

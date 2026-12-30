@@ -367,10 +367,10 @@ export function workshopRuns(instance: string, rows: readonly Json[], host?: Lan
     if (!request) return run
     const match = waits.get(request.id)
     if (!match) return run
-    const { label, until } = match
+    const { label, until, job, onNextEvent } = match
     const { deadline } = request
     const atRisk = until !== null && deadline !== null && until >= deadline
-    return { ...run, progress: { ...run.progress, modelWait: { label, until, deadline, atRisk } } }
+    return { ...run, progress: { ...run.progress, modelWait: { label, until, deadline, atRisk, job, onNextEvent } } }
   })
 }
 

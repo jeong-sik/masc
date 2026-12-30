@@ -1,10 +1,15 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { html } from '../../lib/html'
 import { AddonHostStatus } from './addon-host-status'
 import type { LaneAddonInstanceRow } from './types'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  resetAuthStateForTests()
+})
 
 const worker: LaneAddonInstanceRow = {
   instance_id: 'plugin', addon_id: 'diagrams', title: 'Diagrams', revision: 'a', incarnation: 'plugin',
@@ -111,6 +116,54 @@ it('keeps retry times attached to their own requests as the host updates', () =>
   expect(group('b').open).toBe(true)
   expect(group('b').querySelector<HTMLTimeElement>('summary time')?.dateTime).toBe(new Date((first + 120) * 1000).toISOString())
   expect(screen.queryByText('a')).toBeNull()
+})
+
+it('only names the rate limit and model job of the current installation and attempt', () => {
+  const refresh = vi.fn()
+  authSession.value = makeSignedInSession()
+  const entry = {
+    ...worker,
+    configuration: { id: 'installed', revision: 'b' },
+    package: { exact_outputs: { author: {}, grade: {} } },
+  }
+  const reason = { reason: 'provider_unavailable', detail: 'private diagnostic with HTTP 429', until: 2_000_000_000 }
+  const draw = (model?: unknown, override: Partial<LaneAddonInstanceRow> = {}) => html`
+    <${AddonHostStatus} instance=${{ ...entry, ...override, host_requests: {
+      waiting: [{ request_id: 'original', reason, model }],
+    } }} refresh=${refresh} />`
+  const actual = { job: 'installed/grade', http_429_observed: true }
+  const view = render(draw(actual))
+  const expand = () => {
+    const group = screen.getByText('original').closest('details')!
+    if (!group.open) fireEvent.click(group.querySelector('summary')!)
+    return within(group)
+  }
+  const detail = expand()
+  expect(detail.getByRole('link').getAttribute('href')).toBe('#/models?job=installed%2Fgrade')
+  expect(detail.getByText(/HTTP 429/)).toBeTruthy()
+  expect(detail.getByText(/재시도 시각은 정해지지 않았습니다/)).toBeTruthy()
+  expect(view.container.querySelector('time')).toBeNull()
+  expect(view.container.textContent).not.toContain('private diagnostic')
+  fireEvent.click(screen.getByRole('button', { name: '요청 상태 다시 불러오기' }))
+  expect(refresh).toHaveBeenCalledOnce()
+
+  // A later pass can still have the same request id, but only its own response counts.
+  view.rerender(draw({ job: 'installed/author', http_429_observed: false }))
+  expect(expand().getByRole('link').getAttribute('href')).toBe('#/models?job=installed%2Fauthor')
+  expect(screen.queryByText(/HTTP 429/)).toBeNull()
+  for (const model of [undefined, { ...actual, job: 'other/grade' }, { ...actual, job: 'installed/missing' }]) {
+    view.rerender(draw(model))
+    expect(expand().queryByRole('link')).toBeNull()
+    expect(screen.queryByText(/HTTP 429/)).toBeNull()
+  }
+  view.rerender(draw(actual, { runtime_presence: 'retained' }))
+  expect(expand().queryByRole('link')).toBeNull()
+  expect(screen.queryByText(/다음 요청 처리/)).toBeNull()
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  view.rerender(draw(actual))
+  expect(expand().queryByRole('link')).toBeNull()
+  expect(screen.getByText('installed/grade')).toBeTruthy()
+  expect(refresh).toHaveBeenCalledOnce()
 })
 
 it('separates a delivery failure from account waits and keeps request numbers in details', () => {

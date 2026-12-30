@@ -1,4 +1,5 @@
 import { isRecord } from '../../lib/type-guards'
+import { configurationOf } from './addon-rack'
 import { isServingWorker, type LaneAddonInstanceRow } from './types'
 
 /** The host and the workshop both use Unix seconds. Never infer a deadline
@@ -7,14 +8,14 @@ function seconds(value: unknown): number | null {
   return typeof value === 'number' && value > 0 && Number.isFinite(new Date(value * 1000).getTime()) ? value : null
 }
 
-function modelReason(value: unknown) {
+function modelReason(value: unknown, rateLimited: boolean) {
   switch (value) {
     case 'lane_unconfigured': return '모델 연결 미설정'
     case 'lane_off': return '모델 연결 꺼짐'
     case 'no_admitted_slots': return '사용할 수 있는 모델 연결 없음'
     case 'lane_registry_unavailable': return '모델 연결 목록 확인 필요'
-    case 'every_slot_held': return '모든 모델 연결 대기'
-    case 'provider_unavailable': return '모델 연결 대기'
+    case 'every_slot_held': return '호출 가능한 모델 대기'
+    case 'provider_unavailable': return rateLimited ? '모델 요청 한도 초과 응답(HTTP 429)' : '모델 연결 대기'
     case 'provider_auth_refused': return '계정 인증 확인 필요'
     case 'provider_configuration_refused': return '모델 설정 확인 필요'
     case 'attempt_in_progress': return '기존 요청 처리 중'
@@ -22,7 +23,12 @@ function modelReason(value: unknown) {
   }
 }
 
-export interface HostWait {
+interface ModelObservation {
+  readonly job: string | null
+  readonly onNextEvent: boolean
+}
+
+export interface HostWait extends ModelObservation {
   readonly id: string | null
   readonly label: string
   readonly model: boolean
@@ -32,14 +38,25 @@ export interface HostWait {
 export function hostWaits(instance: LaneAddonInstanceRow): HostWait[] {
   const waiting: unknown = instance.host_requests?.waiting
   if (!Array.isArray(waiting)) return []
+  const owner = configurationOf(instance)
+  const prefix = owner?.id.trim() && owner.revision.trim() ? owner.id + '/' : null
+  const outputs = instance.package?.exact_outputs
   return waiting.filter(isRecord).map(item => {
     const reason = isRecord(item.reason) ? item.reason : null
-    const model = modelReason(reason?.reason)
+    const attempt = isRecord(item.model) ? item.model : null
+    // A provider may quote the caller's input in its detail. Never inspect it
+    // for a status, a deadline or the name of the job to open.
+    const name = attempt?.job
+    const job = typeof name === 'string' && prefix !== null && name.startsWith(prefix)
+      && isRecord(outputs) && Object.hasOwn(outputs, name.slice(prefix.length))
+      && isRecord(outputs[name.slice(prefix.length)]) ? name : null
+    const model = modelReason(reason?.reason, job !== null && attempt?.http_429_observed === true)
     const label = model ?? (reason?.reason === 'awaiting_operator' ? '사용자 응답 대기'
       : reason?.reason === 'source_unavailable' ? '입력 자료 확인 필요' : '처리 대기')
     return {
       id: typeof item.request_id === 'string' && item.request_id.trim() ? item.request_id : null,
-      label, model: model !== null,
+      label, model: model !== null, job: model === null ? null : job,
+      onNextEvent: reason?.reason === 'provider_unavailable',
       until: reason?.reason === 'every_slot_held' ? seconds(reason.until) : null,
     }
   })
@@ -50,7 +67,7 @@ export function hostRequest(value: unknown) {
   return { id: value.request_id, deadline: seconds(value.deadline) }
 }
 
-export interface ModelWait {
+export interface ModelWait extends ModelObservation {
   readonly label: string
   readonly until: number | null
   readonly deadline: number | null

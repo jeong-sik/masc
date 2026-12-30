@@ -446,6 +446,56 @@ describe('Patchbay course', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('finds actual cables in the chosen exercises without counting a planned model call or changing a draft', () => {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const page = mount()
+    const click = (name: RegExp) => fireEvent.click(page.getByRole('button', { name }))
+    click(/업무별 실습/)
+    const selected = ['01', '55', '64']
+    for (const id of selected) {
+      fireEvent.change(page.getByTestId('recipe-search'), { target: { value: id } })
+      fireEvent.click(page.getByRole('checkbox', { name: new RegExp('^' + id + ' .* 비교$') }))
+    }
+    click(/모듈 비교/)
+    click(/기본 배선에 쓰인 기능 보기/)
+    const inventory = within(page.getByRole('region', { name: '기본 배선 집계' }))
+    const choose = (value: string) => fireEvent.change(inventory.getByRole('combobox'), { target: { value } })
+    const links = () => inventory.queryAllByRole('link').map(a => a.getAttribute('href'))
+    const path = (id: string) => '#' + patchbayCoursePath(id)
+    // Count the physical cables in the documents, including the Switch inlet.
+    const total = selected.reduce((sum, id) => {
+      const task = activity(recipes.find(recipe => recipe.id === id)!)
+      if (!task.ok) throw new Error(task.reason)
+      const cables = parse(task.built.patch.toml).cables
+      if (!Array.isArray(cables)) throw new Error('No serialized cables')
+      return sum + cables.length
+    }, 0)
+    const counts = () => page.getByRole('region', { name: '기본 배선 집계' }).querySelector<HTMLElement>('[data-cables]')!.dataset
+    expect(counts()).toMatchObject({ jobs: '3', cables: String(total) })
+    expect(links()).toEqual([path('55')])
+    choose('idle')
+    expect(links()).toEqual([path('01')])
+    choose('goal')
+    expect(links()).toEqual([path('01'), path('55')])
+    choose('CARRY')
+    expect(links()).toEqual([])
+    choose('NOW')
+    expect(links()).toEqual(selected.map(path))
+    choose('fusion')
+    expect(inventory.queryByRole('group', { name: '배선에 쓰인 업무' })).toBeNull()
+    fireEvent.click(inventory.getByText(/업무 설계에 Fusion 포함/))
+    expect(links()).toEqual([path('64')])
+    expect(inventory.getByRole('link').getAttribute('target')).toBe('_blank')
+    choose('switch')
+    click(/^55 .* 선택 해제/)
+    expect(links()).toEqual([])
+    expect(counts().jobs).toBe('2')
+    click(/선택 해제하고 전체/)
+    expect(links()).toContain(path('55'))
+    expect(counts().jobs).toBe(String(recipes.length))
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('selects or releases only the matching jobs, including a partial selection, and never loses a hidden job', () => {
     const page = mount()
     const click = (name: RegExp) => fireEvent.click(page.getByRole('button', { name }))

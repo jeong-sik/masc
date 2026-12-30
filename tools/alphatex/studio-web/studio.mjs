@@ -428,7 +428,17 @@ export function mountStudio(host, bridge) {
       return bridge.command({ op: 'record-diagnostic', event, outcome, reason })
     }).catch(() => {})
   }
-  const pointed = contextMenu(host.querySelector('.music-studio'), { arrange: () => openRangeMenu(selectedTrack) })
+  const pointed = contextMenu(host.querySelector('.music-studio'), {
+    arrange: () => openRangeMenu(selectedTrack),
+    // The cursor moves on past a fret that goes in. What was chosen is about the place before that.
+    settle(control) {
+      const at = picked.length ? null : insertionPoint()
+      if (!notation.keepTyped() || !control) return false
+      if (control === ui.insert) return true
+      if (at) placeEntry(at.tick, at.pitch, at.velocity, at.string)
+      return false
+    },
+  })
   const stopObservingGestures = observeStudioGestures(host, event =>
     diagnostic(event, 'unsupported', 'not_implemented'))
   async function saveProject(command) {

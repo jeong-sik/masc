@@ -398,6 +398,33 @@ it('changes the note under a right click, or all picked notes when it is one of 
   expect((await saved()).notes).toEqual({ Lead: [[0, 64, 960], [480, 68, 960], [960, 71, 960]] })
 })
 
+it('leaves a fret that is being typed alone until something is chosen from the menu', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 67)])])
+  const paper = field('paper'), ask = (key, target = paper) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  const head = () => host.querySelector('[data-el=paper] [data-note-id=a] rect')
+  press(host, 'a')
+  ask('5')
+  rightClick(head())
+  ask('Escape', document.activeElement)
+  expect([document.activeElement, field('undo').disabled]).toEqual([paper, true])
+  rightClick(head())
+  entry(host, '길게').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 69, 960]] })
+})
+
+it('deletes the bar in which a fret was being typed, not the one that the cursor goes on to', async () => {
+  const { host, field, bar, saved } = await studio([lead([note('b', 1920, 67)])])
+  bar(1)
+  // A whole note takes the cursor to the next bar.
+  host.querySelector('[data-tool=palette] button').click()
+  field('paper').dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true, cancelable: true }))
+  // The key for a menu.
+  field('paper').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  entry(host, '마디 삭제').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 67, 480]] })
+})
+
 it('pastes into the bar and the track under a right click while the song stays where it is', async () => {
   const move = vi.fn()
   const { host, field, bar, saved } = await studio([lead([note('a', 0, 64)]), second([])], {

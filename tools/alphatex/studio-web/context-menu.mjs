@@ -77,7 +77,8 @@ function press(control) {
   control.querySelector(':scope > div :is(input,select,textarea,button)')?.focus()
 }
 
-// `run` has what no button of the Studio does.
+// `run` has what no button of the Studio does. `run.settle` ends what waited while the menu was
+// open. With the button that was chosen, it says whether that did all there was to do.
 export function contextMenu(root, run) {
   const menu = document.createElement('div')
   menu.className = 'ms-context-menu'
@@ -93,6 +94,7 @@ export function contextMenu(root, run) {
     menu.hidden = true
     menu.replaceChildren()
     if (back) from?.focus({ preventScroll: true })
+    else run.settle()
   }
   function draw(kind, place, hears) {
     const find = at => place?.querySelector(at) ?? root.querySelector(at)
@@ -112,6 +114,7 @@ export function contextMenu(root, run) {
       }
       el.onclick = () => {
         close(true)
+        if (run.settle(control)) return
         // The song can have changed while the menu was open.
         if (own) run[own]()
         else if (isThere(at) && !control.disabled) press(control)

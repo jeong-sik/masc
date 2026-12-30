@@ -121,6 +121,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, seen: surface.seen, show: surface.show, stringOf: surface.stringOf, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
+  return { draw, position, seen: surface.seen, show: surface.show, stringOf: surface.stringOf, keepTyped: surface.keepTyped, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
     destroy() { releaseBelow(); scales.close(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

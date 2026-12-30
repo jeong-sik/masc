@@ -302,6 +302,14 @@ export function scoreSurface(host, actions) {
     document.elementsFromPoint(clientX, clientY).map(el => el.closest('[data-note-id]')).find(Boolean)
   const notesOf = head => head.dataset.part === 'slash'
     ? page.compact.groups.get(Number(head.dataset.onset)) : [noteById(state.track.notes, head.dataset.noteId)]
+  function isTypedAt(head, grip, at) {
+    const note = lead()
+    if (head) return !!note && notesOf(head).some(({ id }) => id === note.id)
+    if (note) return !!grip
+    if (!at || at.margin || at.part === 'ruler' || at.tick !== typed.tick) return false
+    // A fret can be typed at a place that was picked in the staff, by its pitch.
+    return !!page.compact || (at.string ? at.string === typed.string : [cursor().pitch, typed.pitch].includes(at.pitch))
+  }
   // What was clicked is in view already.
   function pickHead(notes, bar) {
     const before = pointing
@@ -423,10 +431,12 @@ export function scoreSurface(host, actions) {
   })
   on('contextmenu', e => {
     if (!state || state.busy) return
+    const grip = e.target.closest('[data-grip]'), head = grip ? headBelow(e) : e.target.closest('[data-note-id]'), at = point(e)
+    // What is being typed waits while the menu is about its own place.
+    if (typed && !typed.invalid && (isMenuKey(e) || isTypedAt(head, grip, at))) return actions.menu(e)
     keepTyped()
     cancel()
     if (isMenuKey(e)) return actions.menu(e)
-    const grip = e.target.closest('[data-grip]'), head = grip ? headBelow(e) : e.target.closest('[data-note-id]'), at = point(e)
     if (!head && !at) return
     // What the pointer is on is in view already.
     pointing = true
@@ -436,8 +446,8 @@ export function scoreSurface(host, actions) {
         : at.margin || at.part === 'ruler' ? { tick: at.bar.startTick } : placeAt(at))
     } finally { pointing = false }
   })
-  on('blur', () => {
-    if (!drawing) return
+  on('blur', e => {
+    if (!drawing || e.relatedTarget?.closest('[role=menu]')) return
     keepTyped()
     cancel()
   })
@@ -476,13 +486,14 @@ export function scoreSurface(host, actions) {
     showEntry(typed)
     actions.preview(typed)
   }
-  // What was typed goes in as the musician moves on, however that is. Escape and Backspace drop it.
+  // What was typed goes in as the musician moves on, however that is. Says whether there was any. Escape and Backspace drop it.
   // The page stays where it is, because the pointer can be on its way to another place.
   function keepTyped() {
-    if (!typed || typed.invalid || drag || state.busy || !state.writable) return
+    if (!typed || typed.invalid || drag || state.busy || !state.writable) return false
     const before = pointing
     pointing = true
     try { enter() } finally { pointing = before }
+    return true
   }
   function enter() {
     if (!state.writable || typed?.invalid) return
@@ -613,7 +624,7 @@ export function scoreSurface(host, actions) {
     return host.hidden ? undefined : page?.fingers.get(id)?.string
   }
   return {
-    draw, position, seen, show, stringOf, dragging: () => !!drag,
+    draw, position, seen, show, stringOf, keepTyped, dragging: () => !!drag,
     destroy() {
       if (drawing) cancel()
       stopWatchingWidth()

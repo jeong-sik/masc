@@ -63,6 +63,7 @@ let make_telemetry ?timings ?request_latency_ms ?ttfrc_ms ?prefill_ms ()
   ; canonical_model_id = None
   ; reported_model = None
   ; reported_token_usage = None
+  ; invalid_cache_partition = false
   ; reported_cache_usage = None
   ; reasoning_source = None
   ; reasoning_prefix = None
@@ -533,6 +534,25 @@ let test_invalid_ollama_rate () =
     ; {|"eval_count":4,"eval_duration":1000,"eval_duration":2000|} ]
 ;;
 
+let test_invalid_chat_cache_partition () =
+  let check label usage expected =
+    let body =
+      {|{"id":"c","model":"m","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":|}
+      ^ usage ^ "}" in
+    let response =
+      match Llm_provider.Backend_openai_parse.parse_openai_response_result body with
+      | Ok response -> response
+      | Error _ -> Alcotest.fail "expected a parsed OpenAI response"
+    in
+    let sample = DOB.sample_of_response ~provider_id:"p" ~model_id:"m" ~status:DOB.Success response in
+    Alcotest.(check (option bool)) label expected sample.cache_hit
+  in
+  check "invalid input" {|{"prompt_tokens":-1,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1}}|} None;
+  check "invalid write" {|{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":-1}}|} None;
+  check "omitted write" {|{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1}}|} (Some true);
+  check "zero read and write" {|{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}|} (Some false)
+;;
+
 let test_chat_timing_evidence () =
   let open Llm_provider in
   let check fields expected =
@@ -697,6 +717,7 @@ let () =
     ; ( "provider timing"
       , [ Alcotest.test_case "Ollama rate basis" `Quick test_ollama_rate_source
         ; Alcotest.test_case "invalid Ollama rate" `Quick test_invalid_ollama_rate
+        ; Alcotest.test_case "OpenAI malformed cache counts remain unmeasured" `Quick test_invalid_chat_cache_partition
         ; Alcotest.test_case "OpenAI timed counts and rate evidence" `Quick test_chat_timing_evidence
         ] )
     ; ( "signal values"

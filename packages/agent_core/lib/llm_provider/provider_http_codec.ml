@@ -298,6 +298,11 @@ module Cache_usage = struct
     resolve ?input_tokens ?cache_n Openai_chat (chat_fields usage)
   ;;
 
+  let chat_invalid_partition usage =
+    let fields = chat_fields usage in
+    aliases usage "prompt_tokens" "input_tokens" = Invalid || fields.creation = Invalid
+  ;;
+
   let responses usage = resolve Openai_responses (responses_fields usage)
 
   (* A missing lifetime contributes no allocated tokens. A rejected one
@@ -723,11 +728,22 @@ module Token_usage = struct
       iter events
   ;;
 
+  let invalid_cache_partition codec observed =
+    let write = match codec with
+      | Anthropic_messages -> Cache_usage.total_creation observed.cache
+      | Openai_chat | Glm_chat | Openai_responses | Gemini_generate_content | Ollama_chat ->
+        observed.cache.creation
+    in
+    observed.input = Invalid || write = Invalid
+  ;;
+
   let prefill_cache_hit observed response =
     match Types.cache_hit response with
     | Some _ as hit -> hit
     | None
       when Option.is_none response.usage && observed.cache.read = Absent
+           && Option.fold ~none:true ~some:(fun (t : Types.inference_telemetry) ->
+                not t.invalid_cache_partition) response.telemetry
            && observed.input = Absent
            && Option.is_none (Types.reported_tokens response).reported_input_tokens ->
       (* Native timing-only frames describe actual prefill activity even
@@ -785,6 +801,7 @@ module Token_usage = struct
     in
     { response with usage; telemetry =
         Some { base with timings; reported_token_usage = Some reported_token_usage
+                       ; invalid_cache_partition = invalid_cache_partition codec observed
                        ; reasoning_tokens = value observed.reasoning; reported_cache_usage } }
   ;;
 

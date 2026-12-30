@@ -1435,6 +1435,8 @@ type inference_telemetry =
   ; canonical_model_id : string option
   ; reported_model : reported_model option [@default None]
   ; reported_token_usage : reported_token_usage option [@default None]
+  ; invalid_cache_partition : bool [@default false]
+    (** An explicitly malformed provider input or cache write count. *)
   ; reported_cache_usage : reported_cache_usage option [@default None]
   ; reported_gateway_spend : reported_gateway_spend option [@default None]
   ; reasoning_source : Reasoning_source.t option
@@ -1473,6 +1475,7 @@ let default_inference_telemetry : inference_telemetry =
   ; canonical_model_id = None
   ; reported_model = None
   ; reported_token_usage = None
+  ; invalid_cache_partition = false
   ; reported_cache_usage = None
   ; reported_gateway_spend = None
   ; reasoning_source = None
@@ -1639,6 +1642,7 @@ let cache_hit (response : api_response) =
   let input = observation.reported_input_tokens in
   let count =
     match response.telemetry with
+    | Some { invalid_cache_partition = true; _ } -> None
     | Some { reported_cache_usage = Some reported; _ } ->
       (* A wire count alone can establish that the provider reported a
          read or a miss. A measured denominator also constrains it. Never
@@ -1647,7 +1651,8 @@ let cache_hit (response : api_response) =
       let write = reported.cache_creation_input_tokens in
       (match input with
        | Some input -> bounded_cache_read ~input ~read ~write
-       | None -> read)
+       | None ->
+         (match write with Some n when n < 0 -> None | Some _ | None -> read))
     | Some _ | None ->
       let read =
         match response.telemetry with

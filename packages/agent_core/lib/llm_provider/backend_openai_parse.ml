@@ -642,6 +642,13 @@ let parse_openai_response_result_json_raw
     in
     let model = Cli_common_json.member_str "model" json in
     let delta_usage = delta_usage_of_openai_json json in
+    let telemetry =
+      match member "usage" json with
+      | `Null -> telemetry
+      | usage ->
+        { telemetry with invalid_cache_partition =
+            Provider_http_codec.Cache_usage.chat_invalid_partition usage }
+    in
     let cache_creation_input_tokens =
       Option.bind delta_usage (fun (u : Types.delta_usage) ->
         u.cache_creation_input_tokens)

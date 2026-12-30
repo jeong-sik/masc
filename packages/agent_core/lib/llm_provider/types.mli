@@ -909,6 +909,8 @@ type inference_telemetry =
     (** Present on decoded HTTP exchanges, even when neither count was
         reported. Typed transports can supply a complete [api_usage] directly.
         Absent on older telemetry. *)
+  ; invalid_cache_partition : bool [@default false]
+    (** An explicitly malformed provider input or cache write count. *)
   ; reported_cache_usage : reported_cache_usage option [@default None]
     (** Captured by the raw response parser before [api_usage] normalizes
         absent cache token fields to [0]. [None] means no parser capture exists;

@@ -44,8 +44,9 @@ permissions: {}
 #
 # The group is per PR (never repository-wide), so another PR's final approval
 # is never replaced. "closed" keeps its own per-PR group: it is the only path
-# that starts the main build for a merged PR and must not be cancelled by a
-# later review event, of that PR or of a stack sibling.
+# that deletes the branch and closes the linked issues of a PR that GitHub
+# merged by itself, and must not be cancelled by a later review event, of that
+# PR or of a stack sibling.
 #
 # The layers of a native stack share one group. The worker resolves any
 # layer's request to the stack's top pull request and reads the whole stack

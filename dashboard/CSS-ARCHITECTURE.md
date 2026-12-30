@@ -136,7 +136,8 @@ one browser with local fixtures. Add `-f dashboard_journeys='design design-flow'
 to walk only the screens that you changed. [The browser scenario](e2e/theme-gallery.mjs)
 lists the names, and the job shows the ones it was given. Without names it walks
 all of them and opens every page in every theme, which a change to a theme, the
-shared styles or the shell needs. Chromium is the default. Add
+shared styles or the shell needs. Main walks all of them once a day in Chromium
+and WebKit, so a change to one screen needs only that screen. Chromium is the default. Add
 `-f dashboard_browser=firefox` or `-f dashboard_browser=webkit` on Ubuntu.
 Use `-f dashboard_browser=webkit-macos` for the same WebKit scenarios on
 a GitHub-hosted macOS runner. Chromium and WebKit run headless. Each WebKit job has

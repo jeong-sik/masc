@@ -52,6 +52,15 @@ on:
         description: Exec shim targets only. Also write its license notice archive as the release build does (the candidate's build-shim.sh must accept --notices)
         type: boolean
         default: false
+  # main-scheduled-checks.yml walks every screen of main once a day.
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      dashboard_browser:
+        type: string
+        required: true
 
 permissions:
   contents: read

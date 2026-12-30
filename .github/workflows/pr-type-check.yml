@@ -233,6 +233,7 @@ jobs:
       run_alphatex: >-
         ${{ steps.filter.outputs.alphatex == 'true' &&
             (steps.share.outcome != 'success' || steps.share.outputs.alphatex_elsewhere != 'true') }}
+      alphatex_native: ${{ steps.filter.outputs.alphatex_native }}
       design_engine: ${{ steps.filter.outputs.design_engine }}
       design_engine_elsewhere: ${{ steps.share.outcome == 'success' && steps.share.outputs.design_engine_elsewhere == 'true' }}
       graphql_schema: ${{ steps.filter.outputs.graphql_schema }}
@@ -322,6 +323,7 @@ jobs:
             echo "radio_programs=true" >> "$GITHUB_OUTPUT"
             # Alphatex has its own full manual dispatch.
             echo "alphatex=false" >> "$GITHUB_OUTPUT"
+            echo "alphatex_native=false" >> "$GITHUB_OUTPUT"
             # Design Studio engine has its own manual dispatch input in pr-check.yml.
             echo "design_engine=false" >> "$GITHUB_OUTPUT"
             # The Hive check groups its result under the pull request number
@@ -398,6 +400,7 @@ jobs:
               "radio_web=\(.radio_web|flag)",
               "radio_programs=\(.radio_programs|flag)",
               "alphatex=\(.alphatex|flag)",
+              "alphatex_native=\(.alphatex_native|flag)",
               "design_engine=\(.design_engine|flag)",
               "graphql_schema=\(.graphql_schema|flag)",
               "binary_free=\(.binary_free|flag)",
@@ -609,6 +612,11 @@ jobs:
         timeout-minutes: 2
         env:
           PROVEN_EMPTY: ${{ steps.probe.outcome == 'success' && steps.probe.outputs.empty == 'true' }}
+          # Every suite runs on main at set times, so a wide selection keeps to
+          # the suites the pull request edits. Nothing runs a release branch.
+          INTO_MAIN: >-
+            ${{ (github.event.pull_request.stack.base.ref || github.base_ref) == 'main'
+                && !startsWith(github.head_ref, 'release/') }}
           SOURCE_OUTCOME: ${{ steps.source.outcome }}
         shell: bash
         run: |
@@ -618,7 +626,9 @@ jobs:
             suites=""
           else
             test "$SOURCE_OUTCOME" = success
-            suites="$(python3 scripts/ci/pr_targeted_suites.py < "$RUNNER_TEMP/pr-paths")"
+            into_main=()
+            if [[ "$INTO_MAIN" == true ]]; then into_main=(--into-main); fi
+            suites="$(python3 scripts/ci/pr_targeted_suites.py "${into_main[@]}" < "$RUNNER_TEMP/pr-paths")"
           fi
           printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
 
@@ -703,14 +713,12 @@ jobs:
           fi
 
   alphatex-native:
-    # Only stack events always include Swift. Match the full job name in
-    # pr_first_run.py so an ordinary web-only run cannot cover a stack.
-    name: ${{ github.event.pull_request.stack.number && 'alphatex-stack' || 'alphatex-native' }}
+    # pr_first_run.py matches this name.
     needs: changes
     if: needs.changes.outputs.opening_run == '' && needs.changes.outputs.run_alphatex == 'true'
     uses: ./.github/workflows/alphatex-native.yml
     with:
-      since: ${{ needs.changes.outputs.suite_since }}
+      native: ${{ needs.changes.outputs.alphatex_native == 'true' }}
 
   binary-free:
     needs: changes
@@ -959,9 +967,11 @@ jobs:
         id: verify
         shell: bash
         # A pull request into main proves what it changes and what builds on
-        # that. A release, a manual run and a change to the verifier, its tests
-        # or this selection prove all suites: 11 minutes at the median and 13
-        # at most on 2026-12-27, with 136 suites.
+        # that. A release, a manual run and a change to the verifier prove all
+        # suites: 11 minutes at the median and 13 at most on 2026-12-27, with
+        # 136 suites. A change to the verifier's tests or to this selection
+        # runs this job with those tests and proves no suite by itself: main has
+        # proved these proofs.
         timeout-minutes: 30
         env:
           MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.rocq_composition && '--composition' || '--json' }}

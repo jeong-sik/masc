@@ -13,7 +13,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dune_deps import Sexp, atoms, fields, included_forms
 from pr_source_changes import NAMED_BUILD_INPUTS, NOT_BUILD_INPUTS, is_source
-from pr_targeted_suites import select_suites
+from pr_targeted_suites import WIDEST_SELECTION, select_suites
 from targeted_suites import declared_runtest_aliases, literal_target, root_shard_targets, workflow_setup
 
 # What only copies or hashes a file: no contents of the file can stop it.
@@ -492,6 +492,33 @@ let _ = {tag|Keeper_invocation_contract|tag}
         self.assertIn("proofs/trpg_rules/trpg_rules_laws.ml", warning)
         self.assertNotIn("lib/unused.ml", warning)
         self.assertNotIn("README.md", warning)
+
+    def test_a_wide_change_into_main_runs_only_its_own_suites(self) -> None:
+        def printed(users: int, *flags: str) -> set[str]:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                tests = root / "test"
+                tests.mkdir()
+                sources = {f"test_user_{n}": "let _ = Runtime_claude_code.value" for n in range(users)}
+                sources |= {"test_edited": "let () = ()", "test_unrelated": "let () = ()",
+                            "test_verifier_official_client": "let () = ()"}
+                (tests / "dune").write_text(f"(tests (names {' '.join(sources)}))\n", encoding="utf-8")
+                for name, source in sources.items():
+                    (tests / f"{name}.ml").write_text(source, encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "pr_targeted_suites.py"),
+                     "--repo-root", directory, *flags],
+                    input="lib/runtime_claude_code.ml\0test/test_edited.ml\0",
+                    env={**os.environ, "GITHUB_STEP_SUMMARY": ""}, capture_output=True, text=True, check=True)
+                return set(result.stdout.strip().split(","))
+
+        # The second of its own is declared for the changed module.
+        own = {"test_edited", "test_verifier_official_client"}
+        users = {f"test_user_{n}" for n in range(WIDEST_SELECTION)}
+        self.assertEqual(printed(WIDEST_SELECTION, "--into-main"), own)
+        self.assertEqual(printed(WIDEST_SELECTION), own | users)
+        few = WIDEST_SELECTION - len(own)
+        self.assertEqual(printed(few, "--into-main"), own | {f"test_user_{n}" for n in range(few)})
 
     def test_selects_one_and_two_hop_callers_for_uncovered_modules(self):
         with tempfile.TemporaryDirectory() as directory:

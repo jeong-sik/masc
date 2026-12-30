@@ -689,7 +689,6 @@ class Sweeping(unittest.TestCase):
                     with patch.dict(os.environ, env, clear=True), \
                          patch.object(auto_mod.sys, 'argv', ['auto-merge', '--hand-off-now']), \
                          patch.object(auto_mod, 'submit', return_value={'status': 'merged'}) as submit, \
-                         patch.object(auto_mod, 'wake_main_build', return_value={}), \
                          patch.object(auto_mod, 'delete_merged_heads', return_value={}), \
                          patch.object(auto_mod, 'close_linked_issues', return_value={}), \
                          redirect_stdout(worker_out), redirect_stderr(worker_err):

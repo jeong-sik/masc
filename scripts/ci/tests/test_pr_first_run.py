@@ -101,19 +101,22 @@ class FirstRunTests(unittest.TestCase):
         pending = [job("in_progress", None, name="changes")]
         self.assertIsNone(coverage([run(7)], 8, [marker, done], selections=pending)["binary_free"])
 
-    def test_only_a_real_full_stack_job_can_cover_the_alphatex_tests(self) -> None:
+    def test_only_the_jobs_of_both_systems_can_cover_the_alphatex_tests(self) -> None:
         caller = job(name=f"targeted-ocaml {SINCE}", conclusion="skipped")
-        name = "alphatex-stack / Compile and run the alphatex native harnesses"
-        linux = job(name="alphatex-stack / Run the alphatex harnesses on Linux")
+        name = "alphatex-native / Compile and run the alphatex native harnesses"
+        linux = job(name="alphatex-native / Run the alphatex harnesses on Linux")
+        # A change that builds no native program skips the Linux job.
+        without_native = job(name=linux["name"], conclusion="skipped")
         for state in ("queued", "in_progress", "completed"):
             with self.subTest(state=state):
                 native = job(state, "success" if state == "completed" else None, name=name)
-                result = coverage([run(8), run(7)], 7, [caller, native, linux], peer=8)
-                self.assertEqual(result, expected(alphatex=run(8)["html_url"]))
+                for other in (linux, without_native):
+                    result = coverage([run(8), run(7)], 7, [caller, native, other], peer=8)
+                    self.assertEqual(result, expected(alphatex=run(8)["html_url"]))
 
         full = job(name=name)
-        browser = job(name="alphatex-native / Compile and run the alphatex native harnesses")
-        for jobs in ([caller, browser], [caller, job(name="alphatex-stack", conclusion="skipped")],
+        for jobs in ([caller, job(name="alphatex-native", conclusion="skipped")],
+                     [caller, without_native, job(name=name, conclusion="failure")],
                      [caller, linux, full, full], [job(since=OTHER_MERGE), linux, full],
                      [caller, linux, job(name=name, attempt=2)],
                      [caller, linux, job(name=name, conclusion="cancelled")],

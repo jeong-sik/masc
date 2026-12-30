@@ -109,10 +109,19 @@ DESIGN_ENGINE_FILES = ("scripts/build-design-studio.sh",)
 GRAPHQL_SCHEMA = "schema.graphql"
 # The package files that pin the Hive CLI the schema check runs.
 HIVE_CLI = "scripts/ci/hive-cli/"
+# The Swift and ALSA programs, what compiles them and the helpers their probes
+# share. The probes also import modules from the package root. In 87 runs over
+# 38 hours whose pull request changed no native program, no probe failed,
+# so main tries those modules once a day (main-scheduled-checks.yml).
+ALPHATEX_NATIVE_DIRS = (
+    "tools/alphatex/native/", "tools/alphatex/native-", "tools/alphatex/test/helpers/",
+)
+ALPHATEX_NATIVE_FILES = (".github/workflows/alphatex-native.yml", "scripts/build-alphatex-linux.sh")
 # The Rocq verifier reads the proof sources and its own scripts under proofs/,
 # the committed extractions under lib/ (every base in proofs/suites.tsv ends
 # in `_laws`) and its tests. The workflow that defines the job and this script
-# decide when it runs, so a change to either runs it once.
+# decide when it runs, so a change to either runs the job once, with the
+# verifier's tests and the suites the pull request can affect.
 ROCQ_PROOFS = "proofs/"
 ROCQ_TESTS = "scripts/ci/tests/test_rocq_"
 ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
@@ -288,13 +297,12 @@ def needs_radio_programs_check(paths: Iterable[str]) -> bool:
     return any(is_radio_program_input(path) for path in paths)
 
 
+def needs_alphatex_native_check(paths: Iterable[str]) -> bool:
+    return any(path.startswith(ALPHATEX_NATIVE_DIRS) or path in ALPHATEX_NATIVE_FILES for path in paths)
+
+
 def needs_alphatex_check(paths: Iterable[str]) -> bool:
-    return any(
-        path.startswith("tools/alphatex/")
-        or path in (".github/workflows/alphatex-native.yml", "scripts/ci/alphatex_native_scope.py",
-                    "scripts/build-alphatex-linux.sh")
-        for path in paths
-    )
+    return any(path.startswith("tools/alphatex/") or path in ALPHATEX_NATIVE_FILES for path in paths)
 
 
 def needs_graphql_schema_check(paths: Iterable[str]) -> bool:
@@ -437,17 +445,17 @@ def needs_binary_free(paths: Iterable[str]) -> bool:
     )
 
 
+def of_a_release(refs: tuple[str | None, ...]) -> bool:
+    return any(ref is not None and ref.startswith("release/") for ref in refs)
+
+
 def proofs_since(found: Scope, refs: tuple[str | None, ...]) -> str | None:
     """The commit on main whose proofs an ordinary PR builds on, the target being the last ref.
 
     Without one the PR proves every suite: nothing vouches for the proofs of
-    another branch, and a release answers for all of them. `verify.sh --since`
-    compares the proofs and their extractions, so a change to how they are
-    checked would leave it no suite to check.
+    another branch, and a release answers for all of them.
     """
     if refs[-1] != "main" or any(not ref or ref.startswith("release/") for ref in refs):
-        return None
-    if any(is_rocq_input(path) and not path.startswith((ROCQ_PROOFS, "lib/")) for path in found.paths):
         return None
     return found.since
 
@@ -456,7 +464,7 @@ def needs_pr_rocq_check(found: Scope, git_dir: str, merge: str, refs: tuple[str 
     """A release proves every suite. Only ordinary PRs can omit edits to existing proof documentation."""
     if found.since is None:
         return needs_rocq_check(found.paths)
-    if any(ref is not None and ref.startswith("release/") for ref in refs):
+    if of_a_release(refs):
         return True
     if not all(refs):
         return needs_rocq_check(found.paths)
@@ -483,6 +491,7 @@ class Checks:
     radio_web: bool
     radio_programs: bool
     alphatex: bool
+    alphatex_native: bool
     design_engine: bool
     graphql_schema: bool
     binary_free: bool
@@ -491,14 +500,17 @@ class Checks:
     rocq_since: str | None
 
 
-def checks(found: Scope, *, rocq: bool, rocq_since: str | None) -> Checks:
+def checks(found: Scope, *, rocq: bool, rocq_since: str | None, release: bool) -> Checks:
     paths = found.paths
+    alphatex = needs_alphatex_check(paths)
     return Checks(
         src=needs_type_check(paths),
         rocq=rocq,
         radio_web=needs_radio_web_check(paths),
         radio_programs=needs_radio_programs_check(paths),
-        alphatex=needs_alphatex_check(paths),
+        alphatex=alphatex,
+        # The daily run on main says nothing about a release branch.
+        alphatex_native=alphatex and (release or needs_alphatex_native_check(paths)),
         design_engine=needs_design_engine_check(paths),
         graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
@@ -534,7 +546,7 @@ def main() -> int:
     if isinstance(chosen, Top):
         refs = (*refs, chosen.base_ref)
     rocq = needs_pr_rocq_check(found, git_dir, merge, refs)
-    needed = checks(found, rocq=rocq, rocq_since=proofs_since(found, refs))
+    needed = checks(found, rocq=rocq, rocq_since=proofs_since(found, refs), release=of_a_release(refs))
     print(json.dumps(asdict(needed)))
     return 0
 

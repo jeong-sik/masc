@@ -2,7 +2,7 @@ name: Test
 
 # Explicit behavior checks on the selected ref. It runs only when someone
 # dispatches it or a caller workflow asks for it. An empty `suite` runs the
-# full root @runtest. PRs pass canonical suite names, so their host setup
+# full root @runtest, as main-scheduled-checks.yml does on main. PRs pass canonical suite names, so their host setup
 # can be limited to the tools those suites use.
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ on:
   workflow_call:
     inputs:
       suite:
-        description: 'Selected suite names. Only manual dispatch accepts an empty list.'
+        description: 'Selected suite names. A pull request must name some; empty runs the full suite.'
         type: string
         required: true
 
@@ -39,7 +39,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Refuse a missing PR suite list before any setup
-        if: github.event_name != 'workflow_dispatch' && inputs.suite == ''
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule' && inputs.suite == ''
         run: |
           echo "::error::No suites received. Check checkout and suite selection in changes, then re-run all jobs."
           exit 1

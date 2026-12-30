@@ -23,8 +23,8 @@ on:
         required: false
         default: ''
 
-# What the worker needs: it merges, dispatches the main build and its own
-# receipt follow-up, deletes merged branches and closes linked issues.
+# What the worker needs: it merges, dispatches its own receipt follow-up,
+# deletes merged branches and closes linked issues.
 permissions:
   actions: write
   contents: write

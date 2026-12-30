@@ -1,0 +1,127 @@
+name: Main scheduled checks
+
+# What a pull request leaves out, tried on main at set times. The operator
+# requested this schedule on 2026-12-30.
+#
+# - Every OCaml suite, four times a day. A pull request whose change reaches
+#   more than 60 suites runs the ones it edits (pr_targeted_suites.py). Of the
+#   ten full runs on main from 2026-12-23 to 2026-12-28, started by hand, three
+#   failed, and one of those faults had passed the suites its pull request
+#   selected (#64271). A full run took 43 to 67 minutes.
+# - Every dashboard screen in every theme, once a day. A session that changes a
+#   screen walks that screen (`dashboard_journeys` of linux-x64-probe.yml).
+# - The Swift and ALSA probes of the music terminal, once a day. A pull request
+#   runs them when it changes the native programs.
+#
+# A failure goes to the open `main-health` issue, like that of the main build.
+on:
+  schedule:
+    - cron: '13 3,9,15 * * *'
+    # 06:13 in Seoul, when few pull requests wait for a runner. This one also
+    # starts the daily checks, which compare `github.event.schedule` with it.
+    - cron: '13 21 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-scheduled-checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  passed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      # Baseline for the OCaml suites. Daily checks can have been skipped.
+      commit: ${{ steps.last.outputs.commit }}
+    steps:
+      - name: Find the last commit that passed
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          commit="$(gh run list --workflow main-scheduled-checks.yml --branch main --status success \
+            --limit 1 --json headSha --jq '.[0].headSha // ""')"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: passed
+    if: github.event_name == 'workflow_dispatch' || needs.passed.outputs.commit != github.sha
+    uses: ./.github/workflows/test.yml
+    with:
+      suite: ''
+
+  screens:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 21 * * *'
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit-macos]
+    uses: ./.github/workflows/linux-x64-probe.yml
+    with:
+      target: dashboard-looks
+      dashboard_browser: ${{ matrix.browser }}
+
+  music:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 21 * * *'
+    uses: ./.github/workflows/alphatex-native.yml
+    with:
+      native: true
+
+  report:
+    needs: [passed, tests, screens, music]
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Add the failure to the main-health issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PASSED: ${{ needs.passed.outputs.commit }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          set -euo pipefail
+          jobs="$(gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "- [\(.name)](\(.html_url)): \(.conclusion) \([.steps[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name] | join(", "))"')"
+          cases=''
+          if [ "$TESTS" = failure ]; then
+            # The stanza that names a failed suite, and its failed cases. A run
+            # that ended before the tests leaves no log.
+            if gh run download "$GITHUB_RUN_ID" --name test-suite-log --dir "$RUNNER_TEMP/suites"; then
+              cases="$(grep -aE '^File "[^"]*(dune|\.inc)", line|^ +\[FAIL\]' "$RUNNER_TEMP/suites/test-suite.log" | head -n 60 || true)"
+            fi
+            [ -n "$cases" ] || cases='(실패한 시험 이름을 로그에서 찾지 못했습니다. 위 실행을 봐 주세요.)'
+            cases="$(printf '\n```\n%s\n```\n' "$cases")"
+          fi
+          since=''
+          if [[ "$TESTS" == failure || "$TESTS" == cancelled ]]; then
+            if [ -n "$PASSED" ]; then
+              since="마지막 OCaml 시험 통과 커밋부터: $GITHUB_SERVER_URL/$GH_REPO/compare/$PASSED...$GITHUB_SHA"
+            else
+              since='OCaml 시험을 통과한 이전 커밋이 아직 없습니다.'
+            fi
+            since="$(printf '\n- %s' "$since")"
+          fi
+          body="$(printf '%s\n\n%s\n\n- 커밋: `%s`%s\n%s\n' \
+            'main 에서 정해진 시각에 도는 검사가 실패하거나 취소됐습니다. PR 이 넘긴 시험에서 난 고장일 수 있습니다.' \
+            "$jobs" "$GITHUB_SHA" "$since" "$cases")"
+          label=main-health
+          gh label create "$label" --color d93f0b --description "Nightly main health report" --force
+          existing="$(gh issue list --state open --label "$label" --limit 1 --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --label "$label" --title "main 의 정기 검사가 빨갛습니다" --body "$body"
+          fi

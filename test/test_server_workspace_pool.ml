@@ -316,9 +316,161 @@ let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
   check bool "still opted out" true (field "selection" (read c) = `String "disabled")
 ;;
 
+let terminal_target () = fixture @@ fun ~sw ~base_path ~file:_ ->
+  let worker = "masc-fc-000000000001" and keeper = "pilot" and generation = String.make 32 'd' in
+  let keepers = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers;
+  let declare endpoint =
+    Out_channel.with_open_bin (Filename.concat keepers (keeper ^ ".toml")) (fun out ->
+      Printf.fprintf out {|[keeper]
+activation_mode = "manual"
+sandbox_profile = "remote_ssh"
+remote_endpoint = "%s"
+instructions = "Use the assigned workspace."
+|} endpoint)
+  in
+  declare Runtime_config_text.workspace_pool_name;
+  let guest = `Assoc ["state", `String "running"; "keeper", `String keeper;
+                       "generation", `String generation; "users", `Int 0] in
+  let usage = `Assoc ["guests", `List [guest]; "worker_current", `Bool true] in
+  let observed, finished = Eio.Promise.create () in
+  let inspect ~base_path:_ ~(selection : Selection.selection) =
+    if Option.is_none selection.managed_endpoint then Error "not enrolled"
+    else (
+      if not (Eio.Promise.is_resolved observed) then Eio.Promise.resolve finished ();
+      Ok (`Assoc ["state", `String "running"; "name", `String worker; "usage", usage]))
+  in
+  let prepare ~task:_ ~base_path:_ ~selection:_ ~update:_ = Ok 21453 in
+  let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
+  let install = submit controller (input (read controller) "enable") in
+  check bool "installed" true (install ());
+  let view = read controller in
+  Eio.Promise.await observed;
+  let revision = Yojson.Safe.Util.to_string (field "terminal_revision" view) in
+  let target : Pool.terminal_target = { keeper; worker; generation; revision } in
+  let accepted request = Result.is_ok (Pool.terminal_selection controller request) in
+  check bool "the same managed boot is eligible" true (accepted target);
+  List.iter (fun other -> check bool "another selection has no authority" false (accepted other))
+    [{target with revision = "prior"}; {target with worker = "linked"};
+     {target with keeper = "beta"}; {target with generation = String.make 32 'a'}];
+  let verified = submit controller (input view "verify") in
+  check bool "an existing shell survives the guest check" true (Pool.still_assigned controller target);
+  check bool "guest verified" true (verified ());
+  let checked = read controller in
+  check bool "setup confirmation consumed" true (field "revision" view <> field "revision" checked);
+  check bool "terminal identity retained" true (field "terminal_revision" checked = `String revision);
+  check bool "a verified worker retains its shell" true (Pool.still_assigned controller target);
+  declare "elsewhere";
+  check bool "moving the Keeper prevents attach" false (accepted target);
+  check bool "and withdraws a live session" false (Pool.still_assigned controller target)
+;;
+
+let terminal_session () =
+  let module T = Server_workspace_terminal_session in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Time.with_timeout_exn clock 5. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let control confirm =
+    T.Control (Yojson.Safe.to_string (`Assoc [
+      "type", `String "open"; "worker", `String "managed"; "keeper", `String "pilot";
+      "revision", `String "selected"; "generation", `String (String.make 32 'b');
+      "confirmed", `Bool confirm]))
+  in
+  let connect ?(session_clock = clock) ?(allowed = fun _ -> true) ?(assigned = fun _ -> true) launch =
+    let events = Eio.Stream.create max_int in
+    let send = Eio.Stream.add events in
+    let receive = T.connect ~sw ~clock:session_clock ~allowed ~assigned ~launch ~send in
+    receive, (fun () -> Eio.Stream.take events)
+  in
+  let refused first reason =
+    let started = ref false in
+    let receive, next = connect ~allowed:(fun _ -> false)
+      (fun _ _ -> started := true; T.Unavailable) in
+    receive first;
+    check bool "rejected" true (next () = T.Closed reason);
+    check bool "no dispatch" false !started
+  in
+  refused (control false) T.Protocol;
+  refused (T.Input "unconfirmed") T.Protocol;
+  refused (control true) T.Denied;
+  let live = ref true and starts = ref 0 and released = ref 0 in
+  let sink = Buffer.create 32 in
+  let launch (_ : Pool.terminal_target) (serve : T.serve) =
+    incr starts;
+    Fun.protect ~finally:(fun () -> incr released) (fun () ->
+      serve ~input:(Eio.Flow.string_source "masc-pty-v1\n\027[32mguest") ~output:(Eio.Flow.buffer_sink sink);
+      T.Finished)
+  in
+  let receive, next = connect ~allowed:(fun _ -> !live) launch in
+  receive (control true);
+  check bool "ready before data" true (next () = T.Ready);
+  check bool "deliver bytes" true (next () = T.Output "\027[32mguest");
+  receive (T.Control {|{"type":"resize","cols":100,"rows":33}|});
+  check bool "resize delivered" true (next () = T.Written);
+  receive (T.Input "한\003");
+  check bool "input delivered while output is pending" true (next () = T.Written);
+  check string "framed resize and raw input" "\000\000\000!\000d\000\004한\003" (Buffer.contents sink);
+  live := false;
+  receive (T.Input "must not reach guest");
+  check bool "credentials revoked" true (next () = T.Closed T.Denied);
+  let stale, finished = connect ~assigned:(fun _ -> false) launch in
+  stale (control true);
+  check bool "reassigned before PTY ready" true (finished () = T.Closed T.Changed);
+  let cancel, result = connect launch in
+  cancel (control true);
+  check bool "new channel" true (result () = T.Ready);
+  check bool "blocked until the browser drains" true (result () = T.Output "\027[32mguest");
+  cancel T.Disconnect;
+  check bool "cancel without output ack" true (result () = T.Closed T.Disconnected);
+  cancel (T.Input "after close");
+  let resume, status = connect launch in
+  resume (control true);
+  check bool "explicit re-open" true (status () = T.Ready);
+  check bool "must drain this channel" true (status () = T.Output "\027[32mguest");
+  resume (T.Control {|{"type":"ack"}|});
+  check bool "clean EOF after ack" true (status () = T.Closed T.Finished);
+  check string "no leaked or replayed input" "\000\000\000!\000d\000\004한\003" (Buffer.contents sink);
+  let pending allowed =
+    let timer = Eio_mock.Clock.make () in
+    let interval = Server_mcp_transport_http_headers.sse_ping_interval_s in
+    let receive, next =
+      connect ~session_clock:(timer :> float Eio.Time.clock_ty Eio.Resource.t) ~allowed launch
+    in
+    receive (control true);
+    check bool "attached on mock clock" true (next () = T.Ready);
+    check bool "pending output" true (next () = T.Output "\027[32mguest");
+    let advance now =
+      Eio.Fiber.yield ();
+      Eio_mock.Clock.set_time timer now;
+      next ()
+    in
+    check bool "keepalive while output is blocked" true (advance interval = T.Ping);
+    receive, advance, next, interval
+  in
+  let signed_in = ref true in
+  let answer, tick, _, period = pending (fun _ -> !signed_in) in
+  answer T.Pong;
+  signed_in := false;
+  check bool "quiet sign-out" true (tick (2. *. period) = T.Closed T.Denied);
+  let _, tick, _, period = pending (fun _ -> true) in
+  check bool "missing pong" true (tick (2. *. period) = T.Closed T.Stalled);
+  let answer, tick, next, period = pending (fun _ -> true) in
+  answer T.Pong;
+  check bool "heartbeat continues" true (tick (2. *. period) = T.Ping);
+  answer T.Pong;
+  let at_limit = tick Server_mcp_transport_http_headers.sse_stalled_after_s in
+  let final = if at_limit = T.Ping then next () else at_limit in
+  check bool "heartbeat does not acknowledge output" true (final = T.Closed T.Stalled);
+  check int "one child per explicit confirmation" 7 !starts;
+  check int "all children released" !starts !released
+;;
+
 let () =
   run "managed workspace console"
-    [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
+    [ "workspace", [ test_case "confirm, type, resize, revoke and disconnect" `Quick terminal_session
+                   ; test_case "a terminal pins a declared Keeper and an observed generation" `Quick terminal_target
+                   ; test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
                    ; test_case "loopback inventory follows changes to the SSH catalog" `Quick catalog_change
                    ; test_case "same-port worker replacement invalidates confirmation" `Quick worker_replacement
                    ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces

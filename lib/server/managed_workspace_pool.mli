@@ -55,13 +55,16 @@ val disable_current :
     lock, including a first installation completed while the CLI was waiting. *)
 
 type web_task = Check_guest | Replace_shim | Replace_worker
-type helper = Prepare | Resume | Inspect | Console of web_task * worker_record
+type helper =
+  | Prepare | Resume | Inspect | Console of web_task * worker_record
+  | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
 
 val with_command :
   base_path:string -> expected_port:int -> helper ->
   (string list -> ('a, string) result) -> ('a, string) result
 (** Use only the helper embedded in the running binary. [Inspect] cannot
-    start the Linux worker or allocate a guest. *)
+    start the Linux worker or allocate a guest. [Terminal] requires an
+    existing worker record and pins a single running guest generation. *)
 
 val receipt : string -> (int, string) result
 (** Read the SSH port proved by the worker installation. *)

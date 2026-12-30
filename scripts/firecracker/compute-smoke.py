@@ -54,7 +54,7 @@ def await_result(invoke, seconds=30):
     raise AssertionError("compute smoke did not reach its expected state")
 
 
-def exercise_terminal(user, port, key, known_hosts, overview, stale):
+def exercise_terminal(user, port, key, known_hosts, overview, stale, disconnect):
     ssh = ["ssh", "-F", "none", "-T", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes",
            "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
            "-o", f"UserKnownHostsFile={known_hosts}", f"{user}@127.0.0.1", "masc-workspace firecracker-proof"]
@@ -122,14 +122,8 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale):
             if proc.poll() is None:
                 proc.kill()
     await_result(lambda: not overview()["activity"].get(generation, {}).get("terminal"))
-    # A browser can disappear in the middle of a foreground command. The
-    # worker must release the console without waiting for that command.
-    with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        try:
-            receive(proc, b"masc-pty-v1\n")
-            foreground(proc)
-        finally:
-            proc.kill()
+    # Cancel through the actual server session with guest output pending.
+    disconnect(generation)
     await_result(lambda: not overview()["activity"], seconds=20)
 
 
@@ -183,11 +177,14 @@ remote_root = "/masc-work"
             with channel.makefile("rb") as stream:
                 return json.loads(stream.readline())["result"]
 
-    def visit(stage):
+    def drive(stage, *arguments):
         (base / ".firecracker-smoke").write_text(str(base.resolve()) + "\n")
-        started = time.monotonic()
         subprocess.run([root / "_build/default/test/firecracker/test_firecracker_smoke.exe",
-                        base, stage, *([state] if pool else [])], check=True, env=env, timeout=90)
+                        base, stage, *arguments], check=True, env=env, timeout=90)
+
+    def visit(stage):
+        started = time.monotonic()
+        drive(stage, *([state] if pool else []))
         elapsed = time.monotonic() - started
         machines = inventory()
         assert len(machines) == 1 and machines[0]["status"]["state"] == "running", machines
@@ -221,7 +218,8 @@ remote_root = "/masc-work"
     print("Workspace history PASS: two boots, channel grants and idle time persisted after both releases.")
     print("Workspace PASS: Keeper Write, idle release, Edit on another boot, Read and Execute, full capacity.")
     if pool:
-        exercise_terminal(user, port, key, known_hosts, overview, second)
+        exercise_terminal(user, port, key, known_hosts, overview, second,
+                          lambda generation: drive("workspace-terminal", generation))
         # The READY lease disappears before disk sync and VMM teardown.
         # Confirm release with the budget and the independent VMM list.
         await_result(lambda: capacity() == before, seconds=20)

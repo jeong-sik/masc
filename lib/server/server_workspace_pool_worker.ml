@@ -83,6 +83,28 @@ let failure_detail stderr =
     else fallback
 ;;
 
+let helper_environment () =
+  let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
+  (* Use the same instance registry as the host CLI, even when the
+     operator keeps Lima disks on a separate volume. *)
+  match Sys.getenv_opt "LIMA_HOME" with
+  | None -> env
+  | Some dir -> Array.append [| "LIMA_HOME=" ^ dir |] env
+;;
+
+type terminal_exit = Shell_closed | Guest_time_limit
+
+let with_terminal ~base_path ~(selection : Pool.selection) ~worker ~keeper ~generation use =
+  let purpose = Pool.Terminal { worker; keeper; generation; record = selection.worker_record } in
+  Pool.with_command ~base_path ~expected_port:(Pool.expected_port selection) purpose (fun argv ->
+    match Process_eio.with_stdio ~env:(helper_environment ()) ~on_stderr_chunk:ignore
+            ~on_stdout_tail:ignore argv use with
+    | Ok ((), Unix.WEXITED 0) -> Ok Shell_closed
+    | Ok ((), Unix.WEXITED 124) -> Ok Guest_time_limit
+    | Ok ((), (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)) | Error _ ->
+      Error "the selected workspace terminal was not available")
+;;
+
 let invoke ~base_path ~expected_port purpose ?(stdin_content = "") ?timeout_sec ~line () =
   (* Read the event stream, not the bounded preview or human stderr. *)
   let pending = Buffer.create 256 in
@@ -100,13 +122,7 @@ let invoke ~base_path ~expected_port purpose ?(stdin_content = "") ?timeout_sec 
     append 0
   in
   Pool.with_command ~base_path ~expected_port purpose (fun argv ->
-    let env = Env_keeper_scrub.filter_environment (Unix.environment ()) in
-    (* Use the same instance registry as the host CLI, even when the
-       operator keeps Lima disks on a separate volume. *)
-    let env = match Sys.getenv_opt "LIMA_HOME" with
-      | None -> env
-      | Some dir -> Array.append [| "LIMA_HOME=" ^ dir |] env
-    in
+    let env = helper_environment () in
     match Process_eio.run_argv_observed ~env ~stdin_content ~fallback_policy:Eio_only
             ~on_stdout_chunk ?timeout_sec argv with
     | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()

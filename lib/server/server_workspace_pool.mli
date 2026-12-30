@@ -29,3 +29,23 @@ val start :
     The result is acceptance, never completion. *)
 
 val action_name : action -> string
+
+type terminal_target =
+  { worker : string
+  ; keeper : string
+  ; generation : string
+  ; revision : string
+  }
+
+val terminal_selection :
+  t -> terminal_target -> (Managed_workspace_pool.selection, rejection) result
+(** Check a terminal request against this controller's observation, current
+    managed endpoint and Keeper declaration. The target uses the observation's
+    [terminal_revision], separate from one-use setup confirmations. This
+    function does no guest I/O.
+    The worker independently checks and pins the generation before handoff. *)
+
+val still_assigned : t -> terminal_target -> bool
+(** Re-read the selection and declaration while a channel is open. A check
+    of the same worker does not displace an attached terminal. No inference
+    from the last dashboard sample, which can already be stale. *)

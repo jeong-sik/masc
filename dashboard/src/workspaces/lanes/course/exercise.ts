@@ -63,10 +63,11 @@ export function Exercise({
         <strong>${signalLabel(task, ports)}</strong>
         ${task.linked && html`<small>${task.goal ? '연결된 목표 · ' + task.goal : '목표 연결 없음'}</small>`}
         ${task.availability === 'busy' && html`<small>모든 그룹 구성원이 작업 중</small>`}
+        ${task.availability === 'unknown' && html`<small>그룹 명단 확인 불가</small>`}
       </div>
       <fieldset>
         <legend>열리는 알림 경로를 모두 고르세요</legend>
-        ${task.selections.split && html`<p>판정 분기 입구에도 rollout 목표 필터가 있습니다.</p>`}
+        ${task.switchInput && task.selections.scope && html`<p>판정 분기 입구에도 ${task.selections.scope} 목표 필터가 있습니다.</p>`}
         ${task.rows.map(({ cable, role, state }) => html`
           <label
             className="pc-choice"

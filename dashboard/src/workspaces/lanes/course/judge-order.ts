@@ -1,11 +1,11 @@
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import type { Recipe } from '../recipes/catalog'
+import type { JudgeExample, JudgePick } from '../recipes/catalog'
 import { CopyText } from '../recipes/guide'
 import './judge-order.css'
 
 type Answer = 'A' | 'B'
-type Ballot = 'first' | 'second' | 'tie' | 'failed' | 'empty'
+type Ballot = JudgePick | 'empty'
 const orders = { ab: ['A', 'B'], ba: ['B', 'A'] } as const
 type Round = keyof typeof orders
 const basis = {
@@ -31,8 +31,6 @@ interface Trial {
   readonly action: keyof typeof actions
 }
 
-// Zheng et al., Fig. 11. Record positions, not a preference for the same answer.
-const paper: Trial = { source: 'paper', ab: 'first', ba: 'first', basis: 'same', action: 'none' }
 const empty: Trial = { source: 'input', ab: 'empty', ba: 'empty', basis: 'unknown', action: 'none' }
 
 function identity(round: Round, choice: Ballot): Answer | 'empty' | 'tie' | 'failed' {
@@ -87,20 +85,26 @@ function RoundChoices({ round, choice, select }: {
   `
 }
 
-export function JudgeOrder({ reference }: { readonly reference: NonNullable<Recipe['reference']> }) {
+export function JudgeOrder({ id, url, observed, example }: {
+  readonly id: string
+  readonly url: string
+  readonly observed: string
+  readonly example: JudgeExample
+}) {
+  const paper: Trial = { source: 'paper', ab: example.ab, ba: example.ba, basis: 'same', action: 'none' }
   const [trial, set] = useState<Trial>(paper)
   const result = compare(trial)
   const revise = (patch: Partial<Pick<Trial, Round | 'basis'>>) =>
     set({ ...trial, ...patch, source: 'input', action: 'none' })
-  const label = trial.source === 'paper' ? '논문 그림 11의 두 판정' : '내 실습 기록'
+  const label = trial.source === 'paper' ? `${example.label}의 두 판정` : '내 실습 기록'
   const choice = (round: Round) => {
     const pick = trial[round]
     const name = resultName[identity(round, pick)]
     return pick === 'first' || pick === 'second' ? `${position[pick]} (${name})` : name
   }
   const record = [
-    'MASC 강좌 65 · 모델 심판 순서 실습',
-    trial.source === 'paper' ? `${label} · ${reference.url}` : '직접 입력 · 출처 미검증',
+    `MASC 강좌 ${id} · 모델 심판 순서 실습`,
+    trial.source === 'paper' ? `${label} · ${url}` : '직접 입력 · 출처 미검증',
     `비교 조건 · ${basis[trial.basis]}`,
     `1차 A → B · ${choice('ab')}`,
     `2차 B → A · ${choice('ba')}`,
@@ -112,9 +116,9 @@ export function JudgeOrder({ reference }: { readonly reference: NonNullable<Reci
     <section aria-label="모델 심판 순서 실습" className="pc-box pc-stack pc-judge">
       <div className="pc-actions">
         <h3>답의 순서만 바꾸면 어떻게 될까요?</h3>
-        <a href=${reference.url} target="_blank" rel="noreferrer">논문 그림 11 ↗</a>
+        <a href=${url} target="_blank" rel="noreferrer">${example.label} ↗</a>
       </div>
-      <p>논문 예시는 GPT-4가 일본 비즈니스 예절에 관한 두 답을 평가한 기록입니다. 두 번째 평가에서 선택을 바꿔 보세요. 모델을 호출하지 않습니다.</p>
+      <p>${observed} 두 번째 평가에서 선택을 바꿔 보세요. 모델을 호출하지 않습니다.</p>
       <div className="pc-actions">
         <button type="button" className="pb-btn" onClick=${() => set(paper)}>논문 예시 복원</button>
         <button type="button" className="pb-btn" onClick=${() => set(empty)}>비우고 직접 입력</button>

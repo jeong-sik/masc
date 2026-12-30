@@ -12,7 +12,7 @@ import { makeSignedInSession } from '../../../test-support/auth-session'
 import { routed } from '../../../test-support/routed-screen'
 import { workspaceEntry } from '../../registry'
 import { panelTemplate } from '../patchbay-panel.test-fixture'
-import { recipes } from '../recipes/catalog'
+import { recipes, type Recipe } from '../recipes/catalog'
 import * as activities from './activity'
 import { buildLessonDiagram } from './diagram-model'
 import { PatchbayCourse } from './index'
@@ -340,7 +340,9 @@ describe('Patchbay course', () => {
     const page = mount()
     const entry = () => page.getByRole('link', { name: /모델 심판 실습/ })
     follow(entry())
-    expect(currentRoute.value.query.lesson).toBe('65')
+    const example = recipes.find(recipe => recipe.reference?.judgeOrder)
+    if (!example?.reference?.judgeOrder) throw new Error('Missing judge comparison exercise')
+    expect(currentRoute.value.query.lesson).toBe(example.id)
     const lab = within(page.getByRole('region', { name: '모델 심판 순서 실습' }))
     const result = () => lab.getByRole('status', { name: '판정 대조' }).dataset
     const first = within(lab.getByRole('group', { name: /^1차/ }))
@@ -354,7 +356,10 @@ describe('Patchbay course', () => {
     expect(first.getByRole('button', { name: /답 A/ }).getAttribute('aria-pressed')).toBe('true')
     expect(second.getByRole('button', { name: /답 B/ }).getAttribute('aria-pressed')).toBe('true')
     expect(result()).toMatchObject({ origin: 'paper', order: 'changed' })
-    expect(await capture()).toContain(citation)
+    const record = await capture()
+    expect(citation).toBe(example.reference.url)
+    expect(record).toContain(citation)
+    expect(record).toContain(example.id)
     const question = page.getByRole('checkbox', { name: /^평가 조정$/ }) as HTMLInputElement
     fireEvent.click(question)
     const next = lab.getByRole('combobox', { name: '다음 단계' }) as HTMLSelectElement
@@ -595,6 +600,32 @@ describe('Patchbay course', () => {
     expect((page.getByRole('button', { name: /모듈 비교/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('binds the alternate to its own wire after renumbering, reordering and retargeting the exercise', () => {
+    const source = recipes.find(recipe => recipe.practice?.roster === 'busy')
+    if (!source) throw new Error('Missing busy roster')
+    const example: Recipe = { ...source, id: 'transfer', wires: [
+      ['submit', '확인', { kind: 'group', id: 'legal' }],
+      ['submit', '지급', { kind: 'group', id: 'finance', whenBusy: { kind: 'keeper', name: 'coordinator' } }],
+    ] }
+    const exercise = activity(example)
+    if (!exercise.ok) throw new Error(exercise.reason)
+    const open = (targets: string[]) => new Set(exercise.rows.filter(row => targets.includes(row.cable.toJack))
+      .map(row => row.cable.id))
+    const legal = inJack('group:legal', 'dispatch_one')
+    const finance = inJack('group:finance', 'dispatch_one')
+    const alternate = inJack('keeper:coordinator', 'inbox')
+    expect(grade(exercise, open([legal, alternate]), false, null).passed).toBe(true)
+    expect(grade(exercise, open([legal, finance]), false, null).passed).toBe(false)
+    for (const practice of [{ roster: 'unknown' }, { eventGoal: 'unlinked' }] as const) {
+      const task = activity({ ...example, practice })
+      if (!task.ok) throw new Error(task.reason)
+      const destinations = task.rows.filter(row => row.state === 'open').map(row => row.cable.toJack)
+      expect(destinations).toEqual('roster' in practice ? [legal] : [])
+    }
+    const missing = activity({ ...example, wires: [['submit', '검토', { kind: 'group', id: 'absent' }]] })
+    expect(missing).toMatchObject({ ok: false, field: 'to-0' })
+  })
+
   it('builds a disabled exercise for every address and grades every recipient independently of the Switch input', () => {
     const areas = new Set<string>()
     for (const recipe of recipes) {
@@ -602,9 +633,11 @@ describe('Patchbay course', () => {
       if (!task.ok) throw new Error(recipe.id + ' ' + task.reason)
       expect(task.built.patch.enabled).toBe(false)
       if (task.lesson) areas.add(recipe.area)
-      const expected = task.goal || !task.linked ? recipe.wires.flatMap(([signal, role]) => {
+      const expected = task.goal || !task.linked ? recipe.wires.flatMap(([signal, role, receiver]) => {
         if (signal !== task.signal && !(signal === 'reject' && task.signal === 'stalled')) return []
-        return [role === '법무 검토' && recipe.id === '01' ? role + ' · 대체' : role]
+        if (receiver?.kind !== 'group' || !receiver.whenBusy) return [role]
+        if (task.availability === 'unknown') return []
+        return [task.availability === 'busy' ? role + ' · 대체' : role]
       }) : []
       const picks = new Set(task.rows.filter(row => expected.includes(row.role)).map(row => row.cable.id))
       expect(picks.size, recipe.id).toBe(expected.length)

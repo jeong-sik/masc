@@ -3,6 +3,7 @@ module Check = Server_model_check
 module Reply = Runtime_model_check_result
 module Connect = Masc.Models_connect_view
 module Connection = Server_model_connection
+module Listing = Server_model_listing
 module Names = Masc.Graphql_models
 module Refusal = Server_refusal
 module Remote = Masc_cli_runtime_config_remote
@@ -51,14 +52,18 @@ let answered body =
 ;;
 
 (* The request as it came, and what the running server says to it. *)
-let relay ~clock server ~path body =
+let relay ?(confirm = fun _ -> Ok ()) ~clock server ~path body =
   let* status, answer =
     Remote.post_json ~clock server ~path (Yojson.Safe.from_string body)
     |> Result.map_error Remote.send_error_message
     |> or_unavailable
   in
   let* json = answered answer in
-  if status = Httpun.Status.to_code `OK then Ok (print json) else Error json
+  if status <> Httpun.Status.to_code `OK
+  then Error json
+  else (
+    let+ () = or_unavailable (confirm json) in
+    print json)
 ;;
 
 (* --- found --- *)
@@ -294,14 +299,18 @@ let connect base_path port =
 let listed base_path port =
   exit_code
     (let* body = private_request () in
-     let* account = or_unread (Connection.account_of_body body) in
+     let* request = or_unread (Listing.request_of_body body) in
+     let confirm = Listing.confirm request in
      with_workspace ~base_path ~port (fun ~clock ~base_path target ->
        match target with
-       | Remote.Running_server server -> relay ~clock server ~path:Routes.listed_path body
+       | Remote.Running_server server -> relay ~confirm ~clock server ~path:Routes.listed_path body
        | No_server ->
-         (match Connection.listed ~base_path account with
-          | Error refusal -> refused (Answer.not_connected (Refused refusal))
-          | Ok models -> Ok (print (`Assoc [ "models", Answer.listed_by_account models ])))))
+         (match Listing.run ~base_path request with
+          | Error refusal -> refused refusal
+          | Ok fields ->
+            let answer = `Assoc fields in
+            let+ () = or_unavailable (confirm answer) in
+            print answer)))
 ;;
 
 (* --- check --- *)

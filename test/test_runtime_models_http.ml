@@ -1137,6 +1137,52 @@ let test_pinned_check_keeps_replacement_refusal () =
       (Option.is_some (Runtime_credential_refusal.refused ~scope)))
 ;;
 
+let test_listing_follows_the_selected_settings () =
+  with_route (fun { fx; post; write; serve; _ } ->
+    let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+    let calls = ref [] in
+    let selected = file_at "https://example.invalid/v1" in
+    let current =
+      file_at
+        (serve (fun path _ ->
+           calls := path :: !calls;
+           200, {|{"data":[{"id":"new"}]}|})
+         ^ "/v1")
+    in
+    write current;
+    let listing_id = "019ae144-abc1-7012-9012-abcdef987651" in
+    let id = "listing_id", `String listing_id in
+    let on text = "expected_revision", `String (revision text) in
+    let ask fields =
+      let request = `Assoc (("account", `String "own") :: fields) in
+      post ~path:listed ~headers (Yojson.Safe.to_string request)
+    in
+    List.iter
+      (fun fields ->
+         let status, answer = ask fields in
+         check int (Yojson.Safe.to_string answer) 400 status)
+      [ [ id ]
+      ; [ on current ]
+      ; [ id; id; on current ]
+      ; [ id; on current; on current ]
+      ; [ "listing_id", `String (String.uppercase_ascii listing_id); on current ]
+      ; [ "listing_id", `Null; on current ]
+      ];
+    let status, conflict = ask [ id; on selected ] in
+    check int "the same name now belongs to a different server" 409 status;
+    check string "read settings again" "revision_conflict" (code conflict);
+    check (list string) "no list request reached that server" [] !calls;
+    let status, answer = ask [ id; on current ] in
+    check int (Yojson.Safe.to_string answer) 200 status;
+    check (list string) "one provider request" [ "/v1/models" ] !calls;
+    check bool "successful listing" true Json.(member "ok" answer |> to_bool);
+    check string "the same request" listing_id Json.(member "listing_id" answer |> to_string);
+    check string "selected account" "own" Json.(member "account" answer |> to_string);
+    check string "actual file" (revision current) Json.(member "source_revision" answer |> to_string);
+    check (list string) "the current models" [ "new" ]
+      Json.(member "models" answer |> to_list |> List.map (fun row -> member "model" row |> to_string)))
+;;
+
 let test_an_account_lists_its_models () =
   with_route (fun { fx; post; write; serve; _ } ->
     let ask account =
@@ -1302,6 +1348,7 @@ let () =
             `Quick
             test_an_answer_lifts_the_mark_in_every_order
         ; test_case "a pinned check keeps a replacement refusal" `Quick test_pinned_check_keeps_replacement_refusal
+        ; test_case "a listing follows the selected settings" `Quick test_listing_follows_the_selected_settings
         ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
         ; test_case
             "an account lists the levels of a step there"

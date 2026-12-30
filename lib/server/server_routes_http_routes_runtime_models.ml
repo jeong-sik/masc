@@ -4,6 +4,7 @@ module Check = Server_model_check
 module Connection = Server_model_connection
 module Editor = Server_runtime_config_editor
 module Fields = Json_decode_fields
+module Listing = Server_model_listing
 module Refusal = Server_refusal
 module Wire = Runtime_models_wire
 open Result.Syntax
@@ -124,11 +125,9 @@ let remove_login state agent_name body =
 ;;
 
 let models_listed state _agent_name body =
-  let* account = Result.map_error Answer.unread (Connection.account_of_body body) in
+  let* request = Result.map_error Answer.unread (Listing.request_of_body body) in
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  Connection.listed ~base_path account
-  |> Result.map (fun models -> [ "models", Answer.listed_by_account models ])
-  |> Result.map_error (fun refusal -> Answer.not_connected (Refused refusal))
+  Listing.run ~base_path request
 ;;
 
 (* One event for each step. The stream ends when each has one, and a window that

@@ -194,8 +194,13 @@ type candidate_failure =
   | Producer_must_act
 
 (** Whether the typed candidate failure establishes that no reviewer remains
-    in flight. Dispatch alone never proves a response was received. *)
-type failure_certainty = Before_dispatch | Definite_refusal | Outcome_unknown
+    in flight. An unobserved dispatch cannot authorize admission-only
+    recovery. Dispatch alone never proves a response was received. *)
+type failure_certainty =
+  | Before_dispatch  (** Explicit local refusal. *)
+  | Definite_refusal  (** The dispatched call returned a typed refusal. *)
+  | Outcome_unknown  (** Dispatch was reported, with no conclusive outcome. *)
+  | Dispatch_unobserved  (** No dispatch result was reported for the call. *)
 
 (** Whether a slot's reply called [report_review_verdict]. A reply that
     called it twice, or with an unreadable decision, ends as a protocol
@@ -426,6 +431,9 @@ val observer_outcome_to_string : observer_outcome -> string
 
 val outcome_observer_fn : (outcome:observer_outcome -> runtime:string -> unit) Atomic.t
 
+(** Report explicit preflight refusals as [Rejected_before_dispatch] at
+    the preparation boundary. A failed call without a dispatch observation
+    remains [Dispatch_unobserved] regardless of the error category. *)
 val run_llm_reviewer_fn
   :  (base_path:string
       -> ?sw:Eio.Switch.t

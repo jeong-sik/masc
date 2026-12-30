@@ -830,25 +830,20 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
     let* goal_blocks = captured_image_blocks retained.original in
     let* dispatching = advance ~store retained Progress.Dispatch_intended in
     let current = ref dispatching in
-    let reached = ref false in
+    let execution_possible = ref false in
     let facts = ref [] in
     let tools = ref [] in
     let exception Retention_failed of error in
     let on_execution = function
       | AR.Admission_refused -> facts := `Assoc ["fact", `String "admission_refused"] :: !facts
-      | Reply_received {runtime_id; report} -> reached := true;
-        facts := `Assoc ["fact", `String "reply_received"; "runtime_id", `String runtime_id] :: !facts;
-        (* As in [Verifier_review_worker]: a retained retry shows how each
-           runtime the walk named ended. *)
-        (match report with
-         | AR.No_report_call ->
-           facts := Verifier_review_ending.observation ~runtime_id Verifier_review_ending.Succeeded :: !facts
-         | Verdict_reported -> ())
+      | Reply_received {runtime_id; report} ->
+        execution_possible := true;
+        facts := Verifier_review_walk_result.reply_observation ~runtime_id report :: !facts
       | Attempt_failed {runtime_id; certainty; error; failure=_} ->
-        let fact = match certainty with
-          | AR.Before_dispatch -> "before_dispatch"
-          | Definite_refusal -> reached := true; "definite_refusal"
-          | Outcome_unknown -> reached := true; "outcome_unknown" in
+        (match certainty with
+         | AR.Before_dispatch -> ()
+         | Definite_refusal | Outcome_unknown | Dispatch_unobserved -> execution_possible := true);
+        let fact = Verifier_review_walk_result.certainty_label certainty in
         facts := `Assoc ["fact", `String fact; "runtime_id", `String runtime_id;
           "error_category", `String Agent_core.Error.(category error |> category_label)] :: !facts in
     let observed_tool ~input result =
@@ -861,13 +856,13 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
       let encoded = match receipt_json retained receipt with
         | Ok json -> json | Error detail -> raise (Retention_failed (Original_invalid detail)) in
       let admission = goal_admission_result result in
-      let disposition = `Assoc (["schema", `String (if !reached then "verifier_review_refusal/v1"
+      let disposition = `Assoc (["schema", `String (if !execution_possible then "verifier_review_refusal/v1"
           else "verifier_admission_refusal/v1");
         "observations", `List (List.rev !facts); "result", Verifier_review_owner.result_to_json admission]
-        @ if !reached then ["certainty", `String "definite"] else []) in
+        @ if !execution_possible then ["certainty", `String "definite"] else []) in
       let refusal = `Assoc ["schema", `String "goal_verifier_refusal/v1";
         "receipt", encoded; "disposition", disposition] in
-      let event = match admission.AR.verdict, !reached with
+      let event = match admission.AR.verdict, !execution_possible with
         | Some _, _ -> Progress.Judgment_retained encoded
         | None, false -> Progress.Admission_declined refusal
         | None, true -> Progress.Refused {stage=Progress.Execution; evidence=refusal} in

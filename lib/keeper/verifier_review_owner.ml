@@ -297,25 +297,28 @@ let judgment_of_json ~original json =
 let known_observations = function
   | `List (_::_ as observations) ->
     List.fold_left (fun state observation ->
-      let* reached,failed=state in
+      let* execution_possible,failed=state in
       match Verifier_review_ending.of_observation observation with
       (* An execution that ended without a settled report: its record says how. *)
       | Some (id,(Verifier_review_ending.Succeeded | Failed | Cancelled | Owner_lost | Unrecorded)) ->
-        Ok (reached,id::failed)
+        Ok (true,id::failed)
       | None ->
         let* fields=Json_decode_fields.object_fields ~context:"retained reviewer execution observation"
             ~required:["fact"] ~optional:["runtime_id";"error_category"] observation in
         (match List.assoc "fact" fields,List.assoc_opt "runtime_id" fields,
                List.assoc_opt "error_category" fields with
-         | `String "admission_refused",None,None -> Ok (reached,failed)
+         | `String "admission_refused",None,None -> Ok (execution_possible,failed)
          | `String "reply_received",Some (`String id),None when String.trim id<>"" -> Ok (true,failed)
+         | `String "reply_without_report",Some (`String id),None when String.trim id<>"" ->
+           Ok (true,id::failed)
          | `String "before_dispatch",Some (`String id),Some (`String category)
            when String.trim id<>"" && String.trim category<>"" ->
-           Ok (reached,id::failed)
-         (* RFC-0489 §2.1: a lost reply is a typed refusal fact now — the run
-            was dispatched, no verdict came back, and the candidate failure
-            classification owns retryability. *)
-         | `String ("definite_refusal" | "outcome_unknown"),Some (`String id),Some (`String category)
+           Ok (execution_possible,id::failed)
+         (* Missing dispatch evidence cannot establish that an attempt
+            stopped in preparation. A terminal result says only that no
+            verdict remains to be read, not that a provider was reached. *)
+         | `String ("definite_refusal" | "outcome_unknown" | "dispatch_unobserved"),
+           Some (`String id),Some (`String category)
            when String.trim id<>"" && String.trim category<>"" ->
            Ok (true,id::failed)
          | _,_,Some _ -> Error "retained reviewer failure is not definitely resolved"
@@ -328,9 +331,9 @@ let validate_admission evidence =
       ~required:["schema";"observations";"result"] evidence in
   let* ()=if List.assoc "schema" fields=`String "verifier_admission_refusal/v1"
     then Ok () else Error "invalid retained reviewer admission refusal" in
-  let* reached,_failed=known_observations (List.assoc "observations" fields) in
+  let* execution_possible,_failed=known_observations (List.assoc "observations" fields) in
   let* result=result_of_json (List.assoc "result" fields) in
-  match reached,result.AR.verdict,result.gate with
+  match execution_possible,result.AR.verdict,result.gate with
   | false,None,AR.Evaluator_unavailable -> Ok ()
   | true,_,_ | false,Some _,_ | false,None,(Structured_tool | Invalid_verdict) ->
     Error "retained admission refusal includes execution or a model reply"
@@ -341,10 +344,10 @@ let terminal_review_result evidence =
   let* ()=if List.assoc "schema" fields = `String "verifier_review_refusal/v1"
       && List.assoc "certainty" fields = `String "definite"
     then Ok () else Error "original refusal does not establish a definite terminal retry" in
-  let* reached,failed=known_observations (List.assoc "observations" fields) in
+  let* execution_possible,failed=known_observations (List.assoc "observations" fields) in
   let* result = result_of_json (List.assoc "result" fields) in
   match result.AR.verdict with
-  | None when (reached || (failed<>[] && result.gate=AR.Evaluator_unavailable))
+  | None when (execution_possible || (failed<>[] && result.gate=AR.Evaluator_unavailable))
       && List.for_all (fun id -> List.mem id failed) result.retryable_runtimes -> Ok result
   | None | Some _ -> Error "terminal reviewer retry lacks its definite execution observations"
 

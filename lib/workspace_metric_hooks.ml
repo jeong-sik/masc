@@ -271,13 +271,18 @@ let install () =
       on_tool_result ~input:args result;
       result
     in
+    let refuse_preparation error =
+      on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+        ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch error;
+      Error error
+    in
     let system_prompt = match system_prompt with
       | Some prompt -> Ok prompt
       | None -> Prompt_registry.render_prompt_template Prompt_names.verification_system []
     in
     match system_prompt with
     | Error detail ->
-      Error (Agent_core.Error.Config
+      refuse_preparation (Agent_core.Error.Config
         (Agent_core.Error.InvalidConfig { field = "verification.system"; detail }))
     | Ok system_prompt ->
     (* The authority-tool closures retain the submitted evidence root. A review
@@ -295,7 +300,12 @@ let install () =
       | { recorded = None; violation = (Some _ | None); refusal = _ }
       | { recorded = Some _; violation = Some _; refusal = _ } -> false
     in
+    (* The driver calls [on_runtime_attempt] before it can enter a
+       provider. Only the preparation phase can prove a local refusal
+       without the driver's own per-candidate report. *)
+    let preparing = ref true in
     let on_runtime_attempt_error ~runtime_id ~attempt ~dispatch error =
+      preparing := false;
       if not (verdict_stands ())
       then on_runtime_attempt_error ~runtime_id ~attempt ~dispatch error
     in
@@ -371,6 +381,7 @@ let install () =
             ~raw_trace:None
             ~runtime_id:evaluator_runtime
             ~on_selected_runtime:(fun runtime_id -> selected_runtime_id := Some runtime_id)
+            ~on_runtime_attempt:(fun _ -> preparing := false)
             ?on_request_execution_ready:(Option.map
               (fun owner -> owner.Task.Anti_rationalization.on_execution_ready) execution_owner)
             ~base_path:review_root
@@ -420,8 +431,8 @@ let install () =
         evaluator_runtime
         (Agent_core.Error.to_string error);
       reply evaluator_runtime
-    | Error err ->
-      Error err);
+    | Error error when !preparing -> refuse_preparation error
+    | Error err -> Error err);
 
   Atomic.set Workspace_hooks.record_task_metric_fn (fun config ~agent_id ~task_id ~started_at ~completed_at ~terminal ~error_message ~collaborators ~handoff_from ~handoff_to ->
     let metric : Metrics_store_eio.task_metric = {

@@ -108,8 +108,11 @@ let run_llm_reviewer_fn
         -> Agent_core.Error.t
         -> unit) ->
      unit -> (reviewer_reply, Agent_core.Error.t) result) Atomic.t
-  = Atomic.make (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
-      Error (Agent_core.Error.Internal "Workspace_hooks: run_llm_reviewer_fn not connected"))
+  = Atomic.make (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_ ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error () ->
+      let error = Agent_core.Error.Internal "Workspace_hooks: run_llm_reviewer_fn not connected" in
+      on_runtime_attempt_error ~runtime_id:evaluator_runtime ~attempt:0
+        ~dispatch:Runtime_attempt_dispatch.Rejected_before_dispatch error;
+      Error error)
 
 (** Issue #8436: the verdict vocabulary is owned by this variant. Witness
     function below ensures every variant maps to a name in
@@ -903,7 +906,7 @@ let append_unique left right =
   List.fold_left (fun ids id -> if List.mem id ids then ids else ids @ [ id ]) left right
 ;;
 
-type failure_certainty = Before_dispatch | Definite_refusal | Outcome_unknown
+type failure_certainty = Before_dispatch | Definite_refusal | Outcome_unknown | Dispatch_unobserved
 
 type reply_report = Verdict_reported | No_report_call
 
@@ -928,30 +931,14 @@ let failure_certainty ~dispatch error =
     | Agent_core.Error.Api (Llm_provider.Retry.NetworkError _ | Connect_failed _ | Timeout _)
       -> Outcome_unknown
     | Agent_core.Error.Api (RateLimited _ | Overloaded _ | ServerError _ | AuthError _
-        | AuthorizationError _ | PaymentRequired _ | NotFound _ | ContextOverflow _
-        | InputCapacity _ | InvalidRequest _) -> Definite_refusal
+        | AuthorizationError _ | PaymentRequired _ | NotFound _ | InvalidRequest _) -> Definite_refusal
     | Agent_core.Error.Provider (Llm_provider.Error.RateLimit _ | HardQuota _
         | CapacityExhausted _ | AuthError _ | AuthorizationError _ | ServerError _
         | NotFound _ | InvalidRequest _ | EmptyCompletion _) -> Definite_refusal
-    | Agent_core.Error.Internal_carried _ ->
-      (match Keeper_review_admission_error.of_core_error error with
-       | Some _ -> Before_dispatch
-       | None ->
-       match Keeper_internal_error.carried_masc_internal_error error with
-       | Some (Keeper_internal_error.Provider_paths_waiting _) -> Before_dispatch
-       | Some
-           ( Accept_rejected _
-           | Internal_unhandled_exception _
-           | Internal_bridge_exception _
-           | Incomplete_tool_transcript _
-           | Terminal_effect_failed _
-           | Provider_attempt_effect_fenced _
-           | Tool_correction_lost _
-           | Host_stopped_turn _
-           | Runtime_connection_closed _
-           | Receipt_persistence_failed _
-           | Gate_replay_repair_required _ )
-       | None -> Outcome_unknown)
+    (* A local constraint or admission failure can follow an earlier
+       invocation. Neither retracts the attempt's recorded dispatch. *)
+    | Agent_core.Error.Internal_carried _
+    | Agent_core.Error.Api (InputCapacity _ | ContextOverflow _)
     | Agent_core.Error.Provider (InvalidConfig _ | ParseError _
         | UnknownVariant _ | ProviderUnavailable _ | NetworkError _ | Connect_failed _
         | Timeout _
@@ -1147,11 +1134,11 @@ let run_walk
           list once it stops at an original ([must_preserve_original]), so the
           observation is the only place a host can retain why each candidate
           failed. *)
-       let observe_failure ~runtime_id ~dispatch error =
-         let certainty = failure_certainty ~dispatch error in
+       let observe_failure ~runtime_id ~certainty error =
          (match certainty with
-          | Outcome_unknown when report_may_remain ~runtime_id -> stopped_at_original := true
-          | Outcome_unknown | Before_dispatch | Definite_refusal -> ());
+          | Outcome_unknown | Dispatch_unobserved ->
+            if report_may_remain ~runtime_id then stopped_at_original := true
+          | Before_dispatch | Definite_refusal -> ());
          let failure = candidate_failure ~provider_rest ~runtime_id error in
          on_execution (Attempt_failed {runtime_id;certainty;error;failure});
          failure
@@ -1168,6 +1155,22 @@ let run_walk
            lookup_observations := capture_lookup slot name args result :: !lookup_observations;
            result) } in
          let attempt_failures = ref [] in
+         let record_failure ~runtime_id ~certainty error =
+           let failure = observe_failure ~runtime_id ~certainty error in
+           attempt_failures := !attempt_failures @ [ runtime_id, failure ]
+         in
+         (* A settled candidate cannot account for a later execution. Keep
+            the identities the owner accepted until each one reports its
+            own result. A binding alone never establishes dispatch. *)
+         let pending = ref [] in
+         let execution_owner = Option.map (fun owner ->
+           let on_execution_ready ~runtime_id ~execution =
+             Result.map
+               (fun () -> pending := append_unique !pending [ runtime_id ])
+               (owner.on_execution_ready ~runtime_id ~execution)
+           in
+           { owner with on_execution_ready }) execution_owner
+         in
          let result =
            try
              (Atomic.get run_llm_reviewer_fn)
@@ -1190,8 +1193,8 @@ let run_walk
                  else Runtime_attempt_dispatch.Next_may_dispatch)
                ~on_runtime_attempt_error:
                  (fun ~runtime_id ~attempt:_ ~dispatch error ->
-                    let failure = observe_failure ~runtime_id ~dispatch error in
-                    attempt_failures := !attempt_failures @ [ runtime_id, failure ])
+                    pending := List.filter (fun id -> not (String.equal id runtime_id)) !pending;
+                    record_failure ~runtime_id ~certainty:(failure_certainty ~dispatch error) error)
                ()
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -1207,7 +1210,9 @@ let run_walk
           | Ok {selected_runtime_id;verdict;evaluator_execution=_} ->
             let report = match verdict with Some _ -> Verdict_reported | None -> No_report_call in
             on_execution (Reply_received {runtime_id=selected_runtime_id;report})
-          | Error _ -> ());
+          | Error error ->
+            List.iter (fun runtime_id ->
+              record_failure ~runtime_id ~certainty:Dispatch_unobserved error) !pending);
          (* The walk reports after recording the refusal's rest. Retain that
             classification here: another candidate in this slot can outlive
             the stated reset, and a read after the slot finds no rest. *)
@@ -1285,16 +1290,7 @@ let run_walk
          | Error error, nested_retryable_runtimes, nested_model_absent, attempt_observed ->
            let slot_failure =
              if attempt_observed then candidate_failure ~provider_rest ~runtime_id:slot error
-             else (
-               let dispatch =
-                 if Option.is_some (Keeper_review_admission_error.of_core_error error)
-                 then Runtime_attempt_dispatch.Rejected_before_dispatch
-                 else
-                   match error with
-                   | Agent_core.Error.Config _ -> Runtime_attempt_dispatch.Rejected_before_dispatch
-                   | Agent_core.Error.Api _ | Provider _ | Agent _ | Mcp _ | Serialization _
-                   | Io _ | Orchestration _ | Media _ | Internal _ | Internal_carried _ -> Runtime_attempt_dispatch.Dispatched in
-               observe_failure ~runtime_id:slot ~dispatch error)
+             else observe_failure ~runtime_id:slot ~certainty:Dispatch_unobserved error
            in
            let remaining = if must_preserve_original () then [] else remaining in
            let nested_retryable_runtimes = if must_preserve_original () then [] else nested_retryable_runtimes in

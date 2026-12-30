@@ -18,6 +18,7 @@ val run_named_with_masc_tools :
   ?required_native_posture:Runtime_native_tools.posture ->
   ?tool_result_projection:Tool_output.model_projection ->
   ?on_selected_runtime:(string -> unit) ->
+  ?on_runtime_attempt:(Keeper_turn_driver.runtime_attempt -> unit) ->
   ?on_request_execution_ready:(runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) ->
   masc_tools:Masc_domain.tool_schema list ->
   dispatch:(name:string -> args:Yojson.Safe.t -> Tool_result.result) ->
@@ -62,7 +63,8 @@ val run_named_with_masc_tools :
     is never replaced by the runtime's ordinary degraded posture.
 
     [tool_result_projection] preserves a bounded caller-owned inline policy.
-    [on_selected_runtime] observes the actual winning runtime before the
+    [on_runtime_attempt] marks entry into a candidate before any input
+    may be sent. It is not proof of dispatch. [on_selected_runtime] observes the actual winning runtime before the
     wrapper returns its run result, including when a declared lane was used.
 
     [goal_blocks] replaces the [goal] string as the turn input when present

@@ -82,29 +82,18 @@ let inspect_without_verdict ~original ~progress ~cause endings =
           ; model_absent_runtimes = []
           }
       }
-  | Ok (Walk_result.Walk_result { candidates; result }), _ ->
+  | Ok (Walk_result.Walk_result { candidates; replies_without_report; result }), _ ->
     (match O.result_of_json result with
      | Error detail -> Inspected_repair_required detail
      | Ok walked ->
        (match walked.AR.verdict, walked.gate, walked.retryable_runtimes with
         | None, AR.Evaluator_unavailable, [] ->
-          (* The walk emptied its own list, so a slot that answered without a
-             report before the unknown outcome is read from its execution. The
-             walk names every candidate that failed; an execution it does not
-             name replied, and that runtime is serving. *)
-          let failed runtime_id =
-            List.exists
-              (fun (candidate : Walk_result.candidate) ->
-                 String.equal candidate.runtime_id runtime_id)
-              candidates
-          in
-          let answered =
-            List.filter_map
-              (fun (runtime_id, ending) ->
-                 match (ending : Verifier_review_ending.t) with
-                 | Succeeded | Unrecorded -> if failed runtime_id then None else Some runtime_id
-                 | Failed | Cancelled | Owner_lost -> None)
-              endings
+          (* An execution can end or have no journal without having
+             answered. Only a reply observation names a serving slot. *)
+          let reply_observations =
+            List.map (fun runtime_id ->
+              Walk_result.reply_observation ~runtime_id AR.No_report_call)
+              replies_without_report
           in
           let reviews_again =
             List.filter_map
@@ -121,11 +110,12 @@ let inspect_without_verdict ~original ~progress ~cause endings =
               (fun (candidate : Walk_result.candidate) ->
                  match candidate.certainty with
                  | AR.Outcome_unknown when List.mem_assoc candidate.runtime_id endings -> None
-                 | Outcome_unknown | Before_dispatch | Definite_refusal ->
+                 | Dispatch_unobserved | Outcome_unknown | Before_dispatch | Definite_refusal ->
                    Some (candidate_observation candidate))
               candidates
           in
-          let retryable = answered @ reviews_again in
+          let candidate_observations = reply_observations @ candidate_observations in
+          let retryable = replies_without_report @ reviews_again in
           let fallback_reason =
             match cause with
             | Verifier_review_execution.No_settled_report -> walked.AR.fallback_reason
@@ -302,7 +292,8 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
     let* dispatching = save retained Progress.Dispatch_intended in
     let current = ref dispatching in
     let report_remains = ref false in
-    let provider_reached = ref false in
+    let execution_possible = ref false in
+    let replies_without_report = ref [] in
     let observations = ref [] in
     let failed_candidates = ref [] in
     let execution_bound = ref false in
@@ -318,17 +309,15 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
       on_execution_observer obs;
       match obs with
       | AR.Admission_refused -> observations := `Assoc ["fact",`String "admission_refused"] :: !observations
-      | Reply_received {runtime_id;report} -> provider_reached := true;
-        observations := `Assoc ["fact",`String "reply_received";"runtime_id",`String runtime_id] :: !observations;
-        (* The walk names a reply without a report as retryable, and a
-           retained retry must show how each named runtime ended. *)
+      | Reply_received {runtime_id;report} ->
+        execution_possible := true;
+        observations := Walk_result.reply_observation ~runtime_id report :: !observations;
         (match report with
-         | AR.No_report_call ->
-           observations := Verifier_review_ending.observation ~runtime_id Verifier_review_ending.Succeeded :: !observations
+         | AR.No_report_call -> replies_without_report := runtime_id :: !replies_without_report
          | Verdict_reported -> ())
       | Attempt_failed {runtime_id;certainty;error;failure} ->
         (match certainty with
-          | AR.Outcome_unknown | Definite_refusal -> provider_reached:=true
+          | AR.Dispatch_unobserved | Outcome_unknown | Definite_refusal -> execution_possible:=true
           | Before_dispatch -> ());
         let candidate={Walk_result.runtime_id;certainty;failure;
           error_category=Agent_core.Error.(category error |> category_label)} in
@@ -357,8 +346,9 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
            emptied its retry list, so each failed candidate's classification is
            kept beside the result. *)
         | None when !report_remains -> Progress.Execution_observed (Progress.Outcome_unknown
-            (Walk_result.to_json ~candidates:(List.rev !failed_candidates) ~result:json))
-        | None when not !provider_reached && not !execution_bound -> Progress.Admission_declined (`Assoc [
+            (Walk_result.to_json ~candidates:(List.rev !failed_candidates)
+              ~replies_without_report:(List.rev !replies_without_report) ~result:json))
+        | None when not !execution_possible && not !execution_bound -> Progress.Admission_declined (`Assoc [
             "schema",`String "verifier_admission_refusal/v1";
             "observations",`List (List.rev !observations);"result",json])
         | None -> Progress.Refused {stage=Progress.Execution;evidence=`Assoc [

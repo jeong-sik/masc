@@ -582,16 +582,23 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     cables: ['docs', 'ledger', 'machine', 'mail', 'secretary'].map(name =>
       wire(name, outJack(source, 'office-' + name), 'office-' + name)),
   }
+  const saves = []
+  const newer = { ...office, name: '서버에서 바꾼 결과 전달', revision: 'e'.repeat(64) }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
-    if (parseGraphqlRequest(req.url(), { body: req.postData() })?.op !== 'PatchbayRelayQuery') return route.fallback()
+    const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
+    if (op === 'PatchbayRelaySavePatchMutation') {
+      saves.push(vars)
+      return route.fulfill({ json: { data: { savePatch: { __typename: 'PatchRevisionConflict', id: office.id } } } })
+    }
+    if (op !== 'PatchbayRelayQuery') return route.fallback()
     const response = await route.fetch()
     const json = await response.json()
     const neighbour = {
       ...patch, id: 'inbound-docs', name: '작업 기록 보관',
       cables: [wire('archive', patch.cables[0].fromJack, 'office-docs', 'approval_clear')],
     }
-    json.data.patchbay.patches = [patch, office, neighbour].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour].map(p => ({ ...p, toml: renderPatchToml(p) }))
     json.data.patchbay.outJacks = [
       patch.cables[0].fromJack, outJack('goal:review-chain', 'executing'), ...office.cables.map(c => c.fromJack),
       ...json.data.patchbay.configuredKeeperNames.map(name => outJack(keeper(name), 'task_submitted')),
@@ -734,7 +741,47 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await wires.nth(office.cables.length).waitFor({ state: 'attached' })
   assert.equal(await wires.count(), office.cables.length + 1)
   await checkDraftBar(page.getByTestId('pb-draft-bar'), size, 'added connection')
-  assert(await page.getByTestId('patchbay-save-btn').isEnabled(), 'Connecting the receiver did not edit the draft')
+  const save = page.getByTestId('patchbay-save-btn')
+  assert(await save.isEnabled(), 'Connecting the receiver did not edit the draft')
+  await save.click()
+  const bar = page.getByTestId('pb-draft-bar')
+  const compare = bar.getByRole('button', { name: '저장본 비교' })
+  await compare.waitFor()
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].id, office.id)
+  assert.equal(saves[0].expectedRevision, office.revision)
+  assert.equal(parse(saves[0].toml).cables.length, office.cables.length + 1)
+  const reachable = el => {
+    const controls = [...el.querySelectorAll('button')]
+    return controls.length === 3 && el.scrollWidth <= el.clientWidth + 1 && controls.every(button => {
+      const r = button.getBoundingClientRect()
+      return button.scrollWidth <= button.clientWidth + 1
+        && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })
+  }
+  assert.ok(await bar.evaluate(reachable), 'Compare, copy and discard should stay in reach after a conflict')
+  await capture(page, size + '-rack-revision-conflict')
+  await compare.click()
+  const comparison = page.getByRole('dialog', { name: '패치 버전 비교' })
+  await comparison.locator('[data-change="add"]').waitFor()
+  assert.ok((await comparison.textContent()).includes(newer.name))
+  assert.equal(await comparison.getByRole('button', { name: /되돌리기|복원|시험/ }).count(), 0)
+  await page.keyboard.press('Escape')
+  await comparison.waitFor({ state: 'detached' })
+  await bar.getByRole('button', { name: '초안 버리기…' }).click()
+  const cancel = bar.getByTestId('patchbay-unsaved-cancel')
+  assert.ok(await cancel.evaluate(button => button === document.activeElement))
+  assert.ok(await bar.evaluate(reachable), 'Confirmation should not overflow a small screen')
+  await cancel.press('Enter')
+  await compare.waitFor()
+  assert.ok(await bar.getByRole('button', { name: '초안 버리기…' }).evaluate(el => el === document.activeElement))
+  assert.equal(await wires.count(), office.cables.length + 1)
+  await bar.getByRole('button', { name: '초안 버리기…' }).click()
+  await bar.getByTestId('patchbay-unsaved-discard').click()
+  await bar.waitFor({ state: 'detached' })
+  await connected.getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
+  assert.equal(await wires.count(), office.cables.length)
+  assert.equal(saves.length, 1, 'Only the explicit save should have issued a write')
 }
 
 export async function wireContrast(rack, name, state) {

@@ -227,8 +227,8 @@ type PresetWriteResult =
       readonly message: string
       /** What a toast puts before the message. Null for no toast. */
       readonly toastLead: string | null
-      /** A prerequisite changed. Refresh the list after the last accepted write. */
-      readonly reread: boolean
+      /** A refusal of the chosen revision also cancels permission to overwrite it. */
+      readonly recovery: 'keep' | 'refresh' | 'revisionConflict'
       readonly written: PresetProgress
     }
 
@@ -250,10 +250,10 @@ async function writePreset(job: {
   const seats: Seat[] = []
   const written = { groups, seats }
   const failed = (message: string, toastLead: string | null = null): PresetWriteResult =>
-    ({ kind: 'failed', message, toastLead, reread: false, written })
+    ({ kind: 'failed', message, toastLead, recovery: 'keep', written })
   const interrupted = (): PresetWriteResult | null => {
     const message = job.stopReason()
-    return message === null ? null : { kind: 'failed', message, toastLead: null, reread: true, written }
+    return message === null ? null : { kind: 'failed', message, toastLead: null, recovery: 'refresh', written }
   }
 
   for (const [i, spec] of (roster?.creating ?? []).entries()) {
@@ -301,6 +301,10 @@ async function writePreset(job: {
     case 'already_exists':
       return failed(`${res.value.id}은(는) 이미 저장돼 있어 덮어쓰지 않았습니다. 새로고침으로 목록을 다시 읽은 뒤 적용해 주세요.`, '')
     case 'revision_conflict':
+      return {
+        kind: 'failed', recovery: 'revisionConflict', toastLead: null, written,
+        message: '저장본이 변경되어 패치를 덮어쓰지 않았습니다. 갱신된 목록에서 대상과 적용 방법을 다시 확인하세요.',
+      }
     case 'validation_failure':
     case 'authority_denied':
     case 'walk_refused':
@@ -434,7 +438,8 @@ export function usePresetApplication(input: {
     const { groups, seats } = result.written
 
     if (result.kind === 'failed') {
-      if (result.reread) sync.readAfterWrite()
+      if (result.recovery === 'revisionConflict') sheet.setMode('new')
+      if (result.recovery !== 'keep') sync.readAfterWrite()
       if (groups.length > 0 || seats.length > 0) {
         store.update((prev) => prev && { ...prev, groups: mergeGroupAndRoleProgress(prev.groups, groups, seats) })
       }

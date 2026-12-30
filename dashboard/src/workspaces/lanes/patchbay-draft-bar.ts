@@ -20,6 +20,7 @@ interface Props {
   readonly utilities: ReadonlyMap<string, PatchbayUtility>
   readonly undo: { readonly cable: PatchbayCable; readonly button: Ref<HTMLButtonElement>; readonly restore: () => void } | null
   readonly feedback: ReactNode
+  readonly recovery: ReactNode
 }
 
 // The persistent surface names the options, never a raw filter or a Slack recipient list.
@@ -56,7 +57,7 @@ function draftSummary(draft: PatchbayPatch, stored: PatchbayPatch | null, isNew:
   }
 }
 
-export function DraftBar({ draft, stored, isNew, save, review, groups, utilities, undo, feedback }: Props) {
+export function DraftBar({ draft, stored, isNew, save, review, groups, utilities, undo, feedback, recovery }: Props) {
   const bar = useRef<HTMLElement>(null)
   const { counts, detail, connections } = useMemo(() => draftSummary(draft, stored, isNew), [draft, stored, isNew])
   const removed = undo && shortJackLabel(undo.cable.toJack, groups, utilities)
@@ -75,6 +76,11 @@ export function DraftBar({ draft, stored, isNew, save, review, groups, utilities
       rack.style.removeProperty('--pb-draft-height')
     }
   }, [])
+  if (recovery) return html`
+    <section className="pb-draft-bar" aria-label="저장본 변경" ref=${bar} data-testid="pb-draft-bar">
+      ${recovery}
+    </section>
+  `
   const title = draft.name && draft.name !== draft.id ? `${draft.name} · ${draft.id}` : draft.id
   return html`
     <section className="pb-draft-bar" aria-label="패치 변경 사항" ref=${bar} data-testid="pb-draft-bar">

@@ -9,6 +9,7 @@ import { useFocusScope } from '../../lib/use-focus-scope'
 import { useDialogWhileMounted } from './patchbay-dialog'
 import { createEmptyPatch, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { currentPatchEdit } from './patchbay-edit-rights'
+import { comparableReplacement } from './patchbay-revision-conflict'
 import { ConnectionChanges } from './patchbay-plan-diff'
 import { asCurrentDraft, changedSettings, connectionEdits, versionsFor, type Version } from './patchbay-revisions'
 import type { ReviewTrialProps } from './recipes/review-trial'
@@ -26,6 +27,7 @@ interface Props {
   readonly compare?: Pick<ReviewTrialProps, 'trial' | 'snapshot'>
   /** Review what saving would change first, even after accepting a plan. */
   readonly preferSaved?: boolean
+  readonly conflict?: boolean
   /** Restoring the current file can remove the button that opened the dialog. */
   readonly focusRack?: () => void
   readonly apply: (patch: PatchbayPatch) => void
@@ -43,6 +45,10 @@ export function ReviewVersions(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const { draft, stored, dirty, isNew } = props
   const choices = useMemo<readonly Choice[]>(() => {
+    if (props.conflict) {
+      const latest = comparableReplacement(draft, stored)
+      return latest ? [{ kind: 'base', name: '최신 저장본', document: latest, compareOnly: true }] : []
+    }
     const versions = versionsFor(draft, stored, dirty, isNew, props.preferSaved)
     if (!props.preferSaved || !dirty || !currentPatchEdit(draft, isNew, stored)) return versions
     const kind = isNew ? 'empty' : 'base'
@@ -54,7 +60,7 @@ export function ReviewVersions(props: Props) {
       kind, name: isNew ? '새 빈 패치' : '현재 저장본',
       document: stored ?? createEmptyPatch(draft.id), compareOnly: true,
     }, ...versions]
-  }, [draft, stored, dirty, isNew, props.preferSaved])
+  }, [draft, stored, dirty, isNew, props.preferSaved, props.conflict])
   // A route transition may keep the old rack mounted until the next read.
   // Drop the open comparison, including the prior TOML, on the credential change.
   useEpochAdvance(props.epoch, () => setOpened(null))
@@ -71,7 +77,7 @@ export function ReviewVersions(props: Props) {
     ${first && html`
       <button className="pb-btn" ref=${trigger} type="button" disabled=${props.disabled}
         aria-haspopup="dialog" onClick=${() => choose(first)}>
-        ${dirty ? '변경 검토' : '이전 버전'}
+        ${props.conflict ? '저장본 비교' : dirty ? '변경 검토' : '이전 버전'}
       </button>
     `}
     ${opened && html`<${ReviewSheet} ...${props} choices=${choices} opened=${opened} choose=${choose}
@@ -135,6 +141,7 @@ function ReviewSheet(props: Props & {
               ${choices.map((option) => html`<option key=${option.kind} value=${option.kind}>${option.name}</option>`)}
             </select>
           </label>`}
+          ${props.conflict && html`<p className="pb-plan-note">다른 곳에서 저장한 변경도 차이에 포함됩니다. 이 비교에서는 초안과 저장본 모두 그대로 유지됩니다.</p>`}
           <p><strong>${opened.version.name}</strong> · ${summary(before)}</p>
           <p><strong>${props.dirty ? '현재 초안' : '현재 저장본'}</strong> · ${summary(draft)}</p>
           ${settings.length > 0 && html`<p>바뀐 설정 · ${settings.join(' · ')}</p>`}
@@ -142,7 +149,7 @@ function ReviewSheet(props: Props & {
             <h3 className="pb-sheet-title">기준에서 현재까지 바뀐 연결</h3>
             <${ConnectionChanges} before=${before} patch=${draft} groups=${props.groups} ...${edits} />
           `}
-          ${props.compare && props.dirty && (resetToSaved || opened.version.kind === 'empty') && html`
+          ${!props.conflict && props.compare && props.dirty && (resetToSaved || opened.version.kind === 'empty') && html`
             <button type="button" className="pb-btn" data-testid="pb-version-compare"
               aria-expanded=${testing} onClick=${() => setTesting(!testing)}>
               ${testing ? '전후 시험 접기' : '같은 사건으로 전후 시험'}

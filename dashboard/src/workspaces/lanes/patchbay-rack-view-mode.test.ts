@@ -448,6 +448,9 @@ describe('보기 and 편집', () => {
     vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'validation_failure', reason: 'revision changed' }))
     await press('patchbay-save-btn')
     expect(transport.savePatch).toHaveBeenCalledExactlyOnceWith(patch.id, expect.any(String), false, patch.revision)
+    // A validation reason can mention a revision without being a conflict receipt.
+    expect(onRack('pb-revision-conflict')).toBeNull()
+    expect(onRack('patchbay-save-btn')).toHaveProperty('disabled', false)
     expect(leavePage()).toBe(true)
     expect(onRack('pb-wake-CARRY')?.getAttribute('aria-pressed')).toBe('true')
   })

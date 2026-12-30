@@ -22,6 +22,7 @@ import { checkDelegatedReplies } from './keeper-delegation-reading.mjs'
 import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkKeeperServices } from './keeper-services.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
+import { checkDesignByHand } from './theme-design-by-hand.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
 import { checkDesignQuestion, drawQuestionSheets } from './theme-design-question.mjs'
 import { checkDesignNear } from './theme-design-near.mjs'
@@ -220,6 +221,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
+    if (journey === 'design-by-hand') return await checkDesignByHand({ page, origin, size, capture })
     if (journey === 'design-flow') return await checkDesignFlow({ page, origin, size, capture })
     if (journey === 'design-example') return await checkFlowExample({ page, directory, capture })
     if (journey === 'patchbay-example') return await checkPatchbayExample({ page, example, size, capture })
@@ -461,6 +463,7 @@ try {
     'delegate-replies',
     'flows',
     'design',
+    'design-by-hand',
     'design-flow',
     'design-example',
     'design-question',

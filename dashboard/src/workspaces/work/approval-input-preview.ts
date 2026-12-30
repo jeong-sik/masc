@@ -357,6 +357,15 @@ function InputPreview({
                 </div>
               </details>
             ` : html`
+              ${!revealed && parsedWhole?.kind === 'unformattable' && html`
+                <span
+                  className="aip-badge aip-badge--raw"
+                  data-raw-reason=${parsedWhole.reason}
+                  title=${RAW_REASON_TITLE[parsedWhole.reason]}
+                >
+                  원문 표시
+                </span>
+              `}
               <pre className="wk-code-preview">${drawnWhole}</pre>
             `}
           </div>

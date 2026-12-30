@@ -499,6 +499,10 @@
   min-width: 0;
 }
 
+.aip-details-body > .aip-badge--raw {
+  align-self: flex-start;
+}
+
 .aip-details--nested {
   margin-top: var(--sp-1);
 }

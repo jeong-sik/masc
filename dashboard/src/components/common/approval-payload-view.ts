@@ -244,7 +244,7 @@ export type ApprovalArrayItem =
   | { readonly kind: 'raw_json'; readonly raw: string; readonly wire: string; readonly reason: RawJsonFallbackReason }
 
 export type ApprovalFieldKind =
-  | { readonly kind: 'text'; readonly value: string; readonly monospace: boolean }
+  | { readonly kind: 'text'; readonly value: string; readonly trailingNewlines: number; readonly monospace: boolean }
   | { readonly kind: 'scalar'; readonly valueKind: ScalarValueKind; readonly display: string; readonly monospace: boolean }
   | { readonly kind: 'short_id'; readonly value: string }
   | { readonly kind: 'pills'; readonly items: readonly ScalarPillItem[] }
@@ -379,11 +379,26 @@ function classifyField(
     if (unwrapped !== null) return unwrapped
 
     const safeUnquoted = !readsAsAnother(decoded) && withCodes(decoded) === decoded
-    const shown = safeUnquoted ? decoded : wire
-    if (shown.includes('\n') || shown.length >= LONG_SCALAR_CHARS) {
-      return { kind: 'text', value: shown, monospace: mono || !safeUnquoted }
+    if (safeUnquoted) {
+      if (decoded.includes('\n') || decoded.length >= LONG_SCALAR_CHARS) {
+        return { kind: 'text', value: decoded, trailingNewlines: 0, monospace: mono }
+      }
+      return { kind: 'scalar', valueKind: 'string', display: decoded, monospace: mono }
     }
-    return { kind: 'scalar', valueKind: 'string', display: shown, monospace: mono || !safeUnquoted }
+
+    const trailingMatch = /(\n+)$/.exec(decoded)
+    if (trailingMatch) {
+      const trailingNewlines = trailingMatch[1]!.length
+      const body = decoded.slice(0, -trailingNewlines)
+      if (body.includes('\n') && !readsAsAnother(body) && withCodes(body) === body) {
+        return { kind: 'text', value: body, trailingNewlines, monospace: mono }
+      }
+    }
+
+    if (wire.length >= LONG_SCALAR_CHARS) {
+      return { kind: 'text', value: wire, trailingNewlines: 0, monospace: true }
+    }
+    return { kind: 'scalar', valueKind: 'string', display: wire, monospace: true }
   }
 
   if (node.type === 'number') {
@@ -448,7 +463,7 @@ function classifyEntries(
   const entries: ApprovalFieldEntry[] = []
   for (const [key, node] of fields) {
     const field = classifyField(source, key, node, depth, maxDepth)
-    const envelopeLabel = (isGateEnvelope || field.kind === 'short_id') ? ENVELOPE_LABELS.get(key) : undefined
+    const envelopeLabel = isGateEnvelope ? ENVELOPE_LABELS.get(key) : undefined
     entries.push({
       key,
       label: argumentLabels.get(key) ?? envelopeLabel ?? null,
@@ -524,12 +539,14 @@ function ExpandableTextBlock({
   text,
   monospace,
   rawFallback = false,
+  trailingNewlines = 0,
 }: {
   readonly text: string
   readonly monospace: boolean
   readonly rawFallback?: boolean
+  readonly trailingNewlines?: number
 }) {
-  const huge = isHugeText(text)
+  const huge = isHugeText(trailingNewlines > 0 ? `${text}${'\n'.repeat(trailingNewlines)}` : text)
   const [expanded, setExpanded] = useState(false)
   const drawn = useMemo(() => drawnText(text), [text])
   return html`
@@ -541,7 +558,7 @@ function ExpandableTextBlock({
         data-scrollable=${huge ? 'true' : undefined}
         data-expanded=${huge && expanded ? 'true' : undefined}
       >
-        <bdi>${drawn}</bdi>
+        <bdi>${drawn}</bdi>${trailingNewlines > 0 && html`<em className="kp-call-gap" data-trailing-newlines=${trailingNewlines}>${'\n'}끝 줄바꿈 ${trailingNewlines}개</em>`}
       </div>
       ${huge && html`
         <button
@@ -596,7 +613,7 @@ function FieldRow({ entry }: { readonly entry: ApprovalFieldEntry }) {
   } else {
     switch (field.kind) {
       case 'text':
-        body = html`<${ExpandableTextBlock} text=${field.value} monospace=${field.monospace} />`
+        body = html`<${ExpandableTextBlock} text=${field.value} monospace=${field.monospace} trailingNewlines=${field.trailingNewlines} />`
         break
       case 'scalar':
         body = html`<${ScalarValue} valueKind=${field.valueKind} display=${field.display} monospace=${field.monospace} />`

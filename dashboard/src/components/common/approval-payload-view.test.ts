@@ -61,9 +61,13 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
       .toBe('첫 문단입니다.\n\n둘째 문단입니다.')
     cleanup()
 
-    // Non-envelope tool arguments with a `scope` field do not receive the envelope-only "승인 범위" label.
+    // Non-envelope tool arguments with a `scope` field (even hash-valued) do not receive the envelope-only "승인 범위" label.
     const searchArgs = render(html`<${ApprovalPayloadView} source=${JSON.stringify({ query: 'foo', scope: 'workspace' })} />`)
     expect(searchArgs.container.querySelector('[data-field="scope"] dt')?.textContent?.trim()).toBe('scope')
+    cleanup()
+    const hashScopeArgs = render(html`<${ApprovalPayloadView} source=${JSON.stringify({ query: 'foo', scope })} />`)
+    expect(hashScopeArgs.container.querySelector('[data-field="scope"] dt')?.textContent?.trim()).toBe('scope')
+    expect(hashScopeArgs.container.querySelector('[data-field="scope"] .ap-short-id code')?.getAttribute('title')).toBe(scope)
   })
 
   it('rejects duplicate keys (outer or nested) to lossless raw fallback and hardens outsideTextQuestion', () => {
@@ -124,8 +128,8 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     })
   })
 
-  it('preserves exact 64-bit integer digits, quotes ambiguous strings and trailing newlines, and renders explicit empty/null tokens', () => {
-    const json = '{"big":9223372036854775807,"boolStr":"true","empty":"","padded":" x ","arrStr":"[1]","plainCmd":"cmd","trailingNlCmd":"cmd\\n","items":["cmd","cmd\\n"],"emptyObj":{},"emptyArr":[],"nil":null,"flag":false,"secret":"[REDACTED]"}'
+  it('preserves exact 64-bit integer digits, quotes ambiguous strings and single-line trailing newlines, keeps multiline trailing-newline text readable, and renders explicit empty/null tokens', () => {
+    const json = '{"big":9223372036854775807,"boolStr":"true","empty":"","padded":" x ","arrStr":"[1]","plainCmd":"cmd","trailingNlCmd":"cmd\\n","multilinePlain":"첫 줄\\n둘째 줄","multilineTrailing":"첫 줄\\n둘째 줄\\n","multilineDouble":"첫 줄\\n둘째 줄\\n\\n","multilineCrlf":"첫 줄\\r\\n둘째 줄\\r\\n","multilineTrailSpace":"첫 줄\\n둘째 줄 \\n","items":["cmd","cmd\\n"],"emptyObj":{},"emptyArr":[],"nil":null,"flag":false,"secret":"[REDACTED]"}'
     const view = render(html`<${ApprovalPayloadView} source=${json} />`)
     const fieldText = (name: string) => view.container.querySelector(`[data-field="${name}"] dd`)?.textContent
 
@@ -137,6 +141,15 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     expect(fieldText('plainCmd')).toBe('cmd')
     expect(fieldText('trailingNlCmd')).toBe('"cmd\\n"')
     expect(fieldText('plainCmd')).not.toBe(fieldText('trailingNlCmd'))
+    expect(fieldText('multilinePlain')).toBe('첫 줄\n둘째 줄')
+    expect(fieldText('multilineTrailing')).toBe('첫 줄\n둘째 줄\n끝 줄바꿈 1개')
+    expect(fieldText('multilineDouble')).toBe('첫 줄\n둘째 줄\n끝 줄바꿈 2개')
+    expect(fieldText('multilinePlain')).not.toBe(fieldText('multilineTrailing'))
+    expect(view.container.querySelector('[data-field="multilineTrailing"] [data-trailing-newlines]')?.textContent)
+      .toContain('끝 줄바꿈 1개')
+    // Ambiguous trailing whitespace or CR still falls back to exact quoted wire JSON.
+    expect(fieldText('multilineCrlf')).toBe('"첫 줄\\r\\n둘째 줄\\r\\n"')
+    expect(fieldText('multilineTrailSpace')).toBe('"첫 줄\\n둘째 줄 \\n"')
     const itemPills = [...view.container.querySelectorAll('[data-field="items"] .aip-pill')]
       .map((node) => node.textContent)
     expect(itemPills).toEqual(['cmd', '"cmd\\n"'])
@@ -211,18 +224,23 @@ describe('parseApprovalPayload and formatLosslessJson', () => {
     expect(rawFallback.getByRole('button', { name: '복사' })).toBeTruthy()
     cleanup()
 
-    // Duplicate-key fallback also shows explicit raw-only badge.
+    // Duplicate-key fallback also shows explicit raw-only badge (including inside `요청 전체`).
     const dupFallback = render(html`
       <${GateInputPreview}
         input=${'{"id":1,"id":2}'}
         inputMasked=${false}
         original=${null}
+        whole=${{ masked: '{"tool":"a","tool":"b"}', original: null }}
         label="입력 페이로드"
         testId="dup-raw"
       />
     `)
-    expect(dupFallback.container.querySelector('.aip-badge--raw')?.textContent).toBe('원문 표시')
-    expect(dupFallback.container.querySelector('.aip-badge--raw')?.getAttribute('data-raw-reason')).toBe('duplicate_key')
+    expect(dupFallback.container.querySelector('.aip-bar .aip-badge--raw')?.textContent).toBe('원문 표시')
+    expect(dupFallback.container.querySelector('.aip-bar .aip-badge--raw')?.getAttribute('data-raw-reason')).toBe('duplicate_key')
+    const wholeDup = [...dupFallback.container.querySelectorAll('details')]
+      .find((details) => details.querySelector(':scope > summary')?.textContent === '요청 전체')!
+    expect(wholeDup.querySelector('.aip-badge--raw')?.textContent).toBe('원문 표시')
+    expect(wholeDup.querySelector('.aip-badge--raw')?.getAttribute('data-raw-reason')).toBe('duplicate_key')
     cleanup()
 
     // Huge 5000-char payload keeps full text in DOM (zero silent truncation) and toggles height.

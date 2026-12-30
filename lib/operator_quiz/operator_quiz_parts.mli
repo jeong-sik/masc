@@ -98,6 +98,7 @@ module Failure : sig
     | Author_input_refused of { request_id : string; refusal : string }
         (** [refusal] is the host's refusal kind, such as ["context_overflow"]. *)
     | Author_outcome_unknown of { request_id : string }
+    | No_note_passed  (** Preparation supplied no usable, cited topic. *)
     | No_question_passed
     | No_material  (** Every grant was read and none held a record to ask about. *)
     | Result_exceeds_frame of { request_id : string }

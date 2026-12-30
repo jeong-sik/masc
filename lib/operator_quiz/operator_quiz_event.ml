@@ -34,6 +34,7 @@ module Posed = struct
     question_id : string;
     item_id : string;
     topic : string;
+    study_note : string option;
     question : fields;
     key : Key.t;
     explanation : string option;
@@ -163,7 +164,8 @@ let to_json = function
     event "posed" ([ "session_id", `String session_id; "ask_id", `String ask_id; "question_id", `String question_id;
                      "item_id", `String item_id; "topic", `String topic; "question", `Assoc question;
                      "key", Key.to_json key; "sources", `List (List.map Source.to_json sources) ]
-                   @ Posed.explanation_fields posed)
+                   @ Posed.explanation_fields posed
+                   @ Option.fold ~none:[] ~some:(fun note -> [ "study_note", `String note ]) posed.study_note)
   | Draft_rejected { session_id; request_id; index; reason } ->
     event "draft_rejected" [ "session_id", `String session_id; "request_id", `String request_id;
                              "index", `Int index; "reason", `String reason ]

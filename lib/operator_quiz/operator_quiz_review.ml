@@ -44,7 +44,7 @@ let plan store sessions ~session_id ~scopes ~questions =
         | Some posed -> Ok posed
         | None -> Error (`Log_error "the review item has no question") in
       let* ready = eligible session posed in
-      if not ready then take rest left selected used
+      if not ready || Option.is_none posed.study_note then take rest left selected used
       else
         (* An author can use facts outside its citations. Carry each
            selected session's full input, already checked against scopes

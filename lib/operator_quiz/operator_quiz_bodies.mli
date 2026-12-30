@@ -6,8 +6,8 @@
 module Event = Operator_quiz_event
 module Material = Addon_records.Material
 
-type prompts = { author : string; grade : string }
-(** The system prompts of the two exact outputs. *)
+type prompts = { notes : string; author : string; grade : string }
+(** The two steps of the author output have different inputs and prompts. *)
 
 val session_id_of : string -> string
 (** ["s-"] and the first 16 hex digits of the SHA-256 of the compose
@@ -17,7 +17,7 @@ val author_request_id : Operator_quiz_session.t -> string
 (** [<session>-author-<n>], where [n] counts the session's exact requests
     so far. *)
 
-val author_body :
+val notes_body :
   prompt:string ->
   Operator_quiz_session.t ->
   history:Operator_quiz_grading.item list ->
@@ -32,15 +32,21 @@ val author_body :
     or only those whose latest attempt is a miss ([Open_debt_only]). A
     payload that cannot be written as UTF-8 JSON is a [`Log_error]. *)
 
-type author_payload = {
-  material : Material.t list;
-  history_scope : Operator_quiz_parts.History_scope.t;
-  item_ids : string list;
-}
+val questions_body :
+  prompt:string -> Operator_quiz_session.t ->
+  scope:Operator_quiz_parts.History_scope.t ->
+  Operator_quiz_note.t list ->
+  (Yojson.Safe.t, [> Addon_records.Errors.log_error ]) result
+(** Only checked notes, with no record bodies or attempt history. *)
+
+type input =
+  | Records of { material : Material.t list; items : (string * Addon_records.Source.t list) list }
+  | Notes of Operator_quiz_note.t list
+
+type author_payload = { history_scope : Operator_quiz_parts.History_scope.t; input : input }
 
 val author_payload : Yojson.Safe.t -> (author_payload, [> Addon_records.Errors.log_error ]) result
-(** The material, history scope and exact set of items the author was
-    given, read back from the kept user message. *)
+(** The phase and its exact input, read back from the kept user message. *)
 
 type dispute = { note : string; prior : Operator_quiz_grading.verdict; records : Material.t list }
 (** The operator's words, the verdict they dispute, and the records the
@@ -70,5 +76,5 @@ val grade_body :
     [mode] or [choices], or a key naming no choice, is a [`Log_error]. *)
 
 val ask : ask_id:string -> Event.Posed.t list -> Yojson.Safe.t
-(** [{"kind": "ask", "request_id", "questions"}]: the questions as posed,
-    which hold no key and no source. *)
+(** The questions and their open-book sections, without grading data,
+    private record identities or unused notes. *)

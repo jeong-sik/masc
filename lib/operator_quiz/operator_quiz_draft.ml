@@ -1,18 +1,14 @@
 module Event = Operator_quiz_event
-module Grading = Operator_quiz_grading
+module Note = Operator_quiz_note
 module Json = Addon_records.Json
-module Material = Addon_records.Material
-module Pin = Addon_records.Pin
-module Source = Addon_records.Source
 module Laws = Quiz_question_laws
 open Operator_quiz_parts
 
 type mode = Single | Multi | Text
 type choice = { choice_id : string; label : string }
-type cited = { kind : string; source_id : string; pin : string; quote : string }
 
 type t = {
-  topic : string;
+  note_id : string;
   header : string;
   prompt : string;
   explanation : string;
@@ -20,8 +16,6 @@ type t = {
   choices : choice list;
   key : string list;
   rubric : string list;
-  sources : cited list;
-  reask_of : string option;
 }
 
 open Result.Syntax
@@ -65,17 +59,11 @@ let choice_of value =
   let* label = text fields "label" in
   Ok { choice_id; label }
 
-let cited_of value =
-  let* fields = an_object "a source" value in
-  let* kind = text fields "kind" in
-  let* source_id = text fields "source_id" in
-  let* pin = text fields "pin" in
-  let* quote = text fields "quote" in
-  Ok { kind; source_id; pin; quote }
-
 let of_json value =
-  let* fields = an_object "a question" value in
-  let* topic = text fields "topic" in
+  let* fields = Result.map_error (fun (`Log_error detail) -> detail)
+      (Addon_records.Field.exact value
+         [ "note_id"; "header"; "prompt"; "explanation"; "mode"; "choices"; "key"; "rubric" ] "question") in
+  let* note_id = text fields "note_id" in
   let* header = text fields "header" in
   let* prompt = text fields "prompt" in
   let* explanation = text fields "explanation" in
@@ -84,18 +72,9 @@ let of_json value =
   let* choices = Masc_result_list.map choice_of choices in
   let* key = texts fields "key" in
   let* rubric = texts fields "rubric" in
-  let* sources = Result.bind (member fields "sources") (a_list "sources") in
-  let* sources = Masc_result_list.map cited_of sources in
-  let* reask_of = texts fields "reask_of" in
-  let* reask_of = match reask_of with
-    | [] -> Ok None
-    | [ item_id ] -> Ok (Some item_id)
-    | _ :: _ :: _ -> Error "reask_of names more than one item" in
-  Ok { topic; header; prompt; explanation; mode; choices; key; rubric; sources; reask_of }
+  Ok { note_id; header; prompt; explanation; mode; choices; key; rubric }
 
 (* -- The check: proofs/quiz_questions/QuizQuestionLaws.v. -- *)
-
-type checked = { sources : Source.t list; reask : string option }
 
 let why_unfit = function
   | Laws.Choices_share_an_id -> "two choices share an id"
@@ -108,40 +87,32 @@ let why_unfit = function
   | Laws.Key_is_not_a_choice -> "a key choice id is not one of its choices"
   | Laws.Key_names_one_twice -> "the key names a choice twice"
   | Laws.One_choice_with_more_keys -> "a single question has exactly one key"
-  | Laws.Asks_again_what_is_not_there item_id ->
-    Printf.sprintf "reask_of names %s, which is not an item that can be asked again" item_id
-  | Laws.Blank_quote cited -> Printf.sprintf "the quote cited from %s is only whitespace" cited.pin
-  | Laws.Not_in_the_record cited -> Printf.sprintf "the quote is not in %s" cited.pin
-  | Laws.Never_read cited -> Printf.sprintf "%s is not a record this session read" cited.pin
+  | Laws.Asks_again_what_is_not_there _ | Blank_quote _ | Not_in_the_record _ | Never_read _ ->
+    "the question has no eligible note"
 
-let same_cite (cited : cited) (source : Source.t) =
-  String.equal (Pin.Kind.to_string (Source.kind source)) cited.kind
-  && String.equal source.source_id cited.source_id
-  && String.equal (Pin.to_text source.pin) cited.pin
-  && String.equal source.quote cited.quote
-
-let check draft ~material ~known =
+let check draft ~notes ~eligible =
+  let* note = match List.find_opt (fun (note : Note.t) -> String.equal draft.note_id note.note_id) notes with
+    | None -> Error "the question names no note in this request"
+    | Some note when Option.fold ~none:false ~some:(fun id -> not (eligible id)) note.reask ->
+      Error "the note's review item is no longer eligible"
+    | Some note -> Ok note in
   let choices = List.map (fun choice -> choice.choice_id) draft.choices in
   let words =
-    [ draft.topic; draft.header; draft.prompt ] @ choices @ List.map (fun choice -> choice.label) draft.choices in
+    [ note.topic; draft.header; draft.prompt ] @ choices @ List.map (fun choice -> choice.label) draft.choices in
   let way_to_answer = match draft.mode with
     | Single -> Laws.One_choice
     | Multi -> Laws.Some_choices
     | Text -> Laws.In_words in
-  let quotes_nothing (cited : cited) = Json.is_blank cited.quote in
-  let record_of (cited : cited) =
-    Material.cited_record ~kind:cited.kind ~source_id:cited.source_id ~pin:cited.pin material in
-  let holds record (cited : cited) = Material.holds_quote record cited.quote in
-  let taken_from (record : Material.t) (cited : cited) =
-    { Source.source_id = record.source_id; pin = record.pin; quote = cited.quote; sha256 = record.sha256 } in
-  let sources_of item_id = Option.map (fun (item : Grading.item) -> item.sources) (known item_id) in
-  match Laws.check String.equal Json.is_blank quotes_nothing record_of holds taken_from same_cite sources_of
-          { Laws.words; way_to_answer; choices; key = draft.key; points = draft.rubric; quotes = draft.sources;
-            asks_again = draft.reask_of } with
-  | Laws.Fit _ when Json.is_blank draft.explanation -> Error "the explanation is blank"
-  | Laws.Fit [] -> Error "a question must cite at least one source"
-  | Laws.Fit sources -> Ok { sources; reask = draft.reask_of }
-  | Laws.Unfit fault -> Error (why_unfit fault)
+  (* Evidence was checked with [sources_for] when the note was prepared.
+     The writer only controls the wording and answer format. *)
+  let question = { Laws.words; way_to_answer; choices; key = draft.key; points = draft.rubric;
+                   quotes = note.sources; asks_again = note.reask } in
+  if Laws.names_twice String.equal choices then Error (why_unfit Laws.Choices_share_an_id)
+  else if List.exists Json.is_blank words then Error (why_unfit Laws.Something_is_blank)
+  else match Laws.fault_of_the_way String.equal Json.is_blank question with
+    | Some fault -> Error (why_unfit fault)
+    | None when Json.is_blank draft.explanation -> Error "the explanation is blank"
+    | None -> Ok note
 
 (* -- Posing. -- *)
 
@@ -155,7 +126,7 @@ let written = `Assoc [ "kind", `String "allowed"; "hint", `Null ]
 let choice_json choice =
   `Assoc [ "choice_id", `String choice.choice_id; "label", `String choice.label; "description", `Null ]
 
-let posed draft ~session_id ~ask_id ~question_id ~item_id sources : Event.Posed.t =
+let posed draft ~session_id ~ask_id ~question_id ~item_id (note : Note.t) : Event.Posed.t =
   let common = [ "question_id", `String question_id; "header", `String draft.header; "prompt", `String draft.prompt ] in
   let question, key = match draft.mode with
     | Text ->
@@ -167,5 +138,5 @@ let posed draft ~session_id ~ask_id ~question_id ~item_id sources : Event.Posed.
       ( common @ [ "mode", `String mode; "free_text", choices_only;
                    "choices", `List (List.map choice_json draft.choices) ],
         Key.Choices draft.key ) in
-  { session_id; ask_id; question_id; item_id; topic = draft.topic; question; key; sources;
-    explanation = Some draft.explanation }
+  { session_id; ask_id; question_id; item_id; topic = note.topic; question; key; sources = note.sources;
+    study_note = Some note.summary; explanation = Some draft.explanation }

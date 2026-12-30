@@ -60,7 +60,7 @@ let a_citation_of_a_record_never_read_drops_the_question state =
   let quiz = quiz state in
   let made_up = `Assoc [ "kind", `String "board_post"; "source_id", `String "board"; "pin", `String "p-99" ] in
   let session_id = asked quiz [ (fun _ -> draft made_up "anything") ] in
-  check_string "failure" (failure_json "no_question_passed" []) (failure quiz session_id);
+  check_string "failure" (failure_json "no_note_passed" []) (failure quiz session_id);
   check_strings "reason" [ "p-99 is not a record this session read" ] (reasons quiz session_id)
 
 let a_key_outside_the_choices_or_two_keys_on_single_drops_the_question state =
@@ -250,7 +250,8 @@ let a_choice_or_a_skip_needs_no_grade_request state =
 
 (* -- Rubrics. -- *)
 
-let text_question quiz = asked quiz [ (fun p -> text_draft (material p 0) "the ledger records facts") ]
+let text_question quiz =
+  asked quiz [ (fun p -> text_draft ~points:["mention recorded facts"] (material p 0) "the ledger records facts") ]
 
 let a_text_question_is_asked_with_no_choices_and_graded_by_its_rubric state =
   let quiz = quiz state in
@@ -260,10 +261,10 @@ let a_text_question_is_asked_with_no_choices_and_graded_by_its_rubric state =
   check_string "shape" {|[] {"kind":"allowed","hint":null}|}
     (Yojson.Safe.to_string (get "choices" question) ^ " " ^ Yojson.Safe.to_string (get "free_text" question));
   Alcotest.(check bool) "no rubric shown" false
-    (Addon_records.Json.contains (Yojson.Safe.to_string ask) ~sub:"the ledger records facts");
+    (Addon_records.Json.contains (Yojson.Safe.to_string ask) ~sub:"mention recorded facts");
   answer quiz session_id [ R.Wrote "it keeps facts" ];
   let request = one "grade requests" (grade_requests quiz) in
-  check_string "expected" {|{"kind":"rubric","points":["the ledger records facts"]}|}
+  check_string "expected" {|{"kind":"rubric","points":["mention recorded facts"]}|}
     (Yojson.Safe.to_string (get "expected" (exact_payload request)));
   quiz.host.grade <- judging "correct";
   run quiz.host quiz.flow;
@@ -282,24 +283,20 @@ let a_choice_answer_to_a_text_question_is_refused state =
   ignore (refused_with "a choice answer" (deliver_answer quiz session_id chose));
   check_string "still asked" "asked" (state_of quiz session_id)
 
-let each_mode_keeps_its_own_shape () =
+let each_mode_keeps_its_own_shape state =
+  let quiz = quiz state in
   let record = `Assoc [ "kind", `String "board_post"; "source_id", `String "board"; "pin", `String "p-1" ] in
-  let material = [ ok "material" (Addon_records.Material.of_json (`Assoc [
-      "kind", `String "board_post"; "source_id", `String "board"; "pin", `String "p-1";
-      "sha256", `String (String.make 64 '0'); "author", `Null; "at", `Null; "title", `String "post 1";
-      "text", `String "the ledger records facts" ])) ] in
   let one_choice = [ "choices", `List [ choice "a" "Facts" ] ] in
-  List.iter (fun (candidate, reason) ->
-    let draft = match Q.Draft.of_json candidate with Ok draft -> draft | Error detail -> Alcotest.fail detail in
-    match Q.Draft.check draft ~material ~known:(fun _ -> None) with
-    | Ok _ -> Alcotest.failf "%s: passed" reason
-    | Error found -> check_string reason reason found)
+  let candidates, expected = List.split
     [ (merge (text_draft record "the ledg") one_choice, "a text question has no choices and no key");
       (text_draft ~points:[] record "the ledg", "a text question names the points its answer must state");
       (text_draft ~points:[ " " ] record "the ledg", "a text question names the points its answer must state");
       (draft ~rubric:[ "facts" ] record "the ledg", "a choice question has a key, not a rubric");
       (merge (draft record "the ledg") one_choice, "a choice question offers at least two choices");
-      (draft ~key:[] record "the ledg", "a choice question names its key") ]
+      (draft ~key:[] record "the ledg", "a choice question names its key") ] in
+  let round = asked quiz (List.map (fun candidate _ -> candidate) candidates) in
+  check_strings "every malformed draft refused" expected (reasons quiz round);
+  check_string "no malformed question reaches the operator" (failure_json "no_question_passed" []) (failure quiz round)
 
 (* -- Disputes (§6.4). -- *)
 
@@ -473,14 +470,13 @@ let a_session_with_no_new_record_still_asks_a_missed_item_again state =
   let quiz = quiz state in
   ignore (chose ~choice:"b" quiz);
   let missed = one "items" (ok "items" (Grading.items (sessions quiz))) in
-  let seen = seen_by quiz (fun payload ->
+  let seen = seen_by quiz (answering [ (fun payload ->
       let item = one "payload items" (items (get "items" payload)) in
       let source = List.hd (items (get "sources" item)) in
-      Some (`Assoc [ "status", `String "answered"; "slot", `String "s"; "output", `Assoc [ "questions", `List [
-          draft ~reask:[ str (get "item_id" item) ] source (str (get "quote" source)) ] ] ])) in
+      draft ~reask:[ str (get "item_id" item) ] source (str (get "quote" source))) ]) in
   let second = compose ~action:"act-2" quiz in
   run quiz.host quiz.flow;
-  check_int "no material" 0 (List.length (items (get "material" (one "author requests" !seen))));
+  check_int "no material" 0 (List.length (items (get "material" (List.hd !seen))));
   check_string "asked" "asked" (state_of quiz second);
   let posed = one "posed" (session quiz second).posed in
   check_string "item" missed.item_id posed.item_id;
@@ -488,7 +484,7 @@ let a_session_with_no_new_record_still_asks_a_missed_item_again state =
   check_strings "sources" (texts missed.sources) (texts posed.sources)
 
 let told_items seen =
-  List.map (fun item -> str (get "item_id" item)) (items (get "items" (one "author requests" !seen)))
+  List.map (fun item -> str (get "item_id" item)) (items (get "items" (List.hd !seen)))
 
 (* The first quiz is on the screen without an answer. The author of the next
    one is not told of its item, and a question that asks it again is dropped.
@@ -503,7 +499,7 @@ let an_item_is_asked_again_only_after_its_answer state =
   let second = compose ~action:"act-2" quiz in
   run quiz.host quiz.flow;
   check_strings "not told" [] (told_items seen);
-  check_string "dropped" (failure_json "no_question_passed" []) (failure quiz second);
+  check_string "dropped" (failure_json "no_note_passed" []) (failure quiz second);
   check_string "still open" "asked" (state_of quiz first);
   answer quiz first [ R.Chose [ "b" ] ];
   let seen = seen_by quiz (answering [ again ]) in
@@ -558,7 +554,7 @@ let () =
       case "a text question is graded by its rubric" a_text_question_is_asked_with_no_choices_and_graded_by_its_rubric;
       case "a skipped text question is a miss" a_skipped_text_question_is_a_miss;
       case "a choice answer to a text question is refused" a_choice_answer_to_a_text_question_is_refused;
-      Alcotest.test_case "each mode keeps its own shape" `Quick each_mode_keeps_its_own_shape;
+      case "each mode keeps its own shape" each_mode_keeps_its_own_shape;
     ];
     "disputes", [
       case "a disputed choice is graded again" a_disputed_choice_is_graded_again_and_the_judgment_overrides_the_key;

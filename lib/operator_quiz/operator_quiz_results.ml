@@ -18,7 +18,10 @@ let status = function
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     invalid "a result must be an object with a status"
 
-type author = Drafts of Yojson.Safe.t list | Input_refused of string | Author_failed of Failure.t
+type author =
+  | Drafts of { notes : Yojson.Safe.t list; questions : Yojson.Safe.t list }
+  | Input_refused of string
+  | Author_failed of Failure.t
 
 let author ~request_id fields status =
   let failed failure = Ok (Author_failed failure) in
@@ -26,12 +29,15 @@ let author ~request_id fields status =
   | "answered" ->
     (match get fields "output" with
      | `Assoc output ->
-       (match get output "questions" with
-        | `List questions -> Ok (Drafts questions)
-        | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
-          invalid "an answered author request carries output.questions")
+       let array key = match get output key with
+         | `List values -> Ok values
+         | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
+           invalid ("an answered author request carries output." ^ key) in
+       let* notes = array "notes" in
+       let* questions = array "questions" in
+       Ok (Drafts { notes; questions })
      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-       invalid "an answered author request carries output.questions")
+       invalid "an answered author request carries an output object")
   | "input_refused" -> Ok (Input_refused (Json.str (get fields "kind")))
   | "invalid_output" | "output_limit_reached" -> failed (Failure.Author_invalid_output { request_id })
   | "outcome_unknown" -> failed (Failure.Author_outcome_unknown { request_id })

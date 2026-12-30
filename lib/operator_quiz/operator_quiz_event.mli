@@ -41,6 +41,7 @@ module Posed : sig
     question_id : string;
     item_id : string;
     topic : string;
+    study_note : string option;  (** Summary shown with this topic and its quotes before answering. *)
     question : fields;  (** the Keeper question wire form, as asked *)
     key : Key.t;
     explanation : string option;  (** Revealed only after answering, when recorded. *)

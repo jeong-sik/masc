@@ -65,14 +65,15 @@ let the_manifest_must_carry_revision_frame_and_prompts () =
   let refusal files = match Worker.Manifest.of_files (fun path -> List.assoc_opt path files) with
     | Ok _ -> "taken"
     | Error problem -> problem in
-  let prompts = [ "prompts/author.md", "a"; "prompts/grade.md", "g" ] in
+  let prompts = [ "prompts/notes.md", "n"; "prompts/author.md", "a"; "prompts/grade.md", "g" ] in
   check_strings "refusals"
     [ "the worker carries no lane.toml"; "lane.toml names no revision";
       "lane.toml names no positive [resources] max_reply_bytes"; "the worker carries no prompts/grade.md" ]
     [ refusal prompts;
       refusal (("lane.toml", "[resources]\nmax_reply_bytes = 10\n") :: prompts);
       refusal (("lane.toml", "revision = \"1\"\n") :: prompts);
-      refusal [ "lane.toml", "revision = \"1\"\n[resources]\nmax_reply_bytes = 10\n"; "prompts/author.md", "a" ] ];
+      refusal [ "lane.toml", "revision = \"1\"\n[resources]\nmax_reply_bytes = 10\n";
+                "prompts/notes.md", "n"; "prompts/author.md", "a" ] ];
   match Worker.Manifest.load () with
   | Ok manifest -> Alcotest.(check bool) "carried" true (manifest.max_reply_bytes > 0)
   | Error problem -> Alcotest.fail problem

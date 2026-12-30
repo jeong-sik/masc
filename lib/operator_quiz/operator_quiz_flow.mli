@@ -10,8 +10,8 @@
 
     A review repeats questions directly from the log. A session creating
     new questions reads grants one request at a time, from where the last
-    asked session stopped. When everything is read, the session asks the
-    author output once. That request is written before the last read, so a
+    asked session stopped. The author prepares notes, then receives only
+    checked notes to write questions. The first request precedes the last read, so a
     write that is cut leaves a session that goes on. A refusal for size is
     answered with a request that leaves something out, until nothing is left
     to drop. A written answer is graded by the grade output; a final failure
@@ -22,7 +22,7 @@
 
 type t
 
-type prompts = Operator_quiz_bodies.prompts = { author : string; grade : string }
+type prompts = Operator_quiz_bodies.prompts = { notes : string; author : string; grade : string }
 
 type error = Addon_records.Errors.t
 

@@ -6,7 +6,8 @@ module Course = Quiz_course_laws
 
 type t =
   | Read of { session : Session.t; request : Request.t }
-  | Author of { session : Session.t; request_id : string; body : Yojson.Safe.t }
+  | Author of { session : Session.t; request_id : string; body : Yojson.Safe.t;
+                payload : Operator_quiz_bodies.author_payload }
   | Grade of { requested : Event.Grade_requested.t; body : Yojson.Safe.t }
   | Ask of { session : Session.t; ask_id : string; body : Yojson.Safe.t }
 
@@ -56,7 +57,8 @@ let resolve ~scopes store sessions entry =
     Ok (Option.map (fun request -> Read { session; request }) next)
   | Pending_author (session, requested) ->
     let* body = Store.read_author store requested in
-    Ok (Some (Author { session; request_id = requested.request_id; body }))
+    let* payload = Operator_quiz_bodies.author_payload body in
+    Ok (Some (Author { session; request_id = requested.request_id; body; payload }))
   | Pending_grade (session, _) when not (Operator_quiz_parts.Study.covers scopes session.study) ->
     (* A withheld grade stays pending and the question reports grants_changed. *)
     Ok None

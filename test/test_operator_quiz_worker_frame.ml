@@ -21,7 +21,7 @@ let author_delivery_records_an_ask_that_cannot_fit_the_listing state =
     check_string "accepted" {|{"accepted":true}|}
       (Yojson.Safe.to_string (ok worker "lane_host_result" (`Assoc [ "request_id", get "request_id" request;
                                                                       "result", Option.get (host.produce request) ]))))
-    [ "read_records"; "exact_output" ];
+    [ "read_records"; "exact_output"; "exact_output" ];
   let restarted = start ~max_reply_bytes:frame state in
   check_int "nothing listed" 0 (List.length (requests restarted));
   let session = one "session" (rows (observe restarted) "quiz/sessions") in

@@ -4,6 +4,7 @@ module Store = Operator_quiz_store
 module Listing = Operator_quiz_listing
 module Bodies = Operator_quiz_bodies
 module Draft = Operator_quiz_draft
+module Note = Operator_quiz_note
 module Grading = Operator_quiz_grading
 module Results = Operator_quiz_results
 module Grant = Addon_records.Grant
@@ -14,7 +15,7 @@ module Course = Quiz_course_laws
 open Operator_quiz_parts
 
 type t = Store.t
-type prompts = Bodies.prompts = { author : string; grade : string }
+type prompts = Bodies.prompts = { notes : string; author : string; grade : string }
 type error = Addon_records.Errors.t
 
 open Result.Syntax
@@ -87,22 +88,50 @@ let deliver_read store sessions (session : Session.t) request result =
     | None ->
       let* history = Store.history after sessions in
       let* records = Store.material store after ~history in
-      let* once_read = Store.request_author store after ~history ~scope:History_scope.All records in
+      let* once_read = Store.request_notes store after ~history ~scope:History_scope.All records in
       read_last once_read
 
-(* RFC §7: send only the open debt, then the newer half of the material. The
-   history is read again each time, so an answer given since the refused
-   request can add an item. *)
-let reduce store sessions session ~request_id body refusal =
-  let* payload = Bodies.author_payload body in
+let events = function
+  | Course.The_request (first, more) -> first :: more
+  | Course.The_reason why -> [ why ]
+
+(* A size refusal can narrow a scope. Once notes exist, even a retry can
+   only use notes from the refused request, never the underlying records. *)
+let reduce store sessions session ~request_id (payload : Bodies.author_payload) refusal =
+  let exhausted () = Ok (Course.The_reason (failed session (Failure.Author_input_refused { request_id; refusal }))) in
+  let scope = payload.history_scope in
+  let* requested = match payload.input with
+    | Records { material; _ } ->
+      let* history = Store.history session sessions in
+      (match Course.after_a_refusal Grading.open_debt history scope material with
+       | Some (scope, records) -> Store.request_notes store session ~history ~scope records
+       | None -> exhausted ())
+    | Notes notes ->
+      (match Course.smaller notes with
+       | Some fewer -> Store.request_questions store session ~scope fewer
+       | None -> exhausted ()) in
+  Store.append store (events requested)
+
+let prepare store sessions (session : Session.t) ~request_id ~scope ~material ~items proposed =
   let* history = Store.history session sessions in
-  match Course.after_a_refusal Grading.open_debt history payload.history_scope payload.material with
-  | Some (scope, records) ->
-    let* requested = Store.request_author store session ~history ~scope records in
-    Store.append store (match requested with
-      | Course.The_request (first, more) -> first :: more
-      | Course.The_reason why -> [ why ])
-  | None -> Store.append store [ failed session (Failure.Author_input_refused { request_id; refusal }) ]
+  (* Check eligibility now, but resolve evidence against exactly what the
+     model saw. History can have gained new citations since dispatch. *)
+  let known id =
+    if List.exists (fun (item : Grading.item) -> String.equal id item.item_id) history then List.assoc_opt id items
+    else None in
+  let notes, rejected = proposed
+    |> List.mapi (fun index value ->
+        match Note.prepare ~material ~known index value with
+        | Ok note -> Either.Left note
+        | Error reason -> Either.Right (Event.Draft_rejected
+            { session_id = session.session_id; request_id; index; reason }))
+    |> List.partition_map Fun.id in
+  let* requested = Store.request_questions store session ~scope notes in
+  (* A torn write must never dispatch the raw request twice just to
+     reconstruct rejected proposals. The retained next request comes first. *)
+  match requested with
+  | Course.The_request (first, more) -> Store.append store (first :: more @ rejected)
+  | Course.The_reason why -> Store.append store (rejected @ [ why ])
 
 let check_format (session : Session.t) (draft : Draft.t) =
   match session.study with
@@ -113,15 +142,11 @@ let check_format (session : Session.t) (draft : Draft.t) =
      | Explain, (Single | Multi) -> Error "explain mode needs a written question")
   | Some { mode = Study.Review _; _ } | None -> Error "the session cannot take new drafts"
 
-let deliver_drafts store sessions (session : Session.t) ~request_id body questions =
-  let* payload = Bodies.author_payload body in
+let deliver_drafts store sessions (session : Session.t) ~request_id ~notes questions =
   let* history = Store.history session sessions in
   (* History can change while the author is writing. A reference must have
      been sent in this request and must still be eligible now. *)
-  let known item_id =
-    if List.mem item_id payload.item_ids then
-      List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history
-    else None in
+  let eligible id = List.exists (fun (item : Grading.item) -> String.equal id item.item_id) history in
   let session_id = session.session_id in
   let ask_id = session_id ^ "-ask" in
   let* drafts = Masc_result_list.mapi (fun index value ->
@@ -129,17 +154,17 @@ let deliver_drafts store sessions (session : Session.t) ~request_id body questio
           "question %d does not have the author schema's shape: %s" index detail)) (Draft.of_json value)) questions in
   let check draft =
     let* () = check_format session draft in
-    Draft.check draft ~material:payload.material ~known in
+    Draft.check draft ~notes ~eligible in
   let look index draft = match check draft with
     | Error reason -> Course.Unfit reason
-    | Ok { sources; reask } ->
-      let item_id = match reask with Some item_id -> item_id | None -> Draft.item_id ~session_id ~index in
-      Course.Fits (item_id, sources) in
+    | Ok note ->
+      let item_id = match note.reask with Some item_id -> item_id | None -> Draft.item_id ~session_id ~index in
+      Course.Fits (item_id, note) in
   (* The log's own decoder decides what it can keep; a draft it would refuse
      is dropped alone, not the whole author result. *)
-  let make number item_id sources draft =
+  let make number item_id note draft =
     let question_id = Printf.sprintf "q%d" number in
-    let event = Draft.posed draft ~session_id ~ask_id ~question_id ~item_id sources in
+    let event = Draft.posed draft ~session_id ~ask_id ~question_id ~item_id note in
     match Operator_quiz_log.unreadable (Event.Posed event) with
     | Some problem -> Course.Unreadable problem
     | None -> Course.Readable event in
@@ -158,11 +183,18 @@ let deliver_drafts store sessions (session : Session.t) ~request_id body questio
     | Course.Ask_them -> List.map (fun posed -> Event.Posed posed) posed in
   Store.append store (rejected @ ending)
 
-let deliver_author store sessions session ~request_id body fields status =
+let deliver_author store sessions session ~request_id (payload : Bodies.author_payload) fields status =
   let* outcome = Results.author ~request_id fields status in
   match outcome with
-  | Results.Drafts questions -> deliver_drafts store sessions session ~request_id body questions
-  | Results.Input_refused refusal -> reduce store sessions session ~request_id body refusal
+  | Results.Drafts { notes; questions } ->
+    (match payload.input, notes, questions with
+     | Records { material; items }, proposed, [] ->
+       prepare store sessions session ~request_id ~scope:payload.history_scope ~material ~items proposed
+     | Notes checked, [], drafts ->
+       deliver_drafts store sessions session ~request_id ~notes:checked drafts
+     | Records _, _, _ :: _ | Notes _, _ :: _, _ ->
+       Store.append store [ failed session (Failure.Author_invalid_output { request_id }) ])
+  | Results.Input_refused refusal -> reduce store sessions session ~request_id payload refusal
   | Results.Author_failed failure -> Store.append store [ failed session failure ]
 
 (* An answer and the grade request of each written answer are one write, so
@@ -188,8 +220,8 @@ let deliver ~scopes store ~request_id result =
   | Some found ->
     let* () = match found with
       | Listing.Read { session; request } -> deliver_read store sessions session request result
-      | Listing.Author { session; request_id; body } ->
-        deliver_author store sessions session ~request_id body fields status
+      | Listing.Author { session; request_id; payload; _ } ->
+        deliver_author store sessions session ~request_id payload fields status
       | Listing.Grade { requested; _ } ->
         let* event = Results.grade requested fields status in
         Store.append store [ Event.Grading event ]

@@ -1,5 +1,5 @@
 id = "operator-quiz"
-revision = "0.9.0"
+revision = "0.10.0"
 title = "Operator quiz"
 ui_category = "memory_judgment"
 runtime = "host_process"
@@ -19,7 +19,7 @@ mode = "persistent"
 operator = true
 
 [world.exact_outputs.author]
-description = "운영자에게 낼 문제를 만듭니다."
+description = "허용된 자료를 주제별 노트로 정리하고, 확인된 노트에서만 문제를 냅니다."
 schema = "schemas/author.json"
 
 [world.exact_outputs.grade]
@@ -71,7 +71,7 @@ binding_schema = '''{
   "additionalProperties": false
 }'''
 presentation = '''{
-  "description": "World에서 달라진 내용을 문제로 풀고, 놓친 주제를 출처와 함께 복습합니다.",
+  "description": "허용한 자료를 주제별로 정리합니다. 시험 범위와 노트를 보며 문제를 풀고 놓친 주제를 복습합니다.",
   "study": {
     "questions_lane": "quiz/questions", "measures_lane": "quiz/measures", "review_lane": "quiz/review",
     "scorecard_lane": "quiz/scorecard", "topics_lane": "quiz/topics", "sessions_lane": "quiz/sessions"

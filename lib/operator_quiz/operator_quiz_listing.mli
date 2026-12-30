@@ -11,7 +11,9 @@ module Session = Operator_quiz_session
 
 type t =
   | Read of { session : Session.t; request : Addon_records.Request.t }
-  | Author of { session : Session.t; request_id : string; body : Yojson.Safe.t }
+  | Author of { session : Session.t; request_id : string; body : Yojson.Safe.t;
+                payload : Operator_quiz_bodies.author_payload }
+      (** A retained body with a known phase and exactly the input for it. *)
   | Grade of { requested : Event.Grade_requested.t; body : Yojson.Safe.t }
   | Ask of { session : Session.t; ask_id : string; body : Yojson.Safe.t }
 

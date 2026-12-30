@@ -1,4 +1,4 @@
-(** Select from answered questions with unchanged grants. The review
+(** Select from answered questions with a saved note and unchanged grants. The review
     carries the union of the selected sessions' inputs. No new records
     are read. An empty review is a receipt without a session. *)
 val plan :

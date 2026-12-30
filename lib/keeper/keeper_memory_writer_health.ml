@@ -204,11 +204,16 @@ let room_json (machine : Machine.t) : Last.room -> Yojson.Safe.t = function
       ]
 ;;
 
-let asking_json : Machine.state -> Yojson.Safe.t = function
+let asking_json (machine : Machine.t) =
+  match machine.state with
   | Asking { asking; store = (_ : Store.t) } ->
+    let admitted (declared : Machine.declared) = `Int (List.length declared.value.slots) in
     `Assoc
       [ "ask", `Int (Machine.Ticket.number asking.ask)
       ; "since", `Float asking.since
+      ; "about_lane_now", `Bool (Level.lane_value_held_now machine asking.lane.value)
+      ; "admitted_at_start", admitted asking.lane
+      ; "admitted_now", Option.fold ~none:`Null ~some:admitted machine.lane
       ; ( "asked"
         , `String
             (match asking.asked with
@@ -506,7 +511,7 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
       ~request
       ([ "unread", (match store with Some _ -> `Bool (backlog <> Caught_up) | None -> `Null)
        ; "lane", `Bool (Option.is_some machine.lane)
-       ; "asking", asking_json machine.state
+       ; "asking", asking_json machine
        ; "last_read", Option.fold ~none:`Null ~some:(read_json machine) machine.last_read
        ; "last_room", Option.fold ~none:`Null ~some:(room_json machine) machine.last_room
        ; "read_alone", `Bool machine.read_alone

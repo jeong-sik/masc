@@ -244,28 +244,24 @@ let test_a_stopped_writer () =
     ()
 ;;
 
-(* The one slot the lane value below declares. *)
 let slot_id = "claude_code.fast"
 
-(* A lane value that names one CLI slot. No case runs the slot: one ask stops
-   at the turn log before any slot is asked, and the other is made here. *)
+(* Health cases hold an ask or supply its result without running a client. *)
+let cli_slot id : Masc.Librarian_memory_lane.slot_key =
+  { id
+  ; target = Cli { runtime_id = id; api_name = "claude-sonnet-5"; binding = cli_binding }
+  ; window = 200_000
+  }
+;;
+
 let declared : Masc.Librarian_machine.declared =
   { value =
       { question =
           { prompt = "memory prompt"
-          ; answer_schemas =
-              { Masc.Librarian_memory_lane.range = `Assoc [ "type", `String "object" ]
-              ; item_alone = `Assoc [ "type", `String "object" ]
-              ; room = `Assoc [ "type", `String "object" ]
-              }
+          ; answer_schemas = Masc.Librarian_answer.schemas
           ; max_output_tokens = 4096
           }
-      ; slots =
-          [ { id = slot_id
-            ; target = Cli { runtime_id = slot_id; api_name = "claude-sonnet-5"; binding = cli_binding }
-            ; window = 200_000
-            }
-          ]
+      ; slots = [ cli_slot slot_id ]
       ; unadmitted = []
       }
   ; resolved = { Runtime_exact_output_registry.slots = [] }
@@ -481,6 +477,52 @@ let question_id =
   | None -> fail "the test question halves are not 32 hexadecimal characters"
 ;;
 
+(* Keep one real writer in Asking. A slot-only change should update
+   its next declaration without replacing the outstanding ticket. *)
+let test_pending_declaration () =
+  in_workspace_with_ask (fun ~sw ~env config ->
+    let entered, start = Eio.Promise.create () in
+    let ask (input : Masc.Librarian_ask.input) =
+      Eio.Promise.resolve start (List.length input.lane.slots);
+      Eio.Fiber.await_cancel ()
+    in
+    let fleet =
+      Masc.Keeper_memory_writers.start ~sw ~ask ~ask_room:Deps.never_makes_room
+        ~start_turn_log:(Masc.Keeper_turn_log_store_start.run config) ~config
+    in
+    let (_ : Writer.view) = Deps.booted_memory_writer_view ~sw ~config keeper in
+    close_a_turn_with_an_item config;
+    Writers.declaration_changed fleet (Some declared);
+    let initial =
+      match Eio.Time.with_timeout env.clock wait_s (fun () -> Ok (Eio.Promise.await entered)) with
+      | Ok count -> count
+      | Error `Timeout -> fail "the writer did not ask"
+    in
+    let active () = member "asking" (row_of config) in
+    let ticket = member "ask" (active ()) |> Yojson.Safe.Util.to_int in
+    let observe lane ~same =
+      Writers.declaration_changed fleet (Some lane);
+      held_as ~clock:env.clock fleet ~what:"hold the new declaration" (fun machine ->
+        Masc.Librarian_level.lane_value_held_now machine lane.value);
+      let asking = active () in
+      let count key = Yojson.Safe.Util.to_int (member key asking) in
+      check int "same outstanding ask" ticket (count "ask");
+      check int "candidates the ask received" initial (count "admitted_at_start");
+      check int "candidates held now" (List.length lane.value.slots) (count "admitted_now");
+      check bool "same declaration" same (member "about_lane_now" asking |> Yojson.Safe.Util.to_bool)
+    in
+    let other = cli_slot "claude_code.other" in
+    let with_slots slots = { declared with value = { declared.value with slots } } in
+    observe (with_slots [ other ]) ~same:false;
+    observe (with_slots (other :: declared.value.slots)) ~same:false;
+    observe declared ~same:true;
+    Writers.declaration_changed fleet None;
+    held_as ~clock:env.clock fleet ~what:"release the lane"
+      (fun machine -> Option.is_none machine.lane);
+    check bool "no current ask after withdrawal" true (member "asking" (row_of config) = `Null))
+    ()
+;;
+
 (* An ask no model answers. Each slot returns the specified outcome on
    the first unread item, against the writer's actual snapshot. *)
 let unanswered_with outcome config (input : Masc.Librarian_ask.input)
@@ -610,6 +652,7 @@ let () =
         ; test_case "a writer resting on an input fault" `Quick test_a_writer_resting_on_an_input_fault
         ; test_case "a writer every slot refused without a size" `Quick
             test_a_writer_every_slot_refused
+        ; test_case "a pending ask keeps its original candidates" `Quick test_pending_declaration
         ; test_case "an unusable answer discloses only the kind" `Quick test_unusable_answer
         ] )
     ]

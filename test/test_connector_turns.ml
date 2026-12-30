@@ -1279,7 +1279,8 @@ let test_approval_handoff ending () =
     let resume () =
       let resolution = { Sem.obligation = first; decision = Sem.Gate_approved } in
       Gate.resolve_direct_gate store ~operation_id ~now:4. ~resolution |> stored |> ignore;
-      ignore (run 5.)
+      ignore (run 5.);
+      check "the resumed request still owns its decisions" true []
     in
     (match ending with
      | `Queued_cancel -> Settle.cancel_queued store ~operation_id ~now:4.

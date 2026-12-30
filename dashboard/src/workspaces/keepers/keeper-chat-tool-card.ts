@@ -166,7 +166,7 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
   const args = tool.args ? (isOpen ? prettyFormatPayload(tool.args) : tool.args) : undefined
   const result = loaded ? loaded.displayContent : tool.result
   const status = loaded ? (loaded.isError ? 'error' : 'completed') : tool.status
-  const statusMeta = toolStatusMeta(status)
+  const statusMeta = toolStatusMeta(status, tool)
   const delegate = extractDelegateCardInfo({ ...tool, result: result ?? tool.result })
   const requestOriginal = (id: string) => void results.request(id, 'explicit')
 

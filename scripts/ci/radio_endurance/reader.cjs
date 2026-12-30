@@ -7,24 +7,7 @@ const {once}=require("node:events")
 const assert=require("node:assert/strict")
 const {OUT,INPUT}=process.env
 const read=file=>JSON.parse(fs.readFileSync(path.join(INPUT,file)))
-const observed=read("mixed/live-meter.json"),actual=read("mixed/output.json")
-const cases=observed.observations.ws.filter(([f,s,m])=>s==="live"&&m)
-const scenes=[]
-for(const [frame,state,item] of cases)if(!scenes.length||item.low!==scenes.at(-1).low)
-    scenes.push({frame,state,...item})
-assert.deepEqual(scenes.map(x=>x.low),[null,"left",null,"right",null,"mono",null])
-// Exercise one approved pause within the right-channel loss. At 12 fps
-// windows end at 102, 108 and 114. Substitute the observed digital silence
-// in the middle without adding a fault to the history for that window.
-const index=scenes.findIndex(e=>e.low==="right"), first=scenes[index]
-const gap=read("silent/live-meter.json").observations.ws.find(([f,s,m])=>s==="live"&&m&&m.peak_dbfs.every(x=>x===null))[2]
-const quiet=first.end_frame+actual.fps/2,repeated=quiet+actual.fps/2
-const [frame,state,next]=cases.find(([f,s,m])=>m.end_frame===repeated&&m.low==="right")
-assert(next&&next.low_windows===first.low_windows+2)
-for(const scene of scenes.slice(index+1))scene.low_windows--
-scenes.splice(index+1,0,
-  {...first,frame:quiet,end_frame:quiet,peak_dbfs:gap.peak_dbfs,low:gap.low,pause:true},
-  {frame,state,...next,low_windows:next.low_windows-1,repeated:true})
+const actual=read("mixed/output.json")
 const checked=[]
 function save(){fs.writeFileSync(path.join(OUT,"reader.json"),JSON.stringify(checked,null,2)+"\n")}
 const delay=t=>new Promise(resolve=>setTimeout(resolve,t))
@@ -42,6 +25,9 @@ const monitor=outputMonitor((en,kr)=>ko?kr:en)
 window.playReading=output=>monitor.show({output,accepted:64,skipped:0,painted:64,elapsed_ms:2400,last_paint_ms:null})
 `
 async function visit(browser,locale,base){
+  const scenes=JSON.parse(fs.readFileSync(path.join(OUT,base+"-scenes.json")))
+  assert.deepEqual(scenes.map(x=>x.low),[null,"left",null,"right",null,"right",null,"mono",null])
+  const index=3
   const folder=path.resolve(base==="base"?"prior":".","addons/radio/site")
   const context=await browser.newContext({viewport:{width:1280,height:920},locale,serviceWorkers:"block"})
   const page=await context.newPage()

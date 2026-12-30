@@ -9,7 +9,9 @@ val recent_conversation :
 (** The latest lines of the owner's conversation, read once so that the lines
     shown are the lines whose writers go on the session record. A request on its
     first run gets its own words beside them, so its rows are left out. One that
-    [goes_on] finds them here. A request from a connector gets none. *)
+    [goes_on] finds them here. A dashboard request can also see missing
+    quotes from that person's preceding exchange, marked separately from
+    the latest lines. A request from a connector gets none. *)
 
 type t =
   { skill_snapshot : Skill_catalog_snapshot.t

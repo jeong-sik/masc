@@ -1018,6 +1018,7 @@
   test_keeper_chat_store
   test_keeper_chat_store_approvals
   test_keeper_chat_store_delivery
+  test_keeper_chat_store_exchange
   test_keeper_chat_store_failures
   test_keeper_chat_store_fixture
   test_keeper_chat_store_history_json

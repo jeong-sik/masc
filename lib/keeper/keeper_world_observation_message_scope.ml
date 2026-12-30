@@ -80,12 +80,16 @@ type assistant_line =
 type direct_line_role =
   | User of Outside_text_writer.identity list
   | Assistant of assistant_line
+  | Previous_dashboard_user of Outside_text_writer.identity list
+  | Previous_dashboard_assistant
   | Tool_call
   | Delegation_receipt
 
 let direct_line_role_to_label = function
   | User (_ : Outside_text_writer.identity list) -> "user"
   | Assistant (Own_line | Operator_reply _) -> "assistant"
+  | Previous_dashboard_user _ -> "previous_dashboard_user"
+  | Previous_dashboard_assistant -> "previous_dashboard_assistant"
   | Tool_call | Delegation_receipt -> "tool_call"
 
 (* An operator's reply is an assistant row the Discord reply route writes: the
@@ -373,6 +377,24 @@ let with_delegation_receipts ~config ~keeper_name ~conversation selected =
       List.map fst selected
 ;;
 
+module Previous = Keeper_previous_dashboard_exchange
+
+let earlier_lines previous =
+  match Previous.missing previous with
+  | None -> []
+  | Some (question, answer, shown) ->
+      (* Both quotes pass the same visibility checks, even if one of them
+         is already in the preview. An approval pause is still only what
+         the Keeper said, never evidence of a tool result. *)
+      match recent_direct_line question, recent_direct_line answer with
+      | Some first, Some second ->
+          let writers = Keeper_surface_read.user_line_writers question in
+          let question = { first with role = Previous_dashboard_user writers } in
+          if shown then [question]
+          else [question; { second with role = Previous_dashboard_assistant }]
+      | None, _ | Some _, None -> []
+;;
+
 let collect_recent_direct_conversation
       ?current_input
       ?(limit = default_recent_direct_limit)
@@ -383,12 +405,28 @@ let collect_recent_direct_conversation
   (* Only a row of this conversation that is a direct line counts towards the
      limit. A burst of addressed copies or passive rows must not displace the
      last exchange. *)
-  let take conversation lines ~at (row : Keeper_chat_store.chat_message) =
+  let supplied row = is_conversation_row row && is_current_user_input current_input row in
+  let take conversation (lines, previous) ~at (row : Keeper_chat_store.chat_message) =
     if limit <= 0 || at < Keeper_session_record.chat_start conversation
-    then Private_jsonl_scan.Stop (finish lines)
-    else if Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at)
-    then select lines ~row (recent_direct_line ?current_input row)
-    else select lines ~row None
+    then Private_jsonl_scan.Stop (finish lines, previous)
+    else
+      let held = Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at) in
+      let previous =
+        if held && Option.is_some current_input then
+          Previous.read previous ~supplied ~shown:(lines.left > 0) row
+        else previous
+      in
+      (* Once the regular preview is full, skip rendering further rows.
+         Only an identified dashboard input can extend the read. *)
+      let step =
+        if lines.left = 0 && Option.is_none lines.pending then Private_jsonl_scan.Stop lines.selected
+        else select lines ~row (if held then recent_direct_line ?current_input row else None)
+      in
+      match step with
+      | Continue next -> Private_jsonl_scan.Continue (next, previous)
+      | Stop selected when Previous.seeking previous ->
+          Private_jsonl_scan.Continue ({ left = 0; pending = None; selected }, previous)
+      | Stop selected -> Private_jsonl_scan.Stop (selected, previous)
   in
   match
     Keeper_session_record.conversation ~trace_id:meta.runtime.trace_id
@@ -402,9 +440,11 @@ let collect_recent_direct_conversation
      | Ok None -> []
      | Ok (Some transcript) ->
        let receipts = with_delegation_receipts ~config ~keeper_name:meta.name ~conversation in
-       (match Keeper_chat_store.fold_back transcript ~init:(selection limit) ~f:(take conversation) with
-        | Ok (Reached_end lines) -> receipts (finish lines)
-        | Ok (Stopped lines) -> receipts lines
+       let project lines previous = earlier_lines previous @ receipts lines in
+       let init = selection limit, Previous.start in
+       (match Keeper_chat_store.fold_back transcript ~init ~f:(take conversation) with
+        | Ok (Reached_end (lines, previous)) -> project (finish lines) previous
+        | Ok (Stopped (lines, previous)) -> project lines previous
         (* The dropped read is reported, and the turn goes on without the lines. *)
         | Error (_ : string) -> [])
      | Error (_ : string) -> [])
@@ -418,10 +458,11 @@ let writers lines =
   List.concat_map
     (fun (line : recent_direct_line) ->
       match line.role with
-      | User writers -> Outside_text_laws.entry_writers (Outside_text_laws.Embedded writers)
+      | User writers | Previous_dashboard_user writers ->
+        Outside_text_laws.entry_writers (Outside_text_laws.Embedded writers)
       | Assistant (Operator_reply writer) ->
         Outside_text_laws.entry_writers (Outside_text_laws.Embedded [ writer ])
-      | Assistant Own_line | Tool_call | Delegation_receipt -> [])
+      | Assistant Own_line | Previous_dashboard_assistant | Tool_call | Delegation_receipt -> [])
     lines
 ;;
 

@@ -155,7 +155,7 @@ describe('ScheduleActionDialog', () => {
     expect(times).toEqual(['09:20', '09:19', '09:20', '09:19', '10:19'])
     fireEvent.submit(form)
     expect(sent()).toEqual({
-      keeper_name: 'reporter', message: '확인', recurrence_kind: 'cron', recurrence_cron: '19 10 * * 1-5',
+      schedule_id: expect.any(String), keeper_name: 'reporter', message: '확인', recurrence_kind: 'cron', recurrence_cron: '19 10 * * 1-5',
       recurrence_timezone: expect.any(String),
     })
   })
@@ -226,7 +226,7 @@ describe('ScheduleActionDialog', () => {
     fireEvent.change(view.getByRole('combobox', { name: '반복 간격 단위' }), { target: { value: '60' } })
     fireEvent.submit(form)
     expect(sent()).toEqual({
-      keeper_name: 'reporter', message: '확인', recurrence_kind: 'interval', recurrence_interval_sec: 240,
+      schedule_id: expect.any(String), keeper_name: 'reporter', message: '확인', recurrence_kind: 'interval', recurrence_interval_sec: 240,
       due_at_iso: new Date(2026, 11, 24, 21, 20).toISOString(),
     })
     fireEvent.keyDown(view.getByRole('slider', { name: '반복 간격' }), { key: 'ArrowRight' })

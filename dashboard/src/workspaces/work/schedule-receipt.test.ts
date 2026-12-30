@@ -48,6 +48,8 @@ describe('schedule replies', () => {
       recurrence: { kind: 'daily', hour: 9, minute: 0, second: 0, timezone: zone } }))
     expect(daily('KST', first).ok).toBe(true)
     expect(daily('KST', first - 86400).ok).toBe(false)
+    const different = daily('Asia/Seoul', first + 3600)
+    expect(different.ok && scheduleWriteTone(different.value)).toBe('warning')
     const other = daily('Missing/Zone', first)
     expect(other.ok && scheduleWriteTone(other.value)).toBe('warning')
   })
@@ -60,6 +62,26 @@ describe('schedule replies', () => {
     expect(update({ ...edited, due_at: due + 60, next_due_at: due + 60 })).toBe(false)
     expect(update({ ...edited, recurrence: { kind: 'interval', interval_sec: 900 } })).toBe(false)
     expect(scheduleReceipt('edit', prior, { ...edit, expected_schedule_instance_id: 'v0' }, confirmed(edited)).ok).toBe(false)
+  })
+
+  it('a run can advance the next time under the same version during a content edit', () => {
+    const before = { ...prior, repeat: { kind: 'interval', seconds: 300 } as const }
+    const advanced = (by: number) => scheduleReceipt('edit', before, edit, confirmed({
+      ...edited, requested_at: due + 61, due_at: due + by, next_due_at: due + by,
+      recurrence: { kind: 'interval', interval_sec: 300 },
+    }))
+    expect(advanced(300).ok).toBe(true)
+    expect(advanced(1200).ok).toBe(true)
+    expect(advanced(-300).ok).toBe(false)
+    expect(advanced(301).ok).toBe(false)
+    const at = Date.parse('2030-01-04T00:00:00Z') / 1000
+    const calendar = { ...prior, repeat: { kind: 'cron', zone: 'KST', expression: '0 9 * * 1-5' } as const }
+    const rescheduled = (next: number) => scheduleReceipt('edit', calendar, edit, confirmed({
+      ...edited, due_at: next, next_due_at: next,
+      recurrence: { kind: 'cron', timezone: 'KST', expression: calendar.repeat.expression },
+    }))
+    expect(rescheduled(at).ok).toBe(true)
+    expect(rescheduled(at + 86400).ok).toBe(false)
   })
 
   it('matches Lane action objects structurally and preserves the order of their steps', () => {

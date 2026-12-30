@@ -111,7 +111,7 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
   const title = row.summary ?? row.scheduleId
   const changes = scheduleRowChanges(row)
   // A write names the instance it expects, read from a page that is up to date.
-  const blocked = !current || row.scheduleInstanceId === null
+  const blocked = !current || !row.scheduleInstanceId?.trim()
   const badge = scheduleStatus(row.status)
   const showActions = canWrite && changes.cancel
   const due = scheduleDueLabel(row)

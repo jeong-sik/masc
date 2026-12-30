@@ -13,7 +13,7 @@ export interface ScheduleWritten {
   readonly scheduleId: string
   readonly scheduleInstanceId: string
   readonly recovered: boolean
-  readonly timing: 'checked' | 'zone-unavailable' | 'cancelled'
+  readonly timing: 'checked' | 'zone-unavailable' | 'calendar-disagrees' | 'cancelled'
 }
 
 type Fields = Readonly<Record<string, unknown>>
@@ -77,6 +77,21 @@ function matchesRule(args: Fields, rule: ScheduleRepeat): boolean {
   }
 }
 
+function checkCalendar(
+  rule: Extract<ScheduleRepeat, { kind: 'daily' | 'cron' }>,
+  from: string | null, afterMs: number, due: number,
+): Timing | null {
+  const zone = calendarZone(rule.zone)
+  if (zone === null) return 'zone-unavailable'
+  const times = nextRuns(rule.kind === 'daily'
+    ? { kind: 'weekly', days: WEEK_DAYS, hours: [rule.hour], minute: rule.minute, second: rule.second, zone: rule.zone, from }
+    : { ...rule, from }, afterMs, 1)
+  if (times === null) return null
+  if (times[0] === due * 1000) return 'checked'
+  // Named zones can change between server and browser zone database releases.
+  return zone.kind === 'region' ? 'calendar-disagrees' : null
+}
+
 // An edit without timing arguments keeps the ledger's next run and expiry.
 // Explicit RFC 3339 instants are truncated to whole seconds by Tool_schedule.
 function checkTime(args: Fields, prior: Previous | null, row: Fields): Timing | null {
@@ -86,8 +101,14 @@ function checkTime(args: Fields, prior: Previous | null, row: Fields): Timing | 
   if (args.recurrence_kind === undefined) {
     if (!prior || !prior.repeat || !sameJson(rule, prior.repeat)) return null
     const before = readInstantMs(prior.nextDueAt ?? prior.dueAt)
-    return before !== null && Math.floor(row.due_at) === Math.floor(before / 1000)
-      && row.expires_at === prior.expiresAtUnix ? 'checked' : null
+    if (before === null || row.expires_at !== prior.expiresAtUnix) return null
+    const elapsed = Math.floor(row.due_at) - Math.floor(before / 1000)
+    if (elapsed === 0) return 'checked'
+    // A run can advance a recurring schedule without replacing the instance.
+    // Check membership in the rule, even when the runner skipped missed runs.
+    if (elapsed < 0 || rule.kind === 'one_shot') return null
+    if (rule.kind === 'interval') return rule.seconds > 0 && elapsed % rule.seconds === 0 ? 'checked' : null
+    return checkCalendar(rule, null, row.due_at * 1000 - 1, row.due_at)
   }
   if (!matchesRule(args, rule) || row.expires_at !== (args.expires_at_unix ?? null)) return null
   if (typeof args.due_at_iso === 'string') {
@@ -96,12 +117,7 @@ function checkTime(args: Fields, prior: Previous | null, row: Fields): Timing | 
   }
   if (rule.kind !== 'daily' && rule.kind !== 'cron') return null
   if (row.due_at <= row.requested_at) return null
-  const from = asNonEmptyString(args.recurrence_start_date)
-  const times = nextRuns(rule.kind === 'daily'
-    ? { kind: 'weekly', days: WEEK_DAYS, hours: [rule.hour], minute: rule.minute, second: rule.second, zone: rule.zone, from }
-    : { ...rule, from }, row.requested_at * 1000, 1)
-  if (times === null) return calendarZone(rule.zone) === null ? 'zone-unavailable' : null
-  return times[0] === row.due_at * 1000 ? 'checked' : null
+  return checkCalendar(rule, asNonEmptyString(args.recurrence_start_date), row.requested_at * 1000, row.due_at)
 }
 
 export function scheduleReceipt(
@@ -125,7 +141,7 @@ export function duplicateSchedule(args: Fields, response: unknown): Result<Sched
   if (!text(data.existing_instance_id)) {
     return err('이미 사용한 예약 번호입니다. 새로 등록하기 전에 예약 이력을 확인하세요. · ' + id)
   }
-  const review = err('이미 등록된 예약입니다. 초안은 저장하지 않았습니다. 기존 예약을 확인하고 그 예약에서 수정하세요. · ' + id)
+  const review = err('이미 등록된 예약입니다. 현재 초안과 일치하는지 확인하지 못했습니다. 변경하려면 기존 예약을 수정하세요. · ' + id)
   if (!isRecord(data.existing) || data.existing.schedule_instance_id !== data.existing_instance_id) return review
   return savedSchedule('create', null, args, id, data.existing, true, review)
 }

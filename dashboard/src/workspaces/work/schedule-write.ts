@@ -22,7 +22,7 @@ export async function writeSchedule(
 ): Promise<Result<ScheduleWritten, string>> {
   if (kind === 'create') {
     if (row || typeof args.schedule_id !== 'string' || !args.schedule_id.trim()) return err('예약 입력창을 다시 여세요.')
-  } else if (!row || !scheduleRowChanges(row)[kind]) {
+  } else if (!row?.scheduleInstanceId?.trim() || !scheduleRowChanges(row)[kind]) {
     return err('선택한 예약의 현재 버전을 확인할 수 없습니다. 예약을 다시 읽어 주세요.')
   }
   const tool = kind === 'create' ? 'masc_schedule_create'
@@ -55,7 +55,7 @@ export async function writeSchedule(
  * drop the rest of it.
  */
 export function scheduleRowChanges(row: ScheduleRow): { readonly edit: boolean; readonly cancel: boolean } {
-  const waiting = Boolean(row.scheduleInstanceId?.trim()) && (row.status === 'scheduled' || row.status === 'due')
+  const waiting = row.status === 'scheduled' || row.status === 'due'
   return { edit: waiting && row.definition !== null, cancel: waiting }
 }
 
@@ -68,6 +68,9 @@ export function scheduleReadOnlyNotice(sharedReadOnly: boolean): string {
 
 /** What to tell the person after a write went through. */
 export function scheduleWriteNotice(kind: ScheduleWriteKind, written: ScheduleWritten): string {
+  if (written.timing === 'calendar-disagrees') {
+    return '저장된 반복 규칙은 일치합니다. 이 기기의 계산과 다른 다음 실행 시각을 원장에서 확인하세요. · ' + written.scheduleId
+  }
   if (written.timing === 'zone-unavailable') {
     return '예약을 확인했습니다. 이 기기에서 첫 실행 시각을 확인할 수 없습니다. · ' + written.scheduleId
   }
@@ -77,6 +80,6 @@ export function scheduleWriteNotice(kind: ScheduleWriteKind, written: ScheduleWr
 }
 
 export function scheduleWriteTone(written: ScheduleWritten): 'success' | 'info' | 'warning' {
-  if (written.timing === 'zone-unavailable') return 'warning'
+  if (written.timing === 'zone-unavailable' || written.timing === 'calendar-disagrees') return 'warning'
   return written.recovered ? 'info' : 'success'
 }

@@ -557,7 +557,7 @@ async function checkView(page, choose, view, result, index, screenshot) {
     if (board) await board.checkSelection()
     if (path === ROUTE.workTasks) assert.equal(await target.inputValue(wait), 'todo')
     if (view.id === 'addon-browser') assert(sample.shadow, 'Missing Add-on card shadow')
-    else if (path === ROUTE.lanesAddons) assert(sample.texture, 'Missing Add-on view texture')
+    else if (path === ROUTE.lanesAddons) assert(!sample.texture, 'The Add-on view switcher stays flat')
     if (view.id === 'patchbay') assert(sample.chassis && sample.texture && sample.shadow, 'Missing patchbay surfaces')
     sample.placeholderContrast = await checkLegibility(main, path)
     const embedded = await checkState?.()

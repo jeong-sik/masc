@@ -47,7 +47,8 @@ function titleGeometry(el) {
     overhang: el.scrollHeight - el.clientHeight,
     fits: {
       titleOnScreen: box.left >= 0 && box.top >= 0 && box.bottom <= innerHeight,
-      titleBesideButtons: buttons.length > 0 && buttons.every(button => box.right <= button.left),
+      // A narrow header wraps, so a button sits beside the title or under it.
+      titleClearOfButtons: buttons.length > 0 && buttons.every(button => box.right <= button.left || box.bottom <= button.top),
       wordsInWidth: el.scrollWidth <= el.clientWidth,
       // Browsers round half-leading to whole pixels.
       linesInHeight: lines.every(line => line - lineHeight / 2 >= box.top - 1 && line + lineHeight / 2 <= box.bottom + 1),

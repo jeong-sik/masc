@@ -21,11 +21,14 @@ val prepare :
   (int, string) result
 (** A port is accepted only after a clean exit and a complete guest receipt. *)
 
+type terminal_exit = Shell_closed | Guest_time_limit
+
 val with_terminal :
   base_path:string -> selection:Managed_workspace_pool.selection ->
   worker:string -> keeper:string -> generation:string ->
   (input:Eio.Flow.source_ty Eio.Resource.t -> output:Eio.Flow.sink_ty Eio.Resource.t -> unit) ->
-  (unit, string) result
+  (terminal_exit, string) result
 (** Own the helper and its one forced-command channel for the callback.
     The selected managed worker and running guest are rechecked on both
-    sides of SSH. Diagnostic stderr is never a terminal output channel. *)
+    sides of SSH. The forced command reserves exit 124 for the shim's
+    deadline. Diagnostic stderr is never a terminal output channel. *)

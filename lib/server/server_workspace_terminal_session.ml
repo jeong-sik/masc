@@ -1,7 +1,7 @@
 module Pool = Server_workspace_pool
 module Headers = Server_mcp_transport_http_headers
 
-type stop = Finished | Disconnected | Denied | Changed | Protocol | Stalled | Unavailable
+type stop = Finished | Disconnected | Denied | Changed | Protocol | Stalled | Time_limit | Unavailable
 type event = Ready | Written | Output of string | Ping | Closed of stop
 type incoming = Control of string | Input of string | Pong | Disconnect
 type serve =

@@ -225,7 +225,7 @@ let disconnect_terminal ~sw ~clock ~base_path ~generation =
       else offer (T.Control {|{"type":"ack"}|});
       next ()
     | Closed Disconnected -> report "terminal saw the Keeper edit and cancelled an active SSH channel"
-    | Closed (Finished | Denied | Changed | Protocol | Stalled | Unavailable) ->
+    | Closed (Finished | Denied | Changed | Protocol | Stalled | Time_limit | Unavailable) ->
       failwith "terminal did not stay connected through the Keeper file read"
   in
   Eio.Time.with_timeout_exn clock 15. (fun () ->

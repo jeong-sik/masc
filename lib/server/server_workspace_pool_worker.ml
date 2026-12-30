@@ -92,12 +92,15 @@ let helper_environment () =
   | Some dir -> Array.append [| "LIMA_HOME=" ^ dir |] env
 ;;
 
+type terminal_exit = Shell_closed | Guest_time_limit
+
 let with_terminal ~base_path ~(selection : Pool.selection) ~worker ~keeper ~generation use =
   let purpose = Pool.Terminal { worker; keeper; generation; record = selection.worker_record } in
   Pool.with_command ~base_path ~expected_port:(Pool.expected_port selection) purpose (fun argv ->
     match Process_eio.with_stdio ~env:(helper_environment ()) ~on_stderr_chunk:ignore
             ~on_stdout_tail:ignore argv use with
-    | Ok ((), Unix.WEXITED 0) -> Ok ()
+    | Ok ((), Unix.WEXITED 0) -> Ok Shell_closed
+    | Ok ((), Unix.WEXITED 124) -> Ok Guest_time_limit
     | Ok ((), (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)) | Error _ ->
       Error "the selected workspace terminal was not available")
 ;;

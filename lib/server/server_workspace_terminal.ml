@@ -42,6 +42,7 @@ let close_code = function
   | Denied -> 4403
   | Changed -> 4409
   | Stalled -> 4408
+  | Time_limit -> 4410
   | Unavailable -> 4503
 ;;
 
@@ -84,7 +85,10 @@ let handlers ~sw ~clock ~config ~actor ~pool ~admission ws =
         else
           match Server_workspace_pool_worker.with_terminal ~base_path ~selection
                   ~worker:target.worker ~keeper:target.keeper ~generation:target.generation serve with
-          | Ok () -> outcome := Audit_log.Success; Session.Finished
+          | Ok Shell_closed -> outcome := Audit_log.Success; Session.Finished
+          | Ok Guest_time_limit ->
+            outcome := Audit_log.Failure "guest terminal time limit";
+            Session.Time_limit
           | Error _ -> Session.Unavailable)
   in
   let receive =

@@ -5360,7 +5360,7 @@
 (test
  (name test_server_workspace_pool)
  (modules test_server_workspace_pool)
- (libraries masc_test_deps))
+ (libraries masc_test_deps eio.mock))
 
 (include stanzas/test_candle_appraisal_flow.inc)
 

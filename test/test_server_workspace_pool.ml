@@ -337,7 +337,7 @@ instructions = "Use the assigned workspace."
   let inspect ~base_path:_ ~(selection : Selection.selection) =
     if Option.is_none selection.managed_endpoint then Error "not enrolled"
     else (
-      Eio.Promise.resolve finished ();
+      if not (Eio.Promise.is_resolved observed) then Eio.Promise.resolve finished ();
       Ok (`Assoc ["state", `String "running"; "name", `String worker; "usage", usage]))
   in
   let prepare ~task:_ ~base_path:_ ~selection:_ ~update:_ = Ok 21453 in
@@ -346,13 +346,20 @@ instructions = "Use the assigned workspace."
   check bool "installed" true (install ());
   let view = read controller in
   Eio.Promise.await observed;
-  let revision = Yojson.Safe.Util.to_string (field "revision" view) in
+  let revision = Yojson.Safe.Util.to_string (field "terminal_revision" view) in
   let target : Pool.terminal_target = { keeper; worker; generation; revision } in
   let accepted request = Result.is_ok (Pool.terminal_selection controller request) in
   check bool "the same managed boot is eligible" true (accepted target);
   List.iter (fun other -> check bool "another selection has no authority" false (accepted other))
     [{target with revision = "prior"}; {target with worker = "linked"};
      {target with keeper = "beta"}; {target with generation = String.make 32 'a'}];
+  let verified = submit controller (input view "verify") in
+  check bool "an existing shell survives the guest check" true (Pool.still_assigned controller target);
+  check bool "guest verified" true (verified ());
+  let checked = read controller in
+  check bool "setup confirmation consumed" true (field "revision" view <> field "revision" checked);
+  check bool "terminal identity retained" true (field "terminal_revision" checked = `String revision);
+  check bool "a verified worker retains its shell" true (Pool.still_assigned controller target);
   declare "elsewhere";
   check bool "moving the Keeper prevents attach" false (accepted target);
   check bool "and withdraws a live session" false (Pool.still_assigned controller target)
@@ -370,10 +377,10 @@ let terminal_session () =
       "revision", `String "selected"; "generation", `String (String.make 32 'b');
       "confirmed", `Bool confirm]))
   in
-  let connect ?(allowed = fun _ -> true) ?(assigned = fun _ -> true) launch =
+  let connect ?(session_clock = clock) ?(allowed = fun _ -> true) ?(assigned = fun _ -> true) launch =
     let events = Eio.Stream.create max_int in
     let send = Eio.Stream.add events in
-    let receive = T.connect ~sw ~clock ~allowed ~assigned ~launch ~send in
+    let receive = T.connect ~sw ~clock:session_clock ~allowed ~assigned ~launch ~send in
     receive, (fun () -> Eio.Stream.take events)
   in
   let refused first reason =
@@ -424,7 +431,38 @@ let terminal_session () =
   resume (T.Control {|{"type":"ack"}|});
   check bool "clean EOF after ack" true (status () = T.Closed T.Finished);
   check string "no leaked or replayed input" "\000\000\000!\000d\000\004한\003" (Buffer.contents sink);
-  check int "one child per explicit confirmation" 4 !starts;
+  let pending allowed =
+    let timer = Eio_mock.Clock.make () in
+    let interval = Server_mcp_transport_http_headers.sse_ping_interval_s in
+    let receive, next =
+      connect ~session_clock:(timer :> float Eio.Time.clock_ty Eio.Resource.t) ~allowed launch
+    in
+    receive (control true);
+    check bool "attached on mock clock" true (next () = T.Ready);
+    check bool "pending output" true (next () = T.Output "\027[32mguest");
+    let advance now =
+      Eio.Fiber.yield ();
+      Eio_mock.Clock.set_time timer now;
+      next ()
+    in
+    check bool "keepalive while output is blocked" true (advance interval = T.Ping);
+    receive, advance, next, interval
+  in
+  let signed_in = ref true in
+  let answer, tick, _, period = pending (fun _ -> !signed_in) in
+  answer T.Pong;
+  signed_in := false;
+  check bool "quiet sign-out" true (tick (2. *. period) = T.Closed T.Denied);
+  let _, tick, _, period = pending (fun _ -> true) in
+  check bool "missing pong" true (tick (2. *. period) = T.Closed T.Stalled);
+  let answer, tick, next, period = pending (fun _ -> true) in
+  answer T.Pong;
+  check bool "heartbeat continues" true (tick (2. *. period) = T.Ping);
+  answer T.Pong;
+  let at_limit = tick Server_mcp_transport_http_headers.sse_stalled_after_s in
+  let final = if at_limit = T.Ping then next () else at_limit in
+  check bool "heartbeat does not acknowledge output" true (final = T.Closed T.Stalled);
+  check int "one child per explicit confirmation" 7 !starts;
   check int "all children released" !starts !released
 ;;
 

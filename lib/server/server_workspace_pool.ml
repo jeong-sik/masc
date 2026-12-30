@@ -31,6 +31,7 @@ type t =
   ; prepare : task:Pool.web_task -> base_path:string -> selection:Pool.selection ->
       update:(Worker.progress -> unit) -> (int, string) result
   ; lock : Stdlib.Mutex.t
+  ; terminal_scope : string
   ; mutable nonce : string
   ; mutable operation : operation option
   ; mutable sample : sample option
@@ -39,6 +40,7 @@ type t =
 
 let create ~sw ~base_path ~inspect ~prepare =
   { sw; base_path; inspect; prepare; lock = Stdlib.Mutex.create ()
+  ; terminal_scope = Random_id.hex ~bytes:16
   ; nonce = Random_id.hex ~bytes:16; operation = None; sample = None; probing = false }
 ;;
 
@@ -84,6 +86,13 @@ let operation_json op : Yojson.Safe.t =
 
 let revision t selection =
   Server_dashboard_http_v2_envelope.sha256_hex (t.nonce ^ Pool.revision selection)
+;;
+
+(* A setup confirmation is consumed even by a read-only guest check.
+   An attached shell is bound to the worker registration and pool instead.
+   Restarting the server also creates a new scope. *)
+let terminal_revision t selection =
+  Server_dashboard_http_v2_envelope.sha256_hex (t.terminal_scope ^ Pool.revision selection)
 ;;
 
 let selection_json (choice : Pool.selection) =
@@ -195,6 +204,7 @@ let observe ?(refresh = false) t =
             | Managed_pool _ -> `String Config.workspace_pool_name
             | No_pool -> `Null)
         ; "source", source; "revision", `String version
+        ; "terminal_revision", `String (terminal_revision t choice)
         ; "server_started_at", `Float Server_routes_http_runtime_health_helpers.server_start_time
         ; "server_pid", `Int (Unix.getpid ())
         ; "operation", (match t.operation with None -> `Null | Some op -> operation_json op)
@@ -325,14 +335,13 @@ let assigned t target =
 
 let current t (choice : Pool.selection) target =
   Option.is_some choice.managed_endpoint
-  && not (running t.operation)
-  && String.equal target.revision (revision t choice)
+  && String.equal target.revision (terminal_revision t choice)
 ;;
 
 let still_assigned t target =
   match selection t with
   | Error _ -> false
-  | Ok choice -> assigned t target && locked t (fun () -> current t choice target)
+  | Ok choice -> assigned t target && current t choice target
 ;;
 
 let observed_terminal target worker =
@@ -361,9 +370,10 @@ let terminal_selection t target =
   else
     let* worker = locked t (fun () ->
       if not (current t choice target) then Error Changed
+      else if running t.operation then Error Busy
       else match t.sample with
-        | Some { revision; managed_endpoint; result; _ }
-          when String.equal revision target.revision && managed_endpoint = choice.managed_endpoint ->
+        | Some { revision = sample_revision; managed_endpoint; result; _ }
+          when String.equal sample_revision (revision t choice) && managed_endpoint = choice.managed_endpoint ->
           Result.map_error (fun _ -> Unavailable) result
         | Some _ | None -> Error Changed)
     in

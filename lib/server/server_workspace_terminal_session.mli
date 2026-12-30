@@ -1,7 +1,7 @@
 (** A single, non-resumable operator connection. No request bytes reach
     the guest until the selected PTY has acknowledged startup. *)
 
-type stop = Finished | Disconnected | Denied | Changed | Protocol | Stalled | Unavailable
+type stop = Finished | Disconnected | Denied | Changed | Protocol | Stalled | Time_limit | Unavailable
 type event = Ready | Written | Output of string | Ping | Closed of stop
 type incoming = Control of string | Input of string | Pong | Disconnect
 

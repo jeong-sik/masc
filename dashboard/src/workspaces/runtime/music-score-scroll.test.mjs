@@ -15,7 +15,7 @@ const part = notes => {
   return { track, fretboard, instrument: fretboard.instrument }
 }
 
-function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
+function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width = 550) {
   const song = { id: 'song', ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
   let state = {
     song, ...part(notes), pages: scorePages(song, bars * ticks, 12), sections: [],
@@ -24,7 +24,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i))) {
   const host = document.createElement('div')
   let capture
   Object.defineProperties(host, {
-    clientWidth: { writable: true, value: 550 }, clientHeight: { writable: true, configurable: true, value: 320 },
+    clientWidth: { writable: true, value: width }, clientHeight: { writable: true, configurable: true, value: 320 },
     scrollTop: { writable: true, value: 0 }, scrollLeft: { writable: true, value: 0 },
     setPointerCapture: { value(id) { capture = id } },
     hasPointerCapture: { value(id) { return capture === id } },
@@ -174,6 +174,29 @@ it('draws only the row of an edited note again, as a score opened with the edit 
   expect(hit(4).closest('.is-picked')).toBeTruthy()
   const fresh = editor(notes)
   fresh.draw({ picked: new Set(['n0', 'n4']) })
+  expect(host.innerHTML).toBe(fresh.host.innerHTML)
+})
+
+it('draws one bar of a row again for a new pitch, a new accidental or a new place in the bar', () => {
+  const { host, draw, hit, initial } = editor(Array.from({ length: bars * 4 }, (_, i) => ({ ...note(i), tick: i * 480 })), 960)
+  const blocks = () => [...host.querySelectorAll('.ms-sheet-bar')]
+  const row = blocks()[0].closest('.ms-sheet-system').querySelectorAll('.ms-sheet-bar').length
+  expect(row).toBeGreaterThan(2)
+  let notes = initial.track.notes
+  for (const change of [{ pitch: 65 }, { pitch: 66 }, { tick: 5 * 480 + 240, duration: 240 }]) {
+    const before = blocks(), inFirst = hit(0), inThird = hit(9)
+    notes = notes.map(n => n.id === 'n5' ? { ...n, ...change } : n)
+    draw({ ...part(notes), picked: new Set(['n5', 'n9']) })
+    expect(blocks().flatMap((block, i) => block === before[i] ? [] : [block.dataset.bar])).toEqual(['2'])
+    expect([hit(0), hit(9)]).toEqual([inFirst, inThird])
+    expect(hit(5).closest('.is-picked')).toBeTruthy()
+    expect(hit(9).closest('.is-picked')).toBeTruthy()
+  }
+  // A dynamic is written where it changes, so the bar after a quiet one says again how loud it is.
+  notes = notes.map(n => n.tick >= ticks && n.tick < 2 * ticks ? { ...n, velocity: 30 } : n)
+  draw(part(notes))
+  const fresh = editor(notes, 960)
+  fresh.draw({ picked: new Set(['n5', 'n9']) })
   expect(host.innerHTML).toBe(fresh.host.innerHTML)
 })
 

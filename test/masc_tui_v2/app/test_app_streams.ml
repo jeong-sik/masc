@@ -541,16 +541,70 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
     due_now;
   Alcotest.(check (option int64)) "elapsed oauth deadline consumed" None dl_now
 
+let test_local_file_upload_confirmation () =
+  let headers = ref [] and posted = ref [] in
+  let on_headers received = headers := received in
+  let limits = ref (503, `Assoc []) and status = ref 201 in
+  let exchange ~meth ~path ~request_body =
+    match meth, path with
+    | "GET", "/api/v1/attachments/limits" -> Some !limits
+    | "POST", "/api/v1/attachments" ->
+        let upload_id = Option.get (upload_header !headers) in
+        (match Random_id.parse_uuid_v7 upload_id with
+         | Error e -> Alcotest.fail e | Ok _ -> ());
+        posted := (upload_id, request_body) :: !posted;
+        Some (!status, uploaded_file ~upload_id ~bytes:request_body)
+    | _ -> Alcotest.fail "unexpected upload route"
+  in
+  let path = Filename.temp_file "masc-attachment" ".png" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
+  let bytes = "image\000bytes" in
+  Out_channel.with_open_bin path (fun channel -> output_string channel bytes);
+  with_loopback_exchange ~on_headers ~exchange @@ fun clock _ exec ->
+  let send () =
+    Http_client.upload_attachment_file ~io:exec.io ~clock ~path
+      (Executor_state.current_endpoint exec)
+  in
+  let set_limit limit ok =
+    limits := (200, `Assoc ["ok", `Bool ok;
+                            "data", `Assoc ["max_bytes", `Int limit; "max_video_bytes", `Int limit]])
+  in
+  let refused () =
+    match send () with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.fail "unverified upload was accepted"
+  in
+  refused ();
+  set_limit (String.length bytes) false;
+  refused ();
+  set_limit (String.length bytes - 1) true;
+  refused ();
+  Alcotest.(check int) "unconfirmed or exceeded limits prevent any POST" 0 (List.length !posted);
+  set_limit (String.length bytes) true;
+  status := 202;
+  refused ();
+  status := 201;
+  (match send () with
+   | Ok item -> Alcotest.(check int) "all file bytes" (String.length bytes) item.bytes
+   | Error err -> Alcotest.fail (Http_client.http_error_to_string err));
+  match !posted with
+  | [ (second, saved); (first, pending) ] ->
+      Alcotest.(check bool) "each POST is independently identified" false (String.equal first second);
+      Alcotest.(check (list string)) "exact bytes on both requests" [bytes; bytes] [pending; saved]
+  | _ -> Alcotest.fail "only the two explicit attempts should be sent"
+
 let test_suspended_chat_send () =
+  let headers = ref [] in
+  let on_headers received = headers := received in
   let posted = ref [] in
   let exchange ~meth ~path ~request_body =
     Alcotest.(check string) "attachment POST" "POST" meth;
     Alcotest.(check string) "upload path" "/api/v1/attachments" path;
     posted := request_body :: !posted;
-    Some (200, `Assoc [ "id", `String "picture"; "kind", `String "image";
-                       "mime_type", `String "image/png"; "bytes", `Int (String.length request_body) ])
+    let upload_id = Option.get (upload_header !headers) in
+    Some (201, uploaded_file ~upload_id ~bytes:request_body)
   in
-  with_loopback_exchange ~exchange @@ fun clock _ exec ->
+  with_loopback_exchange ~on_headers ~exchange @@ fun clock _ exec ->
   let token c = Cmd_executor.execute exec (Cmd.Set_bearer_token (Some (String.make 16 c))) in
   let workspace name =
     Cmd_executor.execute exec (Cmd.Update_workspace_guard
@@ -580,7 +634,8 @@ let test_suspended_chat_send () =
   Alcotest.(check bool) "an old connection cannot resume" true
     (Option.is_none (third "late picture"));
   (match pause () "my picture" with
-   | Some (Ok item) -> Alcotest.(check string) "upload returned" "picture" item.attachment_id
+   | Some (Ok item) -> Alcotest.(check string) "upload returned"
+       ("att_" ^ Agent_core_sha256.hex "my picture") item.attachment_id
    | Some (Error err) -> Alcotest.fail (Http_client.http_error_to_string err)
    | None -> Alcotest.fail "the current sender could not upload");
   Alcotest.(check (list string)) "only the current sender reached the receiver"
@@ -779,6 +834,8 @@ let suites =
       ; Alcotest.test_case "match login control admission" `Quick test_login_control
       ; Alcotest.test_case "setup login stream output/auth_url/device_code/input_ready & OAuth tick gate"
             `Quick test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate
+      ; Alcotest.test_case "only upload a bounded file with a matching receipt" `Quick
+            test_local_file_upload_confirmation
       ; Alcotest.test_case "a suspended chat send stays with its sender" `Quick
             test_suspended_chat_send
       ; Alcotest.test_case "chat stream reattach decision" `Quick

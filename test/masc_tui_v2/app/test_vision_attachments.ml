@@ -229,16 +229,34 @@ let test_wire_attachment_sniff_and_paths () =
         (Some path) (Wire_attachment.resolve_local_media_file quoted);
       check (option string) "plain non-file text is not a media file" None
         (Wire_attachment.resolve_local_media_file "hello world screenshot.png"));
-  let upload_json =
-    Yojson.Safe.from_string
-      (Printf.sprintf
-         {|{"ok":true,"data":{"id":"%s","attachment_id":"%s","sha256":"%s","url":"/api/v1/attachments/%s","mime_type":"image/png","kind":"image","bytes":2048,"width":640,"height":480,"filename":"cap.png"}}|}
-         sample_att_id sample_att_id (String.make 64 'a') sample_att_id)
+  let upload_id = Random_id.uuid_v7 () and bytes = "new file" in
+  let upload_json = Test_app_fixture.uploaded_file ~upload_id ~bytes in
+  let decode = Wire_attachment.decode_upload_response ~upload_id ~bytes in
+  let outer = Yojson.Safe.Util.to_assoc upload_json in
+  let data = List.assoc "data" outer in
+  let replace fields key value = `Assoc ((key, value) :: List.remove_assoc key fields) in
+  let reject json =
+    match decode json with
+    | Error _ -> ()
+    | Ok _ -> fail "unconfirmed upload attached to the draft"
   in
-  match Wire_attachment.decode_upload_response upload_json with
+  reject data;
+  reject (replace outer "ok" (`Bool false));
+  reject (`Assoc (("ok", `Bool false) :: outer));
+  reject (replace outer "error" (`String "blocked"));
+  reject (Test_app_fixture.uploaded_file ~upload_id:(Random_id.uuid_v7 ()) ~bytes);
+  reject (Test_app_fixture.uploaded_file ~upload_id ~bytes:"old file");
+  List.iter (fun (key, value) ->
+    let wrong = replace (Yojson.Safe.Util.to_assoc data) key value in
+    reject (replace outer "data" wrong))
+    [ "attachment_id", `String sample_att_id; "id", `String sample_att_id;
+      "sha256", `String (String.make 64 'a'); "url", `String "/api/v1/media/old";
+      "retention", `String "ephemeral"; "kind", `String "audio";
+      "mime_type", `String "image/other"; "bytes", `Int 42; "origin", `Null ];
+  match decode upload_json with
   | Error err -> fail ("decode_upload_response failed: " ^ err)
   | Ok att ->
-      check string "decoded attachment_id" sample_att_id att.attachment_id;
+      check string "decoded attachment_id" ("att_" ^ Agent_core_sha256.hex bytes) att.attachment_id;
       check (option int) "decoded width" (Some 640) att.width;
       check (option int) "decoded height" (Some 480) att.height;
       check string "format_chip includes name & dims"

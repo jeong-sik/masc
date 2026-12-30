@@ -30,6 +30,8 @@
  (libraries
   base64
   tui_sandbox_fixture
+  masc.agent_core.digest
+  masc.masc_random_id
   masc.config
   masc_tui_core
   masc_tui_term

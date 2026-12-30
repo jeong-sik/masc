@@ -677,21 +677,77 @@ let decode_attachment_ref json =
       retention;
     }
 
+let upload_data ~context ~required json =
+  let* _ = object_fields ~context ~required json in
+  let* () = require_write_ok json in
+  required_object_field json "data"
+
 let decode_upload_limit ~filename json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* data = required_object_field body "data" in
+  let* data = upload_data ~context:"attachment limits" ~required:["ok"; "data"] json in
+  let* _ =
+    object_fields ~context:"attachment limits"
+      ~required:["max_bytes"; "max_video_bytes"] data in
   let* max_bytes = required_nonnegative_int_field data "max_bytes" in
   let* max_video_bytes = required_nonnegative_int_field data "max_video_bytes" in
   Ok
     (if has_document_extension filename then max_bytes
      else Int.max max_bytes max_video_bytes)
 
-let decode_upload_response json =
-  let* _, body = unwrap_v2_or_raw json in
-  match optional_object_field body "data" with
-  | Ok (Some data_obj) -> decode_attachment_ref data_obj
-  | Ok None -> decode_attachment_ref body
-  | Error _ as err -> err
+let stored_kind mime =
+  let matches wire formats =
+    List.exists (fun format -> String.equal mime (wire format)) formats in
+  let open Audio_video_format in
+  if matches Image_format.wire_mime Image_format.all then Ok Kind_image
+  else if matches wire_mime [Mp3; Wav; Ogg; Midi; Mp4_audio; Webm_audio] then Ok Kind_audio
+  else if matches wire_mime [Mp4_video; Webm_video; Quicktime] then Ok Kind_video
+  else if Option.is_some (Document_format.of_wire_mime mime)
+          || matches Text_format.wire_mime Text_format.all then Ok Kind_document
+  else Error "unknown upload media format"
+
+let decode_upload_response ~upload_id ~bytes json =
+  let* data = upload_data ~context:"attachment upload"
+      ~required:["ok"; "data"; "upload_id"] json in
+  let* () = require_string_value json "upload_id" upload_id in
+  let* _ =
+    object_fields ~context:"stored attachment"
+      ~required:["id"; "attachment_id"; "sha256"; "url"; "mime_type"; "kind";
+                 "bytes"; "width"; "height"; "filename"; "origin"; "retention";
+                 "created_at_unix"] data in
+  let* size = required_nonnegative_int_field data "bytes" in
+  let* () =
+    if size > 0 && size = String.length bytes then Ok ()
+    else Error "upload byte count did not match" in
+  let sha256 = Agent_core_sha256.hex bytes in
+  let id = "att_" ^ sha256 in
+  let url = attachment_path id in
+  let* () = require_string_value data "id" id in
+  let* () = require_string_value data "attachment_id" id in
+  let* () = require_string_value data "sha256" sha256 in
+  let* () = require_string_value data "url" url in
+  let* () = require_string_value data "retention" "durable" in
+  let* mime_type = required_string_field data "mime_type" in
+  let* kind = stored_kind mime_type in
+  let* () = require_string_value data "kind" (kind_to_string kind) in
+  let* _ = required_nonnegative_float data "created_at_unix" in
+  let* origin = required_string_field data "origin" in
+  let* () =
+    match origin with
+    | "user_upload" | "tool_capture" | "model_generated" | "connector_inbound" -> Ok ()
+    | _ -> Error "unknown stored attachment origin" in
+  let dimension name =
+    let* value = required_nullable_int_field data name in
+    match value with
+    | Some n when n <= 0 -> Error "invalid stored image dimension"
+    | Some _ | None -> Ok value in
+  let* width = dimension "width" in
+  let* height = dimension "height" in
+  let* filename = required_nullable_string_field data "filename" in
+  match filename with
+  | Some name when String.equal (String.trim name) "" ->
+      Error "blank stored attachment filename"
+  | Some _ | None ->
+      Ok { id; attachment_id = id; sha256 = Some sha256; url; mime_type; kind;
+           bytes = size; width; height; filename; origin = Some origin; retention = Some "durable" }
 
 let encode_attachment_ref (a : t) =
   let opt_field k f = function None -> [] | Some v -> [ (k, f v) ] in

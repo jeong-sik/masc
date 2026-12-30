@@ -314,8 +314,8 @@ val upload_attachment :
   endpoint ->
   (Wire_attachment.t, http_error) result
 (** Upload raw binary bytes to [POST /api/v1/attachments] with a sanitized
-    [X-Filename]. The server reads the format and refuses what it does not
-    take; {!Wire_attachment.declared_upload_mime} is all this side says. *)
+    [X-Filename]. Accept only a 201 response matching the HTTP attempt and
+    the uploaded content. The server determines the format. *)
 
 val upload_attachment_file :
   io:Io_domain.t ->
@@ -326,8 +326,7 @@ val upload_attachment_file :
   (Wire_attachment.t, http_error) result
 (** Read a local file no larger than the server takes
     ([GET /api/v1/attachments/limits]) and upload it with {!upload_attachment}.
-    When the server does not say its limit, the file is sent and the server
-    decides. *)
+    If the limits could not be confirmed, do not read or send the file. *)
 
 val get_attachment_bytes :
   io:Io_domain.t ->

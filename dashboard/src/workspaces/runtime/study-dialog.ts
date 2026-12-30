@@ -68,16 +68,17 @@ function Round({ ask, initial }: { ask: LaneAddonAskRow; initial?: 'notes' }) {
         <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
           <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
         </h3>
-        <div ref=${navigation}>
-          <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
-            onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
-        </div>
+        <${StudyNotes} ask=${ask} questionId=${question.questionId} initial=${initial}>
+          <div ref=${navigation}>
+            <${SegmentedControl} className="study-steps" ariaLabel="문제 이동" value=${question.questionId} options=${options}
+              onChange=${(id: string) => goToQuestion(ask, options.findIndex(option => option.value === id))} />
+          </div>
+        <//>
         ${current?.study && 'state' in current.study && (current.study.state === 'disabled' ? html`
           <p role="status">퀴즈가 꺼져 있어도 답을 제출할 수 있습니다. <a
             href=${`#${addonSettingsPath(ask.declaration_id)}`} onClick=${closeStudy}>연결과 설정</a>에서 다시 켜면 풀이가 도착합니다.</p>`
           : html`<p role="status">답은 지금 보낼 수 있습니다. 워커가 연결되면 풀이가 도착합니다.</p>`)}
         ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
-        <${StudyNotes} ask=${ask} questionId=${question.questionId} initial=${initial} />
         ${ask.keeper && html`<p>${ask.keeper.called
           ? `답하면 Keeper ${ask.keeper.name}에게도 전합니다.`
           : `Keeper ${ask.keeper.name} 대신 묻지만 답은 Add-on에만 갑니다.`}</p>`}

@@ -45,6 +45,20 @@
   justify-content: space-between;
 }
 .study-book-heading strong { margin-inline-end: var(--sp-1); }
+/* Keep the same row height as the question picker on a compact phone.
+   The complete scope remains in the invitation and the open chapters. */
+.study-book-heading > div { min-width: 0; max-width: 50%; }
+.study-book-heading .study-steps { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+.study-book-heading .study-steps button { flex: none; }
+.study-book-heading > div + span {
+  min-width: 5em;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.study-book-heading > div + span strong { display: block; }
 .study-book-heading > button {
   flex: none;
   display: inline-flex;

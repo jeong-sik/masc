@@ -19,7 +19,12 @@ council = importlib.util.module_from_spec(loader)
 sys.modules[loader.name] = council
 loader.loader.exec_module(council)
 
-from council_evidence import operation, read_submission, route, seat_usage, totals, usage_by_turn
+from council_evidence import operation, read_submission, route, usage_by_turn
+
+
+def reported(i: int, o: int) -> dict:
+    return {"input_tokens": i, "output_tokens": o, "observed_attempts": 1, "total_attempts": 1,
+            "attempts": [["Reported", {"input": i, "output": o}]]}
 
 
 def brief() -> dict:
@@ -133,20 +138,24 @@ class Workspace:
             raise OSError("connection dropped")
 
     def finish(self, *, failed: bool = False, extra: str = "", author: str = "operator",
-               no_usage: bool = False) -> None:
+               version: int = 2, usage: dict | None = None) -> None:
         root = self.base / ".masc"
         post = self.published[0]
         actor = "planner" if failed else "ops"
         post["comments"] = [{**self.comment, "author": actor}]
         token = {"input_tokens": 9, "output_tokens": 2}
-        judge = {"input_tokens": 0, "output_tokens": 0} if no_usage else token
+        seat = token if version == 1 else reported(9, 2)
+        charges = {"panel": [["Answered", {"usage": seat}]],
+                   "judges": [["Synthesized", {"usage": seat}]], "judge_usage": seat}
+        if version == 2:
+            charges["panel_usage"] = seat
         answer = {"kind": "settled_evidence", "evidence": {
             "question": f"New post\n\nBoard post p-review by {author}: C-1\n" + post["body"] + extra,
-            "panel": [["Answered", {"usage": token}]], "seat_routes": [],
+            "seat_routes": [],
             "judge": ["Ok", {"resolved_answer": "hold"}],
-            "judges": [["Synthesized", {"usage": judge}]], "judge_usage": judge}}
+            **charges, **(usage or {})}}
         evidence = root / "fusion/evidence" / (self.run + ".json")
-        fixture(evidence, {"schema_version": 1, "run_id": self.run, "preset": "debate",
+        fixture(evidence, {"schema_version": version, "run_id": self.run, "preset": "debate",
                            "target": {"kind": "patchbay_signal_target", "patch_id": "team",
                                       "cable_id": "review"},
                            "body": {"kind": "degraded_terminal", "reason": {"kind": "invalid_seat_graph"}}
@@ -427,22 +436,57 @@ class CouncilTest(unittest.TestCase):
             case.close({**verdict(), "outcome": "degraded"})
         self.assertFalse(self.server.closures)
 
-    def test_judge_aggregate_cannot_mask_missing_usage_or_double_charge(self) -> None:
-        prior = ["Judge_failed", {"usage": {"input_tokens": 9, "output_tokens": 2}}]
-        final = ["Synthesized", {"usage": {"input_tokens": 8, "output_tokens": 4}}]
-        missing = ["Synthesized", {"usage": {"input_tokens": 0, "output_tokens": 0}}]
-        evidence = {"panel": [["Failed", {"usage": {"input_tokens": 2, "output_tokens": 1}}],
-                              ["Answered", {"usage": {"input_tokens": 6, "output_tokens": 3}}]],
-                    "judges": [prior, final], "judge_usage": {"input_tokens": 17, "output_tokens": 6}}
-        self.assertEqual(totals(seat_usage(evidence)), {"input_tokens": 25, "output_tokens": 10})
-        mismatch = {**evidence, "judge_usage": prior[1]["usage"]}
-        self.assertIsNone(totals(seat_usage(mismatch)))
-        self.assertIsNone(totals(seat_usage({**mismatch, "judges": [prior, missing]})))
-
-    def test_missing_judge_usage_does_not_claim_a_total(self) -> None:
+    def test_read_older_decision_without_claiming_attempt_coverage(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        self.server.finish(no_usage=True)
+        self.server.finish(version=1)
+        result = case.close(verdict())
+        self.assertEqual(result["fusion"]["answer"], "hold")
+        self.assertIsNone(result["measurement"]["reported_tokens"])
+
+    def test_unrecognized_evidence_cannot_close_the_review(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        for version in (3, True, 2.0):
+            self.server.finish(version=version)
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                case.close(verdict())
+        self.assertFalse(self.server.closures)
+
+    def test_count_failed_attempt_and_reported_zero_once(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        prior, final = reported(4, 1), reported(0, 0)
+        aggregate = {**prior, "observed_attempts": 2, "total_attempts": 2,
+                     "attempts": prior["attempts"] + final["attempts"]}
+        self.server.finish(usage={
+            "judges": [["Judge_failed", {"usage": prior}], ["Synthesized", {"usage": final}]],
+            "judge_usage": aggregate})
+        self.assertEqual(case.close(verdict())["measurement"]["reported_tokens"],
+                         {"input_tokens": 49, "output_tokens": 11})
+
+    def test_retry_subtotals_cannot_mask_missing_usage_or_aggregate_mismatch(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        incomplete = {**reported(4, 1), "total_attempts": 2,
+                      "attempts": [["Unreported"], *reported(4, 1)["attempts"]]}
+        for usage in (
+            {"panel_usage": reported(5, 3)},
+            {"judge_usage": reported(10, 3)},
+            {"judges": [["Synthesized", {"usage": incomplete}]], "judge_usage": incomplete},
+            {"panel": [["Answered", {"usage": incomplete}]], "panel_usage": incomplete},
+        ):
+            with self.subTest(usage=usage):
+                self.server.finish(usage=usage)
+                self.assertIn(None, case.status()["fusion"]["usage"])
+        self.assertIsNone(case.close(verdict())["measurement"]["reported_tokens"])
+
+    def test_partial_judge_cannot_certify_the_sum(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        partial = {**reported(9, 2), "output_tokens": None, "observed_attempts": 0,
+                   "attempts": [["Partial", {"input": 9, "output": None}]]}
+        self.server.finish(usage={"judges": [["Synthesized", {"usage": partial}]], "judge_usage": partial})
         self.assertIsNone(case.close(verdict())["measurement"]["reported_tokens"])
 
     def test_ambiguous_or_missing_usage_stays_unknown(self) -> None:

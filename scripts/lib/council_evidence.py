@@ -165,22 +165,55 @@ def route(config: dict, spec: dict) -> Route:
     return Route(nonempty(patch["revision"]), cable["id"], reporter("settled"), reporter("degraded"))
 
 
-def fusion_usage(value: dict | None) -> dict | None:
-    # Official clients encode missing/replaced usage as Fusion_types.zero_usage.
-    if value is None or (value.get("input_tokens"), value.get("output_tokens")) == (0, 0):
+def complete_usage(value: dict | None) -> dict | None:
+    """Only a Reported attempt covers both axes. An explicit zero is observed."""
+    if not isinstance(value, dict) or not isinstance(value.get("attempts"), list):
         return None
-    return value
+    counts = []
+    for attempt in value["attempts"]:
+        match attempt:
+            case ["Not_invoked"]:
+                continue
+            case ["Reported", {"input": inputs, "output": outputs}]:
+                counts.append({"input_tokens": inputs, "output_tokens": outputs})
+            case _:  # Partial or unreported calls leave even nonzero subtotals incomplete.
+                return None
+    total = totals(counts)
+    if total is None:
+        return None
+    expected = {**total, "observed_attempts": len(counts), "total_attempts": len(counts)}
+    if any(type(value.get(k)) is not int or value[k] != n for k, n in expected.items()):
+        return None
+    return total
 
 
-def seat_usage(evidence: dict) -> list[dict | None]:
-    """Count each attempt with reported usage once, even for failed seats."""
-    panels = [fusion_usage(node.get("usage")) if kind in ("Answered", "Failed") else None
-              for kind, node in evidence["panel"]]
-    judges = totals(fusion_usage(node.get("usage")) if kind in ("Synthesized", "Judge_failed") else None
-                    for kind, node in evidence["judges"])
-    # judge_usage already sums every attempted judge. Its nonzero value can
-    # mask an unreported intermediate or final result.
-    return [*panels, judges if judges == evidence.get("judge_usage") else None]
+def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) -> list[dict | None]:
+    """Check the aggregate against the ordered attempts. Never charge it on top of the seats."""
+    attempts = []
+    seats = []
+    for kind, node in rows:
+        if kind not in outcomes:
+            return [None]
+        usage = node.get("usage")
+        count = complete_usage(usage)
+        if count is None:
+            return [None]
+        attempts.extend(usage["attempts"])
+        seats.append(count)
+    if (not seats or aggregate is None or complete_usage(aggregate) != totals(seats)
+            or attempts != aggregate["attempts"]):
+        return [None]
+    return seats
+
+
+def fusion_usage(version: int, evidence: dict) -> list[dict | None] | None:
+    # As in Fusion_evidence_store.read_without_attempts, v1 counts cannot
+    # establish which calls reported usage. The decision is still readable.
+    if version == 1:
+        return None
+    panels = seat_usage(evidence["panel"], evidence.get("panel_usage"), ("Answered", "Failed"))
+    judges = seat_usage(evidence["judges"], evidence.get("judge_usage"), ("Synthesized", "Judge_failed"))
+    return [*panels, totals(judges)]
 
 
 def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: str) -> dict | None:
@@ -199,14 +232,17 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     parts = (*route_id, nonempty(receipt["event_id"]))
     framed = "".join(f"{len(part.encode())}:{part}" for part in parts).encode()
     digest = sha256(framed).hexdigest()
-    require(receipt["schema_version"] == 2 and path.name == digest + ".json"
+    require(type(receipt["schema_version"]) is int and receipt["schema_version"] == 2
+            and path.name == digest + ".json"
             and run_id == "patchbay-fusion:" + digest, "Invalid Fusion receipt")
     if phase["state"] != "emitted":
         return None
     raw = (root / "fusion/evidence" / (run_id + ".json")).read_bytes()
     require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Fusion evidence changed")
     record = json.loads(raw)
-    require(record["schema_version"] == 1 and record["run_id"] == run_id and record["preset"] == spec["preset"]
+    version = record["schema_version"]
+    require(type(version) is int and version in (1, 2), "Unsupported Fusion evidence version")
+    require(record["run_id"] == run_id and record["preset"] == spec["preset"]
             and record["target"] == {"kind": "patchbay_signal_target", "patch_id": spec["patch"],
                                      "cable_id": cable}, "Fusion target mismatch")
     result = record["body"]
@@ -222,7 +258,7 @@ def fusion(root: Path, spec: dict, cable: str, post_id: str, author: str, body: 
     expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
     require(bool(separator) and content == expected, "Fusion received different or additional material")
     require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    return {**proof, "usage": seat_usage(evidence),
+    return {**proof, "usage": fusion_usage(version, evidence),
             "routes": [{"order": r["route"], "answered_by": r.get("answered_by"),
                         "failed_attempts": len(r["failed_attempts"])} for r in evidence["seat_routes"]],
             "answer": nonempty(evidence["judge"][1]["resolved_answer"])}

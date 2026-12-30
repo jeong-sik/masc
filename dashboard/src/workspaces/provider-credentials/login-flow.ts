@@ -55,9 +55,9 @@ export interface ProviderLoginOptions {
   readonly allowed: (session: AuthSession) => boolean
   readonly onFailure: (text: string) => void
   readonly onClearFailure: () => void
-  /** A completed login: the surface reads its accounts again. [loginId]
-   *  names the login's receipt. */
-  readonly onComplete: (integrationId: string, accountRef: string | null, loginId: string) => void
+  /** A check may outlive the login panel. The owner signal protects the
+   * panel's notices without cancelling an already submitted check. */
+  readonly onComplete: (integrationId: string, accountRef: string | null, owner: AbortSignal) => void
 }
 
 interface ActiveLogin {
@@ -89,9 +89,10 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   const terminalStatus = useRef<SetupLoginReceipt['status'] | null>(null)
   const completedLoginRef = useRef<string | null>(null)
   const reportComplete = (integrationId: string, accountRef: string | null, loginId: string) => {
-    if (loginId !== '' && completedLoginRef.current === loginId) return
+    const owner = streamRef.current?.controller.signal
+    if (!owner || owner.aborted || completedLoginRef.current === loginId) return
     completedLoginRef.current = loginId
-    optionsRef.current.onComplete(integrationId, accountRef, loginId)
+    optionsRef.current.onComplete(integrationId, accountRef, owner)
   }
 
   const cancelReceiptRead = useCallback(() => {

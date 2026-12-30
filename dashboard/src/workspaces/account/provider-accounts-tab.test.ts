@@ -696,6 +696,57 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     expect(verifyBodies).toHaveLength(1)
   })
 
+  it.each(['verified', 'failed'] as const)('keeps the next login’s warning after an earlier automatic check is %s', async outcome => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const first = { login_id: 'login-a', integration_id: 'openai_codex', invocation_verified: false }
+    const checks: unknown[] = []
+    let logins = 0
+    let finish!: (reply: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
+        if (++logins > 1) return jsonResponse({ error: 'second login refused' }, 409)
+        return new Response(
+          `event: started\ndata: ${JSON.stringify({ ...first, status: 'running' })}\n\n`
+          + `event: complete\ndata: ${JSON.stringify({ ...first, account: 'linked', status: 'complete', authentication: 'authenticated' })}\n\n`,
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
+        checks.push(JSON.parse(String(init.body)))
+        return pending
+      }
+      const operation = graphqlOperation(url, init)
+      if (operation === 'ProviderAccountsReadQuery') {
+        const accounts = ['login-a', 'login-b'].map(providerAccountId =>
+          ({ providerAccountId, integrationId: 'openai_codex', kind: 'LOGIN', blocked: null }))
+        return jsonResponse({ data: { providerAccounts: { accounts, runtimes: [] } } })
+      }
+      if (operation === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${ProviderAccountsTab} />`, { container })
+    const row = (id: string) => container.querySelector(`[data-provider-account-ref="${id}"]`)!
+    await vi.waitFor(() => expect(row('login-b')).toBeTruthy())
+    buttonNamed(row('login-a'), '다시 로그인')!.click()
+    await vi.waitFor(() => expect(row('login-a').getAttribute('aria-busy')).toBe('true'))
+    expect(checks).toEqual([{ provider_account_id: 'login-a', model: 'gpt-5-codex', effort: null, thinking: null }])
+    buttonNamed(row('login-b'), '다시 로그인')!.click()
+    const banner = () => container.querySelector('[data-testid="account-provider-accounts"] > [role="alert"]')?.textContent
+    await vi.waitFor(() => expect(banner()).toContain('second login refused'))
+    const warning = banner()
+    const previousToasts = shellToasts.peek()
+    finish(outcome === 'verified' ? jsonResponse(verifiedBody('login-a.gpt-5-codex')) : jsonResponse({ error: 'earlier check failed' }, 503))
+    await vi.waitFor(() => expect(buttonNamed(row('login-a'), '다시 로그인')?.disabled).toBe(false))
+    expect(banner()).toBe(warning)
+    expect(shellToasts.peek()).toEqual(previousToasts)
+    expect(checks).toHaveLength(1)
+    expect(logins).toBe(2)
+  })
+
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'user-verify-1',

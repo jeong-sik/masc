@@ -266,7 +266,7 @@ let add_routes ~sw ~transport_sw ~clock router =
     | None -> Graphql_sandboxes.Server_probe_pending
     | Some (Error detail) -> Graphql_sandboxes.Server_unavailable detail
     | Some (Ok snapshot) ->
-      Graphql_sandboxes.Server_snapshot (Sandbox_fleet.with_host_storage ~base_path snapshot));
+      Graphql_sandboxes.Server_snapshot (Sandbox_fleet.current ~base_path snapshot));
   router
   |> Server_workspace_terminal.add_routes ~transport_sw ~clock ~controller
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)

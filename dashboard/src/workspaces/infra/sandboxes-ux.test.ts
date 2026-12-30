@@ -181,7 +181,7 @@ describe('Infra > Sandboxes priority sort and / filter UX', () => {
       { keeper: 'dk-warn', network: { kind: 'unknown', raw: 'bridge' } },
       { keeper: 'dk-ok-2', network: { kind: 'known', code: 'inherit' } },
     ]
-    const access: InternetAccess = { choices: new Map(), choose: vi.fn() }
+    const access: InternetAccess = { saving: new Map(), choose: vi.fn() }
     render(
       html`
         <div>

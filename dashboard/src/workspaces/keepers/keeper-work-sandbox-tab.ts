@@ -116,7 +116,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     const resync = subscribeObserverResync(refresh)
     return () => { frames(); reconnect(); resync() }
   }, [canSandbox, refreshSandbox])
-  const internet = useInternetAccess(sandbox && sandbox !== 'pending' ? sandbox.measuredAt : null)
+  const internet = useInternetAccess(refreshSandbox)
   const scope = tasks?.workspaceScope
   const sampled = scope != null && scope.shown < scope.total
   const limited = sampled || tasks?.retained != null

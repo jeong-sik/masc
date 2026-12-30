@@ -31,15 +31,15 @@ export function InternetSwitch(props: {
   readonly tell: (word: Word) => ReactNode
 }) {
   const { keeper, network, backend, access, tell } = props
-  const chosen = keeper === null ? undefined : access?.choices.get(keeper)
-  const now: CodeRead<NetworkMode> = chosen ? { kind: 'known', code: chosen.to } : network
+  const chosen = keeper === null ? undefined : access?.saving.get(keeper)
+  const now: CodeRead<NetworkMode> = chosen ? { kind: 'known', code: chosen } : network
   const switches = backend === null || (backend.kind === 'known' && SWITCHES[backend.code])
   // An allowed list is neither on nor off: closed and opened again, it would be gone.
   if (keeper === null || access === null || !switches || now.kind !== 'known' || now.code === 'policy') {
     return tell(networkWord(now))
   }
   const open = now.code === 'inherit'
-  const saving = chosen?.stage === 'saving'
+  const saving = chosen !== undefined
   return html`
     <button
       type="button"
@@ -49,7 +49,7 @@ export function InternetSwitch(props: {
       aria-disabled=${saving}
       aria-busy=${saving}
       aria-label=${`${keeper} 인터넷 접근`}
-      onClick=${() => access.choose(keeper, now.code, open ? 'none' : 'inherit')}
+      onClick=${() => { if (!saving) access.choose(keeper, now.code, open ? 'none' : 'inherit') }}
     >
       ${configChoiceWord(KEEPER_NETWORK_FIELD, now.code)}
     </button>

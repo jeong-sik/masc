@@ -1454,6 +1454,11 @@ let apply_config_patch ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_
                             (match write_res with
                              | Error _ as err -> err
                              | Ok () ->
+                               (* The sandbox screens answer from this file. *)
+                               (match target with
+                                | Target_keeper _ | Target_keeper_create ->
+                                  Tui_dataset_event.announce ~dataset:"infra_sandboxes" ()
+                                | Target_runtime | Target_group _ -> ());
                                ignore
                                  (prune_config_snapshots
                                     ~snaps_dir

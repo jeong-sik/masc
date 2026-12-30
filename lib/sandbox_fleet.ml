@@ -195,6 +195,10 @@ let read_profile snapshot keeper_name =
     | Some reason -> Error reason
     | None -> Ok (profile, defaults)
 
+let declared_network_mode profile (defaults : Keeper_types_profile.keeper_profile_defaults) =
+  Option.value defaults.network_mode
+    ~default:(Sandbox_profile.default_network_mode_for_profile profile)
+
 let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?tool_series ?(volume_gc_report = `Null) () =
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let keeper_names =
@@ -244,10 +248,7 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?firecracker_inventory ?
       match read_profile snapshot keeper_name with
       | Error reason -> add_unobserved ("keeper:" ^ keeper_name) reason
       | Ok (profile, defaults) -> (
-          let net_mode =
-            Option.value defaults.network_mode
-              ~default:(Sandbox_profile.default_network_mode_for_profile profile)
-          in
+          let net_mode = declared_network_mode profile defaults in
           match profile with
           | Sandbox_profile.Micro_vm ->
               let backend = Keeper_meta_contract.microvm_backend_of_profile_defaults defaults in
@@ -477,8 +478,40 @@ let host_storage ~base_path =
   let masc_root = Config_dir_resolver.masc_root ~base_path in
   Keeper_disk_pressure.(measure ~masc_root () |> observation_to_json)
 
-let with_host_storage ~base_path snap =
-  { snap with fs_host_storage_json = host_storage ~base_path }
+let current ~base_path snap =
+  let profiles = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  (* A row whose file cannot be read, or names another sandbox by now, keeps
+     what was measured until the next measurement draws that sandbox. *)
+  let network_mode keeper ~sandbox ~measured =
+    match read_profile profiles keeper with
+    | Ok (profile, defaults) when profile = sandbox -> declared_network_mode profile defaults
+    | Ok _ | Error _ -> measured
+  in
+  let microvm guest =
+    match Keeper_microvm_backend.of_string guest.mg_backend with
+    | Some Keeper_microvm_backend.Firecracker -> guest
+    | Some
+        ( Keeper_microvm_backend.Apple_container | Keeper_microvm_backend.Nerdctl_kata
+        | Keeper_microvm_backend.Microsandbox )
+    | None ->
+      { guest with
+        mg_network_mode =
+          network_mode guest.mg_keeper ~sandbox:Sandbox_profile.Micro_vm
+            ~measured:guest.mg_network_mode
+      }
+  in
+  let docker keeper =
+    { keeper with
+      dk_network_mode =
+        network_mode keeper.dk_keeper ~sandbox:Sandbox_profile.Docker
+          ~measured:keeper.dk_network_mode
+    }
+  in
+  { snap with
+    fs_microvm_guests = List.map microvm snap.fs_microvm_guests
+  ; fs_docker_keepers = List.map docker snap.fs_docker_keepers
+  ; fs_host_storage_json = host_storage ~base_path
+  }
 
 let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
     keeper_sandbox_detail option =

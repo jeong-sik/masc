@@ -865,7 +865,6 @@ export function decodeKeeperSandboxResult(
       return ok({
         keeper,
         probe_kind: probeKindWire(result.probeState?.kind),
-        measuredAt: result.probeState?.measuredAtUnix ?? null,
         ...projected,
         toolMetrics,
       })

@@ -439,6 +439,58 @@ instructions = "No image."
     (missing_ep |> member "sandbox" |> member "remoteEndpoint" |> to_string);
   ignore (check_keeper "k-no-toml" "KeeperSandboxNotFound" None)
 
+(* A change of internet access shows on the next read, before anything is
+   measured again. *)
+let test_internet_access_is_read_from_the_file () =
+  with_workspace @@ fun ~base_path ~config:_ ->
+  let open Sandbox_fleet_types in
+  let path keeper = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper in
+  let write keeper ~sandbox network_mode =
+    write_file (path keeper)
+      (Printf.sprintf {|[keeper]
+activation_mode = "manual"
+instructions = "Guest."
+sandbox_image = "base"
+network_mode = %S
+%s
+|} network_mode sandbox)
+  in
+  let docker = {|sandbox_profile = "docker"|} in
+  let guest backend =
+    Printf.sprintf "sandbox_profile = \"microvm\"\nmicrovm_backend = %S" backend in
+  let apple = guest "apple_container" and firecracker = guest "firecracker" in
+  write "dock" ~sandbox:docker "none";
+  write "moved" ~sandbox:docker "none";
+  write "apple" ~sandbox:apple "none";
+  write "broken" ~sandbox:apple "none";
+  write "fire" ~sandbox:firecracker "none";
+  let firecracker_inventory () =
+    let running : Sandbox_fleet.firecracker_observation =
+      { guest_name = "vm-fire"; network_mode = Network_none; presence = Gp_running
+      ; socket = Sock_unreadable; size = { gs_cpus = None; gs_memory_mib = None } } in
+    Ok [ "fire", running ] in
+  let held =
+    Sandbox_fleet.build ~base_path ~probe:{ phase = Probe_fresh; measured_at = 1234. }
+      ~endpoints:(Ok []) ~firecracker_inventory ()
+  in
+  write "dock" ~sandbox:docker "inherit";
+  write "moved" ~sandbox:apple "inherit";
+  write "apple" ~sandbox:apple "inherit";
+  write_file (path "broken") "[keeper";
+  write "fire" ~sandbox:firecracker "inherit";
+  let now = Sandbox_fleet.current ~base_path held in
+  let modes =
+    List.map (fun guest -> guest.mg_keeper, guest.mg_network_mode) now.fs_microvm_guests
+    @ List.map (fun keeper -> keeper.dk_keeper, keeper.dk_network_mode) now.fs_docker_keepers
+    |> List.map (fun (keeper, mode) ->
+      keeper, Keeper_types_profile_sandbox.network_mode_to_string mode)
+    |> List.sort compare
+  in
+  Alcotest.(check (list (pair string string)))
+    "the file's own access, and what was measured where it does not tell this sandbox's"
+    [ "apple", "inherit"; "broken", "none"; "dock", "inherit"; "fire", "none"; "moved", "none" ]
+    modes
+
 let test_observations_join_their_own_backend () =
   with_workspace @@ fun ~base_path ~config:_ ->
   let open Sandbox_fleet_types in
@@ -978,6 +1030,8 @@ let () =
     ; ( "inventory"
       , [ Alcotest.test_case "observations stay with their backend and detail"
             `Quick test_observations_join_their_own_backend
+        ; Alcotest.test_case "internet access is read from the Keeper's file"
+            `Quick test_internet_access_is_read_from_the_file
         ] )
     ; ( "server_reader_hook"
       , [ Alcotest.test_case "pending, unavailable, and full server snapshot selection"

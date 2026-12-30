@@ -40,6 +40,17 @@ const checkMenus = (app, width) => app.evaluate(async (root, width) => {
   }
 }, width)
 
+// The buttons that change the view stay under the pointer, and V does the same.
+async function checkViews(page, app, width) {
+  const [roll, score] = ['rollView', 'scoreView'].map(name => app.locator('[data-el=' + name + ']'))
+  await app.locator('[data-el=document]').evaluate(el => { el.scrollTop = 0 })
+  await roll.click()
+  const before = await score.boundingBox()
+  await page.keyboard.press('v')
+  assert.equal(await score.getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(await score.boundingBox(), before, width + ' the button for the score moved')
+}
+
 // Follow the whole lesson with a real pointer and keyboard. It reaches note
 // entry, dragging a length, ties, bars, meter, keys, playback and the scales.
 export async function checkLesson(page, app, directory) {
@@ -140,6 +151,7 @@ export async function checkLesson(page, app, directory) {
     await page.setViewportSize({ width, height: 844 })
     await checkBars(app, width)
     await checkMenus(app, width)
+    await checkViews(page, app, width)
   }
   await tool('clear').click()
   // Between the row above the score and the lesson below it.

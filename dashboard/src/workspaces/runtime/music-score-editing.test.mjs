@@ -188,6 +188,48 @@ it('marks the note value of the picked note, and a rhythm changes that note from
   expect((await saved()).notes).toEqual({ Lead: [[0, 64, 720], [1920, 67, 480]] })
 })
 
+it('opens the bars on view when V goes from the score to the piano roll and back', async () => {
+  const { field } = await studio([lead(Array.from({ length: 40 }, (_, bar) => note('n' + bar, bar * 1920, 64)))])
+  const paper = field('paper'), roll = field('roll').querySelector('canvas')
+  Object.defineProperties(paper, {
+    clientWidth: { value: 900 }, clientHeight: { value: 400 }, scrollTop: { writable: true, value: 0 }, scrollLeft: { writable: true, value: 0 },
+  })
+  vi.spyOn(roll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 862, 333))
+  Object.defineProperty(roll, 'setPointerCapture', { value() {} })
+  field('scoreView').click()
+  const v = target => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true, cancelable: true }))
+  const onView = () => [...paper.querySelectorAll('[data-part=staff][data-note-id]')].filter(head => {
+    const y = Number(head.querySelector('rect').getAttribute('y')) - paper.scrollTop
+    return y >= 0 && y < 400
+  }).map(head => Number(head.dataset.noteId.slice(1)))
+  // A click at the left edge of the roll puts a note where its page begins.
+  const pageStart = () => {
+    for (const type of ['pointerdown', 'pointerup'])
+      roll.dispatchEvent(new PointerEvent(type, { button: 0, pointerId: 1, clientX: 64, clientY: 150 }))
+    const beat = field('tick').valueAsNumber
+    field('undo').click()
+    return beat / 4
+  }
+  while (!onView().includes(29)) {
+    paper.scrollTop += 200
+    paper.dispatchEvent(new Event('scroll'))
+  }
+  const seen = onView()
+  v(paper)
+  expect(field('rollView').getAttribute('aria-pressed')).toBe('true')
+  const page = pageStart()
+  expect(seen.some(bar => bar >= page && bar < page + 4)).toBe(true)
+  for (let i = 0; i < 4; i++) field('prev').click()
+  const earlier = pageStart()
+  expect(earlier).toBeLessThan(seen[0])
+  v(roll)
+  expect(field('scoreView').getAttribute('aria-pressed')).toBe('true')
+  expect(onView()).toContain(earlier)
+  // A field keeps the letter.
+  v(field('pitch'))
+  expect(field('scoreView').getAttribute('aria-pressed')).toBe('true')
+})
+
 it('repeats the bars that are selected, and opens the meter of the selected note from the transport', async () => {
   const change = vi.fn()
   const { host, field, edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {

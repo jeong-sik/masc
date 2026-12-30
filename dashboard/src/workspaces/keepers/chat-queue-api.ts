@@ -10,7 +10,7 @@ import {
   readQueuedChatOperations,
 } from '../../lib/keeper-chat-queue'
 import type { QueuedChatOperation } from './types'
-import { isRecord } from '../../lib/type-guards'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
 function writerOf(source: unknown): string | null {
@@ -72,34 +72,60 @@ export function fetchQueuedChatOperations(
   })
 }
 
-export function cancelQueuedChatOperation(keeper: string, operationId: string) {
-  return apiMutate<unknown>(
+export type QueueReceipt =
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'moved' }
+  | { readonly kind: 'prioritized'; readonly signalled: boolean }
+  | { readonly kind: 'interrupt_failed'; readonly incidentId: string }
+
+export type QueueAction = (keeper: string, operationId: string) => Promise<Result<QueueReceipt, ApiError>>
+
+function receiptFor(value: unknown, keeper: string): value is Record<string, unknown> {
+  return isRecord(value) && isNonBlank(keeper) && value.keeper_name === keeper
+    && !('error' in value) && (!('ok' in value) || value.ok === true)
+    && (!('success' in value) || value.success === true)
+}
+
+function mutateQueued(keeper: string, operationId: string, action: 'cancel' | 'move_to_end') {
+  const suffix = action === 'cancel' ? 'cancel' : 'move-to-end'
+  return apiMutate<QueueReceipt>(
     'POST',
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/operations/${encodeURIComponent(operationId)}/cancel`,
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/operations/${encodeURIComponent(operationId)}/${suffix}`,
     {},
+    {
+      decode: (value) => {
+        if (receiptFor(value, keeper) && value.schema === 'masc.keeper_chat_operation.v1'
+          && value.mutation === action && isNonBlank(operationId) && value.operation_id === operationId
+          && !('error_code' in value) && !('incident_id' in value)) {
+          if (action === 'cancel' && value.state === 'Cancelled' && asFiniteNumber(value.completed_at) !== null) {
+            return { kind: 'cancelled' }
+          }
+          if (action === 'move_to_end' && value.state === 'Queued'
+            && typeof value.sequence === 'string' && /^\d+$/.test(value.sequence) && !('completed_at' in value)) {
+            return { kind: 'moved' }
+          }
+        }
+        throw new Error('대기열 요청과 처리 기록이 일치하지 않습니다.')
+      },
+    },
   )
 }
 
-export function moveQueuedChatOperationToEndApi(keeper: string, operationId: string) {
-  return apiMutate<unknown>(
-    'POST',
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/operations/${encodeURIComponent(operationId)}/move-to-end`,
-    {},
-  )
-}
+export const cancelQueuedChatOperation: QueueAction = (keeper, id) => mutateQueued(keeper, id, 'cancel')
+export const moveQueuedChatOperationToEndApi: QueueAction = (keeper, id) => mutateQueued(keeper, id, 'move_to_end')
 
 export function runQueuedChatOperationNext(
   keeper: string,
   operationId: string,
   interruptToken?: string | null,
-): Promise<Result<unknown, ApiError>> {
+): Promise<Result<QueueReceipt, ApiError>> {
   const curSession = authSession.peek()
   if (!canAccessAdmin(curSession)) {
     return Promise.resolve(err({
       kind: 'forbidden',
       status: null,
       code: 'admin_only',
-      message: '지금 실행 기능은 관리자 전용입니다.',
+      message: '대기열 우선순위 변경은 관리자 전용입니다.',
       retryable: false,
     }))
   }
@@ -107,8 +133,20 @@ export function runQueuedChatOperationNext(
     name: keeper,
     request_id: operationId,
   }
-  if (interruptToken) {
-    payload.interrupt_token = interruptToken
-  }
-  return apiMutate<unknown>('POST', '/api/v1/keepers/turn/run-next', payload)
+  const interruptRequested = isNonBlank(interruptToken)
+  if (interruptRequested) payload.interrupt_token = interruptToken
+  return apiMutate<QueueReceipt>('POST', '/api/v1/keepers/turn/run-next', payload, {
+    decode: (value) => {
+      if (receiptFor(value, keeper) && isNonBlank(operationId) && value.request_id === operationId
+        && value.prioritized === true && isNonBlank(value.detail) && typeof value.signalled === 'boolean') {
+        if (!('error_code' in value) && !('incident_id' in value) && (!value.signalled || interruptRequested)) {
+          return { kind: 'prioritized', signalled: value.signalled }
+        }
+        if (interruptRequested && !value.signalled && value.error_code === 'interrupt_failed' && isNonBlank(value.incident_id)) {
+          return { kind: 'interrupt_failed', incidentId: value.incident_id }
+        }
+      }
+      throw new Error('우선순위 변경 응답이 요청과 일치하지 않습니다.')
+    },
+  })
 }

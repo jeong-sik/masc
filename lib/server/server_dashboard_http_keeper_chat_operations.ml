@@ -790,6 +790,16 @@ let mutation_to_string = function
   | Retry_preparation -> "retry_preparation"
 ;;
 
+let public_mutation_json ~redaction (route : mutation_route) operation =
+  let json = public_operation_json ~redaction operation in
+  match route.mutation, json with
+  | (Move_to_end | Cancel), `Assoc fields ->
+    `Assoc (("keeper_name", `String route.keeper_name)
+            :: ("mutation", `String (mutation_to_string route.mutation)) :: fields)
+  | (Edit | Retry_preparation), _
+  | (Move_to_end | Cancel), (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) -> json
+;;
+
 let handle_mutation state request reqd route body =
   match operation_id route.raw_operation_id with
   | Error error -> respond_error request reqd error
@@ -845,9 +855,9 @@ let handle_mutation state request reqd route body =
        Server_auth.respond_json_value_with_cors
          request
          reqd
-       (public_operation_json
-         ~redaction:(Keeper_secret_redaction.snapshot
-           ~base_path:(base_path state) ~keeper_name:route.keeper_name) operation))
+         (public_mutation_json
+            ~redaction:(Keeper_secret_redaction.snapshot
+              ~base_path:(base_path state) ~keeper_name:route.keeper_name) route operation))
 ;;
 
 module For_testing = struct
@@ -857,6 +867,7 @@ module For_testing = struct
   ;;
 
   let public_operation_json = public_operation_json
+  let public_mutation_json = public_mutation_json
   let absent_operation_response = absent_operation_response
 
   let invalid_input_response detail =

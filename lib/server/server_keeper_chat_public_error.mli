@@ -28,6 +28,6 @@ val failure_fields : t -> (string * Yojson.Safe.t) list
     an otherwise successful control command that could not interrupt a turn. *)
 
 val prioritized_operation_json :
-  request_id:string -> signalled:bool -> interrupt_error:t option -> Yojson.Safe.t
+  keeper_name:string -> request_id:string -> signalled:bool -> interrupt_error:t option -> Yojson.Safe.t
 (** Queue prioritization remains successful even when interruption failed.
     With no failure, no error code or incident is invented. *)

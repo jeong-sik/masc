@@ -10,6 +10,7 @@ let () =
        ; Test_app_board.suites
        ; Test_app_local_programs.suites
        ; Test_app_reads.suites
+       ; Test_app_keeper_writes.suites
        ; Test_app_skill_editor.suites
        ; Test_app_study.suites
        ; Test_app_streams.suites

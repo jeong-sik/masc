@@ -38,6 +38,17 @@ val operator_note_max_bytes : int
 (** The server refuses a longer note. *)
 
 val encode_operator_note_body : text:string -> Yojson.Safe.t
+type priority_receipt =
+  | Prioritized
+  | Interrupt_signalled
+  | Interrupt_failed of { incident_id : string }
+
+val decode_keeper_run_next :
+  keeper:string -> request_id:string -> interrupt_token:string option ->
+  Yojson.Safe.t -> (priority_receipt, string) result
+(** A priority change does not prove the turn started. Only a request
+    carrying an interrupt token can have an interruption result. *)
+
 val encode_keeper_run_next_body :
   keeper:string ->
   request_id:string ->

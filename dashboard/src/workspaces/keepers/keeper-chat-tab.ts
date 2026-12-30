@@ -193,7 +193,7 @@ function QueuedMessages({ queue, keeperName, canAdmin, onRetry, mark }: {
   readonly onRetry: () => void
 }) {
   const { read } = queue
-  if (read === null || (read.operations.length === 0 && read.kind !== 'error')) return null
+  if (read === null || (read.operations.length === 0 && read.kind !== 'error' && !queue.changeError)) return null
   return html`
     <${KeeperChatQueueStrip}
       mark=${mark}

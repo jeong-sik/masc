@@ -448,8 +448,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_keeper_operator_note { keeper; modal_submission_id; _ } ->
       let result = read (Wire_keeper_control.decode_keeper_operator_note ~keeper) in
       say (Reply_keeper_operator_note_saved { keeper; modal_submission_id; result })
-  | Post_keeper_run_next { keeper; request_id; _ } ->
-      say (Reply_keeper_run_next { keeper; request_id; result = ack () })
+  | Post_keeper_run_next { keeper; request_id; interrupt_token } ->
+      let result = read (Wire_keeper_control.decode_keeper_run_next ~keeper ~request_id ~interrupt_token) in
+      say (Reply_keeper_run_next { keeper; request_id; result })
   | Post_gate_resolution_policy { id; approved; remember_rule; rule_expires_at; _ } ->
       gate_decided ~id ~approved ~remember_rule ~rule_expires_at
   | Post_gate_mode { external_lane; mode } ->

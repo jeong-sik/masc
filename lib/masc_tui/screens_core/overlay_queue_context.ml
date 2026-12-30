@@ -94,12 +94,11 @@ let card_spec (model : Model.t) =
       ~en:(Printf.sprintf "@%s Queue, Context & Schedules" keeper)
   in
   let keys =
-    if Option.is_some (Queue_drawer_work.run_next model) then
-      Say.make ~ko:"[n] 지금 실행 · [↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
-        ~en:"[n] Run next · [↑↓] Scroll · [ / ]·Tab Tabs · [Esc] Close"
-    else
-      Say.make ~ko:"[↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
-        ~en:"[↑↓] Scroll · [ / ]·Tab Tabs · [Esc] Close"
+    let navigation = Say.make ~ko:"[↑↓] 스크롤 · [ / ]·Tab 탭 · [Esc] 닫기"
+        ~en:"[↑↓] Scroll · [ / ]·Tab Tabs · [Esc] Close" in
+    match Queue_drawer_work.run_next model with
+    | Some request -> Say.concat ~sep:" · " [ Queue_drawer_work.run_next_label request; navigation ]
+    | None -> navigation
   in
   {
     (Card.default_spec ~title:(Say.resolve model.lang title)) with

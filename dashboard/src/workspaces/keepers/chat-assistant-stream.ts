@@ -23,7 +23,7 @@ import {
   toolResultReady,
   toolStarted,
 } from './chat-live-tools'
-import { acceptedReplyState, appendStreamNotice } from './chat-stream-notices'
+import { acceptedReplyState, appendStreamNotice, cancelledUserEntry } from './chat-stream-notices'
 import { executionKey, readOnOpen, toolCardKey, turnToolsKey } from './chat-tool-reading'
 import { connectorTemplate } from './connector-results'
 import { canAccessKeeperPrivateContent } from './keeper-access'
@@ -188,15 +188,14 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
     onBatchBound: opts.onBatchBound,
     onAccepted: (info) => {
       acceptedByServer = true
-      userMarkedDelivered = info.state !== 'Queued'
+      userMarkedDelivered = info.state !== 'Queued' && info.state !== 'Cancelled'
       opts.onServerAccepted?.()
       if (info.controlToken) host.setControlToken(info.controlToken)
       const accepted = acceptedReplyState(info.state)
       const interruptProblem = info.interruptProblem
-      host.updateEntry(userId, (m) => ({
-        ...m,
-        deliveryState: info.state === 'Queued' ? 'Queued' : 'Delivered',
-      }))
+      host.updateEntry(userId, (m) => info.state === 'Cancelled'
+        ? cancelledUserEntry(m)
+        : { ...m, deliveryState: info.state === 'Queued' ? 'Queued' : 'Delivered' })
       updateExistingAssistant((m) => ({
         ...m,
         deliveryState: accepted.delivery,
@@ -417,7 +416,9 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       // in the queue after its turns ran. Those turns' tools settle as at
       // a finished run's end. The row reads the same as a response that
       // opened on a Cancelled operation.
-      markUserDelivered()
+      acceptedByServer = true
+      opts.onServerAccepted?.()
+      host.updateEntry(userId, cancelledUserEntry)
       const toolCallsOf = settle(settleToolAtRunEnd)
       const cancelled = acceptedReplyState('Cancelled')
       updateAssistant((m) => ({

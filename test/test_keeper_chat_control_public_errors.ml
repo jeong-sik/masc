@@ -32,12 +32,14 @@ let private_failure kind =
 
 let test_priority_keeps_queue_effect_when_interrupt_fails () =
   let error = private_failure Public.Interrupt_failed in
-  let body = Public.prioritized_operation_json ~request_id:"actual-operation-7"
+  let body = Public.prioritized_operation_json ~keeper_name:"actual-keeper" ~request_id:"actual-operation-7"
       ~signalled:false ~interrupt_error:(Some error) in
   check bool "priority was applied" true
     (Yojson.Safe.Util.to_bool (member "prioritized" body));
   check bool "no cancellation is invented" false
     (Yojson.Safe.Util.to_bool (member "signalled" body));
+  check string "same actual Keeper" "actual-keeper"
+    (Yojson.Safe.Util.to_string (member "keeper_name" body));
   check string "same actual request" "actual-operation-7"
     (Yojson.Safe.Util.to_string (member "request_id" body));
   check string "fixed safe detail" "The active turn could not be interrupted."
@@ -64,7 +66,7 @@ let test_interrupt_failure_fields_are_safe () =
 let test_healthy_priority_has_no_error_incident () =
   let before = (Log.Ring.bounds ()).total in
   List.iter (fun signalled ->
-    let body = Public.prioritized_operation_json ~request_id:"actual-operation-7"
+    let body = Public.prioritized_operation_json ~keeper_name:"actual-keeper" ~request_id:"actual-operation-7"
         ~signalled ~interrupt_error:None in
     check bool "actual signal effect preserved" signalled
       (Yojson.Safe.Util.to_bool (member "signalled" body));

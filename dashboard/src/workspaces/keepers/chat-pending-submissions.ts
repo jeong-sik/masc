@@ -11,7 +11,7 @@ import type { ApiError } from '../../core/transport'
 import { holdUnsaved } from '../../core/unsaved'
 import { isRecord } from '../../lib/type-guards'
 import type { ChatRead, ChatReadRun } from './chat-reads'
-import { acceptedReplyState } from './chat-stream-notices'
+import { acceptedReplyState, cancelledUserEntry } from './chat-stream-notices'
 import { fetchQueuedChatOperations } from './chat-queue-api'
 import { hasSettledOperation, waitingWordsTurn } from './chat-receipts'
 import { recoverCutReplyFromJournal, type RecoveredChatOperationState } from './chat-reply-journal'
@@ -171,7 +171,7 @@ export async function confirmSubmission(
   const replyRecovered = candidate.assistant.deliveryState === 'Cut_recovered'
     || (recovered.ok && recovered.value.finished)
   const uncertain = '수락 여부 확인 중 — 같은 요청의 상태를 다시 확인합니다.'
-  const user: ChatTranscriptEntry = {
+  const user: ChatTranscriptEntry = state === 'Cancelled' ? cancelledUserEntry(candidate.user) : {
     ...candidate.user,
     deliveryState: state === undefined ? 'Confirming_delivery' : state === 'Queued' ? 'Queued' : 'Delivered',
     errorDetail: observation ? undefined : uncertain,

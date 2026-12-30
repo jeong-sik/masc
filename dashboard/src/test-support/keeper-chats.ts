@@ -35,7 +35,10 @@ export function keeperChats() {
         if (message.state !== 'Queued') return Response.json({ error: { code: 'not_queued', message: 'not queued' } }, { status: 409 })
         message.state = 'Cancelled'
       }
-      return Response.json({ schema: 'masc.keeper_chat_operation.v1', operation_id: id, state: message.state })
+      return Response.json({
+        schema: 'masc.keeper_chat_operation.v1', operation_id: id, state: message.state,
+        ...(cancels ? { keeper_name: keeper, mutation: 'cancel', completed_at: 2 } : {}),
+      })
     },
   }
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { uploadedItem } from '../../components/attachments'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { failureOutcome } from '../runtime/write-outcome'
 import { dropSubmission } from './chat-pending-submissions'
 import type { ChatRead, ChatReadRun } from './chat-reads'
 import { operationReceiptId } from './chat-receipts'
@@ -12,7 +13,7 @@ import type { ChatScope } from './keeper-chat-scope'
 import {
   cancelQueuedChatOperation,
   fetchQueuedChatOperations,
-  type moveQueuedChatOperationToEndApi,
+  type QueueAction,
 } from './chat-queue-api'
 import type { QueuedChatOperation } from './types'
 
@@ -33,7 +34,7 @@ export interface ChatQueue {
   readonly changeError: string | null
   readonly clearChangeError: () => void
   /** Whether the server did it. */
-  readonly change: (operationId: string, action: typeof moveQueuedChatOperationToEndApi) => Promise<boolean>
+  readonly change: (operationId: string, action: QueueAction) => Promise<boolean>
   /** Takes a message out of the queue. The one who wrote it finds it in the box again, unless the Keeper has read it. */
   readonly cancel: (operation: QueuedChatOperation) => Promise<void>
   /** Shows that a read was asked for, keeping the rows already read. */
@@ -97,7 +98,7 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
     })
   }, [keeperName])
 
-  const change = async (operationId: string, action: typeof moveQueuedChatOperationToEndApi) => {
+  const change = async (operationId: string, action: QueueAction) => {
     if (
       changing.current
       || read?.kind !== 'ready'
@@ -112,9 +113,19 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
     setChangeError(null)
     try {
       const res = await action(keeperName, operationId)
+      if (!isEpochCurrent(read.epoch)) return false
       if (stillShown() && changeSeq.current === seq) {
-        if (res.ok) refresh('queue', 'waiting')
-        else setChangeError(`대기열 작업 실패: ${res.error.message}`)
+        if (res.ok) {
+          refresh('queue', 'waiting')
+          if (res.value.kind === 'interrupt_failed') {
+            setChangeError(`맨 앞으로 옮겼지만 현재 턴 중단에 실패했습니다. 기록 번호 ${res.value.incidentId}`)
+          }
+        } else if (failureOutcome(res.error.kind) === 'unknown') {
+          setChangeError('대기열 변경 결과를 확인할 수 없습니다. 다시 요청하기 전에 대기열과 대화를 확인하세요.')
+          refresh('queue', 'waiting')
+        } else {
+          setChangeError(`대기열 요청 거절 · ${res.error.message}`)
+        }
       }
       return res.ok
     } finally {
@@ -133,9 +144,13 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
     // The server masks what looks like a secret in its copy.
     const sent = rows.find((entry) => entry.role === 'user' && entry.operationId === operationId)
     // A request that stopped for an approval waits here again. The Keeper has read that one, and the conversation keeps it.
-    const isRead = sent?.deliveryState === 'Delivered'
-      || rows.some((entry) => operationReceiptId(entry, 'accepted_user') === operationId)
-    if (!await change(operationId, cancelQueuedChatOperation) || isRead) return
+    const hasReceipt = (entries: typeof rows) =>
+      entries.some((entry) => operationReceiptId(entry, 'accepted_user') === operationId)
+    const alreadyRead = sent?.deliveryState === 'Delivered' || hasReceipt(rows)
+    if (!await change(operationId, cancelQueuedChatOperation)) return
+    // The cancellation itself can reach the stream before this response.
+    // Only a transcript receipt establishes an intervening read.
+    if (alreadyRead || hasReceipt(messages.drawn(keeperName))) return
     dropSubmission(operationId)
     messages.edit(keeperName, (entries) => entries.filter((entry) => entry.operationId !== operationId))
     if (writer === null || writer !== sessionAccountId(authSession.peek())) return

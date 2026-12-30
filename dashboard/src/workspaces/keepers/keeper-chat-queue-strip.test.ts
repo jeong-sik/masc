@@ -5,7 +5,6 @@ import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   KeeperChatQueueStrip,
-  QUEUE_AUTO_COLLAPSE_COUNT,
   compactSingleLineMessage,
   formatQueueAge,
 } from './keeper-chat-queue-strip'
@@ -40,7 +39,7 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
     expect(formatQueueAge((1_800_000_000 - 120) * 1000, 1_800_000_000)).toBe('2m 00s')
   })
 
-  it('starts expanded for small queues (1..3 items), hides move-to-end on the last item, and wires actions', () => {
+  it('starts collapsed for a small queue, hides move-to-end on the last item, and wires actions', () => {
     const onRunNext = vi.fn()
     const onMoveToEnd = vi.fn()
     const onCancel = vi.fn()
@@ -70,10 +69,10 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
 
     // Only item #1 has "뒤로" — item #2 is already last
     expect(view.getAllByRole('button', { name: '뒤로' })).toHaveLength(1)
-    expect(view.getAllByRole('button', { name: '지금 실행' })).toHaveLength(2)
+    expect(view.getAllByRole('button', { name: '맨 앞으로' })).toHaveLength(2)
     expect(view.getAllByRole('button', { name: '취소' })).toHaveLength(2)
 
-    fireEvent.click(view.getAllByRole('button', { name: '지금 실행' })[0]!)
+    fireEvent.click(view.getAllByRole('button', { name: '맨 앞으로' })[0]!)
     expect(onRunNext).toHaveBeenCalledWith(ops[0]!.operationId)
 
     fireEvent.click(view.getAllByRole('button', { name: '뒤로' })[0]!)
@@ -87,7 +86,7 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
   })
 
   it('starts collapsed to a 1-line summary bar for 4+ items and expands/collapses on toggle', () => {
-    const ops = Array.from({ length: QUEUE_AUTO_COLLAPSE_COUNT + 3 }, (_, i) => makeOp(i + 1))
+    const ops = Array.from({ length: 4 }, (_, i) => makeOp(i + 1))
 
     const view = render(html`
       <${KeeperChatQueueStrip}
@@ -196,7 +195,7 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
 
     expect(view.getByText('이전에 조회한 대기열입니다.')).toBeTruthy()
     fireEvent.click(view.getByTestId('chat-queue-toggle'))
-    expect(view.getByRole('button', { name: '지금 실행' }).hasAttribute('disabled')).toBe(true)
+    expect(view.getByRole('button', { name: '맨 앞으로' }).hasAttribute('disabled')).toBe(true)
     expect(view.getByRole('button', { name: '취소' }).hasAttribute('disabled')).toBe(true)
   })
 

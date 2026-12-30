@@ -468,7 +468,7 @@ type http_reply =
   | Reply_keeper_run_next of {
       keeper : string;
       request_id : string;
-      result : (unit, http_error) result;
+      result : (Wire_keeper_control.priority_receipt, http_error) result;
     }
   (* Runtime *)
   | Reply_model_settings of (Wire_models.t, http_error) result

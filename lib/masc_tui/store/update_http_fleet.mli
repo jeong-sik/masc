@@ -53,6 +53,6 @@ val turn_interrupt :
 val keeper_run_next :
   now:Clock.Mono.t ->
   keeper:string ->
-  (unit, Msg.http_error) result ->
+  (Wire_keeper_control.priority_receipt, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

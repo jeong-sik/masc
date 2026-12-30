@@ -979,6 +979,21 @@ let test_public_operation_source_integrity_tracks_actual_redaction () =
       Api.For_testing.public_operation_json ~redaction (operation source) in
     let integrity json = Yojson.Safe.Util.(json |> member "source_integrity" |> to_string) in
     let ordinary = source ~sender:"alice" ~submitted_by:"sender" in
+    let receipt mutation state =
+      let route : Api.mutation_route =
+        { keeper_name = "alpha"; raw_operation_id = "peer-integrity"; mutation } in
+      Api.For_testing.public_mutation_json ~redaction route { (operation ordinary) with state }
+    in
+    let moved = receipt Api.Move_to_end Keeper_owner.Chat_operation.Queued in
+    let cancelled = receipt Api.Cancel (Keeper_owner.Chat_operation.Cancelled { completed_at = 102. }) in
+    List.iter (fun (body, action, state) ->
+      let text key = Yojson.Safe.Util.(body |> member key |> to_string) in
+      check string "Keeper affected by the write" "alpha" (text "keeper_name");
+      check string "operation returned by the store" "peer-integrity" (text "operation_id");
+      check string "queue action" action (text "mutation");
+      check string "resulting state" state (text "state");
+      check string "source projection survives" "intact" (integrity body))
+      [ moved, "move_to_end", "Queued"; cancelled, "cancel", "Cancelled" ];
     check string "unmasked source has positive provenance" "intact"
       (integrity (project ~redaction ordinary));
     let masked = source ~sender:"orchid river seventy nine" ~submitted_by:"sender" in

@@ -85,6 +85,7 @@ function serve(
   lookUp: (operationId: string) => object = () => ({}),
   queue: Waiting[] = [],
   messages: readonly object[] = [],
+  answerCancel?: (id: string) => Response | Promise<Response>,
 ) {
   const posted: Posted[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -102,7 +103,11 @@ function serve(
     const cancelled = pathname.match(/\/chat\/operations\/([^/]+)\/cancel$/)?.[1]
     if (cancelled) {
       queue.splice(queue.findIndex(({ id }) => id === cancelled), 1)
-      return Response.json({ operation_id: cancelled, state: 'Cancelled' })
+      if (answerCancel) return answerCancel(cancelled)
+      return Response.json({
+        schema: 'masc.keeper_chat_operation.v1', keeper_name: KEEPER, mutation: 'cancel',
+        operation_id: cancelled, state: 'Cancelled', completed_at: 2,
+      })
     }
     if (pathname === '/api/v1/keepers/chat/stream') {
       const message = JSON.parse(String(init?.body)) as Posted
@@ -351,8 +356,83 @@ describe('a side question that is being written', () => {
 
 describe('a waiting message that is cancelled', () => {
   const ME = makeSignedInSession().accountId
+
+  it.each([{}, { keeper_name: 'other' }, { operation_id: 'different' }, { mutation: 'move_to_end' },
+    { state: 'Queued' }, { ok: false }, { completed_at: null }, { error: 'store busy' },
+  ])('does not turn an unconfirmed cancellation into a new draft %j', async (patch) => {
+    const queue: Waiting[] = []
+    const answerCancel = vi.fn((id: string) => Response.json(Object.keys(patch).length === 0 ? patch : {
+      schema: 'masc.keeper_chat_operation.v1', keeper_name: KEEPER, mutation: 'cancel',
+      operation_id: id, state: 'Cancelled', completed_at: 2, ...patch,
+    }))
+    const posts = serve([running, (message, signal) => {
+      queue.push({ id: message.request_id, message: message.message, writer: ME })
+      return queued(message, signal)
+    }], undefined, queue, [], answerCancel)
+    open()
+    send('first turn')
+    await delivered()
+    send('queued message')
+    await openWaiting()
+    fireEvent.click(await screen.findByRole('button', { name: '취소' }))
+    await screen.findByTestId('chat-queue-mutation-error')
+    // The next queue read is empty. Absence cannot establish how the message left.
+    await waitFor(() => expect(screen.queryByTestId('chat-queue-toggle')).toBeNull())
+    expect(screen.getByTestId('chat-queue-mutation-error')).toBeTruthy()
+    expect(answerCancel).toHaveBeenCalledTimes(1)
+    expect(rowOf('queued message')).toBeDefined()
+    expect(box().value).toBe('')
+    expect(posts).toHaveLength(2)
+  })
   const FILE = `att_${'a'.repeat(64)}`
   const NOTE = { id: FILE, data: `/api/v1/attachments/${FILE}`, mime_type: 'text/plain', name: 'note.txt', size: 13 }
+
+  it('returns the message and files when the cancellation reaches the open stream before the POST answer', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    let finish!: (response: Response) => void
+    const reply = new Promise<Response>((resolve) => { finish = resolve })
+    const answerCancel = vi.fn(() => reply)
+    const queue: Waiting[] = []
+    const posted = serve([(message) => {
+      queue.push({ id: message.request_id, message: message.message, writer: ME, attachments: [NOTE] })
+      return events(new ReadableStream<Uint8Array>({ start: (stream) => {
+        controller = stream
+        stream.enqueue(frame(runStarted({ operationId: message.request_id, state: 'Queued', queuedCount: 1 })))
+      } }))
+    }], undefined, queue, [], answerCancel)
+    const watching = startObserverStream({ autoReconnect: false })
+    try {
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      open()
+      send('waiting on another turn')
+      const user = () => rowOf('waiting on another turn')
+      await waitFor(() => expect(user()?.dataset.deliveryState).toBe('Queued'))
+      await act(async () => observer.enqueue(frame({
+        type: 'keeper_waiting_inventory_changed', keeper_name: KEEPER, queue_kind: 'chat_operation',
+      })))
+      await openWaiting()
+      fireEvent.click(await screen.findByRole('button', { name: '취소' }))
+      await waitFor(() => expect(answerCancel).toHaveBeenCalledTimes(1))
+      await act(async () => {
+        controller.enqueue(frame(runFinished('cancelled')))
+        controller.close()
+      })
+      await waitFor(() => expect(user()?.dataset.deliveryState).toBe('Failed'))
+      expect(box().value).toBe('')
+      finish(Response.json({
+        schema: 'masc.keeper_chat_operation.v1', keeper_name: KEEPER, mutation: 'cancel',
+        operation_id: posted[0]!.request_id, state: 'Cancelled', completed_at: 2,
+      }))
+      await waitFor(() => expect(box().value).toBe('waiting on another turn'))
+      expect(user()).toBeUndefined()
+      expect(screen.getByText('note.txt')).toBeTruthy()
+      expect(posted).toHaveLength(1)
+    } finally {
+      finish(Response.json({}))
+      stopObserverStream()
+      await watching
+    }
+  })
 
   it('is in the box of its writer again with its files, and goes out as another request', async () => {
     const posted = serve([answered], undefined, [{

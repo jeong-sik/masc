@@ -115,6 +115,12 @@ let record_failure_observation
 let record_chat_turn_failure
       ~config
       ~(meta : Keeper_meta_contract.keeper_meta)
+      ~keeper_turn_id
+      ~turn_ctx_cell
+      ~observation
+      ~latency_ms
+      ~degraded_retry_applied
+      ~degraded_retry_deferred
       ~deferred_runtime_lane
       ~(lane_terminal_error : Keeper_lane_walk.lane_terminal_error option)
       ~runtime_attempt_errors
@@ -137,19 +143,32 @@ let record_chat_turn_failure
     (* Without a route there is no path whose rest the next turn waits for. *)
     | Error (_ : Keeper_meta_contract.missing_runtime_route) -> Not_a_rest
   in
-  match rest with
-  | Quota_rest _ | Seat_contention_rest _ -> ()
-  | Not_a_rest ->
-    let error_text = Agent_core.Error.to_string err in
-    record_failure_observation
-      ~config
-      ~meta
-      ~terminal_reason:(Keeper_turn_terminal.of_failure err)
-      ~err
-      ~error_text
-      ~walk_causes:
-        (Keeper_unified_turn_types.walk_causes_prefix
-           ~lane_terminal_error ~runtime_attempt_errors)
-      ~terminal_error_origin:
-        (Keeper_unified_turn_types.terminal_error_origin lane_terminal_error)
+  let terminal_reason = Keeper_turn_terminal.of_failure err in
+  let cause = Keeper_turn_failure_cause.of_core_error err in
+  let turn_end =
+    match rest with
+    | Quota_rest _ | Seat_contention_rest _ ->
+      Keeper_unified_metrics_decision.Ended_rested cause
+    | Not_a_rest ->
+      record_failure_observation
+        ~config
+        ~meta
+        ~terminal_reason
+        ~err
+        ~error_text:(Agent_core.Error.to_string err)
+        ~walk_causes:
+          (Keeper_unified_turn_types.walk_causes_prefix
+             ~lane_terminal_error ~runtime_attempt_errors)
+        ~terminal_error_origin:
+          (Keeper_unified_turn_types.terminal_error_origin lane_terminal_error);
+      Keeper_unified_metrics_decision.Ended_failed cause
+  in
+  (* The failed-turns query exposes the row's error text. Keep chat diagnostics
+     in the typed cause and terminal reason without copying provider prose. *)
+  Keeper_unified_metrics.append_decision_record
+    ~config ~meta ~keeper_turn_id ~turn_ctx_cell ~observation ~latency_ms
+    ~turn_end ~lane:Keeper_execution_outcome.Direct
+    ~degraded_retry_applied ~degraded_retry_deferred ~terminal_reason
+    ?executed_runtime_id:(Keeper_unified_turn_types.last_dispatched_runtime runtime_attempt_errors)
+    ()
 ;;

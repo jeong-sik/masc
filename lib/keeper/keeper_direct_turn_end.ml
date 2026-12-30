@@ -70,16 +70,23 @@ let commit_spend turn =
     meta
 ;;
 
-(* The spend is committed before the keepalive can start another turn. A failed
-   chat turn is a turn failure like an autonomous one: it advances the same
-   streak and replaces the same typed cause, after the commit as there. *)
+(* Commit the spend before the keepalive can start another turn. Only a
+   terminal run error contributes a failed or rested decision here. A handoff,
+   a restart or a wait for approval has no [failed_with] to count. *)
 let close turn { outcome; failed_with } =
   let meta = commit_spend turn in
   Option.iter
-    (Keeper_unified_turn_failure.record_chat_turn_failure ~config:turn.config
-       ~meta:turn.start.meta ~deferred_runtime_lane:turn.run.deferred_lane
-       ~lane_terminal_error:turn.run.lane_terminal_error
-       ~runtime_attempt_errors:turn.run.runtime_attempt_errors)
+    (fun error ->
+       let { settlement; latency_ms; turn_ctx_cell; world_observation; _ } = turn.run in
+       Keeper_unified_turn_failure.record_chat_turn_failure
+         ~config:turn.config ~meta:turn.start.meta ~keeper_turn_id:turn.start.keeper_turn_id
+         ~turn_ctx_cell ~observation:world_observation ~latency_ms
+         ~degraded_retry_applied:settlement.degraded_retry_applied
+         ~degraded_retry_deferred:settlement.degraded_retry_deferred
+         ~deferred_runtime_lane:turn.run.deferred_lane
+         ~lane_terminal_error:turn.run.lane_terminal_error
+         ~runtime_attempt_errors:turn.run.runtime_attempt_errors error;
+       Keeper_row_broadcast.changed ~keeper_name:meta.name)
     failed_with;
   turn.restore_keepalive meta;
   outcome

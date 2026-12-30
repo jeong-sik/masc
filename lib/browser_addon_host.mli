@@ -105,11 +105,16 @@ val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
     retains its typed installation identity across worker reattachment; a manual
     installation retains its instance. No browser command, claim, takeover or
     Page read is issued. *)
-val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
+val issue : ?selection_message:(Browser_lane.selection_error -> string) ->
+  ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
   ?store_picture:(string -> (Attachment_store.meta, string) result) ->
   t -> preference:Browser_selection.preference -> Browser_lane.verb ->
   (receipt, Tool_result.result) result
-(** [goal_space] applies only to initial automatic discovery/open. Its original
+(** [selection_message] lets the tool surface name the calls available to it.
+    Views use the operator's connection list. Both receive the same typed
+    selection failure, before dispatch or in a refusal from the worker.
+
+    [goal_space] applies only to initial automatic discovery/open. Its original
     installation and numeric Space ID must resolve in the dispatch snapshot;
     missing or duplicate installation publishers never fall back. Its current
     instance and export owner still authorize dispatch. It cannot redirect an explicit route

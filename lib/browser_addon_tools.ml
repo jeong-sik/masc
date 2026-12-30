@@ -3,6 +3,21 @@ module Host = Browser_addon_host
 module C = Browser_capabilities
 open Result.Syntax
 
+(* A stale connection can disappear before the host resolves it or before
+   its worker checks it. In either case, observe the intended Space again.
+   A tab id from a previous connection does not identify a tab on a new one. *)
+let selection_message error =
+  let detail = Browser_lane.selection_error_message error in
+  match error with
+  | Browser_lane.Selected_client_disconnected _ ->
+      detail ^ ". Use BrowserTabs with mode=connections to locate the intended browser and Space. \
+                List its tabs again with the observed clientId before acting."
+  | No_live_client ->
+      detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
+  | Ambiguous_clients _ ->
+      detail ^ ". Use BrowserTabs with mode=connections to identify the intended clientId."
+  | Activity_rejected _ -> detail
+
 (* These failures come from caller-input parsing, before browser dispatch.
    Waiting for a different page cannot repair the same malformed arguments. *)
 let make_input_err ~tool_name ~start_time detail =
@@ -453,7 +468,8 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
             | Error error -> refuse error
             | Ok goal_space ->
             with_host (fun host ->
-            match Host.issue ?goal_space ?upload_paths ?store_picture ~required_actions:request.required_actions host ~preference:request.preference request.verb with
+            match Host.issue ~selection_message ?goal_space ?upload_paths ?store_picture
+                    ~required_actions:request.required_actions host ~preference:request.preference request.verb with
             | Error result -> result
             | Ok receipt ->
                 (match project ~base_path:config.Workspace.base_path ~keeper_name ~started request receipt with

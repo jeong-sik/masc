@@ -416,20 +416,12 @@ let stamp binding (result : Mcp_protocol.Mcp_types.tool_result) =
       {result with structured_content=Some data;
         content=Mcp_protocol.Mcp_types.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}::images}
   | (None|Some _),_ -> result
-(* A stale connection can disappear before the host resolves it or before
-   its worker checks it. In either case, observe the intended Space again.
-   A tab id from a previous connection does not identify a tab on a new one. *)
-let selection_message error =
-  let detail = Browser_lane.selection_error_message error in
-  match error with
+let view_selection_message = function
   | Browser_lane.Selected_client_disconnected _ ->
-      detail ^ ". Use BrowserTabs with mode=connections to locate the intended browser and Space. \
-                List its tabs again with the observed clientId before acting."
-  | No_live_client ->
-      detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
-  | Ambiguous_clients _ ->
-      detail ^ ". Use BrowserTabs with mode=connections to identify the intended clientId."
-  | Activity_rejected _ -> detail
+      "선택한 브라우저의 연결이 끊어졌습니다. 연결 목록을 새로고침하고 같은 작업 공간에서 탭을 다시 읽어 주세요."
+  | No_live_client -> "연결된 브라우저가 없습니다. 브라우저를 연결한 뒤 목록을 새로고침해 주세요."
+  | Ambiguous_clients _ -> "연결된 브라우저가 여럿입니다. 목록에서 작업할 브라우저를 선택해 주세요."
+  | Activity_rejected _ as error -> Browser_lane.selection_error_message error
 
 let selection_detail ~clients error = `Assoc ["error",Browser_selection.error_to_json error;
   "clients",`List (List.map Browser_lane.client_json clients)]
@@ -462,7 +454,7 @@ let act_route preference (action : Browser_lane.Action.t) =
 (* Choose from the worker's snapshot, then run the command once on the chosen
    route. A refusal after the snapshot is returned as the worker gave it; the
    host never sends the command to another browser. *)
-let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
+let resolve ?goal_space ~selection_message ~required_actions t ~preference verb ~start_time =
   let fail ?metadata ?(data=`Null) ~class_ ~effect_disposition message =
     Error (Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time
       ?metadata ~data ~class_ ~effect_disposition message) in
@@ -592,7 +584,7 @@ let invoke ?upload_id t served binding verb ~start_time =
   | Error error -> Error (error_result ~start_time error)
   | Ok result -> Ok (binding,stamp binding result)
 let dispatch ?upload_id ~required_actions t ~preference verb ~start_time =
-  let* binding,served=resolve ~required_actions t ~preference verb ~start_time in
+  let* binding,served=resolve ~selection_message:view_selection_message ~required_actions t ~preference verb ~start_time in
   invoke ?upload_id t served binding verb ~start_time
 (* The public command shape: a missing lane leaves the choice to the host. *)
 let parse_command json =
@@ -626,7 +618,7 @@ let command t ~arguments =
   | Ok (preference,verb,required_actions,upload_id) ->
       dispatch ?upload_id ~required_actions t ~preference verb ~start_time |> Result.map snd
 (* What a failed reply says went wrong. *)
-let reply_error = function
+let reply_error ~selection_message = function
   | Browser_addon_wire.Issue_result (Ok (Browser_lane.Answered (`Assoc payload))) ->
       (match List.assoc_opt "error" payload with
        | Some (`String error) -> error
@@ -637,7 +629,7 @@ let reply_error = function
   | Issue_result (Ok Timed_out) -> "The browser did not answer in time."
   | Issue_result (Error selection) -> selection_message selection
   | Receipt|Snapshot_result _|Download_reply _|Poll_result _ -> "The browser worker answered another request."
-let issue ?goal_space ?upload_paths ?(required_actions=[])
+let issue ?(selection_message=view_selection_message) ?goal_space ?upload_paths ?(required_actions=[])
     ?(store_picture=fun _ -> Error "this caller has no Keeper to keep it for") t ~preference verb =
   let start_time=Tool_timing.start () in
   let fail ?metadata ?(data=`Null) ~class_ ~effect_disposition message =
@@ -675,7 +667,7 @@ let issue ?goal_space ?upload_paths ?(required_actions=[])
         ~effect_disposition:Tool_result.Proven_pre_effect detail in
   (* The browser is chosen first, so the grant is staged on, and discarded
      from, the service the command then goes to. *)
-  let* binding,served=resolve ?goal_space ~required_actions t ~preference verb ~start_time in
+  let* binding,served=resolve ?goal_space ~selection_message ~required_actions t ~preference verb ~start_time in
   let discard ()=Option.iter (fun (id,_) -> Eio.Cancel.protect (fun () ->
     ignore (Lane_addon_browser_service.call_browser_service ~config:t.config ~access:t.access ~service:served.service
       ~command:(Browser_addon_wire.Upload_discard id)))) upload_id in
@@ -713,7 +705,7 @@ let issue ?goal_space ?upload_paths ?(required_actions=[])
     (* The reply holds its receipt twice, as text and as a value. The failure
        holds it once, as its data, so that the model reads it once. *)
     let detail,data=match reply,result.structured_content with
-      | Ok reply,Some receipt -> reply_error reply,receipt
+      | Ok reply,Some receipt -> reply_error ~selection_message reply,receipt
       | Ok _,None|Error _,_ -> Agent_core.Mcp.text_of_tool_result result,raw in
     fail ?metadata:result._meta ~data ~class_ ~effect_disposition (lead ^ detail)
   else

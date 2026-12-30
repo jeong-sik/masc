@@ -68,7 +68,7 @@ export interface ModelPickerProps {
 }
 
 export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick }: ModelPickerProps) {
-  const { stored, now } = useModels()
+  const { stored, now, isBlocked } = useModels()
   const [query, setQuery] = useState('')
   /**
    * The row the keys are at, by its id: when the list changes, no other model comes under them. `null` until they, the
@@ -78,7 +78,7 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const { listings, askForModels } = useListings()
+  const { listings, askForModels } = useListings(isBlocked ? null : stored.revision)
   const services = useMemo(() => indexModels(stored.services, listings), [stored.services, listings])
   const typed = readTyped(services, query)
   const groups = groupsFor(stored, now, services, { typed, uses, takesLimit }, calls)

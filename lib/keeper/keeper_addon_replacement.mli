@@ -4,6 +4,10 @@
 module Export = Lane_addon_tool_export
 
 type plan = private
+  | New_turn
+  (** The installation and package now offer the name from a different
+      worker. Keep the refusal and tell the Keeper its turn holds the old
+      tool. This case carries no authority to invoke the current worker. *)
   | Read of Export.t
   | Check of {
       reader : Export.t;
@@ -15,8 +19,9 @@ type plan = private
 val plan :
   original:Export.t -> arguments:Yojson.Safe.t ->
   admitted:(string -> Export.t option) -> live:Export.t list -> plan option
-(** [None] preserves the original refusal, including for an absent, conflicting,
-    unconfigured or incompatible tool. [live] is the caller's isolated list. *)
+(** [None] preserves the refusal without advice about a different worker,
+    including for an absent, conflicting or unrelated tool. [live] is the
+    caller's isolated list. Only [Read] and [Check] may contact a worker. *)
 
 val confirms :
   revision_field:string -> arguments:Yojson.Safe.t -> status:Yojson.Safe.t -> bool

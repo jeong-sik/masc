@@ -96,6 +96,8 @@ export interface Recipe {
   readonly id: string
   readonly area: string
   readonly title: string
+  /** Set or change only when this exercise has a new graded question. */
+  readonly questionRevision?: string
   readonly reference?: {
     readonly kind: keyof typeof referenceKinds
     readonly source: string
@@ -1343,6 +1345,7 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '83', area: '데이터·기억', title: '공식 지침과 오래된 기억 충돌',
+    questionRevision: 'lineage',
     reference: {
       kind: 'product', source: 'Google Cloud · 데이터 계보와 변경 영향',
       url: 'https://docs.cloud.google.com/knowledge-catalog/docs/about-data-lineage',

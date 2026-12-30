@@ -6,14 +6,21 @@ interface Progress {
   readonly local: boolean
 }
 
-const known = new Set(recipes.map(r => r.id))
+// Unchanged exercises keep the original plain case numbers.
+const questions = recipes.map(({ id, questionRevision }) => ({
+  id, token: questionRevision ? `${id}.${questionRevision}` : id,
+}))
 
 function read(key: string | null): Progress {
   if (key) {
     try {
       const raw = window.localStorage.getItem(key)
       const ids: unknown = raw ? JSON.parse(raw) : []
-      if (Array.isArray(ids)) return { solved: new Set(ids.filter(id => known.has(id))), local: true }
+      if (Array.isArray(ids)) {
+        const stored = new Set<unknown>(ids)
+        const solved = new Set(questions.filter(q => stored.has(q.token)).map(q => q.id))
+        return { solved, local: true }
+      }
     } catch {
       // Storage may be unavailable. The learner can keep working.
     }
@@ -22,7 +29,7 @@ function read(key: string | null): Progress {
 }
 
 /** The caller keys the screen by workspace and account. Keep only solved
- * case numbers, never a choice, recipient or draft. */
+ * question identifiers, never a choice, recipient or draft. */
 export function useProgress(key: string | null) {
   const [progress, set] = useState(() => read(key))
   useEffect(() => {
@@ -37,7 +44,7 @@ export function useProgress(key: string | null) {
     const solved = id ? new Set([...read(key).solved, ...progress.solved, id]) : new Set<string>()
     if (key) {
       try {
-        if (id) window.localStorage.setItem(key, JSON.stringify([...solved]))
+        if (id) window.localStorage.setItem(key, JSON.stringify(questions.filter(q => solved.has(q.id)).map(q => q.token)))
         else window.localStorage.removeItem(key)
         set({ solved, local: true })
         return

@@ -255,8 +255,8 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
 
 export function PatchbayCourse({ route }: WorkspaceViewProps) {
   const session = authSession.value
-  // Change the storage version when an existing case number gets a new
-  // question, answer or set of graded conditions. Copy edits keep progress.
+  // Each graded revision has its own token. Keep the account key stable
+  // so a new exercise does not reset progress for the rest of the course.
   const key = session.kind === 'signed_in'
     ? 'dashboard:patchbay-course:v1:' + JSON.stringify([session.workspaceId, session.accountId]) : null
   return html`<${Course} key=${key} storageKey=${key} id=${route.query.lesson} />`

@@ -14,7 +14,7 @@ from air import AirEngine
 from models import LiveConfig, PlaybackMode, RequestStatus, SegmentStatus, TrackSource
 from reserve_music import Recording, _introduction_credit
 from script_desk import Verdict
-from search import TrackSearcher
+from search import TrackSearcher, _read_upload, _youtube_row
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -937,6 +937,20 @@ sha256="{digest}"
             self.store.link_recordings("track:september", [self.track["id"], other["id"]])
             status = await self.reserve_status()
             self.assertEqual((status["missing_introduction_credit"], status["available"]), (1 - number, number))
+        await self.gap()
+        self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
+
+    async def test_station_announces_an_explicit_upload_credit_without_catalogue(self):
+        upload = _read_upload({
+            "title": "September (Official Audio)", "channel": "Mariya Takeuchi",
+            "artist": "Mariya Takeuchi", "track": "September",
+        })
+        candidate = _youtube_row(self.track["id"], upload, upload.credit, 221)
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.track, = search._commit_youtube_candidates([candidate], None)
+        await self.history()
+        status = await self.reserve_status()
+        self.assertEqual((status["missing_introduction_credit"], status["available"]), (0, 1))
         await self.gap()
         self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
 

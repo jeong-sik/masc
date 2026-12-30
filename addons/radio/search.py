@@ -347,6 +347,7 @@ def _youtube_row(vid: str, upload: Upload, credit: tuple[str, str], seconds: int
             "album": plain(upload.album, 180) if upload.album else "",
             "release_year": upload.release_year,
             "raw_title": upload.title,
+            "youtube_explicit_credit": upload.credit is not None,
         }
     except ValueError:
         return None
@@ -754,6 +755,7 @@ class TrackSearcher:
                         channel=cand.get("channel") or "",
                         album=cand.get("album") or "",
                         release_year=cand.get("release_year"),
+                        youtube_explicit_credit=cand.get("youtube_explicit_credit") is True,
                         tags=["youtube", "search"],
                         added_by=actor,
                     )

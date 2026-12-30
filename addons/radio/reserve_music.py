@@ -114,6 +114,7 @@ class Recording:
     channel: str | None
     # Who plays the same recording, says Apple Music or Spotify. A link made since does not change the take.
     catalogue_artists: tuple[str, ...] = field(default=(), compare=False)
+    youtube_explicit_credit: bool = field(default=False, compare=False)
 
 
 _UPLOAD_LABEL = (
@@ -149,9 +150,9 @@ def _introduction_credit(song: Recording, plan: Policy | None) -> Credit | None:
         title = spoken(speech_label(title, maximum=180), 180)
     except ValueError:
         return None
-    # A search puts the channel where an upload names no artist. That is the
-    # artist's own channel only if a catalogue credits this recording to it.
-    if song.channel and _name(song.channel) in (_name(song.artist), _name(artist)):
+    # Without an explicit upload credit, a matching channel may be the fallback artist.
+    if (song.source == TrackSource.YOUTUBE and not song.youtube_explicit_credit
+            and song.channel and _name(song.channel) in (_name(song.artist), _name(artist))):
         if _name(song.channel) not in map(_name, song.catalogue_artists):
             return None
     return Credit(match, artist, title, note="")
@@ -223,7 +224,8 @@ def _approved(store, channel, before, script=None):
                 FROM recording_links mine
                 JOIN recording_links other ON other.recording_key=mine.recording_key
                 JOIN tracks o ON o.id=other.track_id
-                WHERE mine.track_id=t.id AND o.id<>t.id AND o.source IN ('apple_music','spotify'))
+                WHERE mine.track_id=t.id AND o.id<>t.id AND o.source IN ('apple_music','spotify')),
+               t.youtube_explicit_credit
         FROM radio_scripts c
         JOIN radio_script_versions v USING (script_id, revision)
         JOIN track_intros i ON i.track_segment_id=c.track_segment_id AND i.intro_segment_id=c.voice_segment_id
@@ -244,8 +246,8 @@ def _approved(store, channel, before, script=None):
           AND json_extract(v.copy_json,'$.listen_for') IS s.text
         ORDER BY s.started_at DESC""", (channel, script, script, before))
     for row in rows:
-        *take, artists = row
-        yield Recording(*take, tuple(json.loads(artists)))
+        *take, artists, explicit_credit = row
+        yield Recording(*take, tuple(json.loads(artists)), bool(explicit_credit))
 
 
 class MusicReserve:

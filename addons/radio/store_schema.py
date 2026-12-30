@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     added_at REAL NOT NULL,
     isrc TEXT,
     album TEXT NOT NULL DEFAULT '',
-    release_year INTEGER
+    release_year INTEGER,
+    youtube_explicit_credit INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_added ON tracks(added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tracks_source_added ON tracks(source, added_at DESC);

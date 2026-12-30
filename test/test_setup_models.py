@@ -295,6 +295,27 @@ class OneStop(Screen):
             TINY, change='describe_model', max_context=32768, tools_support=True)])
         self.assertEqual([change['steps'] for change in changes['set_order']], [[TINY]])
 
+    def test_unknown_tool_support_is_left_out_unless_explicitly_declared(self):
+        self.workspace(found=[ollama('tiny')], serving=dict(context=32768, tools=None))
+        self.connect('', '', '3', goes_on=False)
+        self.assertEqual(self.calls('models', 'connect'), [])
+        self.assertEqual(self.asked(), [])
+        self.connect('', '2')
+        _, changes = self.saved()
+        self.assertIs(changes['describe_model'][0]['tools_support'], True)
+        self.assertEqual(self.asked(), [[('tiny', 'ollama')]])
+
+    def test_only_this_models_serving_observation_can_be_saved(self):
+        for change in [dict(context=-1), dict(context=True), dict(context=0), dict(tools='yes'),
+                       dict(model='another'), dict(context_source='serving_endpoint'),
+                       dict(context_source='not_reported'), dict(error='missing')]:
+            with self.subTest(change=change):
+                self.workspace(found=[ollama('tiny')], serving=dict({'context': 32768, 'tools': True}, **change))
+                with self.assertRaises(SETUP.SetupError):
+                    self.connect('')
+                self.assertEqual(self.calls('models', 'connect'), [])
+                self.assertEqual(self.asked(), [])
+
     def test_one_answer_or_a_used_up_limit_is_enough_to_go_on(self):
         for silent in ({'codex': 'key_refused'}, {'claude-code': 'quota_exhausted', 'codex': 'timed_out'}):
             with self.subTest(silent):
@@ -463,6 +484,13 @@ class WithoutAScreen(Screen):
             self.assertEqual(self.connect_service('openrouter'), 0)
         self.assertEqual((len(self.calls('models', 'connect')), self.asked()), (1, []))
 
+    def test_connect_does_not_claim_support_that_was_not_reported(self):
+        self.workspace(found=[ollama('tiny')], serving=dict(context=32768, tools=None))
+        with self.assertRaises(SETUP.Refused):
+            self.connect_service('ollama')
+        self.assertEqual(self.calls('models', 'connect'), [])
+        self.assertEqual(self.asked(), [])
+
     def test_what_a_person_has_to_choose_start_or_sign_in_to_is_not_connected(self):
         self.workspace(found=[ollama('tiny', 'other')])
         # Claude Code is signed out, and Codex is not installed.
@@ -573,6 +601,26 @@ class OwnServer(Screen):
         self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[KEY])
         self.assertEqual(self.calls('runtime-serving-context'), [
             {'choice': 'openai_compatible', 'endpoint': 'http://127.0.0.1:8080/v1', 'key': KEY}])
+
+    def test_discovery_can_say_what_a_context_read_does_not(self):
+        self.workspace(served=[dict(model='tiny', window=None, takes_tools=True)],
+                       serving={'context': 32768, 'tools': None})
+        self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
+        _, order = self.calls('models', 'connect')
+        [model] = [change for change in order['changes'] if change['change'] == 'describe_model']
+        self.assertIs(model['tools_support'], True)
+        self.assertEqual(model['max_context'], 32768)
+
+    def test_an_unknown_capability_in_a_listing_is_not_a_declaration(self):
+        self.workspace(served=[dict(model='tiny', window=32768, takes_tools=None)])
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        with typing(self, ['http://127.0.0.1:8080/v1', ''], ['']), self.assertRaises(SETUP.Refused):
+            step.own_server()
+        [connection] = self.calls('models', 'connect')
+        self.assertEqual(connection['changes'], [])
+        self.assertEqual(self.calls('runtime-serving-context'), [])
+        self.assertEqual(self.asked(), [])
 
     def test_its_model_is_described_once_the_server_is_connected(self):
         self.workspace(served=[{'model': 'embed', 'window': 512, 'takes_tools': False},

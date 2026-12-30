@@ -104,7 +104,7 @@ let observe_with ~get ~post (connection : Discovery.connection) ~model ~load =
           | Some settings ->
             let* settings = fields_of_object settings in
             optional_context (List.assoc_opt "n_ctx" settings) in
-      Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools=None;
+      Ok {model; context; source=(if context = None then Not_reported else Serving_endpoint); tools=served.tools;
           supports_image_input=served.supports_image_input}
     | _ -> Ok {model; context=None; source=Not_reported; tools=None; supports_image_input=None}
 let to_json observation =

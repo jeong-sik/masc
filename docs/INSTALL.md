@@ -445,9 +445,12 @@ of these jobs.
 
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running
-context, not the architectural maximum; for a single-model llama.cpp server it
-reads `/props`. When the server does not say, or the model cannot use tools,
-setup says so and does not put the model in the order.
+context. For a single-model llama.cpp server it reads `/props`. Setup leaves out
+models without a reported window and those that cannot use tools. When tool
+support is unknown, the terminal lets you declare it explicitly if you know the
+model supports tool calls. The default and `setup --connect` leave it out.
+A declaration still needs the ordinary model and tool check before setup can
+report that the model answered.
 
 A key you paste is kept in a private file on this computer. For a key in an
 environment variable the settings name the variable, and the server reads it from

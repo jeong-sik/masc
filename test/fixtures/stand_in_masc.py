@@ -127,7 +127,11 @@ def main():
         say({'schema': 'masc.runtime_client_path.v1', 'client': client, 'command': client,
              'path': str(HERE / client), 'login_args': ['login']})
     elif command[0] == 'runtime-serving-context':
-        say(dict(workspace['serving'], model=arguments[arguments.index('--model') + 1]))
+        source = ('serving_endpoint' if json.loads(typed)['choice'] == 'openai_compatible' else 'running_model')
+        observation = dict(workspace['serving'])
+        observation.setdefault('model', arguments[arguments.index('--model') + 1])
+        observation.setdefault('context_source', source if observation['context'] is not None else 'not_reported')
+        say(observation)
     elif command[0] == 'prerequisite-actions' and '--execute' in arguments:
         say({'schema': 'masc.prerequisite_action_result.v1', 'readiness': 'not_checked',
              'status': 'commands_completed_recheck_required'})

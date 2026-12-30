@@ -636,7 +636,7 @@ def with_tools(models):
     for row in models:
         if (not isinstance(row, dict) or not nonblank(row.get('model')) or row['model'] in seen
                 or 'window' not in row or 'takes_tools' not in row
-                or (row['window'] is not None and (type(row['window']) is not int or row['window'] <= 0))
+                or (row['window'] is not None and not positive_integer(row['window']))
                 or (row['takes_tools'] is not None and type(row['takes_tools']) is not bool)):
             raise SetupError('Could not identify each model and its capabilities.')
         seen.add(row['model'])
@@ -693,10 +693,17 @@ def serving_context(binary, kind, address, model, key=None):
     if code:
         raise Refused(model + ' could not be loaded. ' + said)
     try:
-        observed = json.loads(''.join(lines))
-        return observed['context'], observed['tools']
+        observed = json.loads(''.join(lines), object_pairs_hook=model_object)
+        context, tools = observed['context'], observed['tools']
+        sources = ('serving_endpoint',) if kind == 'openai_compatible' else ('running_model', 'configured_model')
+        if (observed['model'] != model or 'error' in observed
+                or (tools is not None and type(tools) is not bool)
+                or (context is None and observed['context_source'] != 'not_reported')
+                or (context is not None and (not positive_integer(context) or observed['context_source'] not in sources))):
+            raise ValueError('unconfirmed model capabilities')
+        return context, tools
     except (KeyError, TypeError, ValueError):
-        raise SetupError('MASC could not read what ' + model + ' takes: ' + said)
+        raise SetupError('MASC could not confirm the selected model and its capabilities.')
 
 
 def model_request_id():
@@ -861,7 +868,7 @@ class ModelStep:
         for row in self.found['found']:
             if row['source'] == 'LOCAL_SERVER':
                 rows += [Row((row['label'], model['model'], 'on this computer'), False,
-                             partial(self.local_model, row, model['model']))
+                             partial(self.local_model, row, model['model'], interactive=True))
                          for model in with_tools(row['models'])
                          if (row['service'], model['model']) not in called]
             elif row['account'] is None or is_new:
@@ -897,20 +904,26 @@ class ModelStep:
 
     # --- What a choice needs before it is saved
 
-    def local_model(self, row, model):
+    def local_model(self, row, model, interactive=False):
         context, tools = serving_context(self.binary, row['service'], row['address'], model)
         return self.described(row['service'], model, context, tools,
-                              way=None if row['account'] else {}, account=row['account'])
+                              way=None if row['account'] else {}, account=row['account'], interactive=interactive)
 
-    def described(self, service, model, context, tools, way, account):
+    def described(self, service, model, context, tools, way, account, interactive):
         if tools is False:
             raise Refused(model + ' cannot use tools, and a Keeper works with tools.')
         if context is None:
             raise Refused('The server does not say how much text ' + model + ' takes in one request. '
                           'Describe it on the Models screen.')
+        if tools is None:
+            if interactive and sys.stdin.isatty():
+                tools = pick('The server did not say whether ' + model + ' supports tool calls.',
+                             ['Leave this model out', 'I know this model supports tool calls'])[0] == 1
+            if tools is not True:
+                raise Refused('Tool support is unknown for ' + model + '. Check it before adding this model.')
         return Choice(service, model, way=way, account=account, described={
             'change': 'describe_model', 'service': service, 'model': model,
-            'max_context': context, 'tools_support': True})
+            'max_context': context, 'tools_support': tools})
 
     def selected_server(self, name, address):
         """Use the entered endpoint, allowing only the API suffix added by MASC."""
@@ -958,8 +971,11 @@ class ModelStep:
             'Which model of ' + account['label'] + ' do Keepers call?', [row['model'] for row in models])[0]]
         context, tools = row['window'], row['takes_tools']
         if context is None:
-            context, tools = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
-        return self.described(account['service'], row['model'], context, tools, way=None, account=account['name'])
+            context, observed = serving_context(self.binary, 'openai_compatible', account['address'], row['model'], key)
+            if observed is not None:
+                tools = observed
+        return self.described(account['service'], row['model'], context, tools,
+                              way=None, account=account['name'], interactive=True)
 
     def pasted_key(self, service):
         print('Its keys are made at ' + terminal_text(service['page']), file=sys.stderr)

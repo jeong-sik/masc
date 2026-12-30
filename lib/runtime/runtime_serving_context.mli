@@ -6,6 +6,8 @@ type observation = {
   context : int option;
   source : source;
   tools : bool option;
+  (** Declared by the selected model's capabilities or supported parameters.
+      An absent declaration stays unknown. *)
   supports_image_input : bool option;
   (** [None] means the selected endpoint did not declare image input support.
       A reported Ollama capabilities list declares [Some false] without [vision]. *)

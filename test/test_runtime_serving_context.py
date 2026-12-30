@@ -226,6 +226,17 @@ class ServingContext(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)['context'], 32768)
         self.assertEqual([path for path, _ in self.calls], ['/models', '/props'])
 
+    def test_tools_come_from_the_single_selected_model(self):
+        for fields, expected in [({}, None), ({'supported_parameters': ['tools']}, True),
+                                 ({'supported_parameters': ['temperature']}, False)]:
+            with self.subTest(fields=fields):
+                model = dict(id='selected-model', **fields)
+                self.respond = lambda path: (200, {}, dict(data=[model]) if path == '/models'
+                                             else dict(default_generation_settings=dict(n_ctx=32768)))
+                result = self.serving_context('llama_cpp')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIs(json.loads(result.stdout)['tools'], expected)
+
     def test_http_error_does_not_echo_provider_body(self):
         self.respond = lambda path: (401, {}, {'error': 'SECRET_PROVIDER_BODY'})
         result = self.invoke()

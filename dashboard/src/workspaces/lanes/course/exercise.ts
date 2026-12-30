@@ -37,23 +37,39 @@ function Compare({ task }: { readonly task: Activity }) {
   `
 }
 
-export function Exercise({ task, complete }: {
+export function Exercise({
+  task,
+  selected,
+  none,
+  checked,
+  hoveredCableId,
+  onToggleCable,
+  onToggleNone,
+  onHoverCable,
+  onCheckedChange,
+  complete,
+}: {
   readonly task: Activity
+  readonly selected: ReadonlySet<string>
+  readonly none: boolean
+  readonly checked: boolean
+  readonly hoveredCableId: string | null
+  readonly onToggleCable: (cableId: string) => void
+  readonly onToggleNone: () => void
+  readonly onHoverCable: (cableId: string | null) => void
+  readonly onCheckedChange: (checked: boolean) => void
   readonly complete: () => void
 }) {
   const { lesson } = task
   const prefix = useId()
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
-  const [none, setNone] = useState(false)
   const [answer, setAnswer] = useState<number | null>(null)
-  const [checked, setChecked] = useState(false)
   const report = useRef<HTMLDivElement>(null)
   const ready = (none || !!selected.size) && (!lesson || answer !== null)
   const result = grade(task, selected, none, answer)
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (!ready) return
-    setChecked(true)
+    onCheckedChange(true)
     if (result.passed) complete()
   }
   useLayoutEffect(() => {
@@ -62,7 +78,7 @@ export function Exercise({ task, complete }: {
 
   return html`
     <form className="pc-box pc-stack" aria-label="경로 예측" data-part="question" tabIndex=${-1}
-      onSubmit=${submit} onChange=${() => setChecked(false)}>
+      onSubmit=${submit} onChange=${() => onCheckedChange(false)}>
       <div className="pc-signal">
         <span>들어온 신호</span>
         <strong>${signalLabel(task.from, task.signal)}</strong>
@@ -73,15 +89,18 @@ export function Exercise({ task, complete }: {
         <legend>열리는 알림 경로를 모두 고르세요</legend>
         ${task.selections.split && html`<p>판정 분기 입구에도 rollout 목표 필터가 있습니다.</p>`}
         ${task.rows.map(({ cable, role, state }) => html`
-          <label className="pc-choice" key=${cable.id}>
+          <label
+            className="pc-choice"
+            key=${cable.id}
+            data-cable-id=${cable.id}
+            data-highlighted=${hoveredCableId === cable.id ? 'true' : undefined}
+            onMouseEnter=${() => onHoverCable(cable.id)}
+            onMouseLeave=${() => onHoverCable(null)}
+            onFocus=${() => onHoverCable(cable.id)}
+            onBlur=${() => onHoverCable(null)}
+          >
             <input type="checkbox" checked=${selected.has(cable.id)} aria-label=${role} aria-describedby=${prefix + cable.id}
-              onChange=${() => {
-                const next = new Set(selected)
-                if (next.has(cable.id)) next.delete(cable.id)
-                else next.add(cable.id)
-                setSelected(next)
-                setNone(false)
-              }} />
+              onChange=${() => onToggleCable(cable.id)} />
             <span id=${prefix + cable.id}>
               <${TrialRoute} cable=${cable} composition=${task.built} ports=${ports} />
               ${checked && html`<small data-effect=${state}>${reason[state]}</small>`}
@@ -89,7 +108,7 @@ export function Exercise({ task, complete }: {
           </label>
         `)}
         <label className="pc-choice">
-          <input type="checkbox" checked=${none} onChange=${() => { setSelected(new Set()); setNone(!none) }} />
+          <input type="checkbox" checked=${none} onChange=${onToggleNone} />
           열리는 경로 없음
         </label>
       </fieldset>

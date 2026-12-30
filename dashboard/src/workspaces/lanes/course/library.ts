@@ -1,7 +1,8 @@
 import { html } from '../../../lib/html'
 import { patchbayCoursePath } from '../../../routes/paths'
-import { modules, recipes, referenceKinds, type Part, type Recipe } from '../recipes/catalog'
+import { events, modules, recipes, referenceKinds, type Part, type Recipe, type Signal } from '../recipes/catalog'
 import { empty, findRecipes, RecipeFilters } from '../recipes/filters'
+import { scopedSignals } from '../recipes/wiring'
 import { lessons } from './syllabus'
 
 const parts = Object.keys(modules) as Part[]
@@ -10,16 +11,36 @@ const extensions = (recipe: Recipe) => recipe.parts.filter(part => modules[part]
 const initial = recipes.filter(r => !extensions(r).length).length
 export const byId = new Map(recipes.map(r => [r.id, r]))
 
+function topologyTags(recipe: Recipe, incoming?: Signal): readonly string[] {
+  const sigs = recipe.wires.map(([sig]) => sig)
+  const tags: string[] = []
+  if (incoming) tags.push(events[incoming])
+  const wireCount = recipe.id === '01' ? recipe.wires.length + 1 : recipe.wires.length
+  tags.push(`배선 ${wireCount}`)
+  if (recipe.id === '01') tags.push('그룹 · 조건 분기')
+  else if (sigs.includes('pass') && sigs.includes('reject')) tags.push('판정 분기')
+  else if (new Set(sigs).size < sigs.length) tags.push('동시 분기')
+  else if (sigs.some(sig => scopedSignals.has(sig))) tags.push('목표 필터')
+  return tags
+}
+
 export function LessonList({ solved }: { readonly solved: ReadonlySet<string> }) {
   return html`
     <ol className="pc-list pc-lessons" aria-label="추천 강의">
-      ${lessons.map(({ id, title }, i) => {
+      ${lessons.map(({ id, title, signal }, i) => {
         const recipe = byId.get(id)!
+        const tags = topologyTags(recipe, signal)
         return html`
           <li key=${id}>
             <a href=${'#' + patchbayCoursePath(id)} data-lesson=${id} data-solved=${solved.has(id)}>
               <b>${i + 1}강</b>
-              <span>${title}<small>${recipe.area} · ${recipe.title}</small></span>
+              <span>
+                ${title}
+                <small>${recipe.area} · ${recipe.title}</small>
+                <span className="pc-list-tags" aria-hidden="true">
+                  ${tags.map(tag => html`<span key=${tag} className="pc-list-tag">${tag}</span>`)}
+                </span>
+              </span>
               <span>${solved.has(id) ? '완료' : '→'}</span>
             </a>
           </li>
@@ -42,15 +63,24 @@ export function PracticeList({ solved, filter, update }: {
           change=${(patch: Partial<typeof empty>) => update({ ...filter, ...patch })} />
       </div>
       <ul className="pc-list" aria-label="업무별 실습">
-        ${visible.map(r => html`
-          <li key=${r.id}>
-            <a href=${'#' + patchbayCoursePath(r.id)} data-lesson=${r.id} data-solved=${solved.has(r.id)}>
-              <b>${r.id}</b>
-              <span>${r.title}<small>${r.area} · ${r.reference ? referenceKinds[r.reference.kind] : '설계 예시'}</small></span>
-              <span>${solved.has(r.id) ? '완료' : '→'}</span>
-            </a>
-          </li>
-        `)}
+        ${visible.map(r => {
+          const tags = topologyTags(r)
+          return html`
+            <li key=${r.id}>
+              <a href=${'#' + patchbayCoursePath(r.id)} data-lesson=${r.id} data-solved=${solved.has(r.id)}>
+                <b>${r.id}</b>
+                <span>
+                  ${r.title}
+                  <small>${r.area} · ${r.reference ? referenceKinds[r.reference.kind] : '설계 예시'}</small>
+                  <span className="pc-list-tags" aria-hidden="true">
+                    ${tags.map(tag => html`<span key=${tag} className="pc-list-tag">${tag}</span>`)}
+                  </span>
+                </span>
+                <span>${solved.has(r.id) ? '완료' : '→'}</span>
+              </a>
+            </li>
+          `
+        })}
         ${!visible.length && html`<li>해당하는 조합이 없습니다. 조건을 줄이거나 초기화하세요.</li>`}
       </ul>
     </div>

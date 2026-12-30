@@ -14,7 +14,7 @@ export async function checkCourse({ page, size, capture }) {
     await capture(page, size + '-course-' + name)
     const wider = await course.evaluate(view => [
       document.documentElement, view,
-      ...view.querySelectorAll('.pc-main,.pc-box,.pc-actions,.pc-choice,.pc-list a,.pb-recipe-scroll,.pb-recipe-actions,.pb-trial-row'),
+      ...view.querySelectorAll('.pc-main,.pc-box,.pc-diagram,.pc-diagram-stage,.pc-diagram-bar,.pc-target-card,.pc-card-head,.pc-socket-copy,.pc-wire-head,.pc-wire-badges,.pc-flow-item,.pc-flow-node,.pc-flow-wire,.pc-actions,.pc-choice,.pc-list a,.pb-recipe-scroll,.pb-recipe-actions,.pb-trial-row'),
     ].filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1).map(node => node.className))
     assert.deepEqual(wider, [], 'Some of the exercise is out of reach: ' + name)
   }
@@ -52,18 +52,26 @@ export async function checkCourse({ page, size, capture }) {
   if (phone) await pick(start)
   else await start.press('Enter')
   const check = button('정답과 해설 확인')
-  await pick(course.getByRole('checkbox', { name: '다음 당직', exact: true }))
+  const diagram = course.getByTestId('course-diagram')
+  await diagram.waitFor()
+  assert.equal(await diagram.locator('[data-verdict]').count(), 0, 'Diagram must not spoil verdicts before submit')
+  await pick(diagram.locator('.pc-wire-card').first())
+  assert.equal(await course.getByRole('checkbox', { name: '다음 당직', exact: true }).isChecked(), true)
   assert(await check.isDisabled())
   await pick(course.getByRole('radio', { name: /사건을 인수/ }))
   await pick(check)
   await course.locator('[data-passed=false]').waitFor()
+  assert(await diagram.locator('[data-verdict="open"]').count() > 0, 'Diagram must reveal open verdict after submit')
   await pick(course.getByRole('radio', { name: /보고서가 제출/ }))
   assert.equal(await course.locator('[data-passed]').count(), 0)
+  assert.equal(await diagram.locator('[data-verdict]').count(), 0, 'Diagram must clear verdicts on retry')
   await pick(check)
   await course.locator('[data-passed=true]').waitFor()
   await pick(course.getByRole('link', { name: /다음 강의/ }))
   await course.getByRole('heading', { name: '대형 계약 동시 검토' }).waitFor()
   assert.equal(new URL(page.url()).hash, '#' + patchbayCoursePath('01'))
+  assert.equal(await diagram.getByTestId('course-target-group:legal').locator('[data-status="busy"]').count(), 2)
+  assert.equal(await diagram.locator('[data-verdict]').count(), 0)
   await show('contract')
   if (phone) {
     await pick(button('문제 보기 ↓'))
@@ -76,6 +84,8 @@ export async function checkCourse({ page, size, capture }) {
   await pick(course.getByRole('radio', { name: /모두 판정을 보류/ }))
   await pick(check)
   await course.locator('[data-passed=true]').waitFor()
+  assert.equal(await diagram.locator('.pc-wire-card[data-verdict="closed"]').count(), 1)
+  assert.equal(await diagram.locator('.pc-wire-card[data-verdict="open"]').count(), 2)
   const outcome = () => course.getByTestId('recipe-conditions').locator('[data-effect]').evaluateAll(rows => rows.map(row => row.dataset.effect))
   assert.deepEqual(await outcome(), ['closed', 'outside', 'open', 'outside', 'open', 'outside'])
   await course.getByTestId('recipe-trial-idle').selectOption('unknown')

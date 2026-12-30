@@ -265,6 +265,12 @@ export function keeperSandboxFoundGqlBody(opts: {
   readonly keeper: string
   readonly probeKind?: 'FRESH' | 'WARMING' | 'STALE' | 'ERROR'
   readonly backend?: 'microvm' | 'docker' | 'ssh_unbound' | 'ssh_bound'
+  /** What runs the guest of a `microvm`. */
+  readonly guestBackend?: string
+  readonly networkMode?: 'NONE' | 'INHERIT' | 'POLICY'
+  /** How the machine of an `ssh_bound` is reached. */
+  readonly channel?: 'SHELL' | 'FIRECRACKER_DEFAULT' | 'FIRECRACKER_POOL'
+  readonly measuredAtUnix?: number
 }): { readonly data: { readonly keeperSandbox: Record<string, unknown> } } {
   const kind = opts.backend ?? 'microvm'
   let sandbox: Record<string, unknown>
@@ -273,7 +279,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       __typename: 'SandboxDockerKeeper',
       keeper: opts.keeper,
       backend: 'docker',
-      networkMode: 'NONE',
+      networkMode: opts.networkMode ?? 'NONE',
       toolMetrics24h: opts.toolMetrics ?? ZERO_TOOL_METRICS,
     }
   } else if (kind === 'ssh_unbound') {
@@ -292,7 +298,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       backend: 'remote_ssh',
       pool: {
         poolName: 'pool-a',
-        channel: 'SHELL',
+        channel: opts.channel ?? 'SHELL',
         host: '10.0.0.1',
         port: 22,
         unixUser: 'masc',
@@ -314,10 +320,10 @@ export function keeperSandboxFoundGqlBody(opts: {
     sandbox = {
       __typename: 'SandboxMicrovmGuest',
       keeper: opts.keeper,
-      backend: 'microvm',
+      backend: opts.guestBackend ?? 'microvm',
       guestName: `guest-${opts.keeper}`,
       presence: 'RUNNING',
-      networkMode: 'NONE',
+      networkMode: opts.networkMode ?? 'NONE',
       guestSize: { cpus: 2, memoryMib: 2048 },
       volume: { __typename: 'SandboxWorkVolumeDeclared', name: `vol-${opts.keeper}` },
       agentSocket: { __typename: 'SandboxSocketPresent', pathBasename: 'agent.sock' },
@@ -332,7 +338,7 @@ export function keeperSandboxFoundGqlBody(opts: {
         keeper: opts.keeper,
         probeState: {
           kind: opts.probeKind ?? 'FRESH',
-          measuredAtUnix: 1_700_000_000,
+          measuredAtUnix: opts.measuredAtUnix ?? 1_700_000_000,
           error: null,
         },
         sandbox,

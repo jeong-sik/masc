@@ -954,7 +954,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         <button
                           type="button"
                           role="switch"
-                          className="ap-service-switch"
+                          className="ap-switch"
                           aria-checked=${prov.enabled !== false}
                           aria-disabled=${isProvBusy}
                           aria-busy=${isProvBusy}

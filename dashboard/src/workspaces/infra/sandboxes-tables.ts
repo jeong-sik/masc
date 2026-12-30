@@ -5,13 +5,12 @@
  */
 
 import { html } from '../../lib/html'
-import { type ReactNode, type SyntheticEvent, useMemo } from 'react'
-import { KEEPER_NETWORK_FIELD } from '../../api/config-schema'
-import { configChoiceWord } from '../../lib/config-choice-words'
+import { type ReactNode, useMemo } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { findSameValueColumns } from './same-value-columns'
 import { poolChannelLabel } from './firecracker-workspaces'
+import { InternetSwitch } from './internet-switch'
 import type { InternetAccess } from './keeper-internet-access'
 import { sortByPriority, toneRank } from './sandboxes-keyboard'
 import type { DockerKeeper, MicroVmGuest, SshPool, UnboundKeeper } from './sandboxes-model'
@@ -19,7 +18,6 @@ import {
   bindingWord,
   formatSshHost,
   guestSpecWord,
-  internetChoices,
   networkWord,
   poolShimWord,
   presenceWord,
@@ -43,6 +41,8 @@ export function WordText(props: { readonly word: Word; readonly title?: string }
     </span>
   `
 }
+
+const tellWord = (word: Word) => html`<${WordText} word=${word} />`
 
 export function WordPill(props: { readonly word: Word; readonly testId?: string }) {
   return html`
@@ -138,36 +138,6 @@ function ConfigButton(props: { readonly keeper: string | null; readonly label: s
   `
 }
 
-/** Changes a Keeper's internet access where it is read. Without a choice to make, it is only told. */
-function InternetCell(props: {
-  readonly keeper: string | null
-  readonly network: DockerKeeper['network']
-  /** Null for Docker. */
-  readonly backend: MicroVmGuest['backend'] | null
-  readonly access: InternetAccess
-}) {
-  const { keeper, network, access } = props
-  if (keeper === null || network.kind !== 'known') return html`<${WordText} word=${networkWord(network)} />`
-  const chosen = access.choices.get(keeper)
-  const now = chosen?.to ?? network.code
-  const choices = internetChoices(now, props.backend)
-  if (choices.length === 0) return html`<${WordText} word=${networkWord(network)} />`
-  return html`
-    <select
-      className="ap-select"
-      aria-label=${`${keeper} 인터넷 접근`}
-      aria-busy=${chosen?.stage === 'saving'}
-      value=${now}
-      onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
-        const to = choices.find((mode) => mode === event.currentTarget.value)
-        if (to !== undefined) access.choose(keeper, to)
-      }}
-    >
-      ${choices.map((mode) => html`<option key=${mode} value=${mode}>${configChoiceWord(KEEPER_NETWORK_FIELD, mode)}</option>`)}
-    </select>
-  `
-}
-
 // ── MicroVM guests ──────────────────────────────────────────────────────
 
 /** The socket code, the socket file's name, and the kind of file found in
@@ -241,7 +211,7 @@ function microVmColumns(onOpen: (keeper: string) => void, access: InternetAccess
       header: '인터넷 접근',
       sortable: true,
       sortValue: (guest) => networkWord(guest.network).text,
-      cell: (guest) => html`<${InternetCell} keeper=${guest.keeper} network=${guest.network} backend=${guest.backend} access=${access} />`,
+      cell: (guest) => html`<${InternetSwitch} keeper=${guest.keeper} network=${guest.network} backend=${guest.backend} access=${access} tell=${tellWord} />`,
     },
     {
       id: 'actions',
@@ -475,7 +445,7 @@ function dockerColumns(onOpen: (keeper: string) => void, access: InternetAccess)
       header: '인터넷 접근',
       sortable: true,
       sortValue: (row) => networkWord(row.network).text,
-      cell: (row) => html`<${InternetCell} keeper=${row.keeper} network=${row.network} backend=${null} access=${access} />`,
+      cell: (row) => html`<${InternetSwitch} keeper=${row.keeper} network=${row.network} backend=${null} access=${access} tell=${tellWord} />`,
     },
     {
       id: 'actions',

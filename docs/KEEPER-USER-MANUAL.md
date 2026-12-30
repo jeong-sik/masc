@@ -944,11 +944,21 @@ instructions = "Inspect the assigned files and report the evidence."
 ```
 
 Use `network_mode = "inherit"` for tasks that need network access. On the
-dashboard, choose **제한 없음** under **인터넷 접근** in the row of the Keeper on
-the Sandboxes screen, in the Keeper's settings, or when you create the Keeper.
-It applies from the next turn. A Firecracker Keeper needs [its own TAP
-network](guides/FIRECRACKER.md) before that, so its row only tells the access of
-the running guest; change it in the settings.
+dashboard, press the **인터넷 접근** switch in the row of the Keeper on the
+Sandboxes screen or in the sandbox card of the Keeper's own page. It applies
+from the next turn, and the notice offers to take it back for ten seconds. When
+you create the Keeper and in its settings, the same choice is **제한 없음**.
+
+There is no switch where a press cannot do it:
+
+- A Firecracker Keeper on this host needs [its own TAP
+  network](guides/FIRECRACKER.md) first, so its row only tells the access of the
+  running guest. Change it in the settings.
+- Microsandbox starts without internet only.
+- A Keeper held to a list of allowed hosts keeps that list. Change it in the
+  settings.
+- A Keeper on remote SSH uses the internet of the machine as it is. A managed
+  Firecracker workspace has none.
 
 ### One isolated Apple microVM Keeper
 

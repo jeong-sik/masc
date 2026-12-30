@@ -1,5 +1,5 @@
 import { KEEPER_NETWORK_FIELD as NETWORK_FIELD, serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
-import { configChoiceWord } from '../../lib/config-choice-words'
+import { configChoiceWord, configFieldChoiceWord, sshInternetWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 
 /** The model order a Keeper goes by, as the schema of a Keeper names it. */
@@ -19,6 +19,7 @@ export function isDockerLimit(field: ConfigFieldSpec): boolean {
 
 const PROFILE_FIELD = 'keeper.sandbox_profile'
 const MICROVM_FIELD = 'keeper.microvm_backend'
+const ENDPOINT_FIELD = 'keeper.remote_endpoint'
 export const POLICY_NETWORK = 'policy'
 
 // Retain the operator's text when a list is switched off, including a typed
@@ -27,6 +28,8 @@ export interface KeeperFieldDraft {
   readonly text: string
   readonly remove: boolean
 }
+
+type KeeperDrafts = Readonly<Record<string, KeeperFieldDraft>>
 
 export function usesAllowList(field: ConfigFieldSpec): boolean {
   return field.kind.type === 'string_list'
@@ -93,18 +96,32 @@ export function networkChoiceFits(
   return NETWORK_OF[profile]?.includes(choice) ?? true
 }
 
+/** A field and what stands in it now, on the form or else in the file. */
+function chosenIn(fields: readonly ConfigFieldSpec[], drafts: KeeperDrafts, key: string) {
+  const field = fields.find(({ full_key }) => full_key === key)
+  return { field, value: (field && keeperValue(field, drafts[key])) ?? '' }
+}
+
 export function choiceFits(
-  field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>,
+  field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: KeeperDrafts,
 ): boolean {
   if (field.full_key !== NETWORK_FIELD) return true
-  const profile = fields.find(f => f.full_key === PROFILE_FIELD)
-  const backend = fields.find(f => f.full_key === MICROVM_FIELD)
-  const chosen = (f: ConfigFieldSpec | undefined) => (f && keeperValue(f, drafts[f.full_key])) ?? ''
-  return networkChoiceFits(field, chosen(profile), backend, chosen(backend), choice)
+  const backend = chosenIn(fields, drafts, MICROVM_FIELD)
+  return networkChoiceFits(field, chosenIn(fields, drafts, PROFILE_FIELD).value, backend.field, backend.value, choice)
+}
+
+/** What a choice is called beside what else is chosen. */
+export function keeperChoiceWord(
+  field: ConfigFieldSpec, choice: string, fields: readonly ConfigFieldSpec[], drafts: KeeperDrafts,
+): string {
+  if (field.full_key !== NETWORK_FIELD || choice !== 'inherit'
+    || chosenIn(fields, drafts, PROFILE_FIELD).value !== 'remote_ssh') return configFieldChoiceWord(field, choice)
+  const endpoint = chosenIn(fields, drafts, ENDPOINT_FIELD)
+  return sshInternetWord(endpoint.field?.workspace_pools?.includes(endpoint.value) ? 'nowhere' : 'machine')
 }
 
 /** Whether the Keeper connects only where the operator's list says: as its file has it, or as chosen on the form. */
-export function heldToAList(fields: readonly ConfigFieldSpec[], drafts: Readonly<Record<string, KeeperFieldDraft>>): boolean {
+export function heldToAList(fields: readonly ConfigFieldSpec[], drafts: KeeperDrafts): boolean {
   const network = fields.find(({ full_key }) => full_key === NETWORK_FIELD)
   return network !== undefined && keeperValue(network, drafts[NETWORK_FIELD]) === POLICY_NETWORK
 }
@@ -135,7 +152,7 @@ export function keeperNumberProblem(kind: ConfigFieldSpec['kind'], value: number
 // the boot requirements affected by this edit, using the *new* environment.
 export function keeperBootProblems(
   fields: readonly ConfigFieldSpec[],
-  drafts: Readonly<Record<string, KeeperFieldDraft>>,
+  drafts: KeeperDrafts,
 ): KeeperFieldProblem[] {
   const profileField = fields.find((f) => f.full_key === PROFILE_FIELD)
   const profile = profileField && keeperValue(profileField, drafts[profileField.full_key])

@@ -2328,3 +2328,48 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 .kp-pill[data-tone="brass"] { background: var(--brass-soft); color: var(--brass-1); }
 .kp-pill[data-tone="info"] { background: var(--info-soft); color: var(--info-fg); }
 .kp-pill[data-tone="stalled"] { background: var(--stalled-soft); color: var(--stalled-fg); }
+
+/* ── Switch: on or off with one press ── */
+
+.ap-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: 0 var(--sp-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.ap-switch::after {
+  content: '';
+  width: 30px;
+  height: 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: radial-gradient(circle at 8px 50%, var(--fg-2) 5.5px, transparent 6px) var(--bg-3);
+}
+
+.ap-switch[aria-checked="true"]::after {
+  border-color: var(--ok-fg);
+  background: radial-gradient(circle at calc(100% - 8px) 50%, var(--ok-fg) 5.5px, transparent 6px) var(--bg-3);
+}
+
+.ap-switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ap-switch:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .ap-switch::after { background: Canvas; }
+  .ap-switch[aria-checked="true"]::after { background: Highlight; }
+}

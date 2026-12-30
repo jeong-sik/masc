@@ -96,17 +96,19 @@ describe('internet access changed from the list of sandboxes', () => {
 
   const open = () => {
     const view = render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const choice = (keeper: string) => view.findByRole('combobox', { name: new RegExp(keeper) }) as Promise<HTMLSelectElement>
+    const toggle = (keeper: string) => view.findByRole('switch', { name: new RegExp(keeper) })
+    const isOpen = async (keeper: string) => (await toggle(keeper)).getAttribute('aria-checked') === 'true'
+    const press = async (keeper: string) => { fireEvent.click(await toggle(keeper)) }
     const readAgain = async () => {
       await act(async () => { fireEvent.click(view.container.querySelector('.refresh-btn')!) })
     }
-    return { view, choice, readAgain }
+    return { view, toggle, isOpen, press, readAgain }
   }
 
-  it('writes the choice to that Keeper and keeps showing it over a measurement from before the save', async () => {
-    const { choice, readAgain } = open()
+  it('opens the internet with one press and keeps showing it over a measurement from before the save', async () => {
+    const { isOpen, press, readAgain } = open()
     busy = true
-    fireEvent.change(await choice('apple'), { target: { value: 'inherit' } })
+    await press('apple')
     await vi.waitFor(() => expect(files.apple).toBe('inherit'))
     expect(postPatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       target: 'keeper:apple', expectedSha256: 'sha-apple', dryRun: false,
@@ -119,70 +121,68 @@ describe('internet access changed from the list of sandboxes', () => {
     // The button asked for one. The row asks for another once it has seen the one from before the save.
     await vi.waitFor(() => expect(begun).toBe(2))
     await act(async () => {})
-    expect((await choice('apple')).value).toBe('inherit')
+    expect(await isOpen('apple')).toBe(true)
 
     // One that began later is what the row shows, whoever changed the file since.
     measured = { at: measured.at + 1, modes: { ...files, apple: 'none' } }
     await readAgain()
-    await vi.waitFor(async () => expect((await choice('apple')).value).toBe('none'))
+    await vi.waitFor(async () => expect(await isOpen('apple')).toBe(false))
   })
 
-  it('puts the row back and says why when the choice is not written', async () => {
-    postPatch.mockResolvedValue(err({
+  it('puts the switch back and says why when the press is not written, until a later one is', async () => {
+    postPatch.mockResolvedValueOnce(err({
       kind: 'conflict_cas', status: 409, code: 'conflict_cas', message: 'the file changed', retryable: false,
     } satisfies ApiError))
-    const { choice } = open()
-    fireEvent.change(await choice('dock'), { target: { value: 'none' } })
+    const { isOpen, press } = open()
+    await press('dock')
     await vi.waitFor(() => expect(shellToasts.value).toEqual([
       expect.objectContaining({ tone: 'error', message: expect.stringContaining('the file changed') }),
     ]))
-    expect((await choice('dock')).value).toBe('inherit')
+    expect(await isOpen('dock')).toBe(true)
+
+    await press('dock')
+    await vi.waitFor(() => expect(shellToasts.value).toEqual([expect.objectContaining({ tone: 'success' })]))
+    expect(files.dock).toBe('none')
   })
 
-  it('takes a change back from its notice, also to the allowed list that the row no longer offers', async () => {
-    const { choice } = open()
-    fireEvent.change(await choice('listed'), { target: { value: 'none' } })
+  it('takes a press back from its notice', async () => {
+    const { isOpen, press } = open()
+    await press('apple')
     await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
-    expect(files.listed).toBe('none')
+    expect(files.apple).toBe('inherit')
     const first = shellToasts.value[0]!
     act(() => first.action!.run())
-    await vi.waitFor(() => expect(files.listed).toBe('policy'))
-    expect((await choice('listed')).value).toBe('policy')
+    await vi.waitFor(() => expect(files.apple).toBe('none'))
     // The new notice takes the place of the one that was answered.
     await vi.waitFor(() => expect(shellToasts.value[0]?.id).not.toBe(first.id))
     expect(shellToasts.value).toHaveLength(1)
+    expect(await isOpen('apple')).toBe(false)
   })
 
-  it('takes a change back to what the file said, not to what the row still showed', async () => {
-    const { choice } = open()
-    const row = await choice('dock')
-    expect(row.value).toBe('inherit')
+  it('writes over nothing that changed since the row was read, and shows what the file says', async () => {
+    const { view, press, toggle } = open()
+    await toggle('dock')
     files.dock = 'policy'
-    fireEvent.change(row, { target: { value: 'none' } })
-    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
-    expect(files.dock).toBe('none')
-    act(() => shellToasts.value[0]!.action!.run())
-    await vi.waitFor(() => expect(files.dock).toBe('policy'))
+    await press('dock')
+    await vi.waitFor(() => expect(shellToasts.value).toEqual([expect.objectContaining({ tone: 'error' })]))
+    expect(files.dock).toBe('policy')
+    // An allowed list has no switch.
+    await vi.waitFor(() => expect(view.queryByRole('switch', { name: /dock/ })).toBeNull())
   })
 
-  it('does not take a change back over what someone else has chosen since', async () => {
-    const { choice } = open()
-    fireEvent.change(await choice('dock'), { target: { value: 'none' } })
+  it('does not take a press back over what someone else has chosen since', async () => {
+    const { press } = open()
+    await press('dock')
     await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
     files.dock = 'policy'
     act(() => shellToasts.value[0]!.action!.run())
     await vi.waitFor(() => expect(shellToasts.value).toEqual([expect.objectContaining({ tone: 'error' })]))
     expect(files.dock).toBe('policy')
-
-    // Choosing in the row is a new choice, and its notice takes the place of the failure.
-    fireEvent.change(await choice('dock'), { target: { value: 'inherit' } })
-    await vi.waitFor(() => expect(shellToasts.value).toEqual([expect.objectContaining({ tone: 'success' })]))
-    expect(files.dock).toBe('inherit')
   })
 
   it('says so when a change is not taken back, also after the screen was left', async () => {
-    const { view, choice } = open()
-    fireEvent.change(await choice('apple'), { target: { value: 'inherit' } })
+    const { view, press } = open()
+    await press('apple')
     await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
     view.unmount()
     postPatch.mockResolvedValue(err({
@@ -195,12 +195,13 @@ describe('internet access changed from the list of sandboxes', () => {
     expect(files.apple).toBe('inherit')
   })
 
-  // Microsandbox starts with no internet only, and a Firecracker row tells its guest and not the file.
-  it.each(['micro', 'fire'])('only tells the internet access of %s', async (keeper) => {
-    const { view, choice } = open()
-    await choice('apple')
+  // Microsandbox starts with no internet only, a Firecracker row tells its guest and not the file, and an allowed list
+  // would be gone once it is closed and opened again.
+  it.each(['micro', 'fire', 'listed'])('only tells the internet access of %s', async (keeper) => {
+    const { view, toggle } = open()
+    await toggle('apple')
     const row = view.getAllByRole('row').find((candidate) => candidate.textContent?.includes(keeper))!
-    expect(row.textContent).toContain('막음')
-    expect(within(row).queryByRole('combobox')).toBeNull()
+    expect(row.textContent).toContain('인터넷')
+    expect(within(row).queryByRole('switch')).toBeNull()
   })
 })

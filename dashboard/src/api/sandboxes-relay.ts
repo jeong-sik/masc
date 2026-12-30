@@ -24,13 +24,17 @@ import type {
   SandboxProbeKind,
   SandboxProcessStatus,
   SandboxSshBindingState,
+  SandboxSshChannel,
 } from '../__generated__/SandboxesRelayKeeperQuery.graphql'
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import {
+  decodeMicroVmBackend,
+  decodeNetworkMode,
   decodeSandboxFleetResult,
   type SandboxFleetRead,
+  type SandboxInternet,
 } from '../workspaces/infra/sandboxes-model'
 import type { KeeperSandboxData, SandboxToolObservation } from '../workspaces/keepers/types'
 import { decodeFailed } from '../core/transport'
@@ -712,14 +716,34 @@ function projectLastDispatch(
   }
 }
 
+function sshInternet(channel: SandboxSshChannel): SandboxInternet | null {
+  switch (channel) {
+    case 'SHELL':
+      return { from: 'machine' }
+    case 'FIRECRACKER_DEFAULT':
+    case 'FIRECRACKER_POOL':
+      return { from: 'nowhere' }
+    case '%future added value':
+      return null
+    default: {
+      const unread: never = channel
+      void unread
+      return null
+    }
+  }
+}
+
 function projectKeeperSandboxDetail(
   sandbox: FoundSandbox,
   metrics: SandboxToolObservation,
-): { readonly backend: string; readonly summary: Readonly<Record<string, unknown>> } | null {
+): Pick<KeeperSandboxData, 'backend' | 'internet' | 'summary'> | null {
   switch (sandbox.__typename) {
     case 'SandboxMicrovmGuest':
       return {
         backend: sandbox.backend || 'microvm',
+        internet: {
+          from: 'setting', network: decodeNetworkMode(sandbox.networkMode), backend: decodeMicroVmBackend(sandbox.backend),
+        },
         summary: {
           keeper: sandbox.keeper,
           backend: sandbox.backend,
@@ -739,6 +763,7 @@ function projectKeeperSandboxDetail(
     case 'SandboxSshBoundKeeper':
       return {
         backend: sandbox.backend || 'remote_ssh',
+        internet: sshInternet(sandbox.pool.channel),
         summary: {
           keeper: sandbox.keeper,
           backend: sandbox.backend,
@@ -766,6 +791,7 @@ function projectKeeperSandboxDetail(
     case 'SandboxSshUnboundKeeper':
       return {
         backend: sandbox.backend || 'remote_ssh',
+        internet: null,
         summary: {
           keeper: sandbox.keeper,
           backend: sandbox.backend,
@@ -777,6 +803,7 @@ function projectKeeperSandboxDetail(
     case 'SandboxDockerKeeper':
       return {
         backend: sandbox.backend || 'docker',
+        internet: { from: 'setting', network: decodeNetworkMode(sandbox.networkMode), backend: null },
         summary: {
           keeper: sandbox.keeper,
           backend: sandbox.backend,
@@ -838,8 +865,8 @@ export function decodeKeeperSandboxResult(
       return ok({
         keeper,
         probe_kind: probeKindWire(result.probeState?.kind),
-        backend: projected.backend,
-        summary: projected.summary,
+        measuredAt: result.probeState?.measuredAtUnix ?? null,
+        ...projected,
         toolMetrics,
       })
     }

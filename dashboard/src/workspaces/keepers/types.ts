@@ -13,6 +13,7 @@ import type { AttachmentRef } from '../../api/attachments'
 import type { KeeperEquipment, KeeperPortraitReading, PortraitSlot } from '../../lib/keeper-portrait'
 import type { KeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import type { TelemetryFreshnessMetadata } from '../../api/dashboard-shared'
+import type { SandboxInternet } from '../infra/sandboxes-model'
 import type {
   KeeperAttention,
   KeeperTerminalFailure,
@@ -735,7 +736,11 @@ export interface KeeperSandboxData {
   readonly toolMetrics: SandboxToolObservation
   readonly keeper: string
   readonly probe_kind: string
+  /** Unix seconds. */
+  readonly measuredAt: number | null
   readonly backend: string
+  /** Null while no environment is known. */
+  readonly internet: SandboxInternet | null
   readonly summary: Readonly<Record<string, unknown>>
 }
 

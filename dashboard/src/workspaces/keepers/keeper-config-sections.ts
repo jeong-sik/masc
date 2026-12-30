@@ -8,14 +8,14 @@ import {
   type ConfigReloadScope,
 } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { configChoiceWord, configFieldChoiceWord } from '../../lib/config-choice-words'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { openScreenLabel } from '../../routes/screen-name'
 import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
 import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SCREEN_FOR_ALL, SETTING_FOR_ALL } from './keeper-config-copy'
-import { changedKeeperField, choiceFits, isDockerLimit, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
+import { changedKeeperField, choiceFits, isDockerLimit, keeperChoiceWord, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
 import { APPROVAL_WORDS } from './keeper-tool-approval-modes'
 import './keeper-config-sections.css'
 
@@ -75,6 +75,7 @@ function renderFieldEditor(
   setDraft: (next: KeeperFieldDraft) => void,
   /** Whether a choice of a list goes with what else is chosen. */
   fits: (choice: string) => boolean,
+  wordOf: (choice: string) => string,
 ) {
   const value = keeperValue(field, draft)
   const currentText = value ?? ''
@@ -111,7 +112,7 @@ function renderFieldEditor(
           ${currentText !== '' && !choices.includes(currentText) && html`
             <option disabled value=${currentText}>${configChoiceWord(field.full_key, currentText)} · ${resolveCopy({ ko: '목록에 없음', en: 'Unavailable' })}</option>
           `}
-          ${choices.map((v) => html`<option key=${v} value=${v}>${configFieldChoiceWord(field, v)}</option>`)}
+          ${choices.map((v) => html`<option key=${v} value=${v}>${wordOf(v)}</option>`)}
         </select>
       `
     }
@@ -282,7 +283,9 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
           `}
         </div>
         ${field.writable
-          ? renderFieldEditor(field, draft, control, edit, (choice) => choiceFits(field, choice, allFields, drafts))
+          ? renderFieldEditor(field, draft, control, edit,
+              (choice) => choiceFits(field, choice, allFields, drafts),
+              (choice) => keeperChoiceWord(field, choice, allFields, drafts))
           : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
       </div>
     `

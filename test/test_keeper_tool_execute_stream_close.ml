@@ -303,7 +303,7 @@ let with_completed_execute ?(observe = fun ~base_path:_ _ -> ()) ~lane ~stdout c
       Keeper_tool_execute_runtime.For_testing.dispatch_override :=
         Some (fun () ->
           Ok
-            { Masc_exec.Exec_dispatch.status = Unix.WEXITED 0
+            { Masc_exec.Exec_dispatch.status = Masc_exec.Exec_dispatch.Target_status (Unix.WEXITED 0)
             ; stdout
             ; stderr = ""
             ; output_files = None

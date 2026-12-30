@@ -83,7 +83,12 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
     let pending = match AQ.pending_count_for_keeper_in_workspace ~base_path ~keeper_name:"docker-probe" with
       | Ok count -> count | Error _ -> fail "approval store unavailable" in
     check int (label ^ ": no Judge request") 0 pending;
-    let status = match result.status with Unix.WEXITED code -> `Int code | _ -> `Null in
+    let status =
+      match Masc_exec.Exec_dispatch.command_status result.status with
+      | Ok (Unix.WEXITED code) -> `Int code
+      | Ok (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> `Null
+      | Error reason -> fail reason
+    in
     rows := `Assoc ["scenario", `String label; "argv", `List (List.map (fun a -> `String a) argv);
       "payload_dispatches", `Int !dispatches; "pending_judgements", `Int pending;
       "exit_code", status; "stdout", `String result.stdout; "stderr", `String result.stderr;
@@ -99,7 +104,7 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
   let pwd = execute "guest_path_preserved" ["/bin/pwd"] in
   check string "Docker output remains a guest path" (workdir ^ "\n") pwd.stdout;
   let compiled = execute "file_compile_write_denied" ["/usr/bin/file"; "-C"; "-m"; "probe.magic"] in
-  check bool "file compile was denied" true (compiled.status <> Unix.WEXITED 0);
+  check bool "file compile was denied" true (Masc_exec.Exec_dispatch.command_status compiled.status <> Ok (Unix.WEXITED 0));
   let fsmonitor = execute "fsmonitor_write_denied" ["/usr/bin/git"; "status"; "--porcelain"] in
   check bool "repository helper actually ran" true
     (String_util.contains_substring fsmonitor.stderr "MASC_FSMONITOR_PROBE");

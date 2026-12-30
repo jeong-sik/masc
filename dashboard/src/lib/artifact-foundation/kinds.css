@@ -1,6 +1,6 @@
 /* Three kinds of page beside the report: a paper, a sheet and a course.
-   A rule for a bare element inside one stays in :where(), so it wins over
-   elements.css only and every other primitive keeps its own look. */
+   A rule for a bare element inside one keeps its page in :where(), so it wins
+   over elements.css only and every other primitive keeps its own look. */
 
 /* ── Paper: a document that is read from top to bottom, printed or signed ── */
 /* 794px is the width of A4 at 96 pixels an inch. */
@@ -28,16 +28,16 @@
 
 .masc-paper-head > h1 + * { margin-block-start: 14px; }
 
-:where(.masc-paper h2) {
+:where(.masc-paper) h2 {
   margin: 2em 0 0.7em;
   padding-block-end: 6px;
   border-bottom: 1px solid var(--line-2);
   font-size: 1.2rem;
 }
 
-:where(.masc-paper h3) { margin: 1.6em 0 0.5em; }
+:where(.masc-paper) h3 { margin: 1.6em 0 0.5em; }
 
-:where(.masc-paper table) {
+:where(.masc-paper) table {
   background: transparent;
   border: 0;
   border-block: 2px solid var(--fg-2);
@@ -45,7 +45,7 @@
 }
 
 :where(.masc-paper) :where(th, td):not(:last-child) { border-right: 0; }
-:where(.masc-paper tbody tr:nth-child(even) td) { background: transparent; }
+:where(.masc-paper tbody tr:nth-child(even)) td { background: transparent; }
 
 .masc-paper .masc-kv {
   padding: 0;
@@ -100,7 +100,7 @@
   border: 1px solid var(--line-2);
 }
 
-:where(.masc-sheet table) {
+:where(.masc-sheet) table {
   /* As wide as its words, up to the width of a cell; the frame scrolls. */
   width: max-content;
   min-width: 100%;
@@ -120,7 +120,7 @@
   overflow-wrap: normal;
 }
 
-:where(.masc-sheet caption) {
+:where(.masc-sheet) caption {
   padding: 8px 10px;
   color: var(--fg-2);
   font-weight: 600;
@@ -139,13 +139,13 @@
   z-index: 2;
 }
 
-:where(.masc-sheet thead th) {
+:where(.masc-sheet thead) th {
   background: var(--bg-3);
   font-size: 12.5px;
   white-space: nowrap;
 }
 
-:where(.masc-sheet tfoot) :where(th, td) {
+:where(.masc-sheet tfoot) :is(th, td) {
   background: var(--bg-3);
   border-top: 2px solid var(--line-3);
   border-bottom: 0;
@@ -160,7 +160,7 @@
   z-index: 1;
 }
 
-:where(.masc-sheet tbody th) {
+:where(.masc-sheet tbody) th {
   background: var(--bg-2);
   font-weight: 600;
   white-space: nowrap;
@@ -175,10 +175,10 @@
 /* A bar behind the number of a cell: <td class="masc-num masc-fill" style="--fill:42%">. */
 .masc-fill { background: linear-gradient(to right, var(--info-soft) var(--fill, 0%), transparent 0); }
 
-td[data-tone="ok"] { background-color: var(--ok-soft); color: var(--ok-fg); }
-td[data-tone="warn"] { background-color: var(--warn-soft); color: var(--warn-fg); }
-td[data-tone="err"] { background-color: var(--err-soft); color: var(--err-fg); }
-td[data-tone="info"] { background-color: var(--info-soft); color: var(--info-fg); }
+:where(.masc-sheet) td[data-tone="ok"] { background-color: var(--ok-soft); color: var(--ok-fg); }
+:where(.masc-sheet) td[data-tone="warn"] { background-color: var(--warn-soft); color: var(--warn-fg); }
+:where(.masc-sheet) td[data-tone="err"] { background-color: var(--err-soft); color: var(--err-fg); }
+:where(.masc-sheet) td[data-tone="info"] { background-color: var(--info-soft); color: var(--info-fg); }
 
 /* Tabs without a script: input, its label, its .masc-tab, then the next three.
    The input keeps its place beside the label at no size. Moved off the page it
@@ -208,10 +208,15 @@ td[data-tone="info"] { background-color: var(--info-soft); color: var(--info-fg)
   cursor: pointer;
 }
 
-.masc-tabs > input:checked + label {
-  background: var(--bg-1);
-  color: var(--fg-1);
-  box-shadow: inset 0 2px 0 var(--brass-1);
+/* Printed, every tab is open and none of them is the chosen one. */
+@media screen {
+  .masc-tabs > input:checked + label {
+    background: var(--bg-1);
+    color: var(--fg-1);
+    box-shadow: inset 0 2px 0 var(--brass-1);
+  }
+
+  .masc-tabs[data-side="bottom"] > input:checked + label { box-shadow: inset 0 -2px 0 var(--brass-1); }
 }
 
 .masc-tabs > input:focus-visible + label {
@@ -228,7 +233,6 @@ td[data-tone="info"] { background-color: var(--info-soft); color: var(--info-fg)
 
 .masc-tabs > input:checked + label + .masc-tab { display: block; }
 .masc-tabs[data-side="bottom"] > :is(input, label) { order: 2; }
-.masc-tabs[data-side="bottom"] > input:checked + label { box-shadow: inset 0 -2px 0 var(--brass-1); }
 
 /* ── Course: a lesson that is studied ── */
 .masc-course {
@@ -431,7 +435,7 @@ td[data-tone="info"] { background-color: var(--info-soft); color: var(--info-fg)
   .masc-sheet tfoot { display: table-row-group; }
   .masc-tabs { display: block; }
   .masc-tabs > input { display: none; }
-  .masc-tabs > label { display: block; margin-block: 16px 6px; padding: 0; border: 0; background: none; box-shadow: none; }
+  .masc-tabs > label { display: block; margin-block: 16px 6px; padding: 0; border: 0; background: none; }
   .masc-tab, .masc-quiz > [data-answer] { display: block; }
   .masc-quiz, .masc-term, .masc-steps > li { break-inside: avoid; }
 }

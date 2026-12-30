@@ -22,7 +22,7 @@
 - 크기를 한눈에 보일 열에는 `class="masc-num masc-fill" style="--fill:57%"` 로 숫자 뒤에 막대를 깐다. 한 표에 한두 열만 쓴다.
 - 판정 칸에는 `data-tone="ok|warn|err|info"` 를 준다. 색만으로 말하지 않고 `부족` 처럼 글자로도 적는다.
 - 표마다 `<caption>` 을 쓴다. 내보낸 엑셀에서 시트 이름이 된다. 합계는 `<tfoot>` 에 쓴다.
-- 시트가 여럿이면 `.masc-tabs` 를 쓴다. `<input type="radio">`, `<label for>`, `.masc-tab` 이 한 묶음이고, 묶음을 차례로 늘어놓는다. 한 탭 묶음의 `name` 은 같게, `id` 는 문서 안에서 모두 다르게 쓴다. `data-side="bottom"` 이면 탭이 아래에 온다. 인쇄와 내보낸 파일에는 모든 탭이 들어간다.
+- 시트가 여럿이면 `.masc-tabs` 를 쓴다. `<input type="radio">`, `<label for>`, `.masc-tab` 이 한 묶음이고, 묶음을 차례로 늘어놓는다. `name` 은 한 `.masc-tabs` 안에서 같게, 다른 `.masc-tabs` 와는 다르게 쓴다. 두 곳이 같은 `name` 을 쓰면 한쪽을 누를 때 다른 쪽 내용이 사라진다. `id` 는 문서 안에서 모두 다르게 쓴다. `data-side="bottom"` 이면 탭이 아래에 온다. 인쇄와 내보낸 파일에는 모든 탭이 들어간다.
 
 ## 예시: 문서지
 

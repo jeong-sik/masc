@@ -69,6 +69,7 @@ type options =
   ; body_timeout_s : float option
   ; call_timeout_s : float option
   ; admission_timeout_s : float option
+  ; count_dispatch : Llm_provider.Count_tokens_sync.dispatch option
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
   ; hooks : Hooks.hooks
   ; tracer : Tracing.t
@@ -133,6 +134,7 @@ let default_options =
   ; body_timeout_s = None
   ; call_timeout_s = None
   ; admission_timeout_s = None
+  ; count_dispatch = None
   ; permit_wait = None
   ; hooks = Hooks.empty
   ; tracer = Tracing.null

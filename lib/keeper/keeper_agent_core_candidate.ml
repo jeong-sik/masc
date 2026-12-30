@@ -65,108 +65,10 @@ type finished =
   ; answered_by : Runtime_instance.t
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; returned_at : float option
   ; composed : Keeper_composed_request.t
   }
-
-(* Whether any request of this attempt reached a provider. The pre-dispatch
-   serialization observer fires just before a request leaves, after the
-   pipeline's own checks, so when it never fired no provider saw the attempt.
-   The shape then only says who refused it: the pipeline's route stage refuses
-   a request it will not send with [Attempt_rejected] (no output ceiling, an
-   invalid prepared request), [InputCapacity] (a serving constraint it can
-   judge locally), [ContextOverflow] (a window it counted locally) or
-   [InvalidConfig] (no or an invalid declared context limit), and the media
-   store refuses one whose history media it cannot read or keep ([Media]: a
-   local store, so no provider saw it). A provider gives
-   the same capacity shapes only after a request went out, so they pair with a
-   fired observer. Any other error with no request out, such as a failed
-   token-count round trip, may have reached the provider and stays dispatched.
-   One attempt can send several requests, so a refusal after an earlier one
-   went out is dispatched too. *)
-let dispatch_of_result ~request_serialized result =
-  match request_serialized, result with
-  | ( false
-    , Error
-        ( Agent_core.Error.Api
-            ( Llm_provider.Retry.InvalidRequest
-                { reason = Llm_provider.Retry.Attempt_rejected; _ }
-            | Llm_provider.Retry.InputCapacity _
-            | Llm_provider.Retry.ContextOverflow _ )
-        | Agent_core.Error.Config (Agent_core.Error.InvalidConfig _)
-        | Agent_core.Error.Media _ ) ) ->
-    Keeper_attempt_dispatch.Rejected_before_dispatch
-  | ( (true | false)
-    , ( Ok _
-      | Error
-          (Agent_core.Error.Api
-             ( Llm_provider.Retry.RateLimited _
-             | Llm_provider.Retry.Overloaded _
-             | Llm_provider.Retry.ServerError _
-             | Llm_provider.Retry.AuthError _
-             | Llm_provider.Retry.AuthorizationError _
-             | Llm_provider.Retry.PaymentRequired _
-             | Llm_provider.Retry.NotFound _
-             | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _
-             | Llm_provider.Retry.Timeout _ )) ) )
-  | ( true
-    , Error
-        (Agent_core.Error.Api
-           ( Llm_provider.Retry.InvalidRequest _
-           | Llm_provider.Retry.InputCapacity _
-           | Llm_provider.Retry.ContextOverflow _ )) )
-  | ( false
-    , Error
-        (Agent_core.Error.Api
-           (Llm_provider.Retry.InvalidRequest
-              { reason =
-                  ( Llm_provider.Retry.Json_parse_error
-                  | Llm_provider.Retry.Request_body_refused_by_provider _
-                  | Llm_provider.Retry.Refusal_body_not_received
-                  | Llm_provider.Retry.Unknown_invalid_request
-                  | Llm_provider.Retry.Unclassified_status _ )
-              ; _
-              })) )
-  | ((true | false), Error (Agent_core.Error.Provider _))
-  | ((true | false), Error (Agent_core.Error.Agent _))
-  | ((true | false), Error (Agent_core.Error.Mcp _))
-  | ( (true | false)
-    , Error
-        (Agent_core.Error.Config
-           ( Agent_core.Error.MissingEnvVar _
-           | Agent_core.Error.UnsupportedProvider _
-           | Agent_core.Error.CredentialUnavailable _
-           | Agent_core.Error.SensitiveValueInConfig _ )) )
-  | (true, Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig _)))
-  | ((true | false), Error (Agent_core.Error.Serialization _))
-  | ((true | false), Error (Agent_core.Error.Io _))
-  | ((true | false), Error (Agent_core.Error.Orchestration _))
-  | (true, Error (Agent_core.Error.Media _))
-  | ((true | false), Error (Agent_core.Error.Internal _))
-  | ((true | false), Error (Agent_core.Error.Internal_carried _)) -> Keeper_attempt_dispatch.Dispatched
-
-(* The provider saw the probe. The native turn never began, so it has no
-   execution journal to read. A wait learned by another attempt during the
-   probe rejects this attempt before dispatching the turn. *)
-let probe_dispatch error =
-  match Keeper_internal_error.carried_masc_internal_error error with
-  | Some (Keeper_internal_error.Provider_paths_waiting _) ->
-    Keeper_attempt_dispatch.Rejected_before_dispatch
-  | Some
-      ( Accept_rejected _
-      | Internal_unhandled_exception _
-      | Internal_bridge_exception _
-      | Incomplete_tool_transcript _
-      | Terminal_effect_failed _
-      | Provider_attempt_effect_fenced _
-      | Tool_correction_lost _
-      | Host_stopped_turn _
-      | Runtime_connection_closed _
-      | Receipt_persistence_failed _
-      | Gate_replay_repair_required _ )
-  | None -> Keeper_attempt_dispatch.Dispatched
-;;
 
 let live_progress ~base_path ~keeper_name () =
   try
@@ -201,7 +103,7 @@ let refused_before_dispatch (candidate : candidate) error =
   ; answered_by = candidate.runtime
   ; checkpoint_after = None
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
-  ; dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+  ; contact = Keeper_attempt_dispatch.Local
   ; returned_at = None
   ; composed = Keeper_composed_request.Not_composed
   }
@@ -215,7 +117,7 @@ let refuse turn candidate error =
 (* What one attempt learns while its requests go out. *)
 type progress =
   { returned_at : float option ref
-  ; mutable request_serialized : bool
+  ; native_dispatch : Keeper_attempt_dispatch.Native.t
   ; mutable composed : Keeper_composed_request.t
   }
 
@@ -327,17 +229,12 @@ let context turn (candidate : candidate) progress ~provider_config ~retry (input
   ; model_retry_failover = model_retry_failover turn retry
   ; on_model_retry_attempt = (fun () -> Keeper_model_retry.started retry)
   ; native_retired_history_cut = None
+  ; native_dispatch = progress.native_dispatch
   ; provider_returned_at = progress.returned_at
   ; on_request_evidence = candidate.on_request_evidence
   ; on_event = candidate.on_event
   ; effect_reading = (fun () -> Effect_cell.read candidate.effect_cell)
-  ; on_request_wire_observation =
-      Some
-        (fun ~runtime_id ~body_bytes ~serialized ~projected_messages ->
-          progress.request_serialized <- true;
-          Option.iter
-            (fun observe -> observe ~runtime_id ~body_bytes ~serialized ~projected_messages)
-            turn.on_request_wire_observation)
+  ; on_request_wire_observation = turn.on_request_wire_observation
   ; on_reply_request =
       Option.map
         (fun observe ~node_id ~provider_turn ~wire ->
@@ -408,7 +305,7 @@ let send turn (candidate : candidate) progress ~sealed ~retry provider_config =
     ; answered_by = Keeper_model_retry.answered_by retry
     ; checkpoint_after
     ; effect_disposition = Effect_cell.read candidate.effect_cell
-    ; dispatch = dispatch_of_result ~request_serialized:progress.request_serialized result
+    ; contact = Keeper_attempt_dispatch.Native.contact progress.native_dispatch
     ; returned_at = !(progress.returned_at)
     ; composed = progress.composed
     }
@@ -443,7 +340,7 @@ let skipped turn (candidate : candidate) progress error =
     (fun observe -> observe Request_observation.Not_dispatched)
     candidate.on_request_evidence;
   { (refused_before_dispatch candidate error) with
-    dispatch = probe_dispatch error
+    contact = Keeper_attempt_dispatch.Scope_probe
   ; returned_at = !(progress.returned_at)
   ; composed = Keeper_composed_request.Scope_probe_only
   }
@@ -462,7 +359,7 @@ let run sealed turn (candidate : candidate) =
   | Ok provider_config ->
     let progress =
       { returned_at = ref None
-      ; request_serialized = false
+      ; native_dispatch = Keeper_attempt_dispatch.Native.create ()
       ; composed = Keeper_composed_request.Not_composed
       }
     in

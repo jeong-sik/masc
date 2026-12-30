@@ -86,6 +86,7 @@ type options = Agent_types.options =
   ; body_timeout_s : float option
   ; call_timeout_s : float option
   ; admission_timeout_s : float option
+  ; count_dispatch : Llm_provider.Count_tokens_sync.dispatch option
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
   ; hooks : Hooks.hooks
   ; tracer : Tracing.t

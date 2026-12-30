@@ -60,8 +60,17 @@ type completion_request_error =
     dispatch and Agent admission routing. *)
 val supports_completion_request_measurement : Provider_config.t -> bool
 
+type dispatch
+(** A caller-owned, monotone record of one or more native count POSTs.
+    Set after connection and final admission, just before the HTTP call.
+    Independent of serialization, result, retries and completion transport. *)
+
+val create_dispatch : unit -> dispatch
+val was_dispatched : dispatch -> bool
+
 val measure_completion_request
-  :  ?connection_cache:Http_connection.cache
+  :  ?count_dispatch:dispatch
+  -> ?connection_cache:Http_connection.cache
   -> ?clock:_ Eio.Time.clock
   -> ?timeout_s:float
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t

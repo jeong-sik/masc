@@ -24,7 +24,9 @@ type failure =
     (** The attempt's error, or the spent quota that a usage read confirmed
         behind a 403. *)
   ; route : Keeper_runtime_failure_route.route
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; input_dispatch : Keeper_attempt_dispatch.t
+      (** A count or scope probe can be attributed to its provider in the
+          failure report without having sent the turn for generation. *)
   ; release_at : float option
     (** When this response's rest ends, a local fallback included. *)
   ; check_wait : float option
@@ -44,8 +46,7 @@ val settle_failure
   -> read_usage:(unit -> unit)
   -> report:(dispatch:Keeper_attempt_dispatch.t -> Agent_core.Error.t -> unit)
   -> is_last:bool
-  -> composed:Keeper_composed_request.t
-  -> dispatch:Keeper_attempt_dispatch.t
+  -> contact:Keeper_attempt_dispatch.contact
   -> observed_at:float
   -> quota_reset_at:float option
   -> Agent_core.Error.t

@@ -103,6 +103,7 @@ type config = Runtime_agent_context.config = {
   body_timeout_s : float option;
   call_timeout_s : float option;
   admission_timeout_s : float option;
+  count_dispatch : Llm_provider.Count_tokens_sync.dispatch option;
   permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option;
   max_tokens : int option;
   temperature : float option;
@@ -215,6 +216,10 @@ val execution_capture :
   ?keeper_name:string -> ?turn_id:int -> ?sample_turn:Runtime_observation.sample_turn ->
   config -> execution_capture
 (** A fresh capture bound to [config]'s runtime identity. Use one per run. *)
+
+val invoked_transport : execution_capture -> bool
+(** True once the run has opened a generation transport attempt. This also
+    covers interrupted requests. Input measurement has a separate dispatch. *)
 
 val execution_progress : execution_capture -> string * int
 (** The capture's observation ID and number of transport attempts opened. *)

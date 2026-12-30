@@ -55,7 +55,7 @@ type attempted =
   { result : (named_run_result, Agent_core.Error.t) result
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; composed : Keeper_composed_request.t
   ; returned_at : float option
   ; quota_reset_at : float option
@@ -66,7 +66,7 @@ let refused_before_dispatch error =
   { result = Error error
   ; checkpoint_after = None
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
-  ; dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+  ; contact = Keeper_attempt_dispatch.Local
   ; composed = Keeper_composed_request.Not_composed
   ; returned_at = None
   ; quota_reset_at = None
@@ -102,7 +102,7 @@ let observe_native_attempt
   let { result
       ; checkpoint_after
       ; effect_disposition
-      ; dispatch
+      ; contact
       ; composed
       ; returned_at
       ; quota_reset_at
@@ -119,7 +119,7 @@ let observe_native_attempt
         Some (Runtime_execution.checkpoint_owner runtime.Runtime_instance.execution)
       | Keeper_lane_walk.Missing_runtime _ -> None in
     observe (Keeper_direct_native_continuation.unreported_request_evidence
-      ~binding ~dispatch ~checkpoint_owner)) on_request_evidence;
+      ~binding ~dispatch:(Keeper_attempt_dispatch.turn contact) ~checkpoint_owner)) on_request_evidence;
   (* Only a failure asks what the attempt left behind: the next step rests on
      it, and the answer can take a read of the whole history. *)
   let effect_disposition = match result, binding, effect_disposition with
@@ -132,7 +132,7 @@ let observe_native_attempt
   { Keeper_lane_walk.result
   ; checkpoint_after
   ; effect_disposition
-  ; dispatch
+  ; contact
   ; composed
   ; observed_at
   ; quota_reset_at
@@ -732,7 +732,7 @@ let run_named
               ~lane_attempt_index:idx finished.result
         ; checkpoint_after = None
         ; effect_disposition = finished.effect_disposition
-        ; dispatch = finished.dispatch
+        ; contact = Keeper_attempt_dispatch.of_turn finished.dispatch
         ; composed = Keeper_composed_request.Not_composed
         ; returned_at = Some finished.returned_at
         ; quota_reset_at = finished.quota_reset_at
@@ -760,7 +760,7 @@ let run_named
             selected_runtime_result finished.answered_by ~lane_attempt_index:idx finished.result
         ; checkpoint_after = finished.checkpoint_after
         ; effect_disposition = finished.effect_disposition
-        ; dispatch = finished.dispatch
+        ; contact = finished.contact
         ; composed = finished.composed
         ; returned_at = finished.returned_at
         ; quota_reset_at = None

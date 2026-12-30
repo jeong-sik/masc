@@ -234,6 +234,8 @@ val run_named :
 
     [attempt_continuation] supplies the request owner's explicit disposition
     at the existing retry-admission point after each concrete attempt failure.
+    Its [dispatch] is for this turn's generation or client prompt. A scope
+    probe or input-count call alone has not sent that turn.
     [Original_must_resolve] prevents a new candidate or deferred suffix even
     when the error is transient and no effect-capable tool was observed.
     Existing callers default to [Next_may_dispatch].
@@ -245,8 +247,9 @@ val run_named :
     [on_runtime_attempt_error] observes every typed candidate failure after
     its runtime manifest row and provider-rest evidence are recorded, before
     the next candidate runs, with [dispatch] saying whether the
-    candidate's provider or client was invoked or the walk refused the
-    candidate first. It does not change candidate selection or the final
+    candidate's provider or client was invoked, including a remote input
+    count or scope probe. The walk tracks generation separately when deciding
+    whether the turn itself was sent. It does not change candidate selection or the final
     error; verifier callers use it to learn whether an attempt on the one
     runtime a [Tool_verdict] turn dispatches failed retryably.
 

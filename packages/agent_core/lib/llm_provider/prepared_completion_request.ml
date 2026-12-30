@@ -110,10 +110,11 @@ let transport_failure error =
   Error (Count_tokens_sync.Input_count_failed (Input_token_count.Transport error))
 ;;
 
-let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wait ~net prepared =
+let measure_prepared ?connection_cache ?clock ?timeout_s ~next_stage ?permit_wait ?count_dispatch ~net prepared =
   let config = prepared.request.Llm_transport.config in
   let count () =
     Count_tokens_sync.measure_completion_request
+      ?count_dispatch
       ?connection_cache
       ?clock
       ?timeout_s
@@ -298,6 +299,7 @@ let measure
       ?timeout_s
       ~next_stage
       ?permit_wait
+      ?count_dispatch
       ~net
       (serialized : serialized)
   =
@@ -320,6 +322,7 @@ let measure
        ?timeout_s
        ~next_stage
        ?permit_wait
+       ?count_dispatch
        ~net
        prepared)
 ;;

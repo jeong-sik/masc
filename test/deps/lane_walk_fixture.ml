@@ -50,11 +50,17 @@ let walk
           let result, checkpoint_after, effect_disposition, dispatch =
             run_attempt ~idx ~runtime_id candidate
           in
+          let composed = composed_request_of ~attempt:idx in
+          let contact =
+            match composed with
+            | Masc.Keeper_composed_request.Scope_probe_only -> Masc.Keeper_attempt_dispatch.Scope_probe
+            | Not_composed | Composed _ -> Masc.Keeper_attempt_dispatch.of_turn dispatch
+          in
           { Walk.result
           ; checkpoint_after
           ; effect_disposition
-          ; dispatch
-          ; composed = composed_request_of ~attempt:idx
+          ; contact
+          ; composed
           ; observed_at = Unix.gettimeofday ()
           ; quota_reset_at = None
           })

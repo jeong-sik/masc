@@ -66,7 +66,7 @@ type 'value attempted =
   { result : ('value, Agent_core.Error.t) result
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; composed : Keeper_composed_request.t
   ; observed_at : float
   ; quota_reset_at : float option
@@ -93,6 +93,7 @@ type ('candidate, 'value) t =
       dispatch:Keeper_attempt_dispatch.t
       -> Agent_core.Error.t
       -> Runtime_attempt_dispatch.continuation
+        (** Reads the turn input dispatch. A remote check alone has not sent the turn. *)
   ; allow_retry : runtime_id:string -> attempt:int -> Agent_core.Error.t -> bool
   ; tool_results_saved : unit -> bool
     (** Whether the attempt that just failed saved tool results. *)

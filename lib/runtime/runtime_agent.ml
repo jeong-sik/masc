@@ -78,6 +78,7 @@ type config =
   body_timeout_s : float option;
   call_timeout_s : float option;
   admission_timeout_s : float option;
+  count_dispatch : Llm_provider.Count_tokens_sync.dispatch option;
   permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option;
   max_tokens : int option;
   temperature : float option;
@@ -205,6 +206,7 @@ let execution_capture ?keeper_name ?turn_id ?sample_turn (config : config) =
   Runtime_observation.create_attempt_capture
     ~runtime_id:(runtime_id_of_config config) ?keeper_name ?turn_id ?sample_turn ()
 
+let invoked_transport = Runtime_observation.capture_has_attempts
 let execution_progress = Runtime_observation.capture_progress
 let sample_http_counts = Runtime_observation.sample_http_counts
 

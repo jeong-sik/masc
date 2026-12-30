@@ -331,13 +331,21 @@ let test_anthropic_synthesizes_type_for_combinator_only_schema () =
 ;;
 
 let test_transport_success () =
+  let count_dispatch = Count_tokens_sync.create_dispatch () in
   let result, (path, headers, body) =
     with_mock ~status:`OK ~response:{|{"input_tokens":321}|}
     @@ fun ~sw:_ ~net ~base_url ->
-    Count_tokens_sync.measure_completion_request
-      ~net
-      (completion_request (config base_url))
+    let count () =
+      Count_tokens_sync.measure_completion_request
+        ~count_dispatch ~net (completion_request (config base_url))
+    in
+    let denied = Http_client.with_post_guard (fun () -> Error "local refusal") count in
+    check bool "the guard denied the first count" true (Result.is_error denied);
+    check bool "a local refusal after serialization has no count dispatch" false
+      (Count_tokens_sync.was_dispatched count_dispatch);
+    count ()
   in
+  check bool "the admitted count entered HTTP" true (Count_tokens_sync.was_dispatched count_dispatch);
   (match result with
    | Ok measurement ->
      let count = measurement.input_count in
@@ -397,6 +405,7 @@ let gemini_body_or_fail config =
 ;;
 
 let test_gemini_transport_success () =
+  let count_dispatch = Count_tokens_sync.create_dispatch () in
   ignore (gemini_body_or_fail (gemini_config "https://generativelanguage.googleapis.com/v1beta"));
   let result, (path, headers, body) =
     with_mock ~status:`OK ~response:{|{"totalTokens":91}|}
@@ -411,7 +420,7 @@ let test_gemini_transport_success () =
        dispatch would otherwise leave the mock waiting for a request. *)
     match
       Count_tokens_sync.measure_completion_request
-        ~net
+        ~net ~count_dispatch
         { (completion_request config) with messages = gemini_messages }
     with
     | Ok _ as ok -> ok
@@ -425,6 +434,7 @@ let test_gemini_transport_success () =
   in
   (match result with
    | Ok measurement ->
+     check bool "Gemini records its own POST" true (Count_tokens_sync.was_dispatched count_dispatch);
      check int "Gemini input tokens" 91 measurement.input_count.input_tokens;
      check
        bool
@@ -514,13 +524,15 @@ let test_kimi_transport_success () =
 ;;
 
 let test_transport_error () =
+  let count_dispatch = Count_tokens_sync.create_dispatch () in
   let result, _captured =
     with_mock ~status:`Too_many_requests ~response:"rate limited"
     @@ fun ~sw:_ ~net ~base_url ->
-    Count_tokens_sync.measure_completion_request
+    Count_tokens_sync.measure_completion_request ~count_dispatch
       ~net
       (completion_request (config base_url))
   in
+  check bool "an HTTP rejection still had a count POST" true (Count_tokens_sync.was_dispatched count_dispatch);
   match result with
   | Error
       (Count_tokens_sync.Input_count_failed
@@ -531,17 +543,19 @@ let test_transport_error () =
 ;;
 
 let test_unsupported () =
+  let count_dispatch = Count_tokens_sync.create_dispatch () in
   Eio_main.run
   @@ fun env ->
   match
-    Count_tokens_sync.measure_completion_request
+    Count_tokens_sync.measure_completion_request ~count_dispatch
       ~net:(Eio.Stdenv.net env)
       (completion_request (config ~kind:Provider_config.OpenAI_compat "not a URL"))
   with
   | Error
       (Count_tokens_sync.Input_count_failed
          (Count.Unsupported { protocol = Count.Anthropic_messages_count_tokens; model_id }))
-    -> check string "model id" "input-count-fixture" model_id
+    -> check bool "unsupported locally" false (Count_tokens_sync.was_dispatched count_dispatch);
+       check string "model id" "input-count-fixture" model_id
   | Ok _ | Error _ -> fail "expected typed Unsupported before transport"
 ;;
 

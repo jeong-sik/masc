@@ -126,7 +126,7 @@ type 'value attempted =
   { result : ('value, Agent_core.Error.t) result
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; contact : Keeper_attempt_dispatch.contact
   ; composed : Keeper_composed_request.t
   ; observed_at : float
   ; quota_reset_at : float option
@@ -319,7 +319,7 @@ let fenced_error ~runtime_id ~effect_disposition ~reject_count error =
    error if the walk ends on it, and [progress] already counts it. *)
 type failed =
   { path : Keeper_walk_deferral.failed_path
-  ; dispatch : Keeper_attempt_dispatch.t
+  ; input_dispatch : Keeper_attempt_dispatch.t
   ; check_wait : float option
   ; terminal : lane_terminal_error
   ; progress : progress
@@ -334,8 +334,7 @@ let settle walk progress ~idx called error =
       ~read_usage:(fun () -> walk.read_usage_after_account_refusal candidate)
       ~report:(walk.on_attempt_error ~runtime_id:attempt.runtime_id ~attempt:idx)
       ~is_last:(List.is_empty rest)
-      ~composed:answer.composed
-      ~dispatch:answer.dispatch
+      ~contact:answer.contact
       ~observed_at:answer.observed_at
       ~quota_reset_at:answer.quota_reset_at
       error
@@ -370,10 +369,7 @@ let settle walk progress ~idx called error =
     }
   in
   let turn_went_out =
-    match failure.dispatch, answer.composed with
-    | Keeper_attempt_dispatch.Dispatched, (Composed _ | Not_composed) -> true
-    | Keeper_attempt_dispatch.Dispatched, Scope_probe_only
-    | Rejected_before_dispatch, (Composed _ | Scope_probe_only | Not_composed) -> false
+    failure.input_dispatch = Keeper_attempt_dispatch.Dispatched
   in
   let turn_dispatch =
     match failure.check_wait with
@@ -418,7 +414,7 @@ let settle walk progress ~idx called error =
       :: progress.checked_waits_rev
   in
   { path
-  ; dispatch = failure.dispatch
+  ; input_dispatch = failure.input_dispatch
   ; check_wait = failure.check_wait
   ; terminal
   ; progress =
@@ -600,7 +596,7 @@ let next_step walk (failed : failed) ~is_last ~settled_only_here ~left_behind ~c
          the walk still has its own eligibility. *)
       true
     | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
-      another_may_serve ~dispatch:failed.dispatch error
+      another_may_serve ~dispatch:failed.input_dispatch error
   in
   Runtime_walk_laws.next_step
     (is_untried walk)
@@ -651,7 +647,7 @@ let rec ask walk progress ~idx candidate rest =
         (Keeper_walk_standing.demoted walk.standing called.rest)
     in
     let settled_only_here =
-      match walk.attempt_continuation ~dispatch:failed.dispatch failed.path.error with
+      match walk.attempt_continuation ~dispatch:failed.input_dispatch failed.path.error with
       | Runtime_attempt_dispatch.Next_may_dispatch -> false
       | Original_must_resolve -> true
     in

@@ -69,6 +69,7 @@ let answered =
 type counting =
   | Per_byte
   | Full_after_first
+  | Full_from_start
 
 (* The provider counts at [count_path] as [counting] says and answers
    completions at [completion_path] with the next of [answers]. It refuses a
@@ -86,7 +87,7 @@ let start_provider ~sw ~net ~counting ~window answers =
       let input_tokens =
         match counting, !counted with
         | Per_byte, _ | Full_after_first, 0 -> String.length body
-        | Full_after_first, _ -> window
+        | (Full_from_start | Full_after_first), _ -> window
       in
       incr counted;
       respond `OK (Printf.sprintf {|{"input_tokens":%d}|} input_tokens))
@@ -145,6 +146,8 @@ let fixture_tool ~name ~content runs =
 type turn =
   { result : (Keeper_turn_driver.named_run_result, Agent_core.Error.t) result
   ; paths : string list (* every path the provider saw, in order *)
+  ; provider_contact : Keeper_attempt_dispatch.t list
+  ; turn_dispatch : Keeper_attempt_dispatch.t list
   ; counts : string list (* every request the provider counted, in order *)
   ; completions : string list (* every completion request, in order *)
   ; large_runs : int
@@ -161,7 +164,7 @@ type turn =
    [answers] are the provider's completions in order. [receipts] are
    retained results the run carries; [reader] offers the artifact reader;
    [counting] is how the provider counts. *)
-let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window ~large_bytes
+let with_turn ?post_guard ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window ~large_bytes
     ~answers (inspect : turn -> unit) =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -238,8 +241,14 @@ streaming = false
     ; fixture_tool ~name:small_tool ~content:(labelled small_label 64) small_runs ]
     @ (if reader then [ artifact_reader base_path ] else []) in
   let terminal = ref None in
-  let result = Keeper_turn_driver.run_named ~runtime_id:"main" ~keeper_name ~base_path
+  let provider_contact = ref [] and turn_dispatch = ref [] in
+  let run () = Keeper_turn_driver.run_named ~runtime_id:"main" ~keeper_name ~base_path
     ~on_runtime_lane_terminal_error:(fun error -> terminal := Some error)
+    ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch _ ->
+      provider_contact := dispatch :: !provider_contact)
+    ~attempt_continuation:(fun ~dispatch _ ->
+      turn_dispatch := dispatch :: !turn_dispatch;
+      Runtime_attempt_dispatch.Next_may_dispatch)
     ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
     ~goal:"Read both fixture results, then answer."
     ~input_source:(Keeper_request_source.Keeper_history {trace_id=session_id})
@@ -249,6 +258,11 @@ streaming = false
     ~accept:(fun (_ : Agent_core.Types.api_response) -> true)
     ~checkpoint_progress:progress ~checkpoint_sink:sink
     ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk ~sw ~net:env#net () in
+  let result =
+    match post_guard with
+    | Some guard -> Llm_provider.Http_client.with_post_guard guard run
+    | None -> run ()
+  in
   let seen = seen () in
   let bodies path =
     List.filter_map (fun (seen_path, body) ->
@@ -256,6 +270,8 @@ streaming = false
   inspect
     { result
     ; paths = List.map fst seen
+    ; provider_contact = !provider_contact
+    ; turn_dispatch = !turn_dispatch
     ; counts = bodies count_path
     ; completions = bodies completion_path
     ; large_runs = !large_runs
@@ -308,6 +324,32 @@ let test_a_request_after_the_checkpoint_narrows_in_the_same_run () =
     fail (Printf.sprintf "expected four counts and three completions, saw %d and %d"
       (List.length counts) (List.length completions))
 
+let test_local_count_refusal () =
+  let guards = ref 0 in
+  let deny () = incr guards; Error "fixture denied the count" in
+  with_turn ~post_guard:deny ~window:48_000 ~large_bytes:50_000
+    ~answers:[ answered ] @@ fun turn ->
+  check bool "admission ran on the prepared request" true (!guards > 0);
+  check bool "the refusal is visible" true (Result.is_error turn.result);
+  check (list string) "the provider received no POST" [] turn.paths;
+  let local = [ Keeper_attempt_dispatch.Rejected_before_dispatch ] in
+  check bool "no refusal blamed on the provider" true (turn.provider_contact = local);
+  check bool "no generation to reconcile" true (turn.turn_dispatch = local)
+
+let test_count_alone_cannot_dispatch_the_turn () =
+  with_turn ~counting:Full_from_start ~window:48_000 ~large_bytes:50_000
+    ~answers:[ answered ] @@ fun turn ->
+  check bool "the provider counted input" true (turn.counts <> []);
+  check (list string) "no request for a generated answer" [] turn.completions;
+  check bool "the count belongs to this provider" true
+    (turn.provider_contact = [ Keeper_attempt_dispatch.Dispatched ]);
+  check bool "the owner can see its turn was never sent" true
+    (turn.turn_dispatch = [ Keeper_attempt_dispatch.Rejected_before_dispatch ]);
+  check bool "the first count exceeds the window with its reservation" true
+    (match turn.result with
+     | Error (Agent_core.Error.Api (Agent_core.Retry.ContextOverflow _)) -> true
+     | Error _ | Ok _ -> false)
+
 (* With no reader and no retained results the carrier, the turn boundary,
    the demotion and this turn's start move nothing. The rungs after them
    narrow without a reader: the large result leaves as a head and tail
@@ -325,6 +367,8 @@ let test_a_turn_whose_candidates_run_out_ends_with_the_refusal () =
      fail ("the turn ended with another error: " ^ Agent_core.Error.to_string error)
    | Ok _ -> fail "a request no candidate fits was answered");
   check int "only the run's first request was sent" 1 (List.length turn.completions);
+  check bool "later counts cannot erase a prior generation" true
+    (turn.turn_dispatch = [ Keeper_attempt_dispatch.Dispatched ]);
   check int "the large tool ran once" 1 turn.large_runs;
   match turn.counts with
   | _first :: refused :: (_ :: _ as candidates) ->
@@ -418,6 +462,10 @@ let () = run "Keeper in-run narrowing"
   ["in-run narrowing",[
     test_case "a request after the checkpoint narrows in the same run" `Quick
       test_a_request_after_the_checkpoint_narrows_in_the_same_run;
+    test_case "local refusal after serialization leaves both transports untouched" `Quick
+      test_local_count_refusal;
+    test_case "a remote count alone leaves the turn unsent" `Quick
+      test_count_alone_cannot_dispatch_the_turn;
     test_case "a turn whose candidates run out ends with the refusal" `Quick
       test_a_turn_whose_candidates_run_out_ends_with_the_refusal;
     test_case "a refused second request is the size the failure names" `Quick

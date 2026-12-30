@@ -1748,67 +1748,26 @@ let test_exhausted_access_errors_rotate_and_deterministic_requests_remain_termin
     | Ok _ -> Alcotest.fail "exhausted lane unexpectedly succeeded") cases
 ;;
 
-(* The pipeline answers a request it refused to send with [Attempt_rejected].
-   Only when no request of the attempt was serialized for sending did no
-   provider see it; a refusal after an earlier request went out, and every
-   provider answer, stay dispatched. *)
-let test_a_pipeline_refusal_is_not_a_dispatched_attempt () =
-  let dispatch = Masc.Keeper_agent_core_candidate.dispatch_of_result in
-  let pipeline_refusal =
-    Agent_core.Error.Api
-      (Llm_provider.Retry.InvalidRequest
-         { message = "output reservation unknown"
-         ; reason = Llm_provider.Retry.Attempt_rejected
-         })
+let test_dispatch_tracks_contact_across_retries () =
+  let module Dispatch = Masc.Keeper_attempt_dispatch in
+  let native = Dispatch.Native.create () in
+  let check_native label expected =
+    let reached = Dispatch.Native.contact native in
+    Alcotest.check dispatch_disposition (label ^ " provider") expected (Dispatch.provider reached);
+    Alcotest.check dispatch_disposition (label ^ " generation") expected (Dispatch.turn reached)
   in
-  let provider_refusal =
-    Agent_core.Error.Api
-      (Llm_provider.Retry.InvalidRequest
-         { message = "bad parameter"
-         ; reason = Llm_provider.Retry.Unknown_invalid_request
-         })
-  in
-  Alcotest.check dispatch_disposition "refused before any request went out"
-    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (dispatch ~request_serialized:false (Error pipeline_refusal));
-  Alcotest.check dispatch_disposition "refused after an earlier request went out"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (dispatch ~request_serialized:true (Error pipeline_refusal));
-  Alcotest.check dispatch_disposition "a provider's refusal"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (dispatch ~request_serialized:true (Error provider_refusal));
-  Alcotest.check dispatch_disposition "a network failure after sending"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (dispatch ~request_serialized:true (Error (retryable_network_error "reset")));
-  let window_counted_locally =
-    Agent_core.Error.Api
-      (Llm_provider.Retry.ContextOverflow { message = "window"; limit = None })
-  in
-  Alcotest.check dispatch_disposition "a window the pipeline counted before sending"
-    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (dispatch ~request_serialized:false (Error window_counted_locally));
-  Alcotest.check dispatch_disposition "the same window refused by the provider"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (dispatch ~request_serialized:true (Error window_counted_locally));
-  Alcotest.check dispatch_disposition "no declared context limit"
-    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (dispatch ~request_serialized:false
-       (Error
-          (Agent_core.Error.Config
-             (Agent_core.Error.InvalidConfig { field = "max_context"; detail = "none" }))));
-  Alcotest.check dispatch_disposition "a transport failure with no request serialized"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (dispatch ~request_serialized:false (Error (retryable_network_error "count")));
-  let unreadable_media =
-    Agent_core.Error.Media
-      (Agent_core.History.Missing_bytes (Agent_core.History.stored_of_raw "absent"))
-  in
-  Alcotest.check dispatch_disposition "history media the store could not read"
-    Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-    (dispatch ~request_serialized:false (Error unreadable_media));
-  Alcotest.check dispatch_disposition "a media failure after a request went out"
-    Masc.Keeper_attempt_dispatch.Dispatched
-    (dispatch ~request_serialized:true (Error unreadable_media))
+  check_native "a new candidate" Dispatch.Rejected_before_dispatch;
+  Dispatch.Native.note_transport native;
+  check_native "an interrupted request" Dispatch.Dispatched;
+  Dispatch.Native.note_transport native;
+  check_native "later retries preserve the first entry" Dispatch.Dispatched;
+  List.iter
+    (fun preflight ->
+       Alcotest.check dispatch_disposition "a provider check is attributable"
+         Dispatch.Dispatched (Dispatch.provider preflight);
+       Alcotest.check dispatch_disposition "a provider check is not a generation"
+         Dispatch.Rejected_before_dispatch (Dispatch.turn preflight))
+    [ Dispatch.Input_count; Dispatch.Scope_probe ]
 ;;
 
 let suites =
@@ -1932,9 +1891,9 @@ let suites =
       ; Alcotest.test_case "access exhaustion rotates and deterministic requests remain terminal" `Quick
             test_exhausted_access_errors_rotate_and_deterministic_requests_remain_terminal
       ; Alcotest.test_case
-            "a pipeline refusal is not a dispatched attempt"
+            "transport entry survives retries and checks stay separate"
             `Quick
-            test_a_pipeline_refusal_is_not_a_dispatched_attempt
+            test_dispatch_tracks_contact_across_retries
       ; Alcotest.test_case
             "P1-2 attempt context tracks remaining untried candidates"
             `Quick

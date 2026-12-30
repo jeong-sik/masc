@@ -9,11 +9,30 @@
 
 type t = Runtime_attempt_dispatch.t =
   | Dispatched
-      (** The candidate's provider or client was invoked. The attempt error,
-          if any, is that candidate's answer. *)
+      (** The provider or client was invoked. This alone cannot establish
+          completion, acceptance or even a generation request. *)
   | Rejected_before_dispatch
       (** The walk refused the candidate without invoking it. The attempt
           error names the refusal; no provider saw the request. *)
 
 (** Log rendering: ["dispatched"] or ["rejected_before_dispatch"]. *)
 val to_string : t -> string
+
+(** The contact on this path. The two projections have different readers:
+    provider attribution includes preflight calls, while turn replay and
+    generation evidence must distinguish them. *)
+type contact = Local | Scope_probe | Input_count | Turn_request
+
+val of_turn : t -> contact
+val provider : contact -> t
+val turn : contact -> t
+
+module Native : sig
+  type t
+  val create : unit -> t
+  val count_dispatch : t -> Llm_provider.Count_tokens_sync.dispatch
+  val note_transport : t -> unit
+  val contact : t -> contact
+  (** One candidate across retries. Entering the generation transport
+      takes precedence over all earlier or later count calls. *)
+end

@@ -44,20 +44,22 @@
   transition: background-color var(--t-fast) var(--ease);
 }
 
+.ct-conversation[data-service="discord"],
 .ct-conv-head .ct-conv-svc[data-provider="discord"] {
   --ct-svc-tint: light-dark(oklch(0.46 0.18 268), oklch(0.78 0.12 268));
-  background: color-mix(in oklch, var(--ct-svc-tint) 15%, var(--bg-1));
-  color: var(--ct-svc-tint);
 }
 
+.ct-conversation[data-service="slack"],
 .ct-conv-head .ct-conv-svc[data-provider="slack"] {
   --ct-svc-tint: light-dark(oklch(0.44 0.16 332), oklch(0.82 0.12 332));
-  background: color-mix(in oklch, var(--ct-svc-tint) 15%, var(--bg-1));
-  color: var(--ct-svc-tint);
 }
 
+.ct-conversation[data-service="telegram"],
 .ct-conv-head .ct-conv-svc[data-provider="telegram"] {
-  --ct-svc-tint: light-dark(oklch(0.44 0.15 224), oklch(0.80 0.12 224));
+  --ct-svc-tint: light-dark(oklch(0.40 0.15 224), oklch(0.80 0.12 224));
+}
+
+.ct-conv-head .ct-conv-svc:is([data-provider="discord"], [data-provider="slack"], [data-provider="telegram"]) {
   background: color-mix(in oklch, var(--ct-svc-tint) 15%, var(--bg-1));
   color: var(--ct-svc-tint);
 }

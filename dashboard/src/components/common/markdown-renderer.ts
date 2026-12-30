@@ -453,7 +453,7 @@ function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean):
   const needsImgPass = sanitizedHtml.includes('<img')
   const needsDataPass = sanitizedHtml.includes('data-masc-')
   const needsLinkPreviewPass = sanitizedHtml.includes('masc-link-preview-slot')
-  const needsTableScrollPass = sanitizedHtml.includes('markdown-table-scroll')
+  const needsTableScrollPass = sanitizedHtml.includes('markdown-table-scroll') || sanitizedHtml.includes('<table')
   const needsLinkPass = normalizeLinks && sanitizedHtml.includes('<a') && !allDocumentLinksAlreadyNormalized(sanitizedHtml)
   if (!needsImgPass && !needsDataPass && !needsLinkPreviewPass && !needsTableScrollPass && !needsLinkPass) return sanitizedHtml
 
@@ -551,6 +551,15 @@ function normalizeSanitizedHtml(sanitizedHtml: string, normalizeLinks: boolean):
   }
 
   if (needsTableScrollPass) {
+    for (const table of [...template.content.querySelectorAll('table')]) {
+      const parent = table.parentElement
+      if (parent?.tagName === 'DIV' && parent.classList.contains('markdown-table-scroll')) continue
+      if (parent?.closest('table')) continue
+      const wrapper = window.document.createElement('div')
+      wrapper.className = 'markdown-table-scroll'
+      table.parentNode?.insertBefore(wrapper, table)
+      wrapper.append(table)
+    }
     for (const el of template.content.querySelectorAll('div.markdown-table-scroll')) {
       if (!Array.from(el.children).some((child) => child.tagName === 'TABLE')) continue
       el.setAttribute('tabindex', '0')

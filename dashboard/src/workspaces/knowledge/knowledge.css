@@ -316,7 +316,7 @@
   margin-block: var(--sp-3);
 }
 
-.kn-md-panel .markdown-content blockquote {
+.kn-md-panel .markdown-content blockquote:not(.masc-callout) {
   padding: var(--sp-2) var(--sp-4);
   border-inline-start: 3px solid var(--brass-border);
   background: var(--bg-2);
@@ -920,7 +920,7 @@
     border-inline-start: 3px solid Highlight;
   }
 
-  .kn-md-panel .markdown-content blockquote {
+  .kn-md-panel .markdown-content blockquote:not(.masc-callout) {
     border-inline-start-color: Highlight;
   }
 }

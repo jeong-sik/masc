@@ -148,6 +148,7 @@ function MessageTools({ entry, cards }: Pick<MessageProps, 'entry' | 'cards'>) {
   const groupKey = turnToolsKey(msg.id)
   const isRunning = tools.some(isToolInFlight)
   const isOpen = isToolGroupOpen(cards, groupKey, tools)
+  const summary = summarizeToolHistogram(tools)
   return html`
     <${KeptDetails}
       detailsKey=${groupKey} open=${isOpen} expansion=${expansion}
@@ -162,7 +163,7 @@ function MessageTools({ entry, cards }: Pick<MessageProps, 'entry' | 'cards'>) {
         ${isRunning && html`
           <span className="kp-pill" data-tone="brass">진행 중</span>
         `}
-        <span className="kp-block-preview">${summarizeToolHistogram(tools)}</span>
+        <span className="kp-block-preview" title=${summary}>${summary}</span>
       </summary>
       <div className="kp-hierarchy-rail">
         <${ToolCardList} tools=${tools} messageId=${msg.id} isGroupOpen=${isOpen} cards=${cards} />
@@ -178,6 +179,8 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
   const { showsThinking, showsTools, showsMemory, showsAutonomous } = visibleTrace(entry, prefs)
   if (!showsThinking && !showsTools && !showsMemory && !showsAutonomous) return null
   const thinkingKey = `${msg.id}:thinking`
+  const thinkingPreview = showsThinking ? summarizeCompact(blocks.thinkingText, 80) : ''
+  const memoryPreview = showsMemory ? summarizeCompact(blocks.memoryItems[0], 90) : ''
   return html`
     <div className="kp-turn-trace" data-testid="chat-turn-trace">
       ${showsThinking && html`
@@ -191,7 +194,7 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
         >
           <summary className="kp-block-summary">
             <span>추론 (Thinking)</span>
-            <span className="kp-block-preview">${summarizeCompact(blocks.thinkingText, 80)}</span>
+            <span className="kp-block-preview" title=${thinkingPreview}>${thinkingPreview}</span>
           </summary>
           <${MarkdownContent} class="kp-block-content" text=${blocks.thinkingText} streaming=${msg.deliveryState === 'Streaming'} />
         <//>
@@ -201,7 +204,7 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
         <details className="kp-block-card kp-block-card--memory" data-testid="chat-memory-card">
           <summary className="kp-block-summary">
             <span className="kp-pill" data-tone="brass">메모리 회상 (${blocks.memoryItems.length})</span>
-            <span className="kp-block-preview">${summarizeCompact(blocks.memoryItems[0], 90)}</span>
+            <span className="kp-block-preview" title=${memoryPreview}>${memoryPreview}</span>
           </summary>
           <ul className="kp-block-list">
             ${blocks.memoryItems.map((item, idx) => html`<li key=${idx}><${MarkdownContent} text=${item} /></li>`)}
@@ -212,7 +215,7 @@ function MessageTrace({ entry, prefs, cards }: Pick<MessageProps, 'entry' | 'pre
         <details className="kp-block-card kp-block-card--auto" data-testid="chat-autonomous-card">
           <summary className="kp-block-summary">
             <span className="kp-pill" data-tone="warn">자율 턴 (Autonomous)</span>
-            <span className="kp-block-preview">${blocks.autonomousSummary}</span>
+            <span className="kp-block-preview" title=${blocks.autonomousSummary}>${blocks.autonomousSummary}</span>
           </summary>
           ${blocks.autonomousDetails && html`
             <${StructuredPayloadView}

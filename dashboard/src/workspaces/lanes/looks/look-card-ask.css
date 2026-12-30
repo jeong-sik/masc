@@ -97,6 +97,10 @@
   background: var(--lk-touch);
 }
 
+.lk-ask .wk-ask-choice-card:not(:has(> .wk-prose)) {
+  padding-bottom: 0;
+}
+
 /* The whole of a choice with a description is its button. */
 .lk-ask .wk-ask-choice-card .wk-chip {
   align-self: stretch;

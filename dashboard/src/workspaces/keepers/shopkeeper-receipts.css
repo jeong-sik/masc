@@ -205,6 +205,7 @@ button.kp-shopkeeper-wall:is(:hover, [aria-expanded="true"]) .kp-shopkeeper-draw
 :root[data-theme="light"]:not([data-contrast="high"]):is([data-dashboard-look], [data-local-palette]) .kp-shop-receipt-paper {
   --receipt-ink: var(--fg-1);
   --receipt-stock: var(--bg-1);
+  --receipt-stock-edge: color-mix(in oklab, var(--receipt-stock) 94%, var(--receipt-ink));
   --receipt-rule: color-mix(in oklab, var(--receipt-ink) 53%, var(--receipt-stock));
   background: var(--look-panel, none), var(--receipt-stock);
   color: var(--receipt-ink);
@@ -215,6 +216,7 @@ button.kp-shopkeeper-wall:is(:hover, [aria-expanded="true"]) .kp-shopkeeper-draw
 :root:not([data-theme="light"]):not([data-contrast="high"]):is([data-dashboard-look], [data-local-palette]) .kp-shop-receipt-paper {
   --receipt-ink: var(--bg-1);
   --receipt-stock: var(--fg-1);
+  --receipt-stock-edge: color-mix(in oklab, var(--receipt-stock) 94%, var(--receipt-ink));
   --receipt-rule: color-mix(in oklab, var(--receipt-ink) 53%, var(--receipt-stock));
   background: var(--receipt-stock);
   color: var(--receipt-ink);

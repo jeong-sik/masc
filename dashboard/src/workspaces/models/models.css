@@ -193,6 +193,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   background: var(--chip-bg);
   color: var(--fg-2);
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 .mdl-step[data-tone="now"] .mdl-step-no { background: var(--info); color: var(--bg-0); }

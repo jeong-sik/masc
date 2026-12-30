@@ -49,13 +49,14 @@ export function BrowserRunSummary({ run, tone, status, duration }: {
   readonly status: string
   readonly duration: string | undefined
 }) {
+  const summary = summaryLine(run)
   return html`
     <summary className="kp-block-summary">
       <${ConnectorLabel} service="masc" operation="브라우저 실행" />
       <span className="kp-pill" data-tone=${tone}>
         ${typeof run.stop?.at === 'number' ? `${run.stop.at}단계에서 멈춤` : status}${duration ? ` · ${duration}` : ''}
       </span>
-      <span className="kp-block-preview">${summaryLine(run)}</span>
+      <span className="kp-block-preview" title=${summary}>${summary}</span>
     </summary>
   `
 }

@@ -99,6 +99,12 @@
 .ct-actions .cc-open b { font-variant-numeric: tabular-nums; }
 .ct-change-seq { color: var(--ct-muted); font-variant-numeric: tabular-nums; }
 .ct-row[data-flow="change"] .ct-operation svg, .ct-outcome[data-state="observed"] { color: var(--info-fg); }
+:where(:root[data-mobile="true"]) {
+  .cc-panel .cc-body :is(select, button),
+  .cc-panel .cc-feed button {
+    min-height: var(--mobile-touch-target-min);
+  }
+}
 @media (max-height: 490px) {
   .cs-panel.cc-panel { overflow: auto; }
   .cc-panel .cc-body { overflow: visible; flex: none; }

@@ -139,6 +139,41 @@
   cursor: inherit;
 }
 
+@media (hover: none) {
+  .kp-roster-more {
+    opacity: 1;
+  }
+}
+
+:where(:root[data-mobile="true"]) {
+  .vlist-row > .kp-roster-more {
+    inset-block: 0;
+  }
+
+  .kp-roster-more {
+    opacity: 1;
+    min-width: var(--mobile-touch-target-min);
+    min-height: var(--mobile-touch-target-min);
+  }
+
+  .kp-roster-group:has(~ .kp-roster-more) {
+    padding-inline-end: var(--mobile-touch-target-min);
+  }
+
+  .kp-roster-grip .kp-roster-more {
+    justify-content: center;
+    padding-inline-start: 0;
+  }
+
+  .kp-roster-row:has(~ .kp-roster-grip) {
+    padding-inline-start: var(--mobile-touch-target-min);
+  }
+
+  .kp-roster-row.kp-roster-grouped:has(~ .kp-roster-grip)::before {
+    inset-inline-start: calc(var(--mobile-touch-target-min) - var(--sp-2));
+  }
+}
+
 .kp-roster-group-dot {
   flex-shrink: 0;
   width: 8px;

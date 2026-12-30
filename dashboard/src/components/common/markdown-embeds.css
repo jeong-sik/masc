@@ -230,8 +230,8 @@
 }
 
 
-/* External page preview */
-.markdown-content a.masc-link-preview {
+/* External page preview (standalone document paragraph link hydrated by markdown-link-previews.ts) */
+.markdown-content > p > a.masc-link-preview {
   display: flex;
   align-items: stretch;
   min-width: 0;
@@ -246,13 +246,13 @@
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-.markdown-content a.masc-link-preview:hover {
+.markdown-content > p > a.masc-link-preview:hover {
   border-color: var(--focus);
   background: var(--bg-2);
   box-shadow: var(--shadow-1);
 }
 
-.markdown-content a.masc-link-preview:focus-visible {
+.markdown-content > p > a.masc-link-preview:focus-visible {
   border-color: var(--focus);
   background: var(--bg-2);
   outline: 2px solid transparent;
@@ -276,7 +276,7 @@
   overflow-wrap: anywhere;
 }
 
-.masc-link-preview-title,
+.masc-link-preview-copy > .masc-link-preview-title,
 .masc-link-preview-description {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -290,7 +290,7 @@
   font-size: var(--fs-12);
 }
 
-.markdown-content .masc-link-preview img.masc-link-preview-image {
+.markdown-content > p > a.masc-link-preview img.masc-link-preview-image {
   width: min(30%, 9rem);
   height: auto;
   min-height: 4.75rem;
@@ -336,8 +336,8 @@
 }
 
 .markdown-content blockquote.masc-callout--note {
-  border-inline-start-color: var(--info-fg);
   border-color: var(--info-border);
+  border-inline-start-color: var(--info-fg);
   background: var(--info-soft);
 }
 
@@ -346,8 +346,8 @@
 }
 
 .markdown-content blockquote.masc-callout--tip {
-  border-inline-start-color: var(--ok-fg);
   border-color: var(--ok-border);
+  border-inline-start-color: var(--ok-fg);
   background: var(--ok-soft);
 }
 
@@ -356,8 +356,8 @@
 }
 
 .markdown-content blockquote.masc-callout--important {
-  border-inline-start-color: var(--brass-1);
   border-color: color-mix(in oklch, var(--brass-1) 45%, var(--line-2));
+  border-inline-start-color: var(--brass-1);
   background: color-mix(in oklch, var(--brass-1) 10%, var(--bg-1));
 }
 
@@ -366,8 +366,8 @@
 }
 
 .markdown-content blockquote.masc-callout--warning {
-  border-inline-start-color: var(--warn-fg);
   border-color: var(--warn-border);
+  border-inline-start-color: var(--warn-fg);
   background: var(--warn-soft);
 }
 
@@ -376,8 +376,8 @@
 }
 
 .markdown-content blockquote.masc-callout--caution {
-  border-inline-start-color: var(--err-fg);
   border-color: var(--err-border);
+  border-inline-start-color: var(--err-fg);
   background: var(--err-soft);
 }
 
@@ -438,7 +438,7 @@
   color: var(--fg-3);
 }
 
-.masc-link-preview {
+.masc-link-preview-slot a.masc-link-preview {
   display: flex;
   gap: var(--sp-3);
   align-items: stretch;
@@ -447,17 +447,17 @@
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
   background: var(--bg-2);
-  color: inherit;
+  color: var(--fg-1);
   text-decoration: none;
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 
-.masc-link-preview:hover {
+.masc-link-preview-slot a.masc-link-preview:hover {
   border-color: var(--line-3);
   box-shadow: var(--shadow-1);
 }
 
-.masc-link-preview:focus-visible {
+.masc-link-preview-slot a.masc-link-preview:focus-visible {
   border-color: var(--focus);
   outline: 2px solid transparent;
   outline-offset: 2px;
@@ -477,7 +477,7 @@
   color: var(--fg-3);
 }
 
-.masc-link-preview-title {
+.masc-link-preview-text > .masc-link-preview-title {
   display: -webkit-box;
   overflow: hidden;
   font-size: var(--fs-13);
@@ -518,8 +518,8 @@
   }
   .masc-media-retry,
   .markdown-content a.masc-embed-card,
-  .markdown-content a.masc-link-preview,
-  .masc-link-preview {
+  .markdown-content > p > a.masc-link-preview,
+  .masc-link-preview-slot a.masc-link-preview {
     transition: none;
   }
 }
@@ -528,6 +528,6 @@
   animation: none;
   background: var(--bg-2);
 }
-:root[data-reduce-motion="on"] :is(.masc-media-retry, .markdown-content a.masc-embed-card, .markdown-content a.masc-link-preview, .masc-link-preview) {
+:root[data-reduce-motion="on"] :is(.masc-media-retry, .markdown-content a.masc-embed-card, .markdown-content > p > a.masc-link-preview, .masc-link-preview-slot a.masc-link-preview) {
   transition: none;
 }

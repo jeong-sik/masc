@@ -30,11 +30,36 @@
   --chip-fg: var(--lk-ink);
   --selection-bg: color-mix(in oklab, var(--lk-accent) 18%, var(--lk-card));
   --selection-border: var(--lk-accent);
+  --button-primary-bg: var(--lk-accent);
+  --button-primary-fg: var(--lk-ground);
+  --button-primary-border: transparent;
+  --button-primary-bg-hover: color-mix(in oklab, var(--lk-accent) 86%, var(--lk-ink));
+  --button-primary-bg-pressed: color-mix(in oklab, var(--lk-accent) 78%, var(--lk-ink));
   --button-ghost-bg: var(--lk-touch);
   --button-ghost-bg-hover: var(--lk-touch-on);
   --button-ghost-bg-pressed: var(--selection-bg);
   --button-ghost-fg: var(--lk-ink);
   --button-ghost-border: var(--line-2);
+  --button-danger-bg: var(--err-soft);
+  --button-danger-fg: var(--err-fg);
+  --button-danger-border: transparent;
+  --button-danger-bg-hover: color-mix(in oklab, var(--err) 22%, var(--lk-card));
+  --button-danger-bg-pressed: color-mix(in oklab, var(--err) 28%, var(--lk-card));
+  --button-ok-bg: var(--ok-soft);
+  --button-ok-fg: var(--ok-fg);
+  --button-ok-border: transparent;
+  --button-ok-bg-hover: color-mix(in oklab, var(--ok) 22%, var(--lk-card));
+  --button-ok-bg-pressed: color-mix(in oklab, var(--ok) 28%, var(--lk-card));
+  --button-warn-bg: var(--warn-soft);
+  --button-warn-fg: var(--warn-fg);
+  --button-warn-border: transparent;
+  --button-warn-bg-hover: color-mix(in oklab, var(--warn) 24%, var(--lk-card));
+  --button-warn-bg-pressed: color-mix(in oklab, var(--warn) 30%, var(--lk-card));
+  --button-subtle-bg: transparent;
+  --button-subtle-fg: var(--lk-soft);
+  --button-subtle-border: transparent;
+  --button-subtle-bg-hover: var(--lk-touch);
+  --button-subtle-bg-pressed: var(--lk-touch-on);
   --card-bg: var(--lk-card);
   --card-inset-bg: var(--bg-0);
   --field-bg: var(--lk-touch);
@@ -67,6 +92,8 @@
   --idle-fg: var(--lk-soft);
   --idle-soft: var(--lk-touch);
   --idle-border: var(--line-2);
+  --shadow-1: 0 1px 2px light-dark(oklch(0.200 0.010 70 / 0.08), oklch(0 0 0 / 0.28)), 0 1px 3px light-dark(oklch(0.200 0.010 70 / 0.06), oklch(0 0 0 / 0.20)), inset 0 1px 0 light-dark(oklch(1 0 0 / 0.65), oklch(1 0 0 / 0.05));
+  --shadow-2: 0 2px 4px light-dark(oklch(0.200 0.010 70 / 0.08), oklch(0 0 0 / 0.24)), 0 8px 20px light-dark(oklch(0.200 0.010 70 / 0.12), oklch(0 0 0 / 0.42)), inset 0 1px 0 light-dark(oklch(1 0 0 / 0.72), oklch(1 0 0 / 0.06));
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
@@ -355,6 +382,10 @@
   transition: background var(--t-fast);
 }
 
+:where(:root[data-mobile="true"]) :is(.lk-press, .lk-quiet, .lk-link) {
+  min-height: var(--mobile-touch-target-min);
+}
+
 .lk-press {
   background: var(--lk-accent);
   color: var(--lk-ground);
@@ -482,6 +513,10 @@
 
 .lk-keepers button:hover:not(:disabled) {
   background: var(--lk-touch);
+}
+
+.lk-card .lk-keepers button:focus-visible {
+  outline-offset: -2px;
 }
 
 .lk-keepers button:disabled {

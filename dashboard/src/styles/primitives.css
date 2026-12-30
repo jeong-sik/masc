@@ -125,7 +125,7 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--kc, var(--brass-1)) 18%, var(--bg-2));
+  background: color-mix(in oklch, var(--kc, var(--brass-1)) 14%, var(--bg-1));
   border: 1px solid color-mix(in oklch, var(--kc, var(--brass-1)) 40%, transparent);
   color: var(--kc, var(--brass-1));
   font-family: var(--font-mono);
@@ -1223,7 +1223,7 @@
   max-inline-size: 100%;
   block-size: auto;
 }
-.markdown-content pre {
+.markdown-content pre:not(.rich-code-pre) {
   padding: var(--sp-3);
   border-radius: var(--radius-sm);
   background: var(--bg-0);
@@ -1292,6 +1292,7 @@
   max-inline-size: 100%;
   min-width: 0;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   margin-block: 0.75em;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
@@ -1308,11 +1309,12 @@
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
   background: var(--bg-1);
-  overflow: hidden;
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
 }
 .markdown-content .markdown-table-scroll > table {
+  display: table;
+  width: 100%;
   margin: 0;
   border: 0;
   border-radius: 0;

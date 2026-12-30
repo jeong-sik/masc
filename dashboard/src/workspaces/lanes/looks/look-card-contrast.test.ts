@@ -501,4 +501,20 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
       }
     }
   })
+
+  it('keeps Glass Parchment wax-seal .lk-press gradient stops at >= 4.5:1 AA against button text', () => {
+    const glassCss = readFileSync(resolve(LOOKS_DIR, 'cards/glass.css'), 'utf8')
+    const sealDecls = collectMatchingDecls(glassCss, (s) => s === '.lk-card[data-kind="ask"] .lk-press:not(:disabled)')
+    expect(sealDecls.color).toBeTruthy()
+    expect(sealDecls.background).toBeTruthy()
+
+    const fg = oklabToSrgb(parseColorLiteral(sealDecls.color!).oklab)
+    const stops = [...sealDecls.background!.matchAll(/oklch\([^)]+\)/g)].map((m) => m[0])
+    expect(stops.length).toBeGreaterThanOrEqual(3)
+
+    for (const stop of stops) {
+      const bg = oklabToSrgb(parseColorLiteral(stop).oklab)
+      expect(contrastRatio(fg, bg), `glass wax-seal .lk-press stop ${stop}`).toBeGreaterThanOrEqual(4.8)
+    }
+  })
 })

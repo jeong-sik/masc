@@ -40,6 +40,10 @@ before(async () => {
     '/next': '<title>Next</title><h1>Next page</h1>',
     '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
+    '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 30px; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
+      ${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:200px;width:300px;height:30px">menu<div id="list"></div></div>
+      ${button('end', "document.title = 'pressed'", 'style="left:350px;top:330px"')}<script>
+      window.trail = []; addEventListener('mousemove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,
     '/popup': `${button('open', "window.open('/next')")}<a id="blank" target="_blank" href="/file">file</a>`,
     '/dialog': `<title>before</title>${button('ask', "document.title = String(prompt('Your name?', 'nobody'))")}`,
     '/files': `<input id="one" type="file" onchange="document.title = this.files[0].name"><button id="pick" onclick="document.querySelector('#one').click()">pick</button><a id="get" href="/file">get</a>`,
@@ -178,6 +182,20 @@ test('a target that cannot be pressed is refused, and says whether trying again 
   }, pages.at)
   assert.deepEqual(refused, { covered: 'ElementResolutionError transient', title: 'untouched', missing: 'ElementResolutionError transient',
     many: 'ElementResolutionError permanent', stale: 'ElementResolutionError permanent' })
+})
+
+test('the mouse passes what lies between, and what opens on its way does not keep it from the target', async t => {
+  if (!browser.own) { t.skip('ego lite sets the mouse down on the target'); return }
+  const seen = await visit('/way', async page => {
+    await page.click('#start')
+    await page.evaluate('trail.splice(0).length')
+    await page.click('#end')
+    return { title: await page.title(), trail: await page.evaluate('trail') as { x: number; y: number; open: boolean }[] }
+  }, null)
+  const down = seen.trail.filter(({ y }) => y > 60 && y < 325), told = JSON.stringify(seen.trail)
+  assert.equal(seen.title, 'pressed', told)
+  assert.ok(down.length > 2 && down.every(({ y }, place) => place === 0 || y > (down[place - 1]?.y ?? 0)), `not a way down from one to the other: ${told}`)
+  assert.ok(down.some(({ open }) => open), `the menu on the way did not open: ${told}`)
 })
 
 test('a press names the popup that it opened', async () => {

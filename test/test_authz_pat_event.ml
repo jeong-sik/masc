@@ -133,6 +133,22 @@ let a_record_reads_back () =
     ]
 ;;
 
+let a_legacy_fusion_record_reads_back () =
+  let saved =
+    {|{"event":"issued","pat_id":"pat-1","user_id":"alice","secret_digest":"|}
+    ^ digest_hex
+    ^ {|","scope":{"runtimes":["r-1"],"channels":["fusion"],"allowed_effects":["read_state"]},"expires_at_ms":1800000000000}|}
+  in
+  match E.of_body (body_of_json (Yojson.Safe.from_string saved)) with
+  | Ok (E.Issued { scope; _ }) ->
+      Alcotest.(check bool) "legacy Fusion channel survives replay" true
+        (Channel_scope.mem Channel.Fusion scope.channels);
+      Alcotest.(check bool) "replay does not broaden channels" false
+        (Channel_scope.mem Channel.Direct scope.channels)
+  | Ok (E.Revoked _) -> Alcotest.fail "issued record decoded as revoked"
+  | Error err -> Alcotest.fail (E.error_to_string err)
+;;
+
 let a_record_names_its_pat () =
   let base = issued () in
   Alcotest.(check string) "pat id of issued" "pat-1" (Pat_id.to_string (E.pat_id base));
@@ -274,6 +290,7 @@ let () =
     [ ( "body"
       , [ Alcotest.test_case "the bytes of a record" `Quick the_bytes_of_a_record
         ; Alcotest.test_case "a record reads back" `Quick a_record_reads_back
+        ; Alcotest.test_case "a legacy Fusion record reads back" `Quick a_legacy_fusion_record_reads_back
         ; Alcotest.test_case "a record names its PAT" `Quick a_record_names_its_pat
         ; Alcotest.test_case "an expiry out of range" `Quick an_expiry_out_of_range
         ] )

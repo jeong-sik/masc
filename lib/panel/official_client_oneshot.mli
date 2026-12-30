@@ -1,15 +1,8 @@
-(** Run one panelist on an official-client runtime.
+(** Run a one-shot turn on a Claude Code, Codex, or ACP official client.
 
-    Panels are fanned out through {!Agent_core.Async_agent.all}, which
-    can only drive [Runtime_execution.Agent_core] runtimes. A panelist naming a
-    Claude Code / Codex / ACP runtime therefore never
-    produced an answer:
-    a panel made only of them ended in [Panels_unavailable], and a mixed panel
-    completed on quorum while those panelists silently contributed nothing.
-
-    This module is the missing execution path. It runs a panelist as a
-    stateless one-shot turn — no session resume, no dynamic tools — because a
-    panelist answers a question and does not act. *)
+    Panel seats, image tools, Librarian, and exact-lane callers use this
+    execution path. Each entry point declares the context and host tools
+    available to its turn. *)
 
 val is_official_client : runtime_id:string -> bool
 (** Whether [runtime_id] resolves to an official-client runtime, i.e. one that

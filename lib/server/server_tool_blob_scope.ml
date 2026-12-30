@@ -263,6 +263,10 @@ let workspace =
     (* The voice session store was deleted; a workspace that ran it still has the
        directory, so the name stays a known writes-no-reference entry. *)
     ; no_reference "voice_sessions"
+    (* The run log and the delivery records of directly launched Fusion runs
+       were deleted; a workspace that ran them still has the files. *)
+    ; no_reference "fusion-runs.jsonl"
+    ; no_reference "fusion_delivery_obligations"
     ; no_reference Keeper_board_attention_candidate.dirname
     ; no_reference Keeper_board_attention_partition.dirname
     ; no_reference Keeper_connector_names.dirname

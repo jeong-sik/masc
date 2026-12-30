@@ -201,6 +201,7 @@ module Channel : sig
     | Board_trigger
     | Retry
     | Resume
+    | Fusion
     | Vision
     | Verifier
     | Autonomous

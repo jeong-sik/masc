@@ -662,9 +662,10 @@ let test_keeper_model_publication_receipt () = with_base (fun base_path ->
          | Tool_output.Invalid_artifact_manifest _ -> Alcotest.fail "invalid publication receipt manifest");
         let _, _, stored = S.read ~base_path ~id ~revision:(Some 1) |> store_ok in
         Alcotest.(check string) "model receipt points to the original content" content stored)
-        ["markdown", "probe"; "html", "<!doctype html><html lang=\"ko\"><body>음악 보고서 ✅</body></html>"];
+        ["markdown", "probe"; "html", "<!doctype html><html lang=\"ko\"><body>음악 보고서 ✅</body></html>";
+         "html_with_scripts", "<!doctype html><html lang=\"ko\"><body><p id=\"n\">1</p><script>n.textContent = 2</script></body></html>"];
       let listing = S.list_latest ~base_path |> store_ok in
-      Alcotest.(check int) "each successful call publishes once" 2 (List.length listing.latest_revisions))))
+      Alcotest.(check int) "each successful call publishes once" 3 (List.length listing.latest_revisions))))
 
 let test_publication_manifest_failure_recovery () = with_base (fun base_path ->
   let content = "<!doctype html><html><body>committed report</body></html>" in

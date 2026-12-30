@@ -19,10 +19,17 @@ a new date or version can go in the title while the id stays. A different \
 subject is a new artifact without id. Previous revisions remain readable. When \
 the id is not at hand, keeper_artifact_draft find lists candidate ids and current \
 revisions by title, summary, author, Task and Goal. When the revision has moved, \
-the error reports the current revision. HTML renders inside a strict sandbox="" \
+the error reports the current revision. HTML with format html renders inside a strict sandbox="" \
 iframe (inline CSS, CSS variables, Grid/Flexbox, <details>/<summary>, pure-CSS \
 :checked tabs, and inline <svg viewBox> work; scripts, forms, <canvas> JS \
 rendering, and same-origin dashboard credentials are blocked by sandbox=""). \
+A page that the reader operates (a calculator, a simulation, a 3D model, a game) carries its scripts \
+and is published with format html_with_scripts: it opens still, in the dashboard and on a shared link, \
+and its scripts run once the reader presses the start button. There they get no storage or cookie, and \
+fetch and outside files are blocked, so a library has to be inside the file. Some browsers still let a \
+script send the page, what the reader types and the reader's IP address out over WebRTC: keep private or \
+sensitive content, and any script or library you have not checked, out of this format. Exports and downloads show the still page, so its text \
+and figures are in the HTML itself (see references/pages-with-scripts.md of the html-artifact-design skill). \
 Do not use intra-document <a href="#..."> anchor links because srcdoc iframes \
 resolve fragment URLs against the parent dashboard URL and clear the preview \
 (use <details>/<summary> accordions or pure-CSS :checked tabs instead). \
@@ -72,7 +79,7 @@ description = "Short summary shown in the catalog and conversation card."
 [[params]]
 name = "format"
 type = "string"
-enum = ["markdown", "html"]
+enum = ["markdown", "html", "html_with_scripts"]
 required = true
 description = "Publish a document that others will edit together as markdown: keeper_artifact_draft cannot open an html artifact as a shared draft."
 

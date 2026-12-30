@@ -1,6 +1,6 @@
 ---
 name: html-artifact-design
-description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs, for documents to print or sign, spreadsheets, lessons with quizzes, and for product or feature pages, slide decks and parallax stories that move with CSS alone; use diagram-in-chat for inline chat mermaid drawings."
+description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe, and pages whose scripts run once the reader starts them. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs, for documents to print or sign, spreadsheets, lessons with quizzes, and for product or feature pages, slide decks and parallax stories that move with CSS alone; use diagram-in-chat for inline chat mermaid drawings."
 ---
 
 # HTML 산출물 시각 설계
@@ -16,6 +16,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 규정·공문·제안서처럼 인쇄하거나 서명하는 글, 명단·재고·예산처럼 찾고 견주는 표 | `references/documents-and-sheets.md` 를 읽고 문서지(`.masc-paper`)나 시트(`.masc-sheet`)로 쓴다 |
 | 강의, 교재, 따라 하기, 익힘 문제 | `references/lessons.md` 를 읽고 강좌(`.masc-course`)로 쓴다 |
 | 첫인상·글꼴·그림이 내용만큼 중요한 페이지 (제품·기능 소개, 이야기, 발표 슬라이드, 포스터) | `design_*` 도구가 있으면 Design Studio에서 그린다. 그릴 때마다 그림과 잰 흠이 돌아와서, 게시하기 전에 보고 고친다. 도구가 없으면 직접 쓴다. 두 길 모두 패럴랙스, 고정 그림, 슬라이더를 쓰기 전에 `references/pages-with-motion.md` 를 읽는다 |
+| 읽는 사람이 값을 바꿔 보거나 조작하는 페이지 (계산기, 시뮬레이션, 3D 모형, 게임) | 스크립트를 넣고 `format="html_with_scripts"` 로 게시한다. 읽는 사람이 「움직이기」를 눌러야 돈다. `references/pages-with-scripts.md` 를 읽는다 |
 
 Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 
@@ -43,7 +44,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 | **허용** | 인라인 `<style>`, CSS 변수·Grid/Flexbox, `:checked` 라디오 탭, `<details>/<summary>` | 스크립트 없이 반응형 레이아웃과 접이식/탭 인터랙션을 제공한다 |
 | **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 내보낸 PDF와 문서에도 차트로 들어간다. 공유 링크에서는 표로 보인다 |
 | **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 작업 공간 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
-| **차단** | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
+| **차단** (`format="html"`) | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
 | **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | `srcdoc` iframe은 프래그먼트 URL(`#...`)을 부모 대시보드 URL 기준으로 해석해 `about:srcdoc`을 벗어나 프리뷰를 비워 버린다. 섹션 전환에는 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 쓴다 |
 | **금지** | 외부 CDN `<link rel="stylesheet">`/`<script>`/`@import`/웹폰트/외부 이미지 URL | 대시보드와 공유 링크의 CSP가 외부 요청을 막아 그 자리가 비어 보인다. 내려받아 연 파일에는 이 CSP가 없어 제3자 요청이 나간다 |
 
@@ -131,7 +132,7 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 
 - **배경 또는 글자색 한쪽만 고정 hex/rgb 지정(`background: #fff`만 지정 또는 `color: #333`만 지정)**: 반대쪽 색이 테마 기본값과 충돌해 읽히지 않는다. 항상 MASC 시맨틱 토큰(`var(--bg-*)`, `var(--fg-*)`)을 쓰거나 배경과 전경을 반드시 쌍으로 함께 지정한다.
 - **SVG `<text>`에 `fill` 생략 또는 다크 표면 위 `#000`/`#111`/`#222`/`#333`/`black` 고정색, 루트 `<svg fill="none">`**: 다크모드에서 라벨이 사라진다. `<html lang="ko" data-masc-foundation="on">`을 선언하고 `<text fill="var(--fg-1)">`·`<circle fill="none">`처럼 도형과 글자의 `fill`을 분리한다.
-- **`<canvas>` + `<script>` 차트 라이브러리(Chart.js/D3 CDN)**: 샌드박스에서 실행되지 않아 빈 영역만 나온다. `data-masc-chart` 또는 인라인 `<svg viewBox>`를 쓴다.
+- **`<canvas>` + `<script>` 차트 라이브러리(Chart.js/D3 CDN)**: 샌드박스에서 실행되지 않아 빈 영역만 나온다. `data-masc-chart` 또는 인라인 `<svg viewBox>`를 쓴다. 값을 바꿔 보는 차트라면 `references/pages-with-scripts.md` 를 따른다.
 - **고정 폭 픽셀 레이아웃(`width: 1200px`)**: 분할 패널에서 가로 스크롤이 생긴다. `.masc-doc`와 `.masc-grid`/`.masc-split`을 쓴다.
 - **열이 많거나 셀에 긴 식별자가 든 넓은 표를 그냥 두기**: 860px 칸에 맞추느라 열이 줄어 `APPROVED`가 `APPR/OVED`처럼 잘린다. `<div role="region" tabindex="0">`로 감싸면 단어를 통째로 두고 그 칸만 옆으로 스크롤한다.
 - **장문 산문 덩어리**: 핵심 결론은 `.masc-callout`이나 `.masc-kpi`로 끌어올리고, 긴 원문 로그는 `<details>`로 접어 둔다.

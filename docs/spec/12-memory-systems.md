@@ -53,6 +53,19 @@ input, not bytes delivered on that request. Tool history, server acceptance,
 remote retention and remote ejection are outside this proof. The partition
 does not change layer relevance or independently omit individual world layers.
 
+Both direct and autonomous turns place the shared memory discovery notice
+in `Workspace_memory`. The direct renderer puts the leading separator in
+`World_frame` so the session can match the exact same notice in either
+direction. The notice contains only host observations and the reader route.
+The wiki route, Lane references and approval observation stay in `Direct_turn`.
+The recent conversation has its own outside-text span.
+
+An official client can reuse an acknowledged copy of that layer until
+the rendered observation or lookup route changes. Without a matching
+receipt, including after a reset, it sends the current notice. A turn
+without the layer retires its receipt when the partition is known. A
+retained notice grants no access to the underlying claims.
+
 ## Write Contract
 
 A memory claim must come from an explicit memory operation or the librarian

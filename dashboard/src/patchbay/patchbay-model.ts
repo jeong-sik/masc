@@ -12,8 +12,10 @@ import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames 
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
 import { GOAL_PHASES, parseCanonicalGoalPhase, type CanonicalGoalPhase as GoalPhase } from '../lib/goal-phase-tone'
 import {
+  inJack,
   isBlank,
   moduleAddrKey,
+  outJack,
   panelPorts,
   parseModuleAddr,
   splitInJack,
@@ -34,8 +36,8 @@ type WakeOption = (typeof WAKE_OPTIONS)[number]
 export type PatchbayWakeMode = WakeOption['mode']
 
 export type PatchbayControlKind = 'GATE' | 'SWITCH'
-export type PanelMemberKind = 'PANEL_ANSWER' | 'PANEL_JUDGE'
-export type PanelUtilityKind = 'PANEL_INPUT' | PanelMemberKind | 'PANEL_FINAL' | 'PANEL_OUTPUT'
+export type PanelStepKind = 'MODEL' | 'COLLECT' | 'COMPARE'
+export type PanelUtilityKind = 'PANEL_INPUT' | PanelStepKind | 'PANEL_OUTPUT'
 export type PatchbayUtilityKind = PatchbayControlKind | PanelUtilityKind
 
 export type PatchbayMemberStatus = 'IDLE' | 'BUSY' | 'STOPPED'
@@ -204,17 +206,8 @@ export interface PatchbayModelSeat {
 
 type PanelSeatBinding =
   | { readonly kind: 'PANEL_INPUT' | 'PANEL_OUTPUT'; readonly panelPreset: string }
-  | {
-      readonly kind: PanelMemberKind
-      readonly panelPreset: string
-      readonly panelMember: string
-      readonly modelSeat: PatchbayModelSeat
-    }
-  | {
-      readonly kind: 'PANEL_FINAL'
-      readonly panelPreset: string
-      readonly modelSeat: PatchbayModelSeat & { readonly minAnswered: number }
-    }
+  | { readonly kind: 'MODEL' | 'COMPARE'; readonly panelPreset: string; readonly modelSeat: PatchbayModelSeat }
+  | { readonly kind: 'COLLECT'; readonly panelPreset: string; readonly minAnswered: number }
 
 export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: PatchbayControlKind } | PanelSeatBinding)
 
@@ -225,21 +218,20 @@ export function verdictSwitch(id: string): PatchbayUtility {
     branches: [`${verdictBranch.approved}=verdict:approved`, `${verdictBranch.rejected}=verdict:rejected`] }
 }
 
-export type ModelUtility = Extract<PatchbayUtility, { readonly modelSeat: PatchbayModelSeat }>
+export type ModelUtility = Extract<PatchbayUtility, { readonly kind: 'MODEL' | 'COMPARE' }>
+export type CollectUtility = Extract<PatchbayUtility, { readonly kind: 'COLLECT' }>
+export type PanelStep = ModelUtility | CollectUtility
 
 // The server reads these counts back through GraphQL Int.
 const MAX_GRAPHQL_INT = 2_147_483_647
 
-export function modelSeatProblem(
-  utility: ModelUtility,
-  utilities: readonly PatchbayUtility[],
-): { field: keyof PatchbayModelSeat | 'panelMember'; reason: string } | null {
-  if ('panelMember' in utility) {
-    if (isBlank(utility.panelMember)) return { field: 'panelMember', reason: '자리 이름을 적어 주세요.' }
-    if (utilities.some((u) => 'panelMember' in u && u.kind === utility.kind && u.panelPreset === utility.panelPreset
-      && u.id !== utility.id && u.panelMember === utility.panelMember)) {
-      return { field: 'panelMember', reason: '같은 역할에 이 이름을 쓰는 자리가 있습니다.' }
-    }
+export function panelStepProblem(
+  utility: PanelStep,
+): { field: keyof PatchbayModelSeat | 'minAnswered'; reason: string } | null {
+  if (utility.kind === 'COLLECT') {
+    return Number.isInteger(utility.minAnswered) && utility.minAnswered > 0 && utility.minAnswered <= MAX_GRAPHQL_INT
+      ? null
+      : { field: 'minAnswered', reason: `최소 응답 수는 1부터 ${MAX_GRAPHQL_INT}까지의 정수로 적어 주세요.` }
   }
   const seat = utility.modelSeat
   if (isBlank(seat.instructions)) return { field: 'instructions', reason: '지시문을 적어 주세요.' }
@@ -254,12 +246,40 @@ export function modelSeatProblem(
 }
 
 export function isPanelSeat(utility: PatchbayUtility | undefined): utility is PatchbayUtilityFields & PanelSeatBinding {
-  return utility !== undefined && 'panelPreset' in utility
+  switch (utility?.kind) {
+    case 'PANEL_INPUT':
+    case 'MODEL':
+    case 'COLLECT':
+    case 'COMPARE':
+    case 'PANEL_OUTPUT': return true
+    case 'GATE':
+    case 'SWITCH':
+    case undefined: return false
+  }
 }
 
-/** A panel needs its input, final judge and output even as a draft. */
-export function removableUtility(utility: PatchbayUtility): boolean {
-  return !isPanelSeat(utility) || 'panelMember' in utility
+export function isModelUtility(utility: PatchbayUtility): utility is ModelUtility {
+  return utility.kind === 'MODEL' || utility.kind === 'COMPARE'
+}
+
+/** Disabled drafts can contain just part of a model graph. Keep every existing jack when completing one. */
+export function missingPanelBoundaries(preset: string, utilities: readonly PatchbayUtility[]) {
+  return (['PANEL_INPUT', 'PANEL_OUTPUT'] as const).filter((kind) =>
+    !utilities.some((u) => isPanelSeat(u) && u.kind === kind && u.panelPreset === preset))
+}
+
+/** A draft may have no boundaries yet. Removing its last utility would also
+ * remove the external dock, so require confirmation for the whole flow. */
+export function utilityRemoval(
+  utility: PatchbayUtility,
+  utilities: Iterable<PatchbayUtility>,
+): 'module' | 'boundary' | 'last-step' {
+  if (!isPanelSeat(utility)) return 'module'
+  if (utility.kind === 'PANEL_INPUT' || utility.kind === 'PANEL_OUTPUT') return 'boundary'
+  for (const other of utilities) {
+    if (other.id !== utility.id && isPanelSeat(other) && other.panelPreset === utility.panelPreset) return 'module'
+  }
+  return 'last-step'
 }
 
 export interface PatchbayCable {
@@ -714,6 +734,7 @@ export type JackRejectReason =
   | 'invalid_quorum'
   | 'undeclared_utility'
   | 'undeclared_panel'
+  | 'input_already_connected'
   | 'undeclared_switch_branch'
   | 'duplicate_cable'
   | 'combinational_cycle'
@@ -1144,12 +1165,11 @@ function pushAdjEdge(adj: Map<string, string[]>, fromKey: string, toKey: string)
   adj.set(fromKey, list)
 }
 
-/** Keep only fire → trigger wires within each panel in this patch. The rack
- * and the recipe picker use the same input-to-output paths for capacity. */
+/** Isolate each flow and its internal cables. A connected path and a
+ * collector's directly wired responses answer separate questions. */
 export function panelWirings(
   utilities: readonly PatchbayUtility[],
   cables: readonly PatchbayCable[],
-  onlyPreset?: string,
 ) {
   type Group = {
     seats: Array<PatchbayUtilityFields & PanelSeatBinding>
@@ -1160,7 +1180,7 @@ export function panelWirings(
   const groups = new Map<string, Group>()
   const owner = new Map<string, Group>()
   for (const seat of utilities) {
-    if (!isPanelSeat(seat) || (onlyPreset !== undefined && onlyPreset !== seat.panelPreset)) continue
+    if (!isPanelSeat(seat)) continue
     const group: Group = groups.get(seat.panelPreset) ?? { seats: [], inside: [], edges: new Map(), reverse: new Map() }
     group.seats.push(seat)
     groups.set(seat.panelPreset, group)
@@ -1181,25 +1201,35 @@ export function panelWirings(
   return Array.from(groups, ([preset, { seats, inside, edges, reverse }]) => {
     const input = seats.find(s => s.kind === 'PANEL_INPUT')
     const output = seats.find(s => s.kind === 'PANEL_OUTPUT')
-    const final = seats.find(s => s.kind === 'PANEL_FINAL')
     const onPath = new Set<string>()
     if (input && output) {
       const contributing = reachableFrom(output.id, reverse)
       for (const id of reachableFrom(input.id, edges)) if (contributing.has(id)) onPath.add(id)
     }
-    const answers = seats.filter(s => s.kind === 'PANEL_ANSWER')
-    const capacity = { total: answers.length, connected: answers.filter(s => onPath.has(s.id)).length }
-    return { preset, seats, inside, input, output, final, onPath, capacity }
+    return { preset, seats, inside, input, output, onPath }
   })
 }
 
-export function panelAnswerCapacity(
-  preset: string,
+/** Only direct model and comparison outputs count towards this collector's minimum. */
+export function collectionInputs(
+  collector: CollectUtility,
   utilities: readonly PatchbayUtility[],
   cables: readonly PatchbayCable[],
-): { total: number; connected: number } {
-  const [wiring] = panelWirings(utilities, cables, preset)
-  return wiring?.capacity ?? { total: 0, connected: 0 }
+): { answers: string[]; original: boolean } {
+  const target = inJack(moduleAddrKey({ kind: 'utility', id: collector.id }), 'trigger')
+  const byJack = new Map(utilities.filter(isPanelSeat)
+    .filter((u) => u.panelPreset === collector.panelPreset)
+    .map((u): [string, typeof u] => [outJack(moduleAddrKey({ kind: 'utility', id: u.id }), 'fire'), u]))
+  const answers = new Set<string>()
+  let original = false
+  for (const cable of cables) {
+    if (cable.toJack !== target) continue
+    const source = byJack.get(cable.fromJack)
+    if (!source) continue
+    if (source.kind === 'PANEL_INPUT') original = true
+    if (isModelUtility(source)) answers.add(source.id)
+  }
+  return { answers: [...answers], original }
 }
 
 function addScopedTurnlessEdges(
@@ -1257,8 +1287,8 @@ function detectTurnlessCycle(
 export type PatchAuthoritySource = Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
   & Partial<Pick<PatchbayPatch, 'access' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>
 
-/** As the server's `Patchbay_toml.needs_operator_authority`: a walk, a judge, or a cable into a port that acts for a
- *  Keeper or an Add-on. A panel seat is the dashboard's way of writing such a cable. A connector path is written as
+/** As the server's `Patchbay_toml.needs_operator_authority`: a walk, a judge, a model graph, or a cable into a port
+ *  that acts for a Keeper or an Add-on. A connector path is written as
  *  an operator's unless the patch belongs to a person: the server then asks whether the Keeper is theirs. Posts that
  *  call an app's owner reach a Keeper through an operator's patch only, and so do a Keeper's tool calls their judge. */
 export function patchRequiresOperatorAuthority(patch: PatchAuthoritySource): boolean {
@@ -1332,6 +1362,15 @@ export interface ConnectJackOptions {
   readonly isAdmin?: boolean
   readonly owned?: boolean
   readonly peerEnabledPatches?: readonly PatchbayPatch[]
+}
+
+/** Accepted sources for each internal input, as in Panel_seat_graph.accepts. */
+const modelInputs: Readonly<Record<PanelUtilityKind, readonly PanelUtilityKind[]>> = {
+  PANEL_INPUT: [],
+  MODEL: ['PANEL_INPUT', 'MODEL', 'COLLECT', 'COMPARE'],
+  COLLECT: ['PANEL_INPUT', 'MODEL', 'COMPARE'],
+  COMPARE: ['COLLECT'],
+  PANEL_OUTPUT: ['MODEL', 'COLLECT', 'COMPARE'],
 }
 
 /**
@@ -1410,11 +1449,11 @@ export function canConnectJacks(
     if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
     if (!isPanelSeat(sourceSeat) || !isPanelSeat(targetSeat) || sourceSeat.panelPreset !== targetSeat.panelPreset
       || sourceSeat.id === targetSeat.id) return { ok: false, reason: 'incompatible_module_port' }
-    const judge = targetSeat.kind === 'PANEL_JUDGE' || targetSeat.kind === 'PANEL_FINAL'
-    const allowed = sourceSeat.kind === 'PANEL_INPUT' ? targetSeat.kind === 'PANEL_ANSWER'
-      : sourceSeat.kind === 'PANEL_ANSWER' ? judge
-      : (sourceSeat.kind === 'PANEL_JUDGE' || sourceSeat.kind === 'PANEL_FINAL') && (judge || targetSeat.kind === 'PANEL_OUTPUT')
-    if (!allowed) return { ok: false, reason: 'incompatible_module_port' }
+    const target = targetSeat.kind
+    if (!modelInputs[target].includes(sourceSeat.kind)) return { ok: false, reason: 'incompatible_module_port' }
+    if (target !== 'COLLECT' && existingCables.some((c) => c.toJack === toJack && c.fromJack !== fromJack)) {
+      return { ok: false, reason: 'input_already_connected' }
+    }
   }
 
   if (from.owner.kind === 'utility') {
@@ -1520,7 +1559,9 @@ export function rejectReasonCode(reason: JackRejectReason): string {
     case 'undeclared_utility':
       return '미등록 제어 모듈'
     case 'undeclared_panel':
-      return '이 패치에 없는 패널'
+      return '이 패치에 없는 모델 흐름'
+    case 'input_already_connected':
+      return '입력은 하나만 연결 가능'
     case 'undeclared_switch_branch':
       return '미등록 분기'
     case 'duplicate_cable':
@@ -1722,14 +1763,14 @@ export function renderPatchToml(patch: PatchbayPatch): string {
         lines.push(`gate = ${quoteTomlString(util.gate?.trim() || 'true')}`)
         break
       case 'PANEL_INPUT':
-      case 'PANEL_ANSWER':
-      case 'PANEL_JUDGE':
-      case 'PANEL_FINAL':
+      case 'MODEL':
+      case 'COLLECT':
+      case 'COMPARE':
       case 'PANEL_OUTPUT':
         lines.push(`kind = ${quoteTomlString(util.kind.toLowerCase())}`)
         lines.push(`preset = ${quoteTomlString(util.panelPreset)}`)
-        if ('panelMember' in util) lines.push(`seat = ${quoteTomlString(util.panelMember)}`)
-        if ('modelSeat' in util) {
+        if (util.kind === 'COLLECT') lines.push(`min_answered = ${util.minAnswered}`)
+        if (isModelUtility(util)) {
           const { order, instructions, webTools, maxOutputTokens, timeoutS } = util.modelSeat
           if (order !== null) lines.push(`order = ${quoteTomlString(order)}`)
           lines.push(`instructions = ${quoteTomlString(instructions)}`, `web_tools = ${webTools}`)
@@ -1739,7 +1780,6 @@ export function renderPatchToml(patch: PatchbayPatch): string {
             const seconds = Number.isInteger(timeoutS) && !Number.isSafeInteger(timeoutS) ? timeoutS.toExponential() : timeoutS
             lines.push(`timeout_s = ${seconds}`)
           }
-          if (util.kind === 'PANEL_FINAL') lines.push(`min_answered = ${util.modelSeat.minAnswered}`)
         }
         break
       case 'SWITCH':
@@ -1813,7 +1853,7 @@ export function renderPatchToml(patch: PatchbayPatch): string {
  */
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
   const removed = patch.utilities.find((u) => u.id === utilityId)
-  if (removed === undefined || !removableUtility(removed)) return patch
+  if (removed === undefined || utilityRemoval(removed, patch.utilities) !== 'module') return patch
   return withoutModules(patch, new Set([moduleAddrKey({ kind: 'utility', id: utilityId })]))
 }
 
@@ -2030,11 +2070,11 @@ function humanTokenLabel(token: string): string {
 
 export function utilityKindLabel(kind: PatchbayUtilityKind): string {
   switch (kind) {
-    case 'PANEL_INPUT': return '패널 심의 입력'
-    case 'PANEL_ANSWER': return '패널'
-    case 'PANEL_JUDGE': return '1차 심판'
-    case 'PANEL_FINAL': return '최종 심판'
-    case 'PANEL_OUTPUT': return '패널 심의 결과'
+    case 'PANEL_INPUT': return '원문 입력'
+    case 'MODEL': return '모델 호출'
+    case 'COLLECT': return '응답 수집'
+    case 'COMPARE': return '응답 비교'
+    case 'PANEL_OUTPUT': return '결과 출력'
     case 'GATE':
       return '통과 조건'
     case 'SWITCH':
@@ -2234,7 +2274,7 @@ export function humanModuleTitle(
 ): string {
   switch (addr.kind) {
     case 'panel':
-      return `패널 심의 ${addr.id}`
+      return `모델 흐름 ${addr.id}`
     case 'domain':
       return addr.source === 'board' && addr.subBoard !== undefined
         ? `Board ${addr.subBoard}`
@@ -2254,6 +2294,7 @@ export function humanModuleTitle(
       return addr.installationId
     case 'utility': {
       const util = utilById?.get(addr.id)
+      if (isPanelSeat(util)) return `${utilityKindLabel(util.kind)} ${util.id}`
       return util ? utilityKindLabel(util.kind) : addr.id
     }
   }

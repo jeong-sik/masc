@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<f8c8a39270347042ac56ea02dc0a56fe>>
- * @relayHash 8f12e73fa24f7e89bc650bf5736cae5d
+ * @generated SignedSource<<9c99253d03419c77a8724be0a6c2ce1b>>
+ * @relayHash 08018eb1732b3eaf327e15f5eb44cdad
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 759280c2f94c7113516a40cf1e282d650b6c43ea6080a32c845313caf8f23043
+// @relayRequestID 98dd3057296335cc5953896628f2180a924cd332b5f4912e3874d6b2ac7c222a
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -416,7 +416,7 @@ v16 = [
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "panelMember",
+        "name": "minAnswered",
         "storageKey": null
       },
       {
@@ -448,13 +448,6 @@ v16 = [
             "args": null,
             "kind": "ScalarField",
             "name": "timeoutS",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "minAnswered",
             "storageKey": null
           }
         ],
@@ -846,12 +839,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "8f12e73fa24f7e89bc650bf5736cae5d",
-    "id": "759280c2f94c7113516a40cf1e282d650b6c43ea6080a32c845313caf8f23043",
+    "cacheID": "08018eb1732b3eaf327e15f5eb44cdad",
+    "id": "98dd3057296335cc5953896628f2180a924cd332b5f4912e3874d6b2ac7c222a",
     "metadata": {},
     "name": "PatchbayRelayDraftQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    panelMember\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n      minAnswered\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  revision\n  name\n  description\n  enabled\n  authority {\n    __typename\n    editable\n    deletable\n    ... on PatchbayOwnedPatch {\n      owner\n      mine\n    }\n  }\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    panelPreset\n    minAnswered\n    modelSeat {\n      order\n      instructions\n      webTools\n      maxOutputTokens\n      timeoutS\n    }\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  outsideText {\n    keeper\n    writers\n    ask\n  }\n  walks {\n    id\n    keeper\n    tools\n    memory\n    review\n    instructions\n  }\n  judges {\n    id\n    order\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    members\n    review\n    judge\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      recentDeliveries {\n        startsAt\n        deliveredCount\n      }\n      waiting {\n        rowCount\n        oldestAt\n        turns {\n          keeperName\n          startedAt\n        }\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

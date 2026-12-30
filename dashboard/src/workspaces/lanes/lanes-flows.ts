@@ -191,7 +191,7 @@ function utilityLamp(util: PatchbayUtility | undefined, gateContext: GateEvalCon
   switch (util.kind) {
     case 'GATE':
       return { kind: 'gate', state: evaluateGateState(util.gate, gateContext) }
-    case 'PANEL_INPUT': case 'PANEL_ANSWER': case 'PANEL_JUDGE': case 'PANEL_FINAL': case 'PANEL_OUTPUT':
+    case 'PANEL_INPUT': case 'MODEL': case 'COLLECT': case 'COMPARE': case 'PANEL_OUTPUT':
     case 'SWITCH':
       return { kind: 'none' }
   }

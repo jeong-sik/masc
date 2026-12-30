@@ -332,14 +332,13 @@ const patchbayRelayPatchFragment = graphql`
       id
       kind
       panelPreset
-      panelMember
+      minAnswered
       modelSeat {
         order
         instructions
         webTools
         maxOutputTokens
         timeoutS
-        minAnswered
       }
       gate
       branches {
@@ -779,7 +778,7 @@ function mapShutGuestPathReason(raw: string): PatchbayShutGuestPathReason {
 function mapUtilityKind(raw: string): PatchbayUtilityKind {
   switch (raw) {
     case 'GATE': case 'SWITCH':
-    case 'PANEL_INPUT': case 'PANEL_ANSWER': case 'PANEL_JUDGE': case 'PANEL_FINAL': case 'PANEL_OUTPUT':
+    case 'PANEL_INPUT': case 'MODEL': case 'COLLECT': case 'COMPARE': case 'PANEL_OUTPUT':
       return raw
   }
   throw new Error(`Unknown PatchbayUtilityKind: ${raw}`)
@@ -1093,19 +1092,22 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     const kind = mapUtilityKind(u.kind)
     switch (kind) {
       case 'GATE': case 'SWITCH':
-        if (u.modelSeat != null) throw new Error(`Unexpected model at control ${u.id}`)
+        if (u.panelPreset != null || u.modelSeat != null || u.minAnswered != null) {
+          throw new Error(`Unexpected model graph binding at control ${u.id}`)
+        }
         return { ...fields, kind }
       case 'PANEL_INPUT': case 'PANEL_OUTPUT':
-        if (!u.panelPreset || u.panelMember != null || u.modelSeat != null) throw new Error(`Invalid panel binding for ${u.id}`)
+        if (!u.panelPreset || u.minAnswered != null || u.modelSeat != null) throw new Error(`Invalid panel boundary ${u.id}`)
         return { ...fields, kind, panelPreset: u.panelPreset }
-      case 'PANEL_ANSWER': case 'PANEL_JUDGE':
-        if (!u.panelPreset || !u.panelMember) throw new Error(`Missing named panel seat for ${u.id}`)
-        if (u.modelSeat?.minAnswered != null) throw new Error(`Unexpected quorum at seat ${u.id}`)
-        return { ...fields, kind, panelPreset: u.panelPreset, panelMember: u.panelMember, modelSeat: mapModelSeat(u) }
-      case 'PANEL_FINAL': {
-        const minAnswered = u.modelSeat?.minAnswered
-        if (!u.panelPreset || u.panelMember != null || minAnswered == null) throw new Error(`Invalid final judge for ${u.id}`)
-        return { ...fields, kind, panelPreset: u.panelPreset, modelSeat: { ...mapModelSeat(u), minAnswered } }
+      case 'MODEL': case 'COMPARE':
+        if (!u.panelPreset || u.minAnswered != null) throw new Error(`Invalid model binding for ${u.id}`)
+        return { ...fields, kind, panelPreset: u.panelPreset, modelSeat: mapModelSeat(u) }
+      case 'COLLECT': {
+        const { minAnswered } = u
+        if (!u.panelPreset || u.modelSeat != null || minAnswered == null || !Number.isInteger(minAnswered) || minAnswered < 1) {
+          throw new Error(`Invalid collector ${u.id}`)
+        }
+        return { ...fields, kind, panelPreset: u.panelPreset, minAnswered }
       }
     }
   })

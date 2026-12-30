@@ -71,9 +71,9 @@ function nodeShape(kind: PatchbayModuleKind, utility: PatchbayUtility | undefine
         case 'SWITCH':
           return `{${text}}`
         case 'PANEL_INPUT':
-        case 'PANEL_ANSWER':
-        case 'PANEL_JUDGE':
-        case 'PANEL_FINAL':
+        case 'MODEL':
+        case 'COLLECT':
+        case 'COMPARE':
         case 'PANEL_OUTPUT':
           return `{{${text}}}`
       }

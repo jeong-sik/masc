@@ -507,7 +507,7 @@ describe('Patchbay course', () => {
       [missing, newCable([], 'panel:checks.out.degraded', 'keeper:auditor.in.inbox')],
       [both, newCable([], 'panel:checks.out.all', 'keeper:observer.in.inbox')],
     ])
-    const { patch } = panelTemplate('incoming', [{ preset: 'checks', connected: true }])
+    const { patch } = panelTemplate('incoming', [{ preset: 'checks', output: 'compare', connected: true }])
     vi.spyOn(activities, 'activity').mockImplementation(recipe => {
       const task = activity(recipe)
       if (!task.ok) return task

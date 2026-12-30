@@ -4,21 +4,23 @@ import { splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import type { CableFocus } from './patchbay-cable-focus'
 import {
   cableTouches,
+  isPanelSeat,
+  missingPanelBoundaries,
   nextUniqueSlug,
   panelModuleKeys,
   removePanelFromPatch,
   removeUtilityFromPatch,
   removeWalkFromPatch,
   verdictSwitch,
-  type ModelUtility,
-  type PanelMemberKind,
+  type PanelStep,
+  type PanelStepKind,
   type PatchbayCable,
   type PatchbayControlKind,
   type PatchbayPatch,
   type PatchbayUtility,
   type PatchbayWalk,
 } from '../../patchbay/patchbay-model'
-import { utilityKey, walkKey } from './patchbay-rack-helpers'
+import { panelKey, utilityKey, walkKey } from './patchbay-rack-helpers'
 import type { CableSettings, DraftChange } from './patchbay-rack-draft'
 import type { WalkChange } from './patchbay-walk-form'
 
@@ -26,12 +28,10 @@ const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (
   ? { id, kind: 'GATE', gate: 'approval_clear', branches: [] }
   : verdictSwitch(id))
 
-function newMember(utilities: readonly PatchbayUtility[], preset: string, kind: PanelMemberKind): ModelUtility {
-  const taken = utilities.flatMap((u) => 'panelMember' in u && u.panelPreset === preset && u.kind === kind
-    ? [u.id, u.panelMember] : [u.id])
-  const id = nextUniqueSlug(kind === 'PANEL_ANSWER' ? 'panel' : 'judge', taken)
-  return {
-    id, kind, panelPreset: preset, panelMember: id, branches: [], gate: null,
+function newStep(panelPreset: string, kind: PanelStepKind, id: string): PanelStep {
+  const fields = { id, panelPreset, branches: [], gate: null }
+  return kind === 'COLLECT' ? { ...fields, kind, minAnswered: 1 } : {
+    ...fields, kind,
     modelSeat: { order: null, instructions: '', webTools: false, maxOutputTokens: null, timeoutS: null },
   }
 }
@@ -85,16 +85,38 @@ export function moduleEdits(input: {
       }))
     },
 
-    addMember: (preset: string, kind: PanelMemberKind) => {
+    completeBoundaries: (panelPreset: string) => {
       if (locked) return
-      edit((prev) => ({ ...prev, utilities: [...prev.utilities, newMember(prev.utilities, preset, kind)] }))
+      edit((prev) => {
+        const missing = missingPanelBoundaries(panelPreset, prev.utilities)
+        if (missing.length === 0) return prev
+        const taken = prev.utilities.map((u) => u.id)
+        const boundaries = missing.map((kind) => ({
+          panelPreset, kind, branches: [], gate: null,
+          id: nextUniqueSlug(kind === 'PANEL_INPUT' ? 'input' : 'output', taken),
+        }))
+        const dock = panelKey(panelPreset)
+        return {
+          ...prev,
+          mounted: prev.mounted?.includes(dock) ? prev.mounted : [...(prev.mounted ?? []), dock],
+          utilities: [...prev.utilities, ...boundaries],
+        }
+      })
+    },
+    addStep: (preset: string, kind: PanelStepKind, id: string) => {
+      if (locked) return
+      edit((prev) => {
+        if (prev.utilities.some((u) => u.id === id)
+          || !prev.utilities.some((u) => isPanelSeat(u) && u.panelPreset === preset)) return prev
+        return { ...prev, utilities: [...prev.utilities, newStep(preset, kind, id)] }
+      })
     },
     removePanel: (preset: string) => {
       if (locked || draft === null) return
       edit((prev) => removePanelFromPatch(prev, preset))
       putDownCableOf(panelModuleKeys(draft, preset))
     },
-    changeSeat: (seat: ModelUtility) => {
+    changeStep: (seat: PanelStep) => {
       if (locked) return
       edit((prev) => ({ ...prev, utilities: prev.utilities.map((u) => u.id === seat.id ? seat : u) }))
     },

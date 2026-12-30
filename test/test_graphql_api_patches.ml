@@ -272,17 +272,6 @@ let test_patchbay_mutations_announce_only_what_they_store () =
   expect "a group that is not there" ~answer:"KeeperGroupNotFound" ~notices:0
     (delete_group ~label:"group-delete-missing")
 
-type editable_panel = {
-  doc : Patchbay_toml.patch_doc;
-  input : Yojson.Safe.t;
-  output : Yojson.Safe.t;
-  terminal : Yojson.Safe.t;
-  judge : Yojson.Safe.t;
-  peer : Yojson.Safe.t;
-  panel : Yojson.Safe.t;
-  extra : Yojson.Safe.t list;
-}
-
 (* 15. Mutation.savePatch / deletePatch enforce strict TOML validation and
        2-tier authority (Worker -> Keeper vs Admin -> Operator). *)
 let test_patchbay_panel_template_edit_and_save () =
@@ -301,7 +290,7 @@ let test_patchbay_panel_template_edit_and_save () =
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let list_templates caller =
     exec_ok ~config ~caller {|{ patchbay { templates { patch { toml
-      utilities { id kind panelPreset panelMember modelSeat { minAnswered } } } } } }|}
+      utilities { id kind panelPreset minAnswered modelSeat { instructions } } } } } }|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "templates" |> gql_list in
   let utilities row = gql_member "patch" row |> gql_member "utilities" |> gql_list in
   let is_panel row = List.exists (fun u -> gql_member "panelPreset" u <> `Null) (utilities row) in
@@ -311,42 +300,44 @@ let test_patchbay_panel_template_edit_and_save () =
   let parse text = match Patchbay_toml.parse_toml ~id:"editable-workshop" text with
     | Ok doc -> doc | Error e -> Alcotest.fail (Patchbay_toml.parse_error_to_string e) in
   let id u = gql_member "id" u |> gql_string in
-  let label u = gql_member "panelMember" u |> gql_string in
-  let minimum u = gql_member "modelSeat" u |> gql_member "minAnswered" |> gql_int in
-  let addr u = FC.Mod_utility (ok_or_fail "seat id" (FC.validate_slug (id u))) in
+  let minimum u = gql_member "minAnswered" u |> gql_int in
+  let addr name = FC.Mod_utility (ok_or_fail "utility id" (FC.validate_slug name)) in
   let matches a b (c:Patchbay_signal.cable) =
     FC.equal_module_addr c.from_jack.owner (addr a) && FC.equal_out_port c.from_jack.port FC.Out_utility_fire
     && FC.equal_module_addr c.to_jack.target (addr b) && FC.equal_in_port c.to_jack.port FC.In_utility_trigger in
-  (* Find a real, editable fan-out by its wiring. Two judges must read the
-     same answer, and unplugging one answer must leave a usable quorum. *)
+  (* Exercise a real template with two collections. The first needs two
+     answers, the second can still run after one comparison is unplugged. *)
   let editable row =
     let original = gql_member "patch" row |> gql_member "toml" |> gql_string in
     let doc = parse original in
-    let linked a b = List.exists (matches a b) doc.cables in
-    let choose final =
-      let preset = gql_member "panelPreset" final in
+    let linked a b = List.exists (matches (id a) (id b)) doc.cables in
+    let choose input =
+      let preset = gql_member "panelPreset" input in
       let seats kind = List.filter (fun u ->
         gql_member "kind" u = `String kind && gql_member "panelPreset" u = preset) (utilities row) in
-      let judges = List.filter (fun u -> linked u final) (seats "PANEL_JUDGE") in
-      match seats "PANEL_INPUT", seats "PANEL_OUTPUT", judges with
-      | [input], [output], judge :: peer :: _ when minimum final > 1 && linked final output ->
-          let answers = List.filter (fun u -> linked input u && linked u judge && linked u peer)
-              (seats "PANEL_ANSWER") in
-          (match answers, List.drop (minimum final) answers with
-           | panel :: _, (_ :: _ as extra) ->
-               Some { doc; input; output; terminal = final; judge; peer; panel; extra }
+      let collectors n = List.filter (fun u -> minimum u = n && linked input u) (seats "COLLECT") in
+      match collectors 2, collectors 1, seats "PANEL_OUTPUT" with
+      | [answers], [brief], [output] ->
+          let models = seats "MODEL" in
+          let direct = List.filter (fun u -> linked input u && linked u answers) models in
+          let comparisons = List.filter (fun u -> linked answers u && linked u brief) (seats "COMPARE") in
+          let writers = List.filter (fun u -> linked brief u && linked u output) models in
+          (match direct, comparisons, writers with
+           | proposal :: _ :: (_ :: _ as extra), support :: peer :: _, [writer] ->
+               Some (doc, gql_string preset, id proposal, id answers, id support, id peer,
+                     id brief, id writer, id output, List.map id extra)
            | _ -> None)
       | _ -> None
     in
-    utilities row |> List.filter (fun u -> gql_member "kind" u = `String "PANEL_FINAL")
+    utilities row |> List.filter (fun u -> gql_member "kind" u = `String "PANEL_INPUT")
     |> List.find_map choose
   in
-  let { doc; input; output; terminal; judge; peer; panel; extra } =
+  let doc, name, proposal, answers, support, peer, brief, terminal, output, extra =
     match List.filter is_panel (list_templates admin) |> List.find_map editable with
     | Some candidate -> candidate
-    | None -> Alcotest.fail "expected an editable panel with a quorum and two independent judges"
+    | None -> Alcotest.fail "expected an editable collection with two independent comparisons"
   in
-  let preset = gql_member "panelPreset" terminal |> gql_string |> FC.validate_slug |> ok_or_fail "panel name" in
+  let preset = ok_or_fail "panel name" (FC.validate_slug name) in
   let from_panel (c : Patchbay_signal.cable) =
     FC.equal_module_addr c.from_jack.owner (FC.Mod_panel preset) in
   let check_recipient name (patch : Patchbay_toml.patch_doc) =
@@ -359,24 +350,16 @@ let test_patchbay_panel_template_edit_and_save () =
       (List.length outputs = 2
        && List.exists (sends FC.Out_panel_settled) outputs
        && List.exists (sends FC.Out_panel_degraded) outputs) in
-  let original_recipient =
-    List.find_map (fun (c : Patchbay_signal.cable) ->
-      match c.to_jack.target with FC.Mod_keeper name when from_panel c -> Some name | _ -> None) doc.cables
-  in
-  (match original_recipient with
-   | Some name -> check_recipient name doc
-   | None -> Alcotest.fail "panel outcomes need a receiver");
+  check_recipient "asker" doc;
   let seat_recipient (c : Patchbay_signal.cable) =
     if from_panel c then
       { c with to_jack = { c.to_jack with target = FC.Mod_keeper recipient } }
     else c in
-  let cables = List.filter (fun c -> not (matches panel judge c)) doc.cables
+  let cables = List.filter (fun c -> not (matches support brief c)) doc.cables
     |> List.map seat_recipient in
   let edited = { doc with enabled = true; cables } in
-  (* An answer and a judge may share a label. Address the utility by its
-     validated slug, even for malformed fields that cannot inhabit a seat. *)
   let original = Patchbay_toml.to_toml_string doc in
-  let header = Printf.sprintf "[[utilities]]\nid = %S\n" (id panel) in
+  let header = Printf.sprintf "[[utilities]]\nid = %S\n" proposal in
   let insert fields text =
     Str.substitute_first (Str.regexp_string header) (fun _ -> header ^ fields ^ "\n") text in
   let named order =
@@ -397,7 +380,7 @@ max_output_tokens = 123|} order)
   let invalid_fields =
     [ "timeout_s = nan"; "timeout_s = 0"; "timeout_s = -1"
     ; "web_tools = 1"; "max_output_tokens = 2147483648"; "max_output_tokens = 0"
-    ; {|order = " "|}; "min_answered = 2"; "surprise = true" ]
+    ; {|order = " "|}; "min_answered = 2"; {|seat = "another-name"|}; "surprise = true" ]
   in
   List.iter (fun field ->
     let malformed = insert field original in
@@ -407,17 +390,22 @@ max_output_tokens = 123|} order)
     Str.replace_first (Str.regexp "instructions = [^\n]+") {|instructions = " "|} original in
   Alcotest.(check string) "a blank prompt cannot be saved"
     "PatchValidationFailure" (save admin blank_instructions);
-  let unplug (patch : Patchbay_toml.patch_doc) target =
-    { patch with cables = List.filter (fun c -> not (matches input target c)) patch.cables }
+  List.iter (fun field ->
+    let malformed = Str.replace_first (Str.regexp_string "min_answered = 2") field original in
+    Alcotest.(check string) ("collection requires a positive integer: " ^ field)
+      "PatchValidationFailure" (save admin malformed))
+    [""; "min_answered = 0"; "min_answered = 1.5"; "min_answered = 2147483648"];
+  let unplug (patch : Patchbay_toml.patch_doc) source =
+    { patch with cables = List.filter (fun c -> not (matches source answers c)) patch.cables }
   in
   let enough = List.fold_left unplug edited extra in
-  let short = unplug enough panel in
+  let short = unplug enough proposal in
   let save_patch patch = save admin (Patchbay_toml.to_toml_string patch) in
-  Alcotest.(check string) "a draft can wait for another answer" "SavePatchSuccess"
+  Alcotest.(check string) "a draft can wait for a second answer" "SavePatchSuccess"
     (save_patch { short with enabled = false });
-  Alcotest.(check string) "an answer feeding two judges counts once"
+  Alcotest.(check string) "the original question and one model supply just one answer"
     "PatchValidationFailure" (save_patch short);
-  Alcotest.(check string) "connected seats using the same order can meet quorum"
+  Alcotest.(check string) "two calls using the same order can meet the minimum"
     "SavePatchSuccess" (save_patch enough);
   let no_output =
     let connected (c : Patchbay_signal.cable) =
@@ -434,7 +422,7 @@ max_output_tokens = 123|} order)
     (save worker original);
   let read caller =
     exec_ok ~config ~caller
-      {|{patchbay {patches {id toml utilities {id modelSeat {order instructions webTools maxOutputTokens timeoutS minAnswered}}}}}|}
+      {|{patchbay {patches {id toml utilities {id minAnswered modelSeat {order instructions webTools maxOutputTokens timeoutS}}}}}|}
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches" |> gql_list
     |> List.find_opt (fun patch -> gql_member "id" patch = `String "editable-workshop") in
   Alcotest.(check bool) "a Keeper cannot read the instructions through a saved copy" true
@@ -442,32 +430,42 @@ max_output_tokens = 123|} order)
   let saved = match read admin with
     | None -> Alcotest.fail "the saved panel was lost"
     | Some patch -> patch in
-  let config_of id =
+  let saved_utility id =
     gql_member "utilities" saved |> gql_list
-    |> List.find (fun u -> gql_member "id" u = `String id)
-    |> gql_member "modelSeat" in
-  let member = config_of (id panel) in
+    |> List.find (fun u -> gql_member "id" u = `String id) in
+  let config_of id = gql_member "modelSeat" (saved_utility id) in
+  let member = config_of proposal in
   Alcotest.(check bool) "the editor receives the selected order and model options" true
     (gql_member "order" member = `String "codex"
      && gql_member "webTools" member = `Bool true
      && gql_member "maxOutputTokens" member = `Int 123
      && gql_member "timeoutS" member = `Float 2.5);
-  Alcotest.(check bool) "the judge follows the default and keeps the required answers" true
-    (gql_member "order" (config_of (id terminal)) = `Null
-     && gql_member "minAnswered" (config_of (id terminal)) = `Int (minimum terminal));
+  Alcotest.(check bool) "only collections carry their own minimum" true
+    (gql_member "order" (config_of terminal) = `Null
+     && gql_member "minAnswered" (saved_utility terminal) = `Null
+     && gql_member "minAnswered" (saved_utility answers) = `Int 2
+     && gql_member "minAnswered" (saved_utility brief) = `Int 1
+     && config_of answers = `Null && config_of brief = `Null
+     && gql_member "order" (config_of support) = `Null);
   let reread = gql_member "toml" saved |> gql_string |> parse in
   check_recipient recipient reread;
   let wiring = Patchbay_panel_wiring.of_patch ~utilities:reread.utilities ~cables:reread.cables
       ~preset in
   let plan = Patchbay_panel_wiring.plan ~default_order:(Some "main") wiring
     |> Result.map_error Panel_seat_graph.error_to_string |> ok_or_fail "plan from disk" in
-  let who = Panel_policy.panelist_id ~label:(label panel) ~model:"codex" in
-  let receives label =
-    List.concat plan.judge_waves
-    |> List.find (fun (s : Panel_seat_graph.judge_step) -> String.equal s.spec.jlabel label)
-    |> fun step -> List.mem who step.panel_inputs in
-  Alcotest.(check bool) "the unplugged judge cannot read the answer" false (receives (label judge));
-  Alcotest.(check bool) "the other judge receives it on the selected order" true (receives (label peer))
+  let steps = List.concat plan.waves in
+  let step id = List.find (fun (s : Panel_seat_graph.step) -> String.equal s.id id) steps in
+  Alcotest.(check bool) "the detached comparison stays editable but is not scheduled" false
+    (List.exists (fun (s : Panel_seat_graph.step) -> String.equal s.id support) steps);
+  Alcotest.(check bool) "the order changes without renaming the model's output" true
+    (List.mem proposal (step answers).inputs &&
+     match (step proposal).kind with
+     | Panel_seat_graph.Model settings -> String.equal settings.order "codex"
+     | _ -> false);
+  Alcotest.(check (list string)) "the retained comparison reads only the first collection"
+    [answers] (step peer).inputs;
+  Alcotest.(check (list string)) "the final call reads only the second collection"
+    [brief] (step terminal).inputs
 
 (* An enabled patch that breaks a wiring law is refused with the law's name and
    the walk or the Keeper it is about, so a client shows the law in its own

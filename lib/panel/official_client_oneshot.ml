@@ -119,8 +119,7 @@ let codex_config ~codex_tools ~runtime ~system_prompt ~output_schema
 (* An ACP host without a system-prompt channel for one-shot turns gets the
    instructions at the head of the input in the frame a keeper turn uses
    ({!Antigravity_input_frame}). Without this frame
-   the panel or judge system prompt — for a judge-of-judges first judge, its
-   whole lens — can be lost. *)
+   the model's per-call instructions can be lost. *)
 let framed_prompt ~system_prompt ~prompt =
   match system_prompt with
   | None -> Ok prompt
@@ -226,7 +225,7 @@ let failure_detail ~runtime_id = function
 
 (* 어댑터마다 자기 [Timeout] 갈래를 갖는다. 그것을 문자열로 접으면 panel
    증거에서 "CLI 가 시간 안에 답을 못 냈다" 가 provider 실패와 구분되지 않는다 —
-   HTTP 쪽 [Panel_fanout.attempt_of_result] 가 두 timeout 갈래를 [Timeout] 으로
+   HTTP 쪽 [Panel_model_call.attempt_of_result] 가 두 timeout 갈래를 [Timeout] 으로
    올리는 것과 같은 규칙을 여기에도 적용한다. *)
 let panel_failure ~runtime_id = function
   | Missing_reply -> provider_error ~runtime_id "completed turn has no assistant reply"
@@ -688,7 +687,7 @@ let run_observed ~submitted ?(on_usage = fun _ -> ()) ?(host_tools = No_host_too
   match execution with
   | Runtime_execution.Agent_core _ ->
     (* Callers route Agent_core panelists through Panel_agent_core. Reaching
-       here means the split in Panel_fanout disagreed with [is_official_client],
+       here means the split in Panel_model_call disagreed with [is_official_client],
        which is a bug in this module's callers rather than a provider failure. *)
     Error (Setup_failure
       "runtime is Agent_core-owned; it belongs on the Async_agent path")

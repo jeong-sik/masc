@@ -1,4 +1,11 @@
 .pb-judge-new { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.pb-model-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .pb-approval .pb-judge-instructions { display: grid; gap: var(--sp-1); }
 .pb-approval .pb-judge-instructions textarea {
   width: 100%;

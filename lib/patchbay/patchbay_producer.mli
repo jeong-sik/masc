@@ -50,11 +50,12 @@ type board_move =
 
 (** How a deliberation a cable started ended. *)
 type panel_ending =
-  | Settled  (** The judge gave a synthesis. Rings [out.settled]. *)
+  | Settled
+      (** The selected answer, comparison or collection reached [out.settled].
+          The content of a decision does not determine this port. *)
   | Degraded
-      (** No synthesis: the run was refused, a pointer could not be read,
-          the panel or the judge failed, or a restart cut the run. Rings
-          [out.degraded]. *)
+      (** The selected output was unavailable. Setup errors, blocked inputs
+          and interrupted runs reach [out.degraded]. *)
 
 (** A run of a group's check that ended with a verdict, without one, or past
     its time limit. *)

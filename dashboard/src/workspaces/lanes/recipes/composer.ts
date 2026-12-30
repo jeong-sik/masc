@@ -279,7 +279,7 @@ export function Composer(props: DraftOptions & {
                     </select>
                   </label>`}
                   ${panel && availablePanel && panelRoute && html`
-                    <${Endpoint} id="recipe-failure" label="심의 실패를 받을 곳" empty="종합 답과 같은 곳"
+                    <${Endpoint} id="recipe-failure" label="심의 실패를 받을 곳" empty="결과를 받는 곳과 동일"
                       choices=${targets.filter(option => option.value !== panelRoute.target)}
                       value=${panel.failureTarget ?? ''} onPick=${(value: string) => setPanel({ ...panel, failureTarget: value || null })} />
                   `}
@@ -292,7 +292,7 @@ export function Composer(props: DraftOptions & {
               ${example ? '실습은 알림 경로만 확인합니다. 실제 작업공간에서 운영자가 새 패치를 만들 때 패널 구성을 선택할 수 있습니다.'
                 : !isAdmin ? '패널 심의는 운영자가 새 패치를 만들 때 설정합니다.'
                 : append ? '패널을 가져오려면 새 패치로 전환하세요.'
-                : '현재 작업공간에 가져올 수 있는 패널 구성이 없습니다. 알림만 연결할 수 있습니다.'}
+                : '가져올 수 있는 예제가 없습니다. 알림을 연결하거나 랙의 「모델 흐름」에서 직접 조립하세요.'}
             </p>`}
             <details>
               <summary>판단 순서와 필요 기능</summary>

@@ -135,7 +135,7 @@ const panelCases = recipes.filter(recipe => recipe.parts.includes(panelPart)).fl
     assert.ok(request, id + ' · missing request')
     const input = { id, source: exampleOutput[signal], toml: draft.patch.toml }
     return { recipe: recipe.id, role, signal, templateId: panel.templateId, preset: panel.preset,
-      request: request.id, capacity: panel.capacity, minimum: panel.minimum, input }
+      request: request.id, collections: panel.collections, input }
   })))
 assert.ok(panelCases.length, 'No panel design was exercised')
 const executable = fileURLToPath(new URL('../../../_build/default/test/patchbay_recipes/patchbay_recipe_replay.exe', import.meta.url))

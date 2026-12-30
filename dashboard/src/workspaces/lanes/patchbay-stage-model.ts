@@ -164,7 +164,7 @@ export function stageKindLabel(kind: PatchbayModuleKind): string {
     case 'VERIFIER':
       return '검증'
     case 'PANEL':
-      return '패널 심의'
+      return '모델 흐름'
     case 'BOARD':
       return 'Board'
     case 'SCHEDULE':
@@ -207,9 +207,6 @@ export function stageCardName(
     case 'UTILITY': {
       const utility = utilities.find((u) => u.id === name)
       if (utility === undefined) return { title: name, sub: null }
-      if ('panelPreset' in utility) {
-        return { title: utilityKindLabel(utility.kind), sub: 'panelMember' in utility ? utility.panelMember : utility.panelPreset }
-      }
       return { title: utilityKindLabel(utility.kind), sub: name }
     }
     case 'ADDON': {

@@ -15,11 +15,12 @@ import {
   extractJackModuleKey,
   humanFilterLabel,
   humanGateLabel,
+  isPanelSeat,
   parseSwitchBranches,
   portLabelOn,
-  removableUtility,
   shortPortLabel,
   utilityKindLabel,
+  utilityRemoval,
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayGateState,
@@ -107,11 +108,6 @@ export function WalkStrip(props: WalkStripProps) {
     </article>`
 }
 
-/** The name the patch gives the module. A seat goes by its own name or its panel's. */
-function utilityTitle(util: PatchbayUtility): string {
-  return 'panelMember' in util ? util.panelMember : 'panelPreset' in util ? util.panelPreset : util.id
-}
-
 export interface UtilityStripProps {
   readonly util: PatchbayUtility
   readonly look: StripLook
@@ -135,7 +131,7 @@ export function utilityBayPorts(util: PatchbayUtility, wired: RackJacks['wired']
     : [bayInPort(wired, key, 'trigger', '입력', util.kind === 'GATE' ? 'green' : 'blue')]
   const outPorts: BayPort[] = util.kind === 'PANEL_OUTPUT' ? [] : util.kind === 'SWITCH'
     ? branches.map(({ name }) => bayOutPort(wired, key, `branch:${name}`, shortPortLabel(`branch:${name}`), 'blue'))
-    : [bayOutPort(wired, key, 'fire', '통과', 'green')]
+    : [bayOutPort(wired, key, 'fire', isPanelSeat(util) ? '출력' : '통과', 'green')]
   return { inPorts, outPorts }
 }
 
@@ -148,7 +144,8 @@ export function UtilityStrip(props: UtilityStripProps) {
   const fold = { expanded: look.expanded, keepOne: true, keepWalkthroughTarget: true }
   const shownIn = foldPorts(inPorts, jacks, fold)
   const shownOut = foldPorts(outPorts, jacks, fold)
-  const title = utilityTitle(util)
+  const title = util.id
+  const removal = gateChoices === null ? null : utilityRemoval(util, props.utilById.values())
   const flows = props.cables
     .filter((c) => extractJackModuleKey(c.fromJack) === key || extractJackModuleKey(c.toJack) === key)
     .map((c) => describeCableFlow(c, props.groupNameById, props.utilById))
@@ -165,7 +162,7 @@ export function UtilityStrip(props: UtilityStripProps) {
     >
       <div className="pb-strip-body" data-pb-zone="top-control">
         <div className="pb-strip-kicker-row">
-          <span className="pb-kicker">${utilityKindLabel(util.kind)}</span>
+          <span className="pb-kicker">${utilityKindLabel(util.kind)}${isPanelSeat(util) && ` · ${util.panelPreset}`}</span>
           <div className="pb-strip-head-actions">
             ${foldButton({
               testId: `pb-expand-util-${util.id}`,
@@ -173,7 +170,7 @@ export function UtilityStrip(props: UtilityStripProps) {
               hiddenCount: shownIn.hiddenCount + shownOut.hiddenCount,
               onToggle: look.onToggle,
             })}
-            ${gateChoices !== null && removableUtility(util) && html`
+            ${removal === 'module' && html`
               <button
                 type="button"
                 className="pb-icon-x"
@@ -188,6 +185,9 @@ export function UtilityStrip(props: UtilityStripProps) {
         </div>
 
         <h2 className="pb-strip-title" title=${title}>${title}</h2>
+        ${removal === 'last-step' && html`
+          <p className="pb-strip-sub">마지막 모듈은 모델 흐름에서 ‘흐름 전체 삭제’로 지울 수 있습니다.</p>
+        `}
 
         ${util.kind === 'GATE' && html`
           <div className="pb-gate-status" data-state=${gateState}>

@@ -85,9 +85,9 @@ export const chapters = [
     route: ['발신 기록', '출력과 필터', '통과 기록'],
   },
   {
-    id: 'panel', title: '패널 심의', body: panel,
-    lead: '세 자리가 낸 답과 최종 심판을 잇고 답이 모자란 경우도 처리합니다.',
-    route: ['새 질문', '패널 → 최종 심판', '확정 또는 저하'],
+    id: 'panel', title: '모델 흐름', body: panel,
+    lead: '모델 호출을 연결해 응답을 모으고, 필요하면 비교나 후속 호출을 추가합니다.',
+    route: ['새 질문', '모델 호출 → 응답 수집', '확정 또는 저하'],
   },
   {
     id: 'toml', title: '배선 파일 일곱 가지', body: toml,

@@ -2,7 +2,7 @@ module Fields = Json_record_fields
 
 open Result.Syntax
 
-let schema_version = 2
+let schema_version = 3
 
 let is_run_id_char c =
   (c >= 'a' && c <= 'z')
@@ -81,8 +81,6 @@ let panel_delivery_target_of_yojson json =
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
 type degrade_reason =
-  | Panel_quorum_skipped of Panel_types.skip_reason
-  | Judge_failed_terminal of Panel_types.judge_failure
   | Invalid_seat_graph of string
   | Ref_resolution_failed of
       { ref_kind : string
@@ -92,8 +90,6 @@ type degrade_reason =
   | Interrupted_unknown_outcome
 
 let validate_degrade_reason = function
-  | Panel_quorum_skipped _
-  | Judge_failed_terminal _
   | Interrupted_unknown_outcome -> Ok ()
   | Invalid_seat_graph detail -> String_util.require_non_blank ~field:"degrade_reason.detail" detail
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
@@ -101,27 +97,23 @@ let validate_degrade_reason = function
     let* () = String_util.require_non_blank ~field:"degrade_reason.ref_id" ref_id in
     String_util.require_non_blank ~field:"degrade_reason.detail" detail
 
+let model_failure_tag : Panel_types.panel_failure -> string = function
+  | Timeout -> "timeout"
+  | Bridge_error _ -> "bridge_error"
+  | Provider_error _ -> "provider_error"
+  | Invalid_structured_response _ -> "invalid_structured_response"
+  | Empty_response _ -> "empty_response"
+  | Invalid_max_output_tokens _ -> "invalid_max_output_tokens"
+  | Invalid_timeout_s _ -> "invalid_timeout_s"
+  | Unknown_route _ -> "unknown_route"
+
 let degrade_reason_to_string = function
-  | Panel_quorum_skipped r ->
-    "panel_quorum_skipped:" ^ Panel_types.show_skip_reason r
-  | Judge_failed_terminal r ->
-    "judge_failed_terminal:" ^ Panel_types.judge_failure_text r
   | Invalid_seat_graph detail -> "invalid_seat_graph: " ^ detail
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
     Printf.sprintf "ref_resolution_failed:%s:%s:%s" ref_kind ref_id detail
   | Interrupted_unknown_outcome -> "interrupted_unknown_outcome"
 
 let degrade_reason_to_yojson = function
-  | Panel_quorum_skipped r ->
-    `Assoc
-      [ ("kind", `String "panel_quorum_skipped")
-      ; ("reason", Panel_types.skip_reason_to_yojson r)
-      ]
-  | Judge_failed_terminal r ->
-    `Assoc
-      [ ("kind", `String "judge_failed_terminal")
-      ; ("reason", Panel_types.judge_failure_to_yojson r)
-      ]
   | Invalid_seat_graph detail -> `Assoc ["kind", `String "invalid_seat_graph"; "detail", `String detail]
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
     `Assoc
@@ -138,28 +130,6 @@ let degrade_reason_of_yojson json =
   let* fields = Fields.members ~context json in
   let* kind = Fields.string ~context fields "kind" in
   match kind with
-  | "panel_quorum_skipped" ->
-    let* () =
-      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
-    in
-    let* raw = Fields.member ~context fields "reason" in
-    let* r =
-      Result.map_error
-        (Printf.sprintf "%s.reason: %s" context)
-        (Panel_types.skip_reason_of_yojson raw)
-    in
-    Ok (Panel_quorum_skipped r)
-  | "judge_failed_terminal" ->
-    let* () =
-      Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
-    in
-    let* raw = Fields.member ~context fields "reason" in
-    let* r =
-      Result.map_error
-        (Printf.sprintf "%s.reason: %s" context)
-        (Panel_types.judge_failure_of_yojson raw)
-    in
-    Ok (Judge_failed_terminal r)
   | "invalid_seat_graph" ->
     let* () = Json_decode_fields.object_members ~context ~required:["kind"; "detail"] fields in
     let* detail = Fields.non_blank_string ~context fields "detail" in
@@ -181,17 +151,17 @@ let degrade_reason_of_yojson json =
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
 type terminal_body =
-  | Settled_evidence of Panel_types.deliberation_evidence
+  | Run_evidence of Panel_types.deliberation_evidence
   | Degraded_terminal of degrade_reason
 
 let validate_terminal_body = function
-  | Settled_evidence _ -> Ok ()
+  | Run_evidence ev -> Panel_types.validate_evidence ev
   | Degraded_terminal r -> validate_degrade_reason r
 
 let terminal_body_to_yojson = function
-  | Settled_evidence ev ->
+  | Run_evidence ev ->
     `Assoc
-      [ ("kind", `String "settled_evidence")
+      [ ("kind", `String "run_evidence")
       ; ("evidence", Panel_types.deliberation_evidence_to_yojson ev)
       ]
   | Degraded_terminal reason ->
@@ -205,7 +175,7 @@ let terminal_body_of_yojson json =
   let* fields = Fields.members ~context json in
   let* kind = Fields.string ~context fields "kind" in
   match kind with
-  | "settled_evidence" ->
+  | "run_evidence" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "evidence" ] fields
     in
@@ -215,7 +185,7 @@ let terminal_body_of_yojson json =
         (Printf.sprintf "%s.evidence: %s" context)
         (Panel_types.deliberation_evidence_of_yojson raw)
     in
-    Ok (Settled_evidence ev)
+    Ok (Run_evidence ev)
   | "degraded_terminal" ->
     let* () =
       Json_decode_fields.object_members ~context ~required:[ "kind"; "reason" ] fields
@@ -387,40 +357,52 @@ type public_value =
   | Public_text of string
   | Public_count of int
 
-let delivery_reason_fields = function
-  | Panel_quorum_skipped (No_panel_answers {total}) ->
+let blocked_fields = function
+  | Panel_types.Call_failed why ->
+      "model_call_failed", ["cause", Public_text (model_failure_tag why)]
+  | Collection_shortfall (No_panel_answers {total}) ->
       "panel_quorum_skipped", ["cause", Public_text "no_panel_answers"; "total", Public_count total]
-  | Panel_quorum_skipped (Quorum_shortfall {answered; required}) ->
+  | Collection_shortfall (Quorum_shortfall {answered; required}) ->
       "panel_quorum_skipped",
       ["cause", Public_text "quorum_shortfall"; "answered", Public_count answered;
        "required", Public_count required]
-  | Judge_failed_terminal why ->
+  | Comparison_failed why ->
       "judge_failed_terminal", ["cause", Public_text (Panel_types.judge_failure_tag why)]
+
+let unavailable_fields = function
   | Invalid_seat_graph _ -> "invalid_seat_graph", []
   | Ref_resolution_failed {ref_kind; _} -> "ref_resolution_failed", ["ref_kind", Public_text ref_kind]
   | Interrupted_unknown_outcome -> "interrupted_unknown_outcome", []
 
 type delivery =
-  | Delivery_settled of
-      { decision : Panel_types.judge_decision
-      ; resolved_answer : string
-      }
-  | Delivery_degraded of degrade_reason
+  | Delivery_settled of Panel_types.public_output
+  | Delivery_degraded of string * (string * public_value) list
 
-let read_delivery ~masc_dir ~run_id ~expected_digest =
-  let* stored = read_terminal ~masc_dir ~run_id ~expected_digest () in
-  match stored.record.body with
-  | Degraded_terminal reason -> Ok (Delivery_degraded reason)
-  | Settled_evidence evidence ->
-      match evidence.judge with
-      | Error _ -> Error "settled panel evidence requires a successful final judge"
-      | Ok synthesis ->
-          Ok (Delivery_settled
-                { decision = synthesis.decision; resolved_answer = synthesis.resolved_answer })
+let response_json (id, answer) =
+  let fields = match answer with
+    | Panel_types.Model_text text -> ["answer", `String text]
+    | Panel_types.Compared {resolved_answer; decision} ->
+        ["answer", `String resolved_answer; "decision", Panel_judge_parse.decision_to_wire decision]
+  in
+  `Assoc (("id", `String id) :: fields)
+
+let collection_fields ~responses ~missing_count =
+  ["responses", `List (List.map response_json responses); "missing_count", `Int missing_count]
+
+let delivery_of_body = function
+  | Degraded_terminal reason ->
+      let kind, fields = unavailable_fields reason in
+      Ok (Delivery_degraded (kind, fields))
+  | Run_evidence evidence ->
+      let+ output = Panel_types.resolve_output evidence in
+      match output with
+      | Available value -> Delivery_settled value
+      | Unavailable cause ->
+          let kind, fields = blocked_fields cause in
+          Delivery_degraded (kind, fields)
 
 let delivery_to_json = function
-  | Delivery_degraded reason ->
-      let kind, fields = delivery_reason_fields reason in
+  | Delivery_degraded (kind, fields) ->
       let value = function
         | Public_text text -> `String text
         | Public_count count -> `Int count
@@ -428,21 +410,27 @@ let delivery_to_json = function
       `Assoc ["outcome", `String "degraded";
               "reason",
               `Assoc (("kind", `String kind) :: List.map (fun (key, v) -> key, value v) fields)]
-  | Delivery_settled {decision; resolved_answer} ->
+  | Delivery_settled (Responses {responses; missing_count}) ->
+      `Assoc (("outcome", `String "settled") :: collection_fields ~responses ~missing_count)
+  | Delivery_settled (One (Model_text resolved_answer)) ->
+      `Assoc ["outcome", `String "settled"; "resolved_answer", `String resolved_answer]
+  | Delivery_settled (One (Compared {decision; resolved_answer})) ->
       `Assoc ["outcome", `String "settled";
               "decision", Panel_judge_parse.decision_to_wire decision;
               "resolved_answer", `String resolved_answer]
 
 let delivery_to_text = function
-  | Delivery_degraded reason ->
-      let kind, fields = delivery_reason_fields reason in
+  | Delivery_degraded (kind, fields) ->
       let value = function
         | Public_text text -> text
         | Public_count count -> string_of_int count
       in
       String.concat " "
         (("Degraded: " ^ kind) :: List.map (fun (key, v) -> key ^ "=" ^ value v) fields)
-  | Delivery_settled {decision; resolved_answer} ->
+  | Delivery_settled (Responses {responses; missing_count}) ->
+      Yojson.Safe.to_string (`Assoc (collection_fields ~responses ~missing_count))
+  | Delivery_settled (One (Model_text text)) -> text
+  | Delivery_settled (One (Compared {decision; resolved_answer})) ->
       let detail =
         match decision with
         | Panel_types.Answer answer -> answer
@@ -454,8 +442,6 @@ let delivery_to_text = function
       if String.equal resolved_answer "" || String.equal resolved_answer detail then detail
       else resolved_answer ^ "\n" ^ detail
 
-let read_delivery_result ~masc_dir ~run_id ~expected_digest =
-  Result.map delivery_to_json (read_delivery ~masc_dir ~run_id ~expected_digest)
+let selected_text body = Result.map delivery_to_text (delivery_of_body body)
 
-let read_delivery_text ~masc_dir ~run_id ~expected_digest =
-  Result.map delivery_to_text (read_delivery ~masc_dir ~run_id ~expected_digest)
+let selected_json body = Result.map delivery_to_json (delivery_of_body body)

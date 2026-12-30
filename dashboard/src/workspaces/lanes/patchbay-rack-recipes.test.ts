@@ -531,13 +531,38 @@ describe('choosing work recipes in the rack', () => {
       expect.objectContaining({ from: outJack(address, 'degraded'), to: inJack('keeper:auditor', 'inbox'), exclude_actor: false }),
       expect.objectContaining({ from: board, to: inJack('group:builders', 'dispatch_one'), gate: 'not(approval_clear)', exclude_actor: true }),
     ]))
-    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'panel_final', preset: seat.panelPreset }))
+    const selected = template.patch.utilities.filter(isPanelSeat).filter(u => u.panelPreset === seat.panelPreset)
+    expect(packet.utilities).toMatchObject(selected.map(u => ({ id: u.id, kind: u.kind.toLowerCase(), preset: u.panelPreset })))
+  })
+
+  it.each(['model', 'collect'] as const)('imports a %s output without requiring a comparison', async output => {
+    const preset = 'short'
+    const template = panelTemplate('choice', [output === 'model'
+      ? { preset, output } : { preset, output, connected: true }])
+    const transport = makeMockTransport([])
+    await mountRack({ ...available(), templates: [template] }, { transport })
+    const sheet = await configure('64')
+    select('recipe-to-0', 'keeper:coordinator')
+    click('recipe-include-1')
+    selectPanel('choice', preset)
+    const preview = sheet.getByRole('region', { name: '선택한 패널 배선' })
+    expect(preview.querySelectorAll('[data-collector]')).toHaveLength(output === 'model' ? 0 : 1)
+    expect(within(preview).queryByRole('alert')).toBeNull()
+    click('recipe-apply')
+    await act(async () => { fireEvent.click(saveButton()) })
+    const packet = parse(vi.mocked(transport.savePatch).mock.calls[0]![1])
+    const last = output === 'model' ? 'short-left' : 'short-answers'
+    expect(packet.utilities).toContainEqual(expect.objectContaining({ id: last, kind: output }))
+    expect(packet.utilities).not.toContainEqual(expect.objectContaining({ kind: 'compare' }))
+    expect(packet.cables).toContainEqual(expect.objectContaining({
+      from: outJack('utility:' + last, 'fire'), to: inJack('utility:short-out', 'trigger'),
+    }))
   })
 
   it('takes just one panel from a mixed template and never substitutes another template on reload', async () => {
-    const one = panelTemplate('north', [{ preset: 'price', connected: true }])
+    const one = panelTemplate('north', [{ preset: 'price', output: 'compare', connected: true }])
     const two = panelTemplate('south', [
-      { preset: 'legal', connected: true, order: ' audit ' }, { preset: 'price', connected: false },
+      { preset: 'legal', output: 'compare', connected: true, order: ' audit ' }, { preset: 'price', output: 'compare', connected: false },
     ])
     const initial = { ...available(), templates: [one, two] }
     const next: { current: PatchbaySnapshot } = { current: initial }
@@ -550,12 +575,14 @@ describe('choosing work recipes in the rack', () => {
       .filter(o => o.dataset.template).map(o => o.textContent)
     expect(choices()).toEqual(expect.arrayContaining(['price · 예제 north', 'legal', 'price · 예제 south']))
     selectPanel('south', 'legal')
-    expect(preview().dataset).toMatchObject({ preset: 'legal', connected: '2' })
-    fireEvent.click(within(preview()).getByText(/자리별 연결과 모델 순서/))
+    expect(preview().dataset).toMatchObject({ preset: 'legal', connected: '3' })
+    fireEvent.click(within(preview()).getByText(/호출별 연결과 모델 순서/))
     expect(within(preview()).getByText('모델 순서 " audit "', { collapseWhitespace: false })).toBeTruthy()
     expect(within(preview()).getAllByText('작업공간 기본 순서')).toHaveLength(2)
     selectPanel('south', 'price')
-    expect(preview().dataset).toMatchObject({ template: 'south', preset: 'price', total: '2', connected: '1', minimum: '2' })
+    expect(preview().dataset).toMatchObject({ template: 'south', preset: 'price', total: '3', connected: '2' })
+    expect(preview().querySelector<HTMLElement>('[data-collector="price-answers"]')?.dataset)
+      .toMatchObject({ connected: '1', minimum: '2' })
     expect(within(preview()).getByRole('alert')).toBeTruthy()
     expect(within(preview()).getByText(/연결 끊김/).closest('li')?.dataset.seat).toBe('price-right')
     expect(q('recipe-apply')).toHaveProperty('disabled', false)
@@ -588,7 +615,7 @@ describe('choosing work recipes in the rack', () => {
     const selected = two.patch.utilities.filter(isPanelSeat).filter(seat => seat.panelPreset === 'legal')
     expect(packet.utilities).toMatchObject(selected.map(seat => ({ id: seat.id, preset: seat.panelPreset })))
     expect(packet.utilities).toContainEqual(expect.objectContaining({ id: 'legal-left', order: ' audit ' }))
-    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'panel_final', instructions: 'south · legal' }))
+    expect(packet.utilities).toContainEqual(expect.objectContaining({ kind: 'compare', instructions: 'south · legal' }))
     const internal = two.patch.cables.filter(c => selected.some(s => outJack('utility:' + s.id, 'fire') === c.fromJack))
     expect(packet.cables).toMatchObject([
       ...internal.map(c => ({ from: c.fromJack, to: c.toJack })),

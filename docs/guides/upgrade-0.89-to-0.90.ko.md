@@ -378,7 +378,7 @@ grep -rnE \
   | 쓰던 것 | 대신 쓸 것 |
   |---|---|
   | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다 |
-  | `runtime/config/fusion` | 0.90.0에서는 `POST /api/v1/runtime/config/raw`로 파일 전체를 저장합니다. 현재 버전에서는 [패치베이에서 패널과 심판을 편집합니다](patchbay-walkthrough.md#패널-심의와-심판-배선하기) |
+  | `runtime/config/fusion` | 0.90.0에서는 `POST /api/v1/runtime/config/raw`로 파일 전체를 저장합니다. 현재 버전에서는 [패치베이에서 모델 흐름을 편집합니다](patchbay-walkthrough.md#모델-흐름-배선하기) |
   | `setup/host-accounts/add`, `setup/host-accounts/unused/check`, `setup/host-accounts/unused/add`, `setup/host-providers/add`, `setup/host-providers/models` | `POST /api/v1/runtime/models/accounts` |
   | `setup/host-accounts/models/<행>`, `setup/host-providers/models/<공급자>` | GraphQL `modelSettings`, `modelConnections`의 `offers`. 칸은 위 표에 있습니다 |
   | `setup/host-accounts/unused/remove` | `POST /api/v1/runtime/models/logins/remove` |

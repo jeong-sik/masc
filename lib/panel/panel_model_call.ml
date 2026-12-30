@@ -1,31 +1,6 @@
-(* 패널 fan-out (구현).
-   계약: panel_fanout.mli
-
-   panel 한 명이 한 자리다. 자리들은 동시에 돌고, 한 자리 안에서는 경로의 후보를
-   차례로 시도한다(Panel_seat). 후보 하나를 시도하는 방법은 두 가지다:
-   Agent_core 런타임은 Panel_agent_core.build_agent → Async_agent.all, 공식
-   클라이언트 런타임은 Official_client_oneshot.run_panelist. 패널 개념은
-   AGENT_CORE에 노출하지 않는다. *)
-
-(* [panelist] = 패널 정체성 (Panel_policy.panelist_id) — 라벨 + 적힌 경로.
-   panel_answer.model / panel_error.failed_model에 이 정체성을 담는다(심판이
-   같은 식별자로 패널을 지칭).
-   [model] = 이번 시도의 후보 런타임 id. provider 에러 attribution(`Provider '...'`
-   슬롯)에는 이 값만 쓴다 — panelist(예 "skeptic (claude)")는 실제 provider id가
-   아니므로 그 슬롯에 새면 provider 집계/로그 디버깅이 오염된다. *)
-(* 패널 답변 계약 = free text. 패널 답변은 의미상 단일 문자열이므로 {"answer": string}
-   JSON envelope(#22768)는 정보 이득 0에 실패 클래스만 추가했다: envelope 파싱은
-   provider-native schema 강제(response_format json_schema)에 100% 의존했고 프롬프트에는
-   JSON 지시가 전혀 없었는데, ollama.com cloud는 json_schema를 에러 없이 무시한다
-   (2026-07-02 실측: deepseek-v4-pro/kimi-k2.6/devstral-small-2 모두 /v1 response_format과
-   native /api/chat format 양쪽에서 prose 반환). 결과: 모델은 prose를 반환, strict 파서가
-   패널 전멸 — 2026-07-01 사고(8 run 전부 "0 of 3 panels answered",
-   invalid_structured_response 17건). free text에는 이 실패 모드 자체가 없다.
-   thinking 오염 분리는 AGENT_CORE 소관이며 이미 동작한다(reasoning은 별도 채널,
-   [Panel_agent_core.answer_text]는 visible text만 투영 — #22854).
-
-   빈 답도 usage 를 싣는다: 응답은 받았으므로 토큰은 이미 쓰였다. 다음 후보가 답하면
-   그 자리의 usage 에 더해진다. *)
+(* One model request on a patch-local node. Its provider candidate is
+   distinct from its utility ID. Only visible text counts as an answer,
+   and even an empty answer carries the usage the provider reported. *)
 let attempt_of_result ~(model : string)
     (res : (Agent_core.Types.api_response, Agent_core.Error.t) result)
   : (string * Panel_types.usage, Panel_types.panel_failure * Panel_types.usage) result
@@ -121,12 +96,8 @@ type seat_result =
   ; route : Panel_types.seat_route
   }
 
-let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Panel_policy.panel_group)
-    route : seat_result
-  =
-  (* 정체성은 그룹 라벨 + 적힌 경로로 derive 한다. 경로가 lane 이면 lane
-     이름이 정체성이고, 실제로 답한 후보는 seat_route 가 따로 기록한다. *)
-  let panelist = Panel_policy.panelist_id ~label:g.label ~model:route in
+let run ~base_dir ~sw ~net ~id:panelist ~(model : Panel_seat_graph.model) ~prompt =
+  let route = model.order in
   let seat = Panel_types.Panel_seat panelist in
   match Panel_seat.resolve route with
   | Error failure ->
@@ -140,24 +111,13 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Panel_policy.panel_g
     ; route = Panel_seat.unresolved_seat_route ~seat ~route
     }
   | Ok candidates ->
-    let tools = if g.web_tools then Panel_agent_core.web_tool_bundle () else Ok [] in
+    let tools = if model.web_tools then Panel_agent_core.web_tool_bundle () else Ok [] in
     let traces = ref [] in
+    let spec = model in
     let attempt_agent_core model =
-      let observer =
-        if observe_tools
-        then
-          Some
-            (Panel_agent_core.create_tool_observer
-               ~actor:(Panel_types.Panel_actor panelist))
-        else None
-      in
-      let event_bus = Option.map Panel_agent_core.tool_observer_event_bus observer in
-      let finish () =
-        Option.iter
-          (fun observer ->
-             traces := Panel_agent_core.finish_tool_observer observer :: !traces)
-          observer
-      in
+      let observer = Panel_agent_core.create_tool_observer
+          ~actor:(Panel_types.Panel_actor panelist) in
+      let event_bus = Panel_agent_core.tool_observer_event_bus observer in
       let result =
         match
           Result.bind
@@ -165,10 +125,10 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Panel_policy.panel_g
                (fun error -> Panel_types.Bridge_error (Tool_bridge.schema_error_to_string error))
                tools)
             (fun tools ->
-              Panel_agent_core.build_agent ~net ~system_prompt:g.system_prompt
-                ?event_bus ~tools
-                ?max_tokens:g.max_output_tokens
-                ?timeout_s:g.timeout_s
+              Panel_agent_core.build_agent ~net ~system_prompt:spec.instructions
+                ~event_bus ~tools
+                ?max_tokens:spec.max_output_tokens
+                ?timeout_s:spec.timeout_s
                 ~name:panelist model)
         with
         | Error reason -> Error (reason, Panel_types.not_invoked)
@@ -192,7 +152,7 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Panel_policy.panel_g
                , Panel_types.unreported_usage )
            | Error error -> Error (bridge_failure_of_error error, Panel_types.unreported_usage))
       in
-      finish ();
+      traces := Panel_agent_core.finish_tool_observer observer :: !traces;
       result
     in
     (* official-client 후보. 그룹의 [timeout_s] 가 있으면 호출 전체가 그 시간에
@@ -200,10 +160,10 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Panel_policy.panel_g
        호출 전체 상한이다. 공식 클라이언트가 보고한 사용량은
        빈 응답 판정에서도 유지하고, 없는 사용량을 추정하지 않는다. *)
     let attempt_official model =
-      if observe_tools then traces := official_gap_trace ~panelist :: !traces;
+      traces := official_gap_trace ~panelist :: !traces;
       match
         Official_client_oneshot.run_panelist ~base_dir ~runtime_id:model
-          ~system_prompt:g.system_prompt ?timeout_s:g.timeout_s ~prompt ()
+          ~system_prompt:spec.instructions ?timeout_s:spec.timeout_s ~prompt ()
       with
       | Error failure -> Error failure
       | Ok (text, usage) ->
@@ -249,27 +209,6 @@ let run_seat ~base_dir ~sw ~net ~prompt ~observe_tools (g : Panel_policy.panel_g
             Panel_types.Panel_attempt_failed reason)
           walk
     }
-
-let run ~base_dir ~sw ~net ~groups ~prompt ?on_tool_trace ?on_seat_routes () =
-  (* 그룹순 × 그룹내 경로순. 이 순서가 반환 순서이자 seat_route 순서다. *)
-  let seats =
-    List.concat_map
-      (fun (g : Panel_policy.panel_group) -> List.map (fun route -> g, route) g.models)
-      groups
-  in
-  let results =
-    Eio.Fiber.List.map
-      (fun (g, route) ->
-         run_seat ~base_dir ~sw ~net ~prompt
-           ~observe_tools:(Option.is_some on_tool_trace) g route)
-      seats
-  in
-  Option.iter
-    (fun send ->
-       send (Panel_types.merge_tool_traces (List.concat_map (fun r -> r.traces) results)))
-    on_tool_trace;
-  Option.iter (fun send -> send (List.map (fun r -> r.route) results)) on_seat_routes;
-  List.map (fun r -> r.outcome) results
 
 module For_testing = struct
   let attempt_of_result = attempt_of_result

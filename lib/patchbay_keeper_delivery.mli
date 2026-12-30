@@ -79,7 +79,7 @@ val deliver_to_keeper :
     itself. The optional text is what the deliberation concluded, as
     {!Patchbay_panel_host} read it to publish the end: the answer and the
     decision, or why a final answer could not be confirmed
-    ({!Panel_evidence_store.read_delivery_text}). For a group check's it is
+    ({!Panel_evidence_store.selected_text}). For a group check's it is
     the reason the check ended with ({!Keeper_check_ending.words}). The row
     keeps it apart from the sentence ({!Keeper_event_queue.patchbay_event}).
     A deliberation's stored evidence also holds the prompts and every panel

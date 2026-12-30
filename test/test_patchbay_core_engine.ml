@@ -1045,25 +1045,24 @@ operator_authority = %b
 [[utilities]]
 id = "question"
 kind = "panel_input"
-preset = "joj"
+preset = "draft"
 
 [[utilities]]
 id = "speaker"
-kind = "panel_answer"
-preset = "joj"
-seat = "expert"
+kind = "model"
+preset = "draft"
 instructions = "Answer the question."
 
 [[utilities]]
-id = "judge"
-kind = "panel_final"
-preset = "joj"
-instructions = "Assess the answer."
+id = "editor"
+kind = "model"
+preset = "draft"
+instructions = "Edit the answer for clarity."
 
 [[utilities]]
 id = "answer"
 kind = "panel_output"
-preset = "joj"
+preset = "draft"
 
 [[cables]]
 id = "ask"
@@ -1071,19 +1070,19 @@ from = "utility:question.out.fire"
 to = "utility:speaker.in.trigger"
 
 [[cables]]
-id = "assess"
+id = "edit"
 from = "utility:speaker.out.fire"
-to = "utility:judge.in.trigger"
+to = "utility:editor.in.trigger"
 
 [[cables]]
 id = "reply"
-from = "utility:judge.out.fire"
+from = "utility:editor.out.fire"
 to = "utility:answer.in.trigger"
 
 [[cables]]
 id = "done-deliberate"
 from = "domain:tasks.out.task_done"
-to = "panel:joj.in.deliberate"
+to = "panel:draft.in.deliberate"
 wake = "now"
 exclude_actor = false
 
@@ -1096,12 +1095,12 @@ exclude_actor = false
 
 [[cables]]
 id = "settled"
-from = "panel:joj.out.settled"
+from = "panel:draft.out.settled"
 to = %S
 
 [[cables]]
 id = "degraded"
-from = "panel:joj.out.degraded"
+from = "panel:draft.out.degraded"
 to = %S
 |}
     operator_authority recipient recipient
@@ -1200,7 +1199,7 @@ let test_first_class_modules_parse_and_route () =
   (match deliberations fx1 with
   | [ (patch_id, preset, subject_key, cable_id) ] ->
       Alcotest.(check string) "deliberate patch_id" "task-panel" patch_id;
-      Alcotest.(check string) "deliberate preset" "joj" preset;
+      Alcotest.(check string) "deliberate preset" "draft" preset;
       Alcotest.(check string) "deliberate subject" "task-9" subject_key;
       Alcotest.(check string) "deliberate cable" "done-deliberate" cable_id
   | other ->
@@ -1252,7 +1251,7 @@ let test_panel_ends_stay_in_their_patch () =
       let envelope =
         P.envelope
           (P.Panel_finished
-             { event_id = "event"; preset = must_id "joj"; subject_key = "task-9";
+             { event_id = "event"; preset = must_id "draft"; subject_key = "task-9";
                ending; run_id = "run"; evidence_digest = "revision" })
       in
       let check = Alcotest.(check (list string)) in

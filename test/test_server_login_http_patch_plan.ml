@@ -436,7 +436,7 @@ secret_name = "signing"
       Ok "No changes") in
     if answer.status <> R.Ok_200 then Alcotest.fail answer.body)
 
-let panel_draft preset =
+let panel_draft ?(reader = "Read the question") ?(analyst = "Assess the evidence") preset =
   Printf.sprintf {|[patch]
 name = "Review"
 operator_authority = true
@@ -447,20 +447,44 @@ kind = "panel_input"
 preset = %S
 [[utilities]]
 id = "reader"
-kind = "panel_answer"
+kind = "model"
 preset = %S
-seat = "expert"
-instructions = "Private reader instructions"
+instructions = %S
 [[utilities]]
-id = "judge"
-kind = "panel_final"
+id = "evidence"
+kind = "collect"
 preset = %S
-instructions = "Private judge instructions"
+min_answered = 1
+[[utilities]]
+id = "analyst"
+kind = "compare"
+preset = %S
+instructions = %S
 [[utilities]]
 id = "result"
 kind = "panel_output"
 preset = %S
-|} preset preset preset preset
+[[cables]]
+id = "read"
+from = "utility:question.out.fire"
+to = "utility:reader.in.trigger"
+[[cables]]
+id = "include-question"
+from = "utility:question.out.fire"
+to = "utility:evidence.in.trigger"
+[[cables]]
+id = "include-review"
+from = "utility:reader.out.fire"
+to = "utility:evidence.in.trigger"
+[[cables]]
+id = "assess"
+from = "utility:evidence.out.fire"
+to = "utility:analyst.in.trigger"
+[[cables]]
+id = "reply"
+from = "utility:analyst.out.fire"
+to = "utility:result.in.trigger"
+|} preset preset reader preset preset analyst preset
 
 let local_panels () =
   with_person (fun t router me csrf ->
@@ -481,40 +505,55 @@ let local_panels () =
     let inspect tools name = call tools "patchbay_catalog" (`Assoc ["module", `String name]) in
     let incoming = connection "domain:tasks.out.task_done" "panel:review.in.deliberate" in
     let outgoing = addition ~source:"panel:review.out.settled" keeper in
-    let turn ~prompt ~tools =
+    let turn capture ~prompt ~tools =
       let index = call tools "patchbay_catalog" (`Assoc []) in
       expect "operator reads the draft catalog" true index;
       let modules = U.to_list (U.member "modules" (Yojson.Safe.from_string index.content)) in
       let addresses = List.concat_map (fun group -> U.to_list (U.member "addresses" group)) modules in
-      Alcotest.(check int) "one panel for all its seats" 1
+      Alcotest.(check int) "one panel for all its utilities" 1
         (List.length (List.filter (fun addr -> addr = `String "panel:review") addresses));
       Alcotest.(check bool) "other patches are absent" false (List.mem (`String "panel:elsewhere") addresses);
       let ports = inspect tools "panel:review" in
       expect "the panel is addressable" true ports;
       expect "no cross-patch lookup" false (inspect tools "panel:elsewhere");
-      expect "no seat lookup" false (inspect tools "utility:reader");
+      expect "no model lookup" false (inspect tools "utility:reader");
+      expect "no comparison lookup" false (inspect tools "utility:analyst");
       expect "no cross-patch wiring" false (propose tools [addition ~source:"panel:elsewhere.out.settled" keeper]);
       let proposal = propose tools [incoming; outgoing] in
       expect "wire both ends of this panel" true proposal;
-      List.iter (fun text ->
-        Alcotest.(check bool) "no seat instructions in model input" false
-          (contains ~sub:"Private reader instructions" text || contains ~sub:"Private judge instructions" text))
-        [prompt; index.content; ports.content; proposal.content];
+      capture (List.map Yojson.Safe.from_string [prompt; index.content; ports.content; proposal.content]);
       Ok "Review before saving"
     in
-    let result = plan (panel_draft "review") turn in
-    if result.status <> R.Ok_200 then Alcotest.fail result.body;
-    let toml = U.to_string (U.member "toml" (Yojson.Safe.from_string result.body)) in
-    let patch = get_ok (P.parse_toml ~id:patch_id toml) in
-    let ends (c : Patchbay_signal.cable) =
-      Patchbay_first_class.out_jack_to_string c.from_jack,
-      Patchbay_first_class.in_jack_to_string c.to_jack
+    let reviewed draft_toml =
+      let seen = ref None in
+      let result = plan draft_toml (turn (fun inputs -> seen := Some inputs)) in
+      if result.status <> R.Ok_200 then Alcotest.fail result.body;
+      let toml = U.to_string (U.member "toml" (Yojson.Safe.from_string result.body)) in
+      let patch = get_ok (P.parse_toml ~id:patch_id toml) in
+      let before = get_ok (P.parse_toml ~id:patch_id draft_toml) in
+      Alcotest.(check bool) "the editor retains private model and comparison settings" true
+        (patch.utilities = before.utilities);
+      let changes = Patchbay_cable_changes.between ~before:before.cables ~after:patch.cables in
+      Alcotest.(check bool) "internal wiring survives the proposal" true (List.is_empty changes.removed);
+      let ends (c : Patchbay_signal.cable) =
+        Patchbay_first_class.out_jack_to_string c.from_jack,
+        Patchbay_first_class.in_jack_to_string c.to_jack
+      in
+      Alcotest.(check (list (pair string string))) "both connections reach the reviewed draft"
+        ["domain:tasks.out.task_done", "panel:review.in.deliberate";
+         "panel:review.out.settled", "keeper:" ^ keeper ^ ".in.inbox"]
+        (List.map ends changes.added);
+      match !seen with
+      | Some inputs -> patch.utilities, inputs
+      | None -> Alcotest.fail "the planning turn did not run"
     in
-    Alcotest.(check (list (pair string string))) "both connections reach the reviewed draft"
-      ["domain:tasks.out.task_done", "panel:review.in.deliberate";
-       "panel:review.out.settled", "keeper:" ^ keeper ^ ".in.inbox"]
-      (List.map ends patch.cables);
-    Alcotest.(check bool) "the editor retains its instructions" true (contains ~sub:"Private judge instructions" toml);
+    let original, first = reviewed (panel_draft "review") in
+    let revised, second =
+      reviewed (panel_draft ~reader:"Another private task" ~analyst:"A second opinion" "review")
+    in
+    Alcotest.(check bool) "the editor has different private instructions" true (original <> revised);
+    Alcotest.(check bool) "changing private instructions leaves the planner's inputs unchanged"
+      true (List.equal Yojson.Safe.equal first second);
     let plain = plan draft (fun ~prompt:_ ~tools ->
       expect "the next draft cannot reuse the panel" false (inspect tools "panel:review");
       Ok "No changes") in
@@ -1065,7 +1104,7 @@ let suites =
       Alcotest.test_case "tool offers all delivery modes on a direct add-on cable" `Quick delivery_modes;
       Alcotest.test_case "a mixed removal cannot edit a host-managed channel" `Quick protected_route;
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
-      Alcotest.test_case "plan with the current panel ports without disclosing seat instructions" `Quick local_panels;
+      Alcotest.test_case "plan with the panel ports without disclosing model instructions" `Quick local_panels;
       Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
       Alcotest.test_case "named members of a group" `Quick group_members;
       Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;

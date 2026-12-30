@@ -1,149 +1,197 @@
-module T = Panel_types
-module P = Panel_policy
-
-type node = Input | Seat of T.seat | Output
-type cable = { source : node; target : node }
-type t = cable list
-
-let equal_node a b = a = b
 open Result.Syntax
 
-let node_to_yojson = function
-  | Input -> `Assoc ["kind",`String "input"]
-  | Output -> `Assoc ["kind",`String "output"]
-  | Seat (T.Panel_seat id) -> `Assoc ["kind",`String "panel"; "id",`String id]
-  | Seat (T.Judge_seat role) ->
-      let fields = match role with
-        | First id -> ["id",`String id]
-        | Single -> [] in
-      `Assoc (["kind",`String "judge"; "role",`String (T.judge_role_kind_label (T.judge_role_kind role))] @ fields)
+module Ids = Map.Make (String)
+module Names = Set.Make (String)
+module Levels = Map.Make (Int)
 
-let node_to_string node = Yojson.Safe.to_string (node_to_yojson node)
+type model = {
+  order : string;
+  instructions : string;
+  web_tools : bool;
+  max_output_tokens : int option;
+  timeout_s : float option;
+}
 
-let judge_catalog (p:P.preset) =
-  let first (spec:P.judge_spec) =
-    let identity = P.panelist_id ~label:spec.jlabel ~model:spec.jmodel in T.First identity,(identity,spec) in
-  List.map first p.judges @ [T.Single,(P.panelist_id ~label:p.judge.jlabel ~model:p.judge.jmodel, p.judge)]
+type 'a operation =
+  | Input
+  | Model of 'a
+  | Collect of int
+  | Compare of 'a
+  | Output
 
-let panel_node id = Seat (T.Panel_seat id)
-let judge_node role = Seat (T.Judge_seat role)
-let nodes preset =
-  let p = P.Validated_preset.preset preset in
-  Input :: (List.map panel_node (P.preset_panelist_ids p)
-    @ List.map (fun (role,_) -> judge_node role) (judge_catalog p) @ [Output])
+type 'a declaration = {
+  id : string;
+  kind : 'a operation;
+  inputs : string list;
+}
+
+type step_kind = model operation
+type step = model declaration
+
+type plan = {
+  waves : step list list;
+  output_id : string;
+}
 
 type error =
   | Invalid_declaration of string
-  | Unknown_seat of T.seat
-  | Invalid_cable of cable
-  | Duplicate_cable of cable
-  | Cycle of node
-  | Missing_output
-  | Multiple_outputs
-  | Unreachable_output
-  | Panel_results_mismatch of {expected:string list;actual:string list}
+  | Duplicate_step of string
+  | Input_count of int
+  | Output_count of int
+  | Unknown_input of { source : string; target : string }
+  | Invalid_cable of { source : string; target : string }
+  | Duplicate_cable of { source : string; target : string }
+  | Missing_input of string
+  | Multiple_inputs of string
+  | Insufficient_answers of { id : string; required : int; available : int }
+  | Cycle of string
+  | Panel_results_mismatch of { expected : string list; actual : string list }
 
 let error_to_string = function
   | Invalid_declaration detail -> detail
-  | Unknown_seat seat -> "seat is absent from the panel preset: " ^ node_to_string (Seat seat)
-  | Invalid_cable c -> "incompatible panel cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
-  | Duplicate_cable c -> "duplicate panel cable: " ^ node_to_string c.source ^ " -> " ^ node_to_string c.target
-  | Cycle node -> "cycle through panel seat " ^ node_to_string node
-  | Missing_output -> "panel output needs a judge"
-  | Multiple_outputs -> "panel output has more than one judge"
-  | Unreachable_output -> "no path connects the panel input to its output"
-  | Panel_results_mismatch {expected;actual} -> Printf.sprintf "panel returned [%s], expected [%s]"
-      (String.concat ", " actual) (String.concat ", " expected)
+  | Duplicate_step id -> "duplicate utility " ^ id
+  | Input_count n -> Printf.sprintf "expected one panel_input, found %d" n
+  | Output_count n -> Printf.sprintf "expected one panel_output, found %d" n
+  | Unknown_input { source; target } -> "unknown input " ^ source ^ " for " ^ target
+  | Invalid_cable { source; target } -> "incompatible panel cable: " ^ source ^ " -> " ^ target
+  | Duplicate_cable { source; target } -> "duplicate panel cable: " ^ source ^ " -> " ^ target
+  | Missing_input id -> "missing input for " ^ id
+  | Multiple_inputs id -> "expected a single input for " ^ id
+  | Insufficient_answers { id; required; available } ->
+      Printf.sprintf "%s needs %d answers, but only %d calls feed it" id required available
+  | Cycle id -> "cycle through utility " ^ id
+  | Panel_results_mismatch { expected; actual } ->
+      Printf.sprintf "panel returned [%s], expected [%s]"
+        (String.concat ", " actual) (String.concat ", " expected)
 
-type judge_step = {
-  role : T.judge_role;
-  identity : string;
-  spec : P.judge_spec;
-  panel_inputs : string list;
-  judge_inputs : T.judge_role list;
-}
+let index declarations =
+  let rec add steps inputs outputs = function
+    | [] ->
+        if inputs <> 1 then Error (Input_count inputs)
+        else (match outputs with
+          | [ output ] -> Ok (steps, output)
+          | [] | _ :: _ :: _ -> Error (Output_count (List.length outputs)))
+    | step :: rest ->
+        if String.trim step.id = "" then Error (Invalid_declaration "blank utility id")
+        else if Ids.mem step.id steps then Error (Duplicate_step step.id)
+        else
+          let steps = Ids.add step.id step steps in
+          match step.kind with
+          | Input -> add steps (inputs + 1) outputs rest
+          | Output -> add steps inputs (step :: outputs) rest
+          | Collect n when n <= 0 ->
+              Error (Invalid_declaration (step.id ^ " needs a positive min_answered"))
+          | Collect _ | Compare _ | Model _ -> add steps inputs outputs rest
+  in
+  add Ids.empty 0 [] declarations
 
-type plan = {
-  preset : P.Validated_preset.t;
-  panels : P.panel_group list;
-  judge_waves : judge_step list list;
-  terminal : T.judge_role;
-}
+let accepts ~source ~target =
+  match source with
+  | Output -> false
+  | Input ->
+      (match target with
+       | Model _ | Collect _ -> true
+       | Input | Compare _ | Output -> false)
+  | Model _ | Compare _ ->
+      (match target with
+       | Model _ | Collect _ | Output -> true
+       | Input | Compare _ -> false)
+  | Collect _ ->
+      (match target with
+       | Model _ | Compare _ | Output -> true
+       | Input | Collect _ -> false)
 
-module Node = struct type t = node let compare = Stdlib.compare end
-module Nodes = Set.Make(Node)
-module Edges = Set.Make(struct type t = cable let compare = Stdlib.compare end)
-module Adj = Map.Make(Node)
-let neighbours table node = Option.value ~default:[] (Adj.find_opt node table)
+let check_count ~active ~answers step =
+  match step.kind with
+  | Input -> Ok ()
+  | Collect required ->
+      if active && answers < required then
+        Error (Insufficient_answers { id = step.id; required; available = answers })
+      else Ok ()
+  | Model _ | Compare _ | Output ->
+      (match step.inputs with
+       | [] when active -> Error (Missing_input step.id)
+       | [] | [ _ ] -> Ok ()
+       | _ :: _ :: _ -> Error (Multiple_inputs step.id))
 
-let reachable table start =
-  let rec visit seen = function
-    | [] -> seen
-    | n::rest when Nodes.mem n seen -> visit seen rest
-    | n::rest -> visit (Nodes.add n seen) (neighbours table n @ rest) in
-  visit Nodes.empty [start]
+(* Visit the output first. Every dependency of a live call must itself have
+   a complete input path, even if a collection could meet its quorum without
+   it. A second pass checks the remaining cables without scheduling drafts. *)
+let active_levels steps output declarations =
+  let rec visit ~active path levels step =
+    let target = step.id in
+    match Ids.find_opt target levels with
+    | Some level -> Ok (levels, level)
+    | None when Names.mem target path -> Error (Cycle target)
+    | None ->
+        let path = Names.add target path in
+        let rec parents levels seen level answers = function
+          | [] ->
+              let+ () = check_count ~active ~answers step in
+              Ids.add target level levels, level
+          | source :: _ when Names.mem source seen ->
+              Error (Duplicate_cable { source; target })
+          | source :: rest ->
+              let* parent = Ids.find_opt source steps
+                |> Option.to_result ~none:(Unknown_input { source; target }) in
+              if not (accepts ~source:parent.kind ~target:step.kind) then
+                Error (Invalid_cable { source; target })
+              else
+                let* levels, parent_level = visit ~active path levels parent in
+                let answers = match parent.kind with
+                  | Model _ | Compare _ -> answers + 1
+                  | Input | Collect _ | Output -> answers in
+                parents levels (Names.add source seen) (max level (parent_level + 1))
+                  answers rest
+        in
+        parents levels Names.empty 0 0 step.inputs
+  in
+  let* active, _ = visit ~active:true Names.empty Ids.empty output in
+  let rec check_rest levels = function
+    | [] -> Ok active
+    | step :: rest ->
+        let* levels, _ = visit ~active:false Names.empty levels step in
+        check_rest levels rest
+  in
+  check_rest active declarations
 
-let valid_direction c = match c.target with
-  | Input -> false
-  | Seat (T.Panel_seat _) -> c.source=Input
-  | Seat (T.Judge_seat _) -> (match c.source with Seat _ -> true | Input | Output -> false)
-  | Output -> (match c.source with Seat (T.Judge_seat _) -> true | Input | Output | Seat (T.Panel_seat _) -> false)
+let resolve_step ~resolve { id; kind; inputs } =
+  let call settings =
+    let* model = resolve ~id settings in
+    let invalid detail = Error (Invalid_declaration (id ^ " " ^ detail)) in
+    if String.trim model.order = "" then invalid "needs a model order"
+    else if String.trim model.instructions = "" then invalid "needs instructions"
+    else if not (Panel_policy.valid_max_output_tokens model.max_output_tokens) then
+      invalid "needs a positive max_output_tokens"
+    else if not (Panel_policy.valid_timeout_s model.timeout_s) then
+      invalid "needs a finite positive timeout_s"
+    else Ok model
+  in
+  let+ kind =
+    match kind with
+    | Input -> Ok Input
+    | Output -> Ok Output
+    | Collect minimum -> Ok (Collect minimum)
+    | Model settings -> let+ model = call settings in Model model
+    | Compare settings -> let+ model = call settings in Compare model
+  in
+  { id; kind; inputs }
 
-let validate_preset preset graph =
-  let catalog = nodes preset in
-  let available = Nodes.of_list catalog in
-  let known = function Seat s as n when not (Nodes.mem n available) -> Error (Unknown_seat s)
-    | Seat _ | Input | Output -> Ok () in
-  let rec check seen = function
-    | [] -> Ok ()
-    | edge::rest ->
-        let* () = known edge.source in let* () = known edge.target in
-        if not (valid_direction edge) then Error (Invalid_cable edge)
-        else if Edges.mem edge seen then Error (Duplicate_cable edge)
-        else check (Edges.add edge seen) rest in
-  let* () = check Edges.empty graph in
-  let build key value = List.fold_right (fun c table ->
-      Adj.update (key c) (fun prior -> Some (value c :: Option.value ~default:[] prior)) table) graph Adj.empty in
-  let incoming = build (fun c -> c.target) (fun c -> c.source) in
-  let outgoing = build (fun c -> c.source) (fun c -> c.target) in
-  (* Check the complete saved graph for cycles, including disconnected seats. *)
-  let rec waves acc done_ waiting = match waiting with
-    | [] -> Ok (List.rev acc)
-    | first::_ ->
-        let ready,deferred = List.partition (fun n -> List.for_all (fun parent -> Nodes.mem parent done_)
-            (neighbours incoming n)) waiting in
-        (match ready with
-         | [] ->
-             let rec cycle visited n =
-               if Nodes.mem n visited then n else
-               let parent = List.find (fun p -> not (Nodes.mem p done_)) (neighbours incoming n) in
-               cycle (Nodes.add n visited) parent in
-             Error (Cycle (cycle Nodes.empty first))
-         | _::_ -> waves (ready::acc) (List.fold_left (fun s n -> Nodes.add n s) done_ ready) deferred) in
-  let* all_waves = waves [] Nodes.empty catalog in
-  let* terminal = match neighbours incoming Output with
-    | [] -> Error Missing_output
-    | [source] ->
-        (match source with
-         | Seat (T.Judge_seat role) -> Ok role
-         | Input | Output | Seat (T.Panel_seat _) -> Error (Invalid_cable {source;target=Output}))
-    | _::_::_ -> Error Multiple_outputs in
-  (* Unplugged seats remain editable in the catalog. Only seats contributing
-     to this output allocate a model or supply a value to another judge. *)
-  let active = Nodes.inter (reachable outgoing Input) (reachable incoming Output) in
-  if not (Nodes.mem Output active) then Error Unreachable_output else
-  let p = P.Validated_preset.preset preset in
-  let panels = List.filter_map (fun (g:P.panel_group) ->
-      let models = List.filter (fun model -> Nodes.mem (panel_node (P.panelist_id ~label:g.label ~model)) active) g.models in
-      if models=[] then None else Some {g with models}) p.panels in
-  let judges = judge_catalog p in
-  let step = function
-    | Seat (T.Judge_seat role) as n when Nodes.mem n active ->
-        let sources = List.filter (fun p -> Nodes.mem p active) (neighbours incoming n) in
-        let panel_inputs = List.filter_map (function Seat (T.Panel_seat id) -> Some id | Input | Output | Seat (T.Judge_seat _) -> None) sources in
-        let judge_inputs = List.filter_map (function Seat (T.Judge_seat prior) -> Some prior | Input | Output | Seat (T.Panel_seat _) -> None) sources in
-        let identity,spec = List.assoc role judges in
-        Some {role;identity;spec;panel_inputs;judge_inputs}
-    | Input | Output | Seat (T.Panel_seat _) | Seat (T.Judge_seat _) -> None in
-  let judge_waves = List.filter_map (fun wave -> match List.filter_map step wave with [] -> None | steps -> Some steps) all_waves in
-  Ok {preset;panels;judge_waves;terminal}
+let compile_with ~resolve declarations =
+  let* steps, output = index declarations in
+  let* active = active_levels steps output declarations in
+  let rec schedule waves = function
+    | [] ->
+        let waves = Levels.bindings waves |> List.map (fun (_, wave) -> List.rev wave) in
+        Ok { waves; output_id = output.id }
+    | step :: rest ->
+        match Ids.find_opt step.id active with
+        | None -> schedule waves rest
+        | Some level ->
+            let* step = resolve_step ~resolve step in
+            let prepend wave = Some (step :: Option.value ~default:[] wave) in
+            schedule (Levels.update level prepend waves) rest
+  in
+  schedule Levels.empty declarations
+
+let compile steps = compile_with ~resolve:(fun ~id:_ model -> Ok model) steps

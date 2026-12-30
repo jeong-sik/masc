@@ -38,9 +38,9 @@ const kinds: Record<LaneArchetype, string> = { goal: '목표', pipeline: '파이
 // These are separate questions. Planning to use a model or tool does
 // not imply that a cable in the starting exercise calls it.
 const guidance: Partial<Record<Feature, readonly [Part, string]>> = {
-  panel: [panelPart, '심의를 시작하는 입력에 연결한 선입니다. 게시판 알림만으로 모델이 호출되지는 않습니다.'],
-  panelSettled: [panelPart, '종합 답을 받는 선입니다. 패널의 전체 출력에 연결한 선도 포함합니다.'],
-  panelDegraded: [panelPart, '종합 답을 내지 못한 경우를 받는 선입니다. 패널의 전체 출력에 연결한 선도 포함합니다.'],
+  panel: [panelPart, '패치 안에서 모델 호출을 연결합니다. 여러 응답을 모아 비교할 수 있습니다. 게시판 알림만으로 모델이 호출되지는 않습니다.'],
+  panelSettled: [panelPart, '출력에 지정한 답, 응답 목록 또는 비교 결과를 받는 선입니다. 패널의 전체 출력에 연결한 선도 포함합니다.'],
+  panelDegraded: [panelPart, '출력에 지정한 결과가 없을 때 실패 사유를 받는 선입니다. 패널의 전체 출력에 연결한 선도 포함합니다.'],
   walk: ['Walk', '업무에서 Walk가 필요해도 실행 요청을 보내는 입력은 따로 연결해야 합니다.'],
   run: ['도구', '성공·실패를 듣는 선과 호출을 실행하는 선은 다릅니다. 실제 실행은 권한과 심판을 확인하세요.'],
   action: ['Add-on', '출력 변화를 듣는 선은 설치한 Add-on에 작업을 요청하지 않습니다.'],

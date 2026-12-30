@@ -5933,7 +5933,6 @@ type PatchbayModelSeat {
   webTools: Boolean!
   maxOutputTokens: Int
   timeoutS: Float
-  minAnswered: Int
 }
 
 enum PatchbayModuleKind {
@@ -6251,7 +6250,7 @@ type PatchbayUtility {
   id: String!
   kind: PatchbayUtilityKind!
   panelPreset: String
-  panelMember: String
+  minAnswered: Int
   modelSeat: PatchbayModelSeat
   gate: String
   branches: [PatchbaySwitchBranch!]!
@@ -6261,9 +6260,9 @@ enum PatchbayUtilityKind {
   GATE
   SWITCH
   PANEL_INPUT
-  PANEL_ANSWER
-  PANEL_JUDGE
-  PANEL_FINAL
+  MODEL
+  COLLECT
+  COMPARE
   PANEL_OUTPUT
 }
 

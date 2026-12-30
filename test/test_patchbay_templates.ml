@@ -827,6 +827,49 @@ let judged ~task_id ~producer outcome =
 let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
 
+(* Each collection needs a separate wire for the original question. *)
+let check_panel_flow ~order (plan : Panel_seat_graph.plan) =
+  let open Panel_seat_graph in
+  let check_call (model : model) =
+    Alcotest.(check string) "use the selected workspace order" order model.order;
+    Alcotest.(check bool) "no web access by default" false model.web_tools
+  in
+  let check_sources label expected actual =
+    Alcotest.(check (list string)) label (List.sort String.compare expected)
+      (List.sort String.compare actual)
+  in
+  match plan.waves with
+  | [ [{kind = Input; id = question; _}]; replies;
+      [{kind = Collect required; id = answers; inputs = sources}]; comparisons;
+      [{kind = Collect 1; id = brief; inputs = findings}];
+      [{kind = Model writer; id = final; inputs = prompt}];
+      [{kind = Output; id = output; inputs = published}] ] ->
+      let read (step : step) =
+        (match step.kind with
+         | Model model -> check_call model
+         | Input | Collect _ | Compare _ | Output -> Alcotest.fail "expected an independent model");
+        check_sources "each independent model gets just the question" [question] step.inputs;
+        step.id
+      in
+      let compare_answers (step : step) =
+        (match step.kind with
+         | Compare model -> check_call model
+         | Input | Collect _ | Model _ | Output -> Alcotest.fail "expected a structured comparison");
+        check_sources "each comparison gets the same collected answers" [answers] step.inputs;
+        step.id
+      in
+      Alcotest.(check int) "three independent model calls" 3 (List.length replies);
+      check_sources "a comparison sees the question and all responders"
+        (question :: List.map read replies) sources;
+      check_sources "the final model sees the question and all comparisons"
+        (question :: List.map compare_answers comparisons) findings;
+      check_call writer;
+      check_sources "the writer reads the collected comparisons" [brief] prompt;
+      check_sources "only the writer's answer is published" [final] published;
+      Alcotest.(check string) "the output receives that answer" output plan.output_id;
+      Some (required, List.length comparisons)
+  | _ -> None
+
 let test_panel_templates_run_their_own_questions () =
   let module W = Patchbay_panel_wiring in
   let patches = List.filter_map (fun (doc : Patchbay_toml.patch_doc) ->
@@ -863,30 +906,30 @@ let test_panel_templates_run_their_own_questions () =
         Alcotest.(check string) "only the chosen panel starts" doc.id patch_id;
         Alcotest.(check bool) "the request reaches the wired panel" true
           (FC.equal_slug preset (W.preset wiring));
-        (match W.plan ~default_order:(Some "my-order") wiring with
+        let order = "my-order" in
+        let example = match W.plan ~default_order:(Some order) wiring with
          | Error error -> Alcotest.fail (Panel_seat_graph.error_to_string error)
-         | Ok plan ->
-             let routes = List.concat_map (fun (g : Panel_policy.panel_group) -> g.models) plan.panels in
-             Alcotest.(check bool) "the answers use the selected workspace default" true
-               (routes <> [] && List.for_all (String.equal "my-order") routes);
-             Alcotest.(check bool) "the final judge receives evidence" true
-               (Panel_types.equal_judge_role plan.terminal Panel_types.Single));
+         | Ok plan -> check_panel_flow ~order plan in
         Alcotest.(check bool) "the same question has no invented order" true
           (Result.is_error (W.plan ~default_order:None wiring));
         Alcotest.(check bool) "a comment asks no question" true
           (List.is_empty (ask board (P.Comment_published {comment_id = "reply"})));
         check_delivery doc preset P.Settled FC.Out_panel_settled;
-        check_delivery doc preset P.Degraded FC.Out_panel_degraded
+        check_delivery doc preset P.Degraded FC.Out_panel_degraded;
+        example
     | _ -> Alcotest.failf "the post must start just the panel of %s" doc.id
   in
-  List.iter (fun (doc : Patchbay_toml.patch_doc) ->
+  let examples = List.concat_map (fun (doc : Patchbay_toml.patch_doc) ->
     let questions = List.filter_map (fun (c : S.cable) ->
       match c.from_jack.owner, c.from_jack.port, c.to_jack.target, c.to_jack.port with
       | FC.Mod_board (FC.Sub_board board), FC.Out_board_post_published,
         FC.Mod_panel preset, FC.In_panel_deliberate -> Some (board, preset)
       | _ -> None) doc.cables in
     if List.is_empty questions then Alcotest.failf "%s has no question input" doc.id;
-    List.iter (check_question doc) questions) patches;
+    List.filter_map (check_question doc) questions) patches in
+  List.iter (fun (minimum, comparisons) ->
+    Alcotest.(check bool) (Printf.sprintf "can run %d comparisons after %d answers" comparisons minimum)
+      true (List.mem (minimum, comparisons) examples)) [1, 1; 2, 2; 1, 6];
   Alcotest.(check bool) "other boards do not ask a panel" true
     (List.is_empty (ask (slug "elsewhere") P.Post_published));
   Alcotest.(check bool) "a task submission does not start a panel" true

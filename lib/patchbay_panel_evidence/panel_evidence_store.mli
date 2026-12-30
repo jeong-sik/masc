@@ -38,11 +38,8 @@ val panel_delivery_target_to_yojson : panel_delivery_target -> Yojson.Safe.t
 val panel_delivery_target_of_yojson :
   Yojson.Safe.t -> (panel_delivery_target, string) result
 
-(** Closed sum of typed terminal degrade reasons persisted when a panel run
-    does not yield settled deliberation evidence. *)
+(** Reasons a run could not produce an observation record. *)
 type degrade_reason =
-  | Panel_quorum_skipped of Panel_types.skip_reason
-  | Judge_failed_terminal of Panel_types.judge_failure
   | Invalid_seat_graph of string
   | Ref_resolution_failed of
       { ref_kind : string
@@ -58,7 +55,7 @@ val degrade_reason_of_yojson : Yojson.Safe.t -> (degrade_reason, string) result
 
 (** Terminal payload recorded inside [<run_id>.json]. *)
 type terminal_body =
-  | Settled_evidence of Panel_types.deliberation_evidence
+  | Run_evidence of Panel_types.deliberation_evidence
   | Degraded_terminal of degrade_reason
 
 (** Canonical terminal record stored atomically per [run_id]. *)
@@ -71,9 +68,9 @@ type terminal_record =
 
 val terminal_record_to_yojson : terminal_record -> Yojson.Safe.t
 val terminal_record_of_yojson : Yojson.Safe.t -> (terminal_record, string) result
-(** A settled decision is deliverable independently of token accounting.
-    Records without attempt observations carry unknown coverage. The digest
-    continues to bind the original bytes, which are never rewritten. *)
+(** Check the schema, selected output and usage totals against the recorded
+    observations. An unreported token count remains unknown. The digest binds
+    the original bytes, which are never rewritten. *)
 
 (** Persisted record paired with its exact serialized bytes and SHA-256 hex
     digest ([revision_digest]). *)
@@ -121,15 +118,12 @@ val read_terminal :
   unit ->
   (stored_evidence, string) result
 
-(** Open an immutable Patchbay result for an admitted receiver using the
-    digest from its delivery. The public answer and decision, or typed failure
-    cause, are the only fields selected from the evidence. *)
-val read_delivery_result :
-  masc_dir:string -> run_id:string -> expected_digest:string -> (Yojson.Safe.t, string) result
+val selected_text : terminal_body -> (string, string) result
+(** Render only the connected output or the public cause of a failure.
+    A follow-up receives the same content as a Keeper. *)
 
-(** The same outcome as {!read_delivery_result}, as the text a Keeper is told
-    with the event: the answer and the decision, or ["Degraded: <kind>"] with
-    its cause. It is written from the fields {!read_delivery_result} selects
-    and from no other part of the evidence. *)
-val read_delivery_text :
-  masc_dir:string -> run_id:string -> expected_digest:string -> (string, string) result
+(** A settled delivery contains either [resolved_answer] (with a [decision]
+    for a comparison), or a [responses] array in cable order together with
+    [missing_count], the number of unanswered direct inputs to this collector.
+    The original question is never counted. *)
+val selected_json : terminal_body -> (Yojson.Safe.t, string) result

@@ -9,15 +9,14 @@ import { panelTemplate } from '../src/workspaces/lanes/patchbay-panel.test-fixtu
 // course itself never queries a live roster or supplies a fallback template.
 async function checkPanelPicker({ page, course, pick, capture, size }) {
   const inputs = [
-    panelTemplate('north', [{ preset: 'price', connected: true, order: 'independent-review' }]),
-    panelTemplate('south', [{ preset: 'legal', connected: true }, { preset: 'price', connected: false }]),
+    panelTemplate('north', [{ preset: 'price', output: 'compare', connected: true, order: 'independent-review' }]),
+    panelTemplate('south', [{ preset: 'legal', output: 'compare', connected: true }, { preset: 'price', output: 'compare', connected: false }]),
   ]
   const templates = inputs.map(({ patch, ...template }) => ({
     ...template, patch: {
       ...patch, revision: patch.id, mounted: [], bays: [], outsideText: [], judges: [], layout: null, selfRunningLoop: null,
       utilities: patch.utilities.map(u => ({
-        panelPreset: null, panelMember: null, ...u,
-        modelSeat: u.modelSeat ? { minAnswered: null, ...u.modelSeat } : null,
+        panelPreset: null, minAnswered: null, modelSeat: null, ...u,
       })),
       cables: patch.cables.map(c => ({
         ...c, fromJackProduced: true, members: null, review: null, judge: null, passage: null,

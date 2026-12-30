@@ -3,11 +3,6 @@
 
    일반 에이전트 실행(Panel_agent_core) + Panel_judge_parse(LLM-facing JSON). *)
 
-(* 질문·패널 답변은 신뢰 불가(모델/사용자 생성)다. XML 메타문자를
-   [String_util.escape_xml]로 escape하고 <question>/<panel_answers> 태그로 감싸,
-   패널이 가짜 judge 지시나 JSON을 답변에 섞어 심판 프롬프트 구조를 탈취(prompt
-   injection)하는 것을 방어한다. *)
-
 let render_instruction key vars =
   match Prompt_registry.render_prompt_template key vars with
   | Ok prompt -> prompt
@@ -20,52 +15,24 @@ let sources scope =
   [ "original_models", model_list (Panel_attribution.originals scope)
   ; "prior_attributions", model_list (Panel_attribution.inherited scope) ]
 
-let source_block fields =
-  String_util.escape_xml (Yojson.Safe.to_string (`Assoc fields))
+let xml_json value = Yojson.Safe.to_string value |> String_util.escape_xml_text
 
 let output_contract scope =
   let guidance = render_instruction Prompt_names.panel_judge_output [] in
-  "<source_scope>" ^ source_block (sources scope) ^ "</source_scope>\n"
-  ^ guidance ^ "\n\nJSON schema for this answer:\n"
-  ^ Yojson.Safe.to_string Panel_judge_parse.output_schema
+  "<source_scope>" ^ xml_json (`Assoc (sources scope)) ^ "</source_scope>\n"
+  ^ guidance ^ "\n\n<response_schema>"
+  ^ xml_json Panel_judge_parse.output_schema ^ "</response_schema>"
 
-let panel_blocks panel =
-  Panel_types.answered_of panel
-  |> List.map (fun (a : Panel_types.panel_answer) ->
-         Printf.sprintf "<panel model=\"%s\">%s</panel>"
-           (String_util.escape_xml a.model)
-           (String_util.escape_xml a.answer))
-  |> String.concat "\n"
+(* The template receives the exact same ordered JSON value as an ordinary
+   follow-up. User text cannot introduce markup into the enclosing frame. *)
+let compose_prompt input =
+  let scope = Panel_collection.scope input in
+  let value = Panel_collection.to_yojson input |> xml_json in
+  let prompt = render_instruction Prompt_names.panel_judge
+      [ "collection", value; "output_contract", output_contract scope ] in
+  prompt, scope
+;;
 
-let compose_prompt ~question ~panel =
-  let scope = Panel_attribution.scope ~panel ~priors:[] in
-  render_instruction Prompt_names.panel_judge
-    [ "question", String_util.escape_xml question
-    ; "panel_answers", panel_blocks panel
-    ; "output_contract", output_contract scope ]
-
-let compose_meta_prompt ~question ~panel ~priors =
-  let scope = Panel_attribution.scope ~panel ~priors in
-  let judge_blocks =
-    priors
-    |> List.map (fun (judge_id, (checked : Panel_attribution.checked)) ->
-           let fields = ("cited_models", model_list checked.cited) :: sources checked.inputs in
-           Printf.sprintf "<judge id=\"%s\">\n<source_scope>%s</source_scope>\n%s\n</judge>"
-             (String_util.escape_xml judge_id)
-             (source_block fields)
-             (String_util.escape_xml (Panel_types.render_prior_synthesis checked.synthesis)))
-    |> String.concat "\n"
-  in
-  render_instruction Prompt_names.panel_judge_meta
-    [ "question", String_util.escape_xml question
-    ; "panel_answers", panel_blocks panel
-    ; "judge_syntheses", judge_blocks
-    ; "output_contract", output_contract scope ]
-
-(* 심판이 응답을 생성한 뒤의 파싱 결과(성공/실패)에 그 호출이 소비한 [usage]를
-   양 분기 모두에 묶는다. 파싱 실패 시 usage를 버리면 그 심판이 쓴 토큰이 실행
-   합계에서 빠진다(적대 리뷰 #22087 §1: 응답은 생성됐으나 JSON 파싱 실패 → 토큰은
-   이미 태움). 순수 — 테스트 가능. *)
 let attach_usage
     (parsed : ('a, string) result)
     (usage : Panel_types.usage) :
@@ -109,7 +76,7 @@ let core_error_detail (e : Agent_core.Error.t) : string =
    모두 [Timeout]으로 propagate한다: 외곽 실행 래퍼 [Api (Retry.Timeout _)]와
    provider-level [Provider (Llm_provider.Error.Timeout _)](비스트리밍 sync 경로의
    connect_timeout이 본문 전체를 바운드해 발생, detail "timeout phase=http_operation").
-   후자는 [Panel_fanout.attempt_of_result]와 대칭으로, 이전에는 [_] catch-all에서
+   후자는 [Panel_model_call.attempt_of_result]와 대칭으로, 이전에는 [_] catch-all에서
    [Provider_error]로 오귀속됐다. 그 외는 [Provider_error]에 사람-가독 detail을 보존한다.
    Non-timeout detail은 표시용이며 재분류에 쓰지 않는다; provider 오류는
    [Llm_provider.Error.to_string] 경로로 렌더해 provider/status/retry/phase metadata를
@@ -248,21 +215,19 @@ let attempt_agent_core ~scope ~sw ~net ?max_tokens ?timeout_s ?event_bus ~judge_
          ( failure_of_core_error ~runtime_id ~prefix:"judge provider error: " e
          , Panel_types.unreported_usage ))
 
-(* 합성된 프롬프트를 받아 심판 자리를 실행한다. [run]/[run_meta]가
-   서로 다른 [compose_*]로 만든 프롬프트를 넘기는 공유 본체.
-
-   [judge_model] 은 자리에 적힌 경로 이름이다(Panel_seat). 후보를 차례로 시도하고
+(* [judge_model] 은 자리에 적힌 경로 이름이다(Panel_seat). 후보를 차례로 시도하고
    처음 파싱을 통과한 종합에서 멈춘다 — 파싱 실패도 다음 후보로 넘어간다. 실패한
    시도가 쓴 토큰도 결과 usage 에 더한다.
 
    도구 기록은 시도마다 한 조각이다. Agent_core 시도는 private EventBus 관측을,
    공식 클라이언트 시도는 [Official_client_uninstrumented] gap 을 남긴다 — 빈 ledger 는
    도구를 안 불렀다는 증명으로 읽히므로 관측할 수 없는 시도를 빈칸으로 두지 않는다. *)
-let run_composed ~scope ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
-    ~judge_model ~web_tools ~prompt ?tool_trace ?seat_route () :
+let run ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt
+    ~judge_model ~input ~web_tools ?tool_trace ?seat_route () :
     ( Panel_attribution.checked * Panel_types.usage
     , Panel_types.judge_failure * Panel_types.usage )
     result =
+  let prompt, scope = compose_prompt input in
   let route = judge_model in
   let report build =
     Option.iter
@@ -336,24 +301,6 @@ let run_composed ~scope ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_
        Ok (synthesis, Panel_types.add_usage (failed_usage failed) usage)
      | Panel_seat.Exhausted { last = (failure, _usage); failed } ->
        Error (failure, failed_usage failed))
-
-let run ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~question ~panel ~web_tools ?tool_trace ?seat_route () :
-    ( Panel_attribution.checked * Panel_types.usage
-    , Panel_types.judge_failure * Panel_types.usage )
-    result =
-  run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~scope:(Panel_attribution.scope ~panel ~priors:[]) ~web_tools ~prompt:(compose_prompt ~question ~panel) ?tool_trace
-    ?seat_route ()
-
-let run_meta ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~question ~panel ~priors ~web_tools ?tool_trace ?seat_route () :
-    ( Panel_attribution.checked * Panel_types.usage
-    , Panel_types.judge_failure * Panel_types.usage )
-    result =
-  run_composed ~base_dir ~sw ~net ?max_tokens ?timeout_s ~judge_system_prompt ~judge_model
-    ~scope:(Panel_attribution.scope ~panel ~priors) ~web_tools ~prompt:(compose_meta_prompt ~question ~panel ~priors) ?tool_trace
-    ?seat_route ()
 
 module For_testing = struct
   let apply_output_contract = apply_panel_judge_output_contract

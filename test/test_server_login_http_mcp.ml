@@ -742,18 +742,35 @@ let panel_patches_require_an_operator_session () =
     let store id text =
       Fs_compat.save_file (Patchbay_toml.patch_file_path ~config_root ~id) text
     in
-    let module Templates = Masc.Patchbay_templates in
-    let panel =
-      let has_seats (row : Templates.template) =
-        not (List.is_empty (Patchbay_panel_wiring.presets ~utilities:row.patch.utilities))
-      in
-      match List.find_opt has_seats (Templates.shipped ()).templates with
-      | None -> Alcotest.fail "expected a shipped patch with panel seats"
-      | Some row -> row.patch
-    in
-    store "panel" (Patchbay_toml.to_toml_string panel);
+    (* A single model with no outside cables still holds private instructions. *)
+    store "panel" {|[patch]
+name = "Private review"
+operator_authority = true
+enabled = false
+[[utilities]]
+id = "question"
+kind = "panel_input"
+preset = "review"
+[[utilities]]
+id = "read"
+kind = "model"
+preset = "review"
+instructions = "Private review criteria"
+[[utilities]]
+id = "answer"
+kind = "panel_output"
+preset = "review"
+[[cables]]
+id = "ask"
+from = "utility:question.out.fire"
+to = "utility:read.in.trigger"
+[[cables]]
+id = "reply"
+from = "utility:read.out.fire"
+to = "utility:answer.in.trigger"
+|};
     store "ordinary" {|[patch]
-name = "Without model seats"
+name = "Without models"
 operator_authority = true
 enabled = false
 |};

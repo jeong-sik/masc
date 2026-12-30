@@ -20,15 +20,14 @@ preset = "council"
 
 [[utilities]]
 id = "reader"
-kind = "panel_answer"
+kind = "model"
 preset = "council"
-seat = "review"
 order = "read"
 instructions = %S
 
 [[utilities]]
-id = "judge"
-kind = "panel_final"
+id = "writer"
+kind = "model"
 preset = "council"
 instructions = "Weigh the reviews."
 
@@ -50,11 +49,11 @@ to = "utility:reader.in.trigger"
 [[cables]]
 id = "weigh"
 from = "utility:reader.out.fire"
-to = "utility:judge.in.trigger"
+to = "utility:writer.in.trigger"
 
 [[cables]]
 id = "done"
-from = "utility:judge.out.fire"
+from = "utility:writer.out.fire"
 to = "utility:output.in.trigger"
 
 [[cables]]
@@ -75,19 +74,10 @@ let panel_wiring () =
 
 (* What deliberations are computed with here: each one answers "ship it". The
    first value is what they were asked, newest first. *)
-let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ()) () =
+let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ())
+    ?(writer=Ok "ship it") () =
   let module Host = Masc.Patchbay_panel_host in
   let usage : Panel_types.usage = Panel_types.reported_usage ~input:1 ~output:1 in
-  let synthesis : Panel_types.judge_synthesis =
-    { consensus = []
-    ; contradictions = []
-    ; partial_coverage = []
-    ; unique_insights = []
-    ; blind_spots = []
-    ; resolved_answer = "ship it"
-    ; decision = Panel_types.Answer "ship it"
-    }
-  in
   let asked = ref [] in
   let ground () =
     Ok
@@ -97,22 +87,31 @@ let answering_ground ?(on_plan = ignore) ?(fork = fun work -> work ()) () =
                (request : Patchbay_panel_receipt.patchbay_panel_invocation) ->
             on_plan plan;
             asked := request :: !asked;
-            Ok
-              { Panel_types.question = request.prompt
-              ; panel =
-                  [ Panel_types.Answered
-                      { model = "m"; answer = "ship it"; usage }
-                  ]
-              ; judge = Ok synthesis
-              ; judges =
-                  [ Panel_types.Synthesized
-                      { role = Panel_types.Single; synthesis; usage }
-                  ]
-              ; panel_usage = usage
-              ; judge_usage = usage
-              ; tool_trace = Panel_types.empty_tool_trace
-              ; seat_routes = []
-              })
+            let model ~id ~model:(spec:Panel_seat_graph.model) ~prompt =
+              let answer =
+                match id with
+                | "reader" ->
+                    Alcotest.(check string) "the input reached the first call" request.prompt prompt;
+                    Ok "reviewed"
+                | "writer" ->
+                    Alcotest.(check string) "follow-up received the upstream answer" "reviewed" prompt;
+                    writer
+                | _ -> Alcotest.fail "unexpected model"
+              in
+              let outcome = match answer with
+                | Ok text -> Panel_types.Answered {model=id; answer=text; usage}
+                | Error reason -> Panel_types.Failed {failed_model=id; reason; usage} in
+              { Masc.Panel_model_call.outcome
+              ; traces = []
+              ; route = { seat = Panel_seat id; route = spec.order;
+                          answered_by = (if Result.is_ok answer then Some "runtime" else None);
+                          failed_attempts = [] }
+              }
+            in
+            let compare ~id:_ ~model:_ ~input:_ =
+              Alcotest.fail "there is no comparison in this patch" in
+            Masc.Panel_orchestrator.evaluate ~calls:{model; compare}
+              ~plan ~question:request.prompt)
       }
   in
   (asked, ground)
@@ -211,6 +210,53 @@ let test_a_cable_runs_one_deliberation_for_one_event () =
   | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _ ->
       Alcotest.fail "an event that points at nothing is not delivered"
 
+let test_only_public_output_crosses_an_external_cable () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let module Host = Masc.Patchbay_panel_host in
+  let module ES = Panel_evidence_store in
+  let module Brief = Masc.Patchbay_panel_brief in
+  let task_id = create_one config "private question" in
+  let case event_id writer fact expected =
+    let _, ground = answering_ground ~writer () in
+    let start : S.trigger_envelope =
+      {event_id; source=FC.Mod_tasks; subject_key=task_id; fact=S.Task_submitted;
+       refs=[{FC.kind=FC.Task_ref; id=task_id; revision_digest=event_id}]; actor=None} in
+    let sent = ref [] in
+    let emit ~patch_id:_ ~happened_at:(_ : float) ~outcome envelope =
+      sent := (outcome,envelope) :: !sent;
+      Ok () in
+    (match Host.dispatch_deliberate ~ground ~config ~emit ~headline:"Private"
+           ~patch_id:"p" ~cable_id:"in" ~wiring:(panel_wiring ()) start with
+     | Patchbay_passage.Delivered _ -> ()
+     | _ -> Alcotest.fail "the first execution must be admitted");
+    match !sent with
+    | [outcome, ({S.refs=[pointer]; _} as event)] ->
+        Alcotest.(check bool) "port follows the selected output" true (fact=event.fact);
+        Alcotest.(check string) "recipient gets only the public result" expected outcome;
+        (match Brief.read ~config ~headline:"Next" ~event pointer [] with
+         | Ok prompt -> Alcotest.(check string) "no private input or error flows into another run"
+                          ("Next\n\n" ^ expected) prompt
+         | Error _ -> Alcotest.fail "the next flow can read the output");
+        let wrong_port = if fact = S.Panel_settled then S.Panel_degraded else S.Panel_settled in
+        List.iter (fun other ->
+          match Brief.read ~config ~headline:"Next" ~event:other pointer [] with
+          | Error {cause=Brief.Record_unreadable; _} -> ()
+          | _ -> Alcotest.fail "another event may not claim these bytes")
+          [ {event with subject_key="other"}; {event with fact=wrong_port};
+            {event with event_id="unrelated"}; {event with source=FC.Mod_panel (slug "other")};
+            {event with refs=[pointer;pointer]} ];
+        (match ES.read_terminal ~masc_dir:(Workspace.masc_dir config) ~run_id:pointer.id
+                 ~expected_digest:pointer.revision_digest () with
+         | Ok {record={body=ES.Run_evidence evidence; _}; _} ->
+             Alcotest.(check (option int)) "both calls remain accounted for" (Some 2)
+               evidence.panel_usage.total_attempts;
+             Alcotest.(check int) "keep the two routes internally" 2 (List.length evidence.seat_routes)
+         | _ -> Alcotest.fail "the receipt must name a complete execution record")
+    | _ -> Alcotest.fail "the output names exactly one run" in
+  case "one" (Ok "ship it") S.Panel_settled "ship it";
+  case "two" (Error (Panel_types.Provider_error "private diagnostics")) S.Panel_degraded
+    "Degraded: model_call_failed cause=provider_error"
+
 (* Editing a saved copy after dispatch changes the next question only. A
    failed delivery uses the original patch id when it is offered again. *)
 let test_panel_snapshot_and_replay () =
@@ -233,9 +279,15 @@ let test_panel_snapshot_and_replay () =
   let pending = Queue.create () in
   let seen = ref [] in
   let on_plan (plan : Panel_seat_graph.plan) =
-    let preset = Panel_policy.Validated_preset.preset plan.preset in
-    List.iter (fun (g : Panel_policy.panel_group) ->
-        seen := (g.models, g.system_prompt, preset.judge.jmodel) :: !seen) plan.panels
+    let calls = List.concat plan.waves
+      |> List.filter_map (fun (step:Panel_seat_graph.step) ->
+        match step.kind with
+        | Model spec -> Some spec
+        | Input | Output | Collect _ | Compare _ -> None)
+    in
+    match calls with
+    | [first; second] -> seen := (first.order, first.instructions, second.order) :: !seen
+    | _ -> Alcotest.fail "expected the two connected calls"
   in
   let _, ground = answering_ground ~on_plan ~fork:(fun work -> Queue.add work pending) () in
   let dispatch ~emit event =
@@ -261,9 +313,9 @@ let test_panel_snapshot_and_replay () =
     (List.length (queued_events ~config "alpha"));
   dispatch ~emit "next";
   Queue.take pending ();
-  Alcotest.(check (list (triple (list string) string string))) "each call uses its captured seats"
-    [ ["read"], "Original review", "default-at-dispatch";
-      ["read"], "Revised review", "default-at-dispatch" ]
+  Alcotest.(check (list (triple string string string))) "each call uses its captured seats"
+    [ "read", "Original review", "default-at-dispatch";
+      "read", "Revised review", "default-at-dispatch" ]
     (List.rev !seen);
   Alcotest.(check int) "one answer for each question" 2
     (List.length (queued_events ~config "alpha"));
@@ -776,6 +828,8 @@ let suites =
   [ ( "panel"
     , [ Alcotest.test_case "a cable runs one deliberation for one event"
             `Quick test_a_cable_runs_one_deliberation_for_one_event
+      ; Alcotest.test_case "only the selected output crosses to a follow-up"
+          `Quick test_only_public_output_crosses_an_external_cable
       ; Alcotest.test_case "a delayed panel reads the archived Task once"
           `Quick test_delayed_deliberation_reads_the_archived_task
       ; Alcotest.test_case "each verdict selects its own reason and flaws after resubmission"

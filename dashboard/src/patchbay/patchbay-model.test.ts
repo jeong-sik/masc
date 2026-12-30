@@ -18,6 +18,7 @@ import {
   GOAL_PHASE_OPTIONS,
   humanGateLabel,
   LIVE_SIGNAL_WINDOW_SEC,
+  newCable,
   parseFilterExpr,
   parseGateExpr,
   parseInJack,
@@ -365,6 +366,50 @@ describe('patchbay-model', () => {
     expect(canConnectJacks(source, target, [], [], { peerEnabledPatches: [copy] })).toEqual({ ok: false, reason: 'undeclared_panel' })
     expect(removeUtilityFromPatch(copy, 'ask')).toBe(copy)
     expect(removeUtilityFromPatch(copy, 'answer')).toBe(copy)
+  })
+
+  it('accepts only the declared inputs of each model step in its own graph', () => {
+    const base = { panelPreset: 'flow', gate: null, branches: [] }
+    const modelSeat = { order: null, instructions: 'Read this.', webTools: false, maxOutputTokens: null, timeoutS: null }
+    const steps: PatchbayUtility[] = [
+      { ...base, id: 'input', kind: 'PANEL_INPUT' },
+      { ...base, id: 'answer', kind: 'MODEL', modelSeat },
+      { ...base, id: 'rewrite', kind: 'MODEL', modelSeat },
+      { ...base, id: 'collect', kind: 'COLLECT', minAnswered: 2 },
+      { ...base, id: 'other', kind: 'COLLECT', minAnswered: 1 },
+      { ...base, id: 'compare', kind: 'COMPARE', modelSeat },
+      { ...base, id: 'output', kind: 'PANEL_OUTPUT' },
+      { ...base, id: 'foreign', kind: 'MODEL', modelSeat, panelPreset: 'another' },
+    ]
+    const out = (id: string) => `utility:${id}.out.fire`
+    const into = (id: string) => `utility:${id}.in.trigger`
+    const link = (from: string, to: string) => newCable([], out(from), into(to))
+    const connect = (from: string, to: string, cables: PatchbayCable[] = []) =>
+      canConnectJacks(out(from), into(to), steps, cables)
+    for (const [target, sources] of [
+      ['rewrite', ['input', 'answer', 'collect', 'compare']],
+      ['collect', ['input', 'answer', 'compare']],
+      ['compare', ['collect']],
+      ['output', ['answer', 'compare', 'collect']],
+    ] as const) {
+      for (const source of sources) expect(connect(source, target)).toEqual({ ok: true })
+    }
+    for (const [from, to] of [
+      ['input', 'output'], ['input', 'compare'], ['answer', 'compare'], ['compare', 'input'],
+      ['collect', 'other'], ['output', 'answer'], ['foreign', 'collect'], ['answer', 'answer'],
+    ] as const) {
+      expect(connect(from, to)).toEqual({ ok: false, reason: 'incompatible_module_port' })
+    }
+    expect(connect('compare', 'collect', [link('input', 'collect'), link('answer', 'collect')])).toEqual({ ok: true })
+    expect(connect('collect', 'compare', [link('compare', 'collect')])).toEqual({ ok: false, reason: 'combinational_cycle' })
+    expect(connect('answer', 'collect', [link('answer', 'collect')])).toEqual({ ok: false, reason: 'duplicate_cable' })
+    for (const target of ['rewrite', 'compare', 'output']) {
+      expect(connect('other', target, [link('collect', target)])).toEqual({ ok: false, reason: 'input_already_connected' })
+    }
+    expect(canConnectJacks(out('input'), into('answer'), steps, [], { isAdmin: false }))
+      .toEqual({ ok: false, reason: 'operator_authority_required' })
+    expect(canConnectJacks(out('answer'), 'keeper:k.in.inbox', steps))
+      .toEqual({ ok: false, reason: 'incompatible_module_port' })
   })
 
   it('accepts task_created from the owners that accept task_submitted', () => {

@@ -104,7 +104,6 @@ let workspace_memory_search = "workspace_memory_search"
    templates, but the instruction wording itself never lives beside the
    execution path. *)
 let panel_judge = "panel.judge"
-let panel_judge_meta = "panel.judge.meta"
 let panel_judge_output = "panel.judge.output"
 let mcp_full = "mcp.full"
 let mcp_managed_agent = "mcp.managed_agent"

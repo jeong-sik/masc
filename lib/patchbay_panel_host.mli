@@ -9,8 +9,8 @@
     nothing.
 
     The deliberation reads what the event points at
-    ({!Patchbay_panel_brief}) and runs the panel and judges wired in
-    the originating patch. The evidence ({!Panel_evidence_store}) carries the
+    ({!Patchbay_panel_brief}) and runs the dependencies of the output
+    selected by the patch. The evidence ({!Panel_evidence_store}) carries the
     request id, and the event it publishes carries one [panel_run] pointer
     to that evidence.
 
@@ -21,7 +21,7 @@
 
 (** Publishes the end of a deliberation to the patch that asked. [happened_at]
     is when the end was recorded, as the receipt holds it. [outcome] is what
-    it concluded ({!Panel_evidence_store.read_delivery_text}): the Keepers a
+    it concluded ({!Panel_evidence_store.selected_text}): the Keepers a
     cable tells of the end get it with the event. [Error] leaves the receipt
     owing the signal, and {!publish_owed} publishes it again. *)
 type emit =

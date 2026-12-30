@@ -138,21 +138,6 @@ let post_text ~post_id (post : Board.post) (comments : Board.comment list) =
        post.title post.body
     :: (left_out @ List.map comment_text page.items))
 
-let panel_text (record : Panel_evidence_store.terminal_record) =
-  let no_answer why =
-    Printf.sprintf "Deliberation %s ended without an answer: %s" record.run_id
-      why
-  in
-  match record.body with
-  | Panel_evidence_store.Settled_evidence evidence -> (
-      match evidence.judge with
-      | Ok synthesis ->
-          Printf.sprintf "Deliberation %s was given:\n%s\n\nIts answer:\n%s"
-            record.run_id evidence.question synthesis.resolved_answer
-      | Error failure -> no_answer (Panel_types.judge_failure_text failure))
-  | Panel_evidence_store.Degraded_terminal reason ->
-      no_answer (Panel_evidence_store.degrade_reason_to_string reason)
-
 let webhook_text ~(pointer : FC.payload_ref) record =
   Printf.sprintf "Webhook %s received:\n%s" pointer.id
     (Yojson.Safe.pretty_to_string record)
@@ -184,6 +169,19 @@ let board_cause ~(pointer : FC.payload_ref) = function
         pointer.id
         (Board.show_board_read_error error);
       Record_unreadable
+
+let panel_result ~masc_dir (event:Patchbay_signal.trigger_envelope) (pointer:FC.payload_ref) =
+  let open Result.Syntax in
+  let* terminal = Patchbay_panel_delivery.of_event event
+    |> Option.to_result ~none:"the event is not a model flow result" in
+  if event.refs <> [pointer] then Error "the result pointer does not belong to the event"
+  else
+    let* recorded = Patchbay_panel_delivery.read ~masc_dir terminal in
+    match recorded with
+    | None -> Ok None
+    | Some body ->
+        let+ answer = Panel_evidence_store.selected_text body in
+        Some answer
 
 let read_pointer ~(config : Workspace.config) ~rejection
     ~(event : Patchbay_signal.trigger_envelope) (pointer : FC.payload_ref) :
@@ -218,16 +216,11 @@ let read_pointer ~(config : Workspace.config) ~rejection
           | Error error -> Error (board_cause ~pointer error)
           | Ok comments -> Ok (Text (post_text ~post_id post comments))))
   | FC.Panel_run_ref -> (
-      match
-        Panel_evidence_store.read_terminal_opt
-          ~masc_dir:(Workspace.masc_dir config) ~run_id:pointer.id
-          ~expected_digest:pointer.revision_digest ()
-      with
-      | Ok (Some stored) -> Ok (Text (panel_text stored.record))
+      match panel_result ~masc_dir:(Workspace.masc_dir config) event pointer with
+      | Ok (Some answer) -> Ok (Text answer)
       | Ok None -> Error Record_absent
       | Error detail ->
-          Log.Keeper.warn "patchbay_panel_brief: panel run %s not read: %s"
-            pointer.id detail;
+          Log.Keeper.warn "patchbay_panel_brief: panel run %s not read: %s" pointer.id detail;
           Error Record_unreadable)
   (* A signed webhook's event points at the body it received. An output an
      Add-on committed and an action it finished point at a record of the

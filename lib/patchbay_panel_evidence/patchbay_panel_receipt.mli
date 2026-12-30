@@ -126,6 +126,13 @@ val receipt_path :
 val read_receipt :
   masc_dir:string -> request_id:string -> (receipt option, string) result
 
+(** Verify the exact event, source, subject, port and revision before
+    publishing or consuming a result. A dispatched run has no result yet. *)
+val delivery_body :
+  masc_dir:string -> receipt:receipt -> event_id:string -> preset_slug:string ->
+  subject_key:string -> port:emit_port -> expected_digest:string ->
+  (Panel_evidence_store.terminal_body, string) result
+
 (** Outcome of attempting to acquire a dispatch slot before invoking models. *)
 type dispatch_admission =
   | Admit_new_dispatch of receipt
@@ -150,28 +157,14 @@ val acquire_dispatch :
   event_id:string ->
   (dispatch_admission, string) result
 
-(** Persists [Settled_evidence] to {!Panel_evidence_store} FIRST, then
-    transitions the receipt from [Dispatched] to [Terminal_pending_emit].
-    Idempotent on identical retry while still [Terminal_pending_emit]; rejects
-    missing or already [Emitted] receipts. [now] becomes [ended_at] when this
-    call records the end; an identical retry keeps the first time. *)
-val record_settled :
+(** Write the observations before moving the receipt to [Terminal_pending_emit].
+    The selected output determines the port, including on recovery. An identical
+    retry keeps its first end time. Missing and emitted receipts are refused. *)
+val record_terminal :
   masc_dir:string ->
   now:float ->
   request_id:string ->
-  evidence:Panel_types.deliberation_evidence ->
-  (receipt * Panel_evidence_store.stored_evidence, string) result
-
-(** Persists [Degraded_terminal] to {!Panel_evidence_store} FIRST, then
-    transitions the receipt from [Dispatched] to [Terminal_pending_emit].
-    Idempotent on identical retry while still [Terminal_pending_emit]; rejects
-    missing or already [Emitted] receipts. [now] becomes [ended_at] as for
-    {!record_settled}. *)
-val record_degraded :
-  masc_dir:string ->
-  now:float ->
-  request_id:string ->
-  reason:Panel_evidence_store.degrade_reason ->
+  body:Panel_evidence_store.terminal_body ->
   (receipt * Panel_evidence_store.stored_evidence, string) result
 
 (** Verifies the referenced evidence file matches its recorded

@@ -3,8 +3,7 @@
 type utility_kind =
   | Utility_gate
   | Utility_switch
-  | Utility_panel_input | Utility_panel_answer | Utility_panel_judge
-  | Utility_panel_final | Utility_panel_output
+  | Utility_panel_input | Utility_model | Utility_collect | Utility_compare | Utility_panel_output
 [@@deriving enumerate]
 
 val utility_kind_name : utility_kind -> string
@@ -23,17 +22,12 @@ type switch_branch_view = {
   branch_filter : string;
 }
 
-type model_seat = {
-  model : Patchbay_panel.model;
-  min_answered : int option;
-}
-
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
   panel_preset : string option;
-  panel_member : string option;
-  model_seat : model_seat option;
+  min_answered : int option;  (* Only a collector requires a minimum number of answers. *)
+  model_seat : Patchbay_panel.model option;  (* Model calls and comparisons only. *)
   utility_gate : string option;
   branches : switch_branch_view list;
 }

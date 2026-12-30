@@ -287,7 +287,7 @@ describe('patchDiagram', () => {
     const kindUtilities: readonly PatchbayUtility[] = [
       { id: 'gate', kind: 'GATE', gate: 'approval_clear', branches: [] },
       { id: 'switch', kind: 'SWITCH', gate: null, branches: ['a', 'b'] },
-      { id: 'seat', kind: 'PANEL_ANSWER', gate: null, branches: [], panelPreset: 'trio', panelMember: 'm1',
+      { id: 'seat', kind: 'MODEL', gate: null, branches: [], panelPreset: 'trio',
         modelSeat: { order: null, instructions: 'Check the claim.', webTools: false, maxOutputTokens: null, timeoutS: null } },
     ]
     const one: PatchbayRackLayout = {

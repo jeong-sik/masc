@@ -1,5 +1,4 @@
-(* 패널+심판 심의 루프의 타입드 계약 (구현).
-   계약: panel_types.mli *)
+(* Model graph observations and typed output selection. *)
 
 type attempt_usage =
   | Not_invoked
@@ -135,29 +134,6 @@ type skip_reason =
       }
 [@@deriving yojson, show, eq]
 
-let render_skip_reason = function
-  | No_panel_answers { total } ->
-    Printf.sprintf "deliberation aborted: none of %d panels returned an answer" total
-  | Quorum_shortfall { answered; required } ->
-    Printf.sprintf "deliberation aborted: panel quorum not met (%d of %d required answers)"
-      answered required
-
-(* judge 실행 전 panel 입력 계약 검사 (런타임 quorum = preset.min_answered).
-   응답 0이면 [No_panel_answers](objective input absence), 0 < 응답 < [min_answered]면
-   [Quorum_shortfall](N-of-M 정책 미달), 응답 >= [min_answered]면 [None] = judge 진행.
-   미달 응답을 judge에 넘기는 silent degrade는 금지다 — quorum은 실행 전 입력 계약이다.
-   [min_answered] 기본값(1)에서는 "응답 0일 때만 skip"으로 강제 전 동작과 정확히 동일.
-   [Validated_preset]가 1..패널 총합 범위를 증명하므로 여기선 범위 재검증을 하지 않는다.
-   순수 — 테스트 가능. *)
-let judge_skip_reason ~panel ~min_answered : skip_reason option =
-  match answered_of panel with
-  | [] -> Some (No_panel_answers { total = List.length panel })
-  | _ :: _ as answered ->
-    let answered_count = List.length answered in
-    if answered_count < min_answered
-    then Some (Quorum_shortfall { answered = answered_count; required = min_answered })
-    else None
-
 type claim =
   { text : string
   ; supporting_models : string list
@@ -210,29 +186,8 @@ type judge_synthesis =
   }
 [@@deriving yojson, show, eq]
 
-(* 심판 실행 관측 record. [panel_outcome]와 구조 동형 — 실제로 실행된 심판
-   노드를 *사후* record로 보존한다. 자리 배선이 심판을 여럿 이으면 패널처럼 배열로
-   증거에 남는다. 이것은 *관측 데이터*(무엇이 실행됐나)이지 *실행 추상*(어떻게
-   조립하나)이 아니다. *)
-type judge_role =
-  | Single  (** preset 의 [judge] 자리. *)
-  | First of string
-      (** preset 의 [judges] 자리. panelist_id를 정체성으로 보존(panel model과 대칭). *)
+type judge_role = Comparison of string
 [@@deriving yojson, show, eq]
-
-(* 심판 역할의 종류. 정체성(panelist_id)을 뺀 것이 저장된 자리
-   배선(Panel_seat_graph)의 ["role"] 필드가 쓰는 어휘다. *)
-type judge_role_kind =
-  | Judge_single
-  | Judge_first
-
-let judge_role_kind = function
-  | Single -> Judge_single
-  | First _ -> Judge_first
-
-let judge_role_kind_label = function
-  | Judge_single -> "single"
-  | Judge_first -> "first"
 
 type tool_judge_actor =
   { role : judge_role
@@ -357,7 +312,6 @@ type judge_failure =
   | Empty_result
   | Build_error of string
   | Parse_error of string
-  | Panels_unavailable of skip_reason
   | Unknown_route of string
 [@@deriving yojson, show, eq]
 
@@ -368,7 +322,6 @@ let judge_failure_text = function
   | Empty_result -> "judge: empty result"
   | Build_error detail -> detail
   | Parse_error detail -> detail
-  | Panels_unavailable reason -> render_skip_reason reason
   | Unknown_route route -> Printf.sprintf "the judge is on %S, and no order has that name" route
 
 let judge_failure_tag = function
@@ -378,7 +331,6 @@ let judge_failure_tag = function
   | Empty_result -> "empty_result"
   | Build_error _ -> "build_error"
   | Parse_error _ -> "parse_error"
-  | Panels_unavailable _ -> "panels_unavailable"
   | Unknown_route _ -> "unknown_route"
 
 type judge_error_node =
@@ -396,23 +348,6 @@ type judge_outcome =
   | Synthesized of judge_node  (** panel [Answered] 대칭. *)
   | Judge_failed of judge_error_node  (** panel [Failed] 대칭. *)
 [@@deriving yojson, show, eq]
-
-let result_to_yojson ok_to_yojson error_to_yojson = function
-  | Ok value -> `List [ `String "Ok"; ok_to_yojson value ]
-  | Error error -> `List [ `String "Error"; error_to_yojson error ]
-;;
-
-let result_of_yojson ok_of_yojson error_of_yojson = function
-  | `List [ `String "Ok"; value ] ->
-    Result.map (fun value -> Ok value) (ok_of_yojson value)
-  | `List [ `String "Error"; error ] ->
-    Result.map (fun error -> Error error) (error_of_yojson error)
-  | json ->
-    Error
-      (Printf.sprintf
-         "Panel_types.deliberation_evidence.judge: unsupported shape %s"
-         (Yojson.Safe.to_string json))
-;;
 
 type seat =
   | Panel_seat of string
@@ -444,10 +379,29 @@ let panel_total rows =
 let judge_total rows =
   sum_usage (List.map (function Synthesized row -> row.usage | Judge_failed row -> row.usage) rows)
 
+type blocked =
+  | Failed_input of seat
+  | Too_few_inputs of { collector : string; shortage : skip_reason }
+[@@deriving yojson, show, eq]
+
+(** One direct input that produced no reply. A failed upstream call can
+    block several such inputs before their own models are invoked. *)
+type missing_input = {
+  input_id : string;
+  blocked_by : blocked;
+}
+[@@deriving yojson, show, eq]
+
+type output =
+  | Returned of seat
+  | Collected of { responses : seat list; missing : missing_input list }
+  | Blocked of blocked
+[@@deriving yojson, show, eq]
+
 type deliberation_evidence =
   { question : string
   ; panel : panel_outcome list
-  ; judge : (judge_synthesis, judge_failure) result
+  ; output : output
   ; judges : judge_outcome list
   ; panel_usage : usage
   ; judge_usage : usage
@@ -456,78 +410,124 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-let deliberation_evidence_of_yojson json =
-  Result.bind (deliberation_evidence_of_yojson json) (fun saved ->
-    if equal_usage saved.panel_usage (panel_total saved.panel)
-       && equal_usage saved.judge_usage (judge_total saved.judges)
-    then Ok saved else Error "panel totals differ from their seat observations")
+let seat_id = function
+  | Panel_seat id | Judge_seat (Comparison id) -> id
 
-(* 앞 심판의 종합을 meta 심판 프롬프트에 실어 보낼 lossless 텍스트 렌더. judge_synthesis의
-   7필드 + 닫힌 합 decision을 모두 보존한다(CLAUDE.md 워크어라운드 #2 "두 개념을 한 string
-   채널에 압축" 회피 — resolved_answer 한 줄로 collapse하지 않는다). 빈 리스트는 "(none)"으로
-   렌더해 구조를 항상 노출(테스트 가능). decision은 닫힌 합 exhaustive match라 새 변형 추가 시
-   컴파일 에러로 갱신을 강제한다. 순수 — 테스트 가능. *)
-let render_prior_synthesis (s : judge_synthesis) : string =
-  let bullets to_line = function
-    | [] -> "(none)"
-    | xs -> String.concat "\n" (List.map (fun x -> "- " ^ to_line x) xs)
+type public_answer =
+  | Model_text of string
+  | Compared of { resolved_answer : string; decision : judge_decision }
+
+type public_output =
+  | One of public_answer
+  | Responses of { responses : (string * public_answer) list; missing_count : int }
+
+type blocked_cause =
+  | Call_failed of panel_failure
+  | Comparison_failed of judge_failure
+  | Collection_shortfall of skip_reason
+
+type resolved_output = Available of public_output | Unavailable of blocked_cause
+
+module Observations = Map.Make (String)
+module Names = Set.Make (String)
+
+let resolve_output evidence =
+  let open Result.Syntax in
+  let* () =
+    if equal_usage evidence.panel_usage (panel_total evidence.panel)
+       && equal_usage evidence.judge_usage (judge_total evidence.judges)
+    then Ok () else Error "panel totals differ from their seat observations" in
+  let model = function
+    | Answered a -> Panel_seat a.model, Ok (Model_text a.answer)
+    | Failed e -> Panel_seat e.failed_model, Error (Call_failed e.reason)
   in
-  let consensus =
-    bullets
-      (fun (c : claim) ->
-        Printf.sprintf "%s (supported by: %s)" c.text
-          (String.concat ", " c.supporting_models))
-      s.consensus
+  let comparison = function
+    | Synthesized {role; synthesis; usage = _} ->
+        Judge_seat role, Ok (Compared {
+            resolved_answer = synthesis.resolved_answer; decision = synthesis.decision })
+    | Judge_failed {failed_role; failure; _} -> Judge_seat failed_role, Error (Comparison_failed failure)
   in
-  let contradictions =
-    bullets
-      (fun (c : contradiction) ->
-        let positions =
-          c.positions
-          |> List.map (fun (model, stance) ->
-                 Printf.sprintf "%s says \"%s\"" model stance)
-          |> String.concat "; "
-        in
-        Printf.sprintf "%s: %s [evidence: %s]" c.topic positions
-          (String.concat "; " c.evidence))
-      s.contradictions
+  let present = function
+    | Compared {decision = Insufficient _; _} -> true
+    | Model_text text | Compared {resolved_answer = text; decision = (Recommend _ | Answer _)} ->
+        String.trim text <> ""
   in
-  let partial_coverage =
-    bullets
-      (fun (g : coverage_gap) ->
-        Printf.sprintf "%s (addressed by: %s; missing: %s)" g.gap_topic
-          (String.concat ", " g.addressed_by)
-          (match g.missing with Some m -> m | None -> "unspecified"))
-      s.partial_coverage
+  let add view acc item =
+    let* known = acc in
+    let seat, answer = view item in
+    let id = seat_id seat in
+    if String.trim id = "" || Observations.mem id known then
+      Error ("missing or duplicate model step id " ^ id)
+    else if not (Result.fold ~ok:present ~error:(Fun.const true) answer) then
+      Error ("empty model step result " ^ id)
+    else Ok (Observations.add id (seat, answer) known)
   in
-  let unique_insights =
-    bullets
-      (fun (i : insight) ->
-        Printf.sprintf "%s (from: %s)" i.insight_text i.from_model)
-      s.unique_insights
+  let models = List.fold_left (add model) (Ok Observations.empty) evidence.panel in
+  let* known = List.fold_left (add comparison) models evidence.judges in
+  let lookup source =
+    let id = seat_id source in
+    match Observations.find_opt id known with
+    | Some (seat, outcome) when equal_seat source seat -> Ok outcome
+    | None | Some _ -> Error ("unconfirmed model step " ^ id)
   in
-  let blind_spots = bullets (fun (b : string) -> b) s.blind_spots in
-  let decision =
-    match s.decision with
-    | Answer text -> Printf.sprintf "Answer: %s" text
-    | Recommend r -> Printf.sprintf "Recommend action \"%s\" — %s" r.action r.rationale
-    | Insufficient i ->
-      Printf.sprintf "Insufficient — missing: %s"
-        (String.concat "; " i.missing_for_decision)
+  let select source =
+    let* outcome = lookup source in
+    match outcome with
+    | Ok answer -> Ok answer
+    | Error _ -> Error ("failed step selected as an answer: " ^ seat_id source)
   in
-  Printf.sprintf
-    {|CONSENSUS:
-%s
-CONTRADICTIONS:
-%s
-PARTIAL COVERAGE:
-%s
-UNIQUE INSIGHTS:
-%s
-BLIND SPOTS:
-%s
-RESOLVED ANSWER:
-%s
-DECISION: %s|}
-    consensus contradictions partial_coverage unique_insights blind_spots
-    s.resolved_answer decision
+  let cause = function
+    | Failed_input source ->
+        let* outcome = lookup source in
+        (match outcome with
+         | Error reason -> Ok reason
+         | Ok _ -> Error ("successful step selected as a failure: " ^ seat_id source))
+    | Too_few_inputs {collector; shortage} ->
+        let possible = match shortage with
+          | No_panel_answers {total} -> total > 0
+          | Quorum_shortfall {answered; required} -> answered > 0 && answered < required in
+        if String.trim collector = "" || Observations.mem collector known || not possible then
+          Error "invalid collection shortfall"
+        else Ok (Collection_shortfall shortage)
+  in
+  let rec collect seen acc = function
+    | [] -> Ok (seen, List.rev acc)
+    | source :: rest ->
+        let id = seat_id source in
+        if Names.mem id seen then Error ("repeated output of model step " ^ id)
+        else
+          let* answer = select source in
+          collect (Names.add id seen) ((id, answer) :: acc) rest
+  in
+  let check_missing seen {input_id; blocked_by} =
+    let* seen = seen in
+    let* _ = cause blocked_by in
+    (* The skipped step has no observation. A step which did run can be
+       missing only on account of its own failure. *)
+    let matches =
+      match blocked_by with
+      | Failed_input failed ->
+          String.equal (seat_id failed) input_id || not (Observations.mem input_id known)
+      | Too_few_inputs {collector; _} ->
+          not (String.equal collector input_id || Observations.mem input_id known)
+    in
+    if String.trim input_id = "" || Names.mem input_id seen || not matches then
+      Error ("invalid missing collection input " ^ input_id)
+    else Ok (Names.add input_id seen)
+  in
+  match evidence.output with
+  | Blocked reason -> let+ failure = cause reason in Unavailable failure
+  | Returned source -> let+ answer = select source in Available (One answer)
+  | Collected {responses = []; _} -> Error "the output collection has no answers"
+  | Collected {responses; missing} ->
+      let* seen, responses = collect Names.empty [] responses in
+      let+ _ = List.fold_left check_missing (Ok seen) missing in
+      Available (Responses {responses; missing_count = List.length missing})
+
+let validate_evidence evidence = Result.map (fun _ -> ()) (resolve_output evidence)
+
+let deliberation_evidence_of_yojson json =
+  let open Result.Syntax in
+  let* evidence = deliberation_evidence_of_yojson json in
+  let+ () = validate_evidence evidence in
+  evidence

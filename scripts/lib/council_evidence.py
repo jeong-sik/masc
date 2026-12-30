@@ -220,13 +220,12 @@ def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) ->
             return [None]
         usage = node.get("usage")
         calls = reported_calls(usage)
-        if calls is None:
+        if calls is None or (not calls and kind in ("Answered", "Synthesized")):
             return [None]
         attempts.extend(usage["attempts"])
         if calls:
             seats.append(totals(calls))
-    if (not seats or aggregate is None or reported_calls(aggregate) is None
-            or attempts != aggregate["attempts"]):
+    if aggregate is None or reported_calls(aggregate) is None or attempts != aggregate["attempts"]:
         return [None]
     return seats
 
@@ -234,7 +233,186 @@ def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) ->
 def panel_usage(evidence: dict) -> list[dict | None]:
     panels = seat_usage(evidence["panel"], evidence.get("panel_usage"), ("Answered", "Failed"))
     judges = seat_usage(evidence["judges"], evidence.get("judge_usage"), ("Synthesized", "Judge_failed"))
-    return [*panels, totals(judges)]
+    # A graph without comparisons has no comparison charge to add.
+    return [*panels, totals(judges)] if judges else panels
+
+
+def evidence_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Do not let a second output or observation field overwrite the first."""
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), "Repeated panel evidence field")
+    return fields
+
+
+def utility_id(value: object) -> str:
+    """Utility ids follow Patchbay_first_class.validate_slug."""
+    name = nonempty(value)
+    require(len(name) <= 64 and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) is not None,
+            "Invalid model utility ID")
+    return name
+
+
+def comparison_result(synthesis: dict) -> dict:
+    """Keep the recorded decision separate from the comparison's own wording."""
+    text = synthesis.get("resolved_answer")
+    decision = synthesis.get("decision")
+    match decision:
+        case ["Answer", answer]:
+            nonempty(answer)
+        case ["Recommend", {"action": action, "rationale": rationale, **extra}] if not extra:
+            nonempty(action)
+            nonempty(rationale)
+        case ["Insufficient", {"missing_for_decision": list() as missing, **extra}] if not extra:
+            require(isinstance(text, str) and all(isinstance(item, str) for item in missing),
+                    "Invalid comparison deferral")
+            return {"answer": text, "decision": decision}
+        case _:
+            raise ValueError("Invalid comparison decision")
+    return {"answer": nonempty(text), "decision": decision}
+
+
+def check_failure(group: str, failure: object) -> None:
+    """Check the stored failure variant without exposing its provider message."""
+    match group, failure:
+        case _, ["Timeout"]:
+            return
+        case _, ["Provider_error" | "Empty_response" | "Unknown_route", str()]:
+            return
+        case "panel", ["Bridge_error" | "Invalid_structured_response", str()]:
+            return
+        case "panel", ["Invalid_max_output_tokens", value] if type(value) is int:
+            return
+        case "panel", ["Invalid_timeout_s", value] if type(value) is float and math.isfinite(value):
+            return
+        case "judges", ["Empty_result"]:
+            return
+        case "judges", ["Build_error" | "Parse_error", str()]:
+            return
+        case _:
+            raise ValueError("Invalid model or comparison failure")
+
+
+def observation(group: str, row: object) -> tuple[str, dict | None]:
+    """Read the identity even on a failed call. Usage is checked separately."""
+    match group, row:
+        case "panel", ["Answered", {"model": source, "answer": text, **extra}]:
+            answer = {"answer": nonempty(text)}
+        case "judges", ["Synthesized", {"role": ["Comparison", source],
+                                       "synthesis": dict() as synthesis, **extra}]:
+            answer = comparison_result(synthesis)
+        case "panel", ["Failed", {"failed_model": source, "reason": failure, **extra}]:
+            check_failure(group, failure)
+            answer = None
+        case "judges", ["Judge_failed", {"failed_role": ["Comparison", source], "failure": failure, **extra}]:
+            check_failure(group, failure)
+            answer = None
+        case _:
+            raise ValueError("Invalid model or comparison observation")
+    require(extra.keys() <= {"usage"}, "Unexpected model observation fields")
+    return utility_id(source), answer
+
+
+def check_shortage(shortage: object) -> None:
+    match shortage:
+        case ["No_panel_answers", {"total": total, **extra}] if not extra:
+            require(type(total) is int and total > 0, "Invalid collection size")
+        case ["Quorum_shortfall", {"answered": n, "required": minimum, **extra}] if not extra:
+            require(type(n) is int and type(minimum) is int and 0 < n < minimum, "Invalid collection shortfall")
+        case _:
+            raise ValueError("Invalid collection shortage")
+
+
+def terminal_reason(reason: object) -> str:
+    """Only setup failures and interrupted runs have no execution evidence."""
+    match reason:
+        case {"kind": "invalid_seat_graph", "detail": detail, **extra} if not extra:
+            nonempty(detail)
+            return "invalid_seat_graph"
+        case {"kind": "ref_resolution_failed", "ref_kind": kind, "ref_id": ref,
+              "detail": detail, **extra} if not extra:
+            nonempty(kind)
+            nonempty(ref)
+            nonempty(detail)
+            return "ref_resolution_failed"
+        case {"kind": "interrupted_unknown_outcome", **extra} if not extra:
+            return "interrupted_unknown_outcome"
+        case _:
+            raise ValueError("Invalid terminal reason without execution evidence")
+
+
+def step_reference(reference: object) -> tuple[str, str]:
+    match reference:
+        case ["Panel_seat", name]:
+            return utility_id(name), "panel"
+        case ["Judge_seat", ["Comparison", name]]:
+            return utility_id(name), "judges"
+        case _:
+            raise ValueError("Invalid model step reference")
+
+
+def public_output(evidence: dict, *, port: str) -> dict:
+    """Resolve the designated results or the public reason the run was blocked."""
+    require(evidence.keys() <= {"question", "panel", "judges", "output", "panel_usage", "judge_usage",
+                                "seat_routes", "tool_trace"}, "Unexpected panel evidence fields")
+    observed: dict[str, tuple[str, dict | None]] = {}
+    for group in ("panel", "judges"):
+        records = evidence.get(group)
+        if not isinstance(records, list):
+            raise ValueError("Missing model or comparison observations")
+        for row in records:
+            name, answer = observation(group, row)
+            require(name not in observed, "Ambiguous model observation for " + name)
+            observed[name] = group, answer
+
+    def lookup(reference: object) -> tuple[str, str, dict | None]:
+        name, expected = step_reference(reference)
+        found = observed.get(name)
+        if found is None or found[0] != expected:
+            raise ValueError("Unconfirmed panel output for " + name)
+        return name, expected, found[1]
+
+    def select(reference: object) -> tuple[str, dict]:
+        name, _, answer = lookup(reference)
+        if answer is None:
+            raise ValueError("Failed call cannot supply an answer for " + name)
+        return name, answer
+
+    def blocked_reason(cause: object, *, input_id: str | None = None) -> str:
+        match cause:
+            case ["Failed_input", reference]:
+                failed, group, answer = lookup(reference)
+                require(answer is None, "The designated call succeeded")
+                require(input_id not in observed or input_id == failed, "Input failed for a different reason")
+                return "model_call_failed" if group == "panel" else "judge_failed_terminal"
+            case ["Too_few_inputs", {"collector": collector, "shortage": shortage, **extra}] if not extra:
+                require(utility_id(collector) not in observed, "Collector ID also identifies a call")
+                require(input_id not in observed and input_id != collector, "Invalid blocked input")
+                check_shortage(shortage)
+                return "panel_quorum_skipped"
+            case _:
+                raise ValueError("Invalid cause of a missing response")
+
+    match port, evidence.get("output"):
+        case "settled", ["Returned", reference]:
+            _, response = select(reference)
+            return response
+        case "settled", ["Collected", {"responses": list() as references,
+                                      "missing": list() as missing, **extra}] if references and not extra:
+            responses = [{"id": name, **response} for name, response in map(select, references)]
+            seen = {r["id"] for r in responses}
+            require(len(seen) == len(responses), "Repeated panel output")
+            for item in missing:
+                require(isinstance(item, dict) and item.keys() == {"input_id", "blocked_by"},
+                        "Missing input has no identified cause")
+                name = utility_id(item["input_id"])
+                require(name not in seen, "Repeated collection input")
+                blocked_reason(item["blocked_by"], input_id=name)
+                seen.add(name)
+            return {"responses": responses, "missing_count": len(missing)}
+        case "degraded", ["Blocked", cause]:
+            return {"reason": blocked_reason(cause)}
+        case _:
+            raise ValueError("Missing panel output or inconsistent delivery port")
 
 
 class PanelPhase(StrEnum):
@@ -278,11 +456,17 @@ class PanelResult:
             routes = self.evidence["seat_routes"]
             require(isinstance(routes, list), "Expected seat routes")
             entries = []
+            known = {(observation(group, row)[0], group)
+                     for group in ("panel", "judges") for row in self.evidence[group]}
             for route in routes:
+                name, group = step_reference(route["seat"])
+                require((name, group) in known, "Missing or duplicate step for this route")
+                known.remove((name, group))
                 require(isinstance(route["failed_attempts"], list), "Expected seat attempts")
                 if route.get("answered_by") is not None:
                     nonempty(route["answered_by"])
-                entries.append({"order": nonempty(route["route"]), "answered_by": route.get("answered_by"),
+                entries.append({"id": name, "kind": "model" if group == "panel" else "compare",
+                                "order": nonempty(route["route"]), "answered_by": route.get("answered_by"),
                                 "failed_attempts": len(route["failed_attempts"])})
             report["routes"] = entries
         except (KeyError, TypeError, ValueError):
@@ -333,8 +517,8 @@ def read_panel(root: Path, spec: dict, cable: str, post_id: str, author: str, bo
     require((receipt["patch_id"], receipt["cable_id"], receipt["preset_slug"], receipt["subject_key"])
             == route_id, "Panel receipt belongs to another route or subject")
     run_id, phase = receipt["request_id"], receipt["phase"]
-    # The host commits to the five fields by UTF-8 byte length. In particular
-    # a degraded result has no prompt we can use to check the subject.
+    # The host commits to the five fields by UTF-8 byte length. Setup failures
+    # and interrupted runs have no question we can use to check the subject.
     parts = (*route_id, nonempty(receipt["event_id"]))
     framed = "".join(f"{len(part.encode())}:{part}" for part in parts).encode()
     digest = sha256(framed).hexdigest()
@@ -346,27 +530,28 @@ def read_panel(root: Path, spec: dict, cable: str, post_id: str, author: str, bo
         return PanelReceipt(run_id, state, None)
     raw = (root / "panel/evidence" / (run_id + ".json")).read_bytes()
     require(sha256(raw).hexdigest() == phase["evidence_revision_digest"], "Panel evidence changed")
-    record = json.loads(raw)
+    record = json.loads(raw, object_pairs_hook=evidence_object)
     version = record["schema_version"]
-    require(type(version) is int and version == 2, "Unsupported panel evidence version")
+    require(type(version) is int and version == 3, "Unsupported panel evidence version")
     require(record["run_id"] == run_id and record["preset"] == spec["preset"]
             and record["target"] == {"kind": "patchbay_signal_target", "patch_id": spec["patch"],
                                      "cable_id": cable}, "Panel target mismatch")
-    result = record["body"]
-    proof = {"run_id": run_id, "digest": phase["evidence_revision_digest"], "outcome": phase["port"]}
-    if phase["port"] == "degraded":
-        require(result["kind"] == "degraded_terminal", "Inconsistent unsuccessful receipt")
-        failure = PanelResult({**proof, "reason": nonempty(result["reason"]["kind"])}, None)
-        return PanelReceipt(run_id, state, failure)
-    require(phase["port"] == "settled" and result["kind"] == "settled_evidence", "Unknown panel outcome")
-    evidence = result["evidence"]
+    port = phase["port"]
+    proof = {"run_id": run_id, "digest": phase["evidence_revision_digest"], "outcome": port}
+    match record.get("body"):
+        case {"kind": "degraded_terminal", "reason": reason, **extra} if not extra and port == "degraded":
+            failure = PanelResult({**proof, "reason": terminal_reason(reason)}, None)
+            return PanelReceipt(run_id, state, failure)
+        case {"kind": "run_evidence", "evidence": dict() as evidence, **extra} if not extra:
+            pass
+        case _:
+            raise ValueError("Invalid panel terminal body or delivery port")
     # The Board brief carries one headline, then its title line and the body.
     # Additional comments or other material invalidate this reviewed input.
-    _, separator, content = evidence["question"].partition("\n\n")
+    _, separator, content = nonempty(evidence.get("question")).partition("\n\n")
     expected = f"Board post {post_id} by {author}: {spec['case_id']}\n{body}"
     require(bool(separator) and content == expected, "The panel received different or additional material")
-    require(evidence["judge"][0] == "Ok", "Missing final judgment")
-    answer = PanelResult({**proof, "answer": nonempty(evidence["judge"][1]["resolved_answer"])}, evidence)
+    answer = PanelResult({**proof, **public_output(evidence, port=port)}, evidence)
     return PanelReceipt(run_id, state, answer)
 
 
@@ -640,9 +825,9 @@ def measurement(base: Path, submissions: tuple[Submission, ...], panel_counts: l
         except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError):
             issues["keeper_usage_issue"] = "Could not read Keeper usage for these turns"
     reported = None
-    if keepers is not None and not final.shared and final.outcome == "completed":
-        components = [entry["usage"] for entry in keepers] + (panel_counts or [None])
-        reported = totals(components)
+    if keepers is not None and panel_counts is not None and not final.shared and final.outcome == "completed":
+        # An empty, verified attempt list adds no charge to the Keeper turns.
+        reported = totals([entry["usage"] for entry in keepers] + panel_counts)
     return {
         **issues,
         "keepers": keepers, "final_turn": final.ref, "panel_usage": panel_counts,

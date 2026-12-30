@@ -115,8 +115,8 @@ def installation(evidence, number, record, source):
                picture(folder, preset, 'course-comparison', '강좌 · 목표 연결 미확인으로 분기 입구에서 보류'),
                picture(folder, preset, 'course-modules', '강좌 · 계약 검토와 이체 결과 확인에 필요한 공통 기능')]
     mobile = [picture(folder, preset, f'menu-{key}', text) for key, text in MENUS.items()]
-    panels = [picture(folder, preset, 'panel-320', '자리 이름과 모델 순서'),
-              picture(folder, preset, 'panel-unwired', '필요한 답과 연결 부족 안내')]
+    panels = [picture(folder, preset, 'panel-320', '모듈 ID와 모델 순서'),
+              picture(folder, preset, 'panel-unwired', '최소 응답 수와 연결 부족 안내')]
     checks = [
         observation('서버의 카드·템플릿과 메뉴 항목', preset, 'no-refused-templates',
                     'server-preset-present', 'menu-matches-catalog'),
@@ -143,8 +143,8 @@ def installation(evidence, number, record, source):
                     'course-modules', 'course-no-save'),
         observation('각 패널의 꺼진 초안을 서버에서 시험하고 심의 요청에서 멈추는지 확인', preset,
                     'recipe-panels', 'recipe-panel-request', 'recipe-no-save'),
-        observation('패널 입력과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
-        observation('자리 이름 편집과 Tab 이동', preset, 'panel-keyboard'),
+        observation('모델 흐름의 입력란과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
+        observation('모듈 ID 입력 후 Tab과 Enter로 모델 호출 추가', preset, 'panel-keyboard'),
         observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),
         observation('재시작 뒤 배선', restart, 'restarted-cables-match-saved', 'restarted-patch-disabled'),
         observation('비활성 예약 연결', restart, 'schedule-tick-accepted', 'schedule-tick-disabled'),
@@ -167,7 +167,7 @@ def installation(evidence, number, record, source):
 <p>메뉴 경계, 키보드로 이동한 항목의 노출, Escape를 누른 뒤 초점 복귀를 확인합니다.</p>
 <ul>{''.join(line for line, _ in menus)}</ul>
 <div class="gallery mobile">{''.join(line for line, _ in mobile)}</div></details>
-<details><summary>320px에서 패널 편집과 연결 부족 안내</summary>
+<details><summary>320px에서 모델 흐름 편집과 연결 부족 안내</summary>
 <div class="gallery">{''.join(line for line, _ in panels)}</div></details>
 <p><a href="#top">맨 위로</a></p></section>""", done
 

@@ -1,16 +1,9 @@
-(** 패널+심판(panel+judge) 심의 루프의 타입드 계약.
-
-    닫힌 합(closed-sum) 데이터 모델. 모든 분기는 catch-all(`_`) 없이 명시되어, 새 변형 추가 시
-    컴파일러가 누락 사이트를 강제로 드러낸다 (CLAUDE.md §FSM Sparse Match 회피).
-
-    이 모듈은 순수 데이터 타입만 담는다: AGENT_CORE·키퍼·보드 의존 0, 독립 컴파일 가능.
-    fan-out(패널), 구조화 출력(심판), 게이트, 가시성은 별도 모듈이 이 타입을 소비한다.
-
-    @stability Evolving *)
+(** Observations from a patch's model calls and optional structured comparisons.
+    The patch selects which answer or collection reaches the output. *)
 
 (** {1 토큰 사용량} *)
 
-(** 패널·심판 후보의 실행 시도 순서와 관측한 토큰 소계.
+(** 모델 호출과 비교 단계가 시도한 후보 순서와 관측한 토큰 소계.
     [Not_invoked]는 모델 호출 전의 거절이며 호출 수에서 제외한다.
     [observed_attempts]는 두 수치를 모두 보고한 완료 시도 수다.
     소계는 하나도 관측하지 않은 축에서 [None]이다. 시도 기록 자체가 없으면 횟수도 [None]이다. *)
@@ -39,9 +32,7 @@ val add_usage : usage -> usage -> usage
 
 (** {1 패널 결과} *)
 
-(** 패널 한 명(한 모델)이 실패하는 방식. silent default 없이 명시된 닫힌 합
-    (CLAUDE.md §Unknown→Permissive 회피). [Async_agent.all]이 per-agent 에러를
-    격리하므로 한 패널 실패가 나머지를 죽이지 않는다. *)
+(** 모델 호출 하나의 실패 사유. 수집 단계는 연결된 호출의 성공 수를 확인한다. *)
 type panel_failure =
   | Timeout  (** 구조적 타임아웃 (Masc_agent_core_bridge) *)
   | Bridge_error of string  (** MASC/AGENT_CORE bridge bootstrap or wrapper error *)
@@ -70,21 +61,18 @@ val panel_failure_of_yojson : Yojson.Safe.t -> (panel_failure, string) result
     [Timeout] / [Empty_response], and an [`Int] in the [Invalid_timeout_s]
     float slot, are rejected like any other unsupported shape. *)
 
-(** 성공한 패널 한 명의 답. (variant inline record는 ppx_deriving_yojson 비호환이라
-    named record로 분리한다.) *)
+(** 성공한 모델 호출의 답과 사용량. *)
 type panel_answer =
   { model : string
-      (** 패널 정체성 ({!Panel_policy.panelist_id}): 라벨 없으면 provider
-          model id, 라벨 있으면 ["label (model)"]. 심판이 이 문자열로 패널을
-          지칭한다. 라벨 없는(legacy/단일-occurrence) 패널은 = provider model. *)
+      (** Utility ID supplied to the model call. The route records the runtime. *)
   ; answer : string
   ; usage : usage
   }
 [@@deriving yojson, show, eq]
 
-(** 실패한 패널 한 명. *)
+(** 실패한 모델 호출. *)
 type panel_error =
-  { failed_model : string  (** 패널 정체성 (panel_answer.model과 동일 의미). *)
+  { failed_model : string  (** [panel_answer.model]과 같은 유틸리티 ID. *)
   ; reason : panel_failure
   ; usage : usage  (** 소진된 시도들이 태운 토큰 합. Answered와 같은 합산. *)
   }
@@ -96,33 +84,24 @@ type panel_outcome =
   | Failed of panel_error
 [@@deriving yojson, show, eq]
 
-(** 성공한 답만 추출 (심판 입력 구성용). 입력 순서 보존. *)
+(** 입력 순서대로 성공한 모델 호출의 답만 추출한다. *)
 val answered_of : panel_outcome list -> panel_answer list
 
-(** 심판을 실행하지 않는 typed 사유. *)
+(** A collection did not receive enough successful inputs. *)
 type skip_reason =
   | No_panel_answers of { total : int }
   | Quorum_shortfall of
-      { answered : int  (** 실제로 응답한 패널 수 *)
-      ; required : int  (** preset.min_answered 요구치 *)
+      { answered : int  (** 이 수집 단계에 직접 연결한 성공 응답 수 *)
+      ; required : int  (** The collecting utility's min_answered. *)
       }
-      (** 응답은 있으나 런타임 quorum(min_answered) 미달 — N-of-M 정책.
-          전멸([No_panel_answers])과 구분되는 사유다. *)
+      (** 성공 응답이 있지만 수집에 필요한 수에 못 미쳤다. *)
 [@@deriving yojson, show, eq]
-
-(** judge 실행 전 panel 입력 계약 검사 (런타임 quorum = preset.min_answered).
-    응답 0이면 [Some (No_panel_answers _)], 0 < 응답 < [min_answered]면
-    [Some (Quorum_shortfall _)], 응답 >= [min_answered]면 [None] = judge 진행.
-    [min_answered] 기본값(1)에서는 "응답 0일 때만 skip"으로 강제 전 동작과 동일.
-    순수 — 테스트 가능. *)
-val judge_skip_reason :
-  panel:panel_outcome list -> min_answered:int -> skip_reason option
 
 (** {1 심판 구조화 출력}
 
     심판의 JSON 답을 [Panel_judge_parse]가 읽어 만드는 닫힌 타입. *)
 
-(** 패널 다수가 동의한 지점 — 높은 확신으로 취급. *)
+(** 비교 단계가 제시한 주장과 그 주장을 뒷받침하는 입력의 ID. *)
 type claim =
   { text : string
   ; supporting_models : string list
@@ -159,7 +138,7 @@ type recommendation =
   }
 [@@deriving yojson, show, eq]
 
-(** 패널이 부족해 심의가 무효일 때 빠진 것. *)
+(** 비교 모델이 결정을 내리는 데 부족하다고 명시한 정보. *)
 type insufficiency = { missing_for_decision : string list }
 [@@deriving yojson, show, eq]
 
@@ -167,7 +146,7 @@ type insufficiency = { missing_for_decision : string list }
 type judge_decision =
   | Answer of string  (** resolved 텍스트 답 *)
   | Recommend of recommendation  (** 키퍼가 수행할 권고 *)
-  | Insufficient of insufficiency  (** 심의 무효 *)
+  | Insufficient of insufficiency  (** 추가 정보가 필요하다는 비교 결과. *)
 [@@deriving yojson, show, eq]
 
 (** 심판의 구조화 종합 — 다섯 필드 + resolved + decision. *)
@@ -187,23 +166,10 @@ type judge_synthesis =
     실제로 실행된 심판 노드의 *사후* record. *관측 데이터*(무엇이 실행됐나)이지
     *실행 추상*(어떻게 조립하나)이 아니다. *)
 
-(** 심판 노드의 역할. [Single]은 preset 의 [judge] 자리, [First]는 [judges] 자리이고
-    panelist_id를 정체성으로 보존한다. *)
-type judge_role =
-  | Single
-  | First of string
+(** A comparison's identity is the patch utility ID, independent of route,
+    position and whether the comparison is connected to the output. *)
+type judge_role = Comparison of string
 [@@deriving yojson, show, eq]
-
-(** 심판 역할의 종류. 정체성을 뺀 것으로, 저장된 자리 배선
-    ({!Panel_seat_graph})의 ["role"] 필드가 쓰는 어휘다. *)
-type judge_role_kind =
-  | Judge_single
-  | Judge_first
-
-val judge_role_kind : judge_role -> judge_role_kind
-
-val judge_role_kind_label : judge_role_kind -> string
-(** 와이어에 쓰는 철자. *)
 
 (** {1 Actual panel tool execution trace}
 
@@ -317,9 +283,6 @@ type judge_failure =
   | Empty_result  (** Async_agent.all 이 빈 결과를 반환 *)
   | Build_error of string  (** Panel_agent_core.build_agent 실패 *)
   | Parse_error of string  (** Panel_judge_parse.of_string 파싱 실패 *)
-  | Panels_unavailable of skip_reason
-      (** 패널 정족수 미달로 심판이 실행조차 되지 않음. 심판의 실패와 갈라 두어 증거와
-          화면이 패널 실패를 패널 실패로 말한다. *)
   | Unknown_route of string
       (** 심판 자리의 경로 이름이 lane 도 런타임도 아니다. {!panel_failure} 의 같은
           갈래와 같은 뜻이다. *)
@@ -362,8 +325,7 @@ type judge_outcome =
     자체는 [panel_outcome] / [judge_outcome] 이 그대로 나르고, 이 기록은 누가 답했고
     누구를 거쳤는지만 더한다. *)
 
-(** 자리 정체성. panel 은 [panelist_id], judge 는 심판 역할이다. 한 심의 안에서
-    유일하다 (panel 정체성 중복은 config 로드가 거절하고, judge 역할은 노드마다 다르다). *)
+(** References to the model and comparison observations of this run. *)
 type seat =
   | Panel_seat of string
   | Judge_seat of judge_role
@@ -395,11 +357,32 @@ type seat_route =
 val panel_total : panel_outcome list -> usage
 val judge_total : judge_outcome list -> usage
 
-(** One completed panel+judge computation. The run's evidence file stores it. *)
+(** The output is a reference to actual successful observations or the
+    typed failure that prevented the connected output. A collection retains
+    cable order. It never exports its optional question or a private error. *)
+type blocked =
+  | Failed_input of seat
+  | Too_few_inputs of { collector : string; shortage : skip_reason }
+[@@deriving yojson, show, eq]
+
+(** One direct input that produced no reply. A failed upstream call can
+    block several such inputs before their own models are invoked. *)
+type missing_input = {
+  input_id : string;
+  blocked_by : blocked;
+}
+[@@deriving yojson, show, eq]
+
+type output =
+  | Returned of seat
+  | Collected of { responses : seat list; missing : missing_input list }
+  | Blocked of blocked
+[@@deriving yojson, show, eq]
+
 type deliberation_evidence =
   { question : string
   ; panel : panel_outcome list
-  ; judge : (judge_synthesis, judge_failure) result
+  ; output : output
   ; judges : judge_outcome list
   ; panel_usage : usage
   ; judge_usage : usage
@@ -407,12 +390,30 @@ type deliberation_evidence =
       (** An empty ledger — no events, drops, or gaps — proves that the
           instrumented actors made no tool calls. *)
   ; seat_routes : seat_route list
-      (** 자리마다 한 줄. panel 자리를 선언 순서대로, 그 뒤에 [judges] 순서대로
-          judge 자리. *)
+      (** Routes in graph order. A skipped call has no route. *)
   }
 [@@deriving yojson, show, eq]
 
-(** 앞 심판의 종합을 meta 심판 프롬프트에 실을 lossless 텍스트로 렌더한다.
-    [judge_synthesis]의 7필드 + 닫힌 합 [decision]을 모두 보존한다(resolved_answer 한 줄로
-    collapse하지 않음 — CLAUDE.md 워크어라운드 #2 회피). 빈 리스트는 "(none)". 순수. *)
-val render_prior_synthesis : judge_synthesis -> string
+type public_answer =
+  | Model_text of string
+  | Compared of { resolved_answer : string; decision : judge_decision }
+
+type public_output =
+  | One of public_answer
+  | Responses of { responses : (string * public_answer) list; missing_count : int }
+
+type blocked_cause =
+  | Call_failed of panel_failure
+  | Comparison_failed of judge_failure
+  | Collection_shortfall of skip_reason
+
+type resolved_output = Available of public_output | Unavailable of blocked_cause
+
+val validate_evidence : deliberation_evidence -> (unit, string) result
+(** Verify usage against the calls and resolve any selected output. A blocked
+    run still records the calls it made. *)
+
+val resolve_output : deliberation_evidence -> (resolved_output, string) result
+(** Look up the selected answers or the exact failed step. An ambiguous
+    reference or an inconsistent result is a record error. A model failure
+    is a valid observation whose private details must stay in the store. *)

@@ -1,6 +1,5 @@
-(** The model and instructions live on a seat of this patch. A missing order
-    selects the workspace default when the patch runs. Input and output
-    cannot carry model settings. *)
+(** Model settings belong to an individual model or comparison utility.
+    A missing order selects the workspace default when the patch runs. *)
 
 type model = private {
   order : string option;
@@ -12,9 +11,9 @@ type model = private {
 
 type role =
   | Input
-  | Panel of string * model
-  | First_judge of string * model
-  | Final_judge of model * int
+  | Model of model
+  | Collect of int
+  | Compare of model
   | Output
 
 type t = private {
@@ -23,7 +22,7 @@ type t = private {
 }
 
 val parse : kind:string -> (string * Otoml.t) list -> (string * t, string) result option
-(** Read the utility id and seat from a patch utility table.
+(** Read the utility id and operation from a patch utility table.
     [None] selects the ordinary Gate or Switch parser. *)
 
 val write : Buffer.t -> t -> unit

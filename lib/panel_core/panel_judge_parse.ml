@@ -1,4 +1,4 @@
-(* 심판 LLM-facing JSON → judge_synthesis (구현).
+(* 심판 모델의 JSON 출력과 judge_synthesis 사이의 변환.
    계약: panel_judge_parse.mli *)
 
 open Result.Syntax
@@ -27,6 +27,8 @@ let wire_decision_insufficient = "insufficient"
 let wire_field_recommend_action = "action"
 let wire_field_recommend_rationale = "rationale"
 
+let wire_strings values = `List (List.map (fun value -> `String value) values)
+
 let decision_to_wire (decision : Panel_types.judge_decision) =
   let tagged tag fields = `Assoc ((wire_field_decision_kind, `String tag) :: fields) in
   match decision with
@@ -35,8 +37,7 @@ let decision_to_wire (decision : Panel_types.judge_decision) =
       tagged wire_decision_recommend
         [wire_field_recommend_action, `String action; wire_field_recommend_rationale, `String rationale]
   | Insufficient {missing_for_decision} ->
-      tagged wire_decision_insufficient
-        [wire_field_missing, `List (List.map (fun value -> `String value) missing_for_decision)]
+      tagged wire_decision_insufficient [wire_field_missing, wire_strings missing_for_decision]
 
 (* One typed field definition supplies both the JSON schema and its decoder.
    A present malformed array element fails the whole synthesis; no element is
@@ -347,6 +348,41 @@ let synthesis_codec =
   }
 
 let output_schema = synthesis_codec.schema
+
+let synthesis_to_wire (synthesis : Panel_types.judge_synthesis) : Yojson.Safe.t =
+  let items encode rows = `List (List.map encode rows) in
+  let claim (row : Panel_types.claim) =
+    `Assoc [ claim_text.key, `String row.text
+           ; claim_models.key, wire_strings row.supporting_models ]
+  in
+  let position (model, stance) =
+    `Assoc [ position_model.key, `String model; position_stance.key, `String stance ]
+  in
+  let contradiction (row : Panel_types.contradiction) =
+    `Assoc [ contradiction_topic.key, `String row.topic
+           ; contradiction_positions.key, items position row.positions
+           ; contradiction_evidence.key, wire_strings row.evidence ]
+  in
+  let coverage (row : Panel_types.coverage_gap) =
+    let missing = match row.missing with
+      | None -> []
+      | Some text -> [coverage_missing.key, `String text]
+    in
+    `Assoc ((coverage_topic.key, `String row.gap_topic)
+            :: (coverage_models.key, wire_strings row.addressed_by) :: missing)
+  in
+  let insight (row : Panel_types.insight) =
+    `Assoc [ insight_text.key, `String row.insight_text; insight_model.key, `String row.from_model ]
+  in
+  `Assoc
+    [ consensus.key, items claim synthesis.consensus
+    ; contradictions.key, items contradiction synthesis.contradictions
+    ; partial_coverage.key, items coverage synthesis.partial_coverage
+    ; unique_insights.key, items insight synthesis.unique_insights
+    ; blind_spots.key, wire_strings synthesis.blind_spots
+    ; wire_field_resolved_answer, `String synthesis.resolved_answer
+    ; wire_field_decision, decision_to_wire synthesis.decision
+    ]
 
 let of_json (json : Yojson.Safe.t) : (Panel_types.judge_synthesis, string) result =
   synthesis_codec.decode "judge" json

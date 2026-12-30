@@ -1595,7 +1595,8 @@
 (test
  (name test_panel_judge_usage)
  (modules test_panel_judge_usage)
- (libraries masc_test_deps masc.panel_core))
+ (deps %{workspace_root}/config/prompts/panel.judge.md)
+ (libraries masc_test_deps masc.panel_core xmlm))
 
 ; Panel routing for official-client runtimes. Needs the full masc library
 ; (not just panel_core) because the predicate reads Runtime/Runtime_execution.

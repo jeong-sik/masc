@@ -193,6 +193,22 @@ val verify_as_command
   -> Runtime_instance.t
   -> result
 
+type probe = private { verification : result; challenge_returned : bool }
+(** In-process evidence. [challenge_returned] requires both the actual call
+    and its exact reply, even if the provider did not identify the model.
+    It does not certify model identity. The challenge itself is not kept. *)
+
+val probe_as_command
+  :  env:Eio_unix.Stdenv.base
+  -> sw:Eio.Switch.t
+  -> private_dir:string
+  -> timeout_s:float
+  -> account_request:Runtime_account_access.request
+  -> Runtime_instance.t
+  -> probe
+(** The same measurement as {!verify_as_command}, retaining the account
+    check separately from the stricter model-identity verdict. *)
+
 module For_testing : sig
   val measure
     :  runtime_id:string

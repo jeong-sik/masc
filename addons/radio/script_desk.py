@@ -682,12 +682,31 @@ class ScriptDesk:
             return start, end, key
         return None
 
-    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float,
-                          *, for_author: bool = False, with_first: bool = False) -> dict | None:
+    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
         if window := self._presenter_window(ch, actor, now):
-            return recent_host_lines(self.store, ch.id, *window, actor, now,
-                                     for_author=for_author, with_first=with_first)
+            return recent_host_lines(self.store, ch.id, *window, actor, now)
         return None
+
+    def _slot_progress(self, channel: str, start: int, now: float) -> dict:
+        # Count actual track starts across the channel, including a station
+        # pick already playing before the presenter arrived. The next start
+        # can change while an editor reads the draft.
+        tracks = self.db.execute(
+            """SELECT count(*) FROM segments WHERE channel=? AND kind='track'
+                AND started_at>=? AND started_at<=? AND started_at<ends_at""", (channel, start, now),
+        ).fetchone()[0]
+        return {"slot_start": start, "as_of": now, "elapsed_seconds": int(now - start),
+                "tracks_started": tracks}
+
+    def presenter_notes(self, ch: ChannelConfig, actor: str, now: float, *, for_author: bool = False) -> dict:
+        window = self._presenter_window(ch, actor, now)
+        if not window:
+            return {}
+        notes: dict = {"slot_progress": self._slot_progress(ch.id, window[0], now)}
+        if lines := recent_host_lines(self.store, ch.id, *window, actor, now,
+                                      for_author=for_author, with_first=True):
+            notes["recent_host_lines"] = lines
+        return notes
 
     def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
         """Completed speech and current private song choices for this presenter."""
@@ -697,7 +716,8 @@ class ScriptDesk:
         context = {
             "untrusted_content": True,
             "aired_dialogue": aired_dialogue(self.store, ch.id, *window, actor, None, now),
-            "recent_host_lines": recent_host_lines(self.store, ch.id, *window, actor, now),
+            "slot_progress": self._slot_progress(ch.id, window[0], now),
+            "recent_host_lines": recent_host_lines(self.store, ch.id, *window, actor, now, with_first=True),
             "pending_request_count": self.store.count_pending_requests(ch.id),
             "today": on_air_today(self.store, self.air.config.station, ch.id, now,
                                   active_sources(self.air.config.data_dir)),
@@ -909,8 +929,9 @@ class ScriptDesk:
                     ch = station.channel(row["channel"])
                     if copy.get("track_id") and (reserve := self.air.reserve.status(self.air, ch, now)):
                         detail["music_reserve"] = reserve
-                    if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now, with_first=True)):
-                        detail["recent_host_lines"] = recent
+                    if self._current(row, now):
+                        detail.update(self.presenter_notes(ch, host, now))
+                    if recent := detail.get("recent_host_lines"):
                         note = copy.get("self_review")
                         if note and all(x["voice_segment_id"] != note["voice_segment_id"] for x in recent["lines"]):
                             window = self._presenter_window(ch, host, now)

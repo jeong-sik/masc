@@ -6,7 +6,7 @@ from unittest.mock import patch
 from radio_fixture import _kst_ts
 from radio_script_desk_case import EDITOR, NOTE, STATION, ScriptDeskCase
 from models import (FillSource, PlaybackMode,
-                    SegmentKind, SignalKind)
+                    SegmentKind, SegmentStatus, SignalKind)
 from signal_delivery import pump_signals_once
 
 
@@ -133,12 +133,68 @@ class Newsroom(ScriptDeskCase):
         grant = self.event(draft)
         detail = await self.call(EDITOR, "radio_scripts", grant=grant)
         self.assertEqual(detail["today"], today)
+        self.assertNotIn("slot_progress", detail)  # A panel reply is the guest's draft.
         self.assertNotIn("다른 방송국 소식", str(detail))
         self.assertNotIn("다른 프로그램 안내", str(today))
         self.assertNotIn("오늘 이곳에 눈이 옵니다.", str(detail["history"]))
         self.now += 45
         self.assertNotIn("weather", (await self.call(EDITOR, "radio_scripts", grant=grant))["today"])
         self.assertNotIn("weather", (await self.call("guest-c", "radio_inbox"))["today_by_channel"]["main"])
+
+    async def test_recorded_opening_follows_station_picks_between_submission_and_review(self):
+        self.cfg.write_text(STATION.replace("start_hour = 0", "start_hour = 2", 1))
+        self.cfg_live.reload_strict()
+        start = _kst_ts(2, 0)
+        self.now = start
+
+        def track(at, channel="main", seconds=45):
+            return self.store.enqueue_segment(channel=channel, kind=SegmentKind.TRACK, duration=seconds,
+                                              speaker="station", track_id=self.track["id"], now=at)
+
+        for at, channel in ((start - 60, "main"), (start, "cinema")):
+            line = track(at, channel)
+            self.store.start_segment(line["id"], at)
+            self.store.finish_segment(line["id"], now=at + 45)
+        cut = track(start)
+        self.store.start_segment(cut["id"], start)
+        self.store.finish_segment(cut["id"], SegmentStatus.SKIPPED, now=start)
+        first = track(start, seconds=281)
+        host = await self.call("host-a", "radio_status", channel="main")
+        self.assertEqual(host["channel"]["slot_progress"]["tracks_started"], 0)
+        self.store.start_segment(first["id"], start + 29, fill=FillSource.STANDBY)
+        self.now = start + 71
+        draft = await self.draft(track_id=None, text="처음 쓴 쪽이 더 좋았던 적 있나요?")
+        grant = self.event(draft)
+
+        async def observed(count):
+            host = await self.call("host-a", "radio_status", channel="main", discussion=True)
+            editor = await self.call(EDITOR, "radio_scripts", grant=grant)
+            expected = {"slot_start": start, "as_of": self.now, "elapsed_seconds": int(self.now - start),
+                        "tracks_started": count}
+            self.assertEqual(host["channel"]["slot_progress"], expected)
+            self.assertEqual(editor["slot_progress"], expected)
+            self.assertNotIn("recent_host_lines", editor)
+            self.assertNotIn("slot_progress", str(editor["history"]))
+
+        await observed(1)
+        self.store.finish_segment(first["id"], now=start + 310)
+        second = track(start + 348, seconds=436)
+        self.store.start_segment(second["id"], start + 348, fill=FillSource.STANDBY)
+        self.now = start + 386
+        await observed(2)
+        self.store.finish_segment(second["id"], SegmentStatus.SKIPPED, now=self.now)
+        await observed(2)
+        self.now = start + 330
+        await observed(1)
+        guest = await self.call("guest-c", "radio_status", channel="main")
+        self.assertNotIn("slot_progress", guest["channel"])
+        self.assertNotIn("slot_progress", str(self.air.public_on_air("main")))
+        for who in ("host-a", None):
+            private = await self.call(who, "radio_scripts", script_id=draft["script_id"])
+            self.assertNotIn("slot_progress", private)
+        self.now = start + 86400
+        host = await self.call("host-a", "radio_status", channel="main")
+        self.assertEqual(host["channel"]["slot_progress"]["tracks_started"], 0)
 
     async def test_today_keeps_the_real_credit_and_drops_it_at_station_midnight(self):
         await self.air.play_track(actor="host-a", track_id=self.track["id"])

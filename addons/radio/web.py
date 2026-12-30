@@ -40,6 +40,7 @@ from models import (
     LiveConfig,
     PlaybackMode,
     ReactionKind,
+    SegmentKind,
     SlotFormat,
     TrackSource,
     apple_song_id,
@@ -632,7 +633,14 @@ def build_app(
                     store.other_recordings(primary, access, segment_id=playing["id"]),
                 )
                 recording = output_master(candidates, permit, search.music_dir, hub.vault if hub else None)
-        return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid), recording)
+        # A prepared reply can be present in the queue before the question
+        # airs. Require a current, answered invitation whose host has spoken.
+        reply = None
+        if (permit and playing and playing.get("is_panel") is True and playing["kind"] == SegmentKind.VOICE
+                and not config.last_error and store.reply_origin_current(playing["id"], snapshot["now"], starting=True)):
+            reply = playing["id"]
+        return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid), recording,
+                                panel_reply_id=reply)
 
     if local_live and studio_enabled:
         studios = studio.install(

@@ -13,7 +13,7 @@ from aiohttp import web
 from models import SegmentKind, slug
 from receiver_version import STUDIO_PATH
 from studio_output import Disabled, Output, Permit
-from studio_sound import Cue, Masters, Speech, check_input
+from studio_sound import Cue, Masters, PanelReply, Speech, check_input
 from studio_stream import Programme, Studios
 
 # The local controls, programme reads and WebSockets stay here. Only the
@@ -83,6 +83,7 @@ def programme(
     air: Mapping[str, object],
     stage: Mapping[str, object] | None,
     recording: Masters | None = None,
+    *, panel_reply_id: str | None = None,
 ) -> Programme:
     """Keep scripts, service URLs and listener identities out of the video path."""
     selected = _fields(air["channel"])
@@ -103,12 +104,14 @@ def programme(
     identity = playing.get("id")
     url = playing.get("audio_url")
     if (isinstance(identity, str) and isinstance(start, (int, float))
-            and until is not None and start < until and playing.get("is_panel") is False):
-        match playing.get("kind"):
-            case SegmentKind.VOICE | SegmentKind.SPOT if not track:
-                if isinstance(url, str) and url.startswith("/voice/"):
-                    audio = Cue(identity, Speech(url.removeprefix("/voice/")), start, until)
-            case SegmentKind.TRACK if recording is not None:
+            and until is not None and start < until):
+        voice = url.removeprefix("/voice/") if isinstance(url, str) and url.startswith("/voice/") else None
+        match playing.get("is_panel"), playing.get("kind"):
+            case False, (SegmentKind.VOICE | SegmentKind.SPOT) if voice and not track:
+                audio = Cue(identity, Speech(voice), start, until)
+            case True, SegmentKind.VOICE if voice and not track and identity == panel_reply_id:
+                audio = Cue(identity, PanelReply(voice), start, until)
+            case False, SegmentKind.TRACK if recording is not None:
                 audio = Cue(identity, recording, start, until)
     return Programme({
         "station": name,
@@ -155,7 +158,8 @@ def install(
     def input_revision(channel: str, permit: Permit) -> str:
         # The console needs to recognise a changed grant without seeing
         # filenames, approved digests, or an identifier usable across restarts.
-        fields = (channel, *map(str, permit.channel.format().values()), *sorted(permit.channel.approved))
+        replies = (f"reply:{segment}:{digest}" for segment, digest in sorted(permit.channel.panel_replies))
+        fields = (channel, *map(str, permit.channel.format().values()), *sorted(permit.channel.approved), *replies)
         return hashlib.blake2s("\0".join(fields).encode(), key=revision_key, digest_size=16).hexdigest()
 
     def require_local(request: web.Request) -> None:

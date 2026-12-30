@@ -44,6 +44,7 @@ class Permission:
     approved: frozenset[str]
     picture: Picture
     audio_channels: int
+    panel_replies: frozenset[tuple[str, str]] = frozenset()
 
     def format(self) -> dict[str, int]:
         return {"width": self.picture.width, "height": self.picture.height,
@@ -67,10 +68,18 @@ def _parse(raw: bytes) -> Mapping[str, Permission]:
     grants = {}
     for name, row in spec["channels"].items():
         slug(name, "channel")
-        if not isinstance(row, dict) or row.keys() - {"approved_sha256", "profile", "audio"}:
+        if not isinstance(row, dict) or row.keys() - {"approved_sha256", "profile", "audio", "approved_panel_replies"}:
             raise ValueError("Invalid output fields")
+        # Panel permission covers one answer in one channel. The same
+        # bytes associated with a different turn need a separate grant.
+        replies = row.get("approved_panel_replies", {})
+        if not isinstance(replies, dict) or not all(
+            HEX64_RE.fullmatch(segment) and isinstance(pin, str) and HEX64_RE.fullmatch(pin)
+            for segment, pin in replies.items()
+        ):
+            raise ValueError("Expected reply segment IDs mapped to file digests")
         pins = row.get("approved_sha256")
-        if not isinstance(pins, list) or not pins or not all(
+        if not isinstance(pins, list) or not (pins or replies) or not all(
             isinstance(pin, str) and HEX64_RE.fullmatch(pin) for pin in pins
         ) or len(set(pins)) != len(pins):
             raise ValueError("Expected distinct file digests")
@@ -90,7 +99,7 @@ def _parse(raw: bytes) -> Mapping[str, Permission]:
                 channels = 2
             case _:
                 raise ValueError("Unknown channel layout")
-        grants[name] = Permission(frozenset(pins), picture, channels)
+        grants[name] = Permission(frozenset(pins), picture, channels, frozenset(replies.items()))
     return MappingProxyType(grants)
 
 

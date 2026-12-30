@@ -19,12 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_radio_receiver_version as receiver
 from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 from media_vault import MediaVault
-from models import SegmentKind, TrackSource
+from models import AskState, SegmentKind, SegmentStatus, TrackSource
 from radio_link_receivers import listener_ports
 from station_breaks import Rotation, StationBreaks, StationClip
 from studio_hls import CUT_WAIT, Simulcast, State
 from studio_output import Output, Permit
-from studio_sound import Cue, Recording, Sound, Speech, _approved, master
+from studio_sound import Cue, PanelReply, Recording, Sound, Speech, _approved, master
 from studio_stream import (
     IN_USE,
     NOT_LIVE,
@@ -690,7 +690,13 @@ class LocalStudio(receiver.StationCase):
         profile.chmod(0o600)
         profile.write_text('[channels.main]\napproved_sha256 = ["*"]\n')
         await refused(SEND + "main&output=hls", 403)
-        for invalid in ('profile = "4K"', "profile = false", 'audio = "auto"', 'forward_to = "public"'):
+        for invalid in (
+            'profile = "4K"', "profile = false", 'audio = "auto"', 'forward_to = "public"',
+            'approved_panel_replies = true', 'approved_panel_replies = ["*"]',
+            'approved_panel_replies = {"*" = "' + 'a' * 64 + '"}',
+            'approved_panel_replies = {"' + 'c' * 64 + '" = "' + 'A' * 64 + '"}',
+            'approved_panel_replies = {"' + 'a' * 64 + '" = false}',
+        ):
             profile.write_text(allowed.replace("cinema", "main") + invalid + "\n")
             await refused(SEND + "main&output=hls", 403)
             self.assertEqual((await (await self.local.get(STATUS)).json())["simulcast"], "invalid")
@@ -715,6 +721,107 @@ class LocalStudio(receiver.StationCase):
         permission = output.permission("main")
         assert isinstance(permission, Permit)
         return output, permission
+
+    async def test_panel_permission_follows_the_aired_invitation_reply_and_exact_recording(self) -> None:
+        data = b"ID3" + bytes(512)
+        digest = hashlib.sha256(data).hexdigest()
+        file = self.store.audio_dir / "test_guest.mp3"
+        file.write_bytes(data)
+        output, _ = self.grant(data)
+        directory = output.directory
+        assert directory is not None
+        profile = directory / "studio-output.toml"
+        original = profile.read_text()
+        channel = self.config.station.channel("main")
+        key = self.air._programme_key(channel, self.at)
+        question = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, duration=2, speaker="host-a", text="Host script", thread_id="a" * 64,
+            audio_file=file.name, programme_key=key, now=self.at,
+        )
+        ask = self.store.create_panel_ask(ask_segment_id=question["id"], guest="guest-c",
+                                          prompt="Private prompt", now=self.at)
+        reply = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, duration=45, speaker="guest-c", text="Guest script", is_panel=True,
+            thread_id=ask["thread_id"], audio_file=file.name, programme_key=key, now=self.at,
+        )
+        self.assertTrue(self.store.resolve_panel_ask(
+            ask["id"], AskState.ANSWERED, reply_segment_id=reply["id"], now=self.at,
+        ))
+
+        def allow(segment: str, pin: str, *, alone: bool = False) -> None:
+            base = '[channels.main]\napproved_sha256 = []\n' if alone else original
+            profile.write_text(base + f'approved_panel_replies = {{"{segment}" = "{pin}"}}\n')
+
+        recordings = []
+
+        async def source(permit: Permit, cue: Cue | None, at: float) -> dict:
+            # Use the real file checks and capture what would reach FFmpeg.
+            if cue is None:
+                return {"sound": Sound.NONE}
+            result = _approved(permit, cue)
+            if isinstance(result, Sound):
+                return {"sound": result}
+            recordings.append(result)
+            return {"sound": Sound.AIR}
+
+        async def observe(expected: Sound) -> str:
+            status = await (await self.local.get(STATUS)).json()
+            check = await self.local.get(SIGNAL, headers=CHECK_INPUT)
+            self.assertEqual(check.status, 200)
+            item = await check.json()
+            self.assertEqual(item["input_revision"], status["input_revision"])
+            self.assertEqual(item["sound"], expected)
+            for private in (digest, file.name, "Private prompt", "Guest script", "Host script"):
+                self.assertNotIn(private, str((status, item)))
+            return item["input_revision"]
+
+        with patch.object(Output, "permission", side_effect=output.permission), patch("studio.check_input", source):
+            allow(reply["id"], digest, alone=True)
+            self.store.start_segment(question["id"], self.at)
+            await observe(Sound.UNAPPROVED)  # Identical bytes, different role.
+            self.at += 2
+            self.store.finish_segment(question["id"], now=self.at)
+            self.store.start_segment(reply["id"], self.at)
+            profile.write_text(original)
+            base = await observe(Sound.UNAPPROVED)
+            allow(question["id"], digest)
+            wrong = await observe(Sound.UNAPPROVED)
+            allow(reply["id"], "0" * 64)
+            changed = await observe(Sound.UNAPPROVED)
+            self.assertFalse(recordings)
+            allow(reply["id"], digest)
+            accepted = await observe(Sound.AIR)
+            self.assertEqual(len({base, wrong, changed, accepted}), 4)
+            allow(reply["id"], digest, alone=True)
+            await observe(Sound.AIR)
+            self.assertEqual([r.audio for r in recordings], [data, data])
+            self.assertTrue(recordings[-1].current())
+            file.write_bytes(data + b"changed")
+            self.assertFalse(recordings[-1].current())
+            await observe(Sound.UNAPPROVED)
+            file.write_bytes(data)
+            profile.write_text(original)
+            self.assertEqual(await observe(Sound.UNAPPROVED), base)
+            allow(reply["id"], digest)
+            self.store.finish_segment(question["id"], SegmentStatus.SKIPPED, now=self.at)
+            await observe(Sound.NONE)
+            self.assertEqual(len(recordings), 2)
+
+    def test_panel_cue_needs_a_current_server_selected_voice_and_a_distinct_grant(self) -> None:
+        import studio
+
+        row = {"kind": SegmentKind.VOICE, "id": "b" * 64, "is_panel": True,
+               "started_at": self.at, "ends_at": self.at + 4, "audio_url": "/voice/test_answer.mp3"}
+        air = {"channel": {}, "now": self.at, "mode": "live", "playing": row}
+        self.assertIsNone(studio.programme("station", "main", air, None).cue)
+        self.assertIsNone(studio.programme("station", "main", air, None, panel_reply_id="other").cue)
+        cue = studio.programme("station", "main", air, None, panel_reply_id=str(row["id"])).cue
+        assert cue is not None
+        self.assertIsInstance(cue.source, PanelReply)
+        for change in ({"is_panel": None}, {"kind": SegmentKind.SPOT}, {"kind": SegmentKind.TRACK},
+                       {"track": {"id": "other"}}, {"audio_url": "https://example.org/test_answer.mp3"}):
+            invalid = {**air, "playing": {**row, **change}}
+            self.assertIsNone(studio.programme("station", "main", invalid, None, panel_reply_id=str(row["id"])).cue)
 
     async def test_input_check_accepts_only_the_current_station_source_without_claiming_the_sender(self) -> None:
         self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 403)

@@ -1505,7 +1505,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_boot;
-            expected_workspace = None;
+            expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" };
             req_seq = 1;
             modal_submission_id = None;
           } );
@@ -1514,7 +1514,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_shutdown;
-            expected_workspace = None;
+            expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" };
             req_seq = 2;
             modal_submission_id = None;
           } );
@@ -1523,7 +1523,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_reset;
-            expected_workspace = None;
+            expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" };
             req_seq = 3;
             modal_submission_id = None;
           } );
@@ -1534,7 +1534,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
             op =
               Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_resume
                 { operator_operation_id = "op-1" };
-            expected_workspace = None;
+            expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" };
             req_seq = 4;
             modal_submission_id = None;
           } );
@@ -1578,7 +1578,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_wakeup;
-            expected_workspace = None;
+            expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" };
             req_seq = 5;
             modal_submission_id = None;
           } );
@@ -1587,7 +1587,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_pause;
-            expected_workspace = None;
+            expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" };
             req_seq = 6;
             modal_submission_id = None;
           } );

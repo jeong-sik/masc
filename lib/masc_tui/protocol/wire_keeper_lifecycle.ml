@@ -22,17 +22,13 @@ let keeper_lifecycle_path ~keeper = function
   | Keeper_reset -> Wire_keeper_control.keeper_reset_path ~keeper
   | Keeper_clear _ -> Wire_keeper_control.keeper_clear_path ~keeper
 
-let workspace (base_path, masc_root) = { Wire_common.base_path; masc_root }
-let encode_ws_pair pair = Wire_common.encode_expected_workspace (workspace pair)
-
-let encode_keeper_lifecycle_body ?expected_workspace op =
-  let expected_workspace = Option.map workspace expected_workspace in
-  let directive = Wire_keeper_control.encode_keeper_directive_body ?expected_workspace in
+let encode_keeper_lifecycle_body ~expected_workspace op =
+  let directive = Wire_keeper_control.encode_keeper_directive_body ~expected_workspace in
   match op with
-  | Keeper_boot | Keeper_shutdown | Keeper_reset -> `Assoc []
-  | Keeper_up -> Wire_keeper_control.encode_keeper_up_body ?expected_workspace ()
+  | Keeper_boot | Keeper_shutdown | Keeper_reset | Keeper_up ->
+      Wire_keeper_control.encode_keeper_workspace_body ~expected_workspace
   | Keeper_clear { reason; preserve_system_prompt } ->
-      Wire_keeper_control.encode_keeper_clear_body ~reason ~preserve_system_prompt
+      Wire_keeper_control.encode_keeper_clear_body ~expected_workspace ~reason ~preserve_system_prompt
   | Keeper_wakeup -> directive Directive_wakeup
   | Keeper_pause -> directive Directive_pause
   | Keeper_resume { operator_operation_id } -> directive (Directive_resume { operator_operation_id })
@@ -42,7 +38,7 @@ let encode_keeper_purge ~agent_name ~expected_workspace =
     [
       ("agent_name", `String (String.trim agent_name));
       ("expected_target_kind", `String "keeper");
-      ("expected_workspace", encode_ws_pair expected_workspace);
+      ("expected_workspace", Wire_common.encode_expected_workspace expected_workspace);
     ]
 
 type purge_kind = Runtime_shutdown | Configuration_removal

@@ -28,12 +28,12 @@ val decode_operator_note_write :
   keeper:string -> text:string -> Yojson.Safe.t -> (keeper_operator_note, string) result
 (** Require a pending note with the exact submitted text. *)
 
-val encode_keeper_up_body :
-  ?expected_workspace:Wire_common.expected_workspace -> unit -> Yojson.Safe.t
+val encode_keeper_workspace_body : expected_workspace:Wire_common.expected_workspace -> Yojson.Safe.t
 val encode_keeper_clear_body :
+  expected_workspace:Wire_common.expected_workspace ->
   reason:string -> preserve_system_prompt:bool -> Yojson.Safe.t
 val encode_keeper_directive_body :
-  ?expected_workspace:Wire_common.expected_workspace ->
+  expected_workspace:Wire_common.expected_workspace ->
   keeper_directive ->
   Yojson.Safe.t
 val operator_note_max_bytes : int

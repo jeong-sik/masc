@@ -63,21 +63,20 @@ let decode_operator_note_write ~keeper ~text json =
   | Pending when String.equal text note.text -> Ok note
   | Pending | Consumed _ -> Error "Expected the pending note with the submitted text"
 
-let workspace_fields = function
-  | Some ws -> [ "expected_workspace", Wire_common.encode_expected_workspace ws ]
-  | None -> []
+let in_workspace ~expected_workspace fields =
+  `Assoc (fields @ [ "expected_workspace", Wire_common.encode_expected_workspace expected_workspace ])
 
-let encode_keeper_up_body ?expected_workspace () =
-  `Assoc (workspace_fields expected_workspace)
+let encode_keeper_workspace_body ~expected_workspace =
+  in_workspace ~expected_workspace []
 
-let encode_keeper_clear_body ~reason ~preserve_system_prompt =
-  `Assoc
+let encode_keeper_clear_body ~expected_workspace ~reason ~preserve_system_prompt =
+  in_workspace ~expected_workspace
     [
       ("reason", `String (String.trim reason));
       ("preserve_system_prompt", `Bool preserve_system_prompt);
     ]
 
-let encode_keeper_directive_body ?expected_workspace directive =
+let encode_keeper_directive_body ~expected_workspace directive =
   let base =
     match directive with
     | Directive_pause -> [ ("action", `String "pause") ]
@@ -88,7 +87,7 @@ let encode_keeper_directive_body ?expected_workspace directive =
           ("operator_operation_id", `String operator_operation_id);
         ]
   in
-  `Assoc (base @ workspace_fields expected_workspace)
+  in_workspace ~expected_workspace base
 
 let operator_note_max_bytes = Shared_types.Operator_note.max_bytes
 

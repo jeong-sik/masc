@@ -9,7 +9,7 @@ let initial () = Model.initial ~auth_session:Rbac.admin_session ()
 let request ?modal_submission_id op =
   Cmd.Post_keeper_lifecycle {
     keeper; op; modal_submission_id; req_seq = 1;
-    expected_workspace = Some ("/tmp/ws", "/tmp/ws/.masc") }
+    expected_workspace = { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" } }
 
 let submit kind =
   let m, _ = Nav_forms.open_inline_modal (initial ()) kind in

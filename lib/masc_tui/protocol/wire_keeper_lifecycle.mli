@@ -16,10 +16,10 @@ val action_name : keeper_lifecycle_op -> string
 val keeper_lifecycle_path : keeper:string -> keeper_lifecycle_op -> string
 
 val encode_keeper_lifecycle_body :
-  ?expected_workspace:string * string -> keeper_lifecycle_op -> Yojson.Safe.t
+  expected_workspace:Wire_common.expected_workspace -> keeper_lifecycle_op -> Yojson.Safe.t
 
 val encode_keeper_purge :
-  agent_name:string -> expected_workspace:string * string -> Yojson.Safe.t
+  agent_name:string -> expected_workspace:Wire_common.expected_workspace -> Yojson.Safe.t
 
 type purge_kind = Runtime_shutdown | Configuration_removal
 type purge_receipt = { operation_id : string; kind : purge_kind }

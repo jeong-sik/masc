@@ -544,34 +544,22 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
         };
     ] )
 
-let expected_ws_pair (m : Model.t) =
-  Option.map
-    (fun (ws : Wire_common.expected_workspace) -> (ws.base_path, ws.masc_root))
-    (Model.expected_workspace_of m)
-
-let dispatch_keeper_lifecycle ~now ~op ~toast
-    (m : Model.t) keeper =
+let dispatch_keeper_lifecycle ~now ~op ~toast (m : Model.t) keeper =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
-  let expected_workspace = expected_ws_pair m in
-  let req_seq, m1 = Model.next_keeper_lifecycle_seq m in
-  ( Model.with_toast ~now ~level:Model.Toast_info toast m1
-  , [
-      Cmd.Http_post
-        {
-          epoch = m1.epoch;
-          req =
-            Cmd.Post_keeper_lifecycle
-              {
-                keeper;
-                op;
-                expected_workspace;
-                req_seq;
-                modal_submission_id = None;
-              };
-        };
-    ] )
+      match Model.expected_workspace_of m with
+      | None ->
+          Notice.warn ~now
+            (Say.make ~ko:"서버의 작업 공간을 확인하지 못해 Keeper 요청을 보내지 않았습니다."
+               ~en:"Keeper request not sent. The server workspace is unknown.") m
+      | Some expected_workspace ->
+          let req_seq, m = Model.next_keeper_lifecycle_seq m in
+          let req = Cmd.Post_keeper_lifecycle
+              { keeper; op; expected_workspace; req_seq; modal_submission_id = None }
+          in
+          Model.with_toast ~now ~level:Model.Toast_info toast m,
+          [ Cmd.Http_post { epoch = m.epoch; req } ]
 
 let dispatch_keeper_boot ~now ~name (m : Model.t) =
   dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_boot

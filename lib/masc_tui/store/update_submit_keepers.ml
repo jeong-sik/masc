@@ -8,19 +8,17 @@ let create_group form =
   Form.post_numbered form (fun modal_submission_id ->
       Cmd.Post_keeper_group_create { modal_submission_id; group })
 
-let path_and_root (ws : Wire_common.expected_workspace) =
-  (ws.base_path, ws.masc_root)
-
 let name_typed form ~key ~keeper ~before =
   Form.require
     (String.equal (Form.text form key) keeper)
     (Printf.sprintf "Type exact keeper name '%s' to confirm %s" keeper before)
 
 let post_lifecycle (form : Form.t) ~keeper op =
+  let* expected_workspace = Form.expected_workspace form ~before:"changing a Keeper" in
   let req_seq, m = Model.next_keeper_lifecycle_seq form.m in
   Form.post_numbered { form with m } (fun modal_submission_id ->
     Cmd.Post_keeper_lifecycle
-      { keeper; op; expected_workspace = Option.map path_and_root (Model.expected_workspace_of m);
+      { keeper; op; expected_workspace;
         req_seq; modal_submission_id = Some modal_submission_id })
 
 let change_lifecycle (form : Form.t) ~keeper =
@@ -55,7 +53,7 @@ let purge form ~keeper =
   in
   Form.post_numbered form (fun submission_id ->
       Cmd.Post_keeper_purge
-        { keeper; expected_workspace = path_and_root expected_workspace; submission_id })
+        { keeper; expected_workspace; submission_id })
 
 let control form ~keeper action =
   let before =

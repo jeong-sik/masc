@@ -64,15 +64,19 @@ let test_keeper_lifecycle_controls_and_guards () =
       (function Cmd.Http_post { req; _ } -> Some req | _ -> None)
       cmds
   in
-  let expect_expected_ws ws_opt =
-    match ws_opt with
-    | Some (base_path, masc_root) ->
-        Alcotest.(check string) "expected_workspace.base_path" exp_ws.base_path
-          base_path;
-        Alcotest.(check string) "expected_workspace.masc_root" exp_ws.masc_root
-          masc_root
-    | None -> Alcotest.fail "expected expected_workspace to be attached"
+  let expect_expected_ws (ws : Wire_common.expected_workspace) =
+    Alcotest.(check string) "workspace base" exp_ws.base_path ws.base_path;
+    Alcotest.(check string) "MASC root" exp_ws.masc_root ws.masc_root
   in
+  let no_identity (m : Model.t) =
+    { m with server_identity = { m.server_identity with workspace = None } }
+  in
+  let blocked, no_post =
+    Update.step ~now:t0 (no_identity m0) (Msg.Key_event (char_key ~shift:true "W"))
+  in
+  Alcotest.(check bool) "an unknown workspace blocks direct lifecycle writes" true
+    (Option.is_none (find_post no_post)
+     && match blocked.toast with Some { level = Model.Toast_warning; _ } -> true | _ -> false);
   (* 1. Smart [W] across all 3 keeper states on Screen_keepers *)
   (* 1a. paused=true (alpha) -> Keeper_resume with operator_operation_id + expected_workspace *)
   let m_w1, cmds_w1 =
@@ -827,6 +831,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let k_ops_gamma = { k_live with company = "ops" } in
   let m_multi =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+    let base = { base with server_identity = { base.server_identity with workspace = Some ws_id } } in
     let m_r, _ =
       Update.step ~now:t0 base
         (Msg.Http_reply
@@ -1029,6 +1034,14 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_modal_open, _ =
     Update.step ~now:t0 m_gamma (Msg.Key_event (char_key "x"))
   in
+  let held, no_post =
+    Update.step ~now:t0 (no_identity m_modal_open) (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "an unknown workspace keeps the form without a write" true
+    (Option.is_none (find_post no_post)
+     && match held.inline_modal with
+        | Some modal -> not modal.submitting && Option.is_some modal.error
+        | None -> false);
   let m_modal_sub, cmds_modal_sub =
     Update.step ~now:t0 m_modal_open (Msg.Key_event (key Keymap.Input.Enter))
   in

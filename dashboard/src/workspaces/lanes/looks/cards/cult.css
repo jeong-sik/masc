@@ -2,6 +2,7 @@
 
 .lk-card,
 .lk-hung {
+  color-scheme: light;
   --ink: #1b0512;
   --bone: #fae8c8;
   --blood: #d8112f;
@@ -24,7 +25,7 @@
   box-shadow: 0 0 0 5px var(--ink), 0 9px 0 5px var(--ink);
 }
 
-.lk-card h2 {
+.lk-card h2:not(.markdown-content *) {
   font: 700 27px/1.1 var(--name);
   color: #8e1638;
 }
@@ -57,7 +58,7 @@
   line-height: 1;
 }
 
-.lk-card blockquote {
+.lk-card > blockquote {
   font-style: normal;
 }
 
@@ -161,7 +162,7 @@
   color: var(--ink);
 }
 
-.lk-card[data-kind="flow"] h2 {
+.lk-card[data-kind="flow"] h2:not(.markdown-content *) {
   font: 800 24px/1.2 var(--loud);
 }
 
@@ -217,8 +218,11 @@
     var(--bone);
 }
 
-.lk-ask .wk-section > div > .wk-prose {
-  font: 800 19px/1.45 var(--loud);
+.lk-ask .wk-section > div > .wk-prose,
+.lk-ask .wk-section > .wk-prose {
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  line-height: 1.68;
 }
 
 .lk-ask .wk-chip[aria-pressed="true"],

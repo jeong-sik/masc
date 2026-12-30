@@ -246,7 +246,7 @@
   grid-column: 2;
   grid-row: 2;
   display: grid;
-  gap: var(--sp-0);
+  gap: var(--sp-1);
   min-width: 0;
 }
 

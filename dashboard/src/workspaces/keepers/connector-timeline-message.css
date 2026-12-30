@@ -11,7 +11,7 @@
   margin: 0 0 var(--sp-3);
   overflow-wrap: anywhere;
   font-size: var(--fs-14);
-  line-height: 1.5;
+  line-height: 1.62;
 }
 .ct-message strong { margin-inline-end: var(--sp-1); font-weight: 600; }
 .ct-message[data-empty="true"] { color: var(--ct-muted); font-size: var(--fs-13); }

@@ -1,12 +1,72 @@
 /* What all cards of a look share, and the card of a Keeper. */
 
 .lk-card {
-  /* The dashboard's own editor stands in here, so its tokens take the look's colours. */
+  /* The dashboard's own editor and Markdown prose stand in here, so every
+     surface, border, input, selection and semantic token follows the card's
+     own polarity rather than the outer dashboard theme. */
+  --bg-0: color-mix(in oklab, var(--lk-ink) 8%, var(--lk-card));
+  --bg-1: var(--lk-card);
+  --bg-2: color-mix(in oklab, var(--lk-ink) 10%, var(--lk-card));
+  --bg-3: color-mix(in oklab, var(--lk-ink) 16%, var(--lk-card));
+  --bg-4: color-mix(in oklab, var(--lk-ink) 22%, var(--lk-card));
   --fg-1: var(--lk-ink);
   --fg-2: var(--lk-ink);
   --fg-3: var(--lk-soft);
+  --fg-4: var(--lk-soft);
+  --line-1: color-mix(in oklab, var(--lk-ink) 18%, var(--lk-card));
+  --line-2: color-mix(in oklab, var(--lk-ink) 32%, var(--lk-card));
+  --line-3: color-mix(in oklab, var(--lk-ink) 46%, var(--lk-card));
   --focus: var(--lk-accent);
-  --line-1: transparent;
+  --focus-ring: 0 0 0 1px var(--lk-accent), 0 0 0 3px color-mix(in oklab, var(--lk-accent) 28%, transparent);
+  --input-bg: var(--lk-touch);
+  --input-bg-hover: var(--lk-touch-on);
+  --input-bg-focus: var(--lk-touch-on);
+  --input-fg: var(--lk-ink);
+  --input-placeholder: var(--lk-soft);
+  --input-border: color-mix(in oklab, var(--lk-ink) 58%, var(--lk-card));
+  --input-edge-border: var(--input-border);
+  --input-border-focus: var(--lk-accent);
+  --chip-bg: var(--lk-touch);
+  --chip-fg: var(--lk-ink);
+  --selection-bg: color-mix(in oklab, var(--lk-accent) 18%, var(--lk-card));
+  --selection-border: var(--lk-accent);
+  --button-ghost-bg: var(--lk-touch);
+  --button-ghost-bg-hover: var(--lk-touch-on);
+  --button-ghost-bg-pressed: var(--selection-bg);
+  --button-ghost-fg: var(--lk-ink);
+  --button-ghost-border: var(--line-2);
+  --card-bg: var(--lk-card);
+  --card-inset-bg: var(--bg-0);
+  --field-bg: var(--lk-touch);
+  --field-bg-hover: var(--lk-touch-on);
+  --look-panel: none;
+  --brass-1: light-dark(oklch(0.35 0.12 72), oklch(0.84 0.125 76));
+  --brass-fg: var(--brass-1);
+  --brass-soft: color-mix(in oklab, var(--brass-1) 14%, var(--lk-card));
+  --brass-border: color-mix(in oklab, var(--brass-1) 42%, var(--lk-card));
+  --info: light-dark(oklch(0.36 0.13 240), oklch(0.78 0.11 228));
+  --info-fg: light-dark(oklch(0.34 0.13 240), oklch(0.80 0.11 228));
+  --info-soft: color-mix(in oklab, var(--info-fg) 14%, var(--lk-card));
+  --info-border: color-mix(in oklab, var(--info-fg) 42%, var(--lk-card));
+  --ok: light-dark(oklch(0.36 0.11 154), oklch(0.78 0.12 155));
+  --ok-fg: light-dark(oklch(0.34 0.11 154), oklch(0.80 0.12 155));
+  --ok-soft: color-mix(in oklab, var(--ok-fg) 14%, var(--lk-card));
+  --ok-border: color-mix(in oklab, var(--ok-fg) 42%, var(--lk-card));
+  --warn: light-dark(oklch(0.37 0.12 62), oklch(0.84 0.135 90));
+  --warn-fg: light-dark(oklch(0.35 0.115 62), oklch(0.85 0.135 90));
+  --warn-soft: color-mix(in oklab, var(--warn-fg) 14%, var(--lk-card));
+  --warn-border: color-mix(in oklab, var(--warn-fg) 42%, var(--lk-card));
+  --err: light-dark(oklch(0.38 0.16 22), oklch(0.77 0.15 20));
+  --err-fg: light-dark(oklch(0.36 0.16 22), oklch(0.79 0.145 20));
+  --err-soft: color-mix(in oklab, var(--err-fg) 14%, var(--lk-card));
+  --err-border: color-mix(in oklab, var(--err-fg) 42%, var(--lk-card));
+  --focus-ring-err: 0 0 0 1px var(--err-fg), 0 0 0 3px color-mix(in oklab, var(--err-fg) 28%, transparent);
+  --stalled-fg: light-dark(oklch(0.35 0.13 305), oklch(0.82 0.12 310));
+  --stalled-soft: color-mix(in oklab, var(--stalled-fg) 14%, var(--lk-card));
+  --stalled-border: color-mix(in oklab, var(--stalled-fg) 42%, var(--lk-card));
+  --idle-fg: var(--lk-soft);
+  --idle-soft: var(--lk-touch);
+  --idle-border: var(--line-2);
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
@@ -39,11 +99,11 @@
   width: 500px;
 }
 
-.lk-card :is(p, h2, h3, ul, dl, dd, figure, blockquote) {
+.lk-card :is(p, h2, h3, ul, dl, dd, figure, blockquote):not(.markdown-content *) {
   margin: 0;
 }
 
-.lk-card ul {
+.lk-card ul:not(.markdown-content *) {
   padding: 0;
   list-style: none;
 }
@@ -74,7 +134,7 @@
   min-width: 0;
 }
 
-.lk-card h2 {
+.lk-card h2:not(.markdown-content *) {
   font-size: var(--fs-20);
   font-weight: 700;
   line-height: 1.25;
@@ -173,7 +233,7 @@
   font-weight: 600;
 }
 
-.lk-card blockquote {
+.lk-card > blockquote {
   display: -webkit-box;
   overflow: hidden;
   color: var(--lk-soft);
@@ -366,7 +426,7 @@
 .lk-ask .wk-ask-words {
   min-height: 44px;
   padding-inline: var(--sp-4);
-  border: 0;
+  border: 1px solid var(--input-border);
   border-radius: 12px;
   background: var(--lk-touch);
   color: var(--lk-ink);
@@ -376,6 +436,7 @@
 /* The ring of the card stands around it. */
 .lk-field:focus,
 .lk-ask .wk-ask-words:focus {
+  border-color: var(--lk-accent);
   background: var(--lk-touch-on);
   box-shadow: none;
 }
@@ -385,7 +446,8 @@
   padding-block: 11px;
 }
 
-.lk-field::placeholder {
+.lk-field::placeholder,
+.lk-ask .wk-ask-words::placeholder {
   color: var(--lk-soft);
   opacity: 1;
 }

@@ -25,8 +25,8 @@
   max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--bg-2); border-radius: var(--radius-sm); padding: var(--sp-2); font-size: var(--fs-13);
 }
-.ct-decision :is(p, ul, ol) { margin-block: var(--sp-1); }
-.ct-decision :is(.ct-prose, .ct-context) { line-height: 1.65; }
+.ct-decision :is(p, ul, ol) { margin-block: 0.65em; }
+.ct-decision :is(.ct-prose, .ct-context) { line-height: 1.68; }
 .ct-decision .ct-context { margin-bottom: var(--sp-3); color: var(--ct-muted); font-size: var(--fs-13); }
 .ct-question .ct-context { margin-block: var(--sp-2) var(--sp-1); }
 .ct-decision legend { padding: 0; font-size: var(--fs-16); font-weight: 650; max-width: 100%; word-break: keep-all; overflow-wrap: anywhere; }

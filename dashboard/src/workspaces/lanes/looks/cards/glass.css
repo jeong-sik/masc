@@ -2,6 +2,7 @@
 
 .lk-card,
 .lk-hung {
+  color-scheme: dark;
   --num: 'look-glass-gotisch', 'look-glass-hahmlet', 'Hoefler Text', 'AppleMyungjo', serif;
   --name: 'look-glass-grenze', 'look-glass-hahmlet', 'Iowan Old Style', 'Apple SD Gothic Neo', serif;
   --ko: 'look-glass-hahmlet', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
@@ -28,11 +29,11 @@
   box-shadow: inset 0 0 0 1px oklch(0.5 0.04 320 / 0.55), 0 0 0 1px oklch(0.42 0.035 320 / 0.7), 0 26px 70px oklch(0 0 0 / 0.65);
 }
 
-.lk-card h2 {
+.lk-card h2:not(.markdown-content *) {
   font: 700 26px/1.15 var(--name);
 }
 
-.lk-card :is(strong, .lk-now > p:first-child) {
+.lk-card :is(.lk-line-words > strong, .lk-laying > strong, .lk-now > p:first-child) {
   font-family: var(--name);
   font-size: 17px;
 }
@@ -69,7 +70,7 @@
   line-height: 1;
 }
 
-.lk-card blockquote {
+.lk-card > blockquote {
   font-style: normal;
 }
 
@@ -123,7 +124,7 @@
   text-shadow: 0 1px 2px oklch(0.12 0.04 320 / 0.9), 0 0 9px oklch(0.12 0.04 320 / 0.75);
 }
 
-.lk-card[data-kind="flow"] h2 {
+.lk-card[data-kind="flow"] h2:not(.markdown-content *) {
   max-width: 270px;
   font: 800 22px/1.2 var(--ko);
 }
@@ -150,19 +151,25 @@
 
 /* The letter, unfolded: torn paper, brown ink, and the seal to send it with. */
 .lk-card[data-kind="ask"] {
+  color-scheme: light;
   --lk-ground: oklch(0.86 0.055 82);
   --lk-ink: oklch(0.26 0.055 28);
   --lk-accent: oklch(0.46 0.17 22);
   --lk-card: oklch(0.83 0.062 80);
-  --lk-soft: oklch(0.4 0.055 35);
+  --lk-soft: oklch(0.36 0.055 35);
   --lk-touch: oklch(0.42 0.08 45 / 0.14);
   --lk-touch-on: oklch(0.42 0.08 45 / 0.26);
-  padding: 14px 18px 18px;
+  padding: 18px 22px 22px;
   border: 20px solid transparent;
   border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420'%3E%3Cfilter id='t' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.045' numOctaves='4' seed='8' result='n'/%3E%3CfeDisplacementMap in='SourceGraphic' in2='n' scale='15' xChannelSelector='R' yChannelSelector='G' result='p'/%3E%3CfeMorphology in='p' operator='erode' radius='2' result='e'/%3E%3CfeGaussianBlur in='e' stdDeviation='5' result='b'/%3E%3CfeFlood flood-color='%23a87440'/%3E%3CfeComposite in2='p' operator='in' result='edge'/%3E%3CfeComposite in='p' in2='b' operator='in' result='paper'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.013 .02' numOctaves='5' seed='3' result='s'/%3E%3CfeColorMatrix in='s' values='0 0 0 0 .5 0 0 0 0 .3 0 0 0 0 .1 1.5 0 0 0 -.62' result='c'/%3E%3CfeComposite in='c' in2='paper' operator='in' result='stain'/%3E%3CfeMerge%3E%3CfeMergeNode in='edge'/%3E%3CfeMergeNode in='paper'/%3E%3CfeMergeNode in='stain'/%3E%3C/feMerge%3E%3C/filter%3E%3Crect x='14' y='14' width='392' height='392' fill='%23e6cfa0' filter='url(%23t)'/%3E%3C/svg%3E") 40 fill / 28px / 8px;
   background: none;
   box-shadow: none;
   filter: drop-shadow(0 18px 34px oklch(0 0 0 / 0.6));
+}
+
+.lk-card[data-kind="ask"]:focus-visible {
+  outline: 2px solid var(--lk-accent);
+  outline-offset: -4px;
 }
 
 .lk-card[data-kind="ask"] .lk-press:not(:disabled) {
@@ -173,8 +180,9 @@
 }
 
 .lk-card[data-kind="ask"] > .lk-foot {
+  position: static;
   margin: 0;
-  padding: 0;
+  padding: var(--sp-2) 0 0;
   background: none;
 }
 

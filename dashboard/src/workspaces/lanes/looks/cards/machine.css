@@ -2,6 +2,7 @@
 
 .lk-card,
 .lk-hung {
+  color-scheme: light;
   --lk-ground: #FBF7EE;
   --lk-ink: #3A322A;
   --lk-soft: #655A4F;
@@ -31,13 +32,13 @@
   box-shadow: inset 0 2px 0 #fff, 0 0 0 4px var(--lk-accent), 0 7px 0 4px #B4AB98, 14px 40px 70px rgb(96 20 44 / 0.6);
 }
 
-.lk-card h2 {
+.lk-card h2:not(.markdown-content *) {
   font-weight: 800;
   font-size: 24px;
   letter-spacing: -0.03em;
 }
 
-.lk-card:is([data-kind="keeper"], [data-kind="ask"]) h2 {
+.lk-card:is([data-kind="keeper"], [data-kind="ask"]) h2:not(.markdown-content *) {
   font: 600 27px/1.1 var(--narrow);
 }
 
@@ -99,7 +100,7 @@
   font-weight: 700;
 }
 
-.lk-card blockquote {
+.lk-card > blockquote {
   font-style: normal;
 }
 
@@ -224,6 +225,11 @@
   mask: conic-gradient(from -45deg at 50% 100%, transparent, #000 1deg 89deg, transparent 90deg) 50% 100% / 14px 8px repeat-x, linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 7.5px) no-repeat;
 }
 
+.lk-card[data-kind="ask"]:focus-visible {
+  outline: 2px solid var(--lk-accent);
+  outline-offset: -8px;
+}
+
 .lk-card[data-kind="ask"] > .lk-foot {
   position: static;
   margin: 0;
@@ -231,9 +237,11 @@
   background: none;
 }
 
-.lk-ask .wk-section > div > .wk-prose {
-  font-weight: 700;
-  letter-spacing: -0.02em;
+.lk-ask .wk-section > div > .wk-prose,
+.lk-ask .wk-section > .wk-prose {
+  font-weight: 500;
+  line-height: 1.65;
+  letter-spacing: normal;
 }
 
 .lk-ask .wk-chip {

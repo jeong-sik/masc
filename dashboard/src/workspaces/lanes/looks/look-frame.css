@@ -33,7 +33,7 @@
 /* Mixed again on each card, for a look that gives one of them other colours. */
 .lk-frame,
 .lk-card {
-  --lk-soft: color-mix(in oklab, var(--lk-ink) 72%, var(--lk-ground));
+  --lk-soft: color-mix(in oklab, var(--lk-ink) 82%, var(--lk-ground));
   --lk-card: color-mix(in oklab, var(--lk-ink) 9%, var(--lk-ground));
   --lk-touch: color-mix(in oklab, var(--lk-ink) 12%, transparent);
   --lk-touch-on: color-mix(in oklab, var(--lk-ink) 20%, transparent);

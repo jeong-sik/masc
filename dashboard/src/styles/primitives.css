@@ -1136,14 +1136,17 @@
 }
 
 .markdown-content {
-  line-height: 1.55;
+  line-height: 1.68;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .markdown-content > :first-child { margin-block-start: 0; }
 .markdown-content > :last-child { margin-block-end: 0; }
 .markdown-content :where(p, ul, ol, pre, blockquote, hr) {
-  margin-block: var(--sp-2);
+  margin-block: 0.72em;
+}
+.markdown-content li + li {
+  margin-block-start: 0.3em;
 }
 .markdown-content :where(h1, h2, h3, h4, h5, h6) {
   margin-block: var(--sp-3) var(--sp-1);
@@ -1165,7 +1168,7 @@
   border-inline-start: 3px solid var(--line-2);
   border-start-end-radius: var(--radius-sm);
   border-end-end-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--bg-2) 60%, transparent);
+  background: color-mix(in oklab, var(--bg-2) 60%, transparent);
   color: var(--fg-2);
 }
 .markdown-content img {
@@ -1183,15 +1186,36 @@
   font-size: var(--fs-12);
 }
 .markdown-content code {
-  font-size: 0.92em;
+  word-break: normal;
   overflow-wrap: anywhere;
 }
 .markdown-content :not(pre) > code {
-  padding: var(--sp-0) var(--sp-1);
+  font-size: 0.875em;
+  padding: 0.08em 0.36em;
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-xs);
+  border-radius: max(var(--radius-sm), 4px);
   background: var(--bg-2);
   color: var(--fg-1);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.markdown-content kbd {
+  padding: 0.08em 0.36em;
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  border-radius: max(var(--radius-sm), 4px);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-size: 0.875em;
+  word-break: normal;
+}
+.markdown-content mark {
+  padding: 0.04em 0.28em;
+  border-radius: var(--radius-xs);
+  background: var(--warn-soft);
+  color: var(--fg-1);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .markdown-content pre code {
   padding: 0;
@@ -1255,7 +1279,7 @@
   border-right: 1px solid var(--line-1);
 }
 .markdown-content tbody tr:nth-child(even) td {
-  background: color-mix(in oklch, var(--bg-2) 45%, var(--bg-1));
+  background: color-mix(in oklab, var(--bg-2) 45%, var(--bg-1));
 }
 .markdown-content tbody tr:last-child td,
 .markdown-content tbody tr:last-child th {

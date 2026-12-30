@@ -1,5 +1,6 @@
 .lk-card,
 .lk-words {
+  color-scheme: dark;
   border: 4px ridge var(--lk-accent);
   border-radius: 0;
 }

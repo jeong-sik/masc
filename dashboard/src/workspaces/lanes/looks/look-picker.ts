@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { html } from '../../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../../lib/keyboard'
+import { THEMES } from '../../../lib/appearance-names'
 import { FLOW_VIEW_IDS as IDS } from '../../../lib/flow-view-ids'
 import { FIRST_LANES_PICTURE } from '../../../lib/user-prefs'
 import { viewportHeight, viewportWidth } from '../../../shell/shell-state'
@@ -18,8 +19,17 @@ import './look-frame.css'
 import './look-picker.css'
 
 /** The colours a look gives to what the screen draws around it. */
-export function dressOf({ ground, ink, accent }: LookEntry): CSSProperties & Readonly<Record<`--lk-${string}`, string>> {
-  return { '--lk-ground': ground, '--lk-ink': ink, '--lk-accent': accent }
+export function dressOf(
+  { ground, ink, accent, id }: LookEntry & { readonly id?: LookId },
+  lookId: LookId | undefined = id,
+): CSSProperties & Readonly<Record<`--lk-${string}`, string>> {
+  const scheme = lookId !== undefined && Object.hasOwn(THEMES, lookId) ? THEMES[lookId].scheme : undefined
+  return {
+    '--lk-ground': ground,
+    '--lk-ink': ink,
+    '--lk-accent': accent,
+    ...(scheme !== undefined ? { colorScheme: scheme } : {}),
+  }
 }
 
 const TILE_PX = 168
@@ -163,7 +173,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
           }
         }}
       >
-        <span className="lk-swatch" style=${dressOf(LOOKS[named])} aria-hidden="true"><${Small} look=${LOOKS[named]} /></span>
+        <span className="lk-swatch" style=${dressOf(LOOKS[named], named)} aria-hidden="true"><${Small} look=${LOOKS[named]} /></span>
         ${LOOKS[named].name}
         ${opens && html`<span className="lk-chevron" aria-hidden="true"></span>`}
       </button>
@@ -195,7 +205,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
               key=${id}
               type="button"
               className="lk-look"
-              style=${dressOf(LOOKS[id])}
+              style=${dressOf(LOOKS[id], id)}
               data-testid=${`lanes-look-${id}`}
               aria-pressed=${chosen === id}
               aria-label=${LOOKS[id].name}

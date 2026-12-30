@@ -125,7 +125,7 @@
 .kp-msg {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
   max-width: min(var(--chat-measure, 78ch), 100%);
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
@@ -173,7 +173,7 @@
   overflow-wrap: anywhere;
   color: var(--fg-1);
   font-size: var(--chat-font-size, var(--fs-13));
-  line-height: 1.6;
+  line-height: 1.68;
 }
 
 .kp-msg-body pre,

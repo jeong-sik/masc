@@ -46,7 +46,7 @@
     background: var(--bg-0);
     color: var(--fg-1);
     font-family: var(--ui-font-family, var(--font-sans));
-    line-height: 1.5;
+    line-height: var(--lh-body);
     word-break: keep-all;
     overflow-wrap: anywhere;
     line-break: strict;
@@ -83,10 +83,6 @@
 
   p, figcaption, blockquote {
     text-wrap: pretty;
-  }
-
-  p, li, dd, figcaption, blockquote {
-    line-height: var(--lh-body);
   }
 
   pre, code, kbd, samp, .mono {

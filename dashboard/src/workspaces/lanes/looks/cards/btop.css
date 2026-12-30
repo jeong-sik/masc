@@ -2,6 +2,7 @@
 
 .lk-card,
 .lk-hung {
+  color-scheme: dark;
   --num: 'look-btop-number', 'Apple SD Gothic Neo', monospace;
   --ko: 'look-btop-korean', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
   font-family: var(--ko);
@@ -27,12 +28,12 @@
   box-shadow: 0 0 0 5px #0a0909, 0 0 70px 6px color-mix(in oklab, var(--b) 26%, transparent), 0 30px 90px 20px rgb(0 0 0 / 0.75);
 }
 
-.lk-card h2 {
+.lk-card h2:not(.markdown-content *) {
   font: 700 21px/1.25 var(--ko);
   color: color-mix(in oklab, var(--c) 40%, #fff);
 }
 
-.lk-card:is([data-kind="keeper"], [data-kind="ask"]) h2 {
+.lk-card:is([data-kind="keeper"], [data-kind="ask"]) h2:not(.markdown-content *) {
   font: 600 19px/1.25 var(--num);
   letter-spacing: -0.02em;
 }
@@ -105,7 +106,7 @@
   background: linear-gradient(#fff, var(--a));
 }
 
-.lk-card blockquote {
+.lk-card > blockquote {
   color: var(--lk-ink);
   font-style: normal;
 }

@@ -370,12 +370,18 @@ def main() -> None:
     parser.add_argument("--masc-port", type=int, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("start", help="Send private requests once").add_argument("spec", type=Path)
-    commands.add_parser("receipt", help="Read the recorded handoff to the designated Keeper").add_argument("case_id")
-    for verb, extra in (("status", None), ("publish", "sha256"), ("adopt", "post_id"), ("close", "verdict")):
+    for verb, summary in (("status", "Read the case and any emitted panel result"),
+                          ("receipt", "Read the verified handoff to the designated Keeper")):
+        cmd = commands.add_parser(verb, help=summary, description=(
+            f"{summary}. A settled panel returns panel.answer for a single output or "
+            "panel.responses for a collection, in the order wired by the patch. "
+            "Failed calls must match the recorded utility ID and kind. A degraded panel returns "
+            "a public panel.reason. Status includes usage from failed calls."))
+        cmd.add_argument("case_id")
+    for verb, extra in (("publish", "sha256"), ("adopt", "post_id"), ("close", "verdict")):
         cmd = commands.add_parser(verb)
         cmd.add_argument("case_id")
-        if extra:
-            cmd.add_argument(extra)
+        cmd.add_argument(extra)
     args = parser.parse_args()
     base = masc_base_path.require_or_exit(args.base_path, "--base-path")
     client = Operator(base, args.masc_port)

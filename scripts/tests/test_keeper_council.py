@@ -27,6 +27,28 @@ def reported(i: int, o: int) -> dict:
             "attempts": [["Reported", {"input": i, "output": o}]]}
 
 
+def no_calls() -> dict:
+    return {"input_tokens": None, "output_tokens": None, "observed_attempts": 0,
+            "total_attempts": 0, "attempts": []}
+
+
+def invalid_graph() -> dict:
+    return {"kind": "degraded_terminal", "reason": {"kind": "invalid_seat_graph", "detail": "No output"}}
+
+
+def answered(usage: dict | None, *, name: str = "reader", text: str = "first assessment") -> list:
+    return ["Answered", {"model": name, "answer": text, **({"usage": usage} if usage is not None else {})}]
+
+
+def compared(usage: dict | None, *, name: str = "analysis", text: str = "hold",
+             decision: list | None = None) -> list:
+    synthesis = {"consensus": [], "contradictions": [], "partial_coverage": [],
+                 "unique_insights": [], "blind_spots": [], "resolved_answer": text,
+                 "decision": ["Answer", text] if decision is None else decision}
+    return ["Synthesized", {"role": ["Comparison", name], "synthesis": synthesis,
+                            **({"usage": usage} if usage is not None else {})}]
+
+
 def brief() -> dict:
     return {
         "case_id": "C-1", "group": "team", "board": "review", "patch": "team", "preset": "debate",
@@ -137,30 +159,29 @@ class Workspace:
         if self.unconfirmed:
             raise OSError("connection dropped")
 
-    def finish(self, *, failed: bool = False, extra: str = "", author: str = "operator",
-               version: int = 2, usage: dict | None = None) -> None:
+    def finish(self, *, port: str = "settled", extra: str = "", author: str = "operator",
+               version: int | float = 3, observations: dict | None = None, terminal: dict | None = None) -> None:
         root = self.base / ".masc"
         post = self.published[0]
-        actor = "planner" if failed else "ops"
+        actor = "planner" if port == "degraded" else "ops"
         post["comments"] = [{**self.comment, "author": actor}]
         seat = reported(9, 2)
-        charges = {"panel": [["Answered", {"usage": seat}]],
-                   "judges": [["Synthesized", {"usage": seat}]], "judge_usage": seat,
-                   "panel_usage": seat}
-        answer = {"kind": "settled_evidence", "evidence": {
+        run = {"kind": "run_evidence", "evidence": {
             "question": f"New post\n\nBoard post p-review by {author}: C-1\n" + post["body"] + extra,
             "seat_routes": [],
-            "judge": ["Ok", {"resolved_answer": "hold"}],
-            **charges, **(usage or {})}}
+            "tool_trace": {"observed_actors": [], "events": [], "dropped_events": 0, "gaps": []},
+            "output": ["Returned", ["Judge_seat", ["Comparison", "analysis"]]],
+            "panel": [answered(seat)], "panel_usage": seat,
+            "judges": [compared(seat)], "judge_usage": seat,
+            **(observations or {})}}
         evidence = root / "panel/evidence" / (self.run + ".json")
         fixture(evidence, {"schema_version": version, "run_id": self.run, "preset": "debate",
                            "target": {"kind": "patchbay_signal_target", "patch_id": "team",
                                       "cable_id": "review"},
-                           "body": {"kind": "degraded_terminal", "reason": {"kind": "invalid_seat_graph"}}
-                           if failed else answer})
+                           "body": terminal if terminal is not None else run})
         fixture(root / "patchbay/panel-receipts" / (self.identity + ".json"), {
             "event_id": "evt-1", "schema_version": 2, "request_id": self.run, "preset_slug": "debate", "patch_id": "team", "cable_id": "review",
-            "subject_key": "p-review", "phase": {"state": "emitted", "port": "degraded" if failed else "settled",
+            "subject_key": "p-review", "phase": {"state": "emitted", "port": port,
             "evidence_revision_digest": sha256(evidence.read_bytes()).hexdigest()}})
         fixture(root / "tool_calls/2026-03/02.001.jsonl", {
             "keeper": actor, "disposition": "completed", "trace_id": actor, "keeper_turn_id": 2,
@@ -171,7 +192,8 @@ class Workspace:
             "line": "opened", "turn_ref": actor + "#2", "at": 1772409640,
             "stimuli": [{"kind": "patchbay_event", "event": "pb-panel-" + self.identity}]},
             {"line": "closed", "turn": 0, "outcome": "completed", "at": 1772409670})
-        rows = [{"agent": n, "trace_id": n, "keeper_turn_id": t, "model": "m", **token,
+        rows = [{"agent": n, "trace_id": n, "keeper_turn_id": t, "model": "m",
+                 "input_tokens": seat["input_tokens"], "output_tokens": seat["output_tokens"],
                  "usage_projection": "resolved_delta", "usage_missing": False, "usage_trust": "trusted",
                  "agent_core_turn_ordinal": 1} for n, t in [
                      ("planner", 1), ("tester", 1), ("ops", 1), (actor, 2), (actor, 3)]]
@@ -298,13 +320,154 @@ class CouncilTest(unittest.TestCase):
     def test_degraded_is_not_a_settled_judgment(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        self.server.finish(failed=True)
+        for reason in ({"kind": "ref_resolution_failed", "ref_kind": "board", "ref_id": "p-review",
+                        "detail": "Private resolution error"},
+                       {"kind": "interrupted_unknown_outcome"}):
+            self.server.finish(port="degraded", terminal={"kind": "degraded_terminal", "reason": reason})
+            panel = case.status()["panel"]
+            self.assertEqual(panel["reason"], reason["kind"])
+            self.assertIsNone(panel["usage"])
+        self.server.finish(port="degraded", terminal=invalid_graph())
         with self.assertRaises(ValueError):
             case.close(verdict())
         report = case.close({**verdict(), "outcome": "degraded", "summary": "No conclusion",
                              "changes": [], "new_findings": []})
         self.assertEqual(report["panel"]["reason"], "invalid_seat_graph")
         self.assertIsNone(report["measurement"]["reported_tokens"])
+
+    def test_blocked_runs_preserve_charges_and_only_publish_the_reason_tag(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        path = self.server.base / ".masc/patchbay-passages/2026-03/02.jsonl"
+        failure = ["Provider_error", "Private provider diagnostic"]
+        failed = ["Failed", {"failed_model": "writer", "reason": failure, "usage": reported(4, 1)}]
+        call = {"panel": [failed], "panel_usage": reported(4, 1), "judges": [], "judge_usage": no_calls()}
+        partial = {"panel": [answered(reported(9, 2)), failed], "judges": [], "judge_usage": no_calls(),
+                   "panel_usage": {"input_tokens": 13, "output_tokens": 3, "observed_attempts": 2,
+                                   "total_attempts": 2,
+                                   "attempts": reported(9, 2)["attempts"] + reported(4, 1)["attempts"]}}
+        parse_error = ["Parse_error", "Private model response"]
+        comparison = {"judges": [["Judge_failed", {"failed_role": ["Comparison", "analysis"],
+                                                   "failure": parse_error, "usage": reported(4, 1)}]],
+                      "judge_usage": reported(4, 1)}
+        spent = {"input_tokens": 4, "output_tokens": 1}
+        both = [{"input_tokens": 9, "output_tokens": 2}, spent]
+        none = {"collector": "responses", "shortage": ["No_panel_answers", {"total": 1}]}
+        short = {"collector": "responses", "shortage": ["Quorum_shortfall", {"answered": 1, "required": 2}]}
+        for records, cause, tag, usage in (
+            (call, ["Failed_input", ["Panel_seat", "writer"]], "model_call_failed", [spent]),
+            (call, ["Too_few_inputs", none], "panel_quorum_skipped", [spent]),
+            (partial, ["Too_few_inputs", short], "panel_quorum_skipped", both),
+            (comparison, ["Failed_input", ["Judge_seat", ["Comparison", "analysis"]]],
+             "judge_failed_terminal", both),
+        ):
+            with self.subTest(cause=cause):
+                self.server.finish(port="degraded", observations={**records, "output": ["Blocked", cause]})
+                row = self.handoff("degraded")
+                fixture(path, row)
+                event = row["event"]
+                proof = {"outcome": "degraded", "reason": tag, "run_id": self.server.run,
+                         "digest": event["refs"][0]["revision_digest"]}
+                self.assertEqual(case.status()["panel"], {**proof, "usage": usage, "routes": []})
+                self.assertEqual(case.receipt()["panel"], {**proof, "reporter": "planner",
+                                                           "event_id": event["event_id"],
+                                                           "emission_state": "emitted"})
+        report = case.close({**verdict(), "outcome": "degraded", "summary": "Review unavailable"})
+        self.assertEqual(report["measurement"]["reported_tokens"], {"input_tokens": 49, "output_tokens": 11})
+        self.assertIsNone(report["measurement"]["cost_usd"])
+
+    def test_unreported_failure_and_proven_non_invocation_have_distinct_totals(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        failure = ["Unknown_route", "offline"]
+
+        def block(usage: dict) -> None:
+            self.server.finish(port="degraded", observations={
+                "output": ["Blocked", ["Failed_input", ["Panel_seat", "reader"]]],
+                "panel": [["Failed", {"failed_model": "reader", "reason": failure, "usage": usage}]],
+                "panel_usage": usage, "judges": [], "judge_usage": no_calls()})
+
+        block({**no_calls(), "total_attempts": None, "observed_attempts": None})
+        incomplete = case.status()["panel"]
+        self.assertEqual(incomplete["reason"], "model_call_failed")
+        self.assertTrue(incomplete["usage_issue"])
+        block({**no_calls(), "attempts": [["Not_invoked"]]})
+        report = case.close({**verdict(), "outcome": "degraded"})
+        self.assertEqual(report["measurement"]["panel_usage"], [])
+        self.assertEqual(report["measurement"]["reported_tokens"], {"input_tokens": 36, "output_tokens": 8})
+
+    def test_inconsistent_terminal_cannot_be_delivered_or_closed(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        path = self.server.base / ".masc/patchbay-passages/2026-03/02.jsonl"
+        failure = ["Timeout"]
+        run = {"output": ["Blocked", ["Failed_input", ["Panel_seat", "reader"]]],
+               "panel": [["Failed", {"failed_model": "reader", "reason": failure, "usage": reported(9, 2)}]],
+               "judges": [], "judge_usage": no_calls()}
+        for port, fields in (
+            ("settled", {"terminal": invalid_graph()}),
+            ("settled", {"observations": run}),
+            ("degraded", {}),
+            ("degraded", {"observations": run, "extra": "\n\nDifferent Board input"}),
+            ("degraded", {"observations": {"output": run["output"]}}),
+            ("degraded", {"terminal": {"kind": "degraded_terminal", "reason": {"kind": "model_call_failed"}}}),
+            ("degraded", {"terminal": {**invalid_graph(), "evidence": run}}),
+            ("degraded", {"terminal": {"kind": "run_evidence", "reason": {"kind": "invalid_seat_graph"}}}),
+        ):
+            with self.subTest(port=port, fields=fields):
+                self.server.finish(port=port, **fields)
+                fixture(path, self.handoff(port))
+                with self.assertRaises(ValueError):
+                    case.status()
+                with self.assertRaises(ValueError):
+                    case.receipt()
+                with self.assertRaises(ValueError):
+                    case.close({**verdict(), "outcome": port})
+        self.assertFalse(self.server.closures)
+        self.assertFalse((case.work / "verdict.json").exists())
+
+    def test_blocked_input_identifies_the_exact_failure_or_a_distinct_collector(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        path = self.server.base / ".masc/patchbay-passages/2026-03/02.jsonl"
+        # A timeout in both groups does not make a successful or missing call a failure.
+        records = {"panel": [answered(None), ["Failed", {"failed_model": "writer", "reason": ["Timeout"]}]],
+                   "judges": [compared(None), ["Judge_failed", {"failed_role": ["Comparison", "facts"],
+                                                               "failure": ["Timeout"]}]]}
+
+        def deliver(cause: list) -> None:
+            self.server.finish(port="degraded", observations={**records, "output": ["Blocked", cause]})
+            fixture(path, self.handoff("degraded"))
+
+        for ref, expected in ((["Panel_seat", "writer"], "model_call_failed"),
+                              (["Judge_seat", ["Comparison", "facts"]], "judge_failed_terminal")):
+            deliver(["Failed_input", ref])
+            self.assertEqual(case.receipt()["panel"]["reason"], expected)
+
+        shortage = ["No_panel_answers", {"total": 1}]
+        for cause in (
+            ["Failed_input", ["Panel_seat", "reader"]],
+            ["Failed_input", ["Panel_seat", "absent"]],
+            ["Failed_input", ["Panel_seat", "facts"]],
+            ["Failed_input", ["Judge_seat", ["Comparison", "writer"]]],
+            ["Failed_input", ["Judge_seat", ["Comparison", "analysis"]]],
+            ["Failed_input", ["Judge_seat", ["Comparison", "absent"]]],
+            ["Too_few_inputs", {"collector": "writer", "shortage": shortage}],
+            ["Too_few_inputs", {"collector": "analysis", "shortage": shortage}],
+            ["Too_few_inputs", {"collector": "bad/id", "shortage": shortage}],
+            ["Too_few_inputs", {"shortage": shortage}],
+            ["Too_few_inputs", {"collector": "batch", "shortage": ["No_panel_answers", {"total": True}]}],
+            ["Too_few_inputs", {"collector": "batch", "shortage": [
+                "Quorum_shortfall", {"answered": 2, "required": 2}]}],
+        ):
+            with self.subTest(cause=cause):
+                deliver(cause)
+                with self.assertRaises(ValueError):
+                    case.receipt()
+                with self.assertRaises(ValueError):
+                    case.close({**verdict(), "outcome": "degraded"})
+        self.assertFalse(self.server.closures)
+        self.assertFalse((case.work / "verdict.json").exists())
 
     def test_wrong_turn_revision_and_evidence_digest_block_closure(self) -> None:
         case = self.prepare()
@@ -468,7 +631,7 @@ class CouncilTest(unittest.TestCase):
             fixture(passage, row)
             with self.subTest(field=field), self.assertRaises(ValueError):
                 recorded.receipt()
-        self.server.finish(failed=True)
+        self.server.finish(port="degraded", terminal=invalid_graph())
         fixture(passage, self.handoff("degraded"))
         failure = recorded.receipt()["panel"]
         self.assertEqual((failure["outcome"], failure["reason"]), ("degraded", "invalid_seat_graph"))
@@ -532,15 +695,15 @@ class CouncilTest(unittest.TestCase):
     def test_optional_statistics_cannot_block_or_undo_a_proven_closure(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        self.server.finish(usage={"seat_routes": [{"route": "test", "failed_attempts": None}]})
+        self.server.finish(observations={"seat_routes": [{"route": "test", "failed_attempts": None}]})
         result = case.status()["panel"]
         self.assertIsNone(result["routes"])
         self.assertTrue(result["routes_issue"])
         self.assertEqual(result["usage"][0], {"input_tokens": 9, "output_tokens": 2})
-        self.server.finish(usage={"panel": None})
+        self.server.finish(observations={"judges": [compared(None)]})
         result = case.close(verdict())
         self.assertEqual(result["panel"]["answer"], "hold")
-        self.assertIsNone(result["panel"]["usage"])
+        self.assertIn(None, result["panel"]["usage"])
         self.assertTrue(result["panel"]["usage_issue"])
         self.assertEqual(result["panel"]["routes"], [])
         self.assertIsNone(result["measurement"]["reported_tokens"])
@@ -551,7 +714,7 @@ class CouncilTest(unittest.TestCase):
     def test_missing_round_times_leave_only_dependent_measurements_unconfirmed(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        self.server.finish(usage={"panel_usage": "invalid"})
+        self.server.finish(observations={"panel_usage": "invalid"})
         path = case.work / "replies.json"
         saved = path.read_bytes()
         replies = json.loads(saved)
@@ -711,7 +874,7 @@ class CouncilTest(unittest.TestCase):
     def test_foreign_degraded_event_never_closes_the_post(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        self.server.finish(failed=True)
+        self.server.finish(port="degraded", terminal=invalid_graph())
         receipt = self.server.base / ".masc/patchbay/panel-receipts" / (self.server.identity + ".json")
         fixture(receipt, {**json.loads(receipt.read_text()), "event_id": "new-event"})
         with self.assertRaises(ValueError):
@@ -721,11 +884,117 @@ class CouncilTest(unittest.TestCase):
     def test_unrecognized_evidence_cannot_close_the_review(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        for version in (1, 3, True, 2.0):
+        for version in (1, 2, 4, True, 3.0):
             self.server.finish(version=version)
             with self.subTest(version=version), self.assertRaises(ValueError):
                 case.close(verdict())
         self.assertFalse(self.server.closures)
+
+    def test_model_only_output_needs_no_comparison_for_a_complete_measurement(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        graph = {"output": ["Returned", ["Panel_seat", "reader"]], "judges": []}
+        self.server.finish(observations={**graph, "judge_usage": reported(7, 1)})
+        panel = case.status()["panel"]
+        self.assertEqual(panel["answer"], "first assessment")
+        self.assertTrue(panel["usage_issue"])
+        self.server.finish(observations={**graph, "judge_usage": no_calls()})
+        report = case.close(verdict())
+        self.assertEqual(report["panel"]["answer"], "first assessment")
+        self.assertNotIn("responses", report["panel"])
+        self.assertNotIn("decision", report["panel"])
+        self.assertNotIn("usage_issue", report["panel"])
+        self.assertEqual(report["measurement"]["reported_tokens"], {"input_tokens": 45, "output_tokens": 10})
+
+    def test_output_alone_selects_what_the_operator_and_recipient_see(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        path = self.server.base / ".masc/patchbay-passages/2026-03/02.jsonl"
+        decision = ["Recommend", {"action": "pause", "rationale": "unconfirmed writes"}]
+        records = {
+            "panel": [answered(None, name="writer", text="Final answer"), answered(None)],
+            "judges": [compared(None, text="Risk assessment", decision=decision),
+                       compared(None, name="other", text="Unselected opinion")],
+        }
+        writer = ["Panel_seat", "writer"]
+        analysis = ["Judge_seat", ["Comparison", "analysis"]]
+        finding = {"answer": "Risk assessment", "decision": decision}
+        for output, expected in (
+            (["Returned", writer], {"answer": "Final answer"}),
+            (["Returned", analysis], finding),
+            (["Collected", [writer]], {"responses": [{"id": "writer", "answer": "Final answer"}]}),
+            (["Collected", [analysis, writer]], {"responses": [
+                {"id": "analysis", **finding}, {"id": "writer", "answer": "Final answer"}]}),
+        ):
+            with self.subTest(output=output):
+                self.server.finish(observations={**records, "output": output})
+                fixture(path, self.handoff())
+                for report in (case.status(), case.receipt()):
+                    panel = report["panel"]
+                    self.assertEqual({k: panel[k] for k in ("answer", "decision", "responses") if k in panel},
+                                     expected)
+        result = case.close(verdict())
+        self.assertEqual(result["panel"]["responses"], expected["responses"])
+        self.assertIsNone(result["measurement"]["reported_tokens"])
+
+    def test_insufficient_evidence_can_have_an_empty_resolved_answer(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        decision = ["Insufficient", {"missing_for_decision": ["a fresh read"]}]
+        graph = {"judges": [compared(reported(9, 2), text="", decision=decision)]}
+        self.server.finish(observations={**graph, "output": ["Collected", [
+            ["Judge_seat", ["Comparison", "analysis"]]]]})
+        self.assertEqual(case.status()["panel"]["responses"], [
+            {"id": "analysis", "answer": "", "decision": decision}])
+        self.server.finish(observations=graph)
+        report = case.close(verdict())["panel"]
+        self.assertEqual((report["outcome"], report["answer"], report["decision"]),
+                         ("settled", "", decision))
+
+    def test_unconfirmed_outputs_block_status_handoff_and_closure(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        path = self.server.base / ".masc/patchbay-passages/2026-03/02.jsonl"
+        model = ["Panel_seat", "reader"]
+        analysis = ["Judge_seat", ["Comparison", "analysis"]]
+        failed = ["Failed", {"failed_model": "reader", "reason": ["Timeout"]}]
+        failed_comparison = ["Judge_failed", {"failed_role": ["Comparison", "analysis"],
+                                              "failure": ["Timeout"]}]
+        for change in (
+            {"output": None},
+            {"output": ["Blocked", ["Failed_input", model]]},
+            {"output": ["Returned", model, analysis]},
+            {"output": ["Collected", []]},
+            {"output": ["Collected", [analysis, analysis]]},
+            {"output": ["Collected", [analysis, ["Panel_seat", "absent"]]]},
+            {"output": ["Returned", ["Judge_seat", "analysis"]]},
+            {"output": ["Returned", ["Panel_seat", "analysis"]]},
+            {"output": ["Returned", ["Panel_seat", 1]]},
+            {"output": ["Returned", model], "panel": [failed]},
+            {"output": ["Returned", model], "panel": [failed, answered(None)]},
+            {"output": ["Returned", model], "panel": [answered(None), answered(None)]},
+            {"output": ["Returned", model], "panel": [answered(None, text=" ")]},
+            {"output": ["Returned", model], "panel": [["Answered", {"model": "reader", "answer": 4}]]},
+            {"panel": [answered(None, name="analysis")]},
+            {"judges": [compared(None), failed_comparison]},
+            {"judges": [compared(None), compared(None, text="opposite")]},
+            {"judges": [compared(None, text="", decision=["Answer", "different"])]},
+            {"judges": [compared(None, text="", decision=["Insufficient", {"missing_for_decision": [1]}])]},
+            {"judges": [compared(None, decision=["Recommend", {"action": "pause"}])]},
+            {"judges": [["Synthesized", {"role": ["Comparison", "analysis"],
+                                         "synthesis": {"resolved_answer": "decision missing"}}]]},
+        ):
+            with self.subTest(change=change):
+                self.server.finish(observations=change)
+                fixture(path, self.handoff())
+                with self.assertRaises(ValueError):
+                    case.status()
+                with self.assertRaises(ValueError):
+                    case.receipt()
+                with self.assertRaises(ValueError):
+                    case.close(verdict())
+        self.assertFalse(self.server.closures)
+        self.assertFalse((case.work / "verdict.json").exists())
 
     def test_count_failed_attempt_and_reported_zero_once(self) -> None:
         case = self.prepare()
@@ -733,8 +1002,9 @@ class CouncilTest(unittest.TestCase):
         prior, final = reported(4, 1), reported(0, 0)
         aggregate = {**prior, "observed_attempts": 2, "total_attempts": 2,
                      "attempts": prior["attempts"] + final["attempts"]}
-        self.server.finish(usage={
-            "judges": [["Judge_failed", {"usage": prior}], ["Synthesized", {"usage": final}]],
+        self.server.finish(observations={
+            "judges": [["Judge_failed", {"failed_role": ["Comparison", "other"],
+                                         "failure": ["Timeout"], "usage": prior}], compared(final)],
             "judge_usage": aggregate})
         self.assertEqual(case.close(verdict())["measurement"]["reported_tokens"],
                          {"input_tokens": 49, "output_tokens": 11})
@@ -742,12 +1012,12 @@ class CouncilTest(unittest.TestCase):
     def test_a_failure_before_invocation_does_not_hide_quorum_usage(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
-        rejected = {"input_tokens": None, "output_tokens": None, "observed_attempts": 0,
-                    "total_attempts": 0, "attempts": [["Not_invoked"]]}
+        rejected = {**no_calls(), "attempts": [["Not_invoked"]]}
         answer = reported(9, 2)
-        panel = [["Failed", {"usage": rejected}], ["Answered", {"usage": answer}]]
+        panel = [["Failed", {"failed_model": "blocked", "reason": ["Unknown_route", "offline"],
+                             "usage": rejected}], answered(answer)]
         aggregate = {**answer, "attempts": rejected["attempts"] + answer["attempts"]}
-        self.server.finish(usage={"panel": panel, "panel_usage": aggregate})
+        self.server.finish(observations={"panel": panel, "panel_usage": aggregate})
         self.assertEqual(case.close(verdict())["measurement"]["reported_tokens"],
                          {"input_tokens": 54, "output_tokens": 12})
 
@@ -761,13 +1031,15 @@ class CouncilTest(unittest.TestCase):
         for usage in (
             {"panel_usage": reported(5, 3)},
             {"judge_usage": reported(10, 3)},
-            {"panel": [["Failed", {"usage": unavailable}], ["Answered", {"usage": reported(9, 2)}]]},
+            {"judges": [compared(no_calls())], "judge_usage": no_calls()},
+            {"panel": [["Failed", {"failed_model": "other", "reason": ["Timeout"], "usage": unavailable}],
+                       answered(reported(9, 2))]},
             {"panel_usage": {**reported(9, 2), "attempts": [["Not_invoked"], *reported(9, 2)["attempts"]]}},
-            {"judges": [["Synthesized", {"usage": incomplete}]], "judge_usage": incomplete},
-            {"panel": [["Answered", {"usage": incomplete}]], "panel_usage": incomplete},
+            {"judges": [compared(incomplete)], "judge_usage": incomplete},
+            {"panel": [answered(incomplete)], "panel_usage": incomplete},
         ):
             with self.subTest(usage=usage):
-                self.server.finish(usage=usage)
+                self.server.finish(observations=usage)
                 self.assertIn(None, case.status()["panel"]["usage"])
         self.assertIsNone(case.close(verdict())["measurement"]["reported_tokens"])
 
@@ -776,7 +1048,7 @@ class CouncilTest(unittest.TestCase):
         case.publish(case.digest)
         partial = {**reported(9, 2), "output_tokens": None, "observed_attempts": 0,
                    "attempts": [["Partial", {"input": 9, "output": None}]]}
-        self.server.finish(usage={"judges": [["Synthesized", {"usage": partial}]], "judge_usage": partial})
+        self.server.finish(observations={"judges": [compared(partial)], "judge_usage": partial})
         self.assertIsNone(case.close(verdict())["measurement"]["reported_tokens"])
 
     def test_ambiguous_or_missing_usage_stays_unknown(self) -> None:

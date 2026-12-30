@@ -1,5 +1,4 @@
 open Keeper_meta_contract
-open Keeper_types_profile
 open Keeper_turn_sandbox_runtime_registry
 open Keeper_turn_sandbox_runtime_record
 open Keeper_turn_sandbox_runtime_run_argv
@@ -262,7 +261,7 @@ let prepare_docker ?timeout_sec ~(launch : Keeper_sandbox_docker_launch.t) ~cont
                         ~keeper_name:t.meta.name
                         ~container_kind:
                           Keeper_sandbox_runtime.persistent_container_kind
-                        ~network_label:(network_mode_to_string t.network_mode)
+                        ~network_label
                         ~image
                         ~status:st
                         ~container_state

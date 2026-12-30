@@ -757,14 +757,25 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_concurrent_workspace_channels_hold_one_slot_until_the_last_returns(self):
         self.guest()
+        call = {"worker": "test", "operation": "workspace_activity", "arguments": {}}
+
+        def activity():
+            return operator_dispatch(self.jobs, "test", OWNERS, call)
+
+        with self.assertRaises(Refusal):
+            dispatch(self.jobs, "test", OWNERS, {**call, "keeper": "keeper-a"})
+        with self.assertRaises(Refusal):
+            operator_dispatch(self.jobs, "test", OWNERS, {**call, "arguments": {"keeper": "alpha"}})
         a = self.request("alpha")
         self.assertTrue(self.backend.starting.wait(3))
+        self.assertEqual(activity(), {})
         b = self.request("alpha")
         self.assertEqual(self.capacity(), (1, 512))
         self.backend.can_start.set()
         self.borrow(a)
         self.borrow(b)
         self.assertEqual(self.backend.generations, [("alpha", "2g")])
+        self.assertEqual(activity(), {"1": {"users": 2, "idle_for_sec": None}})
         beta = self.request("beta")
         self.borrow(beta)
         self.assertEqual(self.capacity(), (0, 0))
@@ -777,10 +788,12 @@ class WorkspaceTest(unittest.TestCase):
         job = self.jobs.submit("alpha", {"request_id": "compare", "profile": "small", "argv": ["run"]})
         a.close()
         until(lambda: self.jobs.workspaces.allocations["alpha"].users == 1)
+        self.assertEqual(activity()["1"]["users"], 1)
         self.assertEqual(self.jobs.status("alpha", job["job_id"])["phase"], "queued")
         self.assertFalse(self.backend.attempts)
         b.close()
         self.assertTrue(self.backend.flush_started.wait(3))
+        self.assertNotIn("1", activity())
         self.assertNotIn("alpha", self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
         # This slot is being released for the queued job. A later cold
@@ -805,8 +818,12 @@ class WorkspaceTest(unittest.TestCase):
         self.borrow(first)
         first.close()
         until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
+        idle = self.jobs.workspaces.activity()["1"]
+        self.assertEqual(idle["users"], 0)
+        self.assertGreaterEqual(idle["idle_for_sec"], 0)
         again = self.request("alpha")
         self.borrow(again)
+        self.assertEqual(self.jobs.workspaces.activity()["1"], {"users": 1, "idle_for_sec": None})
         spare = self.request("beta")
         self.borrow(spare)
         self.assertEqual(len(self.backend.generations), 2)

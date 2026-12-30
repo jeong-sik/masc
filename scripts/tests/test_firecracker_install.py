@@ -125,6 +125,7 @@ class Installation(unittest.TestCase):
         self.assertFalse(any("start" in command for command in self.calls))
 
     def test_dashboard_observes_only_the_verified_linux_resource_fields(self):
+        self.enterContext(patch.object(sys, "path", [str(HOST.parent), *sys.path]))
         sample = self.host["sample_worker"]
         guest = dict(keeper="review", state="running", cpus=1, memory=512 << 20)
         metrics = dict(memory_total=1024, memory_available=0, disk_total=1024, disk_available=512,

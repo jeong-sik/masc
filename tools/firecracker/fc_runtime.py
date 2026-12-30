@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 
 from boot_plan import BootPlan, Refusal, Volume
-from fc_guest import CURRENT, Guest, guest_slots, load_guest, next_guest, select_guest, slot_for
+from fc_guest import CURRENT, Guest, guest_slots, load_guest, next_guest, observed_vmm, select_guest, slot_for
 import fc_policy
 import fc_process as vm
 from fc_store import directory, image_at, locked, owned_file, private, sync_directory, tap_lease, write_json
@@ -50,18 +50,11 @@ def _event(run: Path, name: str) -> None:
 
 @contextmanager
 def _observe(store: Path, guest: Guest) -> Iterator[int | None]:
-    run = guest.run_dir(store)
-    with vm.pinned(guest.child) as fd:
-        if fd is None:
-            vm.verify_absent(run / "api")
-            if guest.child is not None and check_work_drive(guest.volume, store):
-                with vm.disk_lock(work_path(guest.volume, store)) as lease:
-                    if lease is None:
-                        raise Refusal("recorded process exited but work disk is still in use")
-        else:
-            directory(run)
-            if guest.child is None or vm.api_state(run / "api", guest.generation, guest.child.pid) != vm.State.RUNNING:
-                raise Refusal("cannot confirm the recorded Firecracker instance is running")
+    with observed_vmm(store, guest) as fd:
+        if fd is None and guest.child is not None and check_work_drive(guest.volume, store):
+            with vm.disk_lock(work_path(guest.volume, store)) as lease:
+                if lease is None:
+                    raise Refusal("recorded process exited but work disk is still in use")
         yield fd
 
 

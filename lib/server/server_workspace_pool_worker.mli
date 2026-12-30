@@ -11,8 +11,9 @@ val initial : progress
 val progress_json : progress -> Yojson.Safe.t
 
 val inspect :
-  base_path:string -> expected_port:int -> (Yojson.Safe.t, string) result
-(** The helper projects the host and Linux measurements. No guest channel. *)
+  base_path:string -> selection:Managed_workspace_pool.selection -> (Yojson.Safe.t, string) result
+(** The helper receives only the locally configured candidates. No guest
+    channel, worker startup or host enrollment takes place during a read. *)
 
 val prepare :
   task:Managed_workspace_pool.web_task ->

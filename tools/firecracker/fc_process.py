@@ -49,9 +49,13 @@ class Process:
     boot: str
 
 
-def identity(pid: int) -> Process:
+def stat_fields(pid: int) -> list[bytes]:
     # /proc/pid/stat field 2 (comm) may contain spaces and ')' characters.
-    fields = (Path("/proc") / str(pid) / "stat").read_bytes().rpartition(b") ")[2].split()
+    return (Path("/proc") / str(pid) / "stat").read_bytes().rpartition(b") ")[2].split()
+
+
+def identity(pid: int) -> Process:
+    fields = stat_fields(pid)
     start_time_index = 22 - 3  # starttime from field 3 onward, in clock ticks
     if len(fields) <= start_time_index:
         raise Refusal("cannot read Linux process start time")

@@ -238,13 +238,18 @@ let managed_workspace_pool_port text =
   | No_pool | Operator_pool _ -> Ok None
 ;;
 
-let workspace_pool text =
+let workspace_pool_and_endpoints text =
   let* cfg = Runtime_toml.parse_string text |> Result.map_error parse_errors_text in
   let* preferred = Exec_ssh_endpoint.creation_default cfg.Runtime_schema.exec_ssh_endpoints in
-  match preferred with
-  | Some endpoint when other_pool_endpoint endpoint -> Ok (Operator_pool endpoint.name)
-  | None | Some _ -> managed_workspace_pool cfg
+  let* pool =
+    match preferred with
+    | Some endpoint when other_pool_endpoint endpoint -> Ok (Operator_pool endpoint.name)
+    | None | Some _ -> managed_workspace_pool cfg
+  in
+  Ok (pool, cfg.Runtime_schema.exec_ssh_endpoints)
 ;;
+
+let workspace_pool text = Result.map fst (workspace_pool_and_endpoints text)
 
 let set_workspace_pool text ~expected ~port ~selected =
   let* current = workspace_pool text in

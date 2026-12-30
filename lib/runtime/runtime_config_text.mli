@@ -36,6 +36,10 @@ type workspace_pool =
   | Operator_pool of string
 
 val workspace_pool_name : string
+val workspace_pool_and_endpoints :
+  string -> (workspace_pool * Exec_ssh_endpoint.t list, string) result
+(** Pool preference and the SSH catalog from the same configuration read. *)
+
 val workspace_pool : string -> (workspace_pool, string) result
 (** Read the installed pool or the operator's preferred pool. A collision
     with an unrelated endpoint or key refuses automatic installation. *)

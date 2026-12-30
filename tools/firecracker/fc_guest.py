@@ -2,7 +2,8 @@
 """Persist only the Firecracker generation and the facts a later controller can verify."""
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 import re
@@ -110,10 +111,25 @@ def next_guest(plan: BootPlan) -> Guest:
                  owner, None)
 
 
+@contextmanager
+def observed_vmm(store: Path, guest: Guest) -> Generator[int | None, None, None]:
+    """Check the boot, PID, start time, API peer and generation under the slot lock."""
+    run = guest.run_dir(store)
+    with vm.pinned(guest.child) as fd:
+        if fd is None:
+            vm.verify_absent(run / "api")
+        else:
+            directory(run)
+            if guest.child is None or vm.api_state(run / "api", guest.generation, guest.child.pid) != vm.State.RUNNING:
+                raise Refusal("cannot confirm the recorded Firecracker instance is running")
+        yield fd
+
+
 def guest_slots(store: Path, workspace: str | None,
-                *, keeper: str | None) -> Iterator[tuple[Path, Volume | None]]:
+                *, keeper: str | None, create: bool = True) -> Iterator[tuple[Path, Volume | None]]:
     """Find candidate directories without assuming which generation will be there."""
-    private(store / "r")
+    ensure = private if create else directory
+    ensure(store / "r")
     if keeper is not None:
         if workspace is None:
             raise Refusal("Keeper lookup requires a workspace")
@@ -125,7 +141,7 @@ def guest_slots(store: Path, workspace: str | None,
             return
         yield slot, volume
         return
-    for root in sorted(private(store / "guests").iterdir()):
+    for root in sorted(ensure(store / "guests").iterdir()):
         if workspace is not None and root.name != workspace:
             continue
         for slot in sorted(directory(root).iterdir()):

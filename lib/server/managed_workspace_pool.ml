@@ -64,9 +64,25 @@ let opt_out_revision path =
   | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
 ;;
 
+type local_endpoint =
+  { name : string
+  ; user : string
+  ; port : int
+  ; pin : string
+  }
+
+let local_endpoint (ep : Exec_ssh_endpoint.t) =
+  if String.equal ep.host "127.0.0.1"
+     && not (String.equal ep.name Config.workspace_pool_name)
+     && Option.is_none ep.tenant
+  then Some { name = ep.name; user = ep.user; port = ep.port; pin = ep.known_hosts_file }
+  else None
+;;
+
 type selection =
   { pool : Config.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
+  ; local_endpoints : local_endpoint list
   }
 
 let resume_port ~base_path =
@@ -87,11 +103,11 @@ let read ~base_path =
   let* marker = opt_out_revision (Paths.preference ~base_path) in
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   let* text = Runtime_config_file.load_file_result path in
-  let* pool = Config.workspace_pool text in
-  Ok { pool; marker }
+  let* pool, endpoints = Config.workspace_pool_and_endpoints text in
+  Ok { pool; marker; local_endpoints = List.filter_map local_endpoint endpoints }
 ;;
 
-let revision { pool; marker } =
+let revision { pool; marker; _ } =
   let endpoint =
     match pool with
     | No_pool -> "none"

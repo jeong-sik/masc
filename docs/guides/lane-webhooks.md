@@ -203,6 +203,10 @@ original receipt across key rotation. HTTP 202 confirms durable receipt.
 Patchbay routes the event after the response. A Keeper it is delivered to
 gets one row in its queue, however many times the sender retries.
 
+For a PR review request, the [review wake guide](keeper-review-wake.md)
+shows how to check this receipt against the cable, the turn that received
+the event and the reviews GitHub links to the requested commit.
+
 That row names the event ID. The Keeper passes it as `webhook_event_id` to
 `masc_lane_evidence`. Authenticated HTTP readers can use
 `GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and

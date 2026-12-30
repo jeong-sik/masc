@@ -66,6 +66,22 @@ For partial lists such as inline comments, compare `totalCount` with the
 returned `nodes` and read the remaining pages separately. A large answer is
 stored, and `keeper_artifact_read` with `filter` reads the parts you need.
 
+## Tracing a review wake
+
+An operator with access to the receiving MASC installation can follow a
+[review wake from its request run to the Keeper turns](../../docs/guides/keeper-review-wake.md).
+Use the **Keeper review wake request** run IDs from the PR's checks.
+
+```sh
+python3 -I scripts/review/wake-trace.py OWNER/REPO N --run RUN_ID OTHER_RUN_ID \
+  --base-path /path/to/workspace --installation INSTALLATION --binding BINDING
+```
+
+The read-only report groups formal GitHub reviews by commit and lists each
+receiving turn once, including the request IDs it took together. A missing
+receipt can reflect retention. A completed turn alone cannot establish which
+session posted a review. Keep the output with the operator's private records.
+
 ## Reading current reviews
 
 ```sh

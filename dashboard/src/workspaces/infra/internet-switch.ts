@@ -39,6 +39,7 @@ export function InternetSwitch(props: {
     return tell(networkWord(now))
   }
   const open = now.code === 'inherit'
+  const other = open ? 'none' : 'inherit'
   const saving = chosen !== undefined
   return html`
     <button
@@ -49,9 +50,11 @@ export function InternetSwitch(props: {
       aria-disabled=${saving}
       aria-busy=${saving}
       aria-label=${`${keeper} 인터넷 접근`}
-      onClick=${() => { if (!saving) access.choose(keeper, now.code, open ? 'none' : 'inherit') }}
+      onClick=${() => { if (!saving) access.choose(keeper, now.code, other) }}
     >
-      ${configChoiceWord(KEEPER_NETWORK_FIELD, now.code)}
+      <span className="ap-switch-word" data-other=${configChoiceWord(KEEPER_NETWORK_FIELD, other)}>
+        ${configChoiceWord(KEEPER_NETWORK_FIELD, now.code)}
+      </span>
     </button>
   `
 }

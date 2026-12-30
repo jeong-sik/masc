@@ -2358,6 +2358,20 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   background: radial-gradient(circle at 8px 50%, var(--fg-2) 5.5px, transparent 6px) var(--bg-3);
 }
 
+/* As wide as the longer of its two words, so that a press moves nothing beside it. */
+.ap-switch-word {
+  display: inline-grid;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.ap-switch-word::after {
+  content: attr(data-other);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
 .ap-switch[aria-checked="true"]::after {
   border-color: var(--ok-fg);
   background: radial-gradient(circle at calc(100% - 8px) 50%, var(--ok-fg) 5.5px, transparent 6px) var(--bg-3);

@@ -167,7 +167,13 @@ describe('the cable that the wizard plugs in', () => {
       fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
     })
 
-    await view.findByTestId('pb-trigger-wizard-done')
+    // A new read after rollback or deletion returns to the catalog and
+    // drops the key. The completion screen need not be painted at all.
+    if (savedState === 'rollback' || savedState === 'deleted') {
+      await view.findByText(/연결 설정이나 권한이 바뀌었습니다/)
+    } else {
+      await view.findByTestId('pb-trigger-wizard-done')
+    }
     // Verify all 4 real backend steps executed with fresh sourceRevision and real Patchbay TOML cable.
     expect(savedRevisions).toEqual(['a'.repeat(64)])
     expect(provisionedBodies).toHaveLength(1)

@@ -217,19 +217,19 @@ let test_same_id_new_kind_and_stale_index () =
   ignore (Index.put ~base_path ~now:2. ~actor:keeper_name entry |> world);
   check string "the resource is indexed" "wiki_page" (field "entry_type" (only "Obsolete"));
   let changed =
-    {entry with kind = Artifact; summary = "Revised harbour timetable"; facets = ["sunset"; "AP"]}
+    {entry with kind = Mcp_resource; summary = "Revised harbour timetable"; facets = ["sunset"; "AP"]}
   in
   ignore (Index.sync ~base_path ~now:3. ~actor:keeper_name ~unread:[] [changed] |> world);
   check bool "the earlier body and facet are gone" true
     (matches "Obsolete" = [] && matches "sunrise" = []);
-  check string "only the new resource kind remains" "artifact" (field "entry_type" (only "timetable"));
+  check string "only the new resource kind remains" "mcp_resource" (field "entry_type" (only "timetable"));
   check (list string) "matching IDs in separate namespaces still yield two documents"
-    ["artifact"; "world_fact"]
+    ["mcp_resource"; "world_fact"]
     (matches "harbour" |> List.map (field "entry_type") |> List.sort String.compare);
   check (list string) "a trigram and a short facet on distinct rows with the same ID"
-    ["artifact"; "world_fact"]
+    ["mcp_resource"; "world_fact"]
     (matches "beacon AP" |> List.map (field "entry_type") |> List.sort String.compare);
-  check string "no trigram hit still allows the short facet" "artifact"
+  check string "no trigram hit still allows the short facet" "mcp_resource"
     (field "entry_type" (only "absent AP"));
   let evidence term =
     matches term
@@ -238,10 +238,10 @@ let test_same_id_new_kind_and_stale_index () =
     |> List.sort compare
   in
   check (list (pair string (list string))) "literal matches stay attached to each namespace"
-    [ "artifact", [ "ap"; "TIDE" ]; "world_fact", [ "beacon" ] ]
+    [ "mcp_resource", [ "ap"; "TIDE" ]; "world_fact", [ "beacon" ] ]
     (evidence "beacon ap AP TIDE absent");
   check (list (pair string (list string))) "a short name inside a longer word is absent"
-    [ "artifact", [ "timetable" ] ] (evidence "ti timetable");
+    [ "mcp_resource", [ "timetable" ] ] (evidence "ti timetable");
   ignore (Index.sync ~base_path ~now:4. ~actor:keeper_name ~unread:[] [] |> world);
   check bool "pruning the resource removes its body" true (matches "timetable" = []);
   let hit = only "beacon" in
@@ -282,7 +282,7 @@ let test_same_id_new_kind_and_stale_index () =
   let ranked = guide_scores () in
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
-         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'artifact'";
+         SELECT entry_type,target_id,title,body,facets FROM world_memory_fts WHERE entry_type = 'mcp_resource'";
   check bool "a second copy of a miss cannot inflate the corpus" true (guide_scores () = ranked);
   alter_index
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
@@ -292,7 +292,7 @@ let test_same_id_new_kind_and_stale_index () =
     "INSERT INTO world_memory_fts(entry_type,target_id,title,body,facets) \
          SELECT entry_type,target_id,title,'Misdirected beacon',facets \
          FROM world_memory_fts WHERE entry_type = 'world_fact'; \
-         DELETE FROM world_memory_fts WHERE entry_type = 'artifact'";
+         DELETE FROM world_memory_fts WHERE entry_type = 'mcp_resource'";
   let page = read base_path (lookup "Tugboat") in
   check (list string) "one place before the index refresh" [guide.entry_id]
     (List.map (field "target_id") (items "matches" page));
@@ -316,7 +316,7 @@ let test_same_id_new_kind_and_stale_index () =
        && digest.digest_revision = original.digest_revision && cursor () = before);
     check string "restored from the fact" "Harbour beacon lit" (field "body" (only "beacon"));
     check bool "stale words have no match" true (matches "Misdirected" = []);
-    check string "restored the distinct resource" "artifact" (field "entry_type" (only "timetable"));
+    check string "restored the distinct resource" "mcp_resource" (field "entry_type" (only "timetable"));
     check int "the refresh retired the extra search row" 1 (guide_copies ());
     check string "one copy of the unread guide" guide.entry_id (field "target_id" (only "Tugboat"))
   in

@@ -110,9 +110,11 @@ related: []
 
 ### 3.4 위키가 바뀌면 바로 찾을 수 있게 한다
 
-`world_index`는 서버가 켜질 때만 갱신된다(`server_runtime_bootstrap`). 위키 쪽을 저장하면 그때 `Curator.enqueue_index_sync`를 부른다.
+`world_index`는 서버가 켜질 때만 갱신된다(`server_runtime_bootstrap`). 위키 쪽을 저장하면 그때 `Curator.enqueue_index_sync`를 부른다. 도구와 대시보드가 모두 거치는 `Tool_wiki.announce_page_saved`에 구독을 하나 붙인다.
 
 같은 색인은 산출물을 `.masc/artifacts`에서 찾는다. 발행된 산출물은 `.masc/published_artifacts`에 있어 늘 0건이다. 산출물에는 전용 검색(`keeper_artifact_draft`의 `find`)이 있으니 이 색인에서는 지운다. 산출물 527개를 넣어 실제 검색 42건을 다시 돌려 보니 상위 5건에서 기억이 평균 1.2건 밀려났다.
+
+`world_digests` 표의 `artifact_count` 열은 남긴다. 열을 지우면 이미 저장된 World 기억을 버리고 새로 만들어야 하는데, 얻는 것이 없다.
 
 ## 4. 순서
 

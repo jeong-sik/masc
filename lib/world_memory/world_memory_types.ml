@@ -443,18 +443,15 @@ let world_edge_to_json (e : world_edge) =
 
 type index_entry_kind =
   | Wiki_page
-  | Artifact
   | Mcp_resource
 
 let index_entry_kind_to_string = function
   | Wiki_page -> "wiki_page"
-  | Artifact -> "artifact"
   | Mcp_resource -> "mcp_resource"
 ;;
 
 let index_entry_kind_of_string = function
   | "wiki_page" -> Some Wiki_page
-  | "artifact" -> Some Artifact
   | "mcp_resource" -> Some Mcp_resource
   | _ -> None
 ;;
@@ -556,7 +553,6 @@ type world_digest =
   ; fact_count : int
   ; canonical_count : int
   ; wiki_count : int
-  ; artifact_count : int
   ; resource_count : int
   ; rendered : string
   }
@@ -568,7 +564,6 @@ let world_digest_to_json (d : world_digest) =
     ; "fact_count", `Int d.fact_count
     ; "canonical_count", `Int d.canonical_count
     ; "wiki_count", `Int d.wiki_count
-    ; "artifact_count", `Int d.artifact_count
     ; "resource_count", `Int d.resource_count
     ; "rendered", `String d.rendered
     ]

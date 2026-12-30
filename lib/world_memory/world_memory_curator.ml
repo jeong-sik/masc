@@ -47,7 +47,7 @@ let builtin_mcp_resource_inputs : World_memory_index.input list =
     ; kind = Mcp_resource
     ; title = "World Memory Unified Index"
     ; uri = "masc://world-memory/index"
-    ; summary = "Unified index of workspace Wiki pages, published Artifacts, and MCP Resources"
+    ; summary = "Index of workspace Wiki pages and MCP Resources"
     ; facets = [ "mcp_resource"; "world_memory" ]
     ; sha256 = None
     }
@@ -62,12 +62,11 @@ let builtin_mcp_resource_inputs : World_memory_index.input list =
   ]
 ;;
 
-(* Collect all Wiki pages under .masc/wiki/ and explicitly published workspace
-   artifacts under .masc/artifacts/ (NEVER internal .masc/tool_blobs/ shards)
-   inside ONE off-domain Domain_pool job so zero filesystem I/O runs on the
-   main Eio domain. The sync prunes every row that is not named here, so a
-   folder that does not list is an error, not an empty one, and a file that is
-   there and did not open is answered apart: its entry id and the reason. *)
+(* Collect all Wiki pages under .masc/wiki/ inside ONE off-domain Domain_pool
+   job so zero filesystem I/O runs on the main Eio domain. The sync prunes
+   every row that is not named here, so a folder that does not list is an
+   error, not an empty one, and a page that is there and did not open is
+   answered apart: its entry id and the reason. *)
 let collect_index_inputs_off_domain ~base_path
   : (World_memory_index.input list * (string * string) list, string) result
   =
@@ -113,62 +112,11 @@ let collect_index_inputs_off_domain ~base_path
                   }))
         paths
     in
-    let artifacts_dir =
-      Filename.concat (Filename.concat base_path Common.masc_dirname) "artifacts"
-    in
-    let* names =
-      match Unix.lstat artifacts_dir with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-      | exception Unix.Unix_error (error, operation, _) ->
-        Error
-          (Printf.sprintf "%s: %s: %s" artifacts_dir operation (Unix.error_message error))
-      | (_ : Unix.stats) ->
-        (match Sys.readdir artifacts_dir with
-         | names ->
-           Ok
-             (Array.to_list names
-              |> List.filter (fun name -> not (String.starts_with ~prefix:"." name))
-              |> List.sort String.compare)
-         | exception Sys_error detail -> Error detail)
-    in
-    let artifacts =
-      List.filter_map
-        (fun name ->
-           let full = Filename.concat artifacts_dir name in
-           let entry_id = "artifact:" ^ name in
-           match Unix.lstat full with
-           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
-           | exception Unix.Unix_error (error, operation, _) ->
-             Some
-               (Either.Right
-                  (entry_id, Printf.sprintf "%s: %s" operation (Unix.error_message error)))
-           | { Unix.st_kind = Unix.S_REG; st_size; st_mtime; _ } ->
-             let fingerprint =
-               Printf.sprintf "%s|%d|%.6f" name st_size st_mtime
-               |> Agent_core_sha256.digest_string
-               |> Agent_core_sha256.to_hex
-             in
-             Some
-               (Either.Left
-                  { World_memory_index.entry_id
-                  ; kind = Artifact
-                  ; title = name
-                  ; uri = "masc://artifacts/" ^ name
-                  ; summary = Printf.sprintf "Published workspace artifact (%d bytes)" st_size
-                  ; facets = [ "artifact"; "published" ]
-                  ; sha256 = Some fingerprint
-                  })
-           | { Unix.st_kind =
-                 (Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK)
-             ; _
-             } -> None)
-        names
-    in
-    let read, unread = List.partition_map Fun.id (wiki @ artifacts) in
+    let read, unread = List.partition_map Fun.id wiki in
     Ok (read @ builtin_mcp_resource_inputs, unread))
 ;;
 
-let sync_wiki_and_artifacts_sync_detailed ~base_path ~now () =
+let sync_wiki_sync_detailed ~base_path ~now () =
   let* inputs, unread = collect_index_inputs_off_domain ~base_path in
   List.iter
     (fun (entry_id, reason) ->
@@ -183,9 +131,9 @@ let sync_wiki_and_artifacts_sync_detailed ~base_path ~now () =
   Ok (upserted, digest, digest_changed || upserted > 0 || removed > 0)
 ;;
 
-let sync_wiki_and_artifacts_sync ~base_path ~now () =
+let sync_wiki_sync ~base_path ~now () =
   let* upserted, digest, (_ : bool) =
-    sync_wiki_and_artifacts_sync_detailed ~base_path ~now ()
+    sync_wiki_sync_detailed ~base_path ~now ()
   in
   Ok (upserted, digest)
 ;;
@@ -201,15 +149,17 @@ type msg =
 
 (* [fold_queued] is true while a [Fold_shared_claims] waits in the mailbox: a
    fold reads the ledger when it runs, so one queued fold answers every
-   ledger change made before it starts. *)
+   ledger change made before it starts. [index_queued] is the same for a
+   [Sync_index], which reads the Wiki when it runs. *)
 type t =
   { mailbox : msg Eio.Stream.t
   ; fold_queued : bool Atomic.t
+  ; index_queued : bool Atomic.t
   }
 
 let start ~sw ~base_path ~now ~on_updated =
   let mailbox = Eio.Stream.create 256 in
-  let fold_queued = Atomic.make false in
+  let fold_queued = Atomic.make false and index_queued = Atomic.make false in
   let notify (update : World_memory_promotion.update) =
     try on_updated update with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -227,7 +177,8 @@ let start ~sw ~base_path ~now ~on_updated =
              Log.Server.warn "world_memory curator promotion batch failed (%s): %s"
                keeper_id (World_memory_db.error_to_string err))
         | Sync_index ->
-          (match sync_wiki_and_artifacts_sync_detailed ~base_path ~now:(now ()) () with
+          Atomic.set index_queued false;
+          (match sync_wiki_sync_detailed ~base_path ~now:(now ()) () with
            | Ok (_, _, true) -> notify Recheck
            | Ok (_, _, false) -> ()
            | Error detail ->
@@ -254,7 +205,7 @@ let start ~sw ~base_path ~now ~on_updated =
       loop ()
     in
     loop ());
-  { mailbox; fold_queued }
+  { mailbox; fold_queued; index_queued }
 ;;
 
 let enqueue_promotions t ~keeper_id promotions =
@@ -263,7 +214,10 @@ let enqueue_promotions t ~keeper_id promotions =
   | _ :: _ -> Eio.Stream.add t.mailbox (Promotions { keeper_id; promotions })
 ;;
 
-let enqueue_index_sync t = Eio.Stream.add t.mailbox Sync_index
+let enqueue_index_sync t =
+  if Atomic.compare_and_set t.index_queued false true
+  then Eio.Stream.add t.mailbox Sync_index
+;;
 
 let enqueue_shared_claim_fold t =
   if Atomic.compare_and_set t.fold_queued false true

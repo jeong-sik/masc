@@ -949,7 +949,8 @@ transaction ends before this step. The table belongs to one request and
 is discarded afterwards. A failure cannot fall back to a broader score.
 Short-only queries and queries without a visible trigram hit need no copy.
 
-The Curator index refresh, queued at server startup, reconciles the FTS
+The Curator index refresh, queued at server startup and after each saved
+Wiki page, reconciles the FTS
 table inside its write transaction. It uses the complete shared inventory
 read for the digest. It retains one matching copy, removes obsolete copies
 and restores missing rows, including entries kept because their source

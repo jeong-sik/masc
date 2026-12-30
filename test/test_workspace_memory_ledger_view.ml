@@ -995,7 +995,7 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   ignore (Masc.World_memory_digest.commit ~base_path ~now:103. ~actor:"writer" () |> require_world);
   let indexed (view : V.available) =
     Option.fold view.digest ~none:0 ~some:(fun (digest : World.world_digest) ->
-      digest.wiki_count + digest.artifact_count + digest.resource_count)
+      digest.wiki_count + digest.resource_count)
   in
   let before = view reads_writer in
   let before_whole = view reads_all in

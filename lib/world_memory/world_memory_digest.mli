@@ -9,7 +9,6 @@ val facts_by_rank : world_fact list -> world_fact list
 (** How many entries of each kind an index holds. *)
 type kinds =
   { wiki : int
-  ; artifacts : int
   ; resources : int
   }
 

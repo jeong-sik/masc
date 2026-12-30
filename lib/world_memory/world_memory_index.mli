@@ -1,5 +1,5 @@
-(** Writes the index: the Wiki pages, the published artifacts and the MCP
-    resources that World Memory can name. *)
+(** Writes the index: the Wiki pages and the MCP resources that World Memory
+    can name. *)
 
 open World_memory_types
 

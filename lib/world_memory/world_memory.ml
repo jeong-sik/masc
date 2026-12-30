@@ -18,6 +18,19 @@ let start_workspace_curator ~sw ~base_path ~now ~on_updated =
   let key = workspace_key ~base_path in
   let curator = Curator.start ~sw ~base_path ~now ~on_updated in
   update_table (By_workspace.add key curator);
+  (* A save only leaves a mark: it happens under the wiki lock and may come
+     from another domain, and adding to a full mailbox waits. *)
+  let page_saved = Atomic.make false and marked = Eio.Condition.create () in
+  let unsubscribe =
+    Tool_wiki.subscribe_page_saves ~base_path (fun () ->
+      Atomic.set page_saved true;
+      Eio.Condition.broadcast marked)
+  in
+  Eio.Switch.on_release sw unsubscribe;
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Eio.Condition.loop_no_mutex marked (fun () ->
+      if Atomic.exchange page_saved false then Curator.enqueue_index_sync curator;
+      None));
   Eio.Switch.on_release sw (fun () ->
     update_table (fun tbl ->
       match By_workspace.find_opt key tbl with

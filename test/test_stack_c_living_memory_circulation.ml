@@ -223,7 +223,6 @@ let test_full_living_memory_circulation () =
   Fs_compat.mkdir_p turns_dir;
   Fs_compat.mkdir_p wiki_dir;
   let config = Masc.Workspace.default_config root in
-  let blob_store = Tool_blob_store.create ~base_path:root in
 
   (* === STAGE 1: Multi-turn Keeper Log -> Provider-Neutral Anchored Compaction === *)
   let big_tool_body =
@@ -394,20 +393,13 @@ let test_full_living_memory_circulation () =
       ~facts:facts_b ~removed_since:[] ~at:150.0 ~trace_id:"synth-beta-1" molt_answer_b
   in
 
-  (* === STAGE 3: Lock-Free MVCC World Memory + Async World Curator + Unified Wiki/Artifact/MCP Resources === *)
+  (* === STAGE 3: Lock-Free MVCC World Memory + Async World Curator + Wiki/MCP Resources === *)
   let wiki_file = Filename.concat wiki_dir "living-memory.md" in
   Fs_compat.save_file wiki_file
     "---\ntitle: Living Evolutionary Memory\nsummary: Anchored compaction, Ship-of-Theseus Librarian, and MVCC World Memory.\nsource: curated\nauthor: builder-memory\ncreated: 2026-11-22\nrevision: 1\ntags: [sqlite_wal, memory, compaction]\n---\n\nLiving memory architecture reference.\n";
-  let artifacts_dir = Filename.concat masc_dir "artifacts" in
-  Fs_compat.mkdir_p artifacts_dir;
-  let published_artifact = Filename.concat artifacts_dir "architecture-note.md" in
-  let ephemeral_artifact = Filename.concat artifacts_dir "ephemeral-draft.md" in
-  Fs_compat.save_file published_artifact "# Living Memory C3 Published Spec\n";
-  Fs_compat.save_file ephemeral_artifact "temporary draft to be pruned\n";
-  (* Write an internal tool_blob shard and confirm it is NEVER indexed into world_index. *)
-  let internal_blob_ref =
-    Tool_blob_store.put_durable_reuse blob_store ~bytes:"internal tool_blob shard body" ~mime:"text/plain"
-  in
+  let ephemeral_page = Filename.concat wiki_dir "ephemeral-draft.md" in
+  Fs_compat.save_file ephemeral_page
+    "---\ntitle: Ephemeral Draft\nsummary: To be pruned.\nsource: observation\nauthor: builder-memory\ncreated: 2026-11-22\nrevision: 1\ntags: []\n---\n\nTemporary draft.\n";
   let mcp_notifications = Atomic.make 0 in
   let curator =
     WM.start_workspace_curator ~sw ~base_path:root ~now:(fun () -> 200.0)
@@ -417,8 +409,8 @@ let test_full_living_memory_circulation () =
   WM.promote_from_librarian ~base_path:root ~keeper_id:"keeper-beta" plan_b.effects.promotions;
   WM_curator.enqueue_index_sync curator;
   WM_curator.flush curator;
-  (* Delete ephemeral artifact and re-sync to verify stale-entry pruning in one batch tx. *)
-  Unix.unlink ephemeral_artifact;
+  (* Delete the ephemeral page and re-sync to verify stale-entry pruning in one batch tx. *)
+  Unix.unlink ephemeral_page;
   WM_curator.enqueue_index_sync curator;
   WM_curator.flush curator;
   let notifications_after_prune = Atomic.get mcp_notifications in
@@ -458,22 +450,12 @@ let test_full_living_memory_circulation () =
     | None -> fail "expected keeper-alpha's world fact"
   in
   check bool "Wiki page indexed in world_index" true
-    (List.exists (fun (e : WM_types.index_entry) -> e.kind = Wiki_page) world_index);
-  check bool "Published artifact indexed in world_index" true
     (List.exists
-       (fun (e : WM_types.index_entry) ->
-          e.kind = Artifact && String.equal e.title "architecture-note.md")
+       (fun (e : WM_types.index_entry) -> String.equal e.entry_id "wiki:living-memory")
        world_index);
-  check bool "Deleted artifact pruned from world_index" false
+  check bool "Deleted page pruned from world_index" false
     (List.exists
-       (fun (e : WM_types.index_entry) -> String.equal e.title "ephemeral-draft.md")
-       world_index);
-  check bool "Internal tool_blobs cache shard NOT indexed into world_index" false
-    (List.exists
-       (fun (e : WM_types.index_entry) ->
-          String_util.contains_substring e.entry_id
-            (String.sub (Agent_core_sha256.to_hex internal_blob_ref.sha256) 0 2)
-          && e.kind = Artifact)
+       (fun (e : WM_types.index_entry) -> String.equal e.entry_id "wiki:ephemeral-draft")
        world_index);
   check bool "MCP resources indexed in world_index" true
     (List.exists (fun (e : WM_types.index_entry) -> e.kind = Mcp_resource) world_index);
@@ -657,8 +639,10 @@ let test_full_living_memory_circulation () =
     (claims_json |> member "backend" |> to_string);
   check string "digest backend is sqlite_wal_mvcc" "sqlite_wal_mvcc"
     (digest_json |> member "backend" |> to_string);
-  check bool "index returns >= 6 unified entries" true
-    (index_json |> member "count" |> to_int >= 6);
+  check bool "the index resource serves the page the sync indexed" true
+    (List.exists
+       (fun entry -> entry |> member "entry_id" |> to_string = "wiki:living-memory")
+       (index_json |> member "entries" |> to_list));
   check string "fact detail matches keeper-alpha's fact id" alpha_world_fact.fact_id
     (fact_json |> member "fact" |> member "fact_id" |> to_string);
   check bool "log has committed mutations" true

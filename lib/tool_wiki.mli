@@ -108,10 +108,16 @@ val frontmatter_error_to_string : frontmatter_error -> string
 val page_path : base_path:string -> string -> string
 (** [page_path ~base_path page] is [<wiki_root>/<page>.md]. *)
 
-val announce_page_saved : page:string -> revision:int -> unit
-(** Tells the open screens that [page] is on disk at [revision]. Every writer
-    of a page calls it once the page is in place, after its try at the log and
-    the index. A failed broadcast is logged. *)
+val announce_page_saved : base_path:string -> page:string -> revision:int -> unit
+(** Tells the followers of this wiki ({!subscribe_page_saves}) and the open
+    screens that [page] is on disk at [revision]. Every writer of a page calls
+    it once the page is in place, after its try at the log and the index. A
+    failed broadcast is logged. *)
+
+val subscribe_page_saves : base_path:string -> (unit -> unit) -> (unit -> unit)
+(** Calls back after each {!announce_page_saved} whose [base_path] is spelled
+    the same, possibly from another domain and under the wiki lock, so the
+    callback must not block or suspend. The result removes the subscription. *)
 
 type page_name_error = Wiki_page_name.page_name_error =
   | Empty_page_name

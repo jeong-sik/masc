@@ -5,7 +5,8 @@
 module Curator = World_memory_curator
 
 (** Start and register the workspace's single async World Curator fiber on [sw],
-    unregistering it automatically when [sw] releases. *)
+    unregistering it automatically when [sw] releases. While it runs, each
+    saved Wiki page ({!Tool_wiki.subscribe_page_saves}) asks for an index sync. *)
 val start_workspace_curator
   :  sw:Eio.Switch.t
   -> base_path:string

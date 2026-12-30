@@ -62,20 +62,27 @@ SEPARATE_PIECES = """(() => {
     while (next !== null && next.nodeType !== Node.ELEMENT_NODE && !joins(next)) next = next[step]
     return next
   }
-  const linesOf = (node) => {
+  const within = (low, high, place) => low <= place && place <= high
+  const sameHeight = (box, other) => within(box.top, box.bottom, (other.top + other.bottom) / 2)
+    || within(other.top, other.bottom, (box.top + box.bottom) / 2)
+  const overlaps = (box, other) => within(box.left, box.right, (other.left + other.right) / 2)
+    || within(other.left, other.right, (box.left + box.right) / 2)
+  // The box of a piece that is written on one line. A piece of several lines
+  // is a column of its own, whatever stands level with its last line.
+  const oneLine = (node) => {
     const held = document.createRange()
     held.selectNodeContents(node)
-    return [...held.getClientRects()].filter((box) => box.width > 0 && box.height > 0)
+    const boxes = [...held.getClientRects()].filter((box) => box.width > 0 && box.height > 0)
+    if (boxes.length === 0 || !boxes.every((box) => sameHeight(box, boxes[0]))) return null
+    return {
+      top: Math.min(...boxes.map((box) => box.top)), bottom: Math.max(...boxes.map((box) => box.bottom)),
+      left: Math.min(...boxes.map((box) => box.left)), right: Math.max(...boxes.map((box) => box.right)),
+    }
   }
-  const middle = (box) => (box.top + box.bottom) / 2
-  const reaches = (box, other) => box.top <= middle(other) && middle(other) <= box.bottom
   // The pieces of a flex row are blocks too, so only where they stand tells.
-  const onOneLine = (left, right) => {
-    const [before, after] = [linesOf(left), linesOf(right)]
-    if (before.length === 0 || after.length === 0) return false
-    const last = before.reduce((low, box) => box.bottom > low.bottom ? box : low)
-    const first = after.reduce((high, box) => box.top < high.top ? box : high)
-    return reaches(last, first) || reaches(first, last)
+  const sideBySide = (left, right) => {
+    const [box, other] = [oneLine(left), oneLine(right)]
+    return box !== null && other !== null && sameHeight(box, other) && !overlaps(box, other)
   }
   const apart = [...document.body.querySelectorAll(phrasing)].filter((element) => {
     const display = getComputedStyle(element).display
@@ -86,8 +93,8 @@ SEPARATE_PIECES = """(() => {
   const gaps = new Map()
   for (const element of apart) {
     const [left, right] = [beside(element, 'previousSibling'), beside(element, 'nextSibling')]
-    if (joins(left)) gaps.set(element, onOneLine(left, element))
-    if (joins(right)) gaps.set(right, onOneLine(element, right))
+    if (joins(left)) gaps.set(element, sideBySide(left, element))
+    if (joins(right)) gaps.set(right, sideBySide(element, right))
   }
   for (const [piece, joined] of gaps) piece.before(joined ? ' ' : document.createElement('br'))
 })()"""

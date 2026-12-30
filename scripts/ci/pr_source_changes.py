@@ -76,6 +76,7 @@ NAMED_BUILD_INPUTS = frozenset({
     "addons/design-studio/guide.md",
     "addons/design-studio/lane.toml",
     "addons/dos-machine/lane.host.toml",
+    "addons/mac-apps/lane.toml",
     "addons/msx-machine/lane.host.toml",
     "addons/music-studio/lane.toml",
     "addons/operator-quiz/lane.toml",

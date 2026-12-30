@@ -1,0 +1,15 @@
+# The server carries this package. Install it once: two installations with the
+# same tools are both left out of what Keepers can call.
+#
+# macOS has to allow the app that masc was started in, such as a terminal, two
+# things in System Settings > Privacy & Security: Accessibility, and Screen &
+# System Audio Recording (addons/mac-apps/README.md).
+id = "mac-apps"
+run_id = "mac-apps"
+operator_authority = true
+package = "mac-apps"
+# Larger pictures for Claude 4.7 and later, and longer runs.
+# arguments = ["--picture-edge", "2576", "--picture-patches", "4784", "--longest-run", "300"]
+
+[binding]
+sources = []

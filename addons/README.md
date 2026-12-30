@@ -24,6 +24,7 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | Keeps judgment requests and results in its state folder as a host process. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
 | [operator-quiz](operator-quiz/README.md) | Asks the operator multiple-choice and written questions from granted Board and repository records. A chosen answer is graded by its key, a written one by the `grade` output. | Keeps sessions, keys and attempts in a log in its state folder; the host retains the read pages, exact outputs, questions and answers. |
+| [mac-apps](mac-apps/README.md) | Lets Keepers see and use the apps of the Mac that masc runs on, several steps in one call. | A host process that asks macOS. The app that masc was started in needs two permissions. |
 | [camera](camera/README.md) | Offers a local preview for built-in and external cameras. | The browser owns the video. Patchbay carries preview requests and connection state. |
 | [webhook](webhook/README.md) | Exposes signed incoming events and a bound outbound HTTP action to Patchbay. | The host manages keys, signed receipts and HTTP delivery. Direct worker sends fail before effect. |
 
@@ -38,7 +39,7 @@ envelope and optional `world` connections. A separate workspace declaration
 selects the package with `id`, `run_id`, `manifest_path` and `[binding]`.
 The masc server carries the host variants of the DOS and MSX machines
 (`dos-machine-host`, `msx-machine-host`), `candle-appraiser`, `webhook`,
-`camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `vst-phrase`, `music-studio`, `design-studio` and `theme-studio`. A declaration
+`camera`, `operator-quiz`, `signal-triggers`, `trpg-table`, `vst-phrase`, `music-studio`, `design-studio`, `theme-studio` and `mac-apps`. A declaration
 selects one of them with `package = "<name>"` instead of `manifest_path`,
 and `masc carried-addon-setup` writes its folder. It writes the DOS and MSX
 packages only with `--host-packages`, which an install passes when it put

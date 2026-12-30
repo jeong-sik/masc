@@ -1,0 +1,39 @@
+id = "mac-apps"
+revision = "0.1.0"
+title = "Mac Apps"
+ui_category = "execution_environment"
+runtime = "host_process"
+contributions = ["observe"]
+# A picture has no longer side than --picture-edge, and at most --picture-patches squares of 28 pixels. A model that
+# gets a larger one sees it smaller and points beside what it means. Every Claude model takes 1568 and 1568, and
+# Claude 4.7 and later take 2576 and 4784, for up to three times as many tokens. A run begins no step after
+# --longest-run seconds. A declaration changes one of them in its `arguments`, as in ["--longest-run", "300"].
+command = [
+  "masc-addon-worker", "mac-apps", "--picture-edge", "1568", "--picture-patches", "1568", "--longest-run", "120",
+]
+
+[world.skills]
+directory = "skills"
+
+# The worker reads the arguments itself and says which step is wrong, so no hook reads them before.
+[world.tools]
+invocation = "host_context"
+callers = "keeper"
+export = ["mac_windows", "mac_look", "mac_run"]
+read_tools = ["mac_windows", "mac_look"]
+
+[world.outputs.permissions]
+lanes = ["mac/permissions"]
+
+[resources]
+# One answer carries every picture of a run. This is as much as the store keeps: past 20 MiB of a Keeper's looks it
+# lets go of the oldest. When there is no room for all of them, the first ones are left out and the answer says so.
+max_reply_bytes = 27262976
+
+[interface]
+presentation = '''{"description":"Keeper가 이 맥의 앱을 보고, 누르고, 입력합니다.","readings":[
+  {"lane_id":"mac/permissions","path":["control"],"label":"손쉬운 사용","format":"text"},
+  {"lane_id":"mac/permissions","path":["record"],"label":"화면 기록","format":"text"},
+  {"lane_id":"mac/permissions","path":["holder"],"label":"권한이 붙은 앱","format":"text"}
+]}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

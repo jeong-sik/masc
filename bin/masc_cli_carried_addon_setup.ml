@@ -55,7 +55,7 @@ let cmd =
               written only with --host-packages, which an install passes when it put \
               their workers beside this masc. candle-appraiser, webhook, camera, \
               operator-quiz, signal-triggers, trpg-table, vst-phrase, music-studio, \
-              design-studio and theme-studio are written without it: \
+              design-studio, theme-studio and mac-apps are written without it: \
               their worker, masc-addon-worker, is installed with every masc. \
               A declaration that names one finds its worker beside masc."
          ; `P

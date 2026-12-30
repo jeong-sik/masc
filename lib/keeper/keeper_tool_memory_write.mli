@@ -51,9 +51,9 @@ val retract
   -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
 
-(** A direct correction or retraction's [removed_memory_ids],
-    [support_invalidations] and [working_state_retained].
-    The boolean says a separate nonempty
-    summary remains at this revision. It never reports the summary itself
-    or whether it mentions a particular claim. *)
+(** A direct correction or retraction's [removed_memory_ids] and
+    [support_invalidations]. For an ordinary target, [working_state_retained]
+    says whether a separate nonempty summary remains at this revision. A
+    personal retraction reports nothing about the Keeper's ordinary summary.
+    No receipt names its contents. *)
 val removal_receipt : Librarian_log.commit -> (string * Yojson.Safe.t) list

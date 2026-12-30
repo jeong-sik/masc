@@ -74,12 +74,19 @@ let answer_of_output output_text =
 let memory_ids ids = `List (List.map (fun id -> `String id) ids)
 
 (* What a commit took out of Memory: every fact that left, and the derived
-   facts among them that left because a premise did. A retraction and a
-   supersession also report whether a summary survived this very commit.
-   Its presence says nothing about the removed text or a later request. *)
+   facts among them that left because a premise did. Only the direct
+   target determines whether to report the ordinary working summary. *)
 let removal_receipt (commit : Librarian_log.commit) =
   let effects = commit.effects in
-  let retained = Option.is_some (Librarian_log.stated_working_state commit.working_state) in
+  let summary =
+    match commit.cause with
+    | Direct { write = (Retract { id; _ } | Supersede { old = id; _ }); _ }
+      when Os_types.is_ordinary_memory_id id ->
+      let retained = Option.is_some (Librarian_log.stated_working_state commit.working_state) in
+      [ Receipt_key.working_state_retained, `Bool retained ]
+    | Direct _ | Read _ | Adopt _ | Make_room _ | Skip _ | Molt_and_synthesize _ | Checkpoint _ ->
+      []
+  in
   let lost_support
         ((fact : Os_types.fact), (removal : Librarian_effects.removal))
     =
@@ -99,8 +106,8 @@ let removal_receipt (commit : Librarian_log.commit) =
            effects.removed) )
   ; ( Receipt_key.support_invalidations
     , `List (List.filter_map lost_support effects.removed) )
-  ; Receipt_key.working_state_retained, `Bool retained
   ]
+  @ summary
 ;;
 
 (* --- Receipts --- *)

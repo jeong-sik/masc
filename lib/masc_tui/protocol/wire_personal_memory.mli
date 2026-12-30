@@ -121,6 +121,9 @@ type retraction_outcome =
 val retraction_of_response :
   retraction_request -> status:int -> body:string -> retraction_outcome
 (** [Retracted] and [Not_current] need a [200] receipt that names this Keeper,
-    this [plan_id] and exactly this [memory_id]. [Recovery_required]
+    this [plan_id] and exactly this [memory_id]. The shared endpoint can
+    return [working_state_retained] on an ordinary retraction. Validate
+    its type when present. It says nothing about the personal fact.
+    [Recovery_required]
     needs their exact 503 receipt, the matching effect disposition and,
     for a confirmed retraction, the journal sequence and revision. *)

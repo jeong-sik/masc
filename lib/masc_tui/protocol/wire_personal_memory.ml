@@ -245,11 +245,19 @@ let row_outcome ~(request : retraction_request) json =
       let* () = echoes json "memory_id" request.memory_id in
       Ok Not_current
   | "retracted" ->
-      let* _ =
+      let* fields =
         Fields.object_fields ~context:"retraction row"
           ~required:[ "memory_id"; "outcome"; "revision"; "removed_memory_ids"
           ; "support_invalidations" ]
-          json
+          ~optional:[ "working_state_retained" ] json
+      in
+      (* Ordinary rows on this endpoint also describe a separate working
+         summary. It has no place in the personal-memory view. *)
+      let* () =
+        if List.mem_assoc "working_state_retained" fields then
+          let* (_ : bool) = Fields.required_bool_field json "working_state_retained" in
+          Ok ()
+        else Ok ()
       in
       let* () = echoes json "memory_id" request.memory_id in
       let* revision = Fields.required_nonnegative_int_field json "revision" in

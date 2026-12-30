@@ -330,6 +330,10 @@ let test_a_receipt_that_does_not_match_confirms_nothing () =
     ; ( "an outcome the client does not know"
       , 200
       , receipt [ set "outcome" (`String "queued") not_current_row ] )
+    ; ("malformed summary state", 200,
+       receipt [ `Assoc (("working_state_retained", `String "true") :: fields retracted_row) ])
+    ; ("summary on an absent target", 200,
+       receipt [ `Assoc (("working_state_retained", `Bool true) :: fields not_current_row) ])
     ; ("an unknown field", 200, with_extra good)
     ; ("a receipt under another status", 201, good)
     ; ("an error without a writer's shape", 500, `Assoc [])

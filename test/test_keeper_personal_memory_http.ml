@@ -735,6 +735,46 @@ let test_the_terminal_client_reads_and_retracts () =
   | Tui_wire.Recovery_required _ | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
+(* The same request can withdraw ordinary and personal facts. Each row
+   reflects what its own write may report, including in a mixed batch. *)
+let test_summary_is_scoped_to_the_ordinary_target () =
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin ~worker:_ ->
+  let open Yojson.Safe.Util in
+  let field name json = json |> member name |> to_string in
+  let _, raw = get ~router ~headers:admin personal_path in
+  let personal = json_body raw |> member "facts" |> index 0 |> field "memory_id" in
+  let ordinary = Types.memory_id_of_claim ordinary_claim in
+  let row id = `Assoc [ "memory_id", `String id; "reason", `String "wrong account" ] in
+  let body =
+    Yojson.Safe.to_string
+      (`Assoc [ "plan_id", `String "mixed-targets"
+              ; "retractions", `List [ row personal; row ordinary ] ])
+  in
+  let submit () =
+    let status, raw =
+      request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
+        ~body "POST" (Tui_wire.retraction_path ~keeper:keeper_name)
+    in
+    check int "the operator can retract the two facts" 200 status;
+    match json_body raw |> member "retractions" |> to_list with
+    | [ person; general ] ->
+      check string "the first receipt names the personal target" personal (field "memory_id" person);
+      check string "the second names the ordinary target" ordinary (field "memory_id" general);
+      person, general
+    | _ -> fail "missing retraction receipts"
+  in
+  let person, general = submit () in
+  List.iter (fun r -> check string "the fact left" "retracted" (field "outcome" r)) [ person; general ];
+  let retained json = List.assoc_opt "working_state_retained" (to_assoc json) in
+  check bool "personal withdrawal reveals no summary state" true (Option.is_none (retained person));
+  check bool "no working state in this ordinary write" true (retained general = Some (`Bool false));
+  let person, general = submit () in
+  List.iter (fun r ->
+    check string "already gone" "not_current" (field "outcome" r);
+    check bool "no new observation without a write" true (Option.is_none (retained r)))
+    [ person; general ]
+;;
+
 let replace_memory_table ~sw state () =
   ignore (Keeper_memory_writers.start ~sw ~config:(Mcp_server.workspace_config state)
     ~ask:(fun _ -> fail "unexpected read") ~ask_room:(fun _ -> fail "unexpected room request")
@@ -1442,6 +1482,8 @@ let test_an_operator_corrects_a_memory () =
   let status, raw = post operator body in
   check int "the operator corrects the memory" 200 status;
   let answer = json_body raw in
+  check bool "no summary in this correction" false
+    (answer |> member "working_state_retained" |> to_bool);
   check (list string) "the answer names the request, the new memory and the outcome"
     [ keeper_name; "correct-1"; old_id; corrected_id; "corrected" ]
     (List.map
@@ -1476,6 +1518,8 @@ let test_an_operator_corrects_a_memory () =
   let status, raw = post operator body in
   check int "the same request again" 200 status;
   check string "finds the memory corrected" "already_corrected" (field "outcome" (json_body raw));
+  check bool "the repeat commits no summary observation" false
+    (List.mem_assoc "working_state_retained" (to_assoc (json_body raw)));
   let personal_id =
     let (_ : int), raw = get ~router ~headers:admin personal_path in
     json_body raw |> member "facts" |> index 0 |> field "memory_id"
@@ -2692,6 +2736,8 @@ let () =
             test_the_ordinary_read_does_not_carry_it
         ; test_case "the terminal client reads and retracts" `Quick
             test_the_terminal_client_reads_and_retracts
+        ; test_case "only a committed ordinary edit reports the working summary" `Quick
+            test_summary_is_scoped_to_the_ordinary_target
         ; test_case "the terminal client reads a write no writer got" `Quick
             test_the_terminal_client_reads_a_write_no_writer_got
         ; test_case "an operator corrects a memory" `Quick test_an_operator_corrects_a_memory

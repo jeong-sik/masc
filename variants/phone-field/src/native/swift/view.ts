@@ -130,7 +130,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
 
   // -- Fields --
   const fieldOf = (field: Field): Code => {
-    const { kind, value, hint, hintInk, type, on, ends, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)})`
+    const { kind, value, hint, hintInk, type, on, ends, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${kind === 'long text' ? 'many' : 'one'})`
     // Nobody sees what it is called, and a screen reader says it.
     const says = means.label ?? hint, label = says ? `{ ${textOf(says)} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
     if (kind === 'check' || kind === 'one of') { change('a box to tick', 'It is the switch of the system.'); states.push(`@State private var ${name} = ${on}`); return changed([`Toggle(isOn: $${name}) ${label}`], ['.labelsHidden()']) }

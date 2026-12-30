@@ -337,6 +337,22 @@ it('ends the comparison where its bars become other ones, by an undo from before
   expect((await saved()).notes).toEqual({ Lead: [[0, 65, 480], [3840, 67, 480]] })
 })
 
+it('shows a button that somebody took out, also when the Studio is opened again', async () => {
+  let kept = {}
+  const buttons = { read: () => kept, write: chosen => { kept = chosen } }
+  const away = ({ field }) => ['metronome', 'gpEditor'].map(name => field(name).classList.contains('is-away'))
+  const choose = ({ field }, id) => field('toolChoice').querySelector('input[value=' + id + ']').click()
+  const first = await studio([lead([])], { buttons })
+  expect(away(first)).toEqual([true, false])
+  choose(first, 'metronome')
+  choose(first, 'gp')
+  expect(away(first)).toEqual([false, true])
+  const again = await studio([lead([])], { buttons })
+  expect(away(again)).toEqual([false, true])
+  again.host.querySelector('[data-shelf=first]').click()
+  expect(away(again)).toEqual([true, false])
+})
+
 it('goes on comparing at another tempo, and hears B before the page around the Studio does', async () => {
   const around = vi.fn(event => event.defaultPrevented)
   document.addEventListener('keydown', around)

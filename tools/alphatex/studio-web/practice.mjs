@@ -85,6 +85,7 @@ export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail
   }
   function reset() {
     active = null
+    panel.classList.remove('is-on')
     select(manual)
     field('rate').value = manual.speed
     if (field('status').value) field('status').value = ''
@@ -136,6 +137,7 @@ export function practiceControls(ui, { adjust, adjustCount = adjust, start, fail
     }
     const plan = { target, step: number('step'), repetitions: number('times') }
     active = { from, plan, range: null }
+    panel.classList.add('is-on')
     field('cancel').disabled = false
     writeLabel(field('run'), '처음부터')
     stopped()

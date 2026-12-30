@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { resizeDashboard } from './theme-inspection.mjs'
 import { observeGesture } from './studio-gesture.mjs'
+import { takeOut } from './theme-music-buttons.mjs'
 
 async function openStudio(base) {
   const { mountStudio } = await import(base + 'studio-web/studio.mjs')
@@ -146,6 +147,7 @@ export async function checkStudioCanvases(page, url, size, directory) {
     const studio = page.locator('.studio-canvas-host')
     await studio.locator('.ms-track-lane canvas').waitFor()
     await studio.locator('[data-el=scoreView]').click()
+    await takeOut(studio, 'pick')
     await checkScoreControls(studio)
     if (size === 'phone') {
       const viewport = page.viewportSize()

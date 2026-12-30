@@ -9,6 +9,7 @@ import { checkVoiceWindows } from './theme-music-voice.mjs'
 import { checkEngraving } from './theme-music-engraving.mjs'
 import { checkPerformance } from './theme-music-performance.mjs'
 import { openTab } from './theme-music-tabs.mjs'
+import { takeOut } from './theme-music-buttons.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
@@ -581,6 +582,7 @@ export async function checkGpEditor(page, url, directory, size, { prefix, serveS
     await checkWorkspace(page, app, dialog, pick, action, control, download, directory, size)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
+    await takeOut(studio, 'print')
     await studio.locator('[data-print=open]').click()
     await studio.locator('[data-print=preview] svg').first().waitFor()
     await studio.locator('dialog[open]').screenshot({ path: join(directory, size + '-score-printing.png') })

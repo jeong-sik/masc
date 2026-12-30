@@ -43,6 +43,6 @@
 .ms-backing [data-backing=list] button:first-child {
   flex:1; white-space:normal; overflow-wrap:anywhere; text-align:start; font-variant-numeric:tabular-nums;
 }
-@container (max-width:840px) {
+@container (min-width:481px) and (max-width:840px) {
   .music-studio .ms-document > .ms-transport:has(.ms-backing[open]) { position:relative }
 }

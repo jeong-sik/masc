@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { leaveFirst, putAway, takeEveryOut, takeOut } from './theme-music-buttons.mjs'
 
 // In a bar the buttons, fields and menus are equally high, those on one line have
 // one middle, and none lies over the next.
@@ -22,10 +23,12 @@ const checkBars = (app, width) => app.evaluate((root, width) => {
   }
 }, width)
 
-// Each menu opens inside the screen, and what is in it stays in it and is not squeezed.
+// Each menu opens inside the screen, nothing cuts it off, and what is in it stays in it and is not squeezed.
 const checkMenus = (app, width) => app.evaluate(async (root, width) => {
   for (const menu of root.querySelectorAll('.ms-popover')) {
-    if (!menu.querySelector(':scope > summary')?.checkVisibility()) continue
+    const button = menu.querySelector(':scope > summary')
+    if (!button?.checkVisibility()) continue
+    button.scrollIntoView({ block: 'center', inline: 'nearest' })
     menu.open = true
     // It fills its fields once the browser has reported it open.
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)))
@@ -34,9 +37,11 @@ const checkMenus = (app, width) => app.evaluate(async (root, width) => {
       .filter(el => el.checkVisibility())
       .map(el => ({ name: el.textContent.trim() || el.ariaLabel, box: el.getBoundingClientRect() }))
       .filter(({ name, box }) => box.left < panel.left - 0.5 || box.right > panel.right + 0.5 || name?.length > 1 && box.width < 16)
+    const top = document.elementFromPoint(panel.left + panel.width / 2, panel.top + 8)
+    const seen = menu.contains(top)
     menu.open = false
-    if (panel.left < 0 || panel.right > innerWidth + 0.5 || wrong.length)
-      throw new Error(width + ' ' + menu.textContent.trim().slice(0, 20) + ' ' + JSON.stringify({ panel, wrong }))
+    if (!seen || panel.left < 0 || panel.right > innerWidth + 0.5 || wrong.length)
+      throw new Error(width + ' ' + menu.textContent.trim().slice(0, 20) + ' ' + JSON.stringify({ seen, panel, wrong }))
   }
 }, width)
 
@@ -51,10 +56,26 @@ async function checkViews(page, app, width) {
   assert.deepEqual(await score.boundingBox(), before, width + ' the button for the score moved')
 }
 
+// Few buttons at first. One that is taken out stays, and one that is on is not hidden.
+async function checkChoice(app, { el, directory }) {
+  const metronome = el('metronome')
+  assert(!await metronome.isVisible())
+  await takeOut(app, 'metronome')
+  await metronome.click()
+  await putAway(app, 'metronome')
+  assert.equal(await metronome.getAttribute('aria-pressed'), 'true')
+  await metronome.click()
+  await metronome.waitFor({ state: 'hidden' })
+  await el('toolChoice').locator('summary').click()
+  await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
+  await el('toolChoice').locator('summary').click()
+}
+
 // Two versions of a bar change places in the score and stay within reach on a phone.
 async function checkVersions(page, app, { edit, bar, note, directory }) {
   const version = name => app.locator('[data-take=' + name + ']')
   const pitch = () => note(0).getAttribute('aria-label')
+  await takeOut(app, 'semitone')
   await bar(1)
   const before = await pitch()
   await edit('compare').press('Enter')
@@ -182,13 +203,19 @@ export async function checkLesson(page, app, directory) {
   await app.locator('[data-el=scalePractice] .is-sounding').waitFor({ state: 'detached' })
   // The menu that asks a Keeper is the last of its row and as wide as any.
   assert(await edit('varyMenu').isVisible())
-  for (const width of [1440, 1180, 1024, 860, 390]) {
-    await page.setViewportSize({ width, height: 844 })
-    await checkBars(app, width)
-    await checkMenus(app, width)
-    await checkViews(page, app, width)
+  await checkChoice(app, { el, directory })
+  for (const choose of [leaveFirst, takeEveryOut]) {
+    await page.setViewportSize({ width: 1440, height: 844 })
+    await choose(app)
+    for (const width of [1440, 1180, 1024, 860, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await checkBars(app, width)
+      await checkMenus(app, width)
+      await checkViews(page, app, width)
+    }
   }
   await tool('clear').click()
+  await leaveFirst(app)
   // Between the row above the score and the lesson below it.
   await note(0).evaluate(el => el.scrollIntoView({ block: 'center' }))
   // The row above the score has other buttons now. A click must not move the note.

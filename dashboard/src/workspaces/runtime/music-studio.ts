@@ -20,6 +20,7 @@ import { studioScoreRenderer } from './music-score'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
+import { type MusicButtons, musicButtons } from './music-buttons'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
 import { bringInstruments, fontWith } from '../../lib/music-player/instruments'
 import { exportWave, type WaveOptions } from '../../lib/music-player/export-wave'
@@ -148,6 +149,10 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           recall: (id: string) => (epoch === currentSessionEpoch() ? recallMusicDraft(id) : undefined),
           remember: (id: string, snapshot: unknown, unsaved: boolean) => {
             if (epoch === currentSessionEpoch()) rememberMusicDraft(id, snapshot, unsaved)
+          },
+          buttons: {
+            read: () => musicButtons.peek(),
+            write: (chosen: MusicButtons) => { musicButtons.value = chosen },
           },
           command,
           keeperAccess,

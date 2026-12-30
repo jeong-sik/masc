@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
 import { embeddedBacking } from '../../tools/alphatex/studio-web/backing-gp.mjs'
+import { takeOut } from './theme-music-buttons.mjs'
 
 // Use the one-note fixture just rendered by the real Studio worker.
 // No user recording, host audio input, filesystem permission or external song.
@@ -19,6 +20,7 @@ export async function checkBacking(page, app, url, directory, audio, bars) {
     assert.equal(await file.failure(), null)
     return readFile(await file.path())
   }
+  await takeOut(app, 'backing')
   await panel.locator('summary').click()
   await field('file').setInputFiles({ name: 'signal.wav', mimeType: 'audio/wav', buffer: audio })
   await ready()

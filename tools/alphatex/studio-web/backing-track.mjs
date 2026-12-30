@@ -31,6 +31,7 @@ export function backingTrack(ui, { player, adjust, state, fail, archive, pane })
 
   function status() {
     field('remove').disabled = !recording && !pending
+    panel.classList.toggle('is-on', !!recording || !!pending)
     field('undo').disabled = !back.length
     field('redo').disabled = !ahead.length
     field('embedded').hidden = field('extract').hidden = !original?.backingTrack

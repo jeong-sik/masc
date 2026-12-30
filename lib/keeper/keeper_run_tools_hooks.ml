@@ -445,6 +445,7 @@ let assemble_hooks
         ~keeper_turn_id
         ?on_tool_stream_observation:ctx.on_tool_stream_observation
         ~current_runtime_attempt:(fun () -> !usage_attempt)
+        ~reserve_response_capture:(Keeper_run_tools_hook_accumulator.reserve_response_capture acc)
         ~current_attempt_usage:(fun () ->
           Option.map
             (function

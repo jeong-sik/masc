@@ -9,11 +9,14 @@ type delivered_source_invalidations =
   ; invalidations : Keeper_memory_source_current.delivered_invalidation list
   }
 
+type request_capture
+
 type hook_accumulator =
   { mutable meta : Keeper_meta_contract.keeper_meta
   ; mutable tool_calls : Keeper_agent_result.tool_call_detail list
     (** This invocation's executed calls only, newest first. *)
   ; mutable current_turn : int
+  ; mutable request_capture : request_capture option
   ; mutable tool_surface : Keeper_agent_tool_surface.tool_surface_metrics
   ; mutable requested_tool_names : string list
   ; mutable prompt_blocks : Turn_record.prompt_block list
@@ -61,6 +64,27 @@ val set_delivered_source_invalidations :
 (** Overwrite the delivered source-bound invalidations for the active runtime
     attempt alongside the exact [keepers_dir] from which they were read
     (clears to [None] when [invalidations] is empty). *)
+
+val clear_request_capture : hook_accumulator -> unit
+
+val prepare_request_capture :
+  hook_accumulator ->
+  runtime_attempt:(string * string * int) ->
+  Llm_provider.Request_wire_observer.observation ->
+  unit
+(** One serialization in the current provider turn. No response is implied. *)
+
+val reserve_response_capture :
+  hook_accumulator ->
+  runtime_attempt:(string * string * int) option ->
+  turn:int ->
+  Keeper_reply_capture.id option
+(** Consume the serialization on the matching response. The reservation
+    alone says nothing about whether this response became the visible reply. *)
+
+val take_response_capture :
+  hook_accumulator -> Keeper_provider_input_snapshot.reservation option
+(** Release this response's single-use reservation to the archive writer. *)
 
 val record_assembly :
   hook_accumulator ->

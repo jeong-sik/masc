@@ -739,7 +739,38 @@ let tool_schema_payload (tool : Agent_core.Tool.t) =
   |> payload_of_string
 ;;
 
-let write_best_effort
+type reservation =
+  { observed : Llm_provider.Request_wire_observer.observation
+  ; reserved_id : Keeper_reply_capture.id
+  ; claimed : bool Atomic.t
+  }
+
+let reserve observed =
+  let reserved_id = Keeper_reply_capture.mint_id () in
+  reserved_id, { observed; reserved_id; claimed = Atomic.make false }
+;;
+
+let claim reservation wire =
+  match reservation with
+  | Some r when r.observed == wire && not (Atomic.exchange r.claimed true) -> r.reserved_id
+  | Some _ | None -> Keeper_reply_capture.mint_id ()
+;;
+
+type writer =
+  config:Workspace.config ->
+  keeper:string ->
+  trace_id:string ->
+  absolute_turn:int ->
+  runtime_profile:string ->
+  wire:Llm_provider.Request_wire_observer.observation ->
+  reply_request_node_id:string option ->
+  automatic_memory_digest:pending_ordinary_digest option ->
+  system_prompt:string ->
+  messages:Agent_core.Types.message list ->
+  tools:Agent_core.Tool.t list ->
+  Keeper_reply_capture.id option
+
+let write_with_reservation reservation
       ~(config : Workspace.config)
       ~keeper
       ~trace_id
@@ -853,7 +884,7 @@ let write_best_effort
         (reusable, 0)
         (List.combine tools tool_payloads)
     in
-    let reply_capture_id = Option.map (fun _ -> Keeper_reply_capture.mint_id ()) reply_request_node_id in
+    let reply_capture_id = Option.map (fun _ -> claim reservation wire) reply_request_node_id in
     let snapshot =
       { keeper
       ; trace_id
@@ -892,6 +923,8 @@ let write_best_effort
       (Printexc.to_string exn);
     !committed_reply
 ;;
+
+let write_best_effort : writer = write_with_reservation None
 
 let find_snapshot ?id ~config ~keeper turn_ref =
   if not (Keeper_config.validate_name keeper)

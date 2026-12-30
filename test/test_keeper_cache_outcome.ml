@@ -17,6 +17,11 @@ let t0 = 1_795_000_000.0
 
 let request_row = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request
 
+let capture n =
+  Keeper_reply_capture.id_of_json (`String (Printf.sprintf "00000000-0000-7000-8000-%012d" n))
+  |> Result.get_ok
+;;
+
 (* Agent_core.Types has two constructors of this name. *)
 let provider_default : T.cache_write_lifetime = T.Provider_default
 
@@ -26,6 +31,7 @@ let row
       ?(trace_id = trace)
       ?(runtime = runtime_a)
       ?latency_ms
+      ?request_capture_id
       ?lifetime
       ~turn
       ~at
@@ -46,6 +52,7 @@ let row
       ~agent_core_turn_ordinal:0
       ~model:"model"
       ~usage_projection:projection
+      ?request_capture_id
       ~runtime_attempt:("routing-run", runtime, 0)
       ~input_tokens:100
       ~output_tokens:1
@@ -73,7 +80,7 @@ let user text = T.text_message T.User text
 
 (* A snapshot of a turn whose last request [runtime] answered: the digest of
    the system prompt [system], then [messages]. *)
-let view ?(runtime = runtime_a) ~system messages : Outcome.snapshot_view =
+let view ?(runtime = runtime_a) ?id ~turn ~system messages : Outcome.snapshot_view =
   let sized payload =
     String.length (Snapshot.payload_bytes payload), Snapshot.payload_sha256 payload
   in
@@ -84,6 +91,8 @@ let view ?(runtime = runtime_a) ~system messages : Outcome.snapshot_view =
     sha256
   in
   { Outcome.runtime_profile = runtime
+  ; turn_ref = turn_ref turn
+  ; reply_capture_id = id
   ; parts =
       List.mapi
         (fun part_index (part_kind, part_bytes, part_sha256) ->
@@ -104,16 +113,8 @@ let walk ~turn entries_oldest_first =
 
 let parsed rows = List.map (fun json -> Dated_jsonl.Parsed json) rows
 
-let reading
-      ?(current_snapshot = Error "no snapshot")
-      ?(earlier_snapshot = fun _ -> Error "no snapshot")
-      walk
-  =
-  Outcome.reading_of_walk
-    walk
-    ~provider_default_s:claude_default
-    ~current_snapshot
-    ~earlier_snapshot
+let reading ?(snapshot = fun _ -> Error "no snapshot") walk =
+  Outcome.reading_of_walk walk ~provider_default_s:claude_default ~snapshot
 ;;
 
 let rec member path json =
@@ -139,14 +140,14 @@ let check_json label expected path reading =
    request could not have touched A's cache, and neither could another
    Keeper's request on A. *)
 let fallback_turns =
-  [ row ~turn:100 ~at:20 ~latency_ms:20_000 ~lifetime:provider_default request_row
-  ; row ~turn:100 ~at:40 ~latency_ms:15_000 ~lifetime:provider_default request_row
+  [ row ~turn:100 ~at:20 ~request_capture_id:(capture 1) ~latency_ms:20_000 ~lifetime:provider_default request_row
+  ; row ~turn:100 ~at:40 ~request_capture_id:(capture 2) ~latency_ms:15_000 ~lifetime:provider_default request_row
   ; row ~turn:100 ~at:41 Cost_ledger.Resolved_delta
   ; row ~turn:101 ~at:300 ~runtime:runtime_b ~latency_ms:10_000 request_row
   ; row ~turn:101 ~at:301 Cost_ledger.Resolved_delta
   ; row ~agent:"keeper-b" ~turn:7 ~at:350 ~latency_ms:1_000 request_row
-  ; row ~turn:102 ~at:425 ~latency_ms:20_000 request_row
-  ; row ~turn:102 ~at:450 ~latency_ms:5_000 request_row
+  ; row ~turn:102 ~at:425 ~request_capture_id:(capture 3) ~latency_ms:20_000 request_row
+  ; row ~turn:102 ~at:450 ~request_capture_id:(capture 4) ~latency_ms:5_000 request_row
   ; row ~turn:102 ~at:451 Cost_ledger.Resolved_delta
   ]
 ;;
@@ -157,11 +158,10 @@ let test_the_earlier_request_is_the_same_runtimes () =
   let history = [ user "a"; user "b" ] in
   let reading =
     reading
-      ~earlier_snapshot:(fun turn ->
+      ~snapshot:(fun turn ->
         if Ids.Turn_ref.equal turn (turn_ref 100)
-        then Ok (view ~system:"s" history)
-        else Error "only turn 100's snapshot holds the earlier request")
-      ~current_snapshot:(Ok (view ~system:"s" (history @ [ user "c" ])))
+        then Ok (view ~turn:100 ~id:(capture 2) ~system:"s" history)
+        else Ok (view ~turn:102 ~id:(capture 4) ~system:"s" (history @ [ user "c" ])))
       walked
   in
   check int "another Keeper's row is not counted as unattributed" 0
@@ -178,8 +178,10 @@ let test_the_earlier_request_is_the_same_runtimes () =
     [ "outcome"; "earlier"; "idle"; "lifetime"; "lifetime_s" ] reading;
   check_json "outlived" (`String "outlived")
     [ "outcome"; "earlier"; "idle"; "lifetime"; "check" ] reading;
-  check_json "turn 100's snapshot is compared with this turn's" (`String "appended")
-    [ "outcome"; "earlier"; "prefix"; "messages"; "kind" ] reading
+  check_json "the last call on the same runtime is not the first"
+    (`String "not_compared") [ "outcome"; "earlier"; "prefix"; "kind" ] reading;
+  check_json "the measured read survives lack of prefix evidence" (`Int 60)
+    [ "outcome"; "request"; "cache_read_tokens" ] reading
 ;;
 
 let test_the_search_stops_before_the_horizon () =
@@ -315,61 +317,62 @@ let test_an_inactive_runtime_leaves_its_default_unknown () =
 ;;
 
 let test_snapshots_compare_the_two_turns () =
-  let request turn : Reading.request =
-    { Reading.turn_ref = turn_ref turn
-    ; runtime_id = runtime_a
-    ; scope = Runtime_usage_scope.Per_request
-    ; ended_at = t0
-    ; latency_ms = None
-    ; cache_read_tokens = None
-    ; cache_creation_tokens = None
-    ; lifetime = None
-    }
-  in
-  let compare ~earlier_view ~current_view =
-    Outcome.compare_prefix
-      ~earlier:(request 1)
-      ~earlier_snapshot:(Ok earlier_view)
-      ~current:(request 2)
-      ~current_snapshot:(Ok current_view)
-  in
-  let render prefix =
-    Yojson.Safe.to_string
-      (member
-         [ "outcome"; "earlier"; "prefix" ]
-         (Reading.to_json
-            { Reading.keeper
-            ; turn_ref = turn_ref 2
-            ; unattributed_rows = 0
-            ; outcome =
-                Reading.First_request
-                  { request = request 2
-                  ; other_runtime_since = None
-                  ; earlier =
-                      Reading.Earlier
-                        { request = request 1; idle = Reading.Start_unrecorded; prefix }
-                  }
-            }))
-  in
   let history = [ user "a"; user "b" ] in
-  check string "the history only grew"
-    {|{"kind":"compared","system_changed":false,"tools_changed":false,"messages":{"kind":"appended","kept":2,"added":1}}|}
-    (render
-       (compare
-          ~earlier_view:(view ~system:"s1" history)
-          ~current_view:(view ~system:"s1" (history @ [ user "c" ]))));
-  check string "the system prompt changed"
-    {|{"kind":"compared","system_changed":true,"tools_changed":false,"messages":{"kind":"appended","kept":2,"added":0}}|}
-    (render
-       (compare
-          ~earlier_view:(view ~system:"s1" history)
-          ~current_view:(view ~system:"s2" history)));
-  check string "another runtime answered the turn's last request"
-    {|{"kind":"not_compared","reason":{"kind":"snapshot_of_other_runtime","turn_ref":"trace#2","runtime_profile":"glm.air"}}|}
-    (render
-       (compare
-          ~earlier_view:(view ~system:"s1" history)
-          ~current_view:(view ~runtime:runtime_b ~system:"s1" history)))
+  let earlier = view ~turn:1 ~id:(capture 1) ~system:"s" history in
+  let current = view ~turn:2 ~id:(capture 2) ~system:"s" (history @ [ user "c" ]) in
+  let compare ?(projection = request_row) ?(old_row = false) earlier current =
+    let rows =
+      [ row ~turn:1 ~at:10 ~latency_ms:1000 ~request_capture_id:(capture 1) projection
+      ; row ~turn:1 ~at:11 Cost_ledger.Resolved_delta
+      ; row ~turn:2 ~at:20 ~latency_ms:1000
+          ?request_capture_id:(if old_row then None else Some (capture 2)) request_row ]
+    in
+    let snapshot turn =
+      if old_row then fail "no archive should be fetched without a request identity";
+      Ok (if Ids.Turn_ref.equal turn (turn_ref 1) then earlier else current)
+    in
+    match (reading ~snapshot (walk ~turn:2 (parsed rows))).Reading.outcome with
+    | First_request { earlier = Earlier { prefix; idle; _ }; _ } -> prefix, idle
+    | First_request { earlier = No_earlier_request _; _ }
+    | Turn_not_in_ledger | Ledger_row_unreadable _ | Not_per_request _ ->
+      fail "expected a pair of rows"
+  in
+  let appended ~added ~changed =
+    Reading.Compared
+      { system_changed = changed; tools_changed = false
+      ; messages = Message_list_change.Appended { kept = 2; added } }
+  in
+  check bool "matching archives compare the two requests" true
+    (fst (compare earlier current) = appended ~added:1 ~changed:false);
+  check bool "a changed system stays visible" true
+    (fst (compare earlier (view ~turn:2 ~id:(capture 2) ~system:"s2" history))
+     = appended ~added:0 ~changed:true);
+  check bool "different runtime" true
+    (fst (compare earlier { current with runtime_profile = runtime_b })
+     = Reading.Not_compared (Reading.Snapshot_of_other_runtime
+         { turn_ref = turn_ref 2; runtime_profile = runtime_b }));
+  let unavailable label turn (prefix, _) =
+    match prefix with
+    | Reading.Not_compared (Reading.Snapshot_unread { turn_ref = actual; _ }) ->
+      check bool label true (Ids.Turn_ref.equal actual (turn_ref turn))
+    | Not_compared (Earlier_turn_not_settled | Snapshot_of_other_runtime _)
+    | Compared _ -> fail label
+  in
+  unavailable "another request in the earlier turn" 1
+    (compare { earlier with reply_capture_id = Some (capture 3) } current);
+  unavailable "the archive has no reply binding" 2
+    (compare earlier { current with reply_capture_id = None });
+  unavailable "an archive of another turn" 2
+    (compare earlier { current with turn_ref = turn_ref 3 });
+  unavailable "an old raw row never selects the latest available snapshot" 2
+    (compare ~old_row:true earlier current);
+  List.iter
+    (fun scope ->
+       let pair = compare ~projection:(Cost_ledger.Raw_observation scope) earlier current in
+       unavailable "a different usage scope cannot identify a request" 1 pair;
+       check bool "no start or lifetime from an aggregate" true
+         (snd pair = Reading.Start_unrecorded))
+    [ Runtime_usage_scope.Turn_total; Conversation_cumulative; Usage_scope_unavailable ]
 ;;
 
 (* Every shape a reading can take, once. *)

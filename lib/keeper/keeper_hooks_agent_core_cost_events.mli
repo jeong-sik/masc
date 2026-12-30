@@ -40,6 +40,7 @@ val assemble_cost_event_payload
   -> usage_projection:Cost_ledger.usage_projection
   -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
+  -> ?request_capture_id:Keeper_reply_capture.id
   -> ?runtime_attempt:(string * string * int)
   -> ?conversation:(string * Keeper_usage_resolution.cumulative_position)
   -> ?spend_observation:Keeper_spend_observation.t
@@ -55,7 +56,9 @@ val assemble_cost_event_payload
 (** [operation_id] binds a raw observation to the direct request that owns
     the execution, when its producer supplied that identity. Assemble the structured cost-ledger event without writing it.
     [response_id] is the opaque AGENT_CORE/CLI response identity, not necessarily
-    a vendor request ID. [runtime_attempt] is (routing_run_id, runtime_id,
+    a vendor request ID. [request_capture_id] is the reservation of one
+    native raw request. Only a committed archive with that id on that turn
+    proves which parts can be compared. [runtime_attempt] is (routing_run_id, runtime_id,
     lane_attempt_index), captured from the materialized candidate. Both identities
     are emitted for raw observations and for an attempt's resolved reading
     ([Resolved_attempt_delta]); a turn's settlement may aggregate multiple
@@ -89,6 +92,7 @@ val emit_cost_event
   -> usage_projection:Cost_ledger.usage_projection
   -> ?operation_id:Keeper_operation_id.t
   -> ?response_id:string
+  -> ?request_capture_id:Keeper_reply_capture.id
   -> ?runtime_attempt:(string * string * int)
   -> ?conversation:(string * Keeper_usage_resolution.cumulative_position)
   -> ?spend_observation:Keeper_spend_observation.t
@@ -110,6 +114,8 @@ val emit_cost_event
 type request_cache_fields =
   { runtime_id : string option
       (** The runtime that answered; [None] on a turn's resolved row. *)
+  ; request_capture_id : Keeper_reply_capture.id option
+      (** A reservation, never evidence that an archive exists. *)
   ; request_latency_ms : int option
       (** [None] when the transport measured no latency. *)
   ; cache_creation_tokens : int option
@@ -121,5 +127,7 @@ type request_cache_fields =
 
 val request_cache_fields_of_json :
   Yojson.Safe.t -> (request_cache_fields, string) result
-(** [Error] names a field every row of {!assemble_cost_event_payload} carries that is
+(** Inconsistent or rejected counts are unavailable. Timing and the
+    requested lifetime are independent observations.
+    [Error] names a field every row of {!assemble_cost_event_payload} carries that is
     missing, or a value that function never writes. *)

@@ -26,8 +26,15 @@ let recorded_start (request : request) =
 
 (* ── Ledger rows ─────────────────────────────────────────────── *)
 
+(* An archive reservation stays internal to this read. It cannot establish
+   that the input was saved or that the provider read any cache tokens. *)
+type observed_request =
+  { facts : request
+  ; capture : Keeper_reply_capture.id option
+  }
+
 type row_kind =
-  | Raw of (request, string) result
+  | Raw of (observed_request, string) result
   | Settled
   | Attempt_settled
 
@@ -43,18 +50,19 @@ type ledger_row =
       ; kind : row_kind
       }
 
-let request_of_row ~turn_ref ~scope ~ended_at json : (request, string) result =
+let request_of_row ~turn_ref ~scope ~ended_at json : (observed_request, string) result =
   match Cost_events.request_cache_fields_of_json json with
   | Error detail -> Error detail
   | Ok { Cost_events.runtime_id = None; _ } -> Error "a request row names no runtime"
   | Ok
       { Cost_events.runtime_id = Some runtime_id
+      ; request_capture_id
       ; request_latency_ms
       ; cache_creation_tokens
       ; cache_read_tokens
       ; cache_write_lifetime
       } ->
-    Ok
+    let facts =
       { turn_ref
       ; runtime_id
       ; scope
@@ -64,6 +72,8 @@ let request_of_row ~turn_ref ~scope ~ended_at json : (request, string) result =
       ; cache_creation_tokens
       ; lifetime = cache_write_lifetime
       }
+    in
+    Ok { facts; capture = request_capture_id }
 ;;
 
 let read_row ~keeper (entry : Dated_jsonl.recent_entry) =
@@ -100,7 +110,7 @@ let read_row ~keeper (entry : Dated_jsonl.recent_entry) =
 type earlier_search =
   | Earlier_absent of { horizon_s : float }
   | Earlier_found of
-      { request : request
+      { request : observed_request
       ; turn_settled : bool
       }
 
@@ -109,13 +119,13 @@ type walked =
   | Row_unreadable of string
   | Turn_not_per_request of request
   | Turn_found of
-      { first : request
+      { first : observed_request
       ; earlier : earlier_search
       ; other_runtime_since : string option
       }
 
 type seeking =
-  { first : request
+  { first : observed_request
   ; horizon_s : float
   ; floor : float
       (* A row of this Keeper that ended before [floor] started more than
@@ -126,7 +136,7 @@ type seeking =
 
 type phase =
   | Seeking_turn
-  | In_turn of request
+  | In_turn of observed_request
       (* The oldest row of the turn seen so far. *)
   | Seeking_earlier of seeking
   | Walked of walked
@@ -148,14 +158,14 @@ let start ~keeper ~turn_ref ~horizon_s =
   }
 ;;
 
-let seeking_from ~horizon_of (first : request) =
-  let horizon_s = horizon_of first.runtime_id in
+let seeking_from ~horizon_of first =
+  let horizon_s = horizon_of first.facts.runtime_id in
   let anchor =
-    match recorded_start first with
+    match recorded_start first.facts with
     | Some start -> start
     (* The end bounds the start from above: the search then narrows by the
        request's own duration, and its idle time is reported unrecorded. *)
-    | None -> first.ended_at
+    | None -> first.facts.ended_at
   in
   (* The clock's second is subtracted so that a request inside the horizon at
      any start the rows allow is still found. *)
@@ -180,13 +190,13 @@ type after_first =
   | Search_earlier of seeking
   | First_ends_walk of walked
 
-let first_request_known ~horizon_of (first : request) =
-  match first.scope with
+let first_request_known ~horizon_of first =
+  match first.facts.scope with
   | Runtime_usage_scope.Per_request -> Search_earlier (seeking_from ~horizon_of first)
   | Runtime_usage_scope.Turn_total
   | Runtime_usage_scope.Conversation_cumulative
   | Runtime_usage_scope.Usage_scope_unavailable ->
-    First_ends_walk (Turn_not_per_request first)
+    First_ends_walk (Turn_not_per_request first.facts)
 ;;
 
 let seeking_turn ~turn_ref ~row_turn kind =
@@ -209,7 +219,7 @@ let seeking_earlier (seeking : seeking) ~row_turn ~row_ended_at kind =
   else (
     match kind with
     | Raw (Error detail) -> Walked (Row_unreadable detail)
-    | Raw (Ok request) when String.equal request.runtime_id seeking.first.runtime_id ->
+    | Raw (Ok request) when String.equal request.facts.runtime_id seeking.first.facts.runtime_id ->
       Walked
         (Turn_found
            { first = seeking.first
@@ -217,7 +227,7 @@ let seeking_earlier (seeking : seeking) ~row_turn ~row_ended_at kind =
                Earlier_found
                  { request
                  ; turn_settled =
-                     List.exists (Ids.Turn_ref.equal request.turn_ref) seeking.settled
+                     List.exists (Ids.Turn_ref.equal request.facts.turn_ref) seeking.settled
                  }
            ; other_runtime_since = seeking.other_runtime_since
            })
@@ -225,7 +235,7 @@ let seeking_earlier (seeking : seeking) ~row_turn ~row_ended_at kind =
       (match seeking.other_runtime_since with
        | Some _ -> Seeking_earlier seeking
        | None ->
-         Seeking_earlier { seeking with other_runtime_since = Some request.runtime_id })
+         Seeking_earlier { seeking with other_runtime_since = Some request.facts.runtime_id })
     | Settled -> Seeking_earlier { seeking with settled = row_turn :: seeking.settled }
     | Attempt_settled -> Seeking_earlier seeking)
 ;;
@@ -287,12 +297,17 @@ let conclude walk =
 (* ── Outcome ─────────────────────────────────────────────────── *)
 
 type snapshot_view =
-  { runtime_profile : string
+  { turn_ref : Ids.Turn_ref.t
+  ; runtime_profile : string
+  ; reply_capture_id : Keeper_reply_capture.id option
   ; parts : Snapshot.part list
   }
 
 let snapshot_view (manifest : Snapshot.manifest) =
-  { runtime_profile = manifest.Snapshot.mf_snapshot.Snapshot.runtime_profile
+  let input = manifest.Snapshot.mf_snapshot in
+  { turn_ref = input.Snapshot.turn_ref
+  ; runtime_profile = input.Snapshot.runtime_profile
+  ; reply_capture_id = input.Snapshot.reply_capture_id
   ; parts = manifest.Snapshot.mf_parts
   }
 ;;
@@ -308,7 +323,12 @@ let lifetime_check ~idle_s ~lifetime_s =
 ;;
 
 let idle ~provider_default_s ~(earlier : request) ~(current : request) =
-  match recorded_start earlier, recorded_start current with
+  let start (r : request) =
+    match r.scope with
+    | Runtime_usage_scope.Per_request -> recorded_start r
+    | Turn_total | Conversation_cumulative | Usage_scope_unavailable -> None
+  in
+  match start earlier, start current with
   | Some earlier_start, Some current_start ->
     let idle_s = current_start -. earlier_start in
     let declared lifetime_s =
@@ -336,30 +356,46 @@ let system_sha256 parts =
     parts
 ;;
 
-(* A turn's snapshot holds its last request. It describes [request] only when
-   the same runtime answered that last request. *)
-let snapshot_digests ~(request : request) snapshot =
-  match snapshot with
-  | Error detail -> Error (Snapshot_unread { turn_ref = request.turn_ref; detail })
-  | Ok (view : snapshot_view) ->
-    if not (String.equal view.runtime_profile request.runtime_id)
-    then
-      Error
-        (Snapshot_of_other_runtime
-           { turn_ref = request.turn_ref; runtime_profile = view.runtime_profile })
-    else (
-      match Keeper_projection_change.digests_of_parts view.parts with
-      | Error detail -> Error (Snapshot_unread { turn_ref = request.turn_ref; detail })
-      | Ok digests -> Ok (system_sha256 view.parts, digests))
+(* The last request can be a different call on the same runtime. Only the
+   matching committed reply archive can describe this observation. *)
+let snapshot_digests ~snapshot { facts; capture } =
+  let open Result.Syntax in
+  let turn_ref = facts.turn_ref in
+  let unread detail = Error (Snapshot_unread { turn_ref; detail }) in
+  let* id =
+    match facts.scope, capture with
+    | Runtime_usage_scope.Per_request, Some id -> Ok id
+    | Per_request, None -> unread "request has no input capture identity"
+    | (Turn_total | Conversation_cumulative | Usage_scope_unavailable), _ ->
+      unread "usage does not identify a single provider request"
+  in
+  let* (view : snapshot_view) =
+    match snapshot turn_ref with
+    | Ok view -> Ok view
+    | Error detail -> unread detail
+  in
+  if not (Ids.Turn_ref.equal view.turn_ref turn_ref)
+  then unread "input snapshot belongs to another turn"
+  else if not (String.equal view.runtime_profile facts.runtime_id)
+  then Error (Snapshot_of_other_runtime { turn_ref; runtime_profile = view.runtime_profile })
+  else if not (Option.exists (Keeper_reply_capture.equal_id id) view.reply_capture_id)
+  then unread "input snapshot is not bound to this request"
+  else (
+    match Keeper_projection_change.digests_of_parts view.parts with
+    | Error detail -> unread detail
+    | Ok digests -> Ok (system_sha256 view.parts, digests))
 ;;
 
-let compare_prefix ~earlier ~earlier_snapshot ~current ~current_snapshot =
-  match
-    ( snapshot_digests ~request:earlier earlier_snapshot
-    , snapshot_digests ~request:current current_snapshot )
-  with
-  | Error reason, (Ok _ | Error _) | Ok _, Error reason -> Not_compared reason
-  | Ok (earlier_system, earlier_digests), Ok (current_system, current_digests) ->
+let compare_prefix ~snapshot ~earlier ~current =
+  let pair =
+    let open Result.Syntax in
+    let* current = snapshot_digests ~snapshot current in
+    let* earlier = snapshot_digests ~snapshot earlier in
+    Ok (earlier, current)
+  in
+  match pair with
+  | Error reason -> Not_compared reason
+  | Ok ((earlier_system, earlier_digests), (current_system, current_digests)) ->
     Compared
       { system_changed =
           not (Option.equal Agent_core_sha256.equal earlier_system current_system)
@@ -374,7 +410,7 @@ let compare_prefix ~earlier ~earlier_snapshot ~current ~current_snapshot =
       }
 ;;
 
-let reading_of_walk walk ~provider_default_s ~current_snapshot ~earlier_snapshot =
+let reading_of_walk walk ~provider_default_s ~snapshot =
   let outcome =
     match conclude walk with
     | Turn_absent -> Turn_not_in_ledger
@@ -382,26 +418,21 @@ let reading_of_walk walk ~provider_default_s ~current_snapshot ~earlier_snapshot
     | Turn_not_per_request request -> Not_per_request request
     | Turn_found { first; earlier = Earlier_absent { horizon_s }; other_runtime_since } ->
       First_request
-        { request = first; other_runtime_since; earlier = No_earlier_request { horizon_s } }
+        { request = first.facts; other_runtime_since; earlier = No_earlier_request { horizon_s } }
     | Turn_found
         { first; earlier = Earlier_found { request; turn_settled }; other_runtime_since } ->
       let prefix =
         match turn_settled with
         | false -> Not_compared Earlier_turn_not_settled
-        | true ->
-          compare_prefix
-            ~earlier:request
-            ~earlier_snapshot:(earlier_snapshot request.turn_ref)
-            ~current:first
-            ~current_snapshot
+        | true -> compare_prefix ~snapshot ~earlier:request ~current:first
       in
       First_request
-        { request = first
+        { request = first.facts
         ; other_runtime_since
         ; earlier =
             Earlier
-              { request
-              ; idle = idle ~provider_default_s ~earlier:request ~current:first
+              { request = request.facts
+              ; idle = idle ~provider_default_s ~earlier:request.facts ~current:first.facts
               ; prefix
               }
         }
@@ -464,24 +495,15 @@ let read ~config ~keeper ~turn_ref ~born_at ~provider_default_s =
     | Ok lifetime_s -> Float.max one_hour_s lifetime_s
     | Error (Default_undeclared | Runtime_inactive) -> one_hour_s
   in
-  let manifest turn_ref = Snapshot.read_manifest ~config ~keeper ~turn_ref in
-  let view result =
-    result |> Result.map snapshot_view |> Result.map_error Snapshot.read_error_to_string
+  let snapshot turn_ref =
+    Snapshot.read_manifest ~config ~keeper ~turn_ref
+    |> Result.map snapshot_view
+    |> Result.map_error Snapshot.read_error_to_string
   in
-  let current_manifest = manifest turn_ref in
-  let until =
-    match current_manifest with
-    | Ok current -> current.Snapshot.mf_snapshot.Snapshot.captured_at
-    | Error _ -> Time_compat.now ()
-  in
+  (* A failed retry can land after the last archive, even on another day. *)
+  let until = Time_compat.now () in
   let store = Cost_ledger.store_of_base_path ~base_path:config.Workspace.base_path in
   match walk_ledger store (start ~keeper ~turn_ref ~horizon_s) ~born_at ~until with
   | Error error -> Error (Ledger_unreadable error)
-  | Ok walk ->
-    Ok
-      (reading_of_walk
-         walk
-         ~provider_default_s
-         ~current_snapshot:(view current_manifest)
-         ~earlier_snapshot:(fun turn_ref -> view (manifest turn_ref)))
+  | Ok walk -> Ok (reading_of_walk walk ~provider_default_s ~snapshot)
 ;;

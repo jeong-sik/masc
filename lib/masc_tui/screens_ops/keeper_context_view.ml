@@ -145,6 +145,7 @@ let cache_outcome_lines ~(model : Model.t)
   | Keeper_cache_outcome_reading.Ledger_row_unreadable reason ->
       [ (Theme.Status_critical, "Ledger unreadable: " ^ reason) ]
   | Keeper_cache_outcome_reading.Not_per_request req ->
+      let scope = Say.resolve model.lang (Keeper_context_usage.scope_label req.scope) in
       let read_s = format_tokens_opt req.cache_read_tokens in
       let write_s =
         format_tokens_opt req.cache_creation_tokens
@@ -153,11 +154,11 @@ let cache_outcome_lines ~(model : Model.t)
         ( Theme.Status_active
         , Ops_common.say model
             ~ko:
-              (Printf.sprintf "세션/턴 범위 (%s) · 캐시 읽기=%s 쓰기=%s"
-                 req.runtime_id read_s write_s)
+              (Printf.sprintf "%s (%s) · 캐시 읽기=%s 쓰기=%s"
+                 scope req.runtime_id read_s write_s)
             ~en:
-              (Printf.sprintf "Session/turn-scoped (%s) · cache read=%s write=%s"
-                 req.runtime_id read_s write_s) );
+              (Printf.sprintf "%s (%s) · cache read=%s write=%s"
+                 scope req.runtime_id read_s write_s) );
       ]
   | Keeper_cache_outcome_reading.First_request
       { request; other_runtime_since; earlier } ->
@@ -190,14 +191,17 @@ let cache_outcome_lines ~(model : Model.t)
               match idle with
               | Keeper_cache_outcome_reading.Start_unrecorded ->
                   let prev_ref = Ids.Turn_ref.to_string prev.turn_ref in
+                  let reason =
+                    match prev.scope with
+                    | Runtime_usage_scope.Per_request ->
+                        Ops_common.say model ~ko:"요청 시작 시각 미확인" ~en:"request start unknown"
+                    | Turn_total | Conversation_cumulative | Usage_scope_unavailable ->
+                        Say.resolve model.lang (Keeper_context_usage.scope_label prev.scope)
+                  in
                   ( Theme.Status_historical
                   , Ops_common.say model
-                      ~ko:
-                        (Printf.sprintf "이전 %s · TTL 유휴 미확인 (지연 정보 없음)"
-                           prev_ref)
-                      ~en:
-                        (Printf.sprintf "Prev %s · TTL idle unknown (no latency)"
-                           prev_ref) )
+                      ~ko:(Printf.sprintf "이전 %s · 유휴 시간 미확인 (%s)" prev_ref reason)
+                      ~en:(Printf.sprintf "Prev %s · idle time unknown (%s)" prev_ref reason) )
               | Keeper_cache_outcome_reading.Idle { idle_s; lifetime } -> (
                   match lifetime with
                   | Keeper_cache_outcome_reading.Lifetime_unrecorded ->
@@ -249,7 +253,9 @@ let cache_outcome_lines ~(model : Model.t)
                   , "Prefix: not compared (earlier turn not settled)" )
               | Keeper_cache_outcome_reading.Not_compared
                   (Keeper_cache_outcome_reading.Snapshot_unread { detail; _ }) ->
-                  (Theme.Status_attention, "Prefix: snapshot unread · " ^ detail)
+                  ( Theme.Status_historical
+                  , Ops_common.say model ~ko:("입력 비교 불가 · " ^ detail)
+                      ~en:("Input comparison unavailable · " ^ detail) )
               | Keeper_cache_outcome_reading.Not_compared
                   (Keeper_cache_outcome_reading.Snapshot_of_other_runtime
                      { runtime_profile; _ }) ->

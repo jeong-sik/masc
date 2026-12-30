@@ -578,6 +578,109 @@ let test_reply_link_stays_with_its_turn () =
     | Error error -> failf "could not read an older provider-input snapshot: %s" error)
 ;;
 
+let test_native_response_capture () =
+  let module Acc = Keeper_run_tools_hook_accumulator in
+  let module Requests = Keeper_turn_requests in
+  with_workspace_env (fun env _sw config ->
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    let trace_id = "trace-provider-input" and runtime_id = "local" in
+    let meta =
+      match Masc_test_deps.meta_of_json_fixture
+              (`Assoc [ "name", `String keeper; "trace_id", `String trace_id ]) with
+      | Ok meta -> meta
+      | Error detail -> fail detail
+    in
+    let tool_surface : Keeper_agent_tool_surface.tool_surface_metrics =
+      { turn_lane = Lane_tool_optional; config_root = ""; runtime_config_path = None }
+    in
+    let acc = Acc.create ~meta ~tool_surface ~turn_started:(Mtime_clock.now ()) in
+    let requests =
+      Requests.create ~config ~keeper_name:keeper ~trace_id:meta.runtime.trace_id
+        ~keeper_turn_id:7 ~accumulator:acc ~built_tools:[] ~agent_cell:(ref None)
+    in
+    let assembly =
+      Keeper_context_assembly.assemble ~dynamic_context_partition:None
+        ~existing_extra_system_context:None ~blocks:[]
+      |> Keeper_context_assembly.with_system_observations ~base_text:"base" ~observations:[]
+    in
+    let begin_attempt () =
+      Requests.begin_attempt requests
+        { routing_run_id = "route"; runtime_id; lane_attempt_index = 1
+        ; checkpoint_owner = Masc_agent_core; supports_request_only_context = true
+        ; retains_outside_in_history = false; tool_result_inline_ceiling_bytes = 1024
+        ; tool_surface_enabled = false; usage_report = Each_agent_core_response }
+    in
+    let sent projected_messages =
+      Requests.note_sent requests ~runtime_id ~body_bytes:wire.body_bytes
+        ~serialized:(Some wire) ~projected_messages
+    in
+    let prepare () = sent (Some [ message ]) in
+    let runtime_attempt = Some ("route", runtime_id, 1) in
+    let reserve ?(attempt = runtime_attempt) turn =
+      Acc.reserve_response_capture acc ~runtime_attempt:attempt ~turn
+    in
+    let absent label value = check bool label true (Option.is_none value) in
+    begin_attempt ();
+    Acc.record_assembly acc ~prompt_blocks:[] assembly;
+    prepare ();
+    absent "another provider round cannot claim the request" (reserve 1);
+    absent "a mismatch consumes the pending observation" (reserve 0);
+    prepare ();
+    absent "same runtime after rerouting" (reserve ~attempt:(Some ("retry", runtime_id, 1)) 0);
+    prepare ();
+    begin_attempt ();
+    absent "the next attempt cannot inherit a capture" (reserve 0);
+    prepare ();
+    sent None;
+    absent "unavailable input cannot leave the prior capture behind" (reserve 0);
+    prepare ();
+    Acc.record_assembly acc ~prompt_blocks:[] assembly;
+    absent "a new assembly clears the previous serialization" (reserve 0);
+    let masc_root = Workspace.masc_dir config in
+    let hooks =
+      Keeper_hooks_agent_core.make_hooks ~config ~meta_ref:(ref meta)
+        ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
+        ~trace_id ~keeper_turn_id:7 ~current_runtime_attempt:(fun () -> runtime_attempt)
+        ~current_attempt_usage:(fun () -> Some Keeper_hooks_agent_core_response.Agent_core_attempt)
+        ~reserve_response_capture:(Acc.reserve_response_capture acc)
+        ~trajectory_acc:(Trajectory.create_accumulator ~masc_root ~keeper_name:keeper ~trace_id ())
+        ()
+    in
+    prepare ();
+    let response : Agent_core.Types.api_response =
+      { id = "response"; model = "fixture-model"; unreadable_tool_uses = []
+      ; stop_reason = EndTurn; content = [ Text "done" ]; telemetry = None
+      ; usage = Some { input_tokens = 200; output_tokens = 7; cache_creation_input_tokens = 0
+                     ; cache_read_input_tokens = 150; cost_usd = None } }
+    in
+    let after_turn = Option.get hooks.Agent_core.Hooks.after_turn in
+    ignore (after_turn (Agent_core.Hooks.AfterTurn { turn = 0; response; tool_source_map = None }));
+    let row = match Dated_jsonl.read_recent (Cost_ledger.store_of_masc_root masc_root) 2 with
+      | [ row ] -> row
+      | rows -> failf "expected one raw observation, got %d" (List.length rows)
+    in
+    let fields = Result.get_ok (Keeper_hooks_agent_core_cost_events.request_cache_fields_of_json row) in
+    let reserved = match fields.request_capture_id with
+      | Some id -> id
+      | None -> fail "the response must name this serialization"
+    in
+    let lookup () =
+      Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref 7) ~id:reserved
+    in
+    check bool "a response alone cannot prove the archive exists" true (Result.is_error (lookup ()));
+    Requests.note_reply requests ~runtime_id ~attempt:1 ~node_id:"request" ~provider_turn:0 ~wire;
+    let save () =
+      match Requests.save_input requests (Some { runtime_id; lane_attempt = Some 1; provider_turn = 0 }) with
+      | Captured id -> id
+      | Unobserved | Storage_failed -> fail "expected the committed archive"
+    in
+    check bool "the matching reply claims exactly the raw row's identity" true
+      (Keeper_reply_capture.equal_id reserved (save ()));
+    check bool "the named archive now exists" true (Result.is_ok (lookup ()));
+    check bool "an append cannot reuse a committed identity" false
+      (Keeper_reply_capture.equal_id reserved (save ())))
+;;
+
 let test_reply_capture_selects_the_original_append () =
   with_workspace (fun config ->
     let node_id = "provider-request-3" in
@@ -598,6 +701,21 @@ let test_reply_capture_selects_the_original_append () =
     let read_exact ~turn id =
       Snapshot.read_reply_manifest ~config ~keeper ~turn_ref:(turn_ref turn) ~id
     in
+    let reserved, reservation = Snapshot.reserve wire in
+    let write_reserved wire =
+      Snapshot.write_with_reservation (Some reservation)
+        ~config ~keeper ~trace_id:"trace-provider-input" ~absolute_turn:6
+        ~runtime_profile:"local" ~reply_request_node_id:(Some node_id)
+        ~automatic_memory_digest:None ~wire ~system_prompt:"same" ~messages:[ message ] ~tools:[]
+      |> Option.get
+    in
+    let copy = Wire.observation_of_yojson (Wire.observation_to_yojson wire) |> Result.get_ok in
+    check bool "identical bytes on another serialization cannot claim the reservation" false
+      (Keeper_reply_capture.equal_id reserved (write_reserved copy));
+    check bool "the original observation can claim its reservation" true
+      (Keeper_reply_capture.equal_id reserved (write_reserved wire));
+    check bool "the same reservation cannot be used twice" false
+      (Keeper_reply_capture.equal_id reserved (write_reserved wire));
     let first = capture "first reply input" [ [ 0 ] ] in
     write config 6;
     let retry = capture "retry input" [ [] ] in
@@ -987,6 +1105,8 @@ let () =
             "a reply link remains attached to its exact turn"
             `Quick
             test_reply_link_stays_with_its_turn
+        ; test_case "only the native response binds its input archive" `Quick
+            test_native_response_capture
         ; test_case "a same-turn retry cannot replace the delivered reply's capture"
             `Quick test_reply_capture_selects_the_original_append
         ; test_case

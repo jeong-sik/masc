@@ -232,7 +232,7 @@ let cache_lifetime m = function
   | Cache.Idle { lifetime = Cache.Lifetime_declared { check; _ }; _ } -> (
       match check with
       | Cache.Within -> say m ~ko:"TTL 내" ~en:"TTL Within"
-      | Cache.Outlived -> say m ~ko:"TTL 만료" ~en:"TTL Outlived"
+      | Cache.Outlived -> say m ~ko:"TTL 초과" ~en:"Beyond TTL"
       | Cache.Undecided -> say m ~ko:"TTL 미정" ~en:"TTL Undecided")
   | Cache.Idle
       { lifetime = Cache.Lifetime_unrecorded | Cache.Provider_default_unknown _; _ }

@@ -48,6 +48,8 @@ const apartFrom = (own: Style, around: Style): Style => ({
   ...Object.fromEntries(Object.entries(own).filter(([key, value]) => around[key] === undefined || valued(around[key]) !== valued(value))),
   ...(around['letterSpacing'] !== undefined && own['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}),
 })
+/** React Native gives a picture the size of its file where its style does not say another. */
+const ofRoom = (room: Style): Style => ({ ...(room['width'] === undefined ? { width: 'auto' } : {}), ...(room['height'] === undefined ? { height: 'auto' } : {}), ...room })
 const hasRoom = (pad: Sides): boolean => PLACES.some(side => pad[side] !== 0)
 
 export function writeScreen({ body, over, under }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
@@ -102,7 +104,7 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
 
   // -- What people fill in --
   const fieldOf = (field: Field, room: Style, beside: Beside | undefined): Code => {
-    const { kind, value, hint, type, on, means, at, look } = field, name = means.label ?? (hint || undefined), called = calledOf(field, kind === 'choice' || kind === 'range' ? kind : 'field'), test = tells && field.mark !== undefined && `testID="${field.mark}"`, saying = [name !== undefined && `aria-label=${told(name)}`, test]
+    const { kind, value, hint, hintInk, type, on, means, at, look } = field, name = means.label ?? (hint || undefined), called = calledOf(field, kind === 'choice' || kind === 'range' ? kind : 'field'), test = tells && field.mark !== undefined && `testID="${field.mark}"`, saying = [name !== undefined && `aria-label=${told(name)}`, test]
     const around = (inside: Code): Code => (beside ? [...beside.behind(), ...inside, ...beside.above()] : inside)
     if (kind === 'check' || kind === 'one of') {
       missAt(field)('a box to tick', 'It is the switch of the system.', 'approximated')
@@ -120,7 +122,7 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     }
     // Android keeps room free in a field by itself, and a browser does not make one narrower than it would have it.
     const inside: Style = { padding: 0, ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box
-    const input = (style: Style, name: string, given: Given): Code => element(use('TextInput'), [styled(name, { ...words, ...style, ...inside }, set), ...given, value !== '' && `defaultValue=${told(value)}`, hint !== '' && `placeholder=${told(hint)}`, kind === 'long text' && 'multiline'])
+    const input = (style: Style, name: string, given: Given): Code => element(use('TextInput'), [styled(name, { ...words, ...style, ...inside }, set), ...given, value !== '' && `defaultValue=${told(value)}`, ...(hint ? [`placeholder=${told(hint)}`, `placeholderTextColor={${valued(ink(hintInk))}}`] : []), kind === 'long text' && 'multiline'])
     if (!beside) return input(frame, called, saying)
     const head = [styled(called, frame), test]
     return element(use('View'), head, around(input({ flex: 1 }, `${called}Words`, saying.slice(0, 1))))
@@ -176,7 +178,7 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     const beside: Beside | undefined = upper.length || above.length || below.length ? { behind: () => [...layersOf(node, upper), ...below.flatMap(one => freeOf(one, node))], above: () => above.flatMap(one => freeOf(one, node)) } : undefined
     if (node.is === 'field') return fieldOf(node, room, beside)
     if (node.is === 'words' && isBare(look) && !beside && !hasRoom(pad) && !isPressed && place.in !== 'free') return textOf(node, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node))
-    if (node.is === 'picture' && node.picture !== undefined && !beside && !hasRoom(pad) && !isPressed) return shown(node.picture, node.fit, [styled(calledOf(node, 'picture'), { ...room, ...wornBy(look, ink) }), ...toldBy(node)])
+    if (node.is === 'picture' && node.picture !== undefined && !beside && !hasRoom(pad) && !isPressed) return shown(node.picture, node.fit, [styled(calledOf(node, 'picture'), { ...ofRoom(room), ...wornBy(look, ink) }), ...toldBy(node)])
     // The first thing in what opens and closes is its title, so nothing else can stand there with it.
     const folds = isStack(node) ? node.folds : undefined, isOpen = folds === 'open' && 'open', isFolding = folds !== undefined && !beside && !isPressed, isInside = folds !== undefined && !isFolding
     // Its own style comes before those of what it holds, as in the code.

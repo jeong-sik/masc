@@ -130,7 +130,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
 
   // -- Fields --
   const fieldOf = (field: Field): Code => {
-    const { kind, value, hint, type, on, ends, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)})`
+    const { kind, value, hint, hintInk, type, on, ends, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)})`
     // Nobody sees what it is called, and a screen reader says it.
     const says = means.label ?? hint, label = says ? `{ ${textOf(says)} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
     if (kind === 'check' || kind === 'one of') { change('a box to tick', 'It is the switch of the system.'); states.push(`@State private var ${name} = ${on}`); return changed([`Toggle(isOn: $${name}) ${label}`], ['.labelsHidden()']) }
@@ -138,7 +138,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     states.push(`@State private var ${name} = ${quoted(value)}`)
     // Without words of its own for an empty field the system would show there what it is called.
-    return changed([`${call('TextField', [`text: $${name}`, `prompt: ${textOf(hint)}`, kind === 'long text' && 'axis: .vertical'])} ${label}`], [set, '.textFieldStyle(.plain)'])
+    return changed([`${call('TextField', [`text: $${name}`, `prompt: ${textOf(hint)}${hint && `.foregroundStyle(${ink(hintInk)})`}`, kind === 'long text' && 'axis: .vertical'])} ${label}`], [set, '.textFieldStyle(.plain)'])
   }
 
   const contentOf = (node: Node): Code => {

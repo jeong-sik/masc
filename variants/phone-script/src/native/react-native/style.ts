@@ -21,6 +21,8 @@ export function roomOf(node: Node, place: Place): Style {
   const { width, height, least, most, ratio, self, apart, pushes } = node, sits = self ?? place.across, isRow = place.in === 'row'
   // Where the room beside it is free. A column does not make a view as wide as itself that has an auto margin.
   const aside = place.in === 'column' && (pushes.left || pushes.right) ? pushes.left && pushes.right ? 'center' : pushes.left ? 'flex-end' : 'flex-start' : undefined
+  // Yoga leaves out the room above and below what is stretched when it makes its height of its ratio.
+  const isRoomLost = place.in === 'column' && ratio !== undefined && (apart.top !== 0 || apart.bottom !== 0) && !apart.left && !apart.right
   const one = (side: 'width' | 'height', size: Size): Style => {
     const along = place.in !== 'free' && isRow === (side === 'width')
     switch (size.is) {
@@ -29,7 +31,7 @@ export function roomOf(node: Node, place: Place): Style {
       // What holds words that go on in the next line gives way to the others.
       case 'hug': return along ? (isRow && !isStill(node) ? { flexShrink: 1 } : {}) : place.in !== 'free' && sits === 'stretch' ? { alignSelf: 'flex-start' } : {}
       case 'fill': {
-        if (!along && aside && side === 'width') return { width: '100%' }
+        if (!along && (aside || isRoomLost) && side === 'width') return { width: '100%' }
         if (!along) return place.in === 'free' || sits === 'stretch' ? {} : { alignSelf: 'stretch' }
         const from = size.from === undefined ? 0 : size.from === 'content' ? 'auto' : typeof size.from === 'number' ? size.from : shareOf(size.from)
         return place.hugs && !isRow ? { flexGrow: size.share } : from === 0 ? { flex: size.share } : { flexGrow: size.share, flexShrink: 1, flexBasis: from }

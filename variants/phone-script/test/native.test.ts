@@ -23,6 +23,7 @@ import { ungridded } from '../src/native/plain.ts'
 import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
+import { OTHER_WIDTHS } from '../src/native/widths.ts'
 import { dressed } from '../src/native/typeface.ts'
 import { isWords } from '../src/native/words.ts'
 import { type Font, openFont } from '../src/sfnt.ts'
@@ -157,7 +158,7 @@ test('a line goes along the words that have it, and along no space beside them',
 test('a control keeps its name and its state, and words that nobody sees are said by what they are for or told of', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), marks = new Map<string, string>()
   t.after(() => eyes.close())
-  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }</style>
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) } input::placeholder { color: #b06c34; opacity: .4; transition: color 1s }</style>
     <label for="many">빵 개수</label><input id="many" type="range" min="5" max="40" step="5" value="20"><label><input type="checkbox" checked>포장</label>
     <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button>
     <section><h2 class="unseen">화덕</h2><p>오늘은 쉽니다</p></section><video width="320" height="180"></video>`), frame)
@@ -165,9 +166,20 @@ test('a control keeps its name and its state, and words that nobody sees are sai
   walk(read)
   const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen)
   assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined]])
+  assert.deepEqual(nodes.flatMap(node => (node.is === 'field' && node.hint ? [[node.hint, node.hintInk]] : [])), [['010-0000-0000', '#b06c3466']])
   assert.deepEqual(nodes.flatMap(({ means }) => (means.button ? [means.label] : [])), ['장바구니에서 빼기'])
   // The steps of the slider, a title that no other says, and a film.
   assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video'].map(tag => marks.get(tag)!).toSorted())
+})
+
+test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), marks: string[] = []
+  t.after(() => eyes.close())
+  const job = jobOf(`<style>* { box-sizing: border-box; margin: 0 } h1 { font-size: clamp(20px, 10vw, 60px) } section { padding: 5vw } ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding: 0 } p { width: 50%; margin: 0 auto }</style>
+    <h1>느린 빵</h1><section>오늘은 쉽니다</section><ul><li>식빵</li><li>바게트</li></ul><p>목요일에 엽니다</p>`)
+  const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(read!)
+  assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
 })
 
 /** What lies behind things: a band at one end, lines and points that come again, a light that begins somewhere, and bars that are filled as far as something is. */
@@ -181,15 +193,16 @@ const GROUNDS = `<style>
   .marks { background: linear-gradient(90deg, #2b1a10 1px, #0000 1px) 0 0 / 25% 100% }
   .light { background: radial-gradient(circle at 20% 30%, #b06c34, #faf3e6 60%) }
   .strip { background: repeating-linear-gradient(45deg, #dca 0 6px, #fff 6px 12px) }
-  progress { appearance: none; width: 100%; height: 72px; border: 2px solid #2b1a10; border-radius: 20px; overflow: hidden }
-  progress::-webkit-progress-bar { background: #dca }
-  progress::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
-</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress max="50" value="31"></progress><progress></progress></main>`
+  progress { width: 100%; height: 72px }
+  .own { appearance: none; border: 2px solid #2b1a10; border-radius: 20px; overflow: hidden }
+  .own::-webkit-progress-bar { background: #dca }
+  .own::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
+</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress></main>`
 
 test('what lies behind things is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
-  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 8, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 10, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
   assert.deepEqual(lost, [])
   const pointsOf = async (html: string, width: number): Promise<Pixels> => {
     const drawn = await draw(eyes, html)
@@ -298,7 +311,7 @@ test('each font of the code for apps is a file that a phone opens, under a name 
   // One came in the form for web pages, one calls itself what is a path out of the folder, and two call themselves the same.
   const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular')]
   const reserved = Buffer.from("Copyright 2021, with Reserved Font Name 'Pretendard'."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
-  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
+  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
   assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
   const made = [...files].filter(([file]) => file.startsWith('fonts/') && !file.endsWith('.txt')), called = made.map(([, data]) => namesIn(openFont(data as Buffer)))
   assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [4, [], []])

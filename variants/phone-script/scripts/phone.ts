@@ -32,6 +32,7 @@ import { typeFor } from '../src/native/code.ts'
 import type { Screen } from '../src/native/screen.ts'
 import { CATALOG } from '../src/native/swift/files.ts'
 import { SCREEN_JSON } from '../src/native/tree.ts'
+import { OTHER_WIDTHS } from '../src/native/widths.ts'
 import { isWords } from '../src/native/words.ts'
 import { openHand } from '../src/studio.ts'
 import { wantedBy } from '../src/wanted.ts'
@@ -44,7 +45,7 @@ const { values, positionals } = parseArgs({
   },
 })
 const stop = (why: string): never => { process.stderr.write(`${why}\n`); process.exit(1) }
-const at = (path: string) => fileURLToPath(new URL(path, import.meta.url)), PHONE = phoneAmong([])!, WIDTHS = [360, PHONE.width, 430], OLDEST = '18.0'
+const at = (path: string) => fileURLToPath(new URL(path, import.meta.url)), PHONE = phoneAmong([])!, WIDTHS = [PHONE.width, ...OTHER_WIDTHS].toSorted((a, b) => a - b), OLDEST = '18.0'
 const TYPES: Readonly<Record<string, string>> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': SVG }
 
 const pagesIn = async (folder: string) => (await readdir(folder)).filter(file => file.endsWith('.html')).map(file => [basename(file, '.html'), join(folder, file)] as const)
@@ -78,7 +79,8 @@ async function startPhone(): Promise<string> {
 // -- A page as an app that shows its screen. --
 
 type Areas = Readonly<Record<string, Area>>
-const areasIn = ({ mark, at: area, kids }: LayoutBox): Areas => Object.assign(mark && area ? { [mark]: area } : {}, ...kids.map(kid => (isWords(kid) ? {} : areasIn(kid))))
+/** Of what is turned a phone tells the room that it takes then, and a page where it lay before, so that is left out. */
+const areasIn = ({ mark, at: area, style, kids }: LayoutBox): Areas => (['transform', 'rotate', 'scale', 'translate'].some(move => style[move] !== undefined) ? {} : Object.assign(mark && area ? { [mark]: area } : {}, ...kids.map(kid => (isWords(kid) ? {} : areasIn(kid)))))
 interface App { readonly name: string; readonly id: string; readonly folder: string; readonly was: Readonly<Record<string, Areas>> }
 
 const out = values.out, made = await mkdtemp(join(tmpdir(), 'design-phone-'))
@@ -97,13 +99,13 @@ const assetsOf = async (page: string): Promise<ReadonlyMap<string, Asset>> => {
 async function build(name: string, page: string, sdk: string): Promise<App | undefined> {
   const html = await readFile(page, 'utf8'), assets = await assetsOf(page), job = { html, lang: 'ko', foundation: undefined, parts: [], assets, frames: [] }, to = join(out, name), folder = join(made, name, 'Design.app'), id = `design.${name}`
   await fetcher.bring(wantedBy([html], new Map()))
+  const layout = await hand.layout(job, PHONE), others: LayoutBox[] = [], was: Record<string, Areas> = { [PHONE.width]: areasIn(layout) }
+  for (const width of OTHER_WIDTHS) { const other = await hand.layout(job, { ...PHONE, width }); others.push(other); was[width] = areasIn(other) }
   const { files, lost } = await nativeOf({
-    name, phone: { frame: PHONE, layout: await hand.layout(job, PHONE), fonts: withCustomFound(fonts, []) }, values: undefined, tells: true,
+    name, phone: { frame: PHONE, layout, others, fonts: withCustomFound(fonts, []) }, values: undefined, tells: true,
     pictures: new Map([...assets.values()].map(({ name: file, type, data }) => [dataUrl(type, data), file])),
     svgs: new Map([...assets.values()].flatMap(one => (one.type === SVG ? [[one.name, handed(one.name, one).data.toString()] as const] : []))),
   })
-  const was: Record<string, Areas> = {}
-  for (const width of WIDTHS) was[width] = areasIn(await hand.layout(job, { ...PHONE, width }))
   await put(join(to, `was.${PHONE.width}.webp`), (await hand.make({ ...job, frames: [PHONE] })).shown[0]!.picture)
   await put(join(to, 'lost.txt'), lost.map(({ in: file, what, outcome, say }) => `${file}: ${what}: ${outcome}. ${say}\n`).join(''))
   const swift: string[] = [at('./phone/check.swift')], { ground } = JSON.parse(String(files.get(SCREEN_JSON))) as Screen
@@ -128,12 +130,17 @@ async function build(name: string, page: string, sdk: string): Promise<App | und
 
 type Stood = readonly [x: number, y: number, w: number, h: number, isLoose: 0 | 1]
 const NEAR = 1, DOWN = 2, WORST = 12, shown = (all: readonly number[]) => all.map(n => n.toFixed(1)).join(' ')
-/** How many boxes have the place across and the size that they have on the page, and which have not. A line of words that is only as wide as its letters is as wide on the page as what is around it, and nobody sees that. */
+/** How far one is from where it stands on the page and from how large it is there. A line of words that is only as wide as its letters is on the page as wide as what is around it, and nobody sees that: its letters begin, end or have their middle at the same place. */
+const offOf = (was: Area, [x, , w, h, isLoose]: Stood): number => {
+  const [left, middle, right] = [was.x - x, was.x + was.w / 2 - x - w / 2, was.x + was.w - x - w].map(Math.abs) as [number, number, number]
+  return Math.max(Math.abs(was.h - h), isLoose ? Math.min(left, middle, right) : Math.max(left, Math.abs(was.w - w)))
+}
+/** How many boxes have the place across and the size that they have on the page, and which have not. */
 function compared(was: App['was'], is: Readonly<Record<string, Readonly<Record<string, Stood>>>>): { readonly line: string; readonly text: string } {
   const widths = Object.entries(is).map(([width, boxes]) => {
-    const pairs = Object.entries(boxes).flatMap(([mark, [x, y, w, h, isLoose]]) => {
-      const area = was[width]?.[mark]
-      return area ? [{ mark, off: Math.max(Math.abs(area.x - x), Math.abs(area.h - h), isLoose ? 0 : Math.abs(area.w - w)), down: Math.abs(area.y - y), text: `${shown([area.x, area.y, area.w, area.h])}  ->  ${shown([x, y, w, h])}` }] : []
+    const pairs = Object.entries(boxes).flatMap(([mark, one]) => {
+      const area = was[width]?.[mark], [x, y, w, h] = one
+      return area ? [{ mark, off: offOf(area, one), down: Math.abs(area.y - y), text: `${shown([area.x, area.y, area.w, area.h])}  ->  ${shown([x, y, w, h])}` }] : []
     })
     const share = (some: readonly unknown[]) => `${Math.round((100 * some.length) / (pairs.length || 1))}%`
     return { width, says: `${share(pairs.filter(({ off }) => off <= NEAR))} of ${pairs.length}, ${share(pairs.filter(({ down }) => down <= DOWN))} down`, far: pairs.filter(({ off }) => off > NEAR).toSorted((a, b) => b.off - a.off).slice(0, WORST) }

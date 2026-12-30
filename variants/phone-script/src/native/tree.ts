@@ -14,10 +14,12 @@ import { type Along, EMPTY, endOf, FILLS, FILLS_FROM_CONTENT, type Free, HUGS, t
 import { acrossOf, alongOf, boundsOf, FLOW, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { tableOf } from './table.ts'
+import { goingWithWidth } from './widths.ts'
 import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Kid, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
 export const SCREEN_JSON = 'screen.json'
-export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt }
+/** `others` is the same page at other widths. */
+export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt; readonly others?: readonly LayoutBox[] }
 
 interface Holder { readonly at: Area; readonly edges: Sides; readonly hung: { readonly z: number; readonly order: number; readonly free: Free }[] }
 
@@ -38,7 +40,7 @@ const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transfor
 const MOST_BALANCED = 6
 const FEW = 3
 
-export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
+export function screenOf(root: LayoutBox, { frame, pictureAt, others = [] }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
   const lost = new Map<string, Loss>(), order = new Map<LayoutBox, number>()
   const count = (box: LayoutBox): void => { order.set(box, order.size); for (const kid of box.kids) if (!isWords(kid)) count(kid) }
   count(root)
@@ -240,8 +242,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
     if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return { ...wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w), down: 'center' } as Inner
     if (isField(box)) return fieldOf(box, missAt(box))
-    if (tag === 'progress' && box.kids.some(kid => !isWords(kid) && kid.attributes['appearance'] !== undefined)) missAt(box)('the progress bar of a browser', 'It is a plain bar in its colours.', 'approximated')
-    else if (isSized(box) && !/^(button|progress)$/.test(tag)) {
+    if (isSized(box) && !/^(button|progress)$/.test(tag)) {
       missAt(box)(tag, 'Its place is here, and nothing shows in it.')
       return attributes['poster'] ? { is: 'picture', picture: pictureAt(attributes['poster']), fit: fitOf(style['object-fit'] ?? 'contain') } : EMPTY
     }
@@ -266,6 +267,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   const look = { ...top.look, ground: top.look.ground.filter(paint => paint.is !== 'colour' || paint.colour !== ground) }
   // What stays on the screen behind the page shows through it, down to its end.
   const hung = hungOf(page), whole = around([root, body].flatMap(({ at }) => (at ? [at] : []))), ends = whole && !hung.under.length ? endOf(top, whole) : undefined
+  for (const { box, what } of goingWithWidth(root, others)) unsay(what, box, `Here it is as on a screen ${frame.width} wide.`, 'approximated')
   for (const [what, { marks, say, outcome }] of unsaid) {
     const all = [...marks], more = all.length - FEW
     lost.set(what, { in: SCREEN_JSON, what: `${all.slice(0, FEW).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${what}`, outcome, say })

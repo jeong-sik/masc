@@ -17,8 +17,8 @@ import { licenceFile } from './fonts.ts'
 import { endingsOf, handed, SVG } from './pictures.ts'
 
 export const SWIFT = 'swift/', REACT_NATIVE = 'react-native/'
-/** The page as it came out on a phone, and where its fonts are found. */
-export interface Phone { readonly frame: Frame; readonly layout: LayoutBox; readonly fonts: Finder }
+/** The page as it came out on a phone and on narrower and wider ones, and where its fonts are found. */
+export interface Phone { readonly frame: Frame; readonly layout: LayoutBox; readonly others: readonly LayoutBox[]; readonly fonts: Finder }
 
 /** Most phones are about so wide, and none is wider, in CSS px. */
 const USUAL: Frame = { width: 390, height: 844, fixed: false, dark: false }, WIDEST = 480
@@ -72,7 +72,7 @@ interface Given {
 }
 /** `asks` are the fonts and the pictures that the code for iOS needs. */
 export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly lost: readonly Loss[] }
-export async function nativeOf({ name, phone: { frame, layout, fonts }, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
+export async function nativeOf({ name, phone: { frame, layout, others, fonts }, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt = (address: string): string | undefined => {
     const before = known.get(address), [, type, how = '', text = ''] = INLINE.exec(address) ?? []
@@ -87,7 +87,7 @@ export async function nativeOf({ name, phone: { frame, layout, fonts }, values, 
     known.set(address, file)
     return file
   }
-  const { screen: read, lost } = screenOf(layout, { frame, pictureAt }), { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
+  const { screen: read, lost } = screenOf(layout, { frame, pictureAt, others }), { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
   const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given)
   files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`)
   for (const [file, data] of swift.files) files.set(`${SWIFT}${file}`, data)

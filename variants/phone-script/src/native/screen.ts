@@ -164,7 +164,7 @@ export type Words = Placed & {
 export type Picture = Placed & { readonly is: 'picture'; readonly picture: string | undefined; readonly fit: Fit }
 export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
 export type FieldKind = 'text' | 'long text' | 'choice' | 'check' | 'one of' | 'range' | 'other'
-export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly on: boolean; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number] }
+export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly hintInk: Hex; readonly on: boolean; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number] }
 export type Node = Stack | Grid | Words | Picture | Drawing | Field
 
 export interface Screen {

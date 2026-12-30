@@ -397,13 +397,15 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
 
   const prevSelectedKeyRef = useRef<string | number | null | undefined>(props.selectedKey)
   useLayoutEffect(() => {
-    if (props.selectedKey !== prevSelectedKeyRef.current) {
+    const prev = prevSelectedKeyRef.current
+    if (props.selectedKey !== prev) {
       prevSelectedKeyRef.current = props.selectedKey
       if (props.selectedKey !== undefined && props.selectedKey !== null && selectedIndex >= 0) {
+        if (scrollParent && prev == null && selectedIndex === 0 && getScrollOffset() === 0) return
         scrollToIndex(selectedIndex, { align: 'auto' })
       }
     }
-  }, [props.selectedKey, selectedIndex, scrollToIndex])
+  }, [props.selectedKey, selectedIndex, scrollParent, getScrollOffset, scrollToIndex])
 
   const list = scrollRef.current
   const ownerDocument = list?.ownerDocument

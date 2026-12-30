@@ -734,7 +734,7 @@
   }
 }
 
-.qpeek-head > div {
+.qpeek-head > div:not(.qpeek-actions) {
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -762,7 +762,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 
 /* A phone's drawer is a fullscreen sheet below the top safe area, whatever width a wider

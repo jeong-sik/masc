@@ -1220,7 +1220,8 @@ export function formatInboxPendingCount(count: number, unchecked: boolean): stri
 
 export function formatInboxBadge(pending: number, unchecked: boolean): string | null {
   if (pending > 0) {
-    return unchecked ? `${pending}?` : String(pending)
+    const count = pending > 99 ? '99+' : String(pending)
+    return unchecked ? `${count}?` : count
   }
   return unchecked ? '?' : null
 }

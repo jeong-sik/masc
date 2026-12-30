@@ -38,8 +38,10 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
 /** masc, as far as this window sees it. [now] is read again at each request. */
-function server({ state = { state: 'ready', editor: EDITOR }, being_edited = true, saves = [] as unknown[] } = {}) {
-  const now = { being_edited, saves }
+function server({
+  state = { state: 'ready', editor: EDITOR }, being_edited = true, closings = 0, saves = [] as unknown[],
+} = {}) {
+  const now = { being_edited, closings, saves }
   const fetchImpl = vi.fn<typeof fetch>(async (input) => {
     const { pathname } = new URL(String(input), 'http://localhost')
     if (pathname.endsWith('/office-editor')) return json(state)
@@ -75,6 +77,15 @@ async function edited(fetchImpl: typeof fetch, publishEdited?: PublishEditedCopy
   return onClose
 }
 const close = () => fireEvent.click(screen.getByTestId('excel-editor-close-btn'))
+/** The frame goes once masc has said how often the editor closed before. */
+async function closeForGood() {
+  close()
+  await waitFor(() => expect(screen.queryByTestId('excel-editor-frame')).toBeNull())
+}
+/** The editor's server tells masc that nobody is there any more. */
+function hearItClose(now: { being_edited: boolean; closings: number; saves: unknown[] }, ...saves: unknown[]) {
+  Object.assign(now, { being_edited: false, closings: now.closings + 1, saves: [...now.saves, ...saves] })
+}
 
 beforeEach(() => { authSession.value = makeSignedInSession({ role: 'worker' }) })
 afterEach(() => {
@@ -112,13 +123,11 @@ describe('<ExcelEditorModal>', () => {
       const masc = server({ saves: [saved('b'.repeat(64), true)] })
       const publish = vi.fn<PublishEditedCopy>(async () => {})
       const onClose = await edited(masc.fetchImpl, publish)
-      close()
-      expect(screen.queryByTestId('excel-editor-frame')).toBeNull()
+      await closeForGood()
       await screen.findByTestId('excel-editor-saved')
       expect(publish).not.toHaveBeenCalled()
 
-      masc.now.being_edited = false
-      masc.now.saves = [...masc.now.saves, saved('c'.repeat(64), false, START + 9)]
+      hearItClose(masc.now, saved('c'.repeat(64), false, START + 9))
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect(publish).toHaveBeenCalledOnce()
       expect(publish.mock.calls[0]![0].sha256).toBe('c'.repeat(64))
@@ -133,7 +142,7 @@ describe('<ExcelEditorModal>', () => {
   it('stays open while the editor has lost its connection', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      const masc = server({ being_edited: false, saves: [saved('b'.repeat(64), false)] })
+      const masc = server({ being_edited: false, closings: 1, saves: [saved('b'.repeat(64), false)] })
       const publish = vi.fn<PublishEditedCopy>(async () => {})
       const onClose = await edited(masc.fetchImpl, publish)
       await screen.findByTestId('excel-editor-saved')
@@ -146,37 +155,99 @@ describe('<ExcelEditorModal>', () => {
     }
   })
 
+  it('waits for one more closing when the connection was lost before the last change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server({ being_edited: false, closings: 1, saves: [saved('b'.repeat(64), false)] })
+      const publish = vi.fn<PublishEditedCopy>(async () => {})
+      const onClose = await edited(masc.fetchImpl, publish)
+      await closeForGood()
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(publish).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+
+      hearItClose(masc.now, saved('c'.repeat(64), false, START + 9))
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(publish).toHaveBeenCalledOnce()
+      expect(publish.mock.calls[0]![0].sha256).toBe('c'.repeat(64))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('posts the copy it has when only the same content failed to save again', async () => {
-    const publish = vi.fn<PublishEditedCopy>(async () => {})
-    const saves = [saved('b'.repeat(64), true), failed(START)]
-    await edited(server({ being_edited: false, saves }).fetchImpl, publish)
-    close()
-    await waitFor(() => expect(publish).toHaveBeenCalledOnce())
-    expect(publish.mock.calls[0]![0].sha256).toBe('b'.repeat(64))
-    expect(screen.queryByTestId('excel-editor-save-error')).toBeNull()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server({ saves: [saved('b'.repeat(64), true)] })
+      const publish = vi.fn<PublishEditedCopy>(async () => {})
+      await edited(masc.fetchImpl, publish)
+      await closeForGood()
+      hearItClose(masc.now, failed(START))
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(publish).toHaveBeenCalledOnce()
+      expect(publish.mock.calls[0]![0].sha256).toBe('b'.repeat(64))
+      expect(screen.queryByTestId('excel-editor-save-error')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('goes away when the edit ended without a copy', async () => {
-    const onClose = await edited(server({ being_edited: false }).fetchImpl)
-    expect(onClose).not.toHaveBeenCalled()
-    close()
-    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server()
+      const onClose = await edited(masc.fetchImpl)
+      await closeForGood()
+      expect(onClose).not.toHaveBeenCalled()
+      hearItClose(masc.now)
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(onClose).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says that a file takes long and still opens it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      open(server().fetchImpl)
+      await screen.findByTestId('excel-editor-frame')
+      say('waiting')
+      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      screen.getByRole('button', { name: '다시 시도' })
+      say('ready')
+      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
+      expect(screen.queryByTestId('excel-editor-error')).toBeNull()
+      screen.getByTestId('excel-editor-frame')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows what the editor complains of and keeps the file open', async () => {
+    await edited(server().fetchImpl)
+    say('error', { errorCode: -8, errorDescription: 'The document security token has expired.' })
+    expect(screen.getByTestId('excel-editor-trouble').textContent).toContain('token has expired')
+    screen.getByTestId('excel-editor-frame')
   })
 
   it('keeps an older copy off the post while the closing save has failed, and posts the one sent again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      const masc = server({ being_edited: false, saves: [saved('b'.repeat(64), true), failed(START + 9)] })
+      const masc = server({ saves: [saved('b'.repeat(64), true)] })
       const publish = vi.fn<PublishEditedCopy>(async () => {})
       const onClose = await edited(masc.fetchImpl, publish)
-      close()
+      await closeForGood()
+      hearItClose(masc.now, failed(START + 9))
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect((await screen.findByTestId('excel-editor-save-error')).textContent)
         .toContain('the editor answered 500 for the saved file')
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect(publish).not.toHaveBeenCalled()
       expect(onClose).not.toHaveBeenCalled()
 
-      masc.now.saves = [...masc.now.saves, saved('c'.repeat(64), false, START + 9)]
+      hearItClose(masc.now, saved('c'.repeat(64), false, START + 9))
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect(publish).toHaveBeenCalledOnce()
       expect(publish.mock.calls[0]![0].sha256).toBe('c'.repeat(64))
@@ -213,6 +284,27 @@ describe('<ExcelEditButton>', () => {
     const button = await screen.findByTestId<HTMLButtonElement>('dpv-edit-excel-btn')
     expect(button.disabled).toBe(true)
     expect(button.title).toContain('MASC_OFFICE_EDITOR_SECRET')
+  })
+
+  it('asks again when masc did not answer, and shows no button until it does', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server()
+      let down = true
+      const fetchImpl = vi.fn<typeof fetch>(async (...asked) => {
+        if (down) throw new TypeError('Failed to fetch')
+        return masc.fetchImpl(...asked)
+      })
+      render(html`<${ExcelEditButton} attachment=${workbook()} fetchImpl=${fetchImpl} />`)
+      await waitFor(() => expect(fetchImpl).toHaveBeenCalled())
+      await act(async () => {})
+      expect(screen.queryByTestId('dpv-edit-excel-btn')).toBeNull()
+      down = false
+      await act(() => vi.advanceTimersByTimeAsync(30_000))
+      expect(screen.getByTestId<HTMLButtonElement>('dpv-edit-excel-btn').disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens the editing window', async () => {

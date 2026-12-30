@@ -51,6 +51,7 @@ function decodeEdit(raw: unknown): OfficeEdit {
 
 const NewsSchema = Schema.Struct({
   being_edited: Schema.Boolean,
+  closings: Schema.NonNegativeInt,
   saves: Schema.Array(Schema.Struct({
     edited_at: Schema.Finite,
     still_open: Schema.Boolean,
@@ -75,14 +76,17 @@ export interface OfficeSave {
 export interface OfficeEditNews {
   /** False while a lost connection is away too, so it is no end by itself. */
   readonly beingEdited: boolean
+  /** How often masc heard the editor close, a lost connection included. */
+  readonly closings: number
   /** The newest content last. */
   readonly saves: readonly OfficeSave[]
 }
 
 function decodeNews(raw: unknown): OfficeEditNews {
-  const { being_edited: beingEdited, saves } = Schema.decodeUnknownSync(NewsSchema)(raw)
+  const { being_edited: beingEdited, closings, saves } = Schema.decodeUnknownSync(NewsSchema)(raw)
   return {
     beingEdited,
+    closings,
     saves: saves.map((save): OfficeSave => {
       const editedAt = save.edited_at
       if (save.failed !== undefined) return { editedAt, outcome: { kind: 'failed', detail: save.failed } }

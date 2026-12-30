@@ -87,7 +87,7 @@ let ok = function
   | Error detail -> Alcotest.fail detail
 ;;
 
-let shown ({ being_edited; saves } : Saves.t) =
+let shown ({ being_edited; closings; saves } : Saves.t) =
   let save ({ edited_at; still_open; outcome } : Saves.save) =
     Printf.sprintf
       "%s of %.0f%s"
@@ -98,7 +98,8 @@ let shown ({ being_edited; saves } : Saves.t) =
       edited_at
       (if still_open then "" else " from closing")
   in
-  (if being_edited then "being edited" else "closed") :: List.map save saves
+  (if being_edited then "being edited" else Printf.sprintf "closed %d times" closings)
+  :: List.map save saves
 ;;
 
 let recorded ~base_path ~edit = shown (ok (Saves.read ~base_path ~edit))
@@ -111,17 +112,17 @@ let after events =
     List.iter
       (fun (heard_at, event) -> ok (Saves.append ~base_path ~edit ~heard_at event))
       events;
-    same "another edit has its own" [ "closed" ] (recorded ~base_path ~edit:{ edit with key = "key-2" });
+    same "another edit has its own" [ "closed 0 times" ] (recorded ~base_path ~edit:{ edit with key = "key-2" });
     recorded ~base_path ~edit)
 ;;
 
 let file ?(still_open = true) edited_at outcome = Saves.File { edited_at; still_open; outcome }
 
 let the_newest_save_is_the_one_edited_last () =
-  same "nothing heard yet" [ "closed" ] (after []);
+  same "nothing heard yet" [ "closed 0 times" ] (after []);
   same
     "the closing file arrived before a larger one saved earlier"
-    [ "closed"; "a copy of 5"; "a copy of 9 from closing" ]
+    [ "closed 1 times"; "a copy of 5"; "a copy of 9 from closing" ]
     (after [ 1., Saves.Opened; 4., file ~still_open:false 9. copy; 3., file 5. copy ]);
   same
     "saving again after a failure changes nothing in the file"
@@ -137,7 +138,16 @@ let an_edit_opens_again () =
   same
     "it opened again while masc fetched the closing file"
     [ "being edited"; "a copy of 5 from closing" ]
-    (after [ 1., Saves.Opened; 7., Saves.Opened; 6., file ~still_open:false 5. copy ])
+    (after [ 1., Saves.Opened; 7., Saves.Opened; 6., file ~still_open:false 5. copy ]);
+  same
+    "it closed for good after it had come back"
+    [ "closed 2 times"; "a copy of 5 from closing"; "a copy of 9 from closing" ]
+    (after
+       [ 1., Saves.Opened
+       ; 6., file ~still_open:false 5. copy
+       ; 7., Saves.Opened
+       ; 10., file ~still_open:false 9. copy
+       ])
 ;;
 
 (* A workbook as small as the attachment store takes, told apart by [note]. *)
@@ -356,7 +366,7 @@ let a_save_becomes_a_new_attachment env () =
 let a_save_of_the_original_is_no_copy env () =
   with_edit env (200, original) (fun ~base_path ~store:_ ~edit ~ticket ~table ->
     Alcotest.(check int) "heard" 200 (report_a_save ~table ~ticket ~editing:edit 2);
-    same "no copy" [ "closed"; "the original of 60 from closing" ] (recorded ~base_path ~edit))
+    same "no copy" [ "closed 1 times"; "the original of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
 
 let a_file_opens_when_its_copy_has_no_new_readers env () =
@@ -405,7 +415,7 @@ let a_file_that_did_not_come_is_asked_for_again env () =
       503
       (report_a_save ~table ~ticket ~editing:edit 2);
     Alcotest.(check bool) "the mock editor received the download" true (!requests > 0);
-    same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+    same "on record" [ "closed 1 times"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
 
 (* What the editor's server sends when a connection is lost and comes back
@@ -420,7 +430,7 @@ let an_edit_goes_on_after_a_lost_connection env () =
         (report_a_save ~table ~ticket ~editing:edit status)
     in
     List.iter report [ 1; 4 ];
-    same "nobody is there" [ "closed" ] (recorded ~base_path ~edit);
+    same "nobody is there" [ "closed 1 times" ] (recorded ~base_path ~edit);
     List.iter report [ 1; 7; 6 ];
     same
       "back, and saved at the second try"

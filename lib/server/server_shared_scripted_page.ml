@@ -30,8 +30,8 @@ let policy ~nonce frame =
 (* The dashboard says the same beside its button (artifact-scripted-page.ts). *)
 let controls frame =
   Printf.sprintf
-    {|<header><p>이 페이지의 스크립트를 실행합니다. 브라우저에 따라 페이지 내용, 여기에 입력한 글, IP 주소가 밖으로 전송될 수 있습니다.</p><button data-frame="%s" hidden>움직이기</button></header>
-<p role="alert" hidden>페이지를 움직이지 못했습니다. 다시 눌러 주세요.</p>|}
+    {|<header><p>이 페이지의 스크립트를 실행합니다. 브라우저에 따라 페이지 내용, 여기에 입력한 글, IP 주소가 밖으로 전송될 수 있습니다.</p><button data-fill hidden>전체 화면</button><button data-frame="%s" hidden>움직이기</button></header>
+<p role="alert" hidden></p>|}
     (escaped frame)
 ;;
 

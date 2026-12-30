@@ -1917,7 +1917,8 @@ See the [Slack](../skills/slack-keeper/SKILL.md) and
 
 Ask a Keeper to publish a report when you want to reopen it outside the
 conversation. `keeper_artifact_publish` accepts `title`, `summary`, `format`
-(`markdown` or `html`) and the complete `content`. A page that a tool already
+(`markdown`, `html`, or `html_with_scripts` for a page that the reader operates) and
+the complete `content`. A page that a tool already
 stored is named by its sha256 as `artifact` instead of `content`, so the Keeper
 does not write it out again. Optional `task_id` and
 `goal_id` link it to the work. The running Keeper supplies the author identity.
@@ -1937,13 +1938,16 @@ PPTX, XLSX, Markdown or HTML; see
 
 The reader never runs the scripts of an `html` artifact. One stored as
 `html_with_scripts` also opens still, and runs only after you press **움직이기**;
-**멈추기** takes it away again. It runs in a frame that has no sign-in session and
+**멈추기** takes it away again. **전체 화면** fills the screen with the running page,
+and Esc brings the reader back; a browser that does not support it shows no such
+button. The page cannot take the screen by itself.
+It runs in a frame that has no sign-in session and
 cannot reach the dashboard. The notice beside the button says what may still leave
 your browser. In Firefox, and probably Safari, a page that never stops computing also
 holds up the tab around it: close the tab, and the page opens still next time.
-A shared link opens the same way, with the same button, for a reader who is not
+A shared link opens the same way, with the same buttons, for a reader who is not
 signed in. Stopping the share refuses new visits; a tab that is already open keeps
-the page and its button. The downloaded file has the scripts turned off, and the page
+the page and its buttons. The downloaded file has the scripts turned off, and the page
 is not exported as HTML.
 
 To revise a report, supply its `id` and latest `expected_revision` together with

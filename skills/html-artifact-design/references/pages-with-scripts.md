@@ -18,6 +18,7 @@ PDF, 한글, Word 로 내보낼 때와 내려받은 파일에서는 스크립트
 | `<canvas>`, WebGL, `<svg>`, `requestAnimationFrame` | `Worker`, WebAssembly, `eval`, `new Function` |
 | `data:` 로 담은 그림, 글꼴, 소리 | `localStorage`, `sessionStorage`, 쿠키. 읽기만 해도 오류가 나서 그 줄에서 스크립트가 멈춘다 |
 | 단추, 슬라이더, 입력 칸 | 폼 제출, 새 창, 내려받기, `alert` |
+| 틀을 가득 채우는 화면. 읽는 사람은 「움직이기」 옆의 「전체 화면」으로 모니터까지 채운다 | 페이지가 부르는 `requestFullscreen` |
 
 **밖으로 나가는 길이 모두 막힌 것은 아니다.** Firefox, Safari, 152 보다 낮은 Chromium 에서는 스크립트가 WebRTC 로 밖에 연결할 수 있다. 페이지 내용, 읽는 사람이 입력한 글, IP 주소가 그 길로 나갈 수 있어서 「움직이기」 옆에도 그렇게 적혀 있다. 그래서 이 형식에는 다음을 넣지 않는다.
 

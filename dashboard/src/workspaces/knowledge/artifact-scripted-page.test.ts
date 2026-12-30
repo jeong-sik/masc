@@ -35,7 +35,23 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  Reflect.deleteProperty(document, 'fullscreenEnabled')
+  Reflect.deleteProperty(HTMLIFrameElement.prototype, 'requestFullscreen')
 })
+
+/** jsdom has no full screen. */
+function screenThatAnswers(answer: () => Promise<void>) {
+  const asked: Element[] = []
+  Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+  Object.defineProperty(HTMLIFrameElement.prototype, 'requestFullscreen', {
+    configurable: true,
+    value(this: HTMLIFrameElement) {
+      asked.push(this)
+      return answer()
+    },
+  })
+  return asked
+}
 
 it('says what may leave the browser before the page can be started', () => {
   mount()
@@ -78,4 +94,35 @@ it('shows the still page again when the frame does not answer', () => {
   fireEvent.click(screen.getByRole('button', { name: '움직이기' }))
   expect(screen.queryByRole('alert')).toBeNull()
   expect(frame()).not.toBeNull()
+})
+
+it('fills the screen with the running page, which then takes the keys', () => {
+  const asked = screenThatAnswers(() => Promise.resolve())
+  mount()
+  expect(screen.queryByRole('button', { name: '전체 화면' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '움직이기' }))
+  fireEvent.click(screen.getByRole('button', { name: '전체 화면' }))
+  expect(asked).toEqual([frame()])
+  expect(document.activeElement).toBe(frame())
+  expect(frame()!.allow).toBe('')
+
+  fireEvent.click(screen.getByRole('button', { name: '멈추기' }))
+  expect(screen.queryByRole('button', { name: '전체 화면' })).toBeNull()
+})
+
+it('keeps the page running when the browser refuses the screen', async () => {
+  screenThatAnswers(() => Promise.reject(new TypeError('refused')))
+  mount()
+  fireEvent.click(screen.getByRole('button', { name: '움직이기' }))
+  const running = frame()
+  fireEvent.click(screen.getByRole('button', { name: '전체 화면' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('전체 화면')
+  expect(frame()).toBe(running)
+})
+
+it('offers no full screen where the browser has none', () => {
+  mount()
+  fireEvent.click(screen.getByRole('button', { name: '움직이기' }))
+  expect(frame()).not.toBeNull()
+  expect(screen.queryByRole('button', { name: '전체 화면' })).toBeNull()
 })

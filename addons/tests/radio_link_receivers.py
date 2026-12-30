@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from contextlib import ExitStack
 from difflib import SequenceMatcher
 from itertools import pairwise
 from math import ceil
@@ -16,6 +17,7 @@ from tempfile import TemporaryDirectory
 
 ANALYSIS = ("nice", "-n", "10") if shutil.which("nice") else ()
 INTERRUPTED = ("interrupted", "srt-interrupted")
+SRT = ("srt", "srt-interrupted")
 
 
 def fingerprints(path: Path, *, audio_only: bool = False) -> tuple[list[str], list[str]]:
@@ -182,11 +184,26 @@ def check_receiver_files(folder: Path, fps: int) -> None:
             assert "error" in repacked and "video" not in repacked, repacked
 
 
-async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
-    srt = name in ("srt", "srt-interrupted")
-    with socket.socket(type=socket.SOCK_DGRAM if srt else socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+def listener_ports(radio: int, names: tuple[str, ...]) -> dict[str, int]:
+    # UDP can pick the station's TCP port. The relay rejects that number
+    # for both transports. Hold every selection until the whole group has
+    # a port, including the rejected socket while asking for another one.
+    with ExitStack() as sockets:
+        def bind(kind: socket.SocketKind) -> int:
+            sock = sockets.enter_context(socket.socket(type=kind))
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+        ports = {}
+        for name in names:
+            kind = socket.SOCK_DGRAM if name in SRT else socket.SOCK_STREAM
+            port = bind(kind)
+            ports[name] = bind(kind) if port == radio else port
+        return ports
+
+
+async def receive(script: Path, radio: int, folder: Path, name: str, port: int) -> dict:
+    srt = name in SRT
     if srt:
         source = ["-i", f"srt://127.0.0.1:{port}?mode=listener&latency=200000&listen_timeout=12000000"]
     else:
@@ -232,7 +249,8 @@ async def receive(script: Path, radio: int, folder: Path, name: str) -> dict:
 async def exercise(script: Path, port: int, folder: Path) -> list[dict]:
     async with asyncio.TaskGroup() as group:
         names = ("srt", "rtmp", "rtmp-slow", *INTERRUPTED)
-        jobs = [group.create_task(receive(script, port, folder, name)) for name in names]
+        targets = listener_ports(port, names)
+        jobs = [group.create_task(receive(script, port, folder, name, targets[name])) for name in names]
     # The other channel has no live studio. The operator must still be
     # able to reuse the requested path after correcting the channel.
     absent = folder / "inactive-channel"

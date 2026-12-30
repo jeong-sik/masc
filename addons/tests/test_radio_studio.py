@@ -12,7 +12,7 @@ import sys
 import unittest
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -20,6 +20,7 @@ import test_radio_receiver_version as receiver
 from aiohttp import ClientWebSocketResponse, WSMsgType, WSServerHandshakeError
 from media_vault import MediaVault
 from models import SegmentKind, TrackSource
+from radio_link_receivers import listener_ports
 from station_breaks import Rotation, StationBreaks, StationClip
 from studio_hls import CUT_WAIT, Simulcast, State
 from studio_output import Output, Permit
@@ -50,6 +51,29 @@ SECOND = b"\xff\xd8\xffsecond\xff\xd9"
 
 
 class RelayEnd(unittest.IsolatedAsyncioTestCase):
+    def test_the_srt_receiver_never_reuses_the_station_port(self) -> None:
+        # Force the OS choice that stopped a live comparison before SRT
+        # could start. The TCP station and UDP receiver can share a number.
+        ports = iter([60851, 60991, 60992])
+        active: set[int] = set()
+
+        def opened(**options: object) -> MagicMock:
+            self.assertEqual(options["type"], socket.SOCK_DGRAM)
+            port = next(ports)
+            if port != 60851:
+                self.assertIn(60851, active)
+            sock = MagicMock()
+            sock.__enter__.return_value = sock
+            sock.__exit__.side_effect = lambda *_: active.remove(port)
+            sock.getsockname.return_value = ("127.0.0.1", port)
+            active.add(port)
+            return sock
+
+        with patch("radio_link_receivers.socket.socket", new=opened):
+            result = listener_ports(60851, ("srt", "srt-interrupted"))
+        self.assertEqual(result, {"srt": 60991, "srt-interrupted": 60992})
+        self.assertFalse(active)
+
     async def test_forwarding_bytes_requires_an_ordered_close_for_this_channel(self) -> None:
         script = Path(__file__).resolve().parents[2] / "scripts" / "radio-aircheck.py"
         finish = runpy.run_path(str(script))["finish_rtmp"]

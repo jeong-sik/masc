@@ -5,6 +5,7 @@
 type outcome =
   | Saved of Agent_core_sha256.t  (** The new attachment. *)
   | Failed of string  (** Why no attachment was made. *)
+  | Unchanged  (** The editor closed with nothing left to save. *)
 
 type row =
   { at : float
@@ -17,7 +18,8 @@ type row =
 val append : base_path:string -> edit:Office_editor.edit -> row -> (unit, string) result
 
 val read : base_path:string -> edit:Office_editor.edit -> (row list, string) result
-(** Oldest first, and none while the edit has saved nothing. *)
+(** Oldest first. The edit is over at the first row that is not
+    [still_open]. *)
 
 val row_to_json : row -> Yojson.Safe.t
 

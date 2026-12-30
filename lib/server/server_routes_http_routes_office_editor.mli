@@ -7,7 +7,9 @@
       read the attachment): starts an edit of that [.xlsx] and returns its
       [ticket], the [editor] and the signed [configuration] to open it with.
     - [GET /api/v1/office-editor/saves/<ticket>] ([CanReadState]): what the edit
-      saved so far, oldest first ({!Office_edit_saves}).
+      saved so far, oldest first, as
+      [{ "saves": [{ "row": <Office_edit_saves.row>, "attachment": <the new
+      attachment, or null> }] }].
     - [GET /api/v1/office-editor/documents/<ticket>]: the workbook, for the
       editor's server alone.
     - [POST /api/v1/office-editor/saves/<ticket>]: what the editor's server says

@@ -1,6 +1,6 @@
-module Routes = Masc.Server_routes_http_routes_office_editor
+module Routes = Server_routes_http_routes_office_editor
 module Saves = Masc.Office_edit_saves
-module Ingress = Masc.Server_http_ingress
+module Ingress = Server_http_ingress
 module Setting = Office_editor_setting
 
 let edit : Office_editor.edit =
@@ -105,12 +105,14 @@ let saves_are_kept_in_order () =
     in
     let first = row 1. (Saves.Failed "the editor answered 500 for the saved file") in
     let second = row 2. (Saves.Saved (Agent_core_sha256.digest_string "the edited workbook")) in
+    let last = { (row 3. Saves.Unchanged) with still_open = false } in
     same "nothing saved yet" [] (rows edit);
     ok (Saves.append ~base_path ~edit first);
     ok (Saves.append ~base_path ~edit second);
+    ok (Saves.append ~base_path ~edit last);
     same
-      "a failure stays, and the save after it"
-      (List.map (fun row -> Yojson.Safe.to_string (Saves.row_to_json row)) [ first; second ])
+      "a failure, the save after it, and the end"
+      (List.map (fun row -> Yojson.Safe.to_string (Saves.row_to_json row)) [ first; second; last ])
       (rows edit);
     same "another edit has its own" [] (rows { edit with key = "key-2" }))
 ;;

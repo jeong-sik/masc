@@ -1,6 +1,7 @@
 type outcome =
   | Saved of Agent_core_sha256.t
   | Failed of string
+  | Unchanged
 
 type row =
   { at : float
@@ -23,6 +24,7 @@ let row_to_json row =
     match row.outcome with
     | Saved attachment -> "saved", `String (Agent_core_sha256.to_hex attachment)
     | Failed detail -> "failed", `String detail
+    | Unchanged -> "unchanged", `Bool true
   in
   `Assoc
     [ "at", `Float row.at
@@ -48,10 +50,13 @@ let row_of_json json =
   let* editor_name = Json_decode_fields.required_string_field json "editor_name" in
   let* still_open = Json_decode_fields.required_bool_field json "still_open" in
   let* outcome =
-    match Json_decode_fields.member "saved" json, Json_decode_fields.member "failed" json with
-    | `String _, `Null -> Result.map (fun digest -> Saved digest) (digest_field json "saved")
-    | `Null, `String detail -> Ok (Failed detail)
-    | _, _ -> Error "a row is either saved or failed"
+    let field name = Json_decode_fields.member name json in
+    match field "saved", field "failed", field "unchanged" with
+    | `String _, `Null, `Null ->
+      Result.map (fun digest -> Saved digest) (digest_field json "saved")
+    | `Null, `String detail, `Null -> Ok (Failed detail)
+    | `Null, `Null, `Bool true -> Ok Unchanged
+    | _, _, _ -> Error "a row is one of saved, failed and unchanged"
   in
   Ok { at; document; editor_name; still_open; outcome }
 ;;

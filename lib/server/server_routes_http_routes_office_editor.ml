@@ -176,6 +176,30 @@ let serve_document request reqd =
               reqd))
 ;;
 
+(* Each row with the attachment it made, to show and to post. *)
+let described_saves ~base_path edit =
+  let open Result.Syntax in
+  let* rows = Office_edit_saves.read ~base_path ~edit in
+  let store = Attachment_store.create ~base_path in
+  let attachment (row : Office_edit_saves.row) =
+    match row.outcome with
+    | Office_edit_saves.Failed _ | Office_edit_saves.Unchanged -> Ok `Null
+    | Office_edit_saves.Saved sha256 ->
+      Attachment_store.get_meta_by_sha256 store ~sha256
+      |> Result.map (Option.fold ~none:`Null ~some:Attachment_store.meta_to_wire_json)
+      |> Result.map_error Attachment_store.get_error_to_string
+  in
+  let rec described done_ = function
+    | [] -> Ok (List.rev done_)
+    | row :: rest ->
+      let* attachment = attachment row in
+      described
+        (`Assoc [ "row", Office_edit_saves.row_to_json row; "attachment", attachment ] :: done_)
+        rest
+  in
+  described [] rows
+;;
+
 let list_saves state request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   (* A dashboard's GET may name its workspace in the query. *)
@@ -189,19 +213,21 @@ let list_saves state request reqd =
       | Error refusal -> not_admitted request reqd refusal
       | Ok edit ->
         (match
-           Systhread_host.run ~label:__FUNCTION__ (fun () -> Office_edit_saves.read ~base_path ~edit)
+           Systhread_host.run ~label:__FUNCTION__ (fun () -> described_saves ~base_path edit)
          with
          | Error detail ->
            Log.Server.error "the saves of an edit were not read: %s" detail;
            refuse request reqd `Service_unavailable "the saves of this edit could not be read"
-         | Ok rows ->
-           answer
-             request
-             reqd
-             (`Assoc [ "saves", `List (List.map Office_edit_saves.row_to_json rows) ])))
+         | Ok saves -> answer request reqd (`Assoc [ "saves", `List saves ])))
 ;;
 
 let http_ok = 200
+
+(* Beside the original in a list of files, the copy is told by its name. *)
+let edited_title title =
+  let extension = Filename.extension title in
+  Filename.remove_extension title ^ "-edited" ^ extension
+;;
 
 (* The saved file, as a new attachment. *)
 let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
@@ -222,7 +248,7 @@ let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
        Systhread_host.run ~label:__FUNCTION__ (fun () ->
          Attachment_store.put
            ~declared_mime:(Document_format.wire_mime Document_format.Xlsx)
-           ~filename:edit.title
+           ~filename:(edited_title edit.title)
            ~origin:Attachment_store.User_upload
            ~created_by:edit.editor_name
            ~retention:Attachment_store.Durable
@@ -252,11 +278,12 @@ let record request reqd ~base_path ~still_open (edit : Office_editor.edit) outco
         Office_edit_saves.append ~base_path ~edit row)
     , outcome )
   with
-  | Ok (), Office_edit_saves.Saved _ -> heard request reqd
+  | Ok (), (Office_edit_saves.Saved _ | Office_edit_saves.Unchanged) -> heard request reqd
   | Ok (), Office_edit_saves.Failed detail ->
     Log.Server.error "an edited workbook was not saved: %s" detail;
     not_heard request reqd
-  | Error detail, (Office_edit_saves.Saved _ | Office_edit_saves.Failed _) ->
+  | ( Error detail
+    , (Office_edit_saves.Saved _ | Office_edit_saves.Failed _ | Office_edit_saves.Unchanged) ) ->
     Log.Server.error "a save of an edited workbook was not recorded: %s" detail;
     not_heard request reqd
 ;;
@@ -269,8 +296,9 @@ let hear_news request reqd =
     (fun { secret; editor; masc = _ } ~base_path ~ticket ->
        match Office_editor.news ~secret ~editor ~authorization:(authorization request) ~ticket with
        | Error refusal -> not_admitted request reqd refusal
-       | Ok (_, (Office_editor.Being_edited | Office_editor.Closed_unchanged)) ->
-         heard request reqd
+       | Ok (_, Office_editor.Being_edited) -> heard request reqd
+       | Ok (edit, Office_editor.Closed_unchanged) ->
+         record request reqd ~base_path ~still_open:false edit Office_edit_saves.Unchanged
        | Ok (edit, Office_editor.Not_saved { still_open }) ->
          record
            request

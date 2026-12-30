@@ -1334,8 +1334,10 @@ let inventory_blocking ~label work =
 
 type tool_request_removal = { removed_digests : string list; not_removed : string list }
 
+let tool_request_removals_directory = "tool-request-removals"
+
 let tool_request_removal_path ~scope =
-  Filename.concat "tool-request-removals" (Agent_core_sha256.hex scope ^ ".json")
+  Filename.concat tool_request_removals_directory (Agent_core_sha256.hex scope ^ ".json")
 
 let removal_to_json groups =
   `List (List.map (fun group ->

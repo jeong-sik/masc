@@ -118,6 +118,7 @@ val bindings_directory : string
 val actions_directory : string
 val exact_requests_directory : string
 val tool_request_owners_directory : string
+val tool_request_removals_directory : string
 val tool_request_bodies_directory : string
 (** The directories below {!root} that hold binding, action receipt, Exact
     request and original tool request records, and the request bodies those

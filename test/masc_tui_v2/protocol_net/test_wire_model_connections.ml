@@ -311,7 +311,7 @@ let test_a_login_is_looked_up () =
   Alcotest.(check string) "by its name" "/api/v1/setup/host-accounts/login/l1"
     (Wire_model_login.state_path ~login:"l1");
   let read status =
-    Wire_model_login.decode_state
+    Wire_model_login.decode_state ~login:"l1"
       (json (Printf.sprintf {|{"login_id":"l1","status":"%s"}|} status))
   in
   Alcotest.(check bool) "it is still open, somebody signed in, nobody did, or nobody knows" true
@@ -322,7 +322,15 @@ let test_a_login_is_looked_up () =
        :: Ok Wire_model_login.Nobody_knows
        :: [ Ok Wire_model_login.Nobody_knows ]);
   Alcotest.(check bool) "what it does not know is not passed over" true
-    (Result.is_error (read "paused"))
+    (Result.is_error (read "paused"));
+  Alcotest.(check bool) "a different or unnamed completed login is unusable" true
+    (List.for_all
+       (fun body -> Result.is_error (Wire_model_login.decode_state ~login:"l1" (json body)))
+       [ {|{"status":"complete"}|}; {|{"login_id":"other","status":"complete"}|} ]);
+  let ready data = Wire_model_login.decode ~event:"input_ready" (json data) in
+  Alcotest.(check bool) "only the delivery frame can release a pending key" true
+    (ready "{}" = Ok Input_taken && Result.is_error (ready "null")
+     && Result.is_error (ready {|{"login_id":"other"}|}))
 
 let test_an_account_lists_its_models () =
   let read rest =

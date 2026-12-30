@@ -202,8 +202,10 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_models.key_settings ~now ~attempt ~before result m
   | Msg.Reply_model_account_key { attempt; revision; result } ->
       Update_models.key_replaced ~now ~revision ~attempt result m
-  | Msg.Reply_model_login { attempt; request; result } ->
-      Update_models.login_took ~now ~attempt request result m
+  | Msg.Reply_model_login_input { attempt; login; sequence; result } ->
+      Update_models.login_took ~attempt ~login ~sequence result m
+  | Msg.Reply_model_login_stop { attempt; result } ->
+      Update_models.login_stopped ~now ~attempt result m
   | Msg.Reply_model_login_state { attempt; login; result } ->
       Update_models.login_known ~now ~attempt ~login result m
   | Msg.Reply_model_login_removal { attempt; result } ->

@@ -16,7 +16,15 @@ type into =
   | New of fresh
   | Again of string  (** An account that is connected. *)
 
+type delivery =
+  | Ready_for_input
+  | Awaiting_admission of Wire_setup_login.setup_login_input
+  | Awaiting_delivery
+  | Admission_unknown
+
 type login = {
+  sequence : int;
+  delivery : delivery;
   attempt : int;  (** The number the app gave this login. *)
   id : string option;  (** Unknown until the server has begun it. *)
   address : External_url.t option;  (** Where the person signs in. *)
@@ -55,7 +63,6 @@ val awaits_login : t -> bool
 
 val type_text : string -> t -> t
 val backspace : t -> t
-val without_text : t -> t
 
 val paste : string -> t -> t
 (** A key takes the place of the one that is there. *)
@@ -64,9 +71,11 @@ val sent : int option -> t -> t
 (** The number the key goes out with, or [None] once it is answered. Nothing is
     written meanwhile. *)
 
+val sent_input : Wire_setup_login.setup_login_input -> login -> login
+(** Hold one input until refusal or a delivery event on this login. *)
+
 val not_taken : Wire_setup_login.setup_login_input -> login -> login
-(** What did not reach the client is in the field again, before what was written
-    since. *)
+(** Restore a rejected line only while its field is still empty. *)
 
 (** {1 What the server says of a login} *)
 

@@ -463,11 +463,20 @@ let test_a_login () =
   Alcotest.check requests "its page is opened" [ Open_page page ] sent;
   let store, sent = Models_joining.login_told ~attempt:1 address store in
   Alcotest.check requests "once" [] sent;
-  let write input = Models_request.Write_to_login { attempt = 1; login = "l1"; input } in
-  let store, sent = press (letters "ab-1" @ [ enter; enter ]) store in
-  Alcotest.check requests "the code goes to the client, and then an Enter of its own"
-    [ write (Setup_login_text "ab-1"); write (Setup_login_key Login_key_enter) ]
-    sent;
+  let write sequence input =
+    Models_request.Write_to_login { attempt = 1; sequence; login = "l1"; input }
+  in
+  let store, sent = press (letters "ab-1" @ [ enter; enter; down ]) store in
+  Alcotest.check requests "only one outstanding text or key"
+    [ write 1 (Setup_login_text "ab-1") ] sent;
+  let store, sent = press [ enter ] (says Input_taken store) in
+  Alcotest.check requests "the next Enter goes through after delivery"
+    [ write 2 (Setup_login_key Login_key_enter) ] sent;
+  let unchanged, sent =
+    Models_joining.login_told ~attempt:1 (Signed_in { login = "other" }) store
+  in
+  Alcotest.(check bool) "another login cannot connect this account" true
+    (sent = [] && unchanged == store);
   let store, sent =
     Models_joining.login_told ~attempt:1 (Signed_in { login = "l1" }) store
   in
@@ -494,12 +503,11 @@ let test_a_login_that_shows_a_code () =
     (Models_store.types_text store);
   let _, sent = press [ enter ] store in
   Alcotest.check requests "but the client still gets its Enter"
-    [ Write_to_login { attempt = 1; login = "l1"; input = Setup_login_key Login_key_enter } ]
+    [ Write_to_login { attempt = 1; sequence = 1; login = "l1"; input = Setup_login_key Login_key_enter } ]
     sent
 
 let test_what_is_written_for_a_client () =
   let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
-  let code : Wire_setup_login.setup_login_input = Setup_login_text "ab-1" in
   let store, _ = press (letters "ab-1" @ [ enter ]) store in
   let text store =
     match (entry store).way with
@@ -507,11 +515,28 @@ let test_what_is_written_for_a_client () =
     | Key _ | Command _ -> Alcotest.fail "a login"
   in
   Alcotest.(check string) "the field is empty for the next answer" "" (text store);
-  let store, _ = press (letters "x") store in
-  let took result = told (Models_joining.login_took ~attempt:1 code result) store in
-  Alcotest.(check string) "what did not reach it is there again" "ab-1x"
-    (text (took (Error (Say.literal "it took too long"))));
-  Alcotest.(check string) "and what did is not" "x" (text (took (Ok ())))
+  let answer ?(login = "l1") ?(sequence = 1) outcome =
+    told (Models_joining.login_took ~attempt:1 ~login ~sequence outcome)
+  in
+  Alcotest.(check string) "a refused answer can be corrected" "ab-1"
+    (text (answer Declined store));
+  let edited, _ = press (letters "x") store in
+  Alcotest.(check string) "a refusal cannot splice two drafts" "x"
+    (text (answer Declined edited));
+  let waiting = answer Admitted edited in
+  Alcotest.check requests "admission is not delivery" [] (snd (press [ enter ] waiting));
+  let lost = answer Unknown_admission edited in
+  Alcotest.check requests "an uncertain input is not sent again" []
+    (snd (press [ enter; down ] lost));
+  let second, sent = press [ enter ] (says Input_taken lost) in
+  Alcotest.check requests "a later delivery lets the next line through"
+    [ Write_to_login { attempt = 1; sequence = 2; login = "l1"; input = Setup_login_text "x" } ]
+    sent;
+  Alcotest.(check bool) "late admission and a different login leave the new line alone"
+    true (answer Declined second == second
+          && answer ~sequence:2 ~login:"other" Declined second == second);
+  Alcotest.(check string) "only that submission can restore its text" "x"
+    (text (answer ~sequence:2 Declined second))
 
 let test_a_login_that_is_given_up () =
   let store, _ = claude_login () in
@@ -567,6 +592,8 @@ let test_a_login_whose_end_is_lost () =
     [ Look_up_login { attempt = 1; login = "l1" } ]
     sent;
   let known state = Models_joining.login_known ~attempt:1 ~login:"l1" state store in
+  Alcotest.check requests "a status read for another login cannot connect this one" []
+    (snd (Models_joining.login_known ~attempt:1 ~login:"other" (Ok Somebody_got_in) store));
   Alcotest.check requests "whoever signed in is connected"
     (connects "claude-code" (Finished_login "l1"))
     (snd (known (Ok Somebody_got_in)));

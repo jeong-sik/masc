@@ -10,7 +10,15 @@ type fresh = {
 
 type into = New of fresh | Again of string
 
+type delivery =
+  | Ready_for_input
+  | Awaiting_admission of Wire_setup_login.setup_login_input
+  | Awaiting_delivery
+  | Admission_unknown
+
 type login = {
+  sequence : int;
+  delivery : delivery;
   attempt : int;
   id : string option;
   address : External_url.t option;
@@ -37,6 +45,8 @@ let login ~attempt into =
       Login
         {
           attempt;
+          sequence = 0;
+          delivery = Ready_for_input;
           id = None;
           address = None;
           code = None;
@@ -74,7 +84,6 @@ let write change t =
 
 let type_text more = write (fun text -> text ^ more)
 let backspace = write Models_words.without_last
-let without_text = write (fun _ -> "")
 
 (* A key is copied whole, so another one takes the place of what is there. *)
 let paste text t =
@@ -87,10 +96,18 @@ let sent attempt t =
   | Key key -> { t with way = Key { key with attempt } }
   | Command _ | Login _ -> t
 
+let sent_input input login =
+  let text = match (input : Wire_setup_login.setup_login_input) with
+    | Setup_login_text _ -> ""
+    | Setup_login_key _ -> login.text
+  in
+  { login with text; delivery = Awaiting_admission input; sequence = login.sequence + 1 }
+
 let not_taken (input : Wire_setup_login.setup_login_input) login =
+  let login = { login with delivery = Ready_for_input } in
   match input with
-  | Setup_login_text text -> { login with text = text ^ login.text }
-  | Setup_login_key _ -> login
+  | Setup_login_text text when String.equal login.text "" -> { login with text }
+  | Setup_login_text _ | Setup_login_key _ -> login
 
 (* {1 What the server says of a login} *)
 
@@ -139,4 +156,4 @@ let page ~address ~code login =
     code = (match code with Some _ -> code | None -> login.code);
   }
 
-let failed why login = { login with failed = Some why; text = "" }
+let failed why login = { login with failed = Some why; text = ""; delivery = Ready_for_input }

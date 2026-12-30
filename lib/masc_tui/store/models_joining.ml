@@ -84,7 +84,10 @@ let login_told ~attempt told : step =
   | Some (into, login, behind), told -> (
       let now login = put (into, login, behind) t in
       match told with
-      | Begun { login = id } -> now (Models_entry.named id login)
+      | Begun { login = id } ->
+          (match login.id with
+           | None -> now (Models_entry.named id login)
+           | Some _ -> (t, []))
       | Wrote { is_screen; text } -> now (Models_entry.wrote ~is_screen text login)
       | Page { address; code } -> (
           let after = Models_entry.page ~address ~code login in
@@ -92,8 +95,10 @@ let login_told ~attempt told : step =
           match login.address, after.address with
           | None, Some page -> (t, [ Models_request.Open_page page ])
           | None, None | Some _, (Some _ | None) -> (t, []))
-      | Input_taken -> (t, [])
-      | Signed_in { login = id } -> signed_in into id t
+      | Input_taken -> now { login with delivery = Ready_for_input }
+      | Signed_in { login = id } ->
+          if Option.equal String.equal login.id (Some id) then signed_in into id t
+          else t, []
       | Not_signed_in why -> now (nobody_in (Say.literal why) login))
 
 let hung_up =
@@ -118,14 +123,16 @@ let may_be_in =
 
 (* Only the word of it was cut off. Left alone it would keep the next one out. *)
 let being_stopped =
-  Say.make ~ko:"서버와 연결이 끊겨 로그인을 멈춥니다."
-    ~en:"The connection was cut, so the login is being stopped."
+  Say.make ~ko:"연결이 끊겨 취소를 요청합니다. 종료 여부는 확인되지 않았습니다."
+    ~en:"The connection was cut. Requesting cancellation. The login may still finish."
 
 let login_known ~attempt ~login:id (state : (Wire_model_login.state, Say.t) result) :
     step =
  fun t ->
   match window ~attempt t, state with
   | None, (Ok _ | Error _) -> (t, [])
+  | Some (_, active, _), (Ok _ | Error _) when not (Option.equal String.equal active.id (Some id)) ->
+      t, []
   | Some (into, _, _), Ok Somebody_got_in -> signed_in into id t
   | Some (into, login, behind), Ok Nobody_got_in ->
       put (into, nobody_in hung_up login, behind) t
@@ -145,15 +152,24 @@ let login_known ~attempt ~login:id (state : (Wire_model_login.state, Say.t) resu
       in
       (t, stops @ finds)
 
-let login_took ~attempt input result : step =
+type admission = Admitted | Declined | Unknown_admission
+
+let login_took ~attempt ~login:id ~sequence admission : step =
  fun t ->
-  match window ~attempt t, result with
-  | None, (Ok () | Error _) | Some _, Ok () -> (t, [])
-  | Some (into, login, behind), Error why ->
-      let not_sent = Say.make ~ko:"보내지 못했습니다." ~en:"That was not sent." in
-      put
-        (into, Models_entry.not_taken input login, behind)
-        (Models_store.tell (Say.concat ~sep:" " [ not_sent; why ]) t)
+  match window ~attempt t with
+  | None -> t, []
+  | Some (into, login, behind) ->
+      match login.delivery with
+      | Awaiting_admission input
+        when Int.equal login.sequence sequence && Option.equal String.equal login.id (Some id) ->
+          let save delivery = put (into, { login with delivery }, behind) t in
+          (match admission with
+           | Admitted -> save Awaiting_delivery
+           | Unknown_admission -> save Admission_unknown
+           | Declined ->
+               let why = Say.make ~ko:"로그인 입력이 거절됐습니다." ~en:"Login input was refused." in
+               put (into, Models_entry.not_taken input login, behind) (Models_store.tell why t))
+      | Ready_for_input | Awaiting_admission _ | Awaiting_delivery | Admission_unknown -> t, []
 
 let login_removed ~attempt (result : (Wire_model_kept_login.removed, Say.t) result) : step =
  fun t ->

@@ -38,10 +38,10 @@ type state =
 (** What the server knows of a login whose end was not told. *)
 
 val state_path : login:string -> string
-val decode_state : Yojson.Safe.t -> (state, string) result
+val decode_state : login:string -> Yojson.Safe.t -> (state, string) result
 
 type request =
-  | Write of Wire_setup_login.setup_login_input
+  | Write of { sequence : int; input : Wire_setup_login.setup_login_input }
   | Stop
 (** To a login that has begun. *)
 

@@ -35,8 +35,8 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
       in
       follow (Cmd.Stream_model_login { attempt; start })
   | Hang_up -> Cmd.Hang_up_models
-  | Write_to_login { attempt; login; input } ->
-      post (Cmd.Post_model_login { attempt; login; request = Write input })
+  | Write_to_login { attempt; login; sequence; input } ->
+      post (Cmd.Post_model_login { attempt; login; request = Write { sequence; input } })
   | Look_up_login { attempt; login } -> get (Cmd.Get_model_login { attempt; login })
   | Stop_login { attempt; login } ->
       post (Cmd.Post_model_login { attempt; login; request = Stop })
@@ -219,14 +219,35 @@ let key_replaced ~now ~revision ~attempt
           in
           m, cmds @ reads
 
-(* A login that is not stopped here ends when the server sees that nobody
-   follows it. *)
-let login_took ~now ~attempt (request : Wire_model_login.request) result m =
-  match request with
-  | Stop -> (m, [])
-  | Write input ->
-      take ~now ~ko:"로그인 창에 쓰기" ~en:"Writing to a login"
-        (Models_joining.login_took ~attempt input) result m
+let login_took ~attempt ~login ~sequence result (m : Model.t) =
+  let admission : Models_joining.admission =
+    match result with
+    | Ok () -> Admitted
+    | Error err ->
+        match Msg.write_outcome err with
+        | Write_refused -> Declined
+        | Write_unknown -> Unknown_admission
+  in
+  act (Models_joining.login_took ~attempt ~login ~sequence admission m.runtime.models) m
+
+let login_stopped ~now ~attempt result (m : Model.t) =
+  if not (Int.equal attempt m.runtime.models.numbered) then m, []
+  else
+    match result with
+    | Ok () ->
+        Notice.info ~now
+          (Say.make ~ko:"로그인 취소 요청이 접수됐습니다. 종료 여부는 아직 확인되지 않았습니다."
+             ~en:"Cancellation accepted. The login may still finish.") m
+    | Error err ->
+        match Msg.write_outcome err with
+        | Write_refused ->
+            Notice.warn ~now
+              (Say.make ~ko:"로그인 취소 요청이 거절됐습니다. 계정 상태를 확인하세요."
+                 ~en:"Cancellation was refused. Check the account status.") m
+        | Write_unknown ->
+            Notice.warn ~now
+              (Say.make ~ko:"취소 요청의 접수 여부를 확인하지 못했습니다. 계정 상태를 확인하세요."
+                 ~en:"Cancellation unconfirmed. Check the account status.") m
 
 let login_known ~now ~attempt ~login =
   take ~now ~ko:"로그인 상태 확인" ~en:"Looking a login up"

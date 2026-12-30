@@ -19,7 +19,7 @@ council = importlib.util.module_from_spec(loader)
 sys.modules[loader.name] = council
 loader.loader.exec_module(council)
 
-from council_evidence import operation, read_submission, route, usage_by_turn
+from council_evidence import event_turns, operation, read_submission, route, turn_calls, usage_by_turn
 
 
 def reported(i: int, o: int) -> dict:
@@ -533,7 +533,15 @@ class CouncilTest(unittest.TestCase):
         self.server.finish()
         log = self.server.base / ".masc/tool_calls/2026-03/02.001.jsonl"
         original = json.loads(log.read_bytes())
-        fixture(log, original, {**original, "trace_id": "other-chat"})
+        publication = {"keeper": "ops", "trace_id": "ops", "keeper_turn_id": 2, "execution_id": "publication",
+                       "tool": "keeper_artifact_publish", "record_kind": "tool_call", "disposition": "completed"}
+        fixture(log, original, {**original, "trace_id": "other-chat"}, publication)
+        turns = event_turns(self.server.base, "ops", "pb-fusion-" + self.server.identity)
+        calls = turn_calls(self.server.base, "ops", turns, "p-review", tools=("keeper_artifact_publish",))
+        self.assertEqual([(turn.ref, call["execution_id"]) for turn, call in calls.executions()],
+                         [("ops#2", "publication")])
+        with self.assertRaises(ValueError):
+            list(calls.comments())
         with self.assertRaises(ValueError):
             case.close(verdict())
         for invalid in ({"turn_ref": "other#2"}, {}, [], False, "ops#2"):

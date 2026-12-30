@@ -115,6 +115,8 @@ type connection = {
   exported_tools : unit -> Mcp_protocol.Mcp_types.tool list;
   call_exported_tool : on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> on_dispatch:(unit -> (unit, Lane_addon_call_context.host_refusal) result) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
     (Mcp_protocol.Mcp_types.tool_result, Lane_addon_call_context.invocation_error) result;
+  explain : principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
+    (Lane_addon_call_context.explained option, Lane_addon_call_context.invocation_error) result;
   action_schema : unit -> Yojson.Safe.t option;
   operator_schema : unit -> Yojson.Safe.t option;
   observation_effect : string -> Lane_addon_call_context.observation_effect;

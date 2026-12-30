@@ -144,6 +144,7 @@ let make_backend ?observe_step () =
               ~snapshot:(fun () -> match on_dispatch () with
                 | Error _ -> Error "snapshot was not admitted"
                 | Ok () -> Ok !(state.controller)) ~invoke);
+        explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
         operator_schema=(fun () -> if package.id = "machine-producer" then
           Some (`Assoc ["type",`String "object"]) else None);
         observation_effect=(fun name -> match List.assoc_opt name declared_effects with

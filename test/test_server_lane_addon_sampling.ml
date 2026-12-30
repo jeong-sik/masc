@@ -431,6 +431,7 @@ max_reply_bytes=4194304
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
+                explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
                 operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);
                 call_operator=(fun ~admit:_ ~arguments:_ -> Error Masc.Lane_addon_worker_protocol.Operator_unavailable);

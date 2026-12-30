@@ -179,23 +179,39 @@ let retain_tool_request_owner ~config ~access ~reserved ~(export : Lane_addon_ex
         | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error ->
           Lane_addon_exports.Host_refusal (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error)))))
 
+(* The worker that serves this export to this caller now. *)
+let serving ~webhook ~principal ~config ~access ~reserved (export : Lane_addon_exports.tool_export) =
+  let root = Lane_addon_instance.store_directory config in
+  let* m = match Hashtbl.find_opt Lane_addon_instance.managers root with
+    | Some m -> Ok m | None -> Error (Lane_addon_exports.Unavailable "Add-on owner is unavailable") in
+  let reading = Lane_addon_instance.live_reading m access in
+  let current = match webhook with
+    | None -> Lane_addon_exports.export_current ?principal ~reserved reading export
+    | Some route ->
+      List.exists (fun candidate -> candidate == export)
+        (Lane_addon_exports.directed_exports reading ~reserved ~route).exports in
+  let* () = if current then Ok ()
+    else Error (Lane_addon_exports.ended_export reading export) in
+  match Hashtbl.find_opt m.Lane_addon_instance.entries export.Lane_addon_exports.instance_id with
+  | Some ({Lane_addon_instance.connection=Some connection; _} as e)
+    when Lane_addon_tool_export.equal_owner connection.Lane_addon_instance.export_owner export.Lane_addon_exports.owner -> Ok (m, e, connection)
+  | _ -> Error (Lane_addon_exports.Unavailable "Add-on tool connection is unavailable")
+
+let explain ~principal ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~arguments =
+  with_tool_call_owner (fun () ->
+    let* _m, _e, connection = serving ~webhook:None ~principal:(Some principal) ~config ~access ~reserved export in
+    (* The worker does nothing of the call and is in use by others, so a caller
+       that leaves does not end it. Only the answer is lost. *)
+    Eio.Cancel.protect (fun () ->
+      connection.Lane_addon_instance.worker.Lane_addon_instance.explain ~principal
+        ~name:export.Lane_addon_exports.tool.name ~arguments)
+    |> Result.map_error (function
+      | Lane_addon_call_context.Host_refusal refusal -> Lane_addon_exports.Host_refusal refusal
+      | Transport_error detail -> Lane_addon_exports.Unavailable detail))
+
 let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~principal ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~arguments =
     Fun.protect ~finally:on_complete (fun () ->
-    let root = Lane_addon_instance.store_directory config in
-    let* m = match Hashtbl.find_opt Lane_addon_instance.managers root with
-      | Some m -> Ok m | None -> Error (Lane_addon_exports.Unavailable "Add-on owner is unavailable") in
-    let reading = Lane_addon_instance.live_reading m access in
-    let current = match webhook with
-      | None -> Lane_addon_exports.export_current ?principal ~reserved reading export
-      | Some route ->
-        List.exists (fun candidate -> candidate == export)
-          (Lane_addon_exports.directed_exports reading ~reserved ~route).exports in
-    let* () = if current then Ok ()
-      else Error (Lane_addon_exports.ended_export reading export) in
-    let* e, original = match Hashtbl.find_opt m.Lane_addon_instance.entries export.Lane_addon_exports.instance_id with
-      | Some ({Lane_addon_instance.connection=Some connection; _} as e)
-        when Lane_addon_tool_export.equal_owner connection.Lane_addon_instance.export_owner export.Lane_addon_exports.owner -> Ok (e, connection)
-      | _ -> Error (Lane_addon_exports.Unavailable "Add-on tool connection is unavailable") in
+    let* m, e, original = serving ~webhook ~principal ~config ~access ~reserved export in
     let* sw = match Eio_context.get_root_switch_opt () with
       | Some sw -> Ok sw | None -> Error (Lane_addon_exports.Unavailable "Add-on background owner is unavailable") in
     (* The worker declares, on its private effect port, which exports leave its

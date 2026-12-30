@@ -24,6 +24,16 @@ let browser_source_table configuration ~backend source =
       | Some table -> Ok table
       | None -> unstarted (Printf.sprintf "the runtime.toml this server loaded has no [%s] table"
           (Browser_configuration.source_path source)))
+let native_invocation_error = function
+  | Lane_addon_native_worker.Protocol (Lane_addon_worker_protocol.Host_refusal refusal) -> Lane_addon_call_context.Host_refusal refusal
+  | (Lane_addon_native_worker.Invalid_specification _ | Start_failed _ | Admission _
+    | Protocol (Lane_addon_worker_protocol.Invalid_contract _ | Protocol_failed _ | Invalid_observation _ | Stopped)
+    | Cleanup_unconfirmed _ | Stopped) as error ->
+      Lane_addon_call_context.Transport_error (Lane_addon_native_worker.error_to_string error)
+let container_invocation_error = function
+  | Lane_addon_worker.Host_refusal refusal -> Lane_addon_call_context.Host_refusal refusal
+  | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->
+      Lane_addon_call_context.Transport_error (Lane_addon_worker.error_to_string error)
 let backend ~store ~artifact_store ~base_path () = match !override with
   | Some backend -> backend
   | None ->
@@ -166,12 +176,9 @@ let backend ~store ~artifact_store ~base_path () = match !override with
                 Lane_addon_instance.call_operator=(fun ~admit ~arguments -> Lane_addon_native_worker.call_operator worker ~admit ~arguments);
                 Lane_addon_instance.call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
                   Lane_addon_native_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ?finalize_result ~stored_files worker ~name ~arguments
-                  |> Result.map_error (function
-                    | Lane_addon_native_worker.Protocol (Lane_addon_worker_protocol.Host_refusal refusal) -> Lane_addon_call_context.Host_refusal refusal
-                    | (Lane_addon_native_worker.Invalid_specification _ | Start_failed _ | Admission _
-                      | Protocol (Lane_addon_worker_protocol.Invalid_contract _ | Protocol_failed _ | Invalid_observation _ | Stopped)
-                      | Cleanup_unconfirmed _ | Stopped) as error ->
-                        Lane_addon_call_context.Transport_error (Lane_addon_native_worker.error_to_string error)));
+                  |> Result.map_error native_invocation_error);
+                Lane_addon_instance.explain=(fun ~principal ~name ~arguments ->
+                  Lane_addon_native_worker.explain worker ~principal ~name ~arguments |> Result.map_error native_invocation_error);
                 Lane_addon_instance.act=(fun ~arguments -> Lane_addon_native_worker.act worker ~arguments |> Result.map_error Lane_addon_native_worker.error_to_string);
                 Lane_addon_instance.observe=(fun ~binding ~sources ->
                   let* snapshot=browser_snapshot () in
@@ -229,10 +236,9 @@ let backend ~store ~artifact_store ~base_path () = match !override with
             call_operator=(fun ~admit ~arguments -> Lane_addon_worker.call_operator worker ~admit ~arguments);
             call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
               Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal ~stored_files worker ~name ~arguments
-              |> Result.map_error (function
-                | Lane_addon_worker.Host_refusal refusal -> Lane_addon_call_context.Host_refusal refusal
-                | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->
-                    Lane_addon_call_context.Transport_error (Lane_addon_worker.error_to_string error)));
+              |> Result.map_error container_invocation_error);
+            explain=(fun ~principal ~name ~arguments ->
+              Lane_addon_worker.explain worker ~principal ~name ~arguments |> Result.map_error container_invocation_error);
             action_schema=(fun () -> Lane_addon_worker.action_schema worker);
             act=(fun ~arguments -> Lane_addon_worker.act worker ~arguments |> Result.map_error Lane_addon_worker.error_to_string);
             observe=(fun ~binding ~sources -> Lane_addon_worker.observe worker ~binding ~sources |> Result.map_error Lane_addon_worker.error_to_string);

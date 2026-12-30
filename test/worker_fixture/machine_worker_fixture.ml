@@ -96,6 +96,7 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
                 | None -> Error "worker omitted observation packet" in
               Masc.Lane_addon_machine_history.retain history ~store ~instance_id
                 ~max_response_bytes:(Masc.Lane_addon_types.max_reply_bytes package) ~call:rpc output));
+            explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
             operator_schema=(fun () -> None);
             observation_effect=(fun name -> match List.assoc_opt name effects with
               | Some declared -> declared

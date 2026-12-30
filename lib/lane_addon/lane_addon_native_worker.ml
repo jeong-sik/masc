@@ -105,6 +105,10 @@ let host_result t ~arguments =
   let dispatched = ref false in
   call ~reached:(fun () -> !dispatched) t (fun () ->
     Protocol.host_result ~on_dispatch:(fun () -> dispatched := true) t.protocol ~arguments)
+let explain t ~principal ~name ~arguments =
+  let dispatched = ref false in
+  call ~reached:(fun () -> !dispatched) t (fun () ->
+    Protocol.explain ~on_dispatch:(fun () -> dispatched := true) t.protocol ~principal ~name ~arguments)
 let call_exported_tool ?on_result ?(on_dispatch = fun () -> Ok ()) ?finalize_result ?stored_files ?authorize ?principal
     t ~name ~arguments =
   let dispatched = ref false in

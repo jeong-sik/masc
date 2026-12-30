@@ -21,6 +21,7 @@ type ready = {
   operator_schema : Yojson.Safe.t option;
   observation_effects : (string * Lane_addon_call_context.observation_effect) list;
   gives_tickets : bool;
+  explains : bool;
 }
 type attachment = Awaiting | Initializing of Agent_core.Mcp.t
   | Ready of ready | Retired of Agent_core.Mcp.t option
@@ -181,6 +182,9 @@ let initialize t client =
           let gives_tickets = match private_ports Lane_addon_call_context.wait_tool with
             | [tool] -> Lane_addon_call_context.supports_wait_tool tool.input_schema
             | [] | _ :: _ :: _ -> false in
+          let explains = match private_ports Lane_addon_call_context.explain_tool with
+            | [tool] -> Lane_addon_call_context.supports_explain_tool tool.input_schema
+            | [] | _ :: _ :: _ -> false in
           let* observation_effects =
             match private_ports Lane_addon_call_context.effects_tool with
             | [tool] when Lane_addon_call_context.supports_effects_tool tool.input_schema ->
@@ -211,7 +215,7 @@ let initialize t client =
                   (tool.name ^ ": a stored file needs invocation = \"host_context\""))
               | Direct, [] | Host_context, ([] | _ :: _) -> Ok () in
             Ok ((tool.name, hooks) :: checks)) (Ok []) exported in
-          Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;gives_tickets;
+          Ok {client;tool_hooks;action_schema;operator_schema;observation_effects;gives_tickets;explains;
             exported_tools=List.rev exported}
     with
     | Eio.Cancel.Cancelled _ as exn -> revoke t; raise exn
@@ -447,23 +451,36 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> Ok (
       | (Eio.Io _ | Unix.Unix_error _ | Sys_error _ | End_of_file | Failure _ | Invalid_argument _) as exn ->
           Error (Protocol_failed (Printexc.to_string exn)))
 
-let call_host_tool ?(on_dispatch = fun () -> ()) t ~name ~arguments =
+let call_private_tool ?(on_dispatch = fun () -> ()) ?(refused = fun why -> Protocol_failed why) t ~name ~arguments =
   let dispatched = ref false in
   let on_dispatch () = dispatched := true; on_dispatch () in
   protect_call ~reached:(fun () -> !dispatched) t (fun () ->
-  if not t.contract.host_requests then Error (Protocol_failed "worker contract has no host request ports")
-  else Eio.Mutex.use_ro t.mutex (fun () ->
+  Eio.Mutex.use_ro t.mutex (fun () ->
     let* ready=ready_for_call t in
     try
       on_dispatch ();
       let* result=Agent_core.Mcp.call_tool_full ready.client ~name ~arguments
         |> Result.map_error (fun error -> Protocol_failed (Agent_core.Error.to_string error)) in
       match result.Mcp_protocol.Mcp_types.is_error with
-      | Some true -> Error (Protocol_failed (Agent_core.Mcp.text_of_tool_result result))
+      | Some true -> Error (refused (Agent_core.Mcp.text_of_tool_result result))
       | None|Some false -> Option.to_result ~none:(Protocol_failed (name ^ " must return structuredContent")) result.structured_content
     with
     | (Eio.Io _|Unix.Unix_error _|Sys_error _|End_of_file|Failure _|Invalid_argument _) as exn ->
         Error (Protocol_failed (Printexc.to_string exn))))
+let call_host_tool ?on_dispatch t ~name ~arguments =
+  if t.contract.host_requests then call_private_tool ?on_dispatch t ~name ~arguments
+  else Error (Protocol_failed "worker contract has no host request ports")
 let host_requests ?on_dispatch t ~after =
   call_host_tool ?on_dispatch t ~name:host_requests_tool ~arguments:(Lane_addon_host_request.listing_arguments ~after)
 let host_result ?on_dispatch t ~arguments = call_host_tool ?on_dispatch t ~name:host_result_tool ~arguments
+let explain ?on_dispatch t ~principal ~name ~arguments =
+  let module Call = Lane_addon_call_context in
+  let* ready = ready_for_call t in
+  if not ready.explains then Ok None
+  else
+    let refused why = Host_refusal (Call.Rejected why) in
+    let* told = call_private_tool ?on_dispatch ~refused t ~name:Call.explain_tool
+      ~arguments:(Call.to_json ~tool:name ~arguments ~principal) in
+    Call.explained_of_json told
+    |> Result.map Option.some
+    |> Result.map_error (fun detail -> Protocol_failed detail)

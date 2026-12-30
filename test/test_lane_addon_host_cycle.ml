@@ -148,6 +148,7 @@ let backend ?(before_observe = fun () -> ()) ?action ?deliver_reply ?during_deli
           let result = invoke arguments in
           (match result with Ok reply -> on_result reply | Error _ -> ());
           result);
+      explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
       operator_schema=(fun () -> None);
       observation_effect=(fun _ -> Lane_addon_call_context.May_change);
       call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);

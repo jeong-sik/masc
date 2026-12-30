@@ -73,6 +73,7 @@ let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produc
                                       host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Agent_core_sha256.hex instance_id);
                   exported_tools = (fun () -> []);
                   call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
+                  explain=(fun ~principal:_ ~name:_ ~arguments:_ -> Ok None);
                   operator_schema=(fun () -> None);
     observation_effect=(fun _ -> Lane_addon_call_context.May_change);
                   call_operator=(fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable);

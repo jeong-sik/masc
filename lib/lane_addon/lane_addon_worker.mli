@@ -107,6 +107,9 @@ val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit)
     [on_result] captures raw actual replies/effect events under RPC serialization,
     before output validation. It is not publication of a validated result. *)
 
+val explain : t -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
+  (Lane_addon_call_context.explained option, error) result
+
 val host_requests : t -> after:string option -> (Yojson.Safe.t, error) result
 (** Calls [lane_host_requests] once and returns its structured content,
     undecoded: [None] asks for the first answer, [Some id] for the page after

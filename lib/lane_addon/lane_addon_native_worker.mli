@@ -65,6 +65,8 @@ val host_result : t -> arguments:Yojson.Safe.t -> (Yojson.Safe.t, error) result
 val observe : t -> binding:Yojson.Safe.t -> sources:Yojson.Safe.t ->
   (Lane_addon_types.output, error) result
 val act : t -> arguments:Yojson.Safe.t -> (Lane_addon_action.package_result, error) result
+val explain : t -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
+  (Lane_addon_call_context.explained option, error) result
 val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) ->
   ?on_dispatch:(unit -> (unit, Lane_addon_call_context.host_refusal) result) ->
   ?finalize_result:Lane_addon_worker_protocol.result_finalizer ->

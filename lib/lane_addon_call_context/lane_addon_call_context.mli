@@ -98,6 +98,37 @@ val effects_of_json : listed:string list -> Yojson.Safe.t ->
     [listed] (the worker's own tools/list), a tool named twice or any other
     shape is an [Error]. A tool left out is not in the result. *)
 
+(** {1 What a call stands for}
+
+    The arguments of a call can name things by numbers that only its worker
+    knows. A worker that advertises [explain_tool] with [explain_marker] says
+    what they stand for and does nothing of the call. The host asks it before it
+    puts such a call to whoever approves it. A refusal says why the call cannot
+    be made as it is, and then nobody is asked. *)
+
+val explain_tool : string
+(** The private port when explicitly opted into and not already named as an
+    action or export. It takes {!to_json} and answers {!explained_to_json}. *)
+
+val explain_marker : string
+val explain_input_schema : Yojson.Safe.t
+val supports_explain_tool : Yojson.Safe.t -> bool
+(** Whether the input schema contains exactly one supported opt-in marker. *)
+
+type window = { app : string; title : string }
+
+type explained = {
+  in_words : Yojson.Safe.t;
+      (** The arguments, with words where a number tells nobody anything. The same
+          call gives the same words as long as they stand for the same. *)
+  window : window option;
+      (** Where the call goes, as it is now. The title of a window can be another
+          one a moment later, so it is not in the arguments. *)
+}
+
+val explained_to_json : explained -> Yojson.Safe.t
+val explained_of_json : Yojson.Safe.t -> (explained, string) result
+
 (** {1 Calls that take long}
 
     The host and a worker exchange one message at a time, so a call that the

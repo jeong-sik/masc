@@ -1,6 +1,10 @@
 (** Unified Keeper projection for persistent ACP v1 official runtimes:
     Antigravity ([agy acp]), Kimi Code ([kimi acp]), Mistral Vibe
-    ([vibe-acp]), and Muse Code ([muse acp]).
+    ([vibe-acp]), Muse Code ([muse acp]) and Grok Build.
+
+    A completed answer can report the selected opening or resume on its
+    runtime observation. A planned resume that started over is an opening.
+    Holding a block says nothing about the client's cache usage.
 
     Each Keeper owns an isolated persistent child process and loopback HTTP MCP
     bridge ({!Keeper_acp_host}), amortizing CLI cold start while preventing

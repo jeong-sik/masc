@@ -30,6 +30,9 @@ val to_json : t -> Yojson.Safe.t
     Codex session can include its start reason, a resume its host decisions.
     A Claude Code turn total can include its input mode, the User blocks
     of a resume and whether the client reported compaction during the turn.
+    ACP can report the actual start or resume and any resumed User blocks
+    on either a turn total or a matching conversation delta, according to
+    the driver. No decision is inferred from a count or a runtime id.
     An unknown decision never invalidates the separately measured counts. *)
 
 val response_field : t -> string * Yojson.Safe.t

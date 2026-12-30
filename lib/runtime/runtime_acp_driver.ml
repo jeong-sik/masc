@@ -24,6 +24,8 @@ let driver_to_string = function
   | Grok_build -> "grok_build"
 ;;
 
+let execution_label driver = "acp_" ^ driver_to_string driver
+
 let driver_label = function
   | Antigravity -> "Antigravity"
   | Kimi_code -> "Kimi Code"

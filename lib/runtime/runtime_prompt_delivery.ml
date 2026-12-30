@@ -5,6 +5,7 @@ type blocks = (Prompt_block_id.t * action) list
 type t = { system_refresh : system_refresh; blocks : blocks }
 type claude_mode = Start | Start_unsaved | Resume of blocks
 type claude = { mode : claude_mode; compacted : bool }
+type acp = Acp_start | Acp_resume of blocks
 
 let refresh_name = function
   | No_refresh -> "none"
@@ -30,12 +31,19 @@ let to_json { system_refresh; blocks } =
          ; "blocks", blocks_to_json blocks ]
 ;;
 
+let resume_fields blocks = [ "mode", `String "resume"; "blocks", blocks_to_json blocks ]
+
+let acp_to_json = function
+  | Acp_start -> `Assoc [ "mode", `String "start" ]
+  | Acp_resume blocks -> `Assoc (resume_fields blocks)
+;;
+
 let claude_to_json { mode; compacted } =
   let fields =
     match mode with
     | Start -> [ "mode", `String "start" ]
     | Start_unsaved -> [ "mode", `String "start_unsaved" ]
-    | Resume blocks -> [ "mode", `String "resume"; "blocks", blocks_to_json blocks ]
+    | Resume blocks -> resume_fields blocks
   in
   `Assoc (("compacted", `Bool compacted) :: fields)
 ;;
@@ -93,4 +101,18 @@ let claude_of_json json =
     | _ -> Error "unknown Claude Code input mode"
   in
   { mode; compacted }
+;;
+
+let acp_of_json json =
+  let shape keys = Fields.object_fields ~context:"ACP delivery" ~required:keys json in
+  let* mode = Fields.required_string_field json "mode" in
+  match mode with
+  | "start" ->
+    let+ _ = shape [ "mode" ] in
+    Acp_start
+  | "resume" ->
+    let* _ = shape [ "mode"; "blocks" ] in
+    let+ blocks = read_blocks json in
+    Acp_resume blocks
+  | _ -> Error "unknown ACP input mode"
 ;;

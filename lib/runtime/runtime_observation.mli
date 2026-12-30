@@ -82,10 +82,11 @@ type client_session =
   | Codex_start of codex_start
   | Codex_resume of Runtime_prompt_delivery.t
   | Claude_code_session of Runtime_prompt_delivery.claude
+  | Acp_session of Runtime_prompt_delivery.acp
 
 val client_session_field : client_session -> string * Yojson.Safe.t
 (** An optional field shared by redacted turn metrics and the prompt reader.
-    The three alternatives are mutually exclusive and contain no session id. *)
+    The alternatives are mutually exclusive and contain no session id. *)
 
 type host_acceptance =
   | Accepted

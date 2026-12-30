@@ -1533,6 +1533,14 @@ absolute turn together — rather than joining nearby timestamps.
   settle the turn without a delivery record. In that case compression can
   clear the held context even though the panel shows no compression marker.
   Other clients with a turn total do not inherit this label.
+- On a measured **ACP turn**, the panel identifies the input that went to
+  the session. If a planned resume opened a fresh session instead, the
+  panel shows a start with no block decisions. A resume can show the same
+  User block decisions as Codex and Claude Code. The host reports them
+  with a turn total or a session increase, according to the ACP driver.
+  The recorded input stands even when the client later compresses the
+  conversation. A cleared holding on its own cannot prove compression.
+  Older reports, a host stop or missing measurements can lack this detail.
 - **Skill calls and use** distinguishes invocation, delivery and observed action.
   It looks up the physical receiving turn across retained activation ledgers,
   including results whose original invocation belongs to another trace. Each
@@ -1747,7 +1755,10 @@ conversation. Choose the same button again to include all conversations.
   that block on this turn.
 - **일부 전달** leaves the individual facts that reached the client unknown.
 - **전달 미확인** means the capture lists facts but there is no confirmed
-  action for that block. A fresh session can have this status.
+  action for that block. A fresh session can have this status. When the
+  measurement is available, resumed ACP, Codex and Claude Code sessions
+  use the same block decisions as the prompt panel. A client reporting
+  cache reads alone supplies no delivery evidence.
 
 **기억 조립본 보기** shows what MASC prepared. A retry can replace that
 capture. Refresh the memory list if the open copy and the list disagree.

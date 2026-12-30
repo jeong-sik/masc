@@ -285,6 +285,35 @@ describe('prompt capture wire decoders', () => {
     expect(read(null, { input_tokens: '820' })).toEqual({ state: 'unreadable' })
   })
 
+  it('matches an ACP delivery to a turn total or a positioned delta without guessing from the runtime id', () => {
+    const total = {
+      state: 'measured', scope: 'client_turn', runtime_id: 'my-route',
+      input_tokens: 820, cache_read_input_tokens: 630,
+    }
+    const item = { id: 'memory_os_recall', action: 'held' }
+    const resume = { mode: 'resume', blocks: [item] }
+    const start = { mode: 'start' }
+    const fresh = { ...total, scope: 'conversation_delta', position: 'fresh' }
+    const resumed = { ...fresh, position: 'resumed' }
+    const read = (row: Record<string, unknown>, acp_delivery: unknown, extra = {}) =>
+      decodePromptCapture(capture({ client_cache: { ...row, acp_delivery, ...extra } })).client_cache
+    for (const [row, receipt] of [[total, resume], [total, start], [fresh, start], [resumed, resume]] as const) {
+      expect(read(row, receipt)).toEqual({ ...row, acp_delivery: receipt })
+    }
+    for (const invalid of [
+      { ...resume, blocks: [item, item] }, { ...resume, compacted: true }, { ...resume, mode: 'start' },
+      { ...resume, blocks: [{ ...item, action: 'future' }] }, { mode: 'resume' }, { mode: 'start_unsaved' }, null,
+    ]) expect(read(total, invalid)).toEqual(total)
+    expect(read(total, resume, { claude_code_delivery: { ...resume, compacted: false } })).toEqual(total)
+    expect(read(fresh, start, { codex_start: 'binding_changed' })).toEqual(fresh)
+    expect(read(resumed, resume, { codex_resume: { blocks: [item], system_refresh: 'none' } })).toEqual(resumed)
+    expect(read(fresh, resume)).toEqual(fresh)
+    expect(read(resumed, start)).toEqual(resumed)
+    const legacy = { ...total, scope: 'conversation_delta' }
+    expect(read(legacy, resume)).toEqual(legacy)
+    expect(read(total, null, { input_tokens: '820' })).toEqual({ state: 'unreadable' })
+  })
+
   it('decodes prompt-capture-index.v1 strictly and compares entries by sha256', () => {
     const page = decodePromptCaptureIndex(indexPayload())
     expect(page.entries).toHaveLength(2)

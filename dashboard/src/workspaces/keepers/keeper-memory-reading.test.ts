@@ -329,9 +329,11 @@ it('filters by block decision, keeps per-turn identity and separates searches fr
   })
   const claude = { ...measured, scope: 'client_turn',
     claude_code_delivery: { mode: 'resume', compacted: false, blocks: [{ id: block.id, action: 'held' }] } }
+  const delta = { ...measured, scope: 'conversation_delta', position: 'resumed',
+    acp_delivery: { mode: 'resume', blocks: [{ id: block.id, action: 'whole' }] } }
   const clients = [claude, codex('partial'), codex('whole'), codex('held', 'dynamic_context'),
     { ...claude, codex_resume: codex('held').codex_resume }, { ...codex('whole'), input_tokens: 0 }]
-  const entries = clients.map((client_cache, i) => ({
+  const entries = clients.map((client_cache: typeof clients[number] | typeof delta, i) => ({
     turn_ref: 'run#' + (6 - i), trace_id: 'run', absolute_turn: 6 - i, captured_at: 6 - i, client_cache,
     ordinary_memory_ids: i === 0 ? [a, b] : [a], block_count: 1, total_block_bytes: 1,
     assembled_bytes: 1, has_assembled: true, has_system_prompt: false, system_prompt_bytes: 0, blocks: [block],
@@ -359,6 +361,9 @@ it('filters by block decision, keeps per-turn identity and separates searches fr
   view.rerender(show(entries.map(entry => entry.turn_ref === 'run#1'
     ? { ...entry, client_cache: { ...codex('whole'), input_tokens: 0, cache_read_input_tokens: 0 } } : entry)))
   expect(refs()).toEqual(['run#4', 'run#1'])
+  view.rerender(show(entries.map(entry => entry.turn_ref === 'run#2'
+    ? { ...entry, client_cache: { ...delta, input_tokens: 0, cache_read_input_tokens: 0 } } : entry)))
+  expect(refs()).toEqual(['run#4', 'run#2'])
   view.rerender(show(entries.slice(0, 2)))
   expect(view.queryByRole('combobox')).toBeNull()
   click('필터 해제')

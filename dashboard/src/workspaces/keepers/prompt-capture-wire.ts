@@ -84,6 +84,12 @@ const CodexResumeSchema = Schema.Struct({
 })
 export type CodexResume = Schema.Schema.Type<typeof CodexResumeSchema>
 
+const AcpStartSchema = Schema.Struct({ mode: Schema.Literal('start') })
+const AcpResumeSchema = Schema.Struct({ mode: Schema.Literal('resume'), blocks: DeliveredBlocks })
+const AcpDeliverySchema = Schema.Union(AcpStartSchema, AcpResumeSchema)
+export type AcpDelivery = Schema.Schema.Type<typeof AcpDeliverySchema>
+const decodeAcpDelivery = Schema.decodeUnknownResult(AcpDeliverySchema, { onExcessProperty: 'error' })
+
 const ClaudeDeliverySchema = Schema.Union(
   Schema.Struct({ mode: Schema.Literal('start', 'start_unsaved'), compacted: Schema.Boolean }),
   Schema.Struct({ mode: Schema.Literal('resume'), blocks: DeliveredBlocks, compacted: Schema.Boolean }),
@@ -103,17 +109,20 @@ const ClientCacheSchema = Schema.Union(
     ...settled,
     scope: Schema.Literal('client_turn'),
     claude_code_delivery: Schema.optional(ClaudeDeliverySchema),
+    acp_delivery: Schema.optional(AcpDeliverySchema),
   }),
   // A resume and an older record with no position carry no start decision.
   Schema.Struct({
     ...conversation,
     position: Schema.Literal('fresh'),
     codex_start: Schema.optional(CodexStartSchema),
+    acp_delivery: Schema.optional(AcpStartSchema),
   }),
   Schema.Struct({
     ...conversation,
     position: Schema.optional(Schema.Literal('resumed')),
     codex_resume: Schema.optional(CodexResumeSchema),
+    acp_delivery: Schema.optional(AcpResumeSchema),
   }),
 )
 const RequestCacheSchema = Schema.Union(
@@ -141,27 +150,36 @@ type WithCache<T> = Omit<T, keyof CacheFields> & CacheFields
 const decodeClientCache = Schema.decodeUnknownResult(ClientCacheSchema)
 const decodeRequestCache = Schema.decodeUnknownResult(RequestCacheSchema)
 
+const receiptKeys = ['codex_start', 'codex_resume', 'claude_code_delivery', 'acp_delivery'] as const
+function validReceipt(row: Record<string, unknown>, key: typeof receiptKeys[number]): boolean {
+  const turn = row.scope === 'client_turn' && !('position' in row)
+  const conversation = row.scope === 'conversation_delta'
+  switch (key) {
+    case 'codex_start': return conversation && row.position === 'fresh'
+    case 'codex_resume': return conversation && row.position === 'resumed'
+    case 'claude_code_delivery': return turn && decodeClaudeDelivery(row[key]).ok
+    case 'acp_delivery': {
+      const result = decodeAcpDelivery(row[key])
+      return result.ok && (turn || (conversation
+        && row.position === (result.value.mode === 'start' ? 'fresh' : 'resumed')))
+    }
+  }
+}
+
 function decodedCache(client: unknown, requests: unknown): CacheFields {
   if (client === undefined && requests === undefined) return {}
   if (requests === undefined) {
-    // A start, a resume and an older row with no position are distinct.
-    // Discard conflicting or unknown receipts without relaxing count validation.
-    const hasReceipt = isRecord(client)
-      && ('codex_start' in client || 'codex_resume' in client || 'claude_code_delivery' in client)
-    const conflict = hasReceipt && (
-      ('claude_code_delivery' in client && (client.scope !== 'client_turn' || 'position' in client
-        || 'codex_start' in client || 'codex_resume' in client
-        || !decodeClaudeDelivery(client.claude_code_delivery).ok))
-      || ('codex_resume' in client && (client.position !== 'resumed' || 'codex_start' in client))
-    )
+    // Count independent of the optional, mutually exclusive delivery receipt.
+    const keys = isRecord(client) ? receiptKeys.filter(key => key in client) : []
+    const conflict = isRecord(client) && (keys.length > 1 || keys.some(key => !validReceipt(client, key)))
     if (!conflict) {
       const result = decodeClientCache(client)
       if (result.ok) return { client_cache: result.value }
     }
-    if (hasReceipt) {
-      const counts = decodeClientCache({
-        ...client, codex_start: undefined, codex_resume: undefined, claude_code_delivery: undefined,
-      })
+    if (keys.length && isRecord(client)) {
+      const stripped = { ...client }
+      for (const key of keys) delete stripped[key]
+      const counts = decodeClientCache(stripped)
       if (counts.ok) return { client_cache: counts.value }
     }
   } else if (client === undefined) {

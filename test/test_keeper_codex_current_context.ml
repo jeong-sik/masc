@@ -772,7 +772,7 @@ let test_issued_system_updates_do_not_reinject_standing_base () =
           (delivery.blocks = user_blocks);
         Some delivery.system_refresh
       | Some (Codex_start _) -> None
-      | Some (Claude_code_session _) | None -> fail "completed Codex turn lost its session decision"
+      | Some (Claude_code_session _ | Acp_session _) | None -> fail "completed Codex turn lost its session decision"
     in
     check bool "the decision matches the recorded Developer packet" true (actual = refresh);
     read_requests capture |> List.filteri (fun i _ -> i >= before) in

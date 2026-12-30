@@ -428,7 +428,7 @@ let test_timeline_cache_windows () =
       S.observe_agent_core_response t ~response_id:(Int.to_string ordinal)
         ~ordinal ~model:"probe" value |> Result.get_ok
     in
-    let save ?opening_request ?client_session ?(source = "fixture")
+    let save ?opening_request ?client_session ?(source = "fixture") ?(extra_runtime = [])
         ?(cursor = R.empty_cursors) n observations =
       let attempts = S.attempts observations in
       let resolved = S.resolve_turn ~cursor ~observed_at:now attempts in
@@ -438,11 +438,15 @@ let test_timeline_cache_windows () =
           ~attempt_details_source:source ?opening_request ?client_session () in
       let window = Window.capture ~starting_cursor:cursor ~attempt_count:(List.length attempts) ~resolved
           ~runtime:(Some runtime) |> Option.get in
+      let runtime =
+        Keeper_unified_metrics_json_support.redacted_runtime_observation_to_json runtime
+        |> Yojson.Safe.Util.to_assoc
+      in
       Dated_jsonl.append_at store ~ts:now
         (`Assoc (Keeper_metrics_record.fields Turn @
           [ "name", `String keeper; "trace_id", `String trace_id; "keeper_turn_id", `Int n
           ; "ts_unix", `Float now
-          ; "runtime", Keeper_unified_metrics_json_support.redacted_runtime_observation_to_json runtime
+          ; "runtime", `Assoc (extra_runtime @ runtime)
           ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json winner.resolution
           ; "cache_window", Window.to_json window ]))
     in
@@ -501,21 +505,21 @@ let test_timeline_cache_windows () =
         ; next_distinct = Option.map (fun at_input ->
             { O.request; at_input; at_read = 600; at_write; at_output = 3 }) next }
     in
-    save ~cursor ~client_session:(O.Codex_start Binding_changed) ~opening_request:(opening 1120) 4 conversation;
+    save ~source:"codex_app_server" ~cursor ~client_session:(O.Codex_start Binding_changed) ~opening_request:(opening 1120) 4 conversation;
     save ~cursor ~opening_request:(opening ~at_output:2 1000) 5 conversation;
     save ~cursor ~opening_request:(opening 1320) 6 conversation;
     let fresh = start "new" S.empty |> client ~position:Fresh (sample 900 (Some 800)) in
-    save ~client_session:(O.Codex_start Binding_changed) 8 fresh;
+    save ~source:"codex_app_server" ~client_session:(O.Codex_start Binding_changed) 8 fresh;
     save 9 fresh;
     let delivery : Runtime_prompt_delivery.t =
       { system_refresh = Observations_only
       ; blocks = [ Memory_os_recall, Held; Dynamic_context, Partial; Temporal_summary, Whole ] }
     in
     let resumed = O.Codex_resume delivery in
-    save ~cursor ~client_session:resumed ~opening_request:(opening ~at_output:2 ~next:1120 1000) 10 conversation;
-    save ~client_session:resumed 11 fresh;
+    save ~source:"codex_app_server" ~cursor ~client_session:resumed ~opening_request:(opening ~at_output:2 ~next:1120 1000) 10 conversation;
+    save ~source:"codex_app_server" ~client_session:resumed 11 fresh;
     let duplicate = { delivery with blocks = delivery.blocks @ delivery.blocks } in
-    save ~cursor ~client_session:(O.Codex_resume duplicate) 12 conversation;
+    save ~source:"codex_app_server" ~cursor ~client_session:(O.Codex_resume duplicate) 12 conversation;
     save ~cursor ~opening_request:(opening ~at_output:2 ~next:1120 ~at_read:599 1000) 13 conversation;
     save ~cursor ~opening_request:(opening ~at_output:2 ~next:1320 1000) 14 conversation;
     save ~cursor ~opening_request:(opening ~at_output:2 ~next:1120 1020) 15 conversation;
@@ -556,7 +560,7 @@ let test_timeline_cache_windows () =
                                  ; cache_creation_input_tokens = None } }
       ; at_input = 5_944_408; at_read = 5_710_705; at_write = None; at_output = 7957 }
     in
-    save ~cursor:short ~client_session:resumed
+    save ~source:"codex_app_server" ~cursor:short ~client_session:resumed
       ~opening_request:(O.Counter_request { conversation_id = "session"; response_id = "response"
                                          ; previous_checkpoint; first = frame; next_distinct = None })
       27 interrupted;
@@ -585,8 +589,25 @@ let test_timeline_cache_windows () =
       ~opening_request:(opening 1120) 33 conversation;
     save ~opening_request:(opening ~at_read:0 ~at_output:1 120) 34
       (start "fresh" S.empty |> client ~position:Fresh (sample ~output:1 120 (Some 0)));
+    let acp = O.Acp_session (Acp_resume delivery.blocks) in
+    let opening = O.Acp_session Acp_start in
+    let save_acp = save ~source:"acp_antigravity" in
+    save_acp ~client_session:acp 35 turn;
+    save_acp ~client_session:opening 36 turn;
+    save ~source:"acp_mistral_vibe" ~client_session:acp ~cursor 37 conversation;
+    save ~source:"acp_mistral_vibe" ~client_session:opening 38 fresh;
+    save_acp ~client_session:acp ~cursor 39 conversation;
+    save ~source:"acp_mistral_vibe" ~client_session:acp 40 fresh;
+    save ~source:"acp_mistral_vibe" ~client_session:opening ~cursor 41 conversation;
+    save ~source:"acp_unknown" ~client_session:acp 42 turn;
+    save_acp ~client_session:(O.Acp_session (Acp_resume duplicate.blocks)) 43 turn;
+    save_acp ~client_session:acp ~extra_runtime:[O.client_session_field client_session] 44 turn;
+    save_acp ~client_session:acp ~extra_runtime:[O.client_session_field acp] 45 turn;
+    save_acp ~client_session:acp ~extra_runtime:["attempt_details_source", `String "acp_antigravity"] 46 turn;
+    save_acp ~client_session:resumed ~cursor 47 conversation;
+    save ~source:"acp_mistral_vibe" ~client_session:acp 48 turn;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 34 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 48 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -660,6 +681,17 @@ let test_timeline_cache_windows () =
     List.iter (fun n ->
       check "a separate client total remains readable" 64 (read n) "cache_read_input_tokens")
       [ 17; 18; 20; 21 ];
+    List.iter (fun n ->
+      Alcotest.(check bool) "ACP decisions survive both supported usage scopes" true
+        (Runtime_prompt_delivery.acp_of_json (member "acp_delivery" (read n))
+         = Ok (if n = 35 || n = 37 then Acp_resume delivery.blocks else Acp_start)))
+      [35; 36; 37; 38];
+    List.iter (fun n ->
+      let row = read n in
+      Alcotest.(check bool) "conflicting source, scope, position or decisions keep counts only" true
+        (member "acp_delivery" row = `Null && member "codex_resume" row = `Null
+         && member "claude_code_delivery" row = `Null && member "state" row = `String "measured"))
+      [39; 40; 41; 42; 43; 44; 45; 46; 47; 48];
     List.iter (fun n ->
       check "only the final counter minus the baseline" 620 (read n) "input_tokens";
       check "paired reads" 500 (read n) "cache_read_input_tokens") [ 4; 5; 6 ];

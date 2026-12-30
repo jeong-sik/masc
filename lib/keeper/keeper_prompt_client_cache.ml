@@ -2,9 +2,8 @@ module Resolution = Keeper_usage_resolution
 module Window = Keeper_prompt_cache_window
 
 type basis =
-  | Client_turn of Runtime_prompt_delivery.claude option
-  | Fresh_conversation of Runtime_observation.codex_start option
-  | Resumed_conversation of Runtime_prompt_delivery.t option
+  | Client_turn of Runtime_observation.client_session option
+  | Conversation of Resolution.cumulative_position * Runtime_observation.client_session option
   | Request_series of int
 
 type t =
@@ -48,50 +47,61 @@ let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sampl
     if not (Option.for_all (Window.contains total) first) then Unreadable
     else
       (match basis with
-       | Turn_total ->
-         let delivery =
-           match client_session with
-           | Some (Runtime_observation.Claude_code_session delivery) -> Some delivery
-           | Some (Codex_start _ | Codex_resume _) | None -> None
-         in
-         measured (Client_turn delivery) total first
+       | Turn_total -> measured (Client_turn client_session) total first
        | Conversation_counter counter when String.equal runtime_id counter.runtime_id ->
-         let scope = match counter.position, client_session with
-           | Fresh, Some (Runtime_observation.Codex_start reason) -> Fresh_conversation (Some reason)
-           | Fresh, (Some (Codex_resume _ | Claude_code_session _) | None) -> Fresh_conversation None
-           | Resumed, Some (Codex_resume delivery) -> Resumed_conversation (Some delivery)
-           | Resumed, (Some (Codex_start _ | Claude_code_session _) | None) -> Resumed_conversation None
-         in
-         measured scope total first
+         measured (Conversation (counter.position, client_session)) total first
        | Conversation_counter _ | Per_request | Unavailable -> Unreadable)
   | Per_request, Some (Client _ | Counter _), _
   | Turn_total, Some (Counter _), _
   | (Turn_total | Conversation_counter _), Some (Requests _ | Incomplete), _ -> Unreadable
 ;;
 
-(* The runtime emits one decision at most. Ignore repeated, cross-client
-   or malformed optional receipts without throwing away valid counts.
-   Other clients also report a turn total, so the scope alone cannot
-   identify a Claude Code attempt. *)
-let session_of_runtime (runtime : Yojson.Safe.t) =
+(* Keep the counts even if the optional delivery is damaged. A runtime id
+   is operator-defined. Only the producer identifies a client, and the
+   usage scope alone cannot distinguish ACP from Claude Code or Codex. *)
+let session_of_runtime ~basis (runtime : Yojson.Safe.t) =
   let fields = match runtime with `Assoc fields -> fields | _ -> [] in
+  let sources = List.filter (fun (key, _) -> key = "attempt_details_source") fields in
   let decisions =
     List.filter (function
-      | ("codex_start" | "codex_resume" | "claude_code_delivery"), _ -> true
+      | ("codex_start" | "codex_resume" | "claude_code_delivery" | "acp_delivery"), _ -> true
       | _ -> false) fields
   in
-  match decisions with
-  | [ "codex_start", `String start ] ->
+  let position_matches position =
+    match basis with
+    | Resolution.Turn_total -> true
+    | Conversation_counter counter -> counter.position = position
+    | Per_request | Unavailable -> false
+  in
+  let scope = Resolution.scope_of_basis basis in
+  match sources, decisions with
+  | [ _, `String "codex_app_server" ], [ "codex_start", `String start ]
+    when scope = Runtime_usage_scope.Conversation_cumulative && position_matches Resolution.Fresh ->
     Option.map (fun reason -> Runtime_observation.Codex_start reason)
       (Runtime_observation.codex_start_of_string start)
-  | [ "codex_resume", json ] ->
+  | [ _, `String "codex_app_server" ], [ "codex_resume", json ]
+    when scope = Runtime_usage_scope.Conversation_cumulative && position_matches Resolution.Resumed ->
     Option.map (fun delivery -> Runtime_observation.Codex_resume delivery)
       (Result.to_option (Runtime_prompt_delivery.of_json json))
-  | [ "claude_code_delivery", json ]
-    when List.filter (fun (key, _) -> key = "attempt_details_source") fields
-         = [ "attempt_details_source", `String "claude_code" ] ->
+  | [ _, `String "claude_code" ], [ "claude_code_delivery", json ] when scope = Runtime_usage_scope.Turn_total ->
     Option.map (fun delivery -> Runtime_observation.Claude_code_session delivery)
       (Result.to_option (Runtime_prompt_delivery.claude_of_json json))
+  | [ _, `String source ], [ "acp_delivery", json ] ->
+    let driver_matches driver =
+      String.equal source (Runtime_acp_driver.execution_label driver)
+      && scope = Keeper_acp_usage.usage_scope_of_driver driver
+    in
+    if not (List.exists driver_matches Runtime_acp_driver.all_drivers) then None
+    else
+      (match Runtime_prompt_delivery.acp_of_json json with
+       | Error _ -> None
+       | Ok delivery ->
+         let position = match delivery with
+           | Acp_start -> Resolution.Fresh
+           | Acp_resume _ -> Resolution.Resumed
+         in
+         if position_matches position then Some (Runtime_observation.Acp_session delivery)
+         else None)
   | _ -> None
 ;;
 
@@ -113,7 +123,7 @@ let of_turn row =
        match runtime_id, Json_util.assoc_string_opt "usage_trust" row with
        | Some runtime_id, Some trust
          when String.equal trust (Keeper_usage_trust.to_string Usage_trusted) ->
-         let client_session = Option.bind runtime session_of_runtime in
+         let client_session = Option.bind runtime (session_of_runtime ~basis) in
          let paired = paired ~basis ~runtime_id ~client_session in
          (match Json_util.assoc_member_opt "cache_window" row with
           | None | Some `Null -> paired ~window:None sample
@@ -228,26 +238,21 @@ let to_json = function
   | Incomplete_series ->
     `Assoc [ "state", `String "unresolved"; "reason", `String "incomplete_requests" ]
   | Measured { basis; runtime_id; counts; first; window } ->
-    let session position extra =
-      let boundary = match window with
-        | Some { source = Counter boundary; _ } -> boundary
-        | Some { source = Client _ | Requests _ | Incomplete; _ } | None -> Window.Unverified
-      in
-      "conversation_delta",
-      ("position", `String (Resolution.position_to_string position))
-      :: ("turn_boundary", `String (Window.boundary_to_string boundary)) :: extra
+    let fields_of_session receipt =
+      Option.to_list (Option.map Runtime_observation.client_session_field receipt)
     in
     let scope, fields =
       match basis with
-      | Client_turn None -> "client_turn", []
-      | Client_turn (Some delivery) ->
-        "client_turn", [ Runtime_observation.client_session_field (Claude_code_session delivery) ]
-      | Fresh_conversation None -> session Fresh []
-      | Fresh_conversation (Some reason) ->
-        session Fresh [ Runtime_observation.client_session_field (Codex_start reason) ]
-      | Resumed_conversation None -> session Resumed []
-      | Resumed_conversation (Some delivery) ->
-        session Resumed [ Runtime_observation.client_session_field (Codex_resume delivery) ]
+      | Client_turn receipt -> "client_turn", fields_of_session receipt
+      | Conversation (position, receipt) ->
+        let boundary = match window with
+          | Some { source = Counter boundary; _ } -> boundary
+          | Some { source = Client _ | Requests _ | Incomplete; _ } | None -> Window.Unverified
+        in
+        "conversation_delta",
+        ("position", `String (Resolution.position_to_string position))
+        :: ("turn_boundary", `String (Window.boundary_to_string boundary))
+        :: fields_of_session receipt
       | Request_series count -> "request_series", [ "request_count", `Int count ]
     in
     let exclusions =
@@ -272,7 +277,7 @@ let response_field value =
   let key =
     match value with
     | Measured { basis = Request_series _; _ } | Incomplete_series -> "request_cache"
-    | Measured { basis = (Client_turn _ | Fresh_conversation _ | Resumed_conversation _); _ }
+    | Measured { basis = (Client_turn _ | Conversation _); _ }
     | Unreported | Unreadable | Retry_read | Unresolved _ -> "client_cache"
   in
   key, to_json value

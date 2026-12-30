@@ -61,11 +61,13 @@ type client_session =
   | Codex_start of codex_start
   | Codex_resume of Runtime_prompt_delivery.t
   | Claude_code_session of Runtime_prompt_delivery.claude
+  | Acp_session of Runtime_prompt_delivery.acp
 
 let client_session_field : client_session -> string * Yojson.Safe.t = function
   | Codex_start reason -> "codex_start", `String (codex_start_to_string reason)
   | Codex_resume delivery -> "codex_resume", Runtime_prompt_delivery.to_json delivery
   | Claude_code_session delivery -> "claude_code_delivery", Runtime_prompt_delivery.claude_to_json delivery
+  | Acp_session delivery -> "acp_delivery", Runtime_prompt_delivery.acp_to_json delivery
 ;;
 
 type host_acceptance = Accepted | Rejected of string

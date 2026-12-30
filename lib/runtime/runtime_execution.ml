@@ -81,7 +81,7 @@ let label = function
   | Agent_core _ -> "agent_core"
   | Codex_app_server _ -> "codex_app_server"
   | Claude_code _ -> "claude_code"
-  | Acp config -> "acp_" ^ Runtime_acp_driver.driver_to_string config.driver
+  | Acp config -> Runtime_acp_driver.execution_label config.driver
 ;;
 
 let checkpoint_owner = function

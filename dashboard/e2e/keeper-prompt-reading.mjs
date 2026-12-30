@@ -27,7 +27,10 @@ const readings = new Map([
     claude_code_delivery: { mode: 'resume', compacted: true,
       blocks: [{ id: 'memory_os_recall', action: 'held' }, { id: 'dynamic_context', action: 'partial' }] },
     ...counts(988_277, 67_893, 920_378) }],
-  [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
+  [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0),
+    acp_delivery: { mode: 'resume', blocks: [
+      { id: 'memory_os_recall', action: 'whole' }, { id: 'dynamic_context', action: 'held' },
+    ] } }],
   [2, { ...measured, scope: 'conversation_delta', turn_boundary: 'aligned', position: 'fresh', codex_start: 'binding_changed',
     ...counts(154_000, 76_000, 0), first_request: counts(77_000, 0, 0) }],
   [1, { ...measured, scope: 'conversation_delta', turn_boundary: 'aligned', position: 'resumed',
@@ -276,7 +279,16 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await panel.locator('[data-claude-mode]').count(), 0)
   assert.equal(await panel.locator('[data-request]').count(), 0)
   await capture(page, size + '-keeper-prompt-held')
+  const acp = panel.locator('details[data-acp-mode="resume"]')
+  await acp.locator('summary').click()
+  assert(await acp.locator('[data-block="memory_os_recall"][data-action="whole"]').isVisible())
+  assert(await acp.locator('[data-block="dynamic_context"][data-action="held"]').isVisible())
+  assert.equal(await acp.locator('[data-claude-compaction], [data-codex-resume]').count(), 0)
+  assert.equal(await acp.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  await acp.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-acp')
   await select(2, 76_000, 154_000)
+  assert.equal(await acp.count(), 0)
   const start = panel.locator('[data-codex-start]')
   assert.equal(await start.getAttribute('data-codex-start'), 'binding_changed')
   assert.equal(await edge('first', 77_000), 0)
@@ -452,7 +464,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(bodyReads, readsBeforeExpansion)
   assert(await selectionInView())
 
-  // Reopen the same synthetic blocks from Memory. In the two resumes below,
+  // Reopen the same synthetic blocks from Memory. In all three resumes,
   // the decision for dynamic_context differs from the recall decision.
   const id = 'sha256:' + 'a'.repeat(64)
   const samples = captures.filter(({ index }) => [4, 3, 1].includes(index.absolute_turn))
@@ -483,7 +495,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   const reader = page.locator('.km-reading')
   const selection = reader.getByRole('combobox')
   await reader.getByRole('button', { name: samples[0].body.blocks[0].text }).waitFor()
-  for (const [action, turn] of [['held', 4], ['partial', 1]]) {
+  for (const [action, turn] of [['held', 4], ['whole', 3], ['partial', 1]]) {
     const toggle = reader.locator(`[data-delivery="${action}"]`)
     await toggle.click()
     await reader.locator('.km-line').last().waitFor()

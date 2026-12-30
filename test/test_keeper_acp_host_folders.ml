@@ -281,7 +281,7 @@ let expect_answer (outcome : Keeper_official_client_attempt.outcome) =
 
 let run_turn ?(driver = Runtime_acp_driver.Antigravity) ?effort
       ?(scenario = "answer") ?(check_attempt = expect_answer) ?host
-      ?input_source ?on_guidance_prepared ?hooks ?on_memory_capacity_refusal ?fork_history
+      ?input_source ?on_guidance_prepared ?hooks ?composed_context ?on_memory_capacity_refusal ?fork_history
       ?(on_transmitted_model_input=ignore)
       ?(tools = []) ?on_official_client_tool_boundary
       ?official_client_continuation ?official_task_reference
@@ -323,7 +323,7 @@ let run_turn ?(driver = Runtime_acp_driver.Antigravity) ?effort
         ~configured_reasoning_effort:effort
         ~input_source:(Option.value input_source
            ~default:(Keeper_request_source.Keeper_history { trace_id = keeper_name }))
-        ?on_guidance_prepared ?on_memory_capacity_refusal ?fork_history
+        ?on_guidance_prepared ?composed_context ?on_memory_capacity_refusal ?fork_history
         ?official_client_continuation ?official_task_reference
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
         ~turn_start:(Keeper_carried_front.Turn_boundary { end_atom = 0 })
@@ -1462,6 +1462,56 @@ let test_host_recheck host_switch ~before_first () =
         ~on_memory_capacity_refusal ~check_attempt host_switch)))
 ;;
 
+let acp_delivery (outcome : Keeper_official_client_attempt.outcome) =
+  expect_answer outcome;
+  let result = Result.get_ok outcome.result in
+  match (Option.get result.runtime_observation).client_session with
+  | Some (Acp_session delivery) -> delivery
+  | Some (Claude_code_session _ | Codex_start _ | Codex_resume _) | None ->
+    fail "no ACP delivery for the completed answer"
+;;
+
+(* Compare the host decision with the messages the other process read. A
+   new host resumes the same session from the Keeper's settled store. *)
+let test_acp_memory_delivery () =
+  let module D = Runtime_prompt_delivery in
+  let keeper_name = "acp-memory-delivery" in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let send marker expected =
+        let assembly = Keeper_context_assembly.assemble ~dynamic_context_partition:None
+            ~existing_extra_system_context:None ~blocks:[ Prompt_block_id.Memory_os_recall, marker ] in
+        let hooks =
+          { Agent_core.Hooks.empty with before_turn_params = Some (function
+              | Agent_core.Hooks.BeforeTurnParams { current_params; _ } ->
+                Agent_core.Hooks.AdjustParams
+                  { current_params with extra_system_context = assembly.extra_system_context }
+              | BeforeTurn _ | AfterTurn _ | AfterRestoredTurn _ | PreToolUse _ | PostToolUse _
+              | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ -> Agent_core.Hooks.Continue) }
+        in
+        let check_attempt outcome =
+          check bool "the completed input owns this decision" true (acp_delivery outcome = expected)
+        in
+        let closed =
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"resume" ~hooks
+            ~composed_context:(fun () -> Some assembly) ~check_attempt Root_switch
+        in
+        check string "evicted between turns" "closed" (outcome_label closed)
+      in
+      let first = "MEMORY-ORIGINAL" and changed = "MEMORY-REPLACEMENT" in
+      send first D.Acp_start;
+      send first (D.Acp_resume [ Memory_os_recall, Held ]);
+      send changed (D.Acp_resume [ Memory_os_recall, Whole ]);
+      match In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines with
+      | [ opening; same; next ] ->
+        check bool "first memory sent on start" true (String_util.contains_substring opening first);
+        check bool "held memory omitted" false (String_util.contains_substring same first);
+        check bool "changed memory sent on resume" true (String_util.contains_substring next changed);
+        check bool "superseded memory omitted" false (String_util.contains_substring next first)
+      | prompts -> failf "expected three prompts, got %d" (List.length prompts)))
+;;
+
 let test_recovered_session host_switch () =
   let keeper_name = "recover-" ^ host_switch_name host_switch in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
@@ -1487,6 +1537,8 @@ let test_recovered_session host_switch () =
          | Some { phase = Settled { session_id; _ }; _ } ->
            check string "the new session settled" "fresh" session_id
          | _ -> fail "the fresh session did not settle");
+        check bool "a discarded resume cannot report block actions" true
+          (acp_delivery outcome = Runtime_prompt_delivery.Acp_start);
         check (option bool) "the prompt ran on a new session" (Some false)
           (Result.get_ok outcome.result).session_resumed)))
 ;;
@@ -1950,7 +2002,9 @@ let () =
            ; test_case "a link to another folder is refused and left" `Quick
                test_a_linked_antigravity_folder_is_refused_and_left
            ] ]
-     @ [ "a Muse Code home"
+     @ [ "memory delivery",
+           [ test_case "the final input agrees with the ACP peer" `Quick test_acp_memory_delivery ]
+       ; "a Muse Code home"
          , [ test_case "a turn resumes in a home without unnamed sessions" `Quick
                (test_muse_resume_cleanup ~saved:true)
            ; test_case "a missing resume folder preserves the whole home" `Quick

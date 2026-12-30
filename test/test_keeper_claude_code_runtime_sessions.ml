@@ -1146,7 +1146,7 @@ let test_recall_across_compaction () =
           let receipt =
             match (Option.get result.runtime_observation).client_session with
             | Some (Claude_code_session delivery) -> delivery
-            | Some (Codex_resume _ | Codex_start _) | None -> fail "no Claude Code delivery"
+            | Some (Codex_resume _ | Codex_start _ | Acp_session _) | None -> fail "no Claude Code delivery"
           in
           let system = In_channel.with_open_bin system_marker In_channel.input_all in
           let user = In_channel.with_open_bin prompt_marker input_line |> content_of_wire_message in

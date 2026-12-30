@@ -991,7 +991,7 @@ let test_keeper_resumes_persisted_codex_thread () =
               check bool "a resume does not inherit the previous start reason" true
                 (match (Option.get result.runtime_observation).client_session with
                  | Some (Codex_resume _) -> true
-                 | Some (Codex_start _ | Claude_code_session _) | None -> false);
+                 | Some (Codex_start _ | Claude_code_session _ | Acp_session _) | None -> false);
               check int "cumulative turns" 2 result.turns;
               check int "before-turn ordinal" 2 !before_turn_ordinal;
               check int "after-turn ordinal" 2 !after_turn_ordinal);

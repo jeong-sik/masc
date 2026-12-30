@@ -606,38 +606,27 @@ let set_activity (owner : owner) activity =
 ;;
 
 let run_reconciliation ~base_path keepers =
-  let* initial_detailed =
+  let* detailed =
     compute (fun () ->
-      let* ledger = Ledger.load ~base_path in
-      Ok (Ledger.reconcile_detailed ledger keepers))
+      let+ ledger = Ledger.load ~base_path in
+      Ledger.reconcile_detailed ledger keepers)
   in
-  if initial_detailed.reconciliation.vanished = [] then
-    Ok initial_detailed.reconciliation
+  if detailed.reconciliation.vanished = [] then
+    Ok detailed.reconciliation
   else
-    let latest_detailed = ref initial_detailed in
-    let* updated_ledger =
+    let* updated, _receipt =
       io (fun () ->
-        let* updated =
-          Ledger.update ~base_path (fun latest ->
-            let d = Ledger.reconcile_detailed latest keepers in
-            latest_detailed := d;
-            Ok d.reconciliation.ledger)
-        in
-        let detailed = !latest_detailed in
         let entries = log_entries_of_reconciliation detailed in
-        let* (), _ =
-          commit_two_phase_log
-            ~base_path
-            ~author:"workspace-memory-curator"
-            ~expected_changes:(List.length entries)
-            ~apply_and_entries:(fun () -> Ok ((), entries))
-        in
-        Ok updated)
+        commit_two_phase_log
+          ~base_path
+          ~author:"workspace-memory-curator"
+          ~expected_changes:(List.length entries)
+          ~apply_and_entries:(fun () ->
+            let+ updated = Ledger.commit_reconciliation ~base_path detailed in
+            updated, entries))
     in
-    let detailed = !latest_detailed in
-    if detailed.reconciliation.vanished <> [] then
-      Mcp_server_eio_resource.notify_world_memory_updated ();
-    Ok { detailed.reconciliation with ledger = updated_ledger }
+    Mcp_server_eio_resource.notify_world_memory_updated ();
+    Ok updated
 ;;
 
 (* Write a classification answer into the ledger and its log. Gives the

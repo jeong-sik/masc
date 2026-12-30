@@ -207,8 +207,9 @@ type reconciliation =
             shows them so it can tell a restatement from a changed fact. *)
   }
 
-type detailed_reconciliation =
-  { reconciliation : reconciliation
+type detailed_reconciliation = private
+  { observed_ledger : t
+  ; reconciliation : reconciliation
   ; retracted_claims : string list
   ; shrank_claims : provenance_change list
       (** Moved support is not counted as a shrink. *)
@@ -242,6 +243,12 @@ val reconcile_detailed :
 (** {!reconcile} together with retracted claim ids, surviving claims whose
     provenance shrank (recording [prior_stage] alongside live recomputed
     [provenance.stage]), and dissolved conflict ids. *)
+
+val commit_reconciliation :
+  base_path:string -> detailed_reconciliation -> (reconciliation, string) result
+(** Save the result of {!reconcile_detailed} under the writer lock only if
+    the observed ledger is still current. On a mismatch the caller must
+    discard its pending log entries and take a new observation. *)
 
 type ordinary_absence_counts = {
   facts : int;

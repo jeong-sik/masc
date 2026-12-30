@@ -63,7 +63,7 @@ test("the indicated buffer ends at the first gap and drops belong to this player
   assert.deepEqual(playbackStats(media), { seconds: 1, frames: { total: 746, dropped: 18 } });
 });
 
-test("advertised HLS gets one MSE fallback before playback, never after progress or cancellation", async t => {
+test("advertised HLS gets one MSE fallback until it has played a while, never later or after cancellation", async t => {
   const { receive } = await studio;
   const previous = global.window;
   const urls = [];
@@ -81,7 +81,8 @@ test("advertised HLS gets one MSE fallback before playback, never after progress
   function listen(name, rejection) {
     const controller = new AbortController();
     const media = Object.assign(new EventTarget(), {
-      currentTime: 0,
+      seconds: 0,
+      get played() { return { length: this.seconds ? 1 : 0, start: () => 40, end: () => 40 + this.seconds }; },
       attempts: [],
       canPlayType: type => type === "application/vnd.apple.mpegurl" ? "maybe" : "",
       play() {
@@ -114,10 +115,18 @@ test("advertised HLS gets one MSE fallback before playback, never after progress
     assert(player.failed);
     assert.equal(player.attempts.length, 2);
 
+    // Chromium played 0.035 s of a one-segment playlist before its parser failed.
+    const brief = listen(name);
+    brief.seconds = 0.035;
+    brief.errorEvent(4);
+    assert(!brief.failed);
+    assert.deepEqual(brief.attempts, [url, "blob:test"]);
+    brief.errorEvent(4);
+    assert(brief.failed);
+    assert.equal(brief.attempts.length, 2);
+
     const running = listen(name);
-    running.currentTime = 0.2;
-    running.dispatchEvent(new Event("timeupdate"));
-    running.currentTime = 0;
+    running.seconds = 3;
     running.errorEvent(2);
     assert(running.failed);
     assert.deepEqual(running.attempts, [url]);
@@ -129,7 +138,7 @@ test("advertised HLS gets one MSE fallback before playback, never after progress
   const stopped = listen("tv");
   stopped.errorEvent(1);
   await Promise.resolve();
-  assert.deepEqual(urls, ["blob:test", "blob:test"]);
+  assert.deepEqual(urls, Array(4).fill("blob:test"));
   assert(!cancelled.failed);
   assert(denied.failed && stopped.failed);
   for (const player of [cancelled, denied, stopped]) assert.equal(player.attempts.length, 1);

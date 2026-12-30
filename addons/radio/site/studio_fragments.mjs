@@ -48,15 +48,24 @@ const mime = {
   radio: 'audio/mp4; codecs="mp4a.40.2"',
 };
 
+// A native player that has played this long, more than one two-second
+// segment, reads the stream. Until then an error can still be its parser's.
+const settled = 3;
+
+function played(media) {
+  let seconds = 0;
+  for (let i = 0; i < media.played.length; i++) seconds += media.played.end(i) - media.played.start(i);
+  return seconds;
+}
+
 // Keep play() inside the original click. Native HLS works on WebKit where
 // the first multiplexed append can stall. Some players instead advertise
-// HLS and reject the live window at time zero. Try MSE once in that case,
-// on the same element and within the original startup deadline.
+// HLS and reject the live window, at once or a few frames in. Try MSE once
+// in that case, on the same element and within the startup deadline.
 export function receive(media, base, name, signal, fail) {
   let native = Boolean(media.canPlayType("application/vnd.apple.mpegurl"));
-  let started = false;
   function retry() {
-    if (!native || started || media.currentTime > 0 || media.error?.code === 1) return fail();
+    if (!native || played(media) >= settled || media.error?.code === 1) return fail();
     native = false;
     start();
   }
@@ -74,9 +83,6 @@ export function receive(media, base, name, signal, fail) {
       else fail();
     });
   }
-  media.addEventListener("timeupdate", () => {
-    if (media.currentTime > 0) started = true;
-  }, { signal });
   media.addEventListener("error", () => {
     if (media.error) retry();
   }, { signal });

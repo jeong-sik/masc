@@ -1097,10 +1097,11 @@ this player out of its total since this selection began. Neither readout
 measures encoder input or network packet loss.
 
 The console first tries native HLS when the browser advertises support.
-If unavailable, or if playback fails at time zero, it can use Media Source
-Extensions with H.264 and AAC on the same player. It never retries a denied
-play request or switches sources after playback has advanced. If playback
-fails, open one of the links below the controls in a local HLS player.
+If unavailable, or if playback fails within its first three seconds, it can
+use Media Source Extensions with H.264 and AAC on the same player. It never
+retries a denied play request or switches sources after those three seconds.
+If playback fails, open one of the links below the controls in a local HLS
+player.
 
 #### Measure an aircheck after going off air
 

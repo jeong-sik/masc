@@ -90,6 +90,7 @@ val cursor_of_json : Yojson.Safe.t -> (cursor, string) result
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result
 val status_to_string : status -> string
+val status_of_string : string -> (status, string) result
 val position_to_string : cumulative_position -> string
 val position_of_string : string -> (cumulative_position, string) result
 

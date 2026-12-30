@@ -324,10 +324,10 @@ let test_captured_client_cache () =
       ; cache_creation_input_tokens = None; cost_usd = None }
     in
     let append ?(at = captured_at) ?(name = keeper) ?(trace = trace_id) ?(turn = 7)
-        ?(trust = "trusted") ?(runtime = runtime_id) ?cursor basis observation =
+        ?(trust = "trusted") ?(runtime = runtime_id) ?(extras = []) ?cursor basis observation =
       let resolution, _ = R.resolve ~cursor ~basis ~observation:(Some observation) ~observed_at:1. in
       Dated_jsonl.append_at store ~ts:at
-        (`Assoc (Metrics.fields Turn @
+        (`Assoc (Metrics.fields Turn @ extras @
           [ "name", `String name; "trace_id", `String trace; "keeper_turn_id", `Int turn
           ; "ts_unix", `Float at
           ; "runtime", `Assoc [ "runtime_id", `String runtime ]
@@ -378,6 +378,30 @@ let test_captured_client_cache () =
     append ~cursor ~trust:"untrusted" basis total;
     Alcotest.(check string) "a rejected sample does not expose an earlier trusted sample"
       "unreadable" (read () |> member "state" |> to_string);
+    let projection ?(extra = []) trust reads =
+      "usage", `Assoc ([
+        "input_tokens", `Int 50; "output_tokens", `Int 1; "total_tokens", `Int 51;
+        "cache_read_tokens", `Int reads; "cache_creation_tokens", `Null;
+        "usage_scope", `String "turn_total"; "resolution_status", `String "exact_cost_unavailable";
+        "usage_trust", `String trust
+      ] @ extra)
+    in
+    let settled = sample 50 (Some 30) in
+    let projected = projection "trusted" 30 in
+    List.iter (fun trust ->
+      append ~trust ~extras:[projected] R.Turn_total settled;
+      Alcotest.(check int) "independently settled reads survive a missing terminal report"
+        30 (read () |> member "cache_read_input_tokens" |> to_int))
+      ["missing"; "untrusted"];
+    List.iter (fun extras ->
+      append ~extras R.Turn_total settled;
+      Alcotest.(check string) "terminal trust cannot certify damaged or denied usage"
+        "unreadable" (read () |> member "state" |> to_string))
+      [ [projection "untrusted" 30]; [projection "trusted" 31]
+      ; [projection ~extra:["usage_anomaly", `Bool true] "trusted" 30]
+      ; [projection ~extra:["cache_read_tokens", `Int 30] "trusted" 30]
+      ; [projected; projected]; [projected; "usage_resolution", `Null]
+      ; [projected; "cache_window", `Null; "cache_window", `Null] ];
     append R.Per_request (sample 50 (Some 48));
     Alcotest.(check string) "a request cannot stand in for the client total"
       "unreported" (read () |> member "state" |> to_string);

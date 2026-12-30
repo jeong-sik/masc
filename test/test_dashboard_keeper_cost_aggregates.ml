@@ -254,9 +254,13 @@ let test_unread_turn_rows_are_counted () =
   in
   check int "an unplaceable row and an in-window row with no latency" 2
     (unread_turn_rows aggregate);
-  check int "only the readable in-window turn is a sample" 1 aggregate.sample_count;
-  check (option (float 0.0001)) "the sum covers that turn only" (Some 0.25)
-    aggregate.total_cost_usd
+  check int "both placed turns are samples" 2 aggregate.sample_count;
+  check_partition aggregate;
+  check (option (float 0.0001)) "cost survives unreadable latency" (Some 1.25)
+    aggregate.total_cost_usd;
+  check (option int) "independent token totals survive" (Some 20) aggregate.total_tokens;
+  check (option (float 0.)) "only the measured latency contributes" (Some 100.)
+    aggregate.p95_latency_ms
 
 (* A row whose kind this build cannot read -- another schema, or no
    record_kind -- may have been a turn, so it is counted with the turn rows
@@ -681,11 +685,51 @@ let test_an_unplaced_row_leaves_with_its_day () =
     check int "the instant before, it counts" 1 (read (leaves -. 1.0));
     check int "from that instant, it does not" 0 (read leaves))
 
+let test_cache_evidence_in_cost_window () =
+  let ts = Unix.gettimeofday () -. 1. in
+  let turn ?(input = 100) ?(outer = "trusted") ?(extra = []) reads =
+    let usage = `Assoc
+        (["input_tokens", `Int input; "output_tokens", `Int 0; "total_tokens", `Int input;
+          "cache_read_tokens", `Int reads] @ extra) in
+    ("usage_trust", `String outer) ::
+    row_with ~ts ~latency_ms:70 ~cost:(Some (`Int 1)) ~usage
+  in
+  let read suffix rows =
+    run_keeper_aggregate ~prefix:("keeper_pair_" ^ suffix) ~keeper_name:"window" rows
+  in
+  let creation n = "cache_creation_tokens", `Int n in
+  let trusted = "usage_trust", `String "trusted" in
+  let valid = turn ~outer:"missing" ~extra:[trusted; creation 5] 20 in
+  let mixed = read "mixed"
+      [ valid; turn 0; turn 150; turn ~extra:[creation 11] 90
+      ; turn ~extra:[creation 0; creation 1] 100
+      ; turn ~extra:["cache_read_tokens", `Int 0] 100
+      ; turn ~extra:[trusted; "usage_anomaly", `Bool true] 100
+      ; turn ~extra:["usage_trust", `String "untrusted"] 100
+      ; turn ~extra:["resolution_status", `String "baseline_missing"] 100
+      ; turn ~extra:["cache_creation_tokens", `String "0"] 100
+      ] in
+  check_partition mixed;
+  check (option (float 1e-8)) "only two consistent splits, including explicit zero" (Some 10.)
+    mixed.cache_hit_pct;
+  check (option int) "split damage leaves independently measured input" (Some 700)
+    mixed.total_input_tokens;
+  check (option (float 0.)) "a rejected counter does not erase an independent price"
+    (Some 10.) mixed.total_cost_usd;
+  let impossible = read "impossible" [turn 150; turn ~extra:[creation 11] 90] in
+  check (option (float 0.)) "no clamping to 100" None impossible.cache_hit_pct;
+  let huge = read "overflow" [turn ~input:max_int max_int; turn 100; valid] in
+  check_partition huge;
+  check (option (float 0.)) "overflow cannot resurrect a suffix" None huge.cache_hit_pct;
+  check (option int) "overflow cannot become a negative count" None huge.total_tokens;
+  check (option (float 0.)) "other measurements still contribute" (Some 3.) huge.total_cost_usd
+;;
+
 let test_cache_telemetry () =
   with_workspace "keeper_cost_cache_reconcile" (fun config ->
     let now = Unix.gettimeofday () in
     let ts = now -. 60.0 in
-    (* Keeper A: reports cache tokens on turn 1 (50% hit), omits them on turn 2,
+    (* Keeper A: reports cache tokens on turn 1 (60% hit), omits them on turn 2,
        and has 1 subscription null-cost turn. *)
     append_metric config "cache-alpha"
       (Keeper_metrics_record.fields Keeper_metrics_record.Turn
@@ -1115,6 +1159,8 @@ let () =
             test_rows_of_an_unreadable_kind_are_counted;
           test_case "cache telemetry" `Quick
             test_cache_telemetry;
+          test_case "only consistent cache pairs contribute to the Keeper window" `Quick
+            test_cache_evidence_in_cost_window;
           test_case "metrics snapshot unreported cache roundtrip" `Quick
             test_metrics_snapshot_unreported_cache_roundtrip;
           test_case "concurrent windows coalesce and reflect appends" `Quick

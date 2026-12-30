@@ -158,6 +158,50 @@ let local_thresholds () =
   check_output "preserve the causal failure" (T.Blocked (T.Failed_input (T.Panel_seat "a"))) direct;
   check bool "no public answer on failure" true (ok (T.resolve_output direct) = T.Unavailable (T.Call_failed (T.Provider_error "private")))
 
+let attempts_are_not_replies () =
+  let module Seat = Masc.Panel_seat in
+  let graph = plan [
+    model "a" "q"; model "b" "q"; model "c" "q";
+    collect "answers" 3 ["a"; "q"; "b"; "c"]; compare_step "review" "answers"
+  ] "review" in
+  let run last compare =
+    let calls = providers ~compare (fun id prompt ->
+      if id = "c" then last else echo id prompt) in
+    let model ~id ~model ~prompt =
+      if id <> "a" then calls.model ~id ~model ~prompt
+      else
+        (* The second candidate also answers b. Attempts, runtime names
+           and original text must not change the set of answering inputs. *)
+        let attempt = function
+          | "first" -> Error (T.Provider_error "refused" : T.panel_failure)
+          | "runtime" -> echo id prompt
+          | _ -> fail "undeclared candidate" in
+        let walk = Seat.walk {first="first"; rest=["runtime"]} ~attempt in
+        let route = Seat.seat_route ~seat:(T.Panel_seat id) ~route:model.order
+          ~to_attempt_failure:(fun error -> T.Panel_attempt_failed error) walk in
+        match walk with
+        | Seat.Exhausted _ -> fail "second candidate can answer"
+        | Seat.Answered {answer; _} ->
+            {M.outcome=T.Answered {model=id; answer; usage=T.add_usage usage usage};
+             traces=[]; route} in
+    evaluate {calls with model} graph "Q" in
+  let blocked = run (Error T.Timeout) unexpected in
+  check_output "retry and original cannot replace the missing input"
+    (T.Blocked (T.Too_few_inputs {collector="answers";
+      shortage=T.Quorum_shortfall {answered=2; required=3}})) blocked;
+  let compare _ (input:C.t) =
+    check (option string) "original remains available separately" (Some "Q") input.question;
+    let ids = List.map (function
+      | C.Text answer -> answer.model
+      | C.Analysis _ -> fail "unexpected comparison input") input.replies in
+    check (list string) "one reply per connected call" ["a"; "b"; "c"] ids;
+    Ok (synthesis ~sources:ids "ready") in
+  let result = run (Ok "Q/c") compare in
+  check_output "all inputs allow the comparison"
+    (T.Returned (T.Judge_seat (T.Comparison "review"))) result;
+  check (option int) "provider attempts are still accounted for" (Some 4)
+    result.panel_usage.total_attempts
+
 let comparisons () =
   let nodes = [model "a" "q"; model "b" "q"; collect "only-a" 1 ["q";"a"];
                compare_step "check" "only-a"; collect "mixed" 2 ["check";"b"];
@@ -325,6 +369,7 @@ let () =
     case "collect and forward in cable order" ordered_collection;
     case "one failure can block two directly connected inputs" skipped_inputs;
     case "each collection enforces its own minimum" local_thresholds;
+    case "fallback attempts count as one reply for the same input" attempts_are_not_replies;
     case "a comparison may only cite connected sources" comparisons;
     case "direct and collected comparison prompts use the comparison schema" comparison_prompts;
     case "a follow-up waits only on its own predecessors" independent_progress;

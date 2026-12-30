@@ -99,6 +99,7 @@ export function setSeat(seat: SeatName, was: StepDraft | null, draft: StepDraft 
       // Somebody else put another model there, and what the person changed was not of that one.
       if (!media || now?.service !== was?.service || now?.model !== was?.model) return null
       const described = drawDescribed(settings, drafts)
+      if (!described) return null
       const step: ModelStep | null = draft && drawStep(described, now && was ? changedOnto(now, was, draft) : draft)
       return { ...described, media: described.media.map((entry) => (seatName(entry.seat) === seat ? { ...entry, step, answersNow: null } : entry)) }
     },

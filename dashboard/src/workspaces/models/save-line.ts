@@ -144,6 +144,12 @@ export interface SaveLine {
   /** Why the server did not take in a settings file that was changed outside MASC, with the revision of that file. */
   readonly notTakenIn: ReadonlySignal<{ readonly file: string; readonly why: NotSaved } | null>
   /**
+   * Aborted once the settings have been another file than the one they are now, and then replaced by a new one. What an
+   * account listed is only good until then, even when that file is restored (A → B → A). It is kept here because a change
+   * that was not saved outlives the form its model was chosen in. A read that failed says nothing of the file.
+   */
+  readonly fileChanged: ReadonlySignal<AbortSignal>
+  /**
    * `isHeard` says whether the form it was made in is still open when the answer comes, and `last` is what that form was
    * told of the save before. The receipt carries this edit's warnings even
    * when another screen has already dismissed the shared save message.
@@ -197,11 +203,26 @@ export function createSaveLine(server: LineServer): SaveLine {
   const already = signal<Already | null>(null)
   const unsaved = signal<Unsaved | null>(null)
   const notTakenIn = signal<{ readonly file: string; readonly why: NotSaved } | null>(null)
+  let file: string | null = null
+  let sameFile = new AbortController()
+  const fileChanged = signal(sameFile.signal)
   let lastId = 0
   /** Aborted when a session ends. What was out then is nobody's any more. */
   let session = new AbortController()
   /** The last thing that went out, to its end. */
   let running: Promise<unknown> = Promise.resolve()
+
+  function endFile() {
+    sameFile.abort()
+    sameFile = new AbortController()
+    fileChanged.value = sameFile.signal
+  }
+
+  server.follow(({ revision, changedRevision }) => {
+    const seen = typeof changedRevision === 'string' ? changedRevision : revision
+    if (file !== null && file !== seen) endFile()
+    file = seen
+  })
 
   async function alone<W>(
     out: Out,
@@ -275,6 +296,8 @@ export function createSaveLine(server: LineServer): SaveLine {
         case 'turned_down':
           return failed(answer.message)
         case 'moved_on': {
+          // The server had another file, also when the one that was sent on is back by the next read.
+          endFile()
           const read = await server.reread()
           // Sent on the same revision, it would only be answered the same way.
           if (read?.revision === settings.revision) return failed()
@@ -343,6 +366,7 @@ export function createSaveLine(server: LineServer): SaveLine {
         }
         case 'moved_on':
         case 'turned_down': {
+          if (answer.kind === 'moved_on') endFile()
           const read = await server.reread()
           // Sent on the same revision, it would only be answered the same way.
           if (read === null || read.revision === settings.revision) return failed(answer.kind === 'turned_down' ? answer.message : '')
@@ -365,6 +389,7 @@ export function createSaveLine(server: LineServer): SaveLine {
     already,
     unsaved,
     notTakenIn,
+    fileChanged,
     save(edit, isHeard = () => false, last = null) {
       const parts = partsOf(edit)
       const draw = (settings: ModelSettings): Writing | null => {

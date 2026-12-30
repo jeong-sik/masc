@@ -7,7 +7,7 @@
  */
 
 import { fetchQuery } from 'relay-runtime'
-import modelsScreenQueryNode, { type modelsScreenQuery } from '../../__generated__/modelsScreenQuery.graphql'
+import modelsScreenQueryNode, { type modelsScreenQuery, type modelsScreenQuery$data } from '../../__generated__/modelsScreenQuery.graphql'
 import { sessionEpoch } from '../../core/auth'
 import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { getRelayEnvironment } from '../../core/relay-environment'
@@ -115,7 +115,16 @@ function nextRead(signal: AbortSignal): Promise<ModelSettings | null> {
   })
 }
 
-export const modelsLine = createSaveLine({ stored: storedSettings, reread: rereadSettings, nextRead, save: saveModelChanges })
+/** Each answer is read off the store as it comes in: a screen can be closed, or draw only the last of several. */
+function follow(seen: (settings: ModelSettings) => void): void {
+  modelsRead.answers.subscribe((answers) => {
+    if (answers === 0) return
+    const held = getRelayEnvironment().lookup(modelsRead.operation.fragment)
+    if (!held.isMissingData) seen((held.data as modelsScreenQuery$data).modelSettings)
+  })
+}
+
+export const modelsLine = createSaveLine({ stored: storedSettings, reread: rereadSettings, nextRead, follow, save: saveModelChanges })
 
 // A change belongs to the session it was made in.
 sessionEpoch.subscribe(() => modelsLine.clear())

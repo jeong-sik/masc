@@ -30,6 +30,8 @@ export interface LineServer {
   reread(): Promise<ModelSettings | null>
   /** The settings of the next read that comes through, whoever asks for it, or `null` when waiting stops. */
   nextRead(signal: AbortSignal): Promise<ModelSettings | null>
+  /** Hands over the settings of every read that comes through, whoever asked for it and whether or not a screen is open. */
+  follow(seen: (settings: ModelSettings) => void): void
   save(revision: string, changes: readonly Change[] | UndoChanges): Promise<SaveAnswer>
 }
 

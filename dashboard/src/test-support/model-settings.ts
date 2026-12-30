@@ -112,6 +112,7 @@ export function makeExample(over: Partial<ModelSettings> = {}): ModelSettings {
 export function makeView(stored: ModelSettings, over: Partial<ModelsView> = {}): ModelsView {
   return {
     stored, shown: stored, now: 0, mayChange: true, isBehind: false, isBlocked: false, canChange: true, isUnheard: false, change: () => true,
+    fileChanged: new AbortController().signal,
     onNavigate: () => {}, ...over,
   }
 }

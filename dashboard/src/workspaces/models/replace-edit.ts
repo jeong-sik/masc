@@ -61,6 +61,7 @@ export function replaceModel(before: ModelSettings, { service, model }: ModelRef
     draw: (settings) => {
       if (placesOfModel(settings, service, model).length === 0) return null
       const described = drawDescribed(settings, [to])
+      if (!described) return null
       const swap = swapIn(described)
       const swapAll = (steps: readonly ModelStep[]) => (steps.some(isOld) ? eachOnce(steps.map(swap)) : steps)
       return {

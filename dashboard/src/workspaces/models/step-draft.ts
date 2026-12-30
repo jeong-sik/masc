@@ -37,6 +37,8 @@ export interface ModelRef {
   readonly listed?: ListedModel | null
   /** The accounts that have said they have it, for a model nobody else lists. */
   readonly foundOn?: readonly string[]
+  /** The settings the account listing came from, including a description copied from a sibling step. */
+  readonly listedOn?: { readonly revision: string; readonly changed?: AbortSignal }
 }
 
 export interface StepDraft extends ModelRef {
@@ -111,6 +113,8 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
     model,
     listed,
     foundOn,
+    ...(ref.listedOn !== undefined || listed !== null || foundOn.length > 0
+      ? { listedOn: ref.listedOn ?? { revision: settings.revision } } : {}),
     effort: before !== null && before.effort !== null && takesEffort(thinks, before.effort) ? before.effort : null,
     thinking: thinks.thinkingSwitch ? before?.thinking ?? null : null,
     accounts: isSameService ? before.accounts : null,
@@ -171,10 +175,15 @@ export function withKnownTools(settings: ModelSettings, draft: StepDraft): StepD
   return draft.described === null || tools === null ? draft : { ...draft, described: { ...draft.described, tools } }
 }
 
+/** A model name on an account is only evidence for the file used to ask it. */
+export const needsListing = (settings: ModelSettings, draft: StepDraft): boolean =>
+  draft.listedOn !== undefined && (draft.listedOn.changed?.aborted === true ||
+    draft.listedOn.revision !== settings.revision || typeof settings.changedRevision === 'string')
+
 /** A saved declaration or a person's explicit answer can satisfy a requirement.
  * A negative answer stays negative when a job is changed to a Keeper order. */
 export function readyFor(settings: ModelSettings, draft: StepDraft, uses: readonly StepUse[]): boolean {
-  if (isUnfinished(draft)) return false
+  if (needsListing(settings, draft) || isUnfinished(draft)) return false
   if (!requiresTools(settings, draft, uses)) return true
   const declared = draft.described?.tools ?? offerOf(settings, draft.service, draft.model)?.takesTools
   return (usesTools(settings, draft) ?? declared) === true
@@ -182,15 +191,20 @@ export function readyFor(settings: ModelSettings, draft: StepDraft, uses: readon
 
 const callsOf = ({ service, model }: ModelRef) => (step: ModelRef): boolean => step.service === service && step.model === model
 
-/** Puts a changed draft in its place. What it says of its model goes for the others that call it. */
-export const withDraft = (drafts: readonly StepDraft[], at: number, next: StepDraft): readonly StepDraft[] =>
-  drafts.map((draft, index) => (index === at ? next : callsOf(next)(draft) ? { ...draft, described: next.described } : draft))
+/** Keep the source of a shared description even after its original step is removed. */
+function sharing(draft: StepDraft, from: StepDraft): StepDraft {
+  if (draft.listedOn?.changed?.aborted || from.listedOn?.changed?.aborted) return draft
+  if (draft.listedOn && from.listedOn && draft.listedOn.revision !== from.listedOn.revision) return draft
+  return { ...draft, described: from.described, ...(from.listedOn !== undefined && { listedOn: from.listedOn }) }
+}
 
-/** Adds a model at the end. One that is there already has been described there. */
+export const withDraft = (drafts: readonly StepDraft[], at: number, next: StepDraft): readonly StepDraft[] =>
+  drafts.map((draft, index) => (index === at ? next : callsOf(next)(draft) ? sharing(draft, next) : draft))
+
 export function withAdded(settings: ModelSettings, drafts: readonly StepDraft[], ref: ModelRef, wanted: Wanted): readonly StepDraft[] {
   const added = withWanted(withModel(settings, null, ref), wanted)
-  const same = drafts.find(callsOf(ref))
-  return same && wanted.window === null ? [...drafts, { ...added, described: same.described }] : withDraft([...drafts, added], drafts.length, added)
+  const same = drafts.find((draft) => callsOf(ref)(draft) && !needsListing(settings, draft))
+  return same && wanted.window === null ? [...drafts, sharing(added, same)] : withDraft([...drafts, added], drafts.length, added)
 }
 
 /**
@@ -294,7 +308,9 @@ function withOffer(service: ModelService, { model, listed }: ModelRef, { window,
 }
 
 /** The settings with the models the drafts describe among the ones a service offers. */
-export function drawDescribed(settings: ModelSettings, drafts: readonly StepDraft[]): ModelSettings {
+export function drawDescribed(settings: ModelSettings, drafts: readonly StepDraft[]): ModelSettings | null {
+  // The save line can draw an edit again after a revision conflict, without a mounted editor.
+  if (drafts.some((draft) => needsListing(settings, draft))) return null
   return drafts.reduce<ModelSettings>((drawn, draft) => {
     const said = saidOf(draft)
     return said === null ? drawn : {

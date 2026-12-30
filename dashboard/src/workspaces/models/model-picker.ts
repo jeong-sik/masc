@@ -68,7 +68,7 @@ export interface ModelPickerProps {
 }
 
 export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick }: ModelPickerProps) {
-  const { stored, now, isBlocked } = useModels()
+  const { stored, now, isBlocked, fileChanged } = useModels()
   const [query, setQuery] = useState('')
   /**
    * The row the keys are at, by its id: when the list changes, no other model comes under them. `null` until they, the
@@ -78,7 +78,7 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const { listings, askForModels } = useListings(isBlocked ? null : stored.revision)
+  const { listings, askForModels } = useListings(isBlocked ? null : stored.revision, fileChanged)
   const services = useMemo(() => indexModels(stored.services, listings), [stored.services, listings])
   const typed = readTyped(services, query)
   const groups = groupsFor(stored, now, services, { typed, uses, takesLimit }, calls)
@@ -108,7 +108,16 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
   const press = (row: Row) => {
     setActive(row.id)
     if (row.kind === 'more') askForModels(row.account)
-    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] }, row.wanted)
+    else {
+      const listed = row.listed ?? null
+      const foundOn = row.foundOn ?? []
+      const fromListing = listed !== null || foundOn.length > 0
+      if (fromListing && fileChanged.aborted) return
+      onPick({
+        service: row.service, model: row.model, listed, foundOn,
+        ...(fromListing && { listedOn: { revision: stored.revision, changed: fileChanged } }),
+      }, row.wanted)
+    }
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return

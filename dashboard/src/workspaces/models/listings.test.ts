@@ -61,8 +61,9 @@ it('retires completed and pending listings, including when a revision is restore
   const reads: { signal: AbortSignal | undefined; finish: (result: catalogue.ListedAnswer) => void }[] = []
   const call = vi.spyOn(catalogue, 'listModels').mockImplementation((_account, _on, signal) =>
     new Promise<catalogue.ListedAnswer>((finish) => { reads.push({ signal, finish }) }))
+  const { signal: fileChanged } = new AbortController()
   const { result, rerender, unmount } = renderHook(
-    ({ on }: { on: string | null }) => useListings(on),
+    ({ on }: { on: string | null }) => useListings(on, fileChanged),
     { initialProps: { on: 'first' as string | null } },
   )
   const old = result.current.askForModels

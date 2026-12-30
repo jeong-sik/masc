@@ -7,7 +7,7 @@ import { say } from './words'
 export type Listing = { readonly kind: 'asking' } | ListedAnswer
 export type Listings = ReadonlyMap<string, Listing>
 
-interface Selection { readonly revision: string | null }
+interface Selection { readonly revision: string | null; readonly fileChanged: AbortSignal }
 interface Active {
   readonly selection: Selection
   readonly controller: AbortController
@@ -16,9 +16,12 @@ interface Active {
 
 const empty: Listings = new Map()
 
-export function useListings(revision: string | null): { readonly listings: Listings; readonly askForModels: (account: string) => void } {
-  // Even when a file is restored (A → B → A), a new selection needs its own replies.
-  const selection = useMemo(() => ({ revision }), [revision])
+/** `fileChanged` tells a file that was restored (A → B → A) from one that stayed: a new selection needs its own replies. */
+export function useListings(revision: string | null, fileChanged: AbortSignal): {
+  readonly listings: Listings
+  readonly askForModels: (account: string) => void
+} {
+  const selection = useMemo(() => ({ revision, fileChanged }), [revision, fileChanged])
   const [read, setRead] = useState<{ selection: Selection; listings: Listings } | null>(null)
   const open = useRef<Active | null>(null)
   useLayoutEffect(() => {

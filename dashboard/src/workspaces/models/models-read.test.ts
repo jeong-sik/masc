@@ -139,6 +139,28 @@ it('does not say that a change was not saved when the reads after it hang and fa
   expect((await saved).kind).toBe('saved')
 })
 
+it('ends what was chosen from a file once another one is read, with no screen open, and not when a read fails', async () => {
+  let revision: string | null = 'r1'
+  vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL) => {
+    if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
+    return revision === null ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(answer({ data: { modelSettings: settings(revision) } }))
+  }))
+  const read = (next: string | null) => {
+    revision = next
+    return modelsRead.refresh('manual')
+  }
+  await read('r1')
+  const chosen = modelsLine.fileChanged.peek()
+  await read(null)
+  await read('r1')
+  expect(modelsLine.fileChanged.peek()).toBe(chosen)
+  expect(chosen.aborted).toBe(false)
+  await read('r2')
+  await read('r1')
+  expect(chosen.aborted).toBe(true)
+  expect(modelsLine.fileChanged.peek().aborted).toBe(false)
+})
+
 function trackAnswerSubscribers() {
   let active = 0
   const original = modelsRead.answers.subscribe.bind(modelsRead.answers)

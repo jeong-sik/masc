@@ -66,8 +66,20 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   const later = 'source#44'
   let design = queued
   await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
-    const path = new URL(route.request().url()).pathname.slice(base.length)
+    const url = new URL(route.request().url())
+    const path = url.pathname.slice(base.length)
     if (path === 'turn-records') return route.fulfill({ json: emptyTurnRecords(keeper) })
+    // The original operation settled without an answer. On reopening,
+    // the stream observer also asks for that operation and its last run.
+    if (afterApproval && path === 'chat/operations/review') return route.fulfill({ json: {
+      schema: 'masc.keeper_chat_operation.v1', operation_id: 'review', state: 'Succeeded', outcome_ref: 'source#43',
+    } })
+    if (afterApproval && path === 'chat/events' && url.searchParams.get('operation_id') === 'review') {
+      return route.fulfill({ json: {
+        schema: 'masc.keeper_chat_events.v2', has_more: false, next_since_seq: 1,
+        events: [{ event: { type: 'RUN_STARTED' } }, { event: { type: 'RUN_FINISHED' } }],
+      } })
+    }
     if (path === 'chat/history/page') return route.fulfill({
       json: { messages: afterApproval ? waiting : messages, has_more: false, next_cursor: null },
     })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { WireParseError } from '../../lib/wire-schema'
 import {
   decodePresetDeleted,
   decodePresetRestored,
@@ -9,7 +10,7 @@ import { committedRuntime, manifest, restored } from './presets-wire.test-fixtur
 
 describe('presets at the wire boundary', () => {
   it('refuses words it does not know', () => {
-    expect(() => decodePresetRestored('default', restored('default', { status: 'partial' }))).toThrow()
+    expect(() => decodePresetRestored('default', restored('default', { status: 'partial' }))).toThrow(WireParseError)
   })
 
   it('reads a restore report, a committed runtime with its warnings included', () => {
@@ -36,23 +37,23 @@ describe('presets at the wire boundary', () => {
   it('reads the save and delete answers and refuses ok:false', () => {
     expect(decodePresetSaved('night', { ok: true, preset: manifest('night') }).preset.name).toBe('night')
     expect(decodePresetDeleted('night', { ok: true, deleted: 'night' }).deleted).toBe('night')
-    expect(() => decodePresetSaved('night', { ok: false, error: 'preset night already exists' })).toThrow()
+    expect(() => decodePresetSaved('night', { ok: false, error: 'preset night already exists' })).toThrow(WireParseError)
   })
 
   it('rejects mismatched receipts, inconsistent counts, missing backups and invalid effects', () => {
-    expect(() => decodePresetSaved('other', { ok: true, preset: manifest('night') })).toThrow()
-    expect(() => decodePresetSaved('night', { ok: true, preset: manifest('night', { override_count: 0 }) })).toThrow()
-    expect(() => decodePresetDeleted('other', { ok: true, deleted: 'night' })).toThrow()
-    expect(() => decodePresetDeleted('night', { ok: true, error: 'failed', deleted: 'night' })).toThrow()
+    expect(() => decodePresetSaved('other', { ok: true, preset: manifest('night') })).toThrow(WireParseError)
+    expect(() => decodePresetSaved('night', { ok: true, preset: manifest('night', { override_count: 0 }) })).toThrow(WireParseError)
+    expect(() => decodePresetDeleted('other', { ok: true, deleted: 'night' })).toThrow(WireParseError)
+    expect(() => decodePresetDeleted('night', { ok: true, error: 'failed', deleted: 'night' })).toThrow(WireParseError)
     const original = restored('night')
-    expect(() => decodePresetRestored('other', original)).toThrow()
+    expect(() => decodePresetRestored('other', original)).toThrow(WireParseError)
     for (const change of [
       { autosave: undefined }, { autosave: ' ' }, { autosave: '../other' },
       { instructions: original.report.prompt_overrides },
       { prompt_overrides: { ...original.report.prompt_overrides, applied: [''] } },
       { runtime: { status: 'unchanged' } },
     ]) {
-      expect(() => decodePresetRestored('night', { ok: true, report: { ...original.report, ...change } })).toThrow()
+      expect(() => decodePresetRestored('night', { ok: true, report: { ...original.report, ...change } })).toThrow(WireParseError)
     }
   })
 

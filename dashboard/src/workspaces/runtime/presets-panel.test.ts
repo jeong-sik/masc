@@ -473,6 +473,7 @@ describe('Settings → presets', () => {
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')).not.toBeNull())
     expect(container.querySelector('[data-testid="preset-restore-report"]')).toBeNull()
+    expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('_autosave')
     expect(server.posts).toHaveLength(1)
     expect(shellToasts.value.at(-1)?.tone).toBe('warning')
   })

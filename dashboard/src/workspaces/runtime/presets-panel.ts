@@ -298,7 +298,10 @@ export function PresetsPanel({ canEdit, catalog }: PresetsPanelProps) {
     const out = await settle(res, true)
     if (epoch !== sessionEpoch.peek()) return
     if (out.kind !== 'done') {
-      endUnsettled(epoch, { target, action: '복원' }, out)
+      const result = out.kind === 'unknown'
+        ? { ...out, why: `${out.why} 현재 설정과 ${AUTOSAVE_PRESET}을 먼저 확인하세요. 다시 복원하면 이전 백업이 덮일 수 있습니다.` }
+        : out
+      endUnsettled(epoch, { target, action: '복원' }, result)
       return
     }
     const report = out.value.report

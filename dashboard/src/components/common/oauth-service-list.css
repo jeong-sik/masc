@@ -101,6 +101,7 @@
 
 /* Groups of different lengths, one under the other in as many columns as fit. */
 .ap-service-choices {
+  margin-top: var(--sp-1);
   columns: 10rem;
   column-gap: var(--sp-3);
 }
@@ -108,6 +109,12 @@
 .ap-service-choices > li {
   padding-bottom: var(--sp-2);
   break-inside: avoid;
+}
+
+/* A margin is dropped at the top of every column but the first. */
+.ap-service-choices h5 {
+  margin: 0;
+  padding-top: var(--sp-1);
 }
 
 .ap-service-detail {

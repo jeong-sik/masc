@@ -22,8 +22,8 @@ export function serviceCategoryOf(raw: unknown): ServiceCategory | undefined {
   return CATEGORIES.find(category => category === raw)
 }
 
-/** What a screen calls the group, which a person may type to find it. */
-export const categoryName = (category: ServiceCategory): string => NAMES[category]
+/** What a screen calls the group, which a person may type to find it. The services declared without one are a group too. */
+export const categoryName = (category: ServiceCategory | undefined): string => category === undefined ? '기타' : NAMES[category]
 
 interface Group<T> {
   readonly name: string
@@ -32,9 +32,7 @@ interface Group<T> {
 
 /** The services by category, each group in the order given. The ones without a category come last. */
 export function groupByCategory<T extends { readonly category?: ServiceCategory }>(services: readonly T[]): readonly Group<T>[] {
-  const under = (category: ServiceCategory | undefined) => services.filter(service => service.category === category)
-  return [
-    ...CATEGORIES.map(category => ({ name: NAMES[category], services: under(category) })),
-    { name: '기타', services: under(undefined) },
-  ].filter(group => group.services.length > 0)
+  return [...CATEGORIES, undefined]
+    .map(category => ({ name: categoryName(category), services: services.filter(service => service.category === category) }))
+    .filter(group => group.services.length > 0)
 }

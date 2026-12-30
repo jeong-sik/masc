@@ -164,6 +164,8 @@ describe('OAuthServiceList groups', () => {
     // The words over a group find what stands under it.
     search('결제')
     expect(groups()).toEqual([['Stripe']])
+    search('기타')
+    expect(groups()).toEqual([['Own service']])
     search('메일 slack')
     expect(groups()).toEqual([['Slack']])
   })

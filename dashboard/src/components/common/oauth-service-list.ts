@@ -138,7 +138,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   const matches = available.filter(entry => {
     const words = [
-      entry.provider, entry.provider_label ?? '', ...(entry.keywords ?? []), entry.category ? categoryName(entry.category) : '',
+      entry.provider, entry.provider_label ?? '', ...(entry.keywords ?? []), categoryName(entry.category),
     ].map(word => word.toLowerCase())
     return terms.every(term => words.some(word => word.includes(term)))
   })

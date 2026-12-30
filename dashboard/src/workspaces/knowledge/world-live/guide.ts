@@ -131,7 +131,7 @@ function Report({ edition, point, turns, scene, lost }: Pointer & {
     ${story.editionsUnconfirmed && html`<small>해설 서버가 대조한 판은 확인할 수 없습니다. 판 번호는 화면을 읽은 시점 기준입니다.</small>`}
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
-        <a href=${row.versionHref ?? row.href}>${PLACES[row.place]} · ${row.title}</a>
+        <a href=${row.versionHref ?? row.href}>${PLACES[row.place]} · ${row.title}</a>${' '}
         ${row.place !== 'turn' && html`<small>${recordCaption(row)}</small>`}
         ${!point ? null : ended.has(row.key) ? html`<small> · 턴 종료</small>`
           : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}

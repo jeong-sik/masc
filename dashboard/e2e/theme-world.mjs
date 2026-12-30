@@ -500,6 +500,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.equal(await progress.count(), 0)
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
   assert.deepEqual(questions[0].outside_view, [{ kind: 'task', read_gap: true }])
+  const goal = world.locator('.wl-report ol > li').first()
+  assert(await goal.evaluate(row => {
+    const title = [...row.querySelector('a').getClientRects()].at(-1)
+    const label = row.querySelector('small').getClientRects()[0]
+    return title && label && (label.top >= title.bottom || label.left > title.right)
+  }), 'The Goal caption runs into its title')
   await capture(page, size + '-world-guide')
   // A manually chosen second pin can disappear while the first stays
   // live. Keep the report open and return the marker to that live Goal.

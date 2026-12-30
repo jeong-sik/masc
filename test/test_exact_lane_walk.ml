@@ -510,6 +510,97 @@ let test_a_slot_its_provider_holds_is_passed_and_not_called () =
   check int "its seat was not taken" 0 (active held_seats)
 ;;
 
+(* A different request publishes a deadline after this walk has
+   queued. The earlier busy position is still a candidate. A move to it
+   must cite the original failure, including when the two IDs coincide. *)
+let test_a_provider_hold_can_arrive_in_the_queue () =
+  Eio_main.run @@ fun _ ->
+  let module Pressure = Runtime_candidate_backpressure in
+  let pressure = Pressure.create_candidate ~binding:Pressure.Official_client_binding in
+  let first = taken_elsewhere () and later = taken_elsewhere () in
+  let http = make "shared" Walk.Http (seats_of first) Answers in
+  let cli = make ~backpressure:pressure "shared" Walk.Cli (seats_of later) Answers in
+  let old = Runtime_quota_window.scope_of_key_file "/exact-lane-walk-test/held-before-wait" in
+  let start = Unix.gettimeofday () in
+  let initial = make ~quota_scope:old "old" Walk.Http (seats_of later) Answers in
+  let visited = ref [] and heard = ref [] and moves = ref [] and result = ref None in
+  let on_failed ~failed:(id, _) =
+    check string "only the initial call failed" "start" id;
+    Runtime_quota_window.note_exhausted ~scope:old
+      ~source:Runtime_quota_window.Provider_quota_refused ~resets_at:(start +. 600.);
+    Ok ()
+  in
+  let on_pass event =
+    heard := event :: !heard;
+    match event with
+    | Walk.Ruled_out (Held { slot; until }) when slot == cli ->
+      check (float 0.) "the new deadline" (start +. 60.) until;
+      check int "released before the hold receipt" 0 (active later);
+      Slot_scheduler.release first
+    | Walk.Ruled_out (Held _ | Failed _) | Walk.Seats_full _ -> ()
+  in
+  let on_advance ~failed:(id, _) ~next =
+    moves := (id, next == http) :: !moves;
+    Ok ()
+  in
+  Eio.Fiber.both
+    (fun () ->
+       result := Some (walk ~now:(fun () -> start) ~on_failed ~on_pass ~on_advance visited
+         [ make "start" Walk.Http (seats_of (scheduler ())) (Fails { rests = false })
+         ; initial; http; cli ]))
+    (fun () ->
+       release_when_queued later ~ended:result ~on_release:(fun () ->
+         Pressure.note_rate_limit_at ~candidate:pressure ~noted_at:start ~retry_after:(Some 60.)));
+  (match !result with
+   | Some (Walk.Answered { slot; passed; _ }) ->
+     check bool "the earlier position survived" true (slot == http);
+     check (list string) "each hold is heard once"
+       [ "failed start"; "held old"; "held shared" ] (passed_names passed);
+     check (list string) "receipt order" (passed_names passed) (passed_names (List.rev !heard))
+   | Some (Walk.Exhausted _ | Walk.Stopped _) | None -> fail "no surviving position");
+  check visits "no visit to the held position" [ "start", true; "shared", true ] !visited;
+  check (list (pair string bool)) "one move to the actual successor" [ "start", true ] !moves;
+  List.iter (fun pool ->
+    check int "no active seat" 0 (active pool);
+    check int "no queued wait" 0 (queued pool)) [ first; later ]
+;;
+
+let test_grant_uses_the_provider_time_at_release () =
+  Eio_main.run @@ fun _ ->
+  let module Quota = Runtime_quota_window in
+  let start = Unix.gettimeofday () in
+  let until = start +. 60. in
+  let run name grant_at dated =
+    let scope = Quota.scope_of_key_file ("/exact-lane-walk-test/" ^ name) in
+    let pool = taken_elsewhere () and now = ref start in
+    let slot = make ~quota_scope:scope name Walk.Http (seats_of pool) Answers in
+    let visited = ref [] and result = ref None in
+    let on_release () =
+      (if dated then
+         Quota.note_exhausted ~scope ~source:Quota.Provider_quota_refused ~resets_at:until
+       else Quota.note_observed_exhausted ~scope ~source:Quota.Payment_refused);
+      now := grant_at
+    in
+    Eio.Fiber.both
+      (fun () -> result := Some (walk ~now:(fun () -> !now) visited [ slot ]))
+      (fun () -> release_when_queued pool ~on_release ~ended:result);
+    check int "seat returned" 0 (active pool);
+    check int "wait removed" 0 (queued pool);
+    match !result with
+    | Some (Walk.Exhausted { passed = [ Held h ]; standing = Every_slot_resting }) ->
+      check visits "did not dispatch" [] !visited;
+      check bool "the provider's reset" true (h.slot == slot && Float.equal h.until until);
+      false
+    | Some (Walk.Answered { passed = []; _ }) ->
+      check visits "the grant reached the visit" [ name, true ] !visited;
+      true
+    | _ -> fail "unexpected result after the queue"
+  in
+  check bool "still held at grant" false (run "before" (until -. 1.) true);
+  check bool "callable at the reset" true (run "at-reset" until true);
+  check bool "an undated refusal does not prevent the call" true (run "undated" start false)
+;;
+
 (* The resting slot's seat is free and the slots nothing rests are full.
    The walk waits on the full ones instead of calling the resting one. Only
    the CLI wait is awaited, so a walk that called the resting slot first
@@ -1023,6 +1114,10 @@ let () =
             "a slot its provider holds is passed and not called"
             `Quick
             test_a_slot_its_provider_holds_is_passed_and_not_called
+        ; test_case "a Retry-After in the queue leaves earlier positions callable" `Quick
+            test_a_provider_hold_can_arrive_in_the_queue
+        ; test_case "a queued account is held only until its stated reset" `Quick
+            test_grant_uses_the_provider_time_at_release
         ; test_case
             "the walk follows the declared order whatever the kind"
             `Quick

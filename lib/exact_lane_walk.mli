@@ -130,8 +130,16 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     When none does, it visits that refused slot, without a seat. When no
     slot is refused, it waits on the sources of all of them and calls the
     slot whose seat comes first
-    ({!Llm_provider.Provider_admission.take_first_seat}). A resting slot's
-    free seat does not end that wait: an account that refuses every
+    ({!Llm_provider.Provider_admission.take_first_seat}). After this wait
+    the walk reads {!Runtime_candidate_standing.stated_until} again for
+    the granted slot, at a fresh [now ()], before [on_advance] or [visit].
+    If a provider deadline now holds it, the walk returns its seat, passes
+    that position as [Held] and chooses again among the survivors. A hold
+    is no failure. The previous failure still names the next move and no
+    busy position is spent. A rest without a provider date does not veto
+    the grant. Immediate grants and refusals keep the original observation.
+
+    A resting slot's free seat does not end that wait: an account that refuses every
     request at once keeps its seat free. The busy slots ahead of the called
     one were asked nothing. When its visit fails they stay in the walk, and
     a later step takes their seats or waits for them. When its visit ends
@@ -171,9 +179,9 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
     [Stopped] at [next].
 
     {b Passes.} [on_pass] hears of each slot the walk passes when it
-    passes it, in the order of [passed]: a held slot when a step's order
-    sets it aside, a failed slot after its visit and [on_failed], and a full
-    slot after the visit that ended the walk. A visit that is cancelled or
+    passes it, in the order of [passed]: a held slot when the initial order
+    or the check after a wait sets it aside, a failed slot after its visit
+    and [on_failed], and a full slot after the visit that ended the walk. A visit that is cancelled or
     raises ends it too: the full slots ahead of it are heard before the
     exception goes on. An exception of [on_pass] would take its place. The
     walk holds no seat while [on_pass] runs. A lane records its run there.

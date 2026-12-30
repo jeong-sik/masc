@@ -63,6 +63,7 @@ let append_decision_record
     ?error
     ?terminal_reason
     ?executed_runtime_id
+    ?(at = Time_compat.now ())
     () : unit =
   let outcome = outcome_of_turn_end turn_end in
   let execution_path, channel, wake_reasons =
@@ -77,7 +78,6 @@ let append_decision_record
       in
       Autonomous_cycle, decision.channel, `List reasons
   in
-  let now_ts = Time_compat.now () in
   let claimable_task_count = Keeper_world_observation.claimable_task_count observation in
   let trigger_signals = observed_triggers_of_observation observation in
   let affordances = observed_affordances_of_observation observation in
@@ -161,10 +161,10 @@ let append_decision_record
   let json =
     `Assoc
       ([
-        ("id", `String (decision_id ~meta ~ts:now_ts ~suffix_seed));
+        ("id", `String (decision_id ~meta ~ts:at ~suffix_seed));
         ("event", `String "turn");
-        ("ts", `String (now_iso ()));
-        ("ts_unix", `Float now_ts);
+        ("ts", `String (Time_codec.rfc3339_of_unix at));
+        ("ts_unix", `Float at);
         ("audience", `String "internal_human_only");
         ("trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id));
         ("turn_id", `Int turn_id);

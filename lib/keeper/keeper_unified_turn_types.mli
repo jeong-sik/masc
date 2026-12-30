@@ -19,6 +19,10 @@ type runtime_attempt_error =
   ; error : Agent_core.Error.t
   }
 
+val last_dispatched_runtime : runtime_attempt_error list -> string option
+(** The last candidate the walk actually called, or [None] when no call
+    was dispatched. A refusal before dispatch cannot replace a prior call. *)
+
 (** Immutable per-turn accumulator that replaces the casual [ref] cells
     previously threaded through [run_keeper_cycle] and the retry loop. *)
 type turn_state =

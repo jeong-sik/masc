@@ -70,19 +70,30 @@ let commit_spend turn =
     meta
 ;;
 
-(* The spend is committed before the keepalive can start another turn. A failed
-   chat turn is a turn failure like an autonomous one: it advances the same
-   streak and replaces the same typed cause, after the commit as there. *)
-let close turn { outcome; failed_with } =
-  let meta = commit_spend turn in
-  Option.iter
-    (Keeper_unified_turn_failure.record_chat_turn_failure ~config:turn.config
-       ~meta:turn.start.meta ~deferred_runtime_lane:turn.run.deferred_lane
-       ~lane_terminal_error:turn.run.lane_terminal_error
-       ~runtime_attempt_errors:turn.run.runtime_attempt_errors)
-    failed_with;
-  turn.restore_keepalive meta;
+(* A handoff, restart or wait for approval returns to the keepalive
+   without writing a failed or rested decision. *)
+let close ~record_failure ~restore_keepalive { outcome; failed_with } =
+  Option.iter record_failure failed_with;
+  restore_keepalive ();
   outcome
+;;
+
+let close_turn turn ending =
+  (* Commit spend before the keepalive can start another turn. *)
+  let meta = commit_spend turn in
+  let record_failure error =
+    let { settlement; latency_ms; turn_ctx_cell; world_observation; _ } = turn.run in
+    Keeper_unified_turn_failure.record_chat_turn_failure
+      ~config:turn.config ~meta:turn.start.meta ~keeper_turn_id:turn.start.keeper_turn_id
+      ~turn_ctx_cell ~observation:world_observation ~latency_ms
+      ~degraded_retry_applied:settlement.degraded_retry_applied
+      ~degraded_retry_deferred:settlement.degraded_retry_deferred
+      ~deferred_runtime_lane:turn.run.deferred_lane
+      ~lane_terminal_error:turn.run.lane_terminal_error
+      ~runtime_attempt_errors:turn.run.runtime_attempt_errors error;
+    Keeper_row_broadcast.changed ~keeper_name:meta.name
+  in
+  close ~record_failure ~restore_keepalive:(fun () -> turn.restore_keepalive meta) ending
 ;;
 
 (* {1 Where the request can go on from} *)
@@ -428,10 +439,11 @@ let settle ~ctx ~on_continuation_committed ~progress (start : Start.t) run =
     Result.map_error (failed_run turn) result
   in
   match finished with
-  | Error ending -> close turn ending
+  | Error ending -> close_turn turn ending
   | Ok result -> answer turn ~progress result
 ;;
 
 module For_testing = struct
+  let close = close
   let decision_ending = decision_ending
 end

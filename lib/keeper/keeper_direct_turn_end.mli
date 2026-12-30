@@ -40,6 +40,13 @@ type ending =
   }
 
 module For_testing : sig
+  (** Finish an ending after spend commit, with the failure writer and
+      keepalive supplied by the caller. *)
+  val close :
+    record_failure:(Agent_core.Error.t -> unit) ->
+    restore_keepalive:(unit -> unit) ->
+    ending -> Keeper_request_outcome.t
+
   (** How a request whose approval was decided ends after a failed run. [Ok]: it
       goes on or ends like any other. [failed_run_end] is
       {!Keeper_direct_gate_continuation.failed_run_end}; a test passes its own

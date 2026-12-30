@@ -43,12 +43,18 @@ val record_failure_observation
     rewrite Keeper lifecycle: the phase machine derives visibility from the
     streak, and the next successful turn (or an operator clear) resets it. *)
 
-(** Record a failed chat-lane turn the way the autonomous lane records its
-    own: a provider rest leaves every observation as it was, and any other
-    failure goes through {!record_failure_observation}. *)
+(** Record the direct run's terminal error in its decision row and pulse.
+    A provider rest leaves the failure streak and health unchanged. Other
+    errors advance the streak once through {!record_failure_observation}. *)
 val record_chat_turn_failure
   :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
+  -> keeper_turn_id:int
+  -> turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
+  -> observation:Keeper_world_observation.world_observation
+  -> latency_ms:int
+  -> degraded_retry_applied:Keeper_error_classify.degraded_retry option
+  -> degraded_retry_deferred:Keeper_error_classify.degraded_retry option
   -> deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option
   -> lane_terminal_error:Keeper_lane_walk.lane_terminal_error option
   -> runtime_attempt_errors:Keeper_unified_turn_types.runtime_attempt_error list

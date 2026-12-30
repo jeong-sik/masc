@@ -494,14 +494,140 @@ let with_default_runtime f =
       | Error detail -> Alcotest.failf "Runtime.init_default failed: %s" detail)
 ;;
 
-(* The chat lane records its failed turn on the same streak the autonomous lane
-   advances. Before, its failure branch recorded nothing, so a chat failure
-   could clear a failure observation but never make one. *)
-let test_failed_chat_turn_counts_one_turn_failure () =
-  with_temp_dir "chat-turn-failure" @@ fun base_path ->
+let with_direct_run name f =
+  let module Pulse = Keeper_turn_pulse in
+  Eio_main.run @@ fun env ->
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) @@ fun config ->
   with_default_runtime @@ fun () ->
-  let config = Workspace.default_config base_path in
-  let meta = make_meta "chat-turn-failure" in
+  let base_path = config.Workspace.base_path in
+  let meta = make_meta name in
+  ignore (Workspace.init config ~agent_name:(Some "test"));
+  let entry = R.For_testing.register ~base_path meta.name meta in
+  Fun.protect
+    ~finally:(fun () ->
+      ignore (R.unregister_exact entry);
+      Pulse.reset_for_tests ())
+  @@ fun () ->
+  let keeper_turn_id = meta.runtime.last_turn_id + 1 in
+  let record_failure ~lane_terminal_error ~runtime_attempt_errors error =
+    KUF.record_chat_turn_failure ~config ~meta ~keeper_turn_id
+      ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
+      ~observation:
+        (Keeper_world_observation.observe_direct_keeper_msg ~config ~meta ~active_goals:(Ok []))
+      ~latency_ms:5 ~degraded_retry_applied:None ~degraded_retry_deferred:None
+      ~deferred_runtime_lane:None ~lane_terminal_error ~runtime_attempt_errors error
+  in
+  let record ~lane_terminal_error ~runtime_attempt_errors error =
+    let outcome = Keeper_request_outcome.of_core_error error in
+    let restored = ref 0 in
+    let closed =
+      Keeper_direct_turn_end.For_testing.close
+        ~record_failure:(record_failure ~lane_terminal_error ~runtime_attempt_errors)
+        ~restore_keepalive:(fun () -> incr restored)
+        { outcome; failed_with = Some error }
+    in
+    Alcotest.(check bool) "the writer preserves the request outcome" true (closed == outcome);
+    Alcotest.(check int) "the closed turn restored its keepalive" 1 !restored
+  in
+  f ~config ~meta ~keeper_turn_id ~record
+;;
+
+let test_failed_decision_write_keeps_the_live_chat_failure () =
+  let name = "chat-write-failure" in
+  with_direct_run name @@ fun ~config ~meta:_ ~keeper_turn_id:_ ~record ->
+  let path = Keeper_types_support.keeper_decision_log_path config name in
+  let failed_writes () =
+    Otel_metric_store.get_metric_value Keeper_metrics.(to_string DecisionAuditFlushFailures)
+      ~labels:[ "keeper", name ] ()
+    |> Option.value ~default:0.
+  in
+  (* A directory at the file path refuses even a privileged writer. *)
+  Fs_compat.mkdir_p path;
+  let before = failed_writes () in
+  record ~lane_terminal_error:None ~runtime_attempt_errors:[] (tls_handshake_internal_error ());
+  Alcotest.(check (float 0.)) "the actual append failed" (before +. 1.) (failed_writes ());
+  match Keeper_turn_pulse.get ~base_path:config.base_path ~keeper_name:name with
+  | Some { slots = [ slot ]; last_answer = None; _ } ->
+    Alcotest.(check int) "one direct run" 1 slot.causes.chat;
+    Alcotest.(check int) "a failed append does not lose the failure" 1 slot.tally.failed
+  | Some _ | None -> Alcotest.fail "expected one live slot after the failed write"
+;;
+
+let test_cancelled_decision_write_propagates_after_counting () =
+  let module Pulse = Keeper_turn_pulse in
+  let base_path = "pulse-cancel" and keeper_name = "cancel-after-write" in
+  Fun.protect ~finally:Pulse.reset_for_tests @@ fun () ->
+  let writes = ref 0 in
+  let append () =
+    incr writes;
+    raise (Eio.Cancel.Cancelled Exit)
+  in
+  (match Pulse.record_direct_decision ~base_path ~keeper_name ~at:1730. Failed ~append with
+   | () -> Alcotest.fail "the writer swallowed cancellation"
+   | exception Eio.Cancel.Cancelled Exit -> ());
+  Alcotest.(check int) "no retry after cancellation" 1 !writes;
+  match Pulse.get ~base_path ~keeper_name with
+  | Some { slots = [ slot ]; last_answer = None; _ } ->
+    Alcotest.(check int) "one direct run" 1 slot.causes.chat;
+    Alcotest.(check int) "the ended turn counts despite cancellation" 1 slot.tally.failed
+  | Some _ | None -> Alcotest.fail "expected one live slot after cancellation"
+;;
+
+(* End one run at the chat failure boundary, then read the live pulse, the
+   failed-turns query and a fresh pulse seeded from the written decision. *)
+let with_chat_error name ~lane_terminal_error ~runtime_attempt_errors ~error
+      ~rested ~cause ~executed_runtime_id check_end =
+  let module Pulse = Keeper_turn_pulse in
+  with_direct_run name @@ fun ~config ~meta ~keeper_turn_id ~record ->
+  let base_path = config.Workspace.base_path in
+  record ~lane_terminal_error ~runtime_attempt_errors error;
+  let now = Time_compat.now () in
+  let pulse_slot () =
+    match Pulse.get ~base_path ~keeper_name:name with
+    | Some { slots = [ slot ]; last_answer = None; _ } -> slot
+    | Some _ | None -> Alcotest.fail "expected a single slot with no answer"
+  in
+  let live = pulse_slot () in
+  Alcotest.(check int) "one direct turn" 1 live.causes.chat;
+  Alcotest.(check int) "no success" 0 live.tally.ok;
+  Alcotest.(check int) "failures" (if rested then 0 else 1) live.tally.failed;
+  Alcotest.(check int) "rests" (if rested then 1 else 0) live.tally.rested;
+  Pulse.reset_for_tests ();
+  Pulse.seed_from_decision_log ~config ~keeper_name:name ~now ();
+  Alcotest.(check bool) "restart preserves the slot and both tallies" true (live = pulse_slot ());
+  let reading =
+    match Keeper_failed_turns.read ~config ~now ~keeper_name:name with
+    | Ok reading -> reading
+    | Error _ -> Alcotest.fail "could not read failed turns"
+  in
+  Alcotest.(check int) "readable rows" 0 reading.unreadable_rows;
+  Alcotest.(check int) "every failure has a cause" 0 reading.failed_rows_without_cause;
+  (match rested, reading.rows with
+   | true, [] -> ()
+   | false, [ row ] ->
+     Alcotest.(check (option int)) "allocated turn" (Some keeper_turn_id) row.turn_id;
+     Alcotest.(check (option string)) "own trace"
+       (Some (Keeper_id.Trace_id.to_string meta.runtime.trace_id)) row.trace_id;
+     Alcotest.(check (option string)) "last actual dispatch"
+       executed_runtime_id row.executed_runtime_id;
+     Alcotest.(check bool) "typed cause in the drill-down" true (row.cause = cause);
+     Alcotest.(check (option string)) "no provider prose in chat diagnostics" None row.error
+   | true, _ :: _ | false, ([] | _ :: _ :: _) -> Alcotest.fail "unexpected failed turn count");
+  let row =
+    Keeper_types_support.keeper_decision_log_path config name
+    |> Fs_compat.load_file |> Yojson.Safe.from_string
+  in
+  let open Yojson.Safe.Util in
+  let cause_read = member "failure_cause" row |> to_string |> Keeper_turn_failure_cause.of_wire in
+  Alcotest.(check bool) "the decision preserves the cause even for a rest" true
+    (cause_read = Some cause);
+  Alcotest.(check (option string)) "the decision names only a dispatched runtime"
+    executed_runtime_id
+    (member "provider_context" row |> member "executed_runtime_id" |> to_string_option);
+  check_end ~base_path ~meta row
+;;
+
+let test_failed_chat_turn_counts_one_turn_failure () =
   let error = raw_provider_timeout_error ~phase:None in
   let failed runtime_id : Keeper_unified_turn_types.runtime_attempt_error =
     { runtime_id; dispatch = Keeper_attempt_dispatch.Dispatched; error }
@@ -518,27 +644,72 @@ let test_failed_chat_turn_counts_one_turn_failure () =
     ; checked_waits = []
     }
   in
-  Fun.protect
-    ~finally:(fun () -> R.For_testing.clear ())
-    (fun () ->
-       ignore (R.For_testing.register ~base_path meta.name meta);
-       KUF.record_chat_turn_failure ~config ~meta ~deferred_runtime_lane:None
-         ~lane_terminal_error:(Some terminal)
-         ~runtime_attempt_errors:[ failed "provider.first"; failed "provider.second" ]
-         error;
-       Alcotest.(check int) "a failed chat turn counts one turn failure" 1
-         (R.get_turn_failures ~base_path meta.name);
-       match R.get ~base_path meta.name with
-       | Some entry ->
-         Alcotest.(check bool) "the streak starts its clock" true
-           (match entry.R.turn_failure_streak with
-            | Some { since = Some _; count = 1 } -> true
-            | Some _ | None -> false);
-         Alcotest.(check bool) "the cause names the model the walk ended on" true
-           (match entry.R.last_failure_reason with
-            | Some (R.Provider_runtime_error { runtime_id = Some "provider.second"; _ }) -> true
-            | Some _ | None -> false)
-       | None -> Alcotest.fail "expected registered keeper")
+  let refused : Keeper_unified_turn_types.runtime_attempt_error =
+    { runtime_id = "provider.third"
+    ; dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+    ; error = Agent_core.Error.Config (MissingEnvVar { var_name = "TEST_PROVIDER_KEY" })
+    }
+  in
+  with_chat_error "chat-turn-failure" ~lane_terminal_error:(Some terminal)
+    ~runtime_attempt_errors:[ failed "provider.first"; failed "provider.second"; refused ]
+    ~error ~rested:false ~cause:Keeper_turn_failure_cause.Timed_out
+    ~executed_runtime_id:(Some "provider.second")
+  @@ fun ~base_path ~meta _ ->
+  Alcotest.(check int) "a failed chat turn counts one turn failure" 1
+    (R.get_turn_failures ~base_path meta.name);
+  match R.get ~base_path meta.name with
+  | Some entry ->
+    Alcotest.(check bool) "the streak starts its clock" true
+      (match entry.R.turn_failure_streak with
+       | Some { since = Some _; count = 1 } -> true
+       | Some _ | None -> false);
+    Alcotest.(check bool) "the cause names the model the walk ended on" true
+      (match entry.R.last_failure_reason with
+       | Some (R.Provider_runtime_error { runtime_id = Some "provider.second"; _ }) -> true
+       | Some _ | None -> false)
+  | None -> Alcotest.fail "expected registered keeper"
+;;
+
+let test_fenced_chat_turn_keeps_effect_review effect_disposition () =
+  let runtime_id = "provider.fenced" in
+  let cause =
+    Keeper_internal_error.Fenced_core
+      (Keeper_request_failure_core.of_core_error (raw_provider_timeout_error ~phase:None))
+  in
+  let error =
+    Keeper_internal_error.core_error_of_masc_internal_error
+      (Keeper_internal_error.Provider_attempt_effect_fenced { runtime_id; effect_disposition; cause })
+  in
+  let attempt : Keeper_unified_turn_types.runtime_attempt_error =
+    { runtime_id; dispatch = Keeper_attempt_dispatch.Dispatched; error }
+  in
+  with_chat_error "chat-turn-fenced" ~lane_terminal_error:None ~runtime_attempt_errors:[ attempt ]
+    ~error ~rested:false ~cause:Keeper_turn_failure_cause.Failed_after_effect
+    ~executed_runtime_id:(Some runtime_id)
+  @@ fun ~base_path ~meta row ->
+  Alcotest.(check int) "one failure despite the carried error" 1
+    (R.get_turn_failures ~base_path meta.name);
+  match Keeper_turn_terminal.of_json (Yojson.Safe.Util.member "terminal_reason" row) with
+  | Some { disposition = Effect_review_required { reason; _ }; _ } ->
+    Alcotest.(check bool) "the decision identifies the provider fence" true
+      (reason = Keeper_terminal_reason.Provider_attempt_effect_fenced)
+  | Some { disposition = (Success | Checkpoint | Input_required | External_cancel
+                          | Provider_error _ | Unknown _); _ }
+  | None -> Alcotest.fail "the decision lost the obligation to check effects"
+;;
+
+let test_busy_chat_seat_is_a_rest () =
+  let error =
+    Keeper_provider_refusal.core_error
+      (Keeper_provider_refusal.Account_busy { provider = "test_provider"; account_id = "busy" })
+  in
+  with_chat_error "chat-turn-busy" ~lane_terminal_error:None ~runtime_attempt_errors:[]
+    ~error ~rested:true ~cause:Keeper_turn_failure_cause.Account_busy
+    ~executed_runtime_id:None
+  @@ fun ~base_path ~meta _ ->
+  Alcotest.(check int) "seat contention leaves the streak unchanged" 0
+    (R.get_turn_failures ~base_path meta.name)
+;;
 
 let test_expired_k3_stated_wait_stays_zero_duration_rest () =
   let err =
@@ -568,30 +739,13 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
         Alcotest.fail "expected Stated_walk_wait basis")
    | KUF.Seat_contention_rest _ | KUF.Not_a_rest ->
      Alcotest.fail "expected zero-duration Quota_rest for expired K3 wait");
-  with_temp_dir "k3-expired-chat-rest" @@ fun base_path ->
-  with_default_runtime @@ fun () ->
-  let config = Workspace.default_config base_path in
-  let meta = make_meta "k3-expired-chat-rest" in
-  Fun.protect
-    ~finally:(fun () -> R.For_testing.clear ())
-    (fun () ->
-       ignore (R.For_testing.register ~base_path meta.name meta);
-       let expired_err =
-         Keeper_internal_error.core_error_of_masc_internal_error
-           (Keeper_internal_error.Provider_paths_waiting
-              { runtime_id = "provider:a"; release_at = 1.0 })
-       in
-       KUF.record_chat_turn_failure
-         ~config
-         ~meta
-         ~deferred_runtime_lane:None
-         ~lane_terminal_error:None
-         ~runtime_attempt_errors:[]
-         expired_err;
-       Alcotest.(check int)
-         "expired K3 stated wait records zero chat turn failures"
-         0
-         (R.get_turn_failures ~base_path meta.name))
+  with_chat_error "k3-expired-chat-rest" ~lane_terminal_error:None ~runtime_attempt_errors:[]
+    ~error:err ~rested:true ~cause:Keeper_turn_failure_cause.Runtime_exhausted
+    ~executed_runtime_id:None
+  @@ fun ~base_path ~meta _ ->
+  Alcotest.(check int) "expired K3 stated wait records zero chat turn failures" 0
+    (R.get_turn_failures ~base_path meta.name)
+;;
 
 (* Exercise the failure producer, the production heartbeat cause refresh and
    public blocker surface, including a later failure and successful reset.
@@ -654,6 +808,13 @@ let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
   in
   Alcotest.(check bool) "a request handed over is not a failed turn" true
     (Option.is_none failed_with);
+  let restored = ref 0 in
+  let outcome =
+    End.For_testing.close { outcome; failed_with }
+      ~record_failure:(fun _ -> Alcotest.fail "a handoff tried to write a failure decision")
+      ~restore_keepalive:(fun () -> incr restored)
+  in
+  Alcotest.(check int) "the handoff returned to the keepalive" 1 !restored;
   (match outcome with
    | Keeper_request_outcome.Turn_answered { turn_outcome; _ } ->
      Alcotest.(check bool) "a decision left to the next turn hands the request over" true
@@ -1033,6 +1194,23 @@ let () =
         Alcotest.test_case
           "a failed chat turn counts one turn failure" `Quick
           test_failed_chat_turn_counts_one_turn_failure;
+        Alcotest.test_case
+          "a decision log write failure keeps the ended chat in the live pulse" `Quick
+          test_failed_decision_write_keeps_the_live_chat_failure;
+        Alcotest.test_case
+          "cancellation of a direct decision write propagates after counting" `Quick
+          test_cancelled_decision_write_propagates_after_counting;
+        Alcotest.test_case
+          "a chat turn with an attempted effect keeps the review" `Quick
+          (test_fenced_chat_turn_keeps_effect_review
+             Keeper_provider_attempt_effect_core.Effect_attempted);
+        Alcotest.test_case
+          "a chat turn with unknown effects keeps the review" `Quick
+          (test_fenced_chat_turn_keeps_effect_review
+             Keeper_provider_attempt_effect_core.Observation_unavailable);
+        Alcotest.test_case
+          "a busy chat seat counts as a rest" `Quick
+          test_busy_chat_seat_is_a_rest;
         Alcotest.test_case
           "expired K3 stated wait stays a zero-duration rest" `Quick
           test_expired_k3_stated_wait_stays_zero_duration_rest;

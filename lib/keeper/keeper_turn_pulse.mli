@@ -80,6 +80,12 @@ val record :
   base_path:string -> keeper_name:string -> at:float -> ?cause:cause -> outcome -> unit
 (** Count an outcome. An unknown cause stays unknown. *)
 
+val record_direct_decision :
+  base_path:string -> keeper_name:string -> at:float ->
+  Keeper_decision_outcome.t -> append:(unit -> unit) -> unit
+(** Append the decision of an already ended direct run. Count it once in the
+    live pulse even if writing the row raises. Propagate cancellation. *)
+
 val note_answer :
   base_path:string -> keeper_name:string -> at:float -> runtime_id:string -> unit
 (** Keep the runtime as the keeper's last answer unless a later one is known.

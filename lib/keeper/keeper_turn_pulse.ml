@@ -3,6 +3,13 @@ type outcome =
   | Turn_rested
   | Turn_failed
 
+let outcome_of_decision (ended : Keeper_decision_outcome.t) =
+  match ended with
+  | Success | Checkpoint | Input_required -> Turn_ok
+  | Failed -> Turn_failed
+  | Rested -> Turn_rested
+;;
+
 type cause =
   | Scheduled
   | Reacted
@@ -160,6 +167,13 @@ let update ~base_path ~keeper_name ~at change =
 
 let record ~base_path ~keeper_name ~at ?cause outcome =
   update ~base_path ~keeper_name ~at (fun pulse -> add_to_pulse pulse ~at ~cause outcome)
+;;
+
+let record_direct_decision ~base_path ~keeper_name ~at outcome ~append =
+  (* Cancellation can reach the caller after the writer has committed.
+     Updating the in-memory tally has no suspension point. *)
+  Fun.protect append ~finally:(fun () ->
+    record ~base_path ~keeper_name ~at ~cause:Chat (outcome_of_decision outcome))
 ;;
 
 let note_answer ~base_path ~keeper_name ~at ~runtime_id =
@@ -361,15 +375,7 @@ let sample_of_row ~schedule_of_turn ~at json =
     | None -> None
   in
   let ended = Option.bind (Json_util.get_string json "outcome") Keeper_decision_outcome.of_string in
-  let outcome =
-    Option.map
-      (fun (ended : Keeper_decision_outcome.t) ->
-         match ended with
-         | Success | Checkpoint | Input_required -> Turn_ok
-         | Failed -> Turn_failed
-         | Rested -> Turn_rested)
-      ended
-  in
+  let outcome = Option.map outcome_of_decision ended in
   (* The row of a failed turn names the runtime it failed on, and the row of a
      turn that ended asking for input the one it asked from. *)
   let answered_by =

@@ -973,6 +973,17 @@ the sending computer can sustain and check the actual counters.
 | `hd` | 1280 × 720 | 24 fps | 3.6 Mbit/s |
 | `full-hd` | 1920 × 1080 | 30 fps | 6 Mbit/s |
 
+For `full-hd`, select **Encode Full HD on a separate worker** before
+starting HLS to try JPEG conversion off the console thread. It is off
+by default and available on browsers with workers, transferable bitmaps
+and offscreen JPEG export. Check the repeat count, confirmation delay
+and CPU load on the sending computer. A steadier input can cost more CPU.
+The worker receives the finished picture and JPEG quality only. It owns
+one request at a time. On worker failure or a 500 ms timeout the console
+retries that picture with its normal encoder and stays on that path for
+the rest of the transmission. Stopping or changing channels terminates
+the worker and clears the selection.
+
 Both playlists use 48 kHz AAC. Choose `audio = "mono"` for 96 kbit/s
 (the default) or `audio = "stereo"` for 192 kbit/s and separate left and
 right channels. Mono sources remain centred. When FFmpeg places a mono

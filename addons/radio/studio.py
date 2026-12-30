@@ -23,6 +23,8 @@ FILES = MappingProxyType({
     "/studio/style.css": ("studio.css", "text/css"),
     "/studio/art.js": ("studio_art.js", "application/javascript"),
     "/studio/clip.js": ("studio_clip.js", "application/javascript"),
+    "/studio/encoder.mjs": ("studio_encoder.mjs", "application/javascript"),
+    "/studio/jpeg.js": ("studio_jpeg.js", "application/javascript"),
     "/studio/console.js": ("studio.js", "application/javascript"),
     "/studio/monitor.mjs": ("studio_monitor.mjs", "application/javascript"),
     "/studio/return.mjs": ("studio_return.mjs", "application/javascript"),

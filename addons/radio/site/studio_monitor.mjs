@@ -6,6 +6,18 @@ export function outputMonitor(t) {
   const $ = id => document.getElementById(id);
   const monitor = returnFeed(t);
   const enable = $("hls-enable");
+  const separate = $("separate-jpeg");
+  const encoderState = $("encoder-state");
+  const availableWorker = typeof Worker === "function" && typeof createImageBitmap === "function"
+    && typeof OffscreenCanvas === "function" && typeof OffscreenCanvas.prototype.convertToBlob === "function";
+  let fullHD = false;
+  function offerWorker() {
+    const visible = fullHD && enable.checked && availableWorker;
+    $("encoder-choice").hidden = !visible;
+    if (!visible) separate.checked = false;
+  }
+  enable.onchange = offerWorker;
+
   const sample = $("sample");
   const result = $("sample-result");
   let selection, pending;
@@ -96,6 +108,8 @@ export function outputMonitor(t) {
   function offer(mode, picture, programme, revision, cut) {
     $("hls-profile").textContent = picture ? size(picture) : "";
     const available = mode === "available";
+    fullHD = available && picture?.height === 1080;
+    offerWorker();
     const { channel, segment, start, until } = programme;
     const key = JSON.stringify([channel, segment, start, until, revision]);
     if (!available || performance.now() >= cut) {
@@ -209,7 +223,16 @@ export function outputMonitor(t) {
   return {
     offer, show, clearSample,
     selected: () => !enable.disabled && enable.checked && !$("hls-choice").hidden,
+    separate: () => !$("encoder-choice").hidden && !separate.disabled && separate.checked,
+    encoding(mode) {
+      encoderState.hidden = false;
+      encoderState.dataset.mode = mode;
+      encoderState.textContent = mode === "separate"
+        ? t("JPEG worker active", "별도 스레드에서 영상 변환 중")
+        : t("JPEG worker unavailable. Continuing on the main thread.", "별도 변환을 사용할 수 없어 기본 방식으로 송출을 계속합니다.");
+    },
     lock(locked) {
+      separate.disabled = locked;
       enable.disabled = locked;
       $("input-check").hidden = locked;
       if (locked) clearSample();
@@ -217,6 +240,11 @@ export function outputMonitor(t) {
     reset() {
       clearSample();
       enable.checked = false;
+      fullHD = false;
+      offerWorker();
+      encoderState.hidden = true;
+      delete encoderState.dataset.mode;
+      encoderState.textContent = "";
       $("hls-choice").hidden = $("hls-help").hidden = true;
       show(null);
     },

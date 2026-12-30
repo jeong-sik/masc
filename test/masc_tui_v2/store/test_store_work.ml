@@ -4,6 +4,11 @@ open Masc_tui_protocol
 open Masc_tui_store
 open Test_store_fixture
 
+(* The tool that an MCP call of the TUI asks the server to run. *)
+let called_mcp_tool req =
+  let open Yojson.Safe.Util in
+  Cmd.post_request_body req |> member "params" |> member "name" |> to_string
+
 let test_selected_task_uses_filtered_row_order () =
   let row id title status goal_link : Wire_tasks.task =
     { id; title; status; goal_link; description = None; priority = 1;
@@ -521,9 +526,8 @@ let test_work_and_board_crud_requests_and_guards () =
   in
   Alcotest.(check string) "goal upsert MCP path" "/mcp"
     (Cmd.post_request_path upsert_req);
-  Alcotest.(check (option string)) "goal upsert MCP tool name"
-    (Some "masc_goal_upsert")
-    (Cmd.mcp_tool_name_of_post_request upsert_req);
+  Alcotest.(check string) "goal upsert MCP tool name" "masc_goal_upsert"
+    (called_mcp_tool upsert_req);
   let upsert_json_str = Yojson.Safe.to_string (Cmd.post_request_body upsert_req) in
   Alcotest.(check bool) "goal upsert body contains protocol version 2026-07-28 and no legacy status"
     true
@@ -1008,8 +1012,7 @@ let test_goal_measurement () =
     match enter m with
     | next, [ Cmd.Http_post { req = (Cmd.Post_goal_measure { request; modal_submission_id } as req); _ } ] ->
         Alcotest.(check string) "MCP path" Wire_mcp_tools.mcp_rpc_path (Cmd.post_request_path req);
-        Alcotest.(check (option string)) "MCP name" (Some "masc_goal_measure")
-          (Cmd.mcp_tool_name_of_post_request req);
+        Alcotest.(check string) "MCP name" "masc_goal_measure" (called_mcp_tool req);
         Alcotest.(check string) "selected goal" picked.id request.goal_id;
         Alcotest.(check (option string)) "criterion" picked.criterion_revision (Some request.criterion_revision);
         Alcotest.(check string) "base" workspace.base_path request.expected_workspace.base_path;

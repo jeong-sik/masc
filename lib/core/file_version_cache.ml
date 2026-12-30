@@ -271,12 +271,6 @@ module Strict = struct
     { slots : (string, 'a slot) Hashtbl.t
     ; mutex : Mutex.t
     ; max_entries : int
-    ; forget_gen : int Atomic.t
-    }
-
-  type read_stamp =
-    { stamp_version : version
-    ; stamp_forget_gen : int
     }
 
   let create ?(max_entries = 256) () =
@@ -284,7 +278,6 @@ module Strict = struct
     { slots = Hashtbl.create (min max_entries 32)
     ; mutex = Mutex.create ()
     ; max_entries
-    ; forget_gen = Atomic.make 0
     }
   ;;
 
@@ -341,15 +334,11 @@ module Strict = struct
   ;;
 
   let forget t path =
-    Mutex.protect t.mutex (fun () ->
-      Atomic.incr t.forget_gen;
-      Hashtbl.remove t.slots path)
+    Mutex.protect t.mutex (fun () -> Hashtbl.remove t.slots path)
   ;;
 
   let clear t =
-    Mutex.protect t.mutex (fun () ->
-      Atomic.incr t.forget_gen;
-      Hashtbl.clear t.slots)
+    Mutex.protect t.mutex (fun () -> Hashtbl.clear t.slots)
   ;;
 
   let keep_written t path value =
@@ -427,51 +416,6 @@ module Strict = struct
   let load_directory t path ~decode =
     load_with
       ~stat_fn:Unix.lstat ~kind:Unix.S_DIR ~inspect:lstat_directory ~on_hit:ignore t path ~decode
-  ;;
-
-  let find_regular t path =
-    match Unix.stat path with
-    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
-      Mutex.lock t.mutex;
-      (match Hashtbl.find t.slots path with
-       | { version; value = Some value; readers = _ }
-         when same_stats_version stats version ->
-         Mutex.unlock t.mutex;
-         Some value
-       | { version = _; value = Some _ | None; readers = _ } ->
-         Mutex.unlock t.mutex;
-         None
-       | exception Not_found ->
-         Mutex.unlock t.mutex;
-         None
-       | exception exn ->
-         let bt = Printexc.get_raw_backtrace () in
-         Mutex.unlock t.mutex;
-         Printexc.raise_with_backtrace exn bt)
-    | _stats -> None
-    | exception Unix.Unix_error _ -> None
-  ;;
-
-  let stamp_regular t path =
-    let stamp_forget_gen = Atomic.get t.forget_gen in
-    let now = Unix.gettimeofday () in
-    match stat_regular path with
-    | Some stamp_version when settled ~now stamp_version ->
-      Some { stamp_version; stamp_forget_gen }
-    | Some _ | None -> None
-  ;;
-
-  let remember_regular t path stamp value =
-    match stat_regular path with
-    | Some after when same_version stamp.stamp_version after ->
-      Mutex.protect t.mutex (fun () ->
-        if Int.equal (Atomic.get t.forget_gen) stamp.stamp_forget_gen
-        then
-          insert_slot_locked
-            t
-            path
-            { version = after; value = Some value; readers = 0 })
-    | Some _ | None -> ()
   ;;
 
   module Paths = struct

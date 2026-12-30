@@ -208,7 +208,7 @@ let test_round2_wire_regressions () =
   let with_metrics path value =
     let fields = ["data"; "keeperSandbox"; "sandbox"; "session"; "toolMetrics24h"] in
     change_field value (fields @ path) live_ssh_keeper_json
-    |> Wire_infra.decode_keeper_sandbox ~observed_at:t0
+    |> Wire_infra.decode_keeper_sandbox_read ~observed_at:t0
   in
   List.iter
     (fun (field, value) ->
@@ -219,12 +219,13 @@ let test_round2_wire_regressions () =
       "failureUnclassifiedCount", `Int 1; "p95Ms", `Float 1.; "maxMs", `Float 0. ];
   (match with_metrics []
             (`Assoc ["__typename", `String "SandboxToolUnobserved"; "reason", `String "READ_FAILED"]) with
-   | Ok { sandbox = Wire_infra.Sandbox_ssh_keeper
-          { session = { metrics_24h = Tools_unobserved Read_failed; _ }; _ }; _ } -> ()
+   | Ok (Wire_infra.Keeper_sandbox_found
+           { sandbox = Wire_infra.Sandbox_ssh_keeper
+               { session = { metrics_24h = Tools_unobserved Read_failed; _ }; _ }; _ }) -> ()
    | _ -> Alcotest.fail "session observation failure must retain the SSH resource");
   let ssh_resp =
-    expect_ok "live remote_ssh keeper sandbox"
-      (Wire_infra.decode_keeper_sandbox ~observed_at:t0 live_ssh_keeper_json)
+    expect_found_sandbox "live remote_ssh keeper sandbox"
+      (Wire_infra.decode_keeper_sandbox_read ~observed_at:t0 live_ssh_keeper_json)
   in
   (match ssh_resp.sandbox with
   | Wire_infra.Sandbox_ssh_keeper { session; pool = p } ->
@@ -263,8 +264,8 @@ let test_round2_wire_regressions () =
       }|}
   in
   let unbound_resp =
-    expect_ok "unbound remote_ssh keeper sandbox"
-      (Wire_infra.decode_keeper_sandbox ~observed_at:t0 unbound_ssh_json)
+    expect_found_sandbox "unbound remote_ssh keeper sandbox"
+      (Wire_infra.decode_keeper_sandbox_read ~observed_at:t0 unbound_ssh_json)
   in
   match unbound_resp.sandbox with
   | Wire_infra.Sandbox_ssh_unbound u ->

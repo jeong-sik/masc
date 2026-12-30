@@ -208,40 +208,6 @@ let take_active t =
       t.active <- None;
       cur)
 
-let is_valid_youtube_id id =
-  String.length id = 11
-  && String.for_all
-       (fun c ->
-         (c >= 'a' && c <= 'z')
-         || (c >= 'A' && c <= 'Z')
-         || (c >= '0' && c <= '9')
-         || Char.equal c '_' || Char.equal c '-')
-       id
-
-let plan_youtube_open ?(os = detect_os ())
-    ?(resolve = fun name -> Executable_path.absolute_on_path name) ~video_id
-    ?start_s () =
-  if not (is_valid_youtube_id video_id) then
-    Error (Printf.sprintf "invalid YouTube video id: %s" video_id)
-  else
-    let start_ok =
-      match start_s with
-      | None -> Ok ""
-      | Some s when s = 0 -> Ok ""
-      | Some s when s > 0 && s <= 86_400 -> Ok (Printf.sprintf "&t=%ds" s)
-      | Some s -> Error (Printf.sprintf "invalid YouTube start offset: %d" s)
-    in
-    match start_ok with
-    | Error msg -> Error msg
-    | Ok suffix -> (
-        let url = "https://www.youtube.com/watch?v=" ^ video_id ^ suffix in
-        let candidates =
-          match os with Os_macos -> [ "open" ] | Os_linux -> [ "xdg-open" ]
-        in
-        match first_available ~resolve candidates with
-        | Some (_, exe) -> Ok (Video_open { executable = exe; args = [ url ] })
-        | None -> Error "no browser opener found (need open or xdg-open)")
-
 let stop t =
   match take_active t with
   | None -> None

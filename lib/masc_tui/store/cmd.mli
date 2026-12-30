@@ -799,7 +799,6 @@ val integrations_read : Account_store.t -> get_request
 val get_request_path : get_request -> string
 val post_request_path : post_request -> string
 val post_request_body : post_request -> Yojson.Safe.t
-val mcp_tool_name_of_post_request : post_request -> string option
 val put_request_path : put_request -> string
 val put_request_body : put_request -> Yojson.Safe.t
 val delete_request_path : delete_request -> string

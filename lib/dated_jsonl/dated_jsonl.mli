@@ -245,7 +245,7 @@ val collect_matching_range :
   'a list
 (** Range-bounded {!collect_matching}. Only day files in the inclusive
     [[since, until]] UTC date range are opened. Invalid or reversed dates
-    return [[]], matching {!filter_map_range_recent}; row-level [f] remains
+    return [[]]; row-level [f] remains
     responsible for exact timestamp boundaries within the edge days. *)
 
 val filter_map_recent :
@@ -620,23 +620,6 @@ val read_range : t -> since:string -> until:string -> Yojson.Safe.t list
 (** [read_range t ~since ~until] returns entries whose day-file falls
     within [[since, until]] (inclusive, format ["YYYY-MM-DD"]).
     Result is in chronological order. *)
-
-val filter_map_range_recent
-  :  ?offset:int
-  -> t
-  -> since:string
-  -> until:string
-  -> int
-  -> f:(Yojson.Safe.t -> 'a option)
-  -> 'a list
-(** Range counterpart to {!filter_map_recent}: at most the newest [n] entries
-    whose day-file falls within [[since, until]] (inclusive), projected. Reads
-    newest day-file first and only the tail of each file, so it parses ~[n]
-    entries instead of the whole window.
-
-    Same contract as {!filter_map_recent} in every respect that matters —
-    [n] and [offset] count parsed rows rather than selected ones, the returned
-    list is chronological, and {b [f] is called newest-first}. *)
 
 val iter_all : t -> (Yojson.Safe.t -> unit) -> unit
 (** [iter_all t f] calls [f] for every parseable JSONL entry in chronological

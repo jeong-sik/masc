@@ -4,6 +4,7 @@
     image derivatives. *)
 
 module A = Attachment_store
+module Digests = Set.Make (Agent_core_sha256)
 
 let hex (meta : A.meta) = Agent_core_sha256.to_hex meta.sha256
 let mime_type_of (meta : A.meta) = A.mime_type_of_content meta.content
@@ -664,10 +665,10 @@ let test_ephemeral_lru_and_promotion () =
       (A.evicted_marker_exists store ~sha256:m2.sha256);
     Alcotest.(check bool) "no marker for the survivor" false
       (A.evicted_marker_exists store ~sha256:m3.sha256);
-    (match A.list_ephemeral store ~keeper:"alpha" with
-     | Ok listed ->
-       let ids = List.map (fun (m : A.meta) -> m.id) listed in
-       Alcotest.(check (list string)) "newest 2 ephemeral pins remain" [ m4.id; m3.id ] ids
+    (match A.list_all_ephemeral_pins store with
+     | Ok pinned ->
+       Alcotest.(check bool) "newest 2 ephemeral pins remain" true
+         (Digests.equal pinned (Digests.of_list [ m3.sha256; m4.sha256 ]))
      | Error err -> Alcotest.fail err);
     (* Storing the same bytes again makes the older marker stale. *)
     let m2_again = put_eph ~now:500.0 p2 in
@@ -956,10 +957,9 @@ let test_reference_scan_boundaries () =
       sha_b
       sha_b
   in
-  let module Digest_set = Set.Make (Agent_core_sha256) in
   Alcotest.(check (list string)) "only the whole ids" [ sha_a; sha_b ]
     (A.referenced_sha256_of_json_text text
-     |> Digest_set.elements
+     |> Digests.elements
      |> List.map Agent_core_sha256.to_hex)
 ;;
 

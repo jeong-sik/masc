@@ -969,19 +969,6 @@ let decode_keeper_sandbox_read ~observed_at json =
         Ok (Keeper_sandbox_found { keeper; probe_state; sandbox })
       else Error "sandbox detail belongs to another Keeper"
 
-let decode_keeper_sandbox ~observed_at json =
-  match decode_keeper_sandbox_read ~observed_at json with
-  | Error _ as err -> err
-  | Ok (Keeper_sandbox_found resp) -> Ok resp
-  | Ok (Keeper_sandbox_pending { message; _ }) ->
-      Error ("keeper sandbox pending: " ^ message)
-  | Ok (Keeper_sandbox_not_found { message; _ }) ->
-      Error ("keeper sandbox not found: " ^ message)
-  | Ok (Keeper_sandbox_invalid_name { message; _ }) ->
-      Error ("invalid keeper name: " ^ message)
-  | Ok (Keeper_sandbox_unavailable { message }) ->
-      Error ("keeper sandbox unavailable: " ^ message)
-
 let encode_sandbox_probe_request = function
   | `All -> `Assoc [ ("scope", `String "all") ]
   | `Keeper name ->

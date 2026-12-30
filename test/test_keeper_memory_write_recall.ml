@@ -32,9 +32,9 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   let before = Fs_compat.load_file source_file in
   Fs_compat.save_file host_path "changed bytes";
   let render ~search ~reader ~now =
-    Masc.Keeper_memory_os_recall.render_if_enabled
+    recall_text
       ~memory_search_route:(if search then Direct else Unavailable) ~artifact_reader_available:reader
-      ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get in
+      ~config ~meta ~now () in
   let prompt = render ~search:true ~reader:true ~now:100. in
   Alcotest.(check bool) "notice injects frozen-epoch Tier-1 ordinary digest" true
     (contains ~needle:"Current ordinary memory digest (epoch revision=1; 1 stored facts;" prompt
@@ -151,8 +151,8 @@ let test_same_count_replacement_updates_notice_and_demand_search () =
     | Ok (Some value) -> value
     | Ok None -> Alcotest.fail "current snapshot missing"
     | Error detail -> Alcotest.fail detail in
-  let render now = Masc.Keeper_memory_os_recall.render_if_enabled
-    ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get in
+  let render now = recall_text
+    ~config ~meta ~now () in
   let before = read () in
   let first_notice = render 100. in
   Alcotest.(check string) "unchanged store does not change with time" first_notice (render 200.);
@@ -189,12 +189,11 @@ let test_a_persons_correction_reaches_the_next_turn () =
   with_temp_dir @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
   let meta = make_meta "corrected-recall" in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let wrong = "Releases go out every Friday." in
   let right = "Releases go out every Thursday." in
   let wrong_id = seed_current ~config ~meta wrong in
-  let turn now = Masc.Keeper_memory_os_recall.render_if_enabled
-    ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get in
+  let turn now = recall_text
+    ~config ~meta ~now () in
   Alcotest.(check bool) "a turn before the correction reads the wrong text" true
     (contains ~needle:wrong (turn 100.));
   Masc_test_deps.Memory_tool_case.writer ~config meta.name;
@@ -266,12 +265,11 @@ let test_recall_artifacts_follow_history_retention () =
   with_temp_dir @@ fun base_path ->
   let config = Masc.Workspace.default_config base_path in
   let meta = make_meta "recall-retention" in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let store = Tool_blob_store.create ~base_path in
   let write content = ignore (seed_current ~config ~meta content) in
   let render now =
-    Masc.Keeper_memory_os_recall.render_if_enabled ~memory_search_route:Unavailable
-      ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now () |> Option.get
+    recall_text ~memory_search_route:Unavailable
+      ~config ~meta ~now ()
   in
   let artifact prompt =
     let json = List.hd (List.rev (String.split_on_char '\n' prompt))
@@ -335,9 +333,8 @@ let test_superseded_recall_pin_releases_only_after_history_retention () =
     (* An ordinary write now waits for Librarian admission, so the fixture
        seeds the current fact the pin is rendered from. *)
     let memory_id = seed_current ~config ~meta "Memory later becomes historical." in
-    let render search = Masc.Keeper_memory_os_recall.render_if_enabled
-        ~memory_search_route:(if search then Direct else Unavailable) ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:1. ()
-        |> Option.get in
+    let render search = recall_text
+        ~memory_search_route:(if search then Direct else Unavailable) ~config ~meta ~now:1. () in
     let prompt = render false in
     let reference = List.hd (List.rev (String.split_on_char '\n' prompt)) |> Yojson.Safe.from_string in
     let reference = match Tool_output.normalized_artifact_ref_of_json reference with
@@ -444,9 +441,7 @@ let test_late_pin_retirement_preserves_new_same_artifact_publication () =
   Alcotest.(check bool) "unversioned pin is a conservative read error" true
     (Result.is_error (Pin.observe_current ~config ~keeper_id:"keeper" ~kind:Memory_os));
   let meta = make_meta "keeper" in
-  ignore (Masc.Keeper_memory_os_recall.render_if_enabled ~config ~meta
-      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
-      ~keeper_id:meta.name ~now:1. ());
+  ignore (recall_text ~config ~meta ~now:1. ());
   Alcotest.(check string) "authoritative demand does not silently stamp or retire unversioned roots"
     unversioned (Fs_compat.load_file pin)
 ;;

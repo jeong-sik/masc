@@ -303,3 +303,14 @@ let with_molt_observer f =
     ~finally:(fun () -> Render.set_molt_receiver None)
     (fun () -> f signals)
 ;;
+
+(* The recall a turn's prompt gets. *)
+let recall_text ?artifact_reader_available ?memory_search_route ~config
+    ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~now () =
+  match
+    Masc.Keeper_memory_os_recall.render_if_enabled_for_workspace_with_delivered
+      ?artifact_reader_available ?memory_search_route ~config ~meta ~keeper_id:meta.name ~now ()
+  with
+  | Some (_keepers_dir, rendered) -> rendered.text
+  | None -> Alcotest.fail "recall returned no block"
+;;

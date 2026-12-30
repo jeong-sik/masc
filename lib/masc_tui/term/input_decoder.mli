@@ -79,7 +79,6 @@ type pending =
   | Sequence
   | Character
   | Pasting
-  | Draining
 
 val enable_kitty_keyboard : string
 val disable_kitty_keyboard : string
@@ -98,7 +97,7 @@ val feed_string : t -> string -> event list
 val idle : t -> event list
 (** Call after {!idle_timeout_s} of read silence to flush a standalone [ESC] key
     or recover any stalled pending state ([Csi], modified [SS3], [Utf8],
-    [In_paste], [Draining_paste], [Osc], [Apc], [X10]) back to [Ground] so
+    [In_paste], [Osc], [Apc], [X10]) back to [Ground] so
     {!has_pending} becomes [false]. *)
 
 val pending : t -> pending option
@@ -111,4 +110,3 @@ val idle_timeout_s : pending -> float
     calling {!idle}. *)
 
 val cancel_pending : t -> unit
-val recover_paste : t -> paste_event option

@@ -183,15 +183,12 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
     |> Yojson.Safe.from_string
   in
   let render_prompt ~now =
-    Masc.Keeper_memory_os_recall.render_if_enabled
+    recall_text
       ~memory_search_route:Unavailable
       ~config
       ~meta
-      ~keepers_dir
-      ~keeper_id:meta.name
       ~now
       ()
-    |> Option.value ~default:""
   in
   let render_at ~now =
     let prompt = render_prompt ~now in
@@ -266,18 +263,15 @@ let test_source_bound_write_discards_stale_claim_and_recreates () =
     (contains ~needle:"deployment region is us-west-1" index_prompt);
   Alcotest.(check bool) "complete memory is reachable through a paged reader" true
     (contains ~needle:"keeper_artifact_read" index_prompt);
-  let no_reader = Masc.Keeper_memory_os_recall.render_if_enabled
-    ~artifact_reader_available:false ~config ~meta ~keepers_dir
-    ~keeper_id:meta.name ~now:(Time_compat.now ()) ()
-    |> Option.value ~default:"" in
+  let no_reader = recall_text
+    ~artifact_reader_available:false ~config ~meta ~now:(Time_compat.now ()) () in
   Alcotest.(check bool) "search remains available without an artifact reader" true
     (contains ~needle:"keeper_memory_search" no_reader);
   Alcotest.(check bool) "missing reader does not fall back to full injection" false
     (contains ~needle:"deployment region is us-west-1" no_reader);
-  let no_tools = Masc.Keeper_memory_os_recall.render_if_enabled
+  let no_tools = recall_text
     ~artifact_reader_available:false ~memory_search_route:Unavailable
-    ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:(Time_compat.now ()) ()
-    |> Option.value ~default:"" in
+    ~config ~meta ~now:(Time_compat.now ()) () in
   Alcotest.(check bool) "a tool-less runtime does not bulk-inject its snapshot" false
     (contains ~needle:"deployment region is us-west-1" no_tools);
   Alcotest.(check bool) "a tool-less runtime is not directed to absent tools" false

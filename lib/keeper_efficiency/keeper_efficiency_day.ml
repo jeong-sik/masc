@@ -216,10 +216,6 @@ let accumulate totals (row : keeper_totals) =
     (function None -> Some row | Some sum -> Some (add sum row)) totals
 ;;
 
-let sum_keepers rows =
-  List.fold_left accumulate Keeper_map.empty rows |> Keeper_map.bindings |> List.map snd
-;;
-
 let add_label sums (row : gateway_row) =
   Gateway_map.update (row.keeper, row.billing_source)
     (function

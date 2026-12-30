@@ -14,8 +14,8 @@ val lane_modality_reroute_decision :
   checkpoint_messages:Agent_core.Types.message list ->
   initial_messages:Agent_core.Types.message list ->
   goal_blocks:Agent_core.Types.content_block list -> first_candidate:Runtime_instance.t ->
-  candidates:Runtime_instance.t list -> Runtime_instance.t Runtime_agent.reroute_decision
+  candidates:Runtime_instance.t list -> Runtime_agent.reroute_decision
 
 val log_modality_reroute :
   keeper_name:string -> assignment_id:string -> first_candidate_id:string ->
-  Runtime_instance.t Runtime_agent.reroute_decision -> unit
+  Runtime_agent.reroute_decision -> unit

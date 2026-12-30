@@ -163,6 +163,17 @@ let trace_path config suffix =
   Filename.concat (ensure_trace_dir config) ("turn-0000000000000-" ^ suffix ^ ".jsonl")
 ;;
 
+(* What the Keeper chat history reads. *)
+let history_turns config =
+  let module Source = Keeper_autonomous_turn_source in
+  match
+    Result.bind (Source.read_snapshot_result ~config ~keeper_name)
+      (Source.project_snapshot_result ~config ~keeper_name)
+  with
+  | Ok turns -> turns
+  | Error detail -> Alcotest.fail detail
+;;
+
 let test_projects_exact_run_outcome_and_activity () =
   with_workspace @@ fun config ->
   let path = trace_path config "exact" in
@@ -174,7 +185,7 @@ let test_projects_exact_run_outcome_and_activity () =
   write_turn_record config ~absolute_turn:41 
     ~turn_kind:Turn_record.Autonomous
     ~raw_trace_run_ref:(Some (run_ref ~path ~worker_run_id:"run-selected" ~start_seq:5));
-  match Keeper_autonomous_turn_source.load_recent ~config ~keeper_name () with
+  match history_turns config with
   | [ turn ] ->
     Alcotest.(check string) "typed turn ref" "trace-test-0000#41" turn.turn_id;
     Alcotest.(check (option string)) "only selected run outcome"
@@ -234,7 +245,7 @@ let test_execution_identity_joins_exact_occurrence () =
       row ~id:"exec-second" ~invocation_turn:2 ~keeper_turn:428;
       row ~id:"exec-foreign" ~invocation_turn:1 ~keeper_turn:429 ];
   let ids () =
-    match Keeper_autonomous_turn_source.load_recent ~config ~keeper_name () with
+    match history_turns config with
     | [ turn ] -> List.filter_map (function
         | Keeper_chat_blocks.Trace_tool tool -> Some (Option.map Ids.Execution_id.to_string tool.execution_id)
         | _ -> None) turn.trace
@@ -264,7 +275,7 @@ let test_execution_identity_joins_exact_occurrence () =
 let pinned_mtime = 1_700_000_000.
 
 let final_text_of_single_turn config =
-  match Keeper_autonomous_turn_source.load_recent ~config ~keeper_name () with
+  match history_turns config with
   | [ turn ] -> turn.final_text
   | turns -> Alcotest.failf "expected one turn, got %d" (List.length turns)
 ;;
@@ -309,7 +320,7 @@ let test_direct_marker_spoof_is_excluded () =
     ~turn_kind:Turn_record.Direct
     ~raw_trace_run_ref:(Some (run_ref ~path ~worker_run_id:"run-direct" ~start_seq:1));
   Alcotest.(check int) "producer-owned kind excludes direct marker spoof" 0
-    (List.length (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ()))
+    (List.length (history_turns config))
 ;;
 
 let test_missing_or_outside_trace_is_skipped () =
@@ -322,7 +333,7 @@ let test_missing_or_outside_trace_is_skipped () =
     ~turn_kind:Turn_record.Autonomous
     ~raw_trace_run_ref:(Some (run_ref ~path:outside ~worker_run_id:"run-outside" ~start_seq:1));
   Alcotest.(check int) "path outside keeper trace store is rejected" 0
-    (List.length (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ()))
+    (List.length (history_turns config))
 ;;
 
 let replace_raw_field_at ~index ~field ~value records =
@@ -352,7 +363,7 @@ let test_version_rejected_run_is_not_reread () =
   in
   write_lines path records;
   let turn_count () =
-    List.length (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ())
+    List.length (history_turns config)
   in
   write_turn_record config ~absolute_turn:47
     ~turn_kind:Turn_record.Autonomous
@@ -376,7 +387,7 @@ let test_missing_trace_run_is_not_reread () =
   with_workspace @@ fun config ->
   let path = trace_path config "vanished" in
   let turn_count () =
-    List.length (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ())
+    List.length (history_turns config)
   in
   write_turn_record config ~absolute_turn:48
     ~turn_kind:Turn_record.Autonomous
@@ -404,7 +415,7 @@ let test_mismatched_raw_trace_runtime_identity_is_skipped () =  with_workspace @
     ~raw_trace_run_ref:
       (Some (run_ref ~path ~worker_run_id:"run-mismatch" ~start_seq:1));
   Alcotest.(check int) "raw runtime identity mismatch is rejected" 0
-    (List.length (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ()))
+    (List.length (history_turns config))
 ;;
 
 let test_mismatched_raw_trace_session_identity_is_skipped () =
@@ -422,28 +433,7 @@ let test_mismatched_raw_trace_session_identity_is_skipped () =
     ~raw_trace_run_ref:
       (Some (run_ref ~path ~worker_run_id:"run-mismatch" ~start_seq:1));
   Alcotest.(check int) "raw session identity mismatch is rejected" 0
-    (List.length (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ()))
-;;
-
-let test_since_and_limit_use_current_records () =
-  with_workspace @@ fun config ->
-  let write index base_ts text =
-    let path = trace_path config (string_of_int index) in
-    let worker_run_id = "run-" ^ string_of_int index in
-    write_lines path
-      (run_lines ~worker_run_id ~start_seq:1 ~base_ts ~prompt:"ignored" ~final_text:text);
-    write_turn_record config ~absolute_turn:index 
-      ~turn_kind:Turn_record.Autonomous
-      ~raw_trace_run_ref:(Some (run_ref ~path ~worker_run_id ~start_seq:1))
-  in
-  write 1 1000. "older";
-  write 2 5000. "newer";
-  let turns =
-    Keeper_autonomous_turn_source.load_recent ~config ~keeper_name ~limit:1 ~since:2000. ()
-  in
-  Alcotest.(check (list (option string))) "newest exact record only"
-    [ Some "newer" ]
-    (List.map (fun (turn : Keeper_autonomous_turn_source.turn) -> turn.final_text) turns)
+    (List.length (history_turns config))
 ;;
 
 let test_committed_autonomous_turn_invalidates_live_chat () =
@@ -468,8 +458,7 @@ let test_committed_autonomous_turn_invalidates_live_chat () =
       then
         visible_turns_at_broadcast :=
           Some
-            (Keeper_autonomous_turn_source.load_recent
-               ~config ~keeper_name ()))
+            (history_turns config))
     ();
   write_turn_record config ~absolute_turn:46 
     ~turn_kind:Turn_record.Autonomous
@@ -712,8 +701,6 @@ let test_failed_exact_run_never_becomes_empty_history () =
    | Error (Server_keeper_chat_history_read.History_unavailable _) -> ()
    | Error Server_keeper_chat_history_read.Unknown_keeper | Ok _ ->
      Alcotest.fail "failed exact run became a successful empty history");
-  Alcotest.(check int) "best-effort activity reader retains its skip behavior" 0
-    (Keeper_autonomous_turn_source.load_recent ~config ~keeper_name () |> List.length);
   write_lines path lines;
   match Server_dashboard_http_keeper_chat_history.keeper_chat_history_json config keeper_name with
   | Ok (`List [ _ ]) -> ()
@@ -745,7 +732,7 @@ let test_a_broken_store_is_an_error () =
 
 let () =
   Alcotest.run "keeper_autonomous_turn_source"
-    [ ( "load_recent"
+    [ ( "history read"
       , [ Alcotest.test_case "projects exact run outcome and activity" `Quick
             test_projects_exact_run_outcome_and_activity
         ; Alcotest.test_case "exact execution occurrence survives repeated provider ids" `Quick
@@ -764,8 +751,6 @@ let () =
             test_a_run_is_parsed_again_only_when_its_file_changes
         ; Alcotest.test_case "rejects mismatched raw session identity" `Quick
             test_mismatched_raw_trace_session_identity_is_skipped
-        ; Alcotest.test_case "since and limit use current records" `Quick
-            test_since_and_limit_use_current_records
         ; Alcotest.test_case "committed autonomous turn invalidates live chat" `Quick
             test_committed_autonomous_turn_invalidates_live_chat
         ; Alcotest.test_case "direct turn does not duplicate chat invalidation" `Quick

@@ -1716,20 +1716,16 @@ let test_html_doc_workspace_media_parser_and_anchors () =
       att_canonical
   in
   let lines = H.render_lines ~theme ~width:60 ~lang:Say.Lang_en single_html in
-  let anchors = H.workspace_image_anchors lines in
-  Alcotest.(check int) "exactly 1 workspace image anchor" 1
-    (List.length anchors);
-  let (anchor : H.workspace_image_anchor) = List.hd anchors in
-  Alcotest.(check string) "anchor canonical path" att_canonical anchor.path;
-  Alcotest.(check int) "anchor row height matches default"
-    H.default_workspace_image_rows anchor.rows;
-
-  let narrow_lines =
-    H.render_lines ~theme ~width:(H.min_workspace_image_width - 1)
-      ~lang:Say.Lang_en single_html
+  let holds_image (line : H.rendered_line) = Option.is_some line.image_part in
+  let image_row =
+    match List.find_index holds_image lines with
+    | Some row -> row
+    | None -> Alcotest.fail "the workspace image has no rows"
   in
-  Alcotest.(check int) "narrow viewport reserves 0 workspace image anchors" 0
-    (List.length (H.workspace_image_anchors narrow_lines));
+  Alcotest.(check bool) "a narrow page keeps no rows for the image" false
+    (List.exists holds_image
+       (H.render_lines ~theme ~width:(H.min_workspace_image_width - 1)
+          ~lang:Say.Lang_en single_html));
 
   (* The rows that [h] lines have room for, from [scroll] down. *)
   let paint grid ~scroll ~h =
@@ -1749,7 +1745,7 @@ let test_html_doc_workspace_media_parser_and_anchors () =
           Alcotest.(check string) "placement path matches workspace src"
             att_canonical path;
           Alcotest.(check int) "placement x" 2 rect.x;
-          Alcotest.(check int) "placement y" (1 + anchor.start_line) rect.y;
+          Alcotest.(check int) "placement y" (1 + image_row) rect.y;
           Alcotest.(check int) "placement w" 60 rect.w;
           Alcotest.(check int) "placement h" H.default_workspace_image_rows
             rect.h
@@ -1765,13 +1761,13 @@ let test_html_doc_workspace_media_parser_and_anchors () =
 
   (* Partial top scroll clips placement out so graphics never bleed past rect.y *)
   let g_top_clip = Cell_grid.create ~cols:64 ~rows:24 in
-  paint g_top_clip ~scroll:(anchor.start_line + 1) ~h:20;
+  paint g_top_clip ~scroll:(image_row + 1) ~h:20;
   Alcotest.(check int) "top-scrolled partial image registers 0 placements" 0
     (List.length (Cell_grid.document_placements g_top_clip));
 
   (* Partial bottom viewport clip omits placement so graphics never bleed below rect *)
   let g_bot_clip = Cell_grid.create ~cols:64 ~rows:24 in
-  paint g_bot_clip ~scroll:0 ~h:(anchor.start_line + 2);
+  paint g_bot_clip ~scroll:0 ~h:(image_row + 2);
   Alcotest.(check int) "bottom-clipped partial image registers 0 placements" 0
     (List.length (Cell_grid.document_placements g_bot_clip))
 

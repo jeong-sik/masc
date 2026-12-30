@@ -838,7 +838,7 @@ let test_vibe_310_config_options_and_permission_hardening () =
     Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc"; allowed_tool_names = [ "masc_probe_ping" ]; read_roots = [] }
   in
-  let allow = Runtime_acp_permission.should_allow_permission in
+  let allow = allows_titled_call in
   check bool "fetch is DENIED under Allow_read_and_masc_mcp (egress/SSRF boundary)" false
     (allow ~driver:Mistral_vibe ~policy:read_and_mcp ~title:"fetch_url" ~kind:(Some Tool_fetch));
   check bool "unknown native tool kind is DENIED even with masc prefix" false

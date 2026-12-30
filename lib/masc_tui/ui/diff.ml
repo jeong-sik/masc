@@ -16,18 +16,6 @@ type numbered = {
   new_line : int option;
 }
 
-let equal_row a b =
-  match (a, b) with
-  | Context x, Context y -> String.equal x y
-  | Removed x, Removed y -> String.equal x y
-  | Added x, Added y -> String.equal x y
-  | (Context _ | Removed _ | Added _), _ -> false
-
-let equal_numbered a b =
-  equal_row a.nrow b.nrow
-  && Option.equal Int.equal a.old_line b.old_line
-  && Option.equal Int.equal a.new_line b.new_line
-
 let lines text =
   if String.length text = 0 then []
   else

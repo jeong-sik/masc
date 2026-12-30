@@ -41,26 +41,12 @@ let audit_io_mutex = Cross_context_mutex.create ()
 
 let recent_resolved_history_limit = 20
 (* Resolved-history bounds. The wall-clock window is what an operator reasons
-   about ("the last day"); the row cap is what keeps one dashboard read from
-   parsing the whole audit store. The two are independent because the store
-   interleaves [resolved] rows with far more numerous [summary_updated] and
-   [pending] rows, so a row cap alone silently returns fewer decisions as
-   non-resolved traffic grows. Both bounds are reported to the caller. *)
+   about ("the last day"); the row limit is the size of one page. Both are
+   reported to the caller. *)
 let recent_resolved_max_limit = 200
 let recent_resolved_default_window_minutes = 1440
 let recent_resolved_min_window_minutes = 5
 let recent_resolved_max_window_minutes = 10_080
-let resolved_history_scan_min_rows = 2_000
-let resolved_history_scan_max_rows = 20_000
-let resolved_history_scan_multiplier = 64
-
-let resolved_history_scan_rows limit =
-  max
-    resolved_history_scan_min_rows
-    (min
-       resolved_history_scan_max_rows
-       (max limit 1 * resolved_history_scan_multiplier))
-;;
 
 (* A page of resolved decisions plus the evidence needed to tell "this is
    everything in the window" from "this is the newest slice of more". Callers
@@ -68,24 +54,13 @@ let resolved_history_scan_rows limit =
    record exists to remove. *)
 type resolved_history =
   { resolved_rows : Yojson.Safe.t list (* newest first, at most [resolved_limit] *)
-  ; resolved_matched : int (* resolved decisions inside the window that were scanned *)
+  ; resolved_matched : int (* resolved decisions of the index inside the window *)
   ; resolved_limit : int
   ; resolved_window_minutes : int
   ; resolved_scan_exhausted : bool
-      (* the row cap stopped the scan before it reached the window start *)
+      (* the index keeps a Keeper's newest decisions only, and one it left out
+         is inside the window *)
   }
-
-let parsed_rows ~stage entries =
-  let rec collect acc = function
-    | [] -> Ok (List.rev acc)
-    | Dated_jsonl.Parsed row :: rest -> collect (row :: acc) rest
-    | Dated_jsonl.Malformed_json { path; line_number; detail } :: _ ->
-      Error
-        ({ stage; detail = Audit_recent_index.malformed_row_detail ~path ~line_number ~detail }
-          : read_error)
-  in
-  collect [] entries
-;;
 
 (* The vocabulary of the [event] field in the approval audit log. Every writer
    of that log goes through [event_to_string], so this list is the whole
@@ -1399,110 +1374,6 @@ let list_recent_resolved_where ~base_path ~now_ts ~reads_keeper ~turn_ref ~limit
           | None -> Ok (resolved_history_empty ~limit ~window_minutes))
        | _ :: _ ->
          collect_recent_resolved ~scope:All_resolutions ~captured ~now_ts ~keepers ~turn_ref ~limit ~window_minutes))
-;;
-
-type resolved_tail =
-  { scanned_count : int
-  ; oldest_ts : float option
-  ; decisions : (float * Yojson.Safe.t) list (* newest first *)
-  }
-
-let resolved_tails : (string * int, resolved_tail) File_version_cache.Strict.Paths.t =
-  File_version_cache.Strict.Paths.create ~max_entries:16 ()
-;;
-
-let resolved_tail store ~scan_rows : (resolved_tail, read_error) result =
-  File_version_cache.Strict.Paths.load
-    resolved_tails
-    (Dated_jsonl.base_dir store, scan_rows)
-    ~paths:(fun () -> Dated_jsonl.paths store)
-    ~decode:(fun () ->
-      let open Result.Syntax in
-      let* entries =
-        Dated_jsonl.read_recent_result store scan_rows
-        |> Result.map_error (fun error : read_error ->
-          { stage = List_recent_resolved; detail = Dated_jsonl.read_error_to_string error })
-      in
-      let+ scanned = parsed_rows ~stage:List_recent_resolved entries in
-      { scanned_count = List.length scanned
-      ; oldest_ts =
-          (match scanned with
-           | [] -> None
-           | oldest :: _ -> Safe_ops.json_float_opt "ts" oldest)
-      ; decisions =
-          (* An undated row cannot be placed in a wall-clock window, so it is
-             excluded rather than dated by guesswork. The audit writer always
-             stamps [ts]; this is the boundary that keeps a future regression
-             from silently mis-dating history. *)
-          scanned
-          |> List.filter_map (fun json ->
-            if resolved_history_event json
-            then
-              Option.map (fun ts -> ts, json) (Safe_ops.json_float_opt "ts" json)
-            else None)
-          (* Newest first by timestamp, not by file position. The audit writer
-             stamps [ts] before it takes the append lock, so two concurrent
-             resolutions can land in the file in the opposite order from the
-             one they were decided in. [stable_sort] keeps file order as the
-             tie-break for identical stamps. *)
-          |> List.stable_sort newest_resolution
-      })
-;;
-
-let list_recent_resolved
-      ~base_path
-      ~now_ts
-      ?(limit = recent_resolved_history_limit)
-      ?(window_minutes = recent_resolved_default_window_minutes)
-      ()
-  : (resolved_history, read_error) result
-  =
-  let limit, window_minutes = resolved_history_bounds ~limit ~window_minutes in
-  let empty = resolved_history_empty ~limit ~window_minutes in
-  if limit <= 0
-  then Ok empty
-  else (
-    match get_audit_store ~base_path () with
-    | Error detail ->
-      Error ({ stage = List_recent_resolved; detail } : read_error)
-    | Ok store ->
-      Eio_guard.check_if_ready ();
-      let window_start =
-        now_ts -. (float_of_int window_minutes *. Masc_time_constants.minute)
-      in
-      let scan_rows = resolved_history_scan_rows limit in
-      (match resolved_tail store ~scan_rows with
-       | Error _ as error -> error
-       | Ok { scanned_count; oldest_ts; decisions } ->
-         (* The row cap only hides decisions when it stopped us before we
-            reached back to the window start. If the oldest row we read is
-            already older than the window, the window is fully covered and the
-            cap is irrelevant. *)
-         let scan_exhausted =
-           scanned_count >= scan_rows
-           &&
-           match oldest_ts with
-           | None -> true
-           | Some ts -> ts > window_start
-         in
-         let matched_rows =
-           decisions
-           |> List.filter_map (fun (ts, json) ->
-             if ts >= window_start then Some json else None)
-         in
-         let selected_rows =
-           matched_rows |> List.filteri (fun idx _ -> idx < limit)
-         in
-         (match project_resolved_rows selected_rows with
-          | Error _ as error -> error
-          | Ok rows ->
-            Ok
-              { resolved_rows = rows
-              ; resolved_matched = List.length matched_rows
-              ; resolved_limit = limit
-              ; resolved_window_minutes = window_minutes
-              ; resolved_scan_exhausted = scan_exhausted
-              })))
 ;;
 
 module For_testing = struct

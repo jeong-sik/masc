@@ -1185,9 +1185,16 @@ let test_first_pass_event_fanout_leaves_a_candidate_consumed_since_its_event () 
       (match Candidate.load_candidates ~base_path ~keeper_name:c.keeper_name with
        | Ok [{ status = Candidate.Consumed _; _ }] -> ()
        | _ -> Alcotest.fail "the first judgment did not consume the candidate");
-      (match Partition.prune_settled_receipts ~base_path ~keeper_name:c.keeper_name with
-       | Ok 1 -> ()
-       | Ok removed -> Alcotest.failf "pruned %d settled receipts instead of one" removed
+      (* No candidate row is behind this cursor. *)
+      (match
+         Partition.prune_settled_and_consumed_behind_cursor
+           ~base_path ~keeper_name:c.keeper_name (0.0, None)
+       with
+       | Ok (1, Ok 0) -> ()
+       | Ok (receipts, Ok candidates) ->
+         Alcotest.failf "pruned %d settled receipts and %d candidates instead of one receipt"
+           receipts candidates
+       | Ok (_, Error detail) -> Alcotest.fail detail
        | Error detail -> Alcotest.fail detail);
       (* [c] still says Pending, as the event's held value does. *)
       Eio.Switch.run (fun batch_sw ->

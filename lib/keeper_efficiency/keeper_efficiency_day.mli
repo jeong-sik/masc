@@ -126,9 +126,6 @@ val gateway : t -> gateway_row list
 val total : keeper_totals list -> keeper_totals
 (** The sum of all, whatever Keeper each names. *)
 
-val sum_keepers : keeper_totals list -> keeper_totals list
-(** One entry per Keeper, sorted by name. *)
-
 val sum_gateway : gateway_row list -> gateway_row list
 (** One entry per Keeper and billing label, sorted. The amounts of an entry
     are added in list order. *)

@@ -7,10 +7,6 @@ val max_rows : int
 (** Rows kept per Keeper and for the whole store. A read of more is refused by
     the caller rather than answered from a second path. *)
 
-val malformed_row_detail :
-  path:string -> line_number:int option -> detail:string -> string
-(** How a row that is not JSON is named in a refusal. *)
-
 type t
 type refusal
 

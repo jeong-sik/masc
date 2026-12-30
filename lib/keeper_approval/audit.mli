@@ -226,14 +226,6 @@ type resolved_history =
   ; resolved_scan_exhausted : bool
   }
 
-val list_recent_resolved :
-  base_path:string ->
-  now_ts:float ->
-  ?limit:int ->
-  ?window_minutes:int ->
-  unit ->
-  (resolved_history, read_error) result
-
 type resolution_scope = Audit_recent_index.resolution_scope = All_resolutions | Rejections
 
 val list_recent_resolved_for_keepers :

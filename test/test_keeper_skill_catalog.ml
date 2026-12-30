@@ -3,7 +3,7 @@ open Alcotest
 module Skill_catalog = Masc.Keeper_skill_catalog
 module Snapshot = Skill_catalog_snapshot
 
-let snapshot_of_document ~directory source_text =
+let snapshot_of_documents documents =
   let config_text =
     {|[skills]
 resource-read-max-bytes = 16384
@@ -30,13 +30,22 @@ access = "read-write"
   let scan : Snapshot.source_scan =
     { source = resolved
     ; observation =
-        Snapshot.Source_ready { resolved_path = "/workspace/skills"; candidates = 1 }
-    ; candidates = [ Snapshot.Candidate_document { directory; source_text } ]
+        Snapshot.Source_ready
+          { resolved_path = "/workspace/skills"; candidates = List.length documents }
+    ; candidates =
+        List.map
+          (fun (directory, source_text) ->
+             Snapshot.Candidate_document { directory; source_text })
+          documents
     }
   in
   match Snapshot.configured ~config [ scan ] with
   | Ok snapshot -> snapshot
   | Error _ -> fail "Skill snapshot fixture was rejected"
+;;
+
+let snapshot_of_document ~directory source_text =
+  snapshot_of_documents [ directory, source_text ]
 ;;
 
 let shadowed_snapshot () =
@@ -98,16 +107,6 @@ description: Walk the release checklist before shipping.
 
 1. Read the diff.
 2. Check CI.
-|}
-;;
-
-let lane_document =
-  {|---
-name: lane-status
-description: Read the lane status before a report.
----
-
-Read keeper_lane_status before reporting.
 |}
 ;;
 
@@ -207,59 +206,6 @@ let test_operator_projection_keeps_shadowed_exact_entries () =
 ;;
 
 
-let test_partition_documents_sorts_and_reports_duplicates () =
-  let catalog, rejected =
-    Skill_catalog.partition_documents
-      [ "lane-status", lane_document
-      ; "release-checklist", instruction_document
-      ]
-  in
-  check int "valid catalog has no rejections" 0 (List.length rejected);
-  (match Skill_catalog.skills catalog with
-   | [ first; second ] ->
-     check string "sorted first" "lane-status" first.Skill_catalog.name;
-     check string "sorted second" "release-checklist" second.Skill_catalog.name
-   | skills -> fail (Printf.sprintf "expected 2 skills, got %d" (List.length skills)));
-  (match Skill_catalog.find catalog "lane-status" with
-   | Some skill ->
-     check string "find returns the skill" "Read the lane status before a report."
-       skill.Skill_catalog.description
-   | None -> fail "find missed an existing skill");
-  let _catalog, rejected =
-    Skill_catalog.partition_documents
-      [ "release-checklist", instruction_document
-      ; "release-checklist", instruction_document
-      ]
-  in
-  match rejected with
-  | [ { Skill_catalog.error = Skill_catalog.Duplicate_skill { name }; _ } ] ->
-    check string "duplicate name" "release-checklist" name
-  | _ -> fail "duplicate skill directory was not reported exactly once"
-;;
-
-let test_partition_documents_isolates_rejections () =
-  let catalog, rejections =
-    Skill_catalog.partition_documents
-      [ "release-checklist", instruction_document
-      ; "broken", "---\nname: broken\n---\n\n# Missing description\n"
-      ]
-  in
-  check
-    (list string)
-    "valid skill remains usable"
-    [ "release-checklist" ]
-    (Skill_catalog.skills catalog
-     |> List.map (fun skill -> skill.Skill_catalog.name));
-  match rejections with
-  | [ { Skill_catalog.directory; error = Skill_catalog.Definition_rejected _ } ] ->
-    check string "rejection names its package" "broken" directory
-  | [ rejected ] ->
-    fail
-      ("wrong rejection: " ^ Skill_catalog.error_to_string rejected.error)
-  | rejected ->
-    failf "expected one isolated rejection, got %d" (List.length rejected)
-;;
-
 (* Valid SKILL.md bodies exceeding the 16 KiB inline tool-result boundary are
    accepted cleanly (never arbitrarily refused); large bodies are delivered on
    demand via [keeper_skill] and offloaded to a structured blob handle when
@@ -271,17 +217,6 @@ let test_unreadable_body_is_rejected_not_offered () =
     "---\nname: long-guide\ndescription: A body past the inline read boundary.\n---\n"
     ^ long_body
   in
-  let catalog, rejections =
-    Skill_catalog.partition_documents
-      [ "release-checklist", instruction_document; "long-guide", document ]
-  in
-  check
-    (list string)
-    "both readable and long skills are offered"
-    [ "long-guide"; "release-checklist" ]
-    (Skill_catalog.skills catalog
-     |> List.map (fun skill -> skill.Skill_catalog.name));
-  check int "no rejection for valid long SKILL.md" 0 (List.length rejections);
   let snapshot_catalog, diagnostics =
     Skill_catalog.of_snapshot (snapshot_of_document ~directory:"long-guide" document)
   in
@@ -297,8 +232,8 @@ let test_unreadable_body_is_rejected_not_offered () =
 ;;
 
 (* keeper_skill returns the body as the instruction. A skill with no text in
-   it would be offered and then teach nothing, so both catalog paths reject
-   it with the typed reason instead. *)
+   it would be offered and then teach nothing, so the catalog rejects it with
+   the typed reason instead. *)
 let test_blank_body_is_rejected_not_offered () =
   (* ASCII spaces and U+00A0 no-break spaces alike: the gate uses the
      document's Unicode blank predicate, not [String.trim]. *)
@@ -316,36 +251,20 @@ let test_blank_body_is_rejected_not_offered () =
           "---\nname: stub-guide\ndescription: A stub with no instruction text.\n---\n\n%s\n"
           blanks
       in
-      let catalog, rejections =
-        Skill_catalog.partition_documents
-          [ "release-checklist", instruction_document; "stub-guide", document ]
+      let catalog, diagnostics =
+        Skill_catalog.of_snapshot
+          (snapshot_of_documents
+             [ "release-checklist", instruction_document; "stub-guide", document ])
       in
       check
         (list string)
-        (case ^ ": readable skill stays offered")
+        (case ^ ": only the readable skill is offered")
         [ "release-checklist" ]
         (Skill_catalog.skills catalog
          |> List.map (fun skill -> skill.Skill_catalog.name));
-      (match rejections with
-       | [ { Skill_catalog.directory; error } ] ->
-         check string (case ^ ": rejection names its package") "stub-guide" directory;
-         expect_blank_rejection (case ^ ": document catalog") error
-       | rejections ->
-         failf "%s: expected one rejection, got %d" case (List.length rejections));
-      let snapshot_catalog, diagnostics =
-        Skill_catalog.of_snapshot
-          (snapshot_of_document ~directory:"stub-guide" document)
-      in
-      check
-        int
-        (case ^ ": snapshot catalog does not offer it")
-        0
-        (List.length (Skill_catalog.skills snapshot_catalog));
       (match diagnostics with
        | [ diagnostic ] ->
-         expect_blank_rejection
-           (case ^ ": snapshot catalog")
-           diagnostic.Skill_catalog.error
+         expect_blank_rejection case diagnostic.Skill_catalog.error
        | diagnostics ->
          failf
            "%s: expected one projection diagnostic, got %d"
@@ -355,7 +274,7 @@ let test_blank_body_is_rejected_not_offered () =
 ;;
 
 let skill_catalog_of documents =
-  match Skill_catalog.partition_documents documents with
+  match Skill_catalog.of_snapshot (snapshot_of_documents documents) with
   | catalog, [] -> catalog
   | _, { error; _ } :: _ ->
     fail ("valid skill catalog was rejected: " ^ Skill_catalog.error_to_string error)
@@ -445,10 +364,6 @@ let () =
             `Quick
             test_operator_projection_keeps_shadowed_exact_entries
         ; test_case
-            "partition sorts by name and reports duplicates"
-            `Quick
-            test_partition_documents_sorts_and_reports_duplicates
-        ; test_case
             "unreadable body is rejected, not offered"
             `Quick
             test_unreadable_body_is_rejected_not_offered
@@ -456,10 +371,6 @@ let () =
             "blank body is rejected, not offered"
             `Quick
             test_blank_body_is_rejected_not_offered
-        ; test_case
-            "partition_documents isolates rejections"
-            `Quick
-            test_partition_documents_isolates_rejections
         ; test_case
             "invocation policy fields are rejected"
             `Quick

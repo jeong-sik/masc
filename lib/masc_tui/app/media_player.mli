@@ -73,16 +73,6 @@ val play_file :
     - on {!Opened_external}, [path] is retained (bounded LRU) for the external player and removed on {!shutdown};
     - on {!Handoff_alphatex}, the caller owns [path] until the external viewer finishes. *)
 
-val plan_youtube_open :
-  ?os:os_family ->
-  ?resolve:(string -> string option) ->
-  video_id:string ->
-  ?start_s:int ->
-  unit ->
-  (playback_plan, string) result
-(** Pure launcher planner for a validated 11-character YouTube video ID and
-    optional non-negative start offset (seconds). *)
-
 val stop : t -> string option
 (** Terminate and reap any active audio/MIDI player process, remove its owned
     temp file, and return its label (or [None] if nothing was playing). *)

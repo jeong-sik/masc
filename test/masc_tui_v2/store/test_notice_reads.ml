@@ -1818,7 +1818,7 @@ let test_unknown_topic_rereads_the_screen_and_records_the_name_once () =
     List.length
       (List.filter
          (fun (incident : Health.incident) ->
-           Health.equal_incident_source incident.source Health.Source_stream
+           incident.source = Health.Source_stream
            && String.equal incident.detail detail)
          m.incidents.entries)
   in

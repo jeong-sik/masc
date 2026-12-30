@@ -377,11 +377,6 @@ val message_only :
 (** Build a refusal without a ["code"] wire field, preserving routes whose JSON
     contract is [{"error": ...}] (plus any optional [fields]). *)
 
-val of_masc_error : Masc_domain.masc_error -> t
-(** Project a typed {!Masc_domain.masc_error} onto an HTTP refusal whose status
-    is {!Server_auth.http_status_of_auth_error} and whose [fields] surface structured
-    diagnostics (such as [field], [store], or [key]/[attempts]) when present. *)
-
 val of_decode_error : ?code:Code.t -> Json_decode_fields.decode_error -> t
 (** Project a structured {!Json_decode_fields.decode_error} onto a 400 refusal.
     Defaults to {!Code.Invalid_json} for syntax errors and

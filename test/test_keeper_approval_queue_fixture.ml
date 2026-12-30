@@ -70,15 +70,21 @@ let resolved_history_exn = function
   | Error error -> Alcotest.fail (Keeper_approval.Audit.read_error_to_string error)
 ;;
 
+(* The decisions of the last hour, as the history screen reads them for an
+   operator who may read every Keeper. *)
+let last_hour_decisions ?(now_ts = Unix.gettimeofday ()) ~base_path () =
+  Keeper_approval.Audit.list_recent_resolved_where
+    ~base_path
+    ~now_ts
+    ~reads_keeper:(fun _ -> true)
+    ~turn_ref:None
+    ~limit:Keeper_approval.Audit.recent_resolved_history_limit
+    ~window_minutes:60
+  |> resolved_history_exn
+;;
+
 let resolved_rows_for_approval ~base_path id =
-  let history =
-    Keeper_approval.Audit.list_recent_resolved
-      ~base_path
-      ~now_ts:(Unix.gettimeofday ())
-      ~window_minutes:60
-      ()
-    |> resolved_history_exn
-  in
+  let history = last_hour_decisions ~base_path () in
   let open Yojson.Safe.Util in
   List.length
     (List.filter

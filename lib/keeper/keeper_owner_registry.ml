@@ -734,22 +734,6 @@ let find_owner ~purpose ~base_path ~keeper_name =
 
 let get ~base_path ~keeper_name = find_owner ~purpose:Admission ~base_path ~keeper_name
 
-let clear_unavailable ~base_path ~keeper_name =
-  match find_pool ~purpose:Admission base_path with
-  | Error _ as error -> error
-  | Ok pool ->
-    let cleared =
-      Eio.Mutex.use_rw ~protect:true pool.owners_mu (fun () ->
-        if Hashtbl.mem pool.unavailable keeper_name
-        then (
-          Hashtbl.remove pool.unavailable keeper_name;
-          true)
-        else false)
-    in
-    if cleared then safe_broadcast_changed ~keeper_name;
-    Ok cleared
-;;
-
 let complete_restart_settlements ~base_path ~journal_terminal =
   let unavailable detail = Error (Inventory_load_failed { keeper_name = None; detail }) in
   match find_pool ~purpose:Admission base_path with

@@ -1205,40 +1205,6 @@ let test_read_range_malformed () =
   let result = Dated_jsonl.read_range store ~since:"bad" ~until:"dates" in
   check int "malformed dates return empty" 0 (List.length result)
 
-let test_filter_map_range_recent () =
-  let location = temp_store "dated_jsonl_range_recent" in
-  let dir = Dated_jsonl.Store.dir location in
-  write_dated_file dir "2026-01" "01" [ {|{"i":1}|}; {|{"i":2}|}; {|{"i":3}|} ];
-  write_dated_file dir "2026-01" "02" [ {|{"i":4}|}; {|{"i":5}|}; {|{"i":6}|} ];
-  write_dated_file dir "2026-02" "01" [ {|{"i":7}|}; {|{"i":8}|}; {|{"i":9}|} ];
-  let store = Dated_jsonl.open_store location in
-  let ints r = List.map json_i r in
-  (* newest 2 in window come from the tail of the newest in-range day-file *)
-  check
-    (list int)
-    "newest 2 in window"
-    [ 8; 9 ]
-    (ints (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-02" ~until:"2026-02-01" 2 ~f:Option.some));
-  (* newest 5, spanning two in-range day-files, oldest-first within result *)
-  check
-    (list int)
-    "newest 5 across range"
-    [ 5; 6; 7; 8; 9 ]
-    (ints (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-01" ~until:"2026-02-01" 5 ~f:Option.some));
-  (* a day outside the window is excluded; n larger than available returns all *)
-  check
-    (list int)
-    "single in-range day returns its entries"
-    [ 4; 5; 6 ]
-    (ints (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-02" ~until:"2026-01-02" 100 ~f:Option.some));
-  check
-    int
-    "n=0 returns empty"
-    0
-    (List.length
-       (Dated_jsonl.filter_map_range_recent store ~since:"2026-01-01" ~until:"2026-02-01" 0 ~f:Option.some))
-;;
-
 let test_iter_all_chronological_skips_malformed () =
   let location = temp_store "dated_jsonl_iter_all" in
   let dir = Dated_jsonl.Store.dir location in
@@ -2237,8 +2203,6 @@ let () =
           test_case "range_day_file_paths matches iter_range" `Quick
             test_range_day_file_paths_matches_iter_range;
           test_case "malformed dates safe" `Quick test_read_range_malformed;
-          test_case "a bounded range returns the newest n in its window" `Quick
-            test_filter_map_range_recent;
           test_case "iter_all chronological" `Quick
             test_iter_all_chronological_skips_malformed;
           test_case "strict entry iteration continues after malformed" `Quick

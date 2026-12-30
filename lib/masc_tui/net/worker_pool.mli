@@ -14,13 +14,3 @@ val domain_count : t -> int
 val submit_cpu : t -> name:string -> (unit -> 'a) -> 'a
 (** Blocking CPU submission via {!Domain_pool.submit_cpu}, preserving caller
     cancellation relay and worker cleanup settlement. *)
-
-val submit_result_async :
-  t ->
-  sw:Eio.Switch.t ->
-  name:string ->
-  (unit -> ('a, string) result) ->
-  ('a, string) result Eio.Promise.t
-(** Async CPU submission capturing non-cancellation exceptions into
-    [Error (Printexc.to_string ex)] while always re-raising
-    [Eio.Cancel.Cancelled]. *)

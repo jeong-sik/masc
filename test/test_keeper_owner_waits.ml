@@ -539,10 +539,9 @@ let test_registry_quarantine_fences_faulted_owner_and_blocks_reentry () =
     ignore (Owner_registry.begin_stopping_all ~base_path)))
 ;;
 
-(* Red-Team P0-8: owner startup failure or bulkhead quarantine must NEVER
-   poison [pool.owners_mu] for sibling Keepers, and [clear_unavailable] must
-   unfence a quarantined keeper cleanly without restarting the server. *)
-let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers () =
+(* Red-Team P0-8: owner startup failure must NEVER poison [pool.owners_mu] for
+   sibling Keepers. *)
+let test_registry_startup_failure_never_poisons_mutex () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -553,9 +552,7 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
       ignore (Workspace.init config ~agent_name:(Some "registry-p08-test"));
       let sibling_meta = make_meta "p08-sibling" in
       let blocked_meta = make_meta "p08-blocked" in
-      let recover_meta = make_meta "p08-recover" in
       Keeper_meta_store.replace_snapshot config sibling_meta |> Result.get_ok;
-      Keeper_meta_store.replace_snapshot config recover_meta |> Result.get_ok;
       (* Block [p08-blocked]'s operation store directory with a regular file so
          [start_owner] fails during [ensure_in_pool]. *)
       let keepers_rt = Workspace.keepers_runtime_dir config in
@@ -568,15 +565,10 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
              ~operation_runner:None
              config
          with
-         | Ok count -> check int "two healthy owners installed" 2 count
+         | Ok count -> check int "one healthy owner installed" 1 count
          | Error err -> fail (Owner_registry.install_error_to_string err));
         let sibling_owner =
           match Owner_registry.get ~base_path ~keeper_name:sibling_meta.name with
-          | Ok owner -> owner
-          | Error err -> fail (Owner_registry.lookup_error_to_string err)
-        in
-        let recover_owner =
-          match Owner_registry.get ~base_path ~keeper_name:recover_meta.name with
           | Ok owner -> owner
           | Error err -> fail (Owner_registry.lookup_error_to_string err)
         in
@@ -591,32 +583,6 @@ let test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers (
            check bool "sibling lookup succeeds (owners_mu not poisoned)" true
              (current == sibling_owner)
          | Error err -> fail (Owner_registry.lookup_error_to_string err));
-        (* Quarantine [p08-recover], verify unavailable, then clear_unavailable
-           and verify it cleanly restarts without server restart! *)
-        let exception Simulated_p08_fault in
-        Owner_registry.For_testing.quarantine_faulted_owner
-          ~base_path
-          ~keeper_name:recover_meta.name
-          recover_owner
-          Simulated_p08_fault;
-        Eio.Fiber.yield ();
-        Eio.Fiber.yield ();
-        (match Owner_registry.get ~base_path ~keeper_name:recover_meta.name with
-         | Error (Owner_registry.Owner_unavailable _) -> ()
-         | Error err -> fail (Owner_registry.lookup_error_to_string err)
-         | Ok _ -> fail "expected Owner_unavailable after quarantine");
-        (match Owner_registry.clear_unavailable ~base_path ~keeper_name:recover_meta.name with
-         | Ok cleared -> check bool "unavailable fence cleared" true cleared
-         | Error err -> fail (Owner_registry.lookup_error_to_string err));
-        (match Owner_registry.clear_unavailable ~base_path ~keeper_name:recover_meta.name with
-         | Ok cleared -> check bool "second clear is idempotent false" false cleared
-         | Error err -> fail (Owner_registry.lookup_error_to_string err));
-        (match Owner_registry.For_testing.ensure_in_pool ~base_path recover_meta with
-         | Ok restarted ->
-           check bool "restarted owner is a fresh handle" true (restarted != recover_owner)
-         | Error err ->
-           fail ("ensure_in_pool failed after clear_unavailable: "
-                 ^ Owner_registry.lookup_error_to_string err));
         (* Cancelled starter with concurrent waiter must NEVER deadlock pool.starting
            or leave resolver unresolved, and a subsequent ensure_in_pool must succeed. *)
         let race_meta = make_meta "p08-cancel-race" in
@@ -755,8 +721,8 @@ let suites =
           test_per_keeper_bulkhead_isolates_uncaught_fault
       ; test_case "registry quarantine fences only exact faulted owner and blocks re-entry" `Quick
           test_registry_quarantine_fences_faulted_owner_and_blocks_reentry
-      ; test_case "startup failure never poisons owners_mu and clear_unavailable recovers" `Quick
-          test_registry_startup_failure_never_poisons_mutex_and_unavailable_recovers
+      ; test_case "startup failure never poisons owners_mu" `Quick
+          test_registry_startup_failure_never_poisons_mutex
       ] )
   ; ( "receipt wait"
     , [ test_case "a task waiting for a receipt is claimed only after it arrives" `Quick

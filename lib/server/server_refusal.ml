@@ -1022,61 +1022,6 @@ let make ?status ?(fields = []) code message =
 let message_only ~status ?(fields = []) message =
   { status; code = None; message; fields }
 
-let of_masc_error (err : Masc_domain.masc_error) =
-  let message = Masc_domain.masc_error_to_string err in
-  match err with
-  | Masc_domain.Auth auth_err ->
-    let auth_code = Masc_domain.auth_error_code_of_error (Masc_domain.Auth auth_err) in
-    make (Code.Auth auth_code) message
-  | Masc_domain.Task (Masc_domain.Task_error.NotFound _) ->
-    make ~status:`Not_found Code.Not_found message
-  | Masc_domain.Task (Masc_domain.Task_error.VerificationSuperseded _) ->
-    make ~status:`Conflict Code.Conflict message
-  | Masc_domain.Task
-      ( Masc_domain.Task_error.AlreadyClaimed _
-      | Masc_domain.Task_error.BacklogVersionConflict _ ) ->
-    make ~status:`Bad_request Code.Conflict message
-  | Masc_domain.Task
-      ( Masc_domain.Task_error.InvalidState _
-      | Masc_domain.Task_error.InvalidId _
-      | Masc_domain.Task_error.TransitionRejected _ ) ->
-    make ~status:`Bad_request Code.Validation_error message
-  | Masc_domain.Agent (Masc_domain.Agent_error.NotFound _) ->
-    make ~status:`Not_found Code.Not_found message
-  | Masc_domain.Agent (Masc_domain.Agent_error.InvalidName _) ->
-    make ~status:`Bad_request Code.Validation_error message
-  | Masc_domain.System Masc_domain.System_error.NotInitialized ->
-    make ~status:`Bad_request Code.Not_ready message
-  | Masc_domain.System (Masc_domain.System_error.ValidationError _) ->
-    make ~status:`Bad_request Code.Validation_error message
-  | Masc_domain.System (Masc_domain.System_error.StructuredValidation { field; reason = _ }) ->
-    let fields =
-      match field with
-      | Some name -> [ "field", `String name ]
-      | None -> []
-    in
-    make ~status:`Bad_request ~fields Code.Validation_error message
-  | Masc_domain.System (Masc_domain.System_error.IoError _) ->
-    make ~status:`Service_unavailable Code.Service_unavailable message
-  | Masc_domain.System (Masc_domain.System_error.LockContention { key; refusal }) ->
-    let attempts =
-      match refusal with
-      | Masc_domain.System_error.Attempts_spent { attempts } ->
-        [ "attempts", `Int attempts ]
-      | Masc_domain.System_error.Circular_wait -> []
-    in
-    make
-      ~status:`Service_unavailable
-      ~fields:(("key", `String key) :: attempts)
-      Code.Service_unavailable
-      message
-  | Masc_domain.System (Masc_domain.System_error.StorageUnavailable { store; detail = _ }) ->
-    make
-      ~status:`Service_unavailable
-      ~fields:[ "store", `String store ]
-      Code.Service_unavailable
-      message
-
 let of_decode_error ?code (err : Json_decode_fields.decode_error) =
   let default_code, fields =
     match err with

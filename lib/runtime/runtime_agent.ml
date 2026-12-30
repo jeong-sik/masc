@@ -587,7 +587,7 @@ let multimodal_capability_error ~provider_label ~required ~supported ~reason =
 
 (* Pure accept predicate shared by the dispatch capability gate
    ([validate_content_blocks_against_capabilities]) and the modality
-   reroute decision ([decide_modality_reroute]). A single predicate guarantees
+   reroute decision ([decide_modality_reroute_for_runtime_candidates]). A single predicate guarantees
    the invariant: a runtime the reroute picks as "capable" is exactly a runtime
    the gate would admit, so a reroute never lands on a runtime the gate then
    rejects. *)
@@ -1354,40 +1354,20 @@ let validated_model_input_projection (config : config) =
    passes [candidates] in the order it wants them tried (the keeper driver: its
    lane) and resolves [assigned_caps]/[candidate caps] via
    [input_capabilities_for_config]. *)
-(* ['target] is what a reroute names. The capability-level decision below names a
-   runtime id ([string]); the keeper-dispatch decision names an already-resolved
-   [Runtime_instance.t]. Keeping them one type but two instantiations means the dispatch
-   path cannot be handed a decision it still has to look up: the runtime the
-   decision selected is the runtime the caller dispatches to. The type is
-   [private] in the .mli, so [Reroute] exists only where this module builds it —
-   a reroute-to-self is not something another module can hand the driver. *)
-type 'target reroute_decision =
+(* A reroute names an already-resolved [Runtime_instance.t], so the dispatch path
+   has no id to look up: the runtime the decision selected is the runtime the
+   caller dispatches to. The type is [private] in the .mli, so [Reroute] exists
+   only where this module builds it — a reroute-to-self is not something another
+   module can hand the driver. *)
+type reroute_decision =
   | No_reroute_needed
-  | Reroute of { target : 'target; reason : string }
+  | Reroute of { target : Runtime_instance.t; reason : string }
   | No_capable_runtime of { required : string list }
 
 let reroute_reason (required_modalities : string list) =
   Printf.sprintf
     "assigned runtime lacks %s input"
     (String.concat "," required_modalities)
-
-let decide_modality_reroute
-    ~(assigned_caps : Llm_provider.Capabilities.capabilities)
-    ~(required_modalities : string list)
-    ~(candidates : (string * Llm_provider.Capabilities.capabilities) list) :
-    string reroute_decision =
-  if caps_admit_required_modalities assigned_caps required_modalities then
-    No_reroute_needed
-  else
-    match
-      List.find_opt
-        (fun (_id, caps) ->
-          caps_admit_required_modalities caps required_modalities)
-        candidates
-    with
-    | Some (target, _caps) ->
-        Reroute { target; reason = reroute_reason required_modalities }
-    | None -> No_capable_runtime { required = required_modalities }
 
 (* The eligible set is built by removing [assigned] first, and the reroute target
    is taken from that set — so the decision cannot name the runtime it is
@@ -1400,7 +1380,7 @@ let decide_modality_reroute_for_runtime_candidates ~(assigned : Runtime_instance
     ?(checkpoint_messages = [])
     ?(initial_messages = [])
     (blocks : Agent_core.Types.content_block list) :
-    Runtime_instance.t reroute_decision =
+    reroute_decision =
   let required_modalities =
     required_modalities_for_run_with_checkpoint ~checkpoint_messages
       ~initial_messages ~goal_blocks:blocks

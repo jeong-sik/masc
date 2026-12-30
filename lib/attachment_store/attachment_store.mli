@@ -423,9 +423,6 @@ val can_keeper_read :
     or ephemeral without a pin owned by [keeper]. [Error _] when the metadata
     or the pin could not be read. *)
 
-val list_ephemeral : t -> keeper:string -> (meta list, string) result
-(** List currently pinned ephemeral attachments for [keeper], newest first. *)
-
 val list_all_ephemeral_pins : t -> (Set.Make(Agent_core_sha256).t, string) result
 (** Union of all digests currently pinned under [ephemeral/*/].
     Returns [Ok empty] only when [ephemeral/] does not exist ([ENOENT]).

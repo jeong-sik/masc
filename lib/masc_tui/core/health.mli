@@ -1,24 +1,15 @@
-(** Hard 3-channel state separation plus orthogonal transport freshness.
+(** What waits on the operator, what went wrong, and how fresh a stream is.
+    Three separate records: none of them is derived from another.
 
-    - Channel 1 ({!attention_kind}): items awaiting an operator decision NOW.
-    - Channel 2 ({!live_state}): authoritative live operational SSOT state.
-    - Channel 3 ({!incident}): bounded historical/resolved incident trail that
-      never feeds into {!live_state}.
-    - Transport ({!source_freshness}): SSE/HTTP stream liveness, orthogonal to
-      domain health. *)
+    - {!attention_kind}: items awaiting an operator decision now.
+    - {!incident}: bounded trail of past failures. It says nothing about how a
+      Keeper is doing now; the roster reports that.
+    - {!source_freshness}: whether the SSE/HTTP stream is live. *)
 
 type attention_kind =
   | Pending_ask of { ask_id : string; keeper : string }
   | Held_tool_approval of { request_id : string; keeper : string; tool : string }
   | Goal_confirmation of { goal_id : string }
-
-type live_state =
-  | Healthy
-  | Working of { detail : Say.t }
-  | Needs_attention of attention_kind
-  | Degraded of { reason : Say.t }
-  | Down of { reason : Say.t }
-  | Idle
 
 type incident_source =
   | Source_keeper of string
@@ -77,14 +68,7 @@ type source_freshness =
       observed_instance : string;
     }
 
-val requires_human_action : live_state -> bool
-val live_severity_rank : live_state -> int
-(** Higher values indicate higher operational urgency for sorting rosters. *)
-
 val is_transport_live : source_freshness -> bool
-val is_timeout : transport_error -> bool
-(** [true] for both {!Timeout} and {!Timeout_detail}. *)
-
 val timeout_detail_say :
   phase:timeout_phase ->
   after_sec:float option ->
@@ -93,11 +77,4 @@ val timeout_detail_say :
 (** Format a {!Timeout_detail} phase with optional duration and sanitized path
     in Korean and English. *)
 
-val equal_attention_kind : attention_kind -> attention_kind -> bool
-val equal_live_state : live_state -> live_state -> bool
-val equal_incident_source : incident_source -> incident_source -> bool
 val equal_incident_status : incident_status -> incident_status -> bool
-val equal_incident : incident -> incident -> bool
-val equal_timeout_phase : timeout_phase -> timeout_phase -> bool
-val equal_transport_error : transport_error -> transport_error -> bool
-val equal_source_freshness : source_freshness -> source_freshness -> bool

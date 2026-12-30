@@ -1049,14 +1049,7 @@ let test_resolved_audit_event_carries_judge_evidence () =
        (match aq_resolve ~base_path ~id ~decision:Rule_types.Decision.Approve with
         | Ok () -> ()
         | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
-       let history =
-         Keeper_approval.Audit.list_recent_resolved
-           ~base_path
-           ~now_ts:(Unix.gettimeofday ())
-           ~window_minutes:60
-           ()
-         |> resolved_history_exn
-       in
+       let history = last_hour_decisions ~base_path () in
        let open Yojson.Safe.Util in
        let row =
          List.find_opt

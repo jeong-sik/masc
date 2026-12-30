@@ -38,7 +38,7 @@ test('what cannot be given is refused, and nothing is changed', async t => {
   const { ask, hello, kept, drawn } = await start(t)
   await hello()
   const sheet = await kept.put('<h1>느린 <b>빵</b></h1>'), seen = await drawn.put(facts({ e1: { tag: 'h1' }, e2: { tag: 'b', display: 'inline' } })), by = (give: Given, of: string): SheetEdit => ({ give, of, facts: seen })
-  const whyNot = async (edit: object) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [edit] }); return 'no' in answer ? answer.no.why : 'made' }
+  const whyNot = async (edit: SheetEdit) => { const answer = await ask({ ask: 'edit', sheet, parts: [], edits: [edit] }); return 'no' in answer ? answer.no.why : 'made' }
   const refused: readonly SheetEdit[] = [
     // A line of words gives nobody a width, and what sets nothing beside each other has no gap.
     by({ width: 40 }, 'e2'), by({ gap: 4 }, 'e1'),
@@ -48,8 +48,9 @@ test('what cannot be given is refused, and nothing is changed', async t => {
     { give: { opacity: 1 }, of: 'e1', facts: seen, every: true }, by({ opacity: 1 }, 'e9'),
   ]
   for (const edit of refused) assert.equal(await whyNot(edit), 'not_applied', JSON.stringify(edit))
-  // Nobody knows how a thing is widened without the drawing in which it lies.
-  for (const edit of [by({}, 'e1'), by({ opacity: 2 }, 'e1'), { ...by({ opacity: 1 }, 'e1'), only: {} }, { give: { opacity: 1 }, of: 'e1' }]) assert.equal(await whyNot(edit), 'bad_question', JSON.stringify(edit))
+  // Send an incomplete edit to exercise the server's wire validation.
+  const withoutFacts = { give: { opacity: 1 }, of: 'e1' } as SheetEdit
+  for (const edit of [by({}, 'e1'), by({ opacity: 2 }, 'e1'), { ...by({ opacity: 1 }, 'e1'), only: {} }, withoutFacts]) assert.equal(await whyNot(edit), 'bad_question', JSON.stringify(edit))
   assert.equal(await whyNot(by({ opacity: 1 }, 'e1')), 'made')
 })
 

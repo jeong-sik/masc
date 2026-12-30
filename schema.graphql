@@ -6515,6 +6515,7 @@ type PromptCaptureIndexEntry {
   traceId: String!
   absoluteTurn: Int!
   capturedAt: Float!
+  captureId: String!
   blocks: [PromptCaptureIndexBlock!]!
   ordinaryMemoryIds: [String!]
   totalBlockBytes: Int!

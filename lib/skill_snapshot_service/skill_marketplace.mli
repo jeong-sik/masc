@@ -15,7 +15,15 @@ type obstruction =
 
 type availability = Available of directory list | Blocked of obstruction
 
-type plugin = private { name : string; availability : availability }
+type plugin = private
+  { name : string
+  ; display_name : string option
+  ; description : string option
+  ; availability : availability
+  }
+(** Only [name] identifies the selection. Optional presentation text comes
+    from the local manifests, never from a Skill body or a remote URL. *)
+
 type diagnostic = private { entry : string; reason : string }
 type catalog = private { title : string; plugins : plugin list; warnings : diagnostic list }
 

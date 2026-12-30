@@ -16,7 +16,13 @@ type obstruction =
 
 type availability = Available of directory list | Blocked of obstruction
 
-type plugin = { name : string; availability : availability }
+type plugin =
+  { name : string
+  ; display_name : string option
+  ; description : string option
+  ; availability : availability
+  }
+
 type diagnostic = { entry : string; reason : string }
 type catalog = { title : string; plugins : plugin list; warnings : diagnostic list }
 type selection =
@@ -151,7 +157,7 @@ let plugin_source provider entry =
     let* kind = Fields.required_string_field source "source" in
     (match kind with
      | "local" -> Result.map Option.some (Fields.required_string_field source "path")
-     | "git" | "url" | "github" -> Ok None
+     | "git" | "git-subdir" | "url" | "github" -> Ok None
      | _ -> Error "지원하지 않는 Codex 출처입니다.")
   | Claude_index, `Assoc _ -> Ok None
   | (Codex_index | Claude_index), _ -> Error "플러그인 출처 형식이 올바르지 않습니다."
@@ -168,12 +174,32 @@ let permitted provider entry =
   | Codex_index, _ -> Error "Codex 설치 정책 형식이 올바르지 않습니다."
 ;;
 
-let plugin ~provider ~root ~prefix entry =
+(* Use only the metadata we already read for this listing. Display strings
+   cannot choose a plugin, grant access, or change package discovery. *)
+let present ~name ~entry ?manifest availability =
+  let docs = entry :: Option.to_list manifest in
+  let text key doc =
+    match Fields.member key doc with
+    | `String value when String.trim value <> "" -> Some (String.trim value)
+    | _ -> None
+  in
+  let in_interface key =
+    List.find_map (fun doc -> text key (Fields.member "interface" doc)) docs
+  in
+  let description =
+    match in_interface "shortDescription" with
+    | Some _ as value -> value
+    | None -> List.find_map (text "description") docs
+  in
+  { name; display_name = in_interface "displayName"; description; availability }
+;;
+
+let plugin ~provider ~root ~prefix ~name entry =
   let* allowed = permitted provider entry in
-  if not allowed then Ok (Blocked Disabled) else
+  if not allowed then Ok (present ~name ~entry (Blocked Disabled)) else
   let* location = plugin_source provider entry in
   match location with
-  | None -> Ok (Blocked Remote)
+  | None -> Ok (present ~name ~entry (Blocked Remote))
   | Some relative_path ->
     let* directory = relative ~root:prefix relative_path in
     let files =
@@ -203,10 +229,9 @@ let plugin ~provider ~root ~prefix entry =
         else if String.equal directory root && has_skills then Ok extra
         else Ok ("skills" :: declared @ extra)
     in
-    local ~root ~directory paths
+    let+ availability = local ~root ~directory paths in
+    present ~name ~entry ?manifest:found availability
 ;;
-
-let availability read = match io read with Ok state -> state | Error e -> Blocked (Unavailable e)
 
 (* An unreadable child has no trustworthy plugin name. Keep a diagnostic
    under its directory or index instead of attributing it to every plugin.
@@ -252,8 +277,9 @@ let indexed ~provider ~root ~wanted =
     let+ name = identifier entry
       |> Result.map_error (fun reason -> { entry = Printf.sprintf "plugins[%d]" index; reason }) in
     if wanted name then
-      let availability = availability (fun () -> plugin ~provider ~root ~prefix entry) in
-      Some { name; availability }
+      match io (fun () -> plugin ~provider ~root ~prefix ~name entry) with
+      | Ok item -> Some item
+      | Error reason -> Some (present ~name ~entry (Blocked (Unavailable reason)))
     else None
   in
   Ok (collect ~title (List.mapi item entries))
@@ -265,10 +291,14 @@ let antigravity ~root ~wanted =
   in
   let item directory name json =
     if wanted name then
-      let availability = availability (fun () ->
+      let read () =
         let* declared = folders json in
-        local ~root ~directory ("skills" :: declared)) in
-      Some { name; availability }
+        local ~root ~directory ("skills" :: declared)
+      in
+      let availability =
+        match io read with Ok state -> state | Error reason -> Blocked (Unavailable reason)
+      in
+      Some (present ~name ~entry:json availability)
     else None
   in
   let child_entry child =
@@ -294,10 +324,15 @@ let antigravity ~root ~wanted =
     let+ title = identifier json in
     { title; plugins = Option.to_list (item root title json); warnings = [] }
   | None ->
-    let rows = Fs_compat.read_dir root |> List.map child_entry in
-    let catalog = collect ~title:(Filename.basename root) rows in
+    let* children =
+      match Fs_compat.inspect_owned_directory_chain ~ownership_root:root root with
+      | Ok (Fs_compat.Owned_directory _) -> Ok (Fs_compat.read_dir root)
+      | Ok Fs_compat.Owned_directory_missing | Error _ ->
+        Error "Antigravity 플러그인 폴더를 열 수 없습니다."
+    in
+    let catalog = collect ~title:(Filename.basename root) (List.map child_entry children) in
     match catalog.plugins, catalog.warnings with
-    | [], [] -> Error "Antigravity 플러그인의 plugin.json 파일을 찾지 못했습니다."
+    | [], [] -> Ok catalog
     | [], warnings ->
       Error (String.concat "\n" (List.map (fun d -> d.entry ^ " · " ^ d.reason) warnings))
     | _ :: _, _ -> Ok catalog

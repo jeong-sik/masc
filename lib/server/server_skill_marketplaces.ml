@@ -84,6 +84,8 @@ let plugin_json (plugin : Market.plugin) =
   in
   `Assoc
     [ "name", `String plugin.name
+    ; "display_name", Json_encode.string_opt plugin.display_name
+    ; "description", Json_encode.string_opt plugin.description
     ; "state", `String state
     ; "packages", strings packages
     ; "reason", reason
@@ -150,8 +152,11 @@ let plan text change =
     | Register _, Some _ -> Error "이미 사용 중인 ID입니다. 다른 ID를 입력하세요."
     | Register config, None ->
       if config.plugins = [] then (
-        let+ _ = Market.inspect ~provider:config.provider ~path:config.path in
-        Some config)
+        let* catalog = Market.inspect ~provider:config.provider ~path:config.path in
+        match config.provider, catalog.plugins with
+        | Config.Antigravity, [] ->
+          Error "Antigravity 플러그인의 plugin.json 파일을 찾지 못했습니다."
+        | (Config.Codex | Claude), _ | Antigravity, _ :: _ -> Ok (Some config))
       else Ok (Some config)
     | Select plugins, Some old ->
       let+ config = Config.make ~id:old.id ~provider:old.provider ~path:old.path ~plugins in

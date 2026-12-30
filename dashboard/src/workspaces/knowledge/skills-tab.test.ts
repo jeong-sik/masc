@@ -199,6 +199,65 @@ describe('Knowledge › Skills', () => {
     expect(within(container).queryByRole('button', { name: '마켓플레이스' })).toBeNull()
   })
 
+  it('only inspects the active source and filters its real selection by metadata or package without reading bodies', async () => {
+    const bodies: string[] = []
+    installFetchMock({ onSkillRead: name => bodies.push(name) })
+    const fallback = globalThis.fetch
+    const endpoint = '/api/v1/skills/marketplaces'
+    const inventory = [
+      { provider: 'codex', label: 'catalog', path: '/home/user/catalog' },
+      { provider: 'antigravity', label: 'empty', path: '/home/user/empty' },
+    ]
+    const requests: string[] = []
+    const writes: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === endpoint && init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        return jsonResponse({ revision: 'updated', published: null, warnings: [] })
+      }
+      if (url === endpoint) {
+        requests.push('list')
+        return jsonResponse({ revision: 'base', registered: [], discovered: inventory, warnings: [] })
+      }
+      if (url === endpoint + '/inspect') {
+        const provider = JSON.parse(String(init?.body)).provider
+        requests.push(provider)
+        return jsonResponse({ title: 'catalog', warnings: [], plugins: provider === 'antigravity' ? [] : [
+          { name: 'tool-id', display_name: 'Workshop', description: 'Draw in layers', state: 'available',
+            reason: null, packages: ['paint', 'color-picker'] },
+          { name: 'files', state: 'available', reason: null, packages: ['archive'] },
+          { name: 'cloud', state: 'remote', reason: 'Remote', packages: [] },
+        ] })
+      }
+      return fallback(input, init)
+    })
+    openScreen()
+    const view = within(container)
+    await view.findByText('alpha-skill')
+    expect(requests).toEqual([])
+    fireEvent.click(view.getByRole('button', { name: '마켓플레이스' }))
+    const tool = await view.findByRole<HTMLInputElement>('checkbox', { name: 'tool-id' })
+    const search = view.getByRole('searchbox')
+    expect(requests).toEqual(['list', 'codex'])
+    expect(view.queryByRole('list', { name: '포함된 스킬 폴더' })).toBeNull()
+    fireEvent.input(search, { target: { value: 'layers' } })
+    await waitFor(() => expect(view.queryByRole('checkbox', { name: 'files' })).toBeNull())
+    fireEvent.click(tool)
+    fireEvent.input(search, { target: { value: 'archive' } })
+    await view.findByRole('checkbox', { name: 'files' })
+    expect(view.queryByRole('checkbox', { name: 'tool-id' })).toBeNull()
+    fireEvent.input(search, { target: { value: 'Workshop' } })
+    expect((await view.findByRole<HTMLInputElement>('checkbox', { name: 'tool-id' })).checked).toBe(true)
+    fireEvent.click(view.getByRole('button', { name: '변경 취소' }))
+    fireEvent.click(view.getByRole('button', { name: /Antigravity.*empty/ }))
+    await view.findByRole('button', { name: '다시 확인' })
+    expect(view.queryByRole('button', { name: '출처만 등록' })).toBeNull()
+    expect(requests).toEqual(['list', 'codex', 'antigravity'])
+    expect(writes).toEqual([])
+    expect(bodies).toEqual([])
+  })
+
   it('keeps a refused marketplace selection with its original revision and clears it on account change', async () => {
     installFetchMock()
     const fallback = globalThis.fetch

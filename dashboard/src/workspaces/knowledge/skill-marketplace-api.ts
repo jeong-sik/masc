@@ -15,6 +15,8 @@ const inventory = Schema.Struct({
 })
 const plugin = Schema.Struct({
   name: text,
+  display_name: Schema.optional(Schema.NullOr(text)),
+  description: Schema.optional(Schema.NullOr(text)),
   state: Schema.Literal('available', 'no_skills', 'disabled', 'remote', 'unavailable'),
   packages: strings,
   reason: Schema.NullOr(text),

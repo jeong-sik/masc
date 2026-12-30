@@ -236,6 +236,37 @@ let test_invalid_name_projection_is_payload_bearing_and_not_duplicated () =
      | _ -> Alcotest.fail "invalid-name diagnostic count changed")
 ;;
 
+let test_import_fields () =
+  let open Skill_document in
+  let extensions = [ "manual-only", Boolean_false; "labels", Nonblank_string_list ] in
+  let contents extra =
+    "---\nname: guide\ndescription: Guide\n" ^ extra ^ "\n---\nRead this.\n"
+  in
+  let raw = contents "manual-only: false\nlabels: [alpha, beta]" in
+  let imported = decode_imported ~extensions raw |> document_exn in
+  Alcotest.(check string) "only the instructions" "Read this.\n" imported.body;
+  Alcotest.(check (list (pair string string))) "no metadata injection" [] imported.metadata;
+  let refused label = function
+    | Unloadable (_ :: _) -> ()
+    | Loaded _ | Unloadable [] -> Alcotest.fail (label ^ " was admitted")
+  in
+  refused "bound portable source" (decode ~directory_name:"guide" raw);
+  refused "authored source" (decode_authored raw);
+  List.iter
+    (fun fields -> refused fields (decode_imported ~extensions (contents fields)))
+    [ "manual-only: true"
+    ; "manual-only: \"false\""
+    ; "manual-only: false\nmanual-only: true"
+    ; "labels: [item, 1]"
+    ; "labels: [item, '   ']"
+    ; "labels: {file: item}"
+    ; "labels: [item]\nunknown: false"
+    ; "labels: [item]\nmetadata: {bad: 2}"
+    ];
+  refused "invalid declared name"
+    (decode_imported ~extensions "---\nname: ../guide\ndescription: Guide\n---\nBody")
+;;
+
 let test_authored_name_and_directory_binding () =
   List.iter
     (fun frontmatter ->
@@ -351,6 +382,7 @@ let () =
             "invalid-name typed projection"
             `Quick
             test_invalid_name_projection_is_payload_bearing_and_not_duplicated
+        ; Alcotest.test_case "typed read-only import fields" `Quick test_import_fields
         ; Alcotest.test_case
             "authored name and directory binding"
             `Quick

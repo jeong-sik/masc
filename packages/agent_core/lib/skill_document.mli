@@ -18,9 +18,14 @@ type field =
   | Standard of standard_field
   | Extension of string
 
+type import_value =
+  | Boolean_false
+  | Nonblank_string_list
+
 type expected_shape =
   | String_value
   | String_mapping
+  | Import_value of import_value
 
 type name_violation =
   | Empty_name
@@ -98,6 +103,13 @@ val decode : directory_name:string -> string -> load_outcome
     length limits, metadata shape, and the closed top-level field set must be
     valid. Any diagnostic makes the document [Unloadable]. Client-specific
     data belongs under the specification's [metadata] field. *)
+
+val decode_imported : extensions:(string * import_value) list -> string -> load_outcome
+(** Decode a read-only import whose package ID is supplied by a separate
+    registry. The validated declared name is its invocation name. Only the
+    listed non-standard fields with the specified YAML shapes are accepted,
+    after duplicate checks. Their values are discarded. The caller keeps the
+    physical package ID and original bytes for file access and revisions. *)
 
 val is_blank : string -> bool
 (** Whether the value carries no readable text: empty or only Python-style

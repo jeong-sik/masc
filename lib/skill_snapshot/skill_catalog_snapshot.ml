@@ -307,6 +307,23 @@ let effective_projection (entries : entry list) =
   |> fun (effective, shadows, winners) -> List.rev effective, List.rev shadows, winners
 ;;
 
+(* A registered plugin supplies the physical package independently of the
+   declared Skill name. Only the latter is used for invocation. Neither a
+   disabled model invocation nor an arbitrary extension may enter the catalog.
+   Reference labels are descriptive only, never paths to open. *)
+let decode_candidate (source : Skill_source_config.source) ~directory source_text =
+  let module Document = Agent_core.Skill_document in
+  match source.marketplace_root with
+  | None -> Document.decode ~directory_name:directory source_text
+  | Some _ ->
+    Document.decode_imported
+      ~extensions:
+        [ "disable-model-invocation", Document.Boolean_false
+        ; "references", Document.Nonblank_string_list
+        ]
+      source_text
+;;
+
 let build_entries sources =
   let exact = ref Identity_key_map.empty in
   let entries, rejections =
@@ -356,11 +373,7 @@ let build_entries sources =
                      }
                      :: rejections )
                  | Ok package_id ->
-                   (match
-                      Agent_core.Skill_document.decode
-                        ~directory_name:directory
-                        source_text
-                    with
+                   (match decode_candidate scan.source.source ~directory source_text with
                     | Unloadable diagnostics ->
                       ( entries
                       , { source_index

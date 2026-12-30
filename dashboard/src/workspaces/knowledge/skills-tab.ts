@@ -9,9 +9,10 @@
 import { html } from '../../lib/html'
 import { canManageWorkspaceContent } from '../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
-import { Suspense, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
-import { BookOpen, Store } from 'lucide-react'
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { BookOpen, Search, Store } from 'lucide-react'
 import { graphql } from 'relay-runtime'
 import type { SkillsTabQuery, SkillsTabQuery$data } from '../../__generated__/SkillsTabQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -56,6 +57,7 @@ interface SkillsApiPayload {
   readonly snapshot: {
     readonly snapshot_revision: string
     readonly skills: readonly SkillSummaryItem[]
+    readonly shadows: Extract<SkillsTabQuery$data['skills'], { __typename: 'SkillCatalogReady' }>['shadows']
     readonly rejections: readonly SkillRejectionRow[]
   }
 }
@@ -91,6 +93,13 @@ const skillsTabQuery = graphql`
             error
           }
         }
+        shadows {
+          winner {
+            sourceId
+            packageId
+            name
+          }
+        }
         rejections {
           sourceId
           packageId
@@ -115,6 +124,9 @@ function mapSkillsCatalogData(
     case 'SkillCatalogReady': {
       if (!Array.isArray(data.surfaces)) {
         return err(decodeFailed('Query.skills: "surfaces"는 배열이어야 합니다.', 'invalid_skills_catalog'))
+      }
+      if (!Array.isArray(data.shadows)) {
+        return err(decodeFailed('Query.skills에서 이름 우선순위를 읽지 못했습니다.', 'invalid_skills_catalog'))
       }
       const skills: SkillSummaryItem[] = []
       for (const surface of data.surfaces) {
@@ -153,6 +165,7 @@ function mapSkillsCatalogData(
         snapshot: {
           snapshot_revision: data.snapshotRevision,
           skills,
+          shadows: data.shadows,
           rejections: data.rejections,
         },
       })
@@ -207,6 +220,15 @@ const readSkills = (reason: 'mount' | 'sse') =>
       )
     : Promise.resolve(null)
 
+// Render only the Markdown after SKILL.md's two whole-line delimiters.
+// Leave an incomplete draft intact. The editor and API always use the full
+// source, and only the server interprets YAML or decides what can be invoked.
+function instructionMarkdown(source: string): string {
+  if (!source.startsWith('---\n') && !source.startsWith('---\r\n')) return source
+  const close = /\n---\r?(?:\n|$)/.exec(source)
+  return close ? source.slice(close.index + close[0].length) : source
+}
+
 function SkillHistory({ skill, history }: { readonly skill: SkillReference; readonly history: Archive }) {
   return html`
     <div role="status" style=${{ overflowWrap: 'anywhere' }}>
@@ -255,7 +277,31 @@ export function SkillsTab() {
 
   useEffect(() => { void readSkills('mount') }, [epoch, canReadMember])
 
-  const skillsList = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : []
+  const [search, setSearch] = useState('')
+  useEpochAdvance(epoch, () => setSearch(''))
+  const snapshot = skillsObs.kind === 'value' ? skillsObs.data.snapshot : null
+  const catalog = snapshot?.skills
+  // The server elects one identity per shared name, irrespective of search,
+  // display order or whether the entry's body is currently available.
+  const preferred = useMemo(() => {
+    const entries = new Map<string, SkillSummaryItem>()
+    if (!snapshot?.shadows.length) return entries
+    const winners = new Map(snapshot.shadows.map(({ winner }) => [winner.name, winner] as const))
+    for (const entry of snapshot.skills) {
+      const { name, package_id, source_id } = entry.identity
+      const winner = winners.get(name)
+      if (winner && winner.sourceId === source_id && winner.packageId === package_id) entries.set(name, entry)
+    }
+    return entries
+  }, [snapshot])
+  const preferredEntry = selectedSkill && preferred.get(selectedSkill.identity.name)
+  const term = search.trim().toLowerCase()
+  const skillsList = useMemo(() => {
+    if (!catalog) return []
+    if (!term) return catalog
+    return catalog.filter(({ identity }) =>
+      [identity.name, identity.package_id, identity.source_id].some(value => value.toLowerCase().includes(term)))
+  }, [catalog, term])
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -338,34 +384,47 @@ export function SkillsTab() {
           className="rt-skills-split"
           style=${{ '--skills-list-w': `${skillsListWidth}px` } as Record<string, string>}
         >
-          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+          <div className="wka-card kn-skill-catalog">
             <div className="wka-h">
-              <h3>스킬 목록${skillsObs.kind === 'value' ? ` (${skillsList.length})` : ''}</h3>
+              <h3>스킬 목록</h3>
+              ${catalog && html`<span className="tnum" aria-live="polite">
+                ${term ? `${skillsList.length} / ${catalog.length}` : catalog.length}개
+              </span>`}
             </div>
+            <label className="kn-skill-search">
+              <${Search} size=${16} aria-hidden="true" />
+              <input className="kn-input" type="search" aria-label="스킬 이름, 폴더 또는 출처 검색"
+                placeholder="이름, 폴더 또는 출처 검색" value=${search}
+                onInput=${(e: SyntheticEvent<HTMLInputElement>) => setSearch(e.currentTarget.value)} />
+            </label>
             ${skillsObs.kind === 'value' && html`
               <${SkillRejections} rows=${skillsObs.data.snapshot.rejections} />
             `}
-            ${skillsObs.kind === 'value' && skillsList.length === 0
-              ? html`<div className="dtable-absent">발행된 스킬이 없습니다.</div>`
-              : skillsList.map((s) => html`
-                  <button
-                    key=${`${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}`}
-                    data-skill-key=${skillKey(s)}
-                    type="button"
-                    className="btn-ghost"
-                    disabled=${!canEdit}
-                    style=${{
-                      justifyContent: 'space-between',
-                      textAlign: 'left',
-                      background: skillKey(selectedSkill) === skillKey(s) ? 'var(--bg-4)' : undefined,
-                      minWidth: 0,
-                    }}
-                    onClick=${() => void handleOpenSkill(s)}
-                  >
-                    <span className="mono" title=${s.identity.name} style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>${s.identity.name}</span>
-                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
-                  </button>
-                `)}
+            <div className="kn-skill-results">
+              ${catalog && !skillsList.length && html`<div className="dtable-absent">
+                ${term ? '검색 결과가 없습니다.' : '발행된 스킬이 없습니다.'}
+              </div>`}
+              ${skillsList.map(s => {
+                const { name, package_id, source_id } = s.identity
+                const namedFolder = package_id !== name
+                const winner = preferred.get(name)
+                return html`<button type="button" key=${skillKey(s)} className="btn-ghost kn-skill-row"
+                  data-skill-key=${skillKey(s)} aria-current=${skillKey(selectedSkill) === skillKey(s) ? 'true' : undefined}
+                  disabled=${!canEdit} onClick=${() => void handleOpenSkill(s)}>
+                  <span className="kn-skill-name">
+                    <bdi className="mono">${name}</bdi>
+                    ${winner && html`<small>출처 <bdi>${source_id}</bdi></small>`}
+                    ${namedFolder && html`<small>폴더 <bdi>${package_id}</bdi></small>`}
+                  </span>
+                  <span className="kn-skill-meta">
+                    ${winner && html`<span className=${s === winner ? 'kn-skill-first' : 'kn-skill-shadow'}>
+                      ${s === winner ? '기본' : '가려짐'}
+                    </span>`}
+                    <span className="mono tnum">${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
+                  </span>
+                </button>`
+              })}
+            </div>
             <${ReadState}
               reads=${[{ label: '스킬 목록', observation: skillsObs, late: skillsLate }]}
               onReread=${refreshSkills}
@@ -385,11 +444,11 @@ export function SkillsTab() {
             label="스킬 목록 너비 조절"
           />
 
-          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+          <div className="wka-card kn-skill-viewer">
             <div className="wka-h">
               <h3>${selectedSkill ? `SKILL.md · ${selectedSkill.identity.name}` : 'SKILL.md 뷰어 / 편집기'}</h3>
               ${canEdit && selectedSkill && html`
-                <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                <div>
                   <button type="button" className="btn-ghost" disabled=${draft === null}
                     aria-pressed=${draft !== null && !draft.reading} onClick=${editor.toggle}>
                     ${draft === null || draft.reading ? '원문' : '읽기'}
@@ -399,6 +458,24 @@ export function SkillsTab() {
                 </div>
               `}
             </div>
+            ${canEdit && draft && !draft.writable && html`
+              <div className="kn-skill-location">
+                <strong>읽기 전용</strong>
+                <span>출처 <bdi>${draft.skill.identity.source_id}</bdi></span>
+                <span>폴더 <bdi>${draft.skill.identity.package_id}</bdi></span>
+                ${preferredEntry && skillKey(preferredEntry) !== skillKey(draft.skill) && html`
+                  <div className="kn-skill-shadow-note">
+                    <span>이름으로 호출할 때는 <bdi>${preferredEntry.identity.source_id}</bdi>의
+                      <bdi>${preferredEntry.identity.package_id}</bdi> 폴더가 우선합니다.</span>
+                    ${!draft.error && html`<button type="button" className="btn-ghost" disabled=${draft.busy}
+                      onClick=${() => {
+                        setSearch(preferredEntry.identity.name)
+                        void handleOpenSkill(preferredEntry)
+                      }}>기본 스킬 열기</button>`}
+                  </div>
+                `}
+              </div>
+            `}
             ${!canEdit
               ? html`<div className="dtable-absent" data-testid="skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
@@ -407,7 +484,7 @@ export function SkillsTab() {
                   ${draft?.history && html`<${SkillHistory} skill=${draft.skill} history=${draft.history} />`}
                   ${draft
                     ? draft.reading
-                      ? html`<${MarkdownContent} text=${draft.source} document />`
+                      ? html`<${MarkdownContent} text=${instructionMarkdown(draft.source)} document />`
                       : html`
                         <textarea
                           aria-label="SKILL.md 원문"
@@ -420,7 +497,7 @@ export function SkillsTab() {
                           style=${{ width: '100%', padding: 'var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
                         />
                       `
-                    : !selectedSkill ? html`<div className="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`
+                    : !selectedSkill ? html`<div className="dtable-absent">목록에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`
                     : !editor.error && html`<div role="status">원문을 불러오는 중입니다.</div>`}
                 `}
           </div>

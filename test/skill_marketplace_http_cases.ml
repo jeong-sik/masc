@@ -69,7 +69,14 @@ plugins = ["paint"]
          name)
   in
   plugin (root / "plugins/paint") "paint";
-  skill (root / "plugins/paint/skills") "draw";
+  let drawing = root / "plugins/paint/skills/draw-tools/SKILL.md" in
+  let draw ~disabled =
+    write drawing
+      (Printf.sprintf
+         "---\nname: draw\ndescription: Draw a picture\ndisable-model-invocation: %b\n---\nDraw.\n"
+         disabled)
+  in
+  draw ~disabled:false;
   write (root / "plugins/paint/skills/empty/SKILL.md")
     "---\nname: empty\ndescription: No workflow yet\n---\n\n";
   write (root / "plugins/paint/skills/oversized/SKILL.md")
@@ -179,15 +186,28 @@ plugins = ["paint"]
     Json.(member "published" painted |> member "active" |> to_int);
   check int "empty and oversized documents are rejected" 2
     Json.(member "published" painted |> member "rejected" |> to_int);
+  (* The plugin can change while the saved selection and runtime.toml stay
+     the same. Reapplying must honor the current invocation restriction. *)
+  draw ~disabled:true;
+  let restricted = select 200 (field painted "revision") in
+  active [];
+  check int "model-disabled instructions stay out of the publication" 0
+    Json.(member "published" restricted |> member "active" |> to_int);
+  draw ~disabled:false;
+  let restored = select 200 (field restricted "revision") in
+  active [ "draw" ];
   let scan = List.hd (Snapshot.sources (snapshot base_path)) in
   check bool "read-only directory" true (scan.source.source.access = Skill_source_config.Read_only);
-  let written = register 200 (field painted "revision") "claude" notes [ "writing" ] in
+  let written = register 200 (field restored "revision") "claude" notes [ "writing" ] in
   active [ "draw"; "write" ];
   check bool "no reference can reach the other plugin in the same folder" false
     (List.exists (fun (e : Snapshot.entry) -> e.identity.name = "private")
        (Snapshot.entries (snapshot base_path)));
   check int "first source wins the duplicate name" 1
     Json.(member "published" written |> member "shadowed" |> to_int);
+  (match Snapshot.find_effective_by_name (snapshot base_path) "draw" with
+   | Some entry -> check string "declared name selects the first package" "draw-tools" entry.directory
+   | None -> fail "missing imported Skill");
   let analyzed = register 200 (field written "revision") "antigravity" agy [ "insight" ] in
   active [ "analyze"; "draw"; "write" ];
   (* A different installed plugin breaks after the operator chose insight.

@@ -14,7 +14,7 @@ const versions = ['a1', 'b2', 'c3', 'd4'].map(pair => pair.repeat(32))
 
 /** The list as it stands after the given number of saves. */
 export const skillCatalog = saves => ({ skills: {
-  __typename: 'SkillCatalogReady', snapshotRevision: versions[saves], rejections: [],
+  __typename: 'SkillCatalogReady', snapshotRevision: versions[saves], shadows: [], rejections: [],
   surfaces: [{
     __typename: 'SkillInstructionSurface', bodyBytes: Buffer.byteLength(sources[saves]),
     reference: {

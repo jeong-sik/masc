@@ -103,6 +103,7 @@ function installFetchMock(opts?: {
               },
               bodyBytes: index === 0 && alpha ? alpha.bodyBytes : s.bodyBytes,
             })),
+            shadows: [],
             rejections: [],
           },
         },
@@ -382,6 +383,28 @@ describe('Knowledge › Skills', () => {
     await answered()
     return { skillButtons, answered, save, saveButton, edit, editor }
   }
+
+  it('filters the list without swapping or losing an edited document', async () => {
+    const reads: string[] = []
+    const writes: unknown[] = []
+    installFetchMock({
+      onSkillRead: name => reads.push(name),
+      onSkillSave: (revision, name, source) => {
+        writes.push({ name, revision, source })
+        return skillSave('saved_and_published', revision, 'new')
+      },
+    })
+    const { edit, save, skillButtons } = await openFirstSkill()
+    const source = '---\nname: alpha-skill\ndescription: Demo\n---\nChanged\n'
+    edit(source)
+    const search = within(container).getByRole('searchbox')
+    fireEvent.input(search, { target: { value: 'beta-skill' } })
+    await waitFor(() => expect(skillButtons()).toHaveLength(1))
+    dispatchWindowKey('ArrowDown', { target: search })
+    await save()
+    expect(reads).toEqual(['alpha-skill'])
+    expect(writes).toEqual([{ name: 'alpha-skill', revision: 'r1', source }])
+  })
 
   it.each([
     ['saved_and_published', 'mine'],

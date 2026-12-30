@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 
 // A large listing on the built dashboard, with synthetic local paths and
@@ -31,6 +32,60 @@ function examplePlugins() {
     plugins.push({ name: 'tools-' + i, state: 'no_skills', packages: [], reason: '로컬 스킬 폴더가 없습니다.' })
   }
   return plugins
+}
+
+// Two plugins publish the same name. Only the first has an alias folder.
+// Opening either one must read its own revision, never the other's body.
+async function importedCatalog(page) {
+  const name = 'supabase-postgres-best-practices'
+  const alias = 'supabase-best-practices'
+  const entries = [
+    ['build-web-apps', alias, name, '쿼리의 실행 계획을 확인합니다.\n\n---\n\n[인덱스 확인](#index)'],
+    ['supabase', name, name, '데이터베이스의 인덱스를 검토합니다.'],
+    ['figma', 'figma-use', 'figma-use', '디자인 파일을 읽습니다.'],
+    ['cloudflare', 'cloudflare', 'cloudflare', '배포 설정을 확인합니다.'],
+    ['build-web-apps', 'shadcn-best-practices', 'shadcn', '컴포넌트 구성을 확인합니다.'],
+  ].map(([plugin, packageId, name, body], i) => {
+    const sourceId = 'market.codex-studio.0.' + plugin
+    const contentRevision = String(i + 1).repeat(64)
+    const instructions = `\n# ${name}\n\n${body}\n`
+    // A Markdown link inside the header is metadata, even on a CRLF file.
+    const header = `---\r\nname: ${name}\r\ndescription: "[가져온 스킬](#metadata)"\r\n---\r\n`
+    const source = header + instructions
+    const reference = { identity: { source_id: sourceId, package_id: packageId, name }, content_revision: contentRevision }
+    const surface = {
+      __typename: 'SkillInstructionSurface', bodyBytes: Buffer.byteLength(instructions),
+      reference: { identity: { sourceId, packageId, name }, contentRevision },
+    }
+    return { source, reference, surface }
+  })
+  const reads = []
+  const checks = []
+  await page.route(url => url.pathname === '/graphql', route => {
+    const request = route.request()
+    if (graphqlOperation(request.url(), { body: request.postData() }) !== 'SkillsTabQuery') return route.fallback()
+    return route.fulfill({ json: { data: { skills: {
+      __typename: 'SkillCatalogReady', snapshotRevision: 'a'.repeat(64),
+      // Deliberately show the shadowed row first. Its position confers no priority.
+      surfaces: entries.map(entry => entry.surface).reverse(),
+      shadows: [{ winner: entries[0].surface.reference.identity }],
+      rejections: [{ kind: 'DOCUMENT_REJECTED', sourceId: 'team', packageId: 'manual-only',
+        diagnostics: ['SKILL.md frontmatter field "disable-model-invocation" must be the boolean false for this import'] }],
+    } } } })
+  })
+  await page.route(url => url.pathname === '/api/v1/skills/editor/read', route => {
+    const { reference } = route.request().postDataJSON()
+    reads.push(reference)
+    const entry = entries.find(item => item.reference.content_revision === reference.content_revision)
+    assert.deepEqual(reference, entry.reference)
+    return route.fulfill({ json: { status: 'ready', reference, access: 'read_only', source_text: entry.source } })
+  })
+  await page.route(url => url.pathname === '/api/v1/skills/editor/preview', route => {
+    const body = route.request().postDataJSON()
+    checks.push(body)
+    return route.fulfill({ json: { status: 'valid', preview: { reference: body.reference } } })
+  })
+  return { entries, reads, checks, alias }
 }
 
 export async function checkSkillMarketplaces({ page, origin, size, capture, choose }) {
@@ -87,6 +142,7 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
     return route.fulfill({ json: { warnings: provider === 'antigravity'
       ? [{ entry: 'archive', reason: '매니페스트 JSON 형식이 올바르지 않습니다.' }] : [], ...catalogs[provider] } })
   })
+  const imported = await importedCatalog(page)
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeSkills)
   const tab = page.getByTestId('knowledge-skills-tab')
   const button = name => tab.getByRole('button', { name, exact: typeof name === 'string' })
@@ -278,5 +334,48 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
     assert(await active(market), edited ? 'keyboard focus after discarding edits' : 'keyboard focus after reapplying')
   }
   await press(button('스킬 목록'))
-  await tab.locator('button[data-skill-key]').first().waitFor()
+  const rows = tab.locator('button[data-skill-key]')
+  await rows.first().waitFor()
+  const rejected = tab.getByTestId('skills-rejected')
+  assert.equal(await rejected.locator('li').isVisible(), false)
+  await press(rejected.locator('summary'))
+  await rejected.getByText('manual-only').waitFor()
+  await press(rejected.locator('summary'))
+  const filter = tab.getByRole('searchbox', { name: '스킬 이름, 폴더 또는 출처 검색' })
+  await filter.fill(imported.alias)
+  const [first, second] = imported.entries
+  await rows.getByText(second.reference.identity.source_id).waitFor({ state: 'detached' })
+  await rows.getByText(first.reference.identity.source_id).waitFor()
+  assert.equal(await rows.count(), 1)
+  assert.deepEqual(imported.reads, [])
+  await press(rows)
+  const location = tab.locator('.kn-skill-location')
+  await location.getByText(imported.alias, { exact: true }).waitFor()
+  await tab.locator('a[href="#index"]').waitFor()
+  assert.equal(await tab.locator('a[href="#metadata"]').count(), 0)
+  assert(await button('저장').isDisabled())
+  await press(button('미리보기 검증'))
+  await tab.getByText('검증 통과', { exact: true }).waitFor()
+  assert.deepEqual(imported.checks, [{ reference: first.reference, source_text: first.source }])
+  await filter.fill('Supabase')
+  await rows.getByText(second.reference.identity.source_id).waitFor()
+  assert.equal(await rows.count(), 2)
+  await filter.blur()
+  await tab.locator('.kn-skill-catalog').scrollIntoViewIfNeeded()
+  assert(await tab.locator('.rt-skills-split').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  await capture(page, size + '-skill-imports')
+  await filter.fill(second.reference.identity.source_id)
+  await rows.getByText(first.reference.identity.source_id).waitFor({ state: 'detached' })
+  await press(rows)
+  await location.getByText(second.reference.identity.source_id).waitFor()
+  await press(button('원문'))
+  const editor = tab.getByRole('textbox', { name: 'SKILL.md 원문' })
+  assert.equal(await editor.inputValue(), second.source.replaceAll('\r\n', '\n'))
+  assert(await editor.evaluate(el => el.readOnly))
+
+  // The winning entry is still reachable when filtered out of the list.
+  await press(button('기본 스킬 열기'))
+  await location.getByText(first.reference.identity.source_id).waitFor()
+  assert.equal(await rows.count(), 2)
+  assert.deepEqual(imported.reads, [first.reference, second.reference, first.reference])
 }

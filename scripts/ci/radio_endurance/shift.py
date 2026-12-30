@@ -268,11 +268,20 @@ async def radio(client,station,children):
             await asyncio.sleep(max(0,start+m*60+6-time.monotonic()))
             label=f"{m+1:02d}"
             await expect(label+"/"+str(tone[m%len(tone)]),label)
+    observations=[]
+    def log_silence(output,final=False):
+        history=output.get("silence_history")
+        if history is None:return
+        if final or not observations or observations[-1]["history"]!=history:
+            observations.append(dict(frames=output["frames"],silent=output["silent_blocks"],
+                history=history,ongoing_ms=output["silent_ms"],final=final))
+            save("input-history.json",observations)
     async def sample():
         while (at:=time.monotonic())-start<total:
             s=await status()
             o=s["output"]
             assert o["state"]=="live" and o["playlists"]==links and s["viewers"]>=1
+            log_silence(o)
             rows.append(dict(at=round(at-start,3),status_ms=round((time.monotonic()-at)*1000,3),frames=o["frames"],
                 source=s["accepted"],painted=s["painted"],skipped=s["skipped"],hold=o["held_frames"],bars=o["slate_frames"],
                 silence=o["silent_blocks"],cap=o["input_fps_limit"],reductions=o["input_reductions"],
@@ -320,6 +329,7 @@ async def radio(client,station,children):
         decoded=tasks.create_task(compare())
     report=decoded.result()
     current=await status()
+    log_silence(current["output"],final=True)
     await expect("end","closed")
     Simulcast._sample=previous_sample
     save("input-events.json",events)

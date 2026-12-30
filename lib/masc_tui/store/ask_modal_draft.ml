@@ -256,65 +256,6 @@ let ask_modal_scroll_prompt ?max_scroll ~delta (modal : Model.ask_modal) : Model
   in
   { modal with Model.prompt_scroll }
 
-let prompt_markdown ~compact (ask : Wire_approvals.ask_row)
-    (q : Wire_approvals.ask_question) : string =
-  let ctx_opt =
-    match ask.context with
-    | Some c ->
-        let t = String.trim c in
-        if String.equal t "" then None else Some t
-    | None -> None
-  in
-  let hdr = String.trim q.header in
-  let pr = String.trim q.prompt in
-  if compact then
-    let head_line =
-      if String.equal hdr "" then pr
-      else if String.equal pr "" then Printf.sprintf "**%s**" hdr
-      else Printf.sprintf "**%s** — %s" hdr pr
-    in
-    match ctx_opt with
-    | Some c -> head_line ^ "\n" ^ c
-    | None -> head_line
-  else
-    let main =
-      if String.equal hdr "" then pr
-      else if String.equal pr "" then Printf.sprintf "**%s**" hdr
-      else Printf.sprintf "**%s**\n%s" hdr pr
-    in
-    match ctx_opt with
-    | Some c -> main ^ "\n\n> " ^ c
-    | None -> main
-
-(* A quotation can itself be Markdown. Render it as text, including links
-   and backticks, without turning it into terminal actions. *)
-let literal text =
-  let out = Buffer.create (String.length text) in
-  String.iter (fun ch ->
-      (match ch with
-       | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> Buffer.add_char out '\\'
-       | _ -> ());
-      Buffer.add_char out ch) (Text_util.sanitize_literal_line text);
-  Buffer.contents out
-
-let ask_modal_prompt_markdown ~lang ~compact (modal : Model.ask_modal) q =
-  let prompt = prompt_markdown ~compact modal.ask q in
-  match modal.study_notes with
-  | [] -> prompt
-  | notes ->
-    let say ko en = Say.resolve lang (Say.make ~ko ~en) in
-    let topics = List.map (fun (n : Shared_types.Study_notes.t) -> n.topic) notes |> Text_util.unique_strings in
-    let scope = say "시험 범위" "Scope" ^ " · " ^ String.concat " / " (List.map literal topics) in
-    if not modal.notes_open then prompt ^ "\n\n" ^ scope
-    else
-      let section (n : Shared_types.Study_notes.t) =
-        let heading = "**" ^ literal n.topic ^ "**" in
-        let quotes = List.map (fun quote -> "> " ^ literal quote) n.quotes in
-        String.concat "\n\n" (heading :: literal n.summary :: quotes) in
-      let current, others = List.partition (fun (n : Shared_types.Study_notes.t) ->
-          String.equal n.question_id q.question_id) notes in
-      String.concat "\n\n" (List.map section current @ [ prompt; scope ] @ List.map section others)
-
 let ask_modal_select_question (m : Model.t) idx (modal : Model.ask_modal) :
     Model.ask_modal =
   let n = List.length modal.Model.ask.questions in

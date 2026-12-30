@@ -37,18 +37,33 @@ let test_notice () =
      && String.equal (Drafts.current_draft writing.drafts).text "draft")
 
 let test_read_notes_with_a_draft () =
+  let quote = "    let x = 1;" in
   let note = { Shared_types.Study_notes.question_id = "q"; topic = "Changes";
-               summary = "A retained snapshot"; quotes = [String.make 1200 'x'] } in
+               summary = "[Reference](https://example.org)";
+               quotes = [quote; String.concat "\n" (List.init 30 (fun i -> string_of_int i))] } in
   let row = { ask with study_notes = [note] } in
-  let before = opened ~row (session Nav.Knowledge) in
-  let picked, _ = key before (Keymap.Input.Char "b") in
-  let read, opening = key picked (Keymap.Input.Char "B") in
-  let scrolled, scrolling = key read (Keymap.Input.Char "J") in
+  let before = opened ~row (Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 ()) in
+  let picked, _ = key before (Keymap.Input.Char "a") in
+  let read, opening = key picked (Keymap.Input.Char "/") in
+  let view (m : Model.t) = match m.ask_modal with
+    | None -> Alcotest.fail "no question"
+    | Some modal -> Ask_prompt.for_viewport m modal in
+  let book = view read in
+  let module Markdown = Masc_tui_ui.Markdown in
+  Alcotest.(check bool) "reading space grows, with literal indentation and no active links" true
+    (book.height > (view picked).height && Markdown.link_first_lines book.lines = []
+     && List.exists (fun (line : Markdown.rendered_line) ->
+          List.exists (fun (span : Markdown.styled_span) ->
+              String.equal span.text ("“" ^ quote ^ "”")) line.spans) book.lines);
+  let scrolled, scrolling = key read Keymap.Input.Page_down in
+  let earlier, returning = key scrolled Keymap.Input.Page_up in
   Alcotest.(check bool) "open and scroll in the supplied book without a request" true
-    (opening = [] && scrolling = []
+    (opening = [] && scrolling = [] && returning = [] && earlier.ask_modal = read.ask_modal
      && match scrolled.ask_modal with
-        | Some modal -> modal.notes_open && modal.study_notes = [note] && modal.prompt_scroll > 0
+        | Some modal -> modal.notes_open && modal.study_notes = [note] && modal.prompt_scroll = book.height
         | None -> false);
+  let line, _ = key scrolled (Keymap.Input.Char "J") in
+  Alcotest.(check int) "also move by one line" (book.height + 1) (view line).offset;
   let back, closing = key scrolled (Keymap.Input.Char "B") in
   Alcotest.(check bool) "closing returns to this question" true
     (closing = [] && back.ask_modal = picked.ask_modal);
@@ -57,8 +72,28 @@ let test_read_notes_with_a_draft () =
     (List.exists (function
        | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer
            { declaration_id = "learning"; ask_id = "round";
-             answers = ["q", Wire_approvals.Ask_chose ["b"]] }; _ } -> true
+             answers = ["q", Wire_approvals.Ask_chose ["a"]] }; _ } -> true
        | _ -> false) submission)
+
+let test_notes_while_writing () =
+  let q = match ask.questions with
+    | [q] -> { q with allow_free_text = true; choices = [] }
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected one starting question" in
+  let note = { Shared_types.Study_notes.question_id = q.question_id; topic = "자료";
+               summary = "당시의 근거"; quotes = ["기록"] } in
+  let row = { ask with questions = [q]; study_notes = [note] } in
+  let type_key m ch = fst (key m (Keymap.Input.Char ch)) in
+  let writing = type_key (opened ~row (session Nav.Knowledge)) "i" in
+  let answer = List.fold_left type_key writing ["한"; "/"; "B"; "글"] in
+  let paused, _ = key answer Keymap.Input.Escape in
+  let reading = type_key paused "/" in
+  let back = type_key reading "/" in
+  Alcotest.(check bool) "a shortcut types text in an editor and opens the book after Escape" true
+    (match answer.ask_modal, reading.ask_modal, back.ask_modal with
+     | Some edit, Some book, Some closed ->
+         edit.editing_free_text && not edit.notes_open && book.notes_open && not closed.notes_open
+         && String.equal (Ask_modal_draft.ask_question_draft_for back closed q).free_text "한/B글"
+     | _ -> false)
 
 let test_cycle_questions () =
   let second = { ask with ask_id = "second" } in
@@ -370,6 +405,7 @@ let () =
                           Test_study_installation.test_register];
       "question", [Alcotest.test_case "notice and keyboard focus" `Quick test_notice;
                    Alcotest.test_case "open study notes without submitting a draft" `Quick test_read_notes_with_a_draft;
+                   Alcotest.test_case "read notes while composing a Korean answer" `Quick test_notes_while_writing;
                    Alcotest.test_case "cycle waiting questions without dropping a draft" `Quick test_cycle_questions;
                    Alcotest.test_case "shared questions and operator-only study" `Quick test_operator_questions];
       "result", [Alcotest.test_case "recorded answer with delivery warning" `Quick test_recorded_with_warning;

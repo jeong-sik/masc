@@ -230,7 +230,7 @@
 (test
  (name test_study)
  (modules test_study test_study_fixture test_study_practice test_study_installation)
- (libraries masc.shared_types masc.sse_event masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store otoml alcotest))
+ (libraries masc.shared_types masc.sse_event masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store masc_tui_ui otoml alcotest))
 
 (test
  (name test_notice_reads)

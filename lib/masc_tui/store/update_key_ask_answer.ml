@@ -1,53 +1,6 @@
 open Masc_tui_core
 open Masc_tui_keymap
 
-let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
-  match Ask_modal_draft.ask_modal_current_question modal with
-  | None -> 0
-  | Some q ->
-      let rect_w = Int.max 0 m.viewport.cols in
-      let rect_h = Int.max 0 (m.viewport.rows - 2) in
-      let rect = Rect.make ~x:0 ~y:1 ~w:rect_w ~h:rect_h in
-      let inner = Masc_tui_ui.Card.inner_rect (Study_layout.modal_rect ~rect) in
-      let inner_w = inner.w and inner_h = inner.h in
-      if inner_w <= 0 || inner_h <= 0 then 0
-      else
-        let pad_x = if inner_w >= 48 then 2 else 1 in
-        let content_w = Int.max 1 (inner_w - (2 * pad_x)) in
-        let live_status = Ask_modal_draft.ask_live_status m modal in
-        let banner_h =
-          match live_status with
-          | Model.Ask_live_closed | Model.Ask_live_in_flight -> 1
-          | Model.Ask_live_open ->
-              if modal.submitting || Option.is_some modal.error then 1 else 0
-        in
-        let chips_h = if modal.ask.questions <> [] then 2 else 0 in
-        let rem0 = Int.max 0 (inner_h - banner_h - chips_h) in
-        let footer_h = if rem0 >= 5 then 1 else 0 in
-        let body_h = Int.max 0 (rem0 - footer_h) in
-        let sep_h = if body_h >= 6 then 1 else 0 in
-        let avail_h = Int.max 0 (body_h - sep_h) in
-        let total_rows = List.length (Ask_modal_draft.ask_modal_rows q) in
-        let min_rows_h =
-          Int.min (Int.max 2 total_rows) (Int.max 2 ((avail_h + 1) / 2))
-        in
-        let md_h =
-          if avail_h <= min_rows_h then 0
-          else Int.min (avail_h - min_rows_h) (Int.max 2 (avail_h / 3))
-        in
-        if md_h <= 0 then 0
-        else
-          let theme = Theme.of_preset m.theme_preset in
-          let prompt_md =
-            Ask_modal_draft.ask_modal_prompt_markdown ~lang:m.lang ~compact:(md_h <= 4) modal q
-          in
-          let total_lines =
-            List.length
-              (Masc_tui_ui.Markdown.render_lines ~theme ~width:content_w
-                 prompt_md)
-          in
-          Int.max 0 (total_lines - md_h)
-
 let study_key ~now (m : Model.t) (key : Keymap.Input.key_event) =
   let change f =
     let study_session = f m.runtime.study_session in
@@ -191,54 +144,22 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
       | Keymap.Input.Page_up
       | Keymap.Input.Page_down -> (
           let norm = Keymap.replay_ime_event norm in
+          let scroll amount =
+            let view = Ask_prompt.for_viewport m modal in
+            let modal = Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll:view.max_scroll
+                ~delta:(amount view.height) { modal with prompt_scroll = view.offset } in
+            Some ({ m with ask_modal = Some modal }, []) in
+          let plain = Update_key_text.is_printable_key norm in
           match norm.key with
-          | Keymap.Input.Char "B" when modal.study_notes <> [] && Update_key_text.is_printable_key norm ->
+          | Keymap.Input.Char ("/" | "B") when modal.study_notes <> [] && plain ->
               let modal = { modal with notes_open = not modal.notes_open; prompt_scroll = 0 } in
               Some ({ m with ask_modal = Some modal }, [])
-          | Keymap.Input.Char "J" when Update_key_text.is_printable_key norm ->
-              let max_scroll = ask_modal_prompt_max_scroll m modal in
-              Some
-                ( {
-                    m with
-                    ask_modal =
-                      Some
-                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:1
-                           modal);
-                  }
-                , [] )
-          | Keymap.Input.Char "K" when Update_key_text.is_printable_key norm ->
-              let max_scroll = ask_modal_prompt_max_scroll m modal in
-              Some
-                ( {
-                    m with
-                    ask_modal =
-                      Some
-                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:(-1)
-                           modal);
-                  }
-                , [] )
-          | Keymap.Input.Down when norm.mods.shift && not norm.mods.ctrl && not norm.mods.alt ->
-              let max_scroll = ask_modal_prompt_max_scroll m modal in
-              Some
-                ( {
-                    m with
-                    ask_modal =
-                      Some
-                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:1
-                           modal);
-                  }
-                , [] )
-          | Keymap.Input.Up when norm.mods.shift && not norm.mods.ctrl && not norm.mods.alt ->
-              let max_scroll = ask_modal_prompt_max_scroll m modal in
-              Some
-                ( {
-                    m with
-                    ask_modal =
-                      Some
-                        (Ask_modal_draft.ask_modal_scroll_prompt ~max_scroll ~delta:(-1)
-                           modal);
-                  }
-                , [] )
+          | Keymap.Input.Page_down when modal.notes_open && plain -> scroll Fun.id
+          | Keymap.Input.Page_up when modal.notes_open && plain -> scroll Int.neg
+          | Keymap.Input.Char "J" when plain -> scroll (fun _ -> 1)
+          | Keymap.Input.Char "K" when plain -> scroll (fun _ -> -1)
+          | Keymap.Input.Down when norm.mods.shift && plain -> scroll (fun _ -> 1)
+          | Keymap.Input.Up when norm.mods.shift && plain -> scroll (fun _ -> -1)
           | Keymap.Input.Char "j" when Update_key_text.is_printable_key norm ->
               Some
                 (Update_actions.execute_action ~now m (Keymap.Move Keymap.Down))

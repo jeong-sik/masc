@@ -88,11 +88,12 @@ val observe : store:Lane_addon_store.t -> scope:string -> keep:(Record.t -> bool
     sync or directory error rejects the whole observation. This partial,
     non-atomic view grants no execution authority and does not change the
     strict contract of {!discover}. Load each record again before using it. *)
-val remove : store:Lane_addon_store.t -> scope:string -> (string * string) list ->
+val remove : store:Lane_addon_store.t -> scope:string -> (string * string) list list ->
   (Lane_addon_store.tool_request_removal, error) result
 (** Remove requests that are over, each given as its request ID and request
-    digest ({!Lane_addon_store.remove_tool_requests}). Which ones are over is
-    their consumer's to say. *)
+    digest, and finish a removal that was cut short
+    ({!Lane_addon_store.remove_tool_requests}). Which requests are over, and
+    which go together, is their consumer's to say. *)
 val reload : store:Lane_addon_store.t -> retained -> (retained option, error) result
 (** The current record of [previous]'s ID, carrying [previous]'s request
     without reading the body again. Retain fixes the digest a record names its

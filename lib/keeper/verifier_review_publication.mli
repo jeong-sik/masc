@@ -17,6 +17,9 @@ val read_confirmed : Masc_task_handlers.Task_verification_summary.reader
     A store or commit issue can be reported before that check. An issue
     establishes neither the presence of the Task nor a verdict, and carries
     no private diagnostics.
+    A decision is here until the server start removes the review, which is
+    [maintenance.completion_review_retention_days] after it ended
+    ({!Verifier_review_owner.remove_over}). Then the answer is [No_commit].
     This takes the verifier scope lock to inventory the request directory
     and, when records exist, the body directory. Only the selected attempt
     chain is read. Task history skips this work on a ledger decision. *)

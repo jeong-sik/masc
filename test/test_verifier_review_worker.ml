@@ -1308,6 +1308,26 @@ let test_retained_history verdict () =
       check_unverifiable ~issue:"task_read_failed" config);
     check_history_links config verdict reason)
 
+(* What docs/guides/KEEPER-TASK-QUERIES.md says of a decision older than both
+   its sources: the server start removed the review, and the ledger row is gone. *)
+let test_removed_review_leaves_no_decision () =
+  with_observed_host (fun ~config ~store ~clock ~sw:_ ~task ~first ~authority ~calls:_ ->
+    let installation_id=host_installation and package_id=host_package in
+    ignore (loaded (run_observed ~clock ~task ~store ~installation_id ~package_id first authority));
+    get (Host.commit_original ~config ~task ~store ~attempt:0 ~installation_id ~package_id ~verification_id);
+    let registry=R.replay (Filename.concat (Workspace_core.masc_dir config) "removed-review-runs.jsonl") in
+    let remove () = loaded (O.remove_over ~store ~written_before:(Unix.gettimeofday () +. 60.)) in
+    Alcotest.(check int) "a review whose end was not published stays" 0
+      (List.length (remove ()).O.removed_digests);
+    ignore (get (Publication.recover_terminal ~store ~registry ~retained:(load_host store)));
+    let state ()=history_state (read_history config ~task_id 0) in
+    retire_ledger config;
+    Alcotest.(check string) "the review outlives the ledger" "approved" (state ());
+    Alcotest.(check int) "the finished review is removed" 1 (List.length (remove ()).O.removed_digests);
+    Alcotest.(check string) "nothing names the decision any more" "not_observed" (state ());
+    submit_history_row config ~id:verification_id ~time:"2026-10-23T00:01:00Z" ~origin:"in_progress" [];
+    Alcotest.(check string) "the submission is there without its decision" "submission_only" (state ()))
+
 let test_calibration_uses_original_on_readmission () =
   with_workspace_runtime (fun config store clock -> Eio.Switch.run (fun sw ->
     let module Cal = Masc.Eval_calibration in
@@ -2176,6 +2196,8 @@ let () =
       (test_retained_history (AR.Approve "private reviewer explanation"));
     Alcotest.test_case "read the exact rejection after eleven refusals and ledger retirement" `Quick
       (test_retained_history (AR.Reject {reason="replace\x7fthe unverified citation";flaws=None}));
+    Alcotest.test_case "a removed review leaves no decision to read" `Quick
+      test_removed_review_leaves_no_decision;
     Alcotest.test_case "rejection commit is confirmed by its relation after a producer handoff edit" `Quick test_reject_commit_is_confirmed_by_its_relation;
     Alcotest.test_case "actual host recovers cancellation after domain write" `Quick test_actual_host_commit_cancel_after_domain_write;
     Alcotest.test_case "Judged recovery precedes actual preparation" `Quick test_judgment_recovery_precedes_actual_preparation;

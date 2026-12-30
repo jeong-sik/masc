@@ -496,7 +496,7 @@ let corrections_field =
               match Harness_submission.read ~config verdict with
               | Ok note -> Ok (note : Harness_submission.t option :> string option)
               | Error Harness_submission.Original_missing ->
-                  Error (Gql_field_error.Failed "The original review is missing")
+                  Error (Gql_field_error.Failed "The original review is missing. The server removes a finished one after maintenance.completion_review_retention_days")
               | Error (Harness_submission.Original_unreadable | Harness_submission.Note_unreadable) ->
                   Error (Gql_field_error.Failed "The submitted note could not be read")
               | Error Harness_submission.Original_mismatch ->

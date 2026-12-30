@@ -632,8 +632,6 @@ let by_verification_and_attempt left right =
   | 0 -> Int.compare (V.attempt left.original) (V.attempt right.original)
   | order -> order
 
-(* Nearly every record is of a review that ended and whose publication was
-   acknowledged, so a sweep reads the bodies of the few that are left. *)
 (* The attempt a record is, by the summary [summary_of] wrote. The body is not
    read. *)
 let attempt_of_record record =
@@ -699,25 +697,49 @@ let remove_over ~store ~written_before =
          ~f:list_attempt ())
   in
   let malformed = List.map (fun Owner.Malformed_owner_metadata -> "a record does not decode") issues in
-  (* First attempt first: what a stop in between leaves of a review still ends
-     in the attempt that says it is over, so the next pass removes it. *)
-  let over =
-    By_verification.bindings reviews
-    |> List.concat_map (fun (_, attempts) ->
-      if List.exists (fun listed -> listed.committed_and_told) attempts
-      then List.sort (fun left right -> Int.compare left.attempt right.attempt) attempts
-      else [])
-    |> List.map (fun listed -> listed.request_id, listed.request_digest)
+  (* A review goes whole or stays whole. An attempt that was not listed is
+     gone, or its record is newer or could not be read. First attempt first:
+     what a stop leaves still ends in the attempt that says it is over. *)
+  let whole verification_id attempts =
+    let rec check number = function
+      | [] -> Ok true
+      | listed :: later when listed.attempt = number -> check (number + 1) later
+      | _ :: _ as later ->
+        (match
+           Owner.load_record ~store ~scope ~request_id:(attempt_key ~verification_id number)
+         with
+         | Ok None -> check (number + 1) later
+         | Ok (Some _) -> Ok false
+         | Error error ->
+           Error (Printf.sprintf "attempt %d of %s: %s" number verification_id
+                    (Owner.error_to_string error)))
+    in
+    check 0 attempts
   in
-  let+ removed_digests, not_removed =
-    match over with
-    | [] -> Ok ([], [])
-    | _ :: _ ->
-      let+ removal = as_load_error (Owner.remove ~store ~scope over) in
-      removal.Lane_addon_store.removed_digests, removal.not_removed
+  let over, unread =
+    By_verification.fold
+      (fun verification_id attempts ((over, unread) as seen) ->
+         if not (List.exists (fun listed -> listed.committed_and_told) attempts)
+         then seen
+         else (
+           let attempts =
+             List.sort (fun left right -> Int.compare left.attempt right.attempt) attempts
+           in
+           match whole verification_id attempts with
+           | Ok false -> seen
+           | Error detail -> over, detail :: unread
+           | Ok true ->
+             let group = List.map (fun listed -> listed.request_id, listed.request_digest) attempts in
+             group :: over, unread))
+      reviews ([], [])
   in
-  { removed_digests; left = malformed @ List.rev unnamed @ not_removed }
+  let+ removal = as_load_error (Owner.remove ~store ~scope over) in
+  { removed_digests = removal.Lane_addon_store.removed_digests
+  ; left = malformed @ List.rev unnamed @ List.rev unread @ removal.not_removed
+  }
 
+(* Nearly every record is of a review that ended and whose publication was
+   acknowledged, so a sweep reads the bodies of the few that are left. *)
 let all_pending_commits ~terminal_pending ~store ~installation_id ~package_id =
   let read record =
     let* record = as_load_error (Owner.load_listed ~store record) in

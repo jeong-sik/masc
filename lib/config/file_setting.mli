@@ -109,9 +109,10 @@ val completion_review_retention_days : int t
 (** Days the record of a completion review stays after its verdict reached the
     Task: the record, the original it reviewed and its folder under
     [verifier-executions]. A review that has not ended that way stays whatever
-    its age. The reason of an approval is kept nowhere else. Among 5,272 reviews
-    kept from 2026-11-15 to 2026-12-30, no folder was written more than 7.4
-    hours after it was made. *)
+    its age. The verdict and its reason stay in the [verdicts] ledger, but task
+    history does not read that one: once the Task ledger has dropped the verdict
+    too, it answers [not_observed]. Among 5,272 reviews kept from 2026-11-15 to
+    2026-12-30, no folder was written more than 7.4 hours after it was made. *)
 
 val webhook_retention_days : int t
 (** Days a webhook stays in the inbox after it, or a repeat of it, last

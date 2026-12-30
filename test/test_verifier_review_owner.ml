@@ -849,6 +849,67 @@ let test_what_a_stop_left_of_a_review_goes_next_time () =
   let removal = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
   assert (removal = { O.removed_digests = [ digest ]; left = [] })
 
+(* One attempt written since holds back the whole review. Without it the ones
+   left would be a chain that does not start or does not end. *)
+let test_a_review_with_a_recent_attempt_stays_whole () =
+  List.iter (fun recent ->
+    with_workspace @@ fun base_path ->
+    let store = tmp_store base_path in
+    ended_second Committed_and_told ~store ~verification_id:"vrf-split";
+    List.iter (fun attempt ->
+      written (record_file store "vrf-split" attempt) ~days_ago:(if attempt = recent then 13 else 15)) [ 0; 1 ];
+    let removal = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+    assert (removal = { O.removed_digests = []; left = [] });
+    List.iter (fun attempt ->
+      ignore (loaded_or_fail (O.load ~store ~verification_id:"vrf-split" ~attempt))) [ 0; 1 ]) [ 0; 1 ]
+
+(* The record is gone and its original is not: what a stop between the two
+   leaves. No record leads to that original any more. *)
+let test_an_original_left_without_its_record_goes_next_time () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let remove () = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+  ended_first Committed_and_told ~store ~verification_id:"vrf-over";
+  let digest = digest_of store "vrf-over" 0 in
+  written (record_file store "vrf-over" 0) ~days_ago:15;
+  let body = stored_file store "tool-request-bodies" digest in
+  let aside = Filename.concat base_path "aside" in
+  Unix.rename body aside;
+  Unix.mkdir body 0o700;
+  let stopped = remove () in
+  assert (stopped.removed_digests = []);
+  assert (List.length stopped.left = 1);
+  assert (not (Sys.file_exists (record_file store "vrf-over" 0)));
+  Unix.rmdir body;
+  Unix.rename aside body;
+  assert (remove () = { O.removed_digests = [ digest ]; left = [] });
+  assert (not (Sys.file_exists body));
+  assert (remove () = { O.removed_digests = []; left = [] })
+
+(* A record that cannot be removed keeps the later ones of its group, and no
+   other group. *)
+let test_a_group_stops_at_the_record_it_cannot_remove () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let digest name = Agent_core_sha256.hex name in
+  let record name = stored_file store "tool-request-owners" (digest name) in
+  let body name = stored_file store "tool-request-bodies" (digest name) in
+  List.iter (fun path -> Fs_compat.mkdir_p (Filename.dirname path)) [ record "a"; body "a" ];
+  List.iter (fun name -> write (record name) "{}"; write (body name) "{}") [ "a"; "c"; "d" ];
+  Unix.mkdir (record "b") 0o700;
+  write (body "b") "{}";
+  let group = List.map (fun name -> name, digest name) in
+  let removal =
+    fixture_get (Store.remove_tool_requests store ~scope:fixture_scope [ group [ "a"; "b"; "c" ]; group [ "d" ] ]) in
+  assert (removal.removed_digests = List.sort String.compare [ digest "a"; digest "d" ]);
+  assert (List.length removal.not_removed = 1);
+  List.iter (fun name ->
+    assert (not (Sys.file_exists (record name)));
+    assert (not (Sys.file_exists (body name)))) [ "a"; "d" ];
+  List.iter (fun name ->
+    assert (Sys.file_exists (record name));
+    assert (Sys.file_exists (body name))) [ "b"; "c" ]
+
 (* An old record that cannot be read is named and holds back no other. A recent
    one is not opened. *)
 let test_an_unreadable_old_record_stays_and_the_others_go () =
@@ -977,6 +1038,9 @@ let () =
   test_retained_commits_check_each_record_they_read ();
   test_only_a_review_that_is_over_is_removed ();
   test_what_a_stop_left_of_a_review_goes_next_time ();
+  test_a_review_with_a_recent_attempt_stays_whole ();
+  test_an_original_left_without_its_record_goes_next_time ();
+  test_a_group_stops_at_the_record_it_cannot_remove ();
   test_an_unreadable_old_record_stays_and_the_others_go ();
   test_the_folder_of_a_removed_review_goes_with_it ();
   print_endline "test_verifier_review_owner: all tests passed"

@@ -402,8 +402,9 @@ task_archive_retention_days = 30
 checkpoint_history_retained = 3
 # Days the record of a completion review stays after its verdict reached the
 # Task, at least 1. When the server starts, it removes older ones with what the
-# reviewer was given and left. The reason of an approval is kept nowhere else.
-# A review that has not ended stays.
+# reviewer was given and left. Verdicts and their reasons stay in the verdicts
+# ledger, but masc_task_history finds an older verdict only while the Task
+# ledger has it (jsonl_retention_days). A review that has not ended stays.
 completion_review_retention_days = 14
 # Days a received webhook stays after it, or a repeat of it, last arrived, at
 # least 1. Until then its body can be read and a repeat is known as one. Older

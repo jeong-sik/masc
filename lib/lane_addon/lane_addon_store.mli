@@ -341,20 +341,25 @@ val fold_tool_request_owner_inventory_all :
     metadata/profile list is needed and no state is created. *)
 type tool_request_removal =
   { removed_digests : string list
-        (** The digests of the requests whose record is gone, in the order given. *)
+        (** The digests of the requests whose record and body are gone. *)
   ; not_removed : string list
         (** Each file that could not be removed, with why. *)
   }
 
-val remove_tool_requests : t -> scope:string -> (string * string) list ->
+val remove_tool_requests : t -> scope:string -> (string * string) list list ->
   (tool_request_removal, string) result
 (** Remove these requests, each given as its request ID and the digest its
-    record names: the records in the order given, then the bodies of the ones
-    whose record is gone. No reader finds a record without its body. A stop
-    between the two leaves bodies that no record names, as an interrupted
-    retain does. A file that is already gone counts as removed. All of it runs
-    under one hold of the scope's serializer. The caller answers for the
-    requests being over and for no other record naming the same body. *)
+    record names, in groups: the records of a group in the order given, up to
+    the first that cannot be removed, then the bodies of the ones whose record
+    is gone. No reader finds a record without its body.
+
+    What is to go is written to [tool-request-removals/<scope digest>.json]
+    before the first record goes, and that file goes last. A call finishes what
+    an earlier one began and did not, so call it with no groups too. A file
+    that is already gone counts as removed.
+
+    All of it runs under one hold of the scope's serializer. The caller answers
+    for the requests being over and for no other record naming the same body. *)
 val prune_empty_tool_request_body_scopes : t -> (int, string) result
 (** Remove empty 64-hex scope directories under [tool-request-bodies] using
     [rmdir] (never recursively). Returns [Ok 0] when [tool-request-bodies] is

@@ -231,7 +231,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'maintenance.terminal_schedule_retention_days': ['끝난 예약을 두는 기간'],
   'maintenance.task_archive_retention_days': ['끝난 Task를 목록에 두는 기간', '지나면 보관 파일로 옮깁니다.'],
   'maintenance.checkpoint_history_retained': ['남겨 두는 지난 체크포인트의 수', '대화 하나마다 이만큼 둡니다. 하나가 100MB를 넘기도 합니다. 0이면 지금 것만 둡니다.'],
-  'maintenance.completion_review_retention_days': ['끝난 Task 검증의 기록을 두는 기간', '서버를 켤 때 이 기간이 지난 것을 지웁니다. 승인한 이유는 이 기록에만 남습니다. 끝나지 않은 검증은 지우지 않습니다.'],
+  'maintenance.completion_review_retention_days': ['끝난 Task 검증의 기록을 두는 기간', '서버를 켤 때 이 기간이 지난 것을 지웁니다. 판정과 이유는 판정 기록에 남지만, Keeper가 작업 이력에서 옛 판정을 찾지 못할 수 있습니다. 끝나지 않은 검증은 지우지 않습니다.'],
   'maintenance.webhook_retention_days': ['받은 웹훅의 원문을 두는 기간', '지난 원문은 하루에 한 번 지우고, Keeper가 아직 읽지 않은 것은 남깁니다. 같은 웹훅이 다시 오면 그때부터 다시 셉니다.'],
   'wire_capture.enabled': ['모델과 주고받은 원문 남기기', '시크릿은 가리고 남깁니다. 문제를 찾을 때 켭니다.'],
   'wire_capture.retention_days': ['모델과 주고받은 원문을 두는 기간'],

@@ -784,6 +784,14 @@ class LocalStudio(receiver.StationCase):
             self.store.start_segment(reply["id"], self.at)
             profile.write_text(original)
             base = await observe(Sound.UNAPPROVED)
+            other = ('[channels.cinema]\napproved_sha256 = []\n'
+                     + f'approved_panel_replies = {{"{reply["id"]}" = "{digest}"}}\n')
+            profile.write_text(original + other)
+            self.assertIsInstance(output.permission("cinema"), Permit)
+            self.assertEqual(await observe(Sound.UNAPPROVED), base)
+            profile.write_text(original + other.replace(digest, "wrong"))
+            self.assertEqual((await self.local.get(SIGNAL, headers=CHECK_INPUT)).status, 403)
+            self.assertEqual((await (await self.local.get(STATUS)).json())["simulcast"], "invalid")
             allow(question["id"], digest)
             wrong = await observe(Sound.UNAPPROVED)
             allow(reply["id"], "0" * 64)
@@ -806,6 +814,31 @@ class LocalStudio(receiver.StationCase):
             self.store.finish_segment(question["id"], SegmentStatus.SKIPPED, now=self.at)
             await observe(Sound.NONE)
             self.assertEqual(len(recordings), 2)
+
+    async def test_a_withdrawn_guest_stops_only_the_output_that_carried_the_answer(self) -> None:
+        output, permit = self.grant(b"test")
+        cue = Cue("one", PanelReply("test_guest.mp3"), self.at - 1, self.at + 1)
+        room = Transmission(lambda: Programme({}, cue.end, cue), self.air.clock)
+        room.programme = room.read()
+        room.picture = Frame(room.programme, FIRST, 1, 0)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        stream.state = State.LIVE
+        loop = asyncio.get_running_loop()
+        with patch.object(stream.sound, "block", new=AsyncMock(return_value=stream.sound.silence)):
+            _, block = await stream._sample(loop.time(), None, False)
+        self.assertEqual(block, stream.sound.silence)
+        self.assertTrue(stream.check_replies(lambda _: False))
+        with patch.object(stream.sound, "block", new=AsyncMock(return_value=b"heard")):
+            _, block = await stream._sample(loop.time(), None, False)
+        self.assertEqual(block, b"heard")
+        room.invalidate()
+        self.assertTrue(stream.check_replies(lambda seg: seg != "other"))
+        self.assertFalse(stream.check_replies(lambda seg: seg != cue.segment))
+        self.assertEqual(stream.state, State.REVOKED)
+        self.assertFalse(stream.check_replies(lambda _: True))
+        self.assertIsNone(await stream.read("tv.m3u8"))
+        self.assertFalse(room.ended)
 
     def test_panel_cue_needs_a_current_server_selected_voice_and_a_distinct_grant(self) -> None:
         import studio

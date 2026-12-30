@@ -123,6 +123,27 @@ class SourceLineage(unittest.TestCase):
         self.assertEqual(output(empty), [])
         self.assertEqual(sum(counts(empty).values()), 0)
 
+    def test_deep_chain_and_wide_fanout_respect_the_real_reply_envelope(self):
+        chain = deepcopy(EXAMPLE)
+        previous = "case-12"
+        for number in range(sys.getrecursionlimit() + 1):
+            item = {"item_id": f"note-{number}", "revision": "1", "kind": "summary", "scope": "kr-policy",
+                    "inputs": [{"item_id": previous, "revision": "1"}]}
+            chain["observations"].append({"record": item})
+            previous = item["item_id"]
+        wide = deepcopy(EXAMPLE)
+        limit = MANIFEST["resources"]["max_reply_bytes"]
+        record(wide, "travel")["revision"] = "v" * (limit // 64 + 1)
+        for number in range(64):
+            wide["observations"].append({"record": dict(record(wide, "guide"), item_id=f"summary-{number}")})
+        self.assertLess(len(json.dumps(wide).encode()), limit)
+        long, overflow, next_read = observe(chain, wide, EXAMPLE)
+        self.assertEqual(by_id(long)[previous]["fields"]["state"], "review")
+        self.assertIsNone(counts(overflow))
+        self.assertFalse(overflow["coverage"][0]["complete"])
+        self.assertEqual([r["fields"]["state"] for r in output(overflow)], ["unavailable"])
+        self.assertEqual(counts(next_read)["review"], 2)
+
     def test_only_bound_completed_output_contributes_and_only_the_register_keeps_evidence(self):
         spec = {"source_id": "kr-policy", "kind": "lane_output", "selection": "latest_completed",
                 "installation_id": "docs", "output_id": "citations"}

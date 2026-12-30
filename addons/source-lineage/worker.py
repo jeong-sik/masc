@@ -6,6 +6,7 @@ import argparse
 from collections import Counter
 from dataclasses import dataclass
 from enum import Flag, auto
+from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import sys
@@ -101,10 +102,16 @@ states = {
 }
 
 
-def trace(scope: str, items: dict[str, Item]) -> list[dict]:
+def trace(scope: str, items: dict[str, Item], max_reply_bytes: int) -> list[dict]:
     # Follow an edge only if this export actually describes the cited revision.
     # The current revision's parents cannot explain a historical citation.
     graph = TopologicalSorter()
+    # A large current revision can be cited by many rows. Its value alone
+    # may exceed the reply envelope when expanded. Check this lower bound
+    # before constructing any reasons. The protocol checks the exact frame.
+    current_bytes = {key: len(item.revision.encode("utf-8")) for key, item in items.items()}
+    if sum(current_bytes.get(ref.item_id, 0) for item in items.values() for ref in item.inputs) > max_reply_bytes:
+        raise InvalidInput("expanded citations exceed max_reply_bytes")
     for key, item in items.items():
         graph.add(key, *(ref.item_id for ref in item.inputs
                          if ref.item_id in items and items[ref.item_id].revision == ref.revision))
@@ -142,7 +149,7 @@ def trace(scope: str, items: dict[str, Item]) -> list[dict]:
     return [rows[key] for key in sorted(rows)]
 
 
-def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
+def observe(binding: dict, sources: tuple[Source, ...], *, max_reply_bytes: int) -> dict:
     if len(sources) != 1:
         raise InvalidInput("expected one source")
     source, = sources
@@ -150,7 +157,7 @@ def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
     coverage = source.coverage(set())
     try:
         records, captured = export(binding, source)
-        results = trace(scope, registry(scope, records))
+        results = trace(scope, registry(scope, records), max_reply_bytes)
         counts = Counter(row["state"] for row in results)
         summary = {"total": f"{len(results)}건", "counts": {state: counts[state] for state in states.values()},
                    "attention": (f"판본 차이 {counts['review']}건 · 자료 누락 {counts['missing']}건"
@@ -180,7 +187,14 @@ def observe(binding: dict, sources: tuple[Source, ...]) -> dict:
     return {"rows": rows, "coverage": [coverage]}
 
 
+def text_summary(result: dict) -> str:
+    totals = result["rows"][0]["fields"]
+    return f"판본 대조 {totals['total']} · {totals['attention']}"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--max-reply-bytes", type=int, required=True)
-    serve("source-lineage", observe, max_reply_bytes=parser.parse_args().max_reply_bytes)
+    limit = parser.parse_args().max_reply_bytes
+    serve("source-lineage", partial(observe, max_reply_bytes=limit), text_summary=text_summary,
+          max_reply_bytes=limit)

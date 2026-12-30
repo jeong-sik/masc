@@ -171,24 +171,17 @@ let board_cause ~(pointer : FC.payload_ref) = function
       Record_unreadable
 
 let panel_result ~masc_dir (event:Patchbay_signal.trigger_envelope) (pointer:FC.payload_ref) =
-  let module R = Patchbay_panel_receipt in
   let open Result.Syntax in
-  let* preset_slug, port =
-    match event.source, event.fact, event.refs with
-    | FC.Mod_panel slug, Patchbay_signal.Panel_settled, [ref_] when ref_ = pointer ->
-        Ok (FC.slug_to_string slug, R.Emit_settled)
-    | FC.Mod_panel slug, Patchbay_signal.Panel_degraded, [ref_] when ref_ = pointer ->
-        Ok (FC.slug_to_string slug, R.Emit_degraded)
-    | _ -> Error "the event does not identify a single model flow result"
-  in
-  let* receipt = R.read_receipt ~masc_dir ~request_id:pointer.id in
-  match receipt with
-  | None -> Ok None
-  | Some receipt ->
-      let* body = R.delivery_body ~masc_dir ~receipt ~event_id:event.event_id
-          ~preset_slug ~subject_key:event.subject_key ~port ~expected_digest:pointer.revision_digest in
-      let+ answer = Panel_evidence_store.selected_text body in
-      Some answer
+  let* terminal = Patchbay_panel_delivery.of_event event
+    |> Option.to_result ~none:"the event is not a model flow result" in
+  if event.refs <> [pointer] then Error "the result pointer does not belong to the event"
+  else
+    let* recorded = Patchbay_panel_delivery.read ~masc_dir terminal in
+    match recorded with
+    | None -> Ok None
+    | Some body ->
+        let+ answer = Panel_evidence_store.selected_text body in
+        Some answer
 
 let read_pointer ~(config : Workspace.config) ~rejection
     ~(event : Patchbay_signal.trigger_envelope) (pointer : FC.payload_ref) :

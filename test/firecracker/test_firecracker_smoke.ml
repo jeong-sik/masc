@@ -105,7 +105,7 @@ let disconnect_agent endpoint =
    manual fixture has no provider or external account. *)
 type visit = Local_guest | First_ssh | Resumed_ssh
 
-let tools ~visit ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
+let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
   let open Yojson.Safe.Util in
   Prompt_defaults.init ();
   let meta = { meta with always_allow = Some true } in
@@ -171,6 +171,8 @@ let tools ~visit ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keep
        report ("workspace shared mapping " ^ action ^ " and scratch lifecycle"));
     expect "Execute did not read the written file over Firecracker"
       (member "output" executed = `String content);
+    Option.iter (fun state ->
+      Firecracker_origin_smoke.exercise ~state ~config ~meta ~turn_sandbox_factory ~path) pool_state;
     report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)
   in
   Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
@@ -299,7 +301,7 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     expect "work data was lost at restart" (require "read after reboot" (read (capture ())) = body);
     check_closed_network restarted;
     report "new boot, loopback only, stale route refusal, empty scratch and retained work bytes";
-    tools ~visit:Local_guest ~config ~meta
+    tools ~visit:Local_guest ~pool_state:None ~config ~meta
   in
   let run () = match stage with
     | Leave_guest ->
@@ -321,8 +323,10 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
 
 let () =
   let base_path, stage = match Array.to_list Sys.argv with
-    | [_; base; "workspace-write"] -> base, `Workspace First_ssh
-    | [_; base; "workspace-resume"] -> base, `Workspace Resumed_ssh
+    | [_; base; "workspace-write"] -> base, `Workspace (First_ssh, None)
+    | [_; base; "workspace-resume"] -> base, `Workspace (Resumed_ssh, None)
+    | [_; base; "workspace-write"; state] -> base, `Workspace (First_ssh, Some state)
+    | [_; base; "workspace-resume"; state] -> base, `Workspace (Resumed_ssh, Some state)
     | [_; base; "leave-guest"] -> base, `Host Leave_guest
     | [_; base; "recover"] -> base, `Host Recover
     | [_; base; "network"] -> base, `Host (Network None)
@@ -348,7 +352,7 @@ let () =
       Masc_test_deps.with_server_eio_ready (fun () ->
         match stage with
         | `Host stage -> exercise ~base_path ~fs ~net ~clock ~stage
-        | `Workspace visit ->
+        | `Workspace (visit, pool_state) ->
           Ssh_stand_in.as_server ~sw (fun () ->
             let config = Workspace.default_config base_path in
-            tools ~visit ~config ~meta:(declared_keeper ~base_path))))
+            tools ~visit ~pool_state ~config ~meta:(declared_keeper ~base_path))))

@@ -1,7 +1,7 @@
 """Provision the MASC-owned Lima guest. This program never runs on the Mac."""
 
 from io import BytesIO
-from hashlib import md5
+from hashlib import md5, sha256
 import json
 import os
 from pathlib import Path
@@ -185,7 +185,7 @@ def protected(path):
     return path.read_bytes()
 
 
-def replacement(before, previous, source):
+def replacement(before, previous, source, *, worker=False):
     # The image name identifies the imported root filesystem. Only the two
     # guest binary fields may change, even on later upgrades.
     cfg = tomllib.loads(before.decode())
@@ -195,7 +195,7 @@ def replacement(before, previous, source):
             or cfg["workspace_pool"]["profile"] != "offline" or "workspaces" in cfg
             or old_path not in (str(HOME / "masc-exec-shim"), str(first), str(second))
             or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", previous)
-            or cfg["shim_source"] != previous or previous == source):
+            or cfg["shim_source"] != previous or (not worker and previous == source)):
         raise ValueError("workspace service settings changed")
     target = second if old_path == str(first) else first
     text = before.decode()
@@ -264,7 +264,7 @@ def wait_ready():
     run("systemctl", "is-active", "--quiet", SERVICE.name)
 
 
-def worker_output(account, *args, timeout, original=None):
+def worker_output(account, *args, timeout, original=None, request=None):
     # Own the client holding the workspace socket directly. On timeout
     # check_output kills and reaps that client before rollback drains the
     # service. Killing a runuser parent alone could leave its child connected.
@@ -274,39 +274,62 @@ def worker_output(account, *args, timeout, original=None):
     return subprocess.check_output(
         ["/usr/bin/python3", "-I", "-B", ROOT / "worker.pyz", *args],
         user=account.pw_uid, group=account.pw_gid, extra_groups=(), env=env,
-        stdin=subprocess.DEVNULL, timeout=timeout,
+        timeout=timeout, **({"input": request} if request is not None else {"stdin": subprocess.DEVNULL}),
     )
 
 
-def prove_guest(account, source):
+def prove_guest(account, source, *, worker=False):
     # A running service alone cannot prove compatibility with an older
     # worker and rootfs. Use the same fixed probe channel as a Keeper.
     response = worker_output(account, "workspace-pool-request", STATE,
                              original="masc-workspace .install probe", timeout=65)
     ready, _, body = response.partition(b"\n")
-    if ready != b"ready" or json.loads(body)["source_identity"] != source:
+    answer = json.loads(body)
+    if ready != b"ready" or answer["source_identity"] != source:
         raise ValueError("the guest did not confirm the new executable")
+    if worker:
+        if "masc-workspace-ticket-v1" not in answer.get("capabilities", []):
+            raise ValueError("updated workspace transport did not confirm correlation")
+        request = dict(worker="masc-workspace", operation="workspace_overview", arguments={"profile": "offline"})
+        report = json.loads(worker_output(account, "compute-operator", STATE, timeout=10,
+                                          request=json.dumps(request).encode() + b"\n"))
+        if report.get("ok") is not True or not isinstance(report["result"]["capacity"], dict):
+            raise ValueError("updated workspace service did not report capacity")
 
 
-def activate(config, before, after, account, source):
+def activate(config, before, after, account, source, *, service=None):
     # Prepare a durable rollback file while the old service is still up.
     # Restoring it by rename does not require allocating a replacement.
     backup = ROOT / "compute.previous.toml"
     write_new(backup, before, 0o644, refresh=True)
+    package = ROOT / "worker.pyz"
+    saved = ROOT / "worker.previous.pyz"
+    if service is not None:
+        write_new(saved, service[0], 0o644, refresh=True)
     drain()
     try:
-        if protected(config) != before:
+        if protected(config) != before or (service is not None and protected(package) != service[0]):
             raise ValueError("workspace settings changed during handoff")
+        if service is not None:
+            write_new(package, service[1], 0o644, refresh=True)
         write_new(config, after, 0o644, refresh=True)
         run("systemctl", "start", SERVICE.name)
         wait_ready()
-        prove_guest(account, source)
+        prove_guest(account, source, worker=service is not None)
     except Exception:
         try:
-            if protected(config) == after and protected(backup) == before:
-                backup.replace(config)
+            restore_config = protected(config) == after and protected(backup) == before
+            restore_worker = (service is not None and protected(package) == service[1]
+                              and protected(saved) == service[0])
+            if restore_config or restore_worker:
                 if service_state()[0] == "active":
                     drain()
+                # Recheck both files after waiting for any active channels.
+                if (restore_worker and service is not None and protected(package) == service[1]
+                        and protected(saved) == service[0]):
+                    saved.replace(package)
+                if restore_config and protected(config) == after and protected(backup) == before:
+                    backup.replace(config)
         finally:
             # Make a start attempt even after an I/O failure during
             # recovery. Never overwrite an intervening operator edit.
@@ -318,7 +341,7 @@ def activate(config, before, after, account, source):
         raise
 
 
-def update_shim(bundle):
+def update_shim(bundle, *, worker=False):
     key, source = identities(bundle)
     previous = bundle.read("previous").decode("ascii")
     shim = bundle.read("shim")
@@ -332,7 +355,15 @@ def update_shim(bundle):
         raise ValueError("unexpected worker owner, service or guest executable")
     config = ROOT / "compute.toml"
     before = protected(config)
-    target, after = replacement(before, previous, source)
+    target, after = replacement(before, previous, source, worker=worker)
+    service = None
+    if worker:
+        old_package = protected(ROOT / "worker.pyz")
+        candidate_package = bundle.read("worker.pyz")
+        if (sha256(old_package).hexdigest() != bundle.read("previous_worker").decode("ascii")
+                or candidate_package == old_package):
+            raise ValueError("workspace service changed before update")
+        service = old_package, candidate_package
     scope = md5(os.fsencode(STATE / "workspaces"), usedforsecurity=False).hexdigest()
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         candidate = Path(directory) / "shim"
@@ -341,7 +372,7 @@ def update_shim(bundle):
         if json.loads(guests) != [] or protected(config) != before:
             raise ValueError("workspace busy or settings changed")
         candidate.replace(target)
-        activate(config, before, after, account, source)
+        activate(config, before, after, account, source, service=service)
 
 
 def main():
@@ -352,8 +383,8 @@ def main():
     os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
     os.umask(0o022)
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as bundle:
-        if sys.argv[1:] == ["--update-shim"]:
-            update_shim(bundle)
+        if sys.argv[1:] in (["--update-shim"], ["--update-worker"]):
+            update_shim(bundle, worker=sys.argv[1] == "--update-worker")
             return
         if sys.argv[1:]:
             raise ValueError("unknown worker operation")

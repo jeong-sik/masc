@@ -59,7 +59,58 @@ def guest_row(row, managed):
             guest["users"] = number(row, "users", 0)
             if not guest["users"]:
                 guest["idle_left_sec"] = number(row, "idle_left_sec", 0)
+            if "tickets" in row:
+                tickets, last = row["tickets"], row["last_ticket"]
+                check(isinstance(tickets, list) and len(tickets) <= guest["users"])
+                check(all(re.fullmatch("[0-9a-f]{32}", value) for value in tickets))
+                check(len(set(tickets)) == len(tickets))
+                check(last is None or re.fullmatch("[0-9a-f]{32}", last))
+                guest.update(tickets=tickets, last_ticket=last)
     return guest
+
+
+def history_view(data):
+    if data is None:
+        return None
+    since = number(data, "since")
+    as_of = number(data, "as_of")
+    check(since <= as_of)
+    interrupted = None if data["interrupted"] is None else number(data, "interrupted")
+    check(interrupted is None or since <= interrupted <= as_of)
+    hours = []
+    end_hour = as_of - as_of % 3600
+    previous = end_hour - 7 * 24 * 3600
+    check(type(data["hours"]) is list)
+    for record in data["hours"]:
+        at = number(record, "at", 0)
+        check(at % 3600 == 0 and previous < at <= end_hour and at + 3600 > since)
+        counts = {key: number(record, key, 0) for key in (
+            "boots", "requests", "probes", "wait_ms", "busy_ms", "idle_ms")}
+        hours.append(dict(at=at, **counts))
+        previous = at
+    return dict(since=since, as_of=as_of, interrupted=interrupted, hours=hours)
+
+
+def scheduler_view(data, profile):
+    if data is None:
+        return None
+    capacity = data["capacity"]
+    result = {key: number(capacity, key, 0) for key in (
+        "reserved_cpus", "reserved_memory_mib", "available_cpus", "available_memory_mib",
+        "starting", "busy", "idle", "releasing", "unconfirmed", "queued_jobs", "running_jobs", "releasing_jobs")}
+    check(type(capacity["stopping"]) is bool)
+    result["stopping"] = capacity["stopping"]
+    for resource in ("cpus", "memory_mib"):
+        maximum, guest = "max_" + resource, "guest_" + resource
+        check(number(capacity, guest) <= number(capacity, maximum) <= profile[maximum])
+        check(result["available_" + resource] <= max(0, capacity[maximum] - result["reserved_" + resource]))
+        check(not capacity["stopping"] or not result["available_" + resource])
+        result[maximum], result[guest] = capacity[maximum], capacity[guest]
+    try:
+        history = history_view(data["history"])
+    except (ValueError, TypeError, KeyError):
+        history = None
+    return dict(capacity=result, history=history)
 
 
 def project(raw, *, managed):
@@ -79,6 +130,13 @@ def project(raw, *, managed):
         check(result["guest_cpus"] <= result["max_cpus"] and result["guest_memory_mib"] <= result["max_memory_mib"])
         check(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", data["shim_source"]))
         result["shim_source"] = data["shim_source"]
+        if "worker_hash" in data:
+            check(re.fullmatch("[0-9a-f]{64}", data["worker_hash"]))
+            result["worker_hash"] = data["worker_hash"]
+            try:
+                result["scheduler"] = scheduler_view(data.get("scheduler"), result)
+            except (ValueError, KeyError, TypeError):
+                result["scheduler"] = None
     if data["guests"] is None:
         return dict(**result, cpu_percent=cpu, guests=None)
     check(type(data["guests"]) is list)

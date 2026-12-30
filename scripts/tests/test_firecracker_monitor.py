@@ -167,6 +167,42 @@ class LocalInventory(unittest.TestCase):
 
 
 class Measurements(unittest.TestCase):
+    def test_managed_capacity_and_history_are_independent_of_the_vm_count_and_raw_fields(self):
+        source = "f" * 40 + "/clean"
+        limits = dict(max_cpus=3, max_memory_mib=2048, guest_cpus=1, guest_memory_mib=512)
+        capacity = dict(**limits, stopping=False, reserved_cpus=2, reserved_memory_mib=1024, starting=1,
+                        busy=1, idle=0, releasing=0, unconfirmed=0, queued_jobs=1, running_jobs=0, releasing_jobs=0,
+                        available_cpus=0, available_memory_mib=512)
+        hour = dict(at=7200, boots=2, requests=3, probes=1, wait_ms=98, busy_ms=3500, idle_ms=1100)
+        history = dict(since=7000, as_of=8000, interrupted=None, hours=[hour])
+        def project(*, duplicates=False, available=0, guests=None):
+            entries = [hour, hour] if duplicates else [{**hour, "tool": "private"}]
+            scheduler = dict(capacity={**capacity, "queued_commands": "private", "available_cpus": available},
+                             history={**history, "hours": entries})
+            worker = dict(**USAGE, **limits, shim_source=source, idle_sec=30, worker_hash="e" * 64,
+                          guests=guests, scheduler=scheduler)
+            return monitor.project(json.dumps(worker), managed=True)
+
+        self.assertEqual(project()["scheduler"], dict(capacity=capacity, history=history))
+        self.assertIsNone(project()["guests"])
+        self.assertEqual(project(duplicates=True)["scheduler"], dict(capacity=capacity, history=None))
+        inconsistent = project(available=2, guests=[GUEST])  # More than one unreserved CPU.
+        self.assertIsNone(inconsistent["scheduler"])
+        self.assertEqual(inconsistent["guests"], [GUEST])
+
+    def test_tickets_are_accepted_only_for_live_managed_leases_of_the_same_generation(self):
+        annotate = runpy.run_path(str(SCRIPTS / "workspace-usage.py"))["annotate_activity"]
+        ticket = "f" * 32
+        activity = dict(users=1, idle_for_sec=None, tickets=[ticket], last_ticket=ticket)
+        guests = [dict(GUEST)]
+        annotate(None, guests, 30, {"b" * 32: activity})
+        self.assertEqual(guests, [GUEST])
+        annotate(None, guests, 30, {"a" * 32: activity})
+        self.assertEqual(monitor.guest_row(guests[0], managed=False), GUEST)
+        self.assertEqual(monitor.guest_row(guests[0], managed=True)["tickets"], [ticket])
+        with self.assertRaises(ValueError):
+            monitor.guest_row({**guests[0], "tickets": ["unexpected"]}, managed=True)
+
     def test_no_store_initialization_from_a_read(self):
         with tempfile.TemporaryDirectory() as temp:
             with patch("pwd.getpwuid") as user:

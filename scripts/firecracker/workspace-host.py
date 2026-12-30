@@ -612,7 +612,11 @@ def sample_worker(name):
     from workspace_monitor import command, project
     raw = capture("limactl", "shell", name, "--", "sudo", "-n", "-H", "-u", "masc-pool",
                   *command("managed", "masc-pool"), data=monitor_bundle(), quiet=True, timeout=12)
-    return project(raw, managed=True)
+    usage = project(raw, managed=True)
+    if "worker_hash" in usage:
+        with ZipFile(sys.argv[0]) as files:
+            usage["worker_current"] = usage["worker_hash"] == hashlib.sha256(files.read("worker.pyz")).hexdigest()
+    return usage
 
 
 def inspect_worker(base, files, source, expected_port, *, listing=None):
@@ -666,14 +670,14 @@ def inspect_fleet(base, files, source, expected_port, request):
     from workspace_monitor import linked
     managed = request.get("managed", True)
     endpoints = [ep for ep in request.get("local", []) if ep["port"] != expected_port]
-    if not endpoints or not supports_nested() or not shutil.which("limactl"):
-        return inspect_worker(base, files, source, expected_port) if managed else dict(state="operator")
     deadline = time.monotonic() + 25
-    try:
-        listing = [json.loads(line) for line in capture("limactl", "list", "--format", "json",
-                                                       quiet=True, timeout=5).splitlines()]
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return dict(state="unavailable" if managed else "operator", reason="catalog", linked=None)
+    listing = None
+    if endpoints and supports_nested() and shutil.which("limactl"):
+        try:
+            listing = [json.loads(line) for line in capture("limactl", "list", "--format", "json",
+                                                           quiet=True, timeout=5).splitlines()]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return dict(state="unavailable" if managed else "operator", reason="catalog", linked=None)
     try:
         view = (inspect_worker(base, files, source, expected_port, listing=listing)
                 if managed else dict(state="operator"))
@@ -683,11 +687,12 @@ def inspect_fleet(base, files, source, expected_port, request):
         view = dict(state="unavailable", reason="ssh")
     except (ValueError, KeyError, TypeError):
         view = dict(state="unavailable", reason="sample")
-    view["linked"] = linked(base, endpoints, listing, view.get("name"), monitor_bundle(), deadline=deadline)
+    if listing is not None:
+        view["linked"] = linked(base, endpoints, listing, view.get("name"), monitor_bundle(), deadline=deadline)
     return view
 
 
-def update_shim(base, files, source, expected_port):
+def update_shim(base, files, source, expected_port, *, worker=False):
     """Only an existing, pinned and idle worker may change its configured guest binary."""
     require(1024 <= expected_port <= 65535, "select a managed worker before updating")
     report("identity")
@@ -695,27 +700,36 @@ def update_shim(base, files, source, expected_port):
     require(snapshot["state"] == "running" and snapshot["local_shim"], "worker or matching local shim unavailable")
     name, usage = snapshot["name"], snapshot["usage"]
     previous = usage["shim_source"]
-    require(previous != source, "worker already uses this source")
+    if worker:
+        require(usage.get("worker_current") is False, "service change unavailable, refresh and try again")
+    else:
+        require(previous != source, "worker already uses this source")
     report("idle")
     require(usage["guests"] == [], "wait for all workspace guests to finish")
     ensure_key(files.identity, new=False)
     data = io.BytesIO()
-    with ZipFile(data, "w") as payload:
+    with ZipFile(sys.argv[0]) as resources, ZipFile(data, "w") as payload:
         payload.writestr("key", public_key(files.identity))
         payload.writestr("previous", previous)
         payload.writestr("source", source)
         payload.writestr("shim", guest_shim(base, source))
-    with ZipFile(sys.argv[0]) as resources:
+        if worker:
+            payload.writestr("worker.pyz", resources.read("worker.pyz"))
+            payload.writestr("previous_worker", usage["worker_hash"])
         program = resources.read("workspace-linux.py").decode()
     report("updating")
     # A fixed transient unit serializes changes in Linux and can finish the
     # service handoff even if the Mac loses SSH after sending the payload.
     capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
             "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update", "/usr/bin/python3", "-I", "-B",
-            "-c", program, "--update-shim", data=data.getvalue(), quiet=True, timeout=240)
+            "-c", program, "--update-worker" if worker else "--update-shim",
+            data=data.getvalue(), quiet=True, timeout=240)
     verified = inspect_worker(base, files, source, expected_port)
     require(verified["state"] == "running" and verified["name"] == name
             and verified["usage"]["shim_source"] == source, "worker update unconfirmed")
+    if worker:
+        require(verified["usage"].get("worker_current") is True and verified["usage"].get("scheduler") is not None,
+                "updated workspace service did not report its scheduler")
     report("guest")
     check_guest(files, expected_port)
     return dict(name=name, port=expected_port)
@@ -734,6 +748,7 @@ def main():
     mode.add_argument("--inspect", action="store_true")
     mode.add_argument("--events", action="store_true")
     mode.add_argument("--update-shim", action="store_true")
+    mode.add_argument("--update-worker", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     base = args.base_path.resolve(strict=True)
@@ -742,12 +757,12 @@ def main():
         raw = "" if sys.stdin.isatty() else sys.stdin.read()
         print(json.dumps(inspect_fleet(base, files, args.source, args.expected_port, json.loads(raw or "{}"))))
         return
-    events = args.events or args.update_shim
+    events = args.events or args.update_shim or args.update_worker
     report("preflight")
     require(supports_nested(), "this Mac does not support nested Apple virtualization")
     require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
     require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
-    root = worker_directory(base, files, create=not (args.resume or args.update_shim))
+    root = worker_directory(base, files, create=not (args.resume or args.update_shim or args.update_worker))
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -760,9 +775,11 @@ def main():
             # on the same port must not inherit the previous confirmation.
             current = (hashlib.sha256(owned(files.state, private=True)).hexdigest()
                        if os.path.lexists(files.state) else "absent")
-            require(args.expected_record == current, "managed worker changed since review, refresh and try again")
-        if args.update_shim:
-            result = update_shim(base, files, args.source, args.expected_port)
+            if args.expected_record != current:
+                report("replaced")
+                raise Refused("managed worker changed since review, refresh and try again")
+        if args.update_shim or args.update_worker:
+            result = update_shim(base, files, args.source, args.expected_port, worker=args.update_worker)
         else:
             result = prepare(base, files, args.source, args.expected_port, args.resume)
         print(json.dumps(result))

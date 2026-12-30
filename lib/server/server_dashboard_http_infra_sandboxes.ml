@@ -285,7 +285,7 @@ let add_routes ~sw router =
            ignore (trigger_probe ~sw ~base_path : bool);
            match action with
            | Console.Verify -> ()
-           | Enable | Disable | Update_shim ->
+           | Enable | Disable | Update_shim | Update_worker ->
              Audit_log.log_action config ~agent_id:actor ~action:Audit_log.RuntimeConfigWrite
                ~details:(`Assoc
                  [ "operation", `String "workspace_pool"

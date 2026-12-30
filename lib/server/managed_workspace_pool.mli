@@ -18,6 +18,7 @@ type selection = private
   { pool : Runtime_config_text.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
   ; local_endpoints : local_endpoint list
+  ; managed_endpoint : Exec_ssh_endpoint.t option
   ; worker_record : worker_record
   }
 
@@ -53,7 +54,7 @@ val disable_current :
 (** An explicit CLI opt-out applies to the current managed endpoint under the
     lock, including a first installation completed while the CLI was waiting. *)
 
-type web_task = Check_guest | Replace_shim
+type web_task = Check_guest | Replace_shim | Replace_worker
 type helper = Prepare | Resume | Inspect | Console of web_task * worker_record
 
 val with_command :

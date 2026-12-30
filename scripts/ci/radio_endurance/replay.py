@@ -129,8 +129,24 @@ if edition:
         assert hashlib.sha256((show/"device.wav").read_bytes()).hexdigest()==monitor["sha256"]
         assert heard["sha256"]==monitor["reference"]
         data["episode"]["device"]=monitor
+story = (source/"research.json").exists()
+if story:
+    record=load("research.json")
+    plays=load("onair.json")
+    assert edition and record["title"]=="누구의 삼 분" and not record["unrelated_approvals"]
+    assert len(record["pairs"])==6 and len(plays)==len(chapters)==12
+    for i,part in enumerate(plays):
+        assert bool(part["is_panel"])==bool(i%2)
+        assert part["id"]==record["pairs"][i//2]["answer" if i%2 else "question"]
+        assert part["speaker"]==chapters[i]["speaker"] and part["title"]==chapters[i]["title"]
+        chapters[i]["role"]="손님" if part["is_panel"] else "진행"
+    data["name"]=record["title"]
+    data["research"]=record
+    copy("research.json")
+    for n in (3,6,9,12):
+        copy(f"phone-{n}.png")
 text=json.dumps(data,allow_nan=False,ensure_ascii=False,indent=2)
 (show/"cues.json").write_text(text+"\n")
-template=Path(__file__).with_name("episode.html" if edition else "feature.html" if feature else "replay.html").read_text()
+template=Path(__file__).with_name("dialogue.html" if story else "episode.html" if edition else "feature.html" if feature else "replay.html").read_text()
 (show/"index.html").write_text(template.replace("/*REPLAY_DATA*/",text.replace("<","\\u003c")))
 print(dict(when=data["recorded"],source=sha,pcm=data["pcm_sha"],video=video,chapters=[(k["from_s"],k["to_s"]) for k in chapters]))

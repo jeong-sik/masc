@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: blob:; media-src 'self' file: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>누구의 삼 분 · 방송실의 두 사람 · MASC Radio</title>
+<style>
+:root{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;
+ --ink:#faf5e9;--dim:#bebdd1;--hair:#414255;--warm:#ffcf9b;--aqua:#a2e3dc;--paper:#10111c;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box;min-width:0}
+body{margin:auto;max-width:1332px;padding:0 clamp(16px,4vw,54px) 44px;word-break:keep-all;overflow-wrap:anywhere}
+a{color:var(--aqua);text-underline-offset:4px}
+a,button{touch-action:manipulation}
+h1,h2,p,figure,dl,dd{margin:0}
+button{font:inherit;cursor:pointer;color:inherit;border:0;background:transparent}
+button:focus-visible,a:focus-visible{outline:3px solid var(--warm);outline-offset:3px}
+button:disabled{opacity:.57}
+[hidden]{display:none!important}
+.mono,time,small{font:500 .79rem/1.55 ui-monospace,"SFMono-Regular",monospace;letter-spacing:.018em;font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--hair);padding:20px 0;color:var(--dim)}
+mark{color:var(--warm);background:none;font-size:.85rem;letter-spacing:.19em;font-weight:700;display:flex;gap:12px;align-items:center}
+svg{width:37px;height:23px;stroke:currentColor;fill:none;stroke-linecap:round;stroke-width:2.35}
+.top{margin:28px 0 25px}
+h1{letter-spacing:-.065em;font:700 clamp(2.25rem,4.5vw,3.65rem)/1.25 "AppleMyungjo","Nanum Myeongjo","Noto Serif CJK KR",serif}
+p{color:var(--dim);font-size:.96rem}
+.top p{margin-top:9px}
+.switch{background:#202133;padding:4px;display:flex;border-radius:9px}
+.switch button{border-radius:6px;padding:9px 17px;font-size:.92rem;min-height:44px;color:var(--dim);font-weight:600}
+.switch button[aria-pressed=true]{color:#1f1920;background:var(--warm)}
+article{display:grid;gap:clamp(18px,2.65vw,36px);grid-template-columns:1.85fr 1fr;align-items:start}
+video,#still{width:100%;background:#070811;display:block;aspect-ratio:16/9;object-fit:contain;border-radius:10px}
+#still{position:relative}
+#still img{display:block;width:100%;border-radius:10px}
+#still span{position:absolute;right:3%;top:6%;background:#0d1026ed;padding:5px 10px;font-size:.75rem;letter-spacing:.04em;border-radius:6px}
+audio{width:100%;margin-top:8px}
+figcaption{margin-top:17px;display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:baseline}
+#person{color:var(--warm);font-weight:700}
+#words{color:var(--ink);font-size:clamp(1.02rem,1.5vw,1.17rem);line-height:1.77;min-height:3.54em;letter-spacing:-.013em}
+#alert{color:var(--warm);margin-top:10px}
+nav .row{margin-bottom:8px}
+h2{font-weight:660;letter-spacing:-.022em;font-size:1rem}
+time,small{color:var(--dim)}
+#steps{display:grid}
+.step{display:grid;grid-template-columns:25% 1fr auto;gap:clamp(8px,1vw,15px);align-items:center;text-align:left;
+ padding:13px 0;border-top:1px solid var(--hair);position:relative}
+.step:last-child{border-bottom:1px solid var(--hair)}
+.step img{display:block;width:100%;border-radius:4px;aspect-ratio:16/9;background:#1c1f32}
+.step[aria-current=true] img{outline:2px solid var(--warm);outline-offset:2px}
+.step b{display:block;font-size:.98rem;line-height:1.38;font-weight:640;letter-spacing:-.03em}
+.step span span{display:block;color:var(--dim);font-size:.8rem;margin-top:3px}
+.step[aria-current=true] b,.step[aria-current=true] time,.step:hover b{color:var(--warm)}
+nav p{margin-top:12px;font-size:.84rem}
+section{border-block:1px solid var(--hair);margin-top:30px;padding:21px 0}
+section p{font-size:.85rem;margin-top:13px}
+dt{font-size:.79rem;color:var(--dim);margin-bottom:2px}
+dd{font:600 clamp(1rem,1.9vw,1.26rem)/1.5 ui-monospace,"SFMono-Regular",monospace;letter-spacing:-.035em;color:var(--aqua)}
+dl{display:grid;grid-template-columns:repeat(5,1fr);gap:12px 18px}
+footer{padding-top:17px}
+footer div{display:flex;gap:4px 21px;flex-wrap:wrap;align-items:center}
+footer a{padding:9px 0;font-size:.9rem}
+footer p{font-size:.84rem;line-height:1.8;margin-top:6px}
+details{margin-top:10px;color:var(--dim);font-size:.9rem}
+summary{cursor:pointer;color:var(--ink);padding:8px 0}
+li{padding:5px 0}
+@media(max-width:970px){article{grid-template-columns:1fr}#steps{grid-template-columns:1fr 1fr;column-gap:24px}.step:nth-last-child(2){border-bottom:1px solid var(--hair)}dl{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:650px){#steps{grid-template-columns:1fr}.step:nth-last-child(2){border-bottom:0}dl{grid-template-columns:1fr 1fr}.top{margin:20px 0 16px}.switch{width:100%}.switch button{flex:1;padding:8px}header{padding:14px 0;gap:6px!important}.step{padding:12px 0;gap:14px}article{gap:14px}#words{min-height:5.3em}p{font-size:.9rem}figcaption{margin-top:11px;gap:10px}section{margin-top:22px}}
+#route{font-size:.85rem;margin:17px 0;color:var(--aqua)}
+@media(min-width:971px){#steps{max-height:clamp(435px,46vw,610px);overflow:auto;padding:3px 15px 4px 4px;scrollbar-color:#666880 transparent}}
+@media(max-width:970px){#steps{max-height:370px;overflow:auto;padding:3px 6px 4px 4px}}
+@media(max-width:420px){.switch button{padding:9px 3px;font-size:.83rem}.switch button:first-child{flex:1.55}}
+.listen-again{display:flex;align-items:center;gap:14px;margin-top:18px;padding:14px 16px;background:#1b1d2e;border:1px solid var(--hair);border-radius:10px}
+.listen-again button{color:#10111c;background:var(--aqua);min-height:46px;border-radius:7px;padding:9px 15px;font-weight:700}
+.listen-again button:hover{background:#daf9f1}
+#strip{flex:1;min-width:95px;position:relative}
+#strip svg{width:100%;height:54px;stroke-width:1;stroke:var(--dim);display:block}
+#rest{position:absolute;inset-block:0;background:#ffcf9b24;border-inline:1px solid #ffcf9baf}
+#cursor{position:absolute;height:100%;width:2px;background:white;top:0;box-shadow:0 0 3px #10111c}
+#rest-length{color:var(--warm);font-weight:700;display:block}
+#rest-time{font-size:.78rem;color:var(--dim);display:block}
+#rest-note{font-size:.85rem;line-height:1.65;margin-top:9px}
+#route{margin-top:9px}
+#angles h2{font-weight:600;letter-spacing:-.04em;font-size:1.28rem}
+#angles h2 span{color:var(--warm)}
+#angles .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
+.pair figure img{width:100%;aspect-ratio:16/9;display:block;border-radius:9px;background:#090a10}
+.pair figcaption{display:block;margin:7px 0;color:var(--dim);font-size:.9rem}
+#angles p{font-size:.9rem}
+#angles a{display:inline-block;padding:12px 0 4px;font-weight:600}
+@media(max-width:650px){#angles .pair{grid-template-columns:1fr;gap:12px}.listen-again{flex-wrap:wrap;gap:8px;padding:11px}
+#strip{flex-basis:100%;order:3}.listen-again button{margin-left:auto;font-size:.9rem}}
+
+#story{border-bottom:0;margin-bottom:-25px}
+#story h2{font-size:1.05rem;color:var(--aqua)}
+#origin{color:var(--warm);font-size:.92rem}
+#story #fact{font:500 1.06rem/1.75 "AppleMyungjo","Noto Serif CJK KR",serif;color:var(--ink);margin:12px 0}
+#story p{max-width:84ch;line-height:1.75}.phones{font-size:.88rem;color:var(--dim)}
+.step[data-role="손님"] span span,#person[data-role="손님"]{color:var(--aqua)}
+</style>
+<header class="row">
+ <mark><svg viewBox="0 0 38 23" aria-hidden="true"><path d="M2 10v3m5-6v9m5-14v19m5-13v7m5-11v15m5-13v11m5-9v7m5-5v3"/></svg>MASC RADIO</mark>
+ <time id="date"></time>
+</header>
+<main>
+ <div class="row top">
+  <div><h1>누구의 삼 분</h1><p>방송실의 두 사람　/　출근 시간보다 삼 분 일찍 도착하면, 그 삼 분은 누구 거예요?</p></div>
+  <div class="switch" role="group" aria-label="수신 파일 선택">
+   <button id="av" aria-pressed="true">HLS 영상</button>
+   <button id="show-srt" aria-pressed="false">SRT</button>
+   <button id="show-rtmp" aria-pressed="false">RTMP</button>
+   <button id="sound" aria-pressed="false">소리만</button>
+  </div>
+ </div>
+ <article>
+  <figure>
+   <video id="tv" src="recording/tv.mp4" controls playsinline preload="metadata" poster="received-0.png" aria-label="방송실의 두 사람 수신 영상"></video>
+   <video hidden id="srt" src="recording/srt.mp4" controls playsinline preload="metadata" poster="received-0.png" aria-label="SRT 수신 영상"></video>
+   <video hidden id="rtmp" src="recording/rtmp.mp4" controls playsinline preload="metadata" poster="received-0.png" aria-label="RTMP 수신 영상"></video>
+   <div id="still" hidden><img alt="" src="received-0.png"><span>오디오 전용 · 수신 영상 갈무리</span></div>
+   <audio hidden id="radio" src="recording/radio.m4a" controls preload="metadata" aria-label="방송실의 두 사람 소리 전용 수신본"></audio>
+   <figcaption><span id="person"></span><p id="words"></p></figcaption>
+   <div class="listen-again">
+    <div><span id="rest-length"></span><span id="rest-time" class="mono"></span></div>
+    <div id="strip"><div id="rest"></div><svg aria-hidden="true" preserveAspectRatio="none"><path/></svg><span id="cursor" hidden></span></div>
+    <button id="listen-pause">쉼 전후 듣기</button>
+   </div>
+   <p id="rest-note"></p>
+   <p id="route" aria-live="polite"></p>
+   <p hidden id="alert" role="status"></p>
+  </figure>
+  <nav aria-label="발화별 재생">
+   <div class="row"><h2>대사별로 듣기</h2><small id="count"></small></div>
+   <div id="steps"></div>
+   <p>장면을 누르면 해당 대사부터 재생합니다. 목소리는 한국어 합성 음성입니다.</p>
+  </nav>
+ </article>
+ <section id="story" aria-labelledby="story-head">
+   <h2 id="story-head">취재 수첩　<span id="origin"></span></h2>
+   <p id="fact"></p>
+   <p>이 대담은 2007년 4월 8일자 워싱턴포스트 매거진에 실린 진 와인가튼의
+    <a href="https://www.pulitzer.org/winners/gene-weingarten" target="_blank" rel="noreferrer">〈Pearls Before Breakfast〉 원문</a>을 읽고 쓴 리허설입니다.
+    아래 기록은 시험 방송에서 얻었습니다. 당시 현장음과 연주는 들어 있지 않습니다.</p>
+ </section>
+ <section id="angles">
+  <h2>같은 대담을 두 화면에서　<span id="topic"></span></h2>
+  <p>장면을 선택하면 아래 갈무리도 바뀝니다. 같은 발언 중 서로 다른 시점에 받은 화면입니다.</p>
+  <div class="pair">
+   <figure><img id="desk-shot" src="received-0.png" alt="송출본의 현재 장면"><figcaption>제작 콘솔에서 장면 전환 · HLS 영상</figcaption></figure>
+   <figure><img id="phone-shot" src="listener-1.png" alt="같은 발언의 모바일 수신 화면"><figcaption>공개 수신기에서 자동으로 그린 장면 · 390px 화면</figcaption></figure>
+  </div>
+  <div class="phones">전체 수신 화면 보기　<a href="phone-3.png">세 번째</a>　<a href="phone-6.png">여섯 번째</a>　<a href="phone-9.png">아홉 번째</a>　<a href="phone-12.png">마지막</a></div>
+  <p id="listener-note"></p><a href="listener.wav">브라우저 출력 녹음 ↗</a>
+  <div id="device" hidden><p id="device-note"></p>
+   <a href="device.wav">가상 출력 장치 녹음 ↗</a>　<a href="output-comparison.json">구간별 수치 ↗</a>
+  </div>
+ </section>
+ <section aria-label="녹화 검측값">
+  <dl id="meters"></dl>
+  <p id="measured"></p>
+ </section>
+</main>
+<footer>
+ <div>
+  <a href="recording/tv.mp4" download>HLS MP4</a>
+  <a href="recording/srt.mp4" download>SRT MP4</a>
+  <a href="recording/rtmp.mp4" download>RTMP MP4</a>
+  <a href="recording/radio.m4a" download>소리 M4A</a>
+  <a href="episode.ko.mp4" download>한국어 자막 포함 MP4</a>
+  <a href="episode.ko.vtt" download>한국어 자막 VTT</a>
+  <a href="recording/capture.json" download>녹화 당시의 입력 기록</a>
+  <a href="listening.json">모바일 수신 측정</a>
+  <a href="recording/index.html">구간별 측정</a>
+  <a href="received.json">파형 대조</a>
+  <a href="streams.json">네 경로 대조</a>
+  <a href="cues.json">재생 위치와 파일 해시</a>
+  <a id="proof">실험 기록 ↗</a>
+ </div>
+ <p>한 기기에 만든 시험 방송국에서 영상 세 경로와 라디오 한 경로를 동시에 녹화했습니다. 재생 위치를 유지하면서 수신본을 바꿀 수 있습니다. 진행자 유진과 손님 지호는 가상의 인물입니다. 여섯 차례 초대와 여섯 번의 답변을 각각의 권한으로 등록했습니다.
+ 자막과 장면 이동은 수신 음성의 발화 구간을 따릅니다. 실제 운영 방송의 녹화본이나 청취자 규모를 나타내지 않습니다.</p>
+ <p><a href="research.json">취재 근거와 초대 내역</a> · <a href="onair.json">화자별 송출 순서</a> · <a href="mobile.json">브라우저 표시 기록</a></p>
+ <details><summary>대본과 측정 방법</summary><ol id="script"></ol>
+  <p>방송국의 Supertonic 3 합성 음성 F2와 M2를 사용했습니다. 신호가 있는 대사별 시작과 끝은 수신한 48 kHz PCM을 10 ms씩 나눠 양 채널 절댓값 평균이 33 이상인 첫 구간과 마지막 구간에서 정했습니다. 자막 포함 MP4의 대사 자막은 모노로 합친 수신 음성이 절댓값 100을 넘은 첫 표본부터 끝 표본까지 표시합니다. 의도한 쉼도 표시합니다. 음량과 트루 피크는 영상 파일의 오디오 트랙에서 측정했습니다.</p>
+  <p><a href="model.txt">합성 모델 버전</a> · <a href="source.txt">방송국과 실험 소스 버전</a> · <a href="takes.json">콘솔 장면 기록</a> · <a href="script.json">합성 입력</a></p>
+ </details>
+</footer>
+<script type="application/json" id="replay">/*REPLAY_DATA*/</script>
+<script>
+const id=name=>document.getElementById(name);
+const data=JSON.parse(id("replay").textContent);
+const {chapters,video,media}=data, tv=id("tv"), radio=id("radio");
+const num=value=>value.toLocaleString("en-US");
+const clock=t=>[Math.floor(t/60),Math.floor(t%60)].map(v=>String(v).padStart(2,"0")).join(":");
+const append=(parent,tag,label)=>{
+  const n=document.createElement(tag);
+  if(label!=null)n.textContent=label;
+  parent.appendChild(n);
+  return n;
+};
+const srt=id("srt"), rtmp=id("rtmp"), mediaByButton=new Map([["av",tv],["show-srt",srt],["show-rtmp",rtmp],["sound",radio]]);
+const routeName={tv:"HLS 영상",radio:"HLS 오디오",srt:"SRT 영상",rtmp:"RTMP 영상"};
+let player=tv;
+function describe(){
+  id("route").textContent="재생 파일　/　"+routeName[player.id]+"　·　"+clock(Number(video.duration))+"　·　합성 음성";
+}
+describe();
+id("date").textContent="시험 방송 · "+data.recorded;
+id("count").textContent=chapters.length+"   /   "+clock(Number(video.duration));
+id("proof").href="https://github.com/jeong-sik/masc/actions/runs/"+data.run;
+const audio=data.radio.streams[0];
+for(const pair of [["영상",video.width+" × "+video.height],["수신 프레임",num(Number(video.nb_read_frames))+"장"],
+ ["오디오",Number(audio.sample_rate)/1000+" kHz · "+audio.channels+" ch"],["통합 음량",media.integrated_lufs+" LUFS"],["트루 피크",media.true_peak_dbtp+" dBTP"]]){
+  const block=append(id("meters"),"div");
+  append(block,"dt",pair[0]);
+  append(block,"dd",pair[1]);
+}
+id("measured").textContent="네 경로에서 디코딩한 PCM 값이 각각 "+num(data.pcm)+"개 모두 일치했습니다. HLS 영상에서 검은 화면 "
+  +media.intervals_s.black.length+"건, 화면 정지 "+media.intervals_s.freeze.length+"건을 검출했습니다. 판정 기준은 구간별 측정에서 확인할 수 있습니다.";
+const tracks=new Map();
+for(const view of [tv,srt,rtmp]){
+  if(typeof VTTCue==="function"&&view.addTextTrack){
+    const track=view.addTextTrack("captions","한국어","ko");
+    track.mode="hidden";
+    tracks.set(view,track);
+  }
+}
+const sample=data.episode, [start,end]=sample.pause;
+const showRest="두 사람이 잠시 쉬어 갑니다.";
+id("rest-length").textContent="쉼 "+(end-start).toFixed(3)+"초";
+id("rest-time").textContent=start.toFixed(2)+"–"+end.toFixed(2)+" s";
+const states={air:"승인한 파일 안의 무음",ended:"파일 끝",cut:"편성 전환",unreadable:"녹음 읽기 실패",unapproved:"승인 없음",slate:"시험 화면",none:"재생할 파일 없음"};
+const values=new Map()
+for(const item of sample.aligned)values.set(item.state,(values.get(item.state)||0)+(item.to_sample-item.from_sample))
+id("rest-note").textContent="영상에서 받은 소리를 10ms마다 측정했습니다. 색을 칠한 부분은 −60 dB 이하로 감지된 무음입니다. 겹친 입력 기록은 "
+  +[...values.entries()].map(([k,n])=>states[k]+" "+(n/48000).toFixed(3)+"초").join(", ")+"입니다.";
+id("listener-note").textContent="모바일 브라우저에서 대사 "+sample.count+"개의 제목과 발언자를 확인했습니다. 아래 WAV는 공개 수신기 오디오 출력단 한 채널의 별도 기록입니다. "+(sample.rate/1000)+" kHz, "+num(sample.samples)+"개 표본이며 방송 전후의 준비 시간도 들어 있습니다. 첫 음성이 시작한 뒤 오디오 처리 중에 감지한 표본 간격 오류는 "+sample.gaps.length+"건입니다."
+  +(sample.startup?" 시작 전에는 "+sample.startup+"개 표본이 수집되지 않았습니다.":"");
+if(sample.device){
+  const d=sample.device;
+  id("device").hidden=false;
+  id("device-note").textContent="같은 청취기의 소리를 가상 출력 장치에서도 따로 받았습니다. 목소리가 있는 0.5초 구간마다 가장 에너지가 높은 0.2초를 찾아 두 녹음의 파형을 비교했습니다. "
+     +d.count+"개 중 "+d.scores_above_094+"개 구간에서 상관계수가 0.94를 넘었습니다. 기기의 실제 스피커는 측정하지 않았습니다.";
+}
+const strip=id("strip").querySelector("svg"), wave=sample.waveform, high=Math.max(...wave);
+strip.setAttribute("viewBox","0 -50 "+wave.length+" 100");
+strip.querySelector("path").setAttribute("d",wave.map((peak,i)=>{
+  const y=Math.max(.6,Math.sqrt(peak/high)*46);
+  return "M"+i+" "+(-y).toFixed(2)+"V"+y.toFixed(2);
+}).join(""));
+function portion(t){return 100*(t-sample.start)/(sample.end-sample.start)}
+id("rest").style.left=portion(start)+"%";id("rest").style.right=(100-portion(end))+"%";
+id("listen-pause").onclick=()=>{player.currentTime=sample.start;caption();play()};
+for(const track of tracks.values())track.addCue(new VTTCue(start,end,showRest));
+let active=-1,resting=false;
+function caption(){
+  const at=player.currentTime;
+  let selected=0;
+  for(let i=1;i<chapters.length;i++)if(at>=chapters[i].from_s-.16)selected=i;
+  id("cursor").hidden=at<sample.start||at>=sample.end;
+  if(!id("cursor").hidden)id("cursor").style.left=portion(at)+"%";
+  const gap=at>=start&&at<end;
+  if(active===selected&&resting===gap)return;
+  active=selected;
+  resting=gap;
+  const item=chapters[active];
+  id("person").textContent=gap?"쉼":item.speaker;
+  id("words").textContent=gap?showRest:item.text;
+  id("topic").textContent=item.title;
+  id("person").dataset.role=item.role;
+  const origin=gap?["연출","1분이 얼마나 긴지 이야기하다 두 사람이 잠시 말을 멈춥니다. 이 쉼은 대본에 있습니다."]:
+    active<2?["창작 대화","유진과 지호가 출근 얘기를 나눕니다. 두 사람의 경험과 농담은 방송을 위해 썼습니다."]:
+    active<5?["기사와 감상","2007년 1월 12일, 워싱턴 지하철 랑팡 플라자역. 조슈아 벨이 연주한 43분 동안 1,097명이 지나갔습니다. 기자는 1분 이상 멈춘 사람 일곱 명을 셌습니다. 지호의 반응은 지호 자신의 해석입니다."]:
+    active===5?["창작 대화","시계를 본 지호의 말은 진행자가 제안한 쉼에 대한 즉석 반응으로 썼습니다."]:
+    active<9?["기사에 나온 사람","존 데이비드 모텐슨은 발길을 돌려 휴대전화로 시각을 확인했습니다. 출근 시각보다 3분 일찍 도착해 벽에 기댄 채 그 시간을 연주를 듣는 데 썼습니다."]:
+    active<11?["기사에 나온 사람","조지 틴들리는 이미 카페에서 일하고 있었습니다. 가게 경계 안에 발끝을 두고 몸을 기울여 연주를 지켜봤다고 기사는 전합니다."]:
+    ["창작 대화","발끝만 근무 중이라는 말과 가방을 먼저 출근시키겠다는 농담은 이 대담에서 지호가 한 말입니다. 기사 속 두 사람이 직접 한 말은 싣지 않았습니다."];
+  id("origin").textContent=origin[0];id("fact").textContent=origin[1];
+  id("story").dataset.turn=String(active+1);
+  id("desk-shot").src=item.image;
+  id("phone-shot").src=item.listener;
+  id("still").firstElementChild.src=item.image;
+  buttons.forEach((x,i)=>x.setAttribute("aria-current",String(i===active)));
+}
+function note(text){
+  id("alert").hidden=!text;
+  id("alert").textContent=text;
+}
+function play(){
+  const started=player;
+  note("");
+  started.play().catch(error=>{
+    if(started===player&&error.name!=="AbortError")note("재생 버튼을 누르거나 아래 파일을 직접 열어 주세요.");
+  });
+}
+const buttons=chapters.map((line,i)=>{
+  const b=append(id("steps"),"button");
+  b.className="step"; b.dataset.role=line.role;
+  const image=append(b,"img");
+  image.alt="";
+  image.src=line.image;
+  const content=append(b,"span");
+  append(content,"b",line.title);
+  append(content,"span",line.speaker+" · "+line.role);
+  append(b,"time",clock(line.from_s));
+  b.addEventListener("click",()=>{
+    player.currentTime=Math.max(0,line.from_s-.12);
+    caption();
+    play();
+  });
+  append(id("script"),"li",line.speaker+"　"+line.text);
+  for(const track of tracks.values())track.addCue(new VTTCue(line.from_s,line.to_s,line.speaker+"  "+line.text));
+  return b;
+});
+function select(next){
+  if(next===player)return;
+  const previous=player, resume=!previous.paused, at=previous.currentTime;
+  previous.pause();
+  player=next;
+  previous.hidden=true;
+  player.hidden=false;
+  id("still").hidden=player!==radio;
+  for(const [key,medium] of mediaByButton)id(key).setAttribute("aria-pressed",String(player===medium));
+  if(tracks.has(previous)){
+    const mode=tracks.get(previous).mode;
+    for(const [medium,track] of tracks)if(medium!==previous)track.mode=mode;
+  }
+  describe();
+  player.muted=previous.muted;
+  player.volume=previous.volume;
+  player.playbackRate=previous.playbackRate;
+  player.currentTime=at;
+  caption();
+  if(resume)play();
+}
+for(const p of mediaByButton.values()){
+  p.volume=.72;
+  p.addEventListener("play",()=>{
+    if(p!==player)p.pause();
+    else note("");
+  });
+  for(const event of ["timeupdate","seeking","loadedmetadata"])p.addEventListener(event,caption);
+  p.addEventListener("error",()=>{if(p===player)note("이 브라우저에서 열 수 없는 파일은 아래 링크를 이용해 주세요.");});
+}
+for(const [key,medium] of mediaByButton)id(key).onclick=()=>select(medium);
+caption();
+</script>
+</html>

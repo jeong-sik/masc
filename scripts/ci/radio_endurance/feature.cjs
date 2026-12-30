@@ -64,6 +64,19 @@ async function exercise(browser,name,width,height){
         assert(shots.every(a=>a[1]>0&&a[2]>0))
         point.shots=shots
       }
+      if(info.research){
+        point.source=await page.evaluate(()=>({
+          number:Number(document.querySelector("#story").dataset.turn),
+          note:document.querySelector("#fact").textContent,
+          speaker:document.querySelector("#person").textContent,
+          role:document.querySelector("#person").dataset.role,
+          url:document.querySelector("#story a").getAttribute("href")
+        }));
+        assert.equal(point.source.number,i+1);
+        assert.equal(point.source.speaker,cue.speaker);
+        assert.equal(point.source.role,i%2?"손님":"진행");
+        assert(point.source.note.length>24 && point.source.url===info.research.facts[0].url);
+      }
       row.jumps.push(point);
       if(i===1){
         await image("rain");

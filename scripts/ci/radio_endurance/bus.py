@@ -43,14 +43,21 @@ def render(who,words,dest):
         n,m=max(0,start-before),min(len(xs),end+after)
         assert all(abs(sample)<33 for sample in xs[:n]+xs[m:])
         voiced=bytes(2*(before-start+n))+xs[n:m].tobytes()+bytes(2*(after-m+end))
+        raw_samples=len(voiced)//2
+        # The station reserves at least one second per voice. Let a quick
+        # reaction breathe through that cut instead of lengthening speech.
+        room=max(0,48000-raw_samples)
+        print("spoken",dest.name,style,"original samples",raw_samples,"padding",room,flush=True)
+        voiced+=bytes(2*room)
         media("-f","s16le","-ar","48000","-ac","1","-i","pipe:0","-c:a","libmp3lame","-b:a","160k",str(dest),source=voiced)
     else:
         raise ValueError(tag)
     dest.chmod(0o600)
     samples=array("h",read_pcm(dest))
     peak=max(map(abs,samples))
-    assert len(samples)>48000 and peak>256 and peak<32767
-    return dict(samples=len(samples),peak_dbfs=round(20*math.log10(peak/32768),2),
+    print('decoded',len(samples),'peak',peak,flush=True)
+    assert len(samples)==raw_samples+room and len(samples)>=48000 and 256<peak<32767
+    return dict(samples=len(samples),unadjusted_samples=raw_samples,trailing_silence_added=room,peak_dbfs=round(20*math.log10(peak/32768),2),
                 sha256=hashlib.sha256(dest.read_bytes()).hexdigest(),voice=who,style=style,text=words,tts_input=said)
 def stamp(sec):
     ms=round(sec*1000)

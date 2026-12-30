@@ -77,6 +77,9 @@ def operator_dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], reque
         raise Refusal("compute operator requested a different worker")
     args = call["arguments"]
     match call["operation"]:
+        case "workspace_overview":
+            fields(args, {"profile"})
+            return jobs.workspace_overview(label(args["profile"], "workspace profile"))
         case "workspace_activity":
             fields(args, set())
             return jobs.workspaces.activity()

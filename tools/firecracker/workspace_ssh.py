@@ -10,9 +10,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import suppress
 from enum import Enum
+import json
 import logging
 import os
 from pathlib import Path
+import re
 import socket
 import socketserver
 import struct
@@ -28,13 +30,28 @@ from compute_guest import (
 from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
 from fc_runtime import inspect_guests
-from fc_store import directory
+from fc_store import decode, directory
 
 
 class Command(Enum):
     OPEN = "masc-exec-shim --probe && exec cat"
     PROBE = "echo ready && exec masc-exec-shim --probe"
     RUN = "echo ready && exec masc-exec-shim"
+
+
+_TICKET = re.compile(r"[a-f0-9]{32}")
+TICKET_CAPABILITY = "masc-workspace-ticket-v1"
+
+
+def channel_fields(words: list[str]) -> tuple[str, Command, str | None]:
+    """The optional correlation ID is inert, never an owner, argument or credential."""
+    match words:
+        case [owner, action] if action in ("open", "probe", "run"):
+            return workspace_name(owner), Command[action.upper()], None
+        case [owner, "run", ticket] if _TICKET.fullmatch(ticket):
+            return workspace_name(owner), Command.RUN, ticket
+        case _:
+            raise Refusal("expected one MASC workspace pool channel")
 
 
 def workspace_name(name: str) -> str:
@@ -120,39 +137,45 @@ class Request(socketserver.StreamRequestHandler):
             self.detach()
             raise Refusal("workspace client disconnected before handoff") from error
 
-    def serve_channel(self, server: Server, owner: str, spec: Workspace, started: float):
+    def serve_channel(self, server: Server, owner: str, spec: Workspace, started: float,
+                      command: Command, ticket: str | None):
         with server.jobs.workspaces.lease(owner, spec, server.jobs, server.backend) as guest:
             with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant, starting=False)
-            logging.info("Workspace %s generation %s channel ready in %.3fs",
-                         owner, guest["generation"], time.monotonic() - started)
-            try:
-                # The forced command closes its control socket after the
-                # guest channel, including on cancellation or process death.
-                self.connection.settimeout(None)
-                self.rfile.read(1)
-            finally:
-                self.detach()
+            delay = time.monotonic() - started
+            logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)
+            with server.jobs.workspaces.granted(owner, delay=delay, probe=command != Command.RUN, ticket=ticket):
+                try:
+                    # The forced command closes its control socket after the
+                    # guest channel, including on cancellation or process death.
+                    self.connection.settimeout(None)
+                    self.rfile.read(1)
+                finally:
+                    self.detach()
 
     def handle(self):
         server = cast(Server, self.server)
         try:
             self.connection.settimeout(10)
-            line = self.rfile.readline(130)
+            # owner (128), verb, optional hex ticket and delimiters
+            line = self.rfile.readline(168)
             if not line.endswith(b"\n"):
                 raise Refusal("missing workspace name")
-            owner = workspace_name(line[:-1].decode("ascii"))
+            words = line[:-1].decode("ascii").split(" ")
+            owner, command, ticket = channel_fields(words)
+            if ticket is not None and not isinstance(server.specs, Workspace):
+                raise Refusal("unexpected request ID on a fixed-key channel")
             spec = server.specs if isinstance(server.specs, Workspace) else server.specs.get(owner)
             if spec is None:
                 raise Refusal("workspace is not configured")
 
             started = time.monotonic()
             try:
-                self.serve_channel(server, owner, spec, started)
+                self.serve_channel(server, owner, spec, started, command, ticket)
             except GuestUnavailable:
                 # Only the pre-handoff handshake can take this path. The
                 # forced command has no descriptor and has sent no input.
                 logging.warning("Workspace %s was unreachable before handoff, requesting a fresh guest", owner)
-                self.serve_channel(server, owner, spec, started)
+                self.serve_channel(server, owner, spec, started, command, ticket)
         except (OSError, ValueError, GuestTransportError) as error:
             logging.warning("Workspace request failed: %s", error)
 
@@ -173,7 +196,7 @@ def copy_input(guest: socket.socket):
             pass  # The output reader already closed the connection.
 
 
-def relay(guest: socket.socket, command: Command) -> int:
+def relay(guest: socket.socket, command: Command, *, pool: bool = False) -> int:
     if command != Command.OPEN:
         sys.stdout.buffer.write(b"ready\n")
         sys.stdout.buffer.flush()
@@ -184,6 +207,9 @@ def relay(guest: socket.socket, command: Command) -> int:
         Thread(target=copy_input, args=(guest,), daemon=True).start()
     else:
         guest.sendall(b"P")
+    # Advertise the pool transport only on the two bounded shim probes.
+    # A RUN remains a byte stream and its stdin never contains a ticket.
+    probe = bytearray() if pool and command != Command.RUN else None
     with guest.makefile("rb") as incoming:
         while True:
             kind, data = chunk(incoming)
@@ -193,9 +219,25 @@ def relay(guest: socket.socket, command: Command) -> int:
                 code = int.from_bytes(data[1:], "big")
                 if code > 255:
                     raise GuestTransportError("invalid workspace exit code")
+                if probe is not None:
+                    if code == 0:
+                        answer = decode(probe.decode("utf-8"))
+                        caps = answer.get("capabilities")
+                        if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
+                            raise GuestTransportError("invalid workspace probe")
+                        advertised = {**answer, "capabilities": [*caps, TICKET_CAPABILITY]}
+                        sys.stdout.buffer.write(json.dumps(advertised, separators=(",", ":")).encode() + b"\n")
+                    else:
+                        sys.stdout.buffer.write(probe)
+                    sys.stdout.buffer.flush()
                 return code
             if kind not in (2, 3):
                 raise GuestTransportError("invalid workspace relay output")
+            if kind == 2 and probe is not None:
+                if len(probe) + len(data) > 65536:
+                    raise GuestTransportError("oversized workspace probe")
+                probe.extend(data)
+                continue
             target = sys.stdout.buffer if kind == 2 else sys.stderr.buffer
             target.write(data)
             target.flush()
@@ -213,18 +255,22 @@ def forward_pool(state: Path) -> int:
     # Only the MASC server holds this key. The original command is data,
     # never shell input. A fixed-owner key cannot select this socket.
     match os.environ.get("SSH_ORIGINAL_COMMAND", "").split(" "):
-        case ["masc-workspace", owner, action] if action in ("open", "probe", "run"):
-            return connect(state, "pool.sock", workspace_name(owner), Command[action.upper()])
+        case ["masc-workspace", *words]:
+            owner, command, ticket = channel_fields(words)
+            return connect(state, "pool.sock", owner, command, ticket=ticket)
         case _:
             raise Refusal("expected one MASC workspace pool channel")
 
 
-def connect(state: Path, channel: str, keeper: str, command: Command) -> int:
+def connect(state: Path, channel: str, keeper: str, command: Command, *, ticket: str | None = None) -> int:
     if not state.is_absolute():
         raise Refusal("workspace state needs an absolute path")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
         supervisor.connect(str(directory(state) / channel))
-        supervisor.sendall(keeper.encode("ascii") + b"\n")
+        fields = [keeper, command.name.lower()]
+        if ticket is not None:
+            fields.append(ticket)
+        supervisor.sendall((" ".join(fields) + "\n").encode("ascii"))
         result, fds, _, _ = socket.recv_fds(supervisor, 1, 1)
         if result != b"+" or len(fds) != 1:
             for fd in fds:
@@ -232,7 +278,7 @@ def connect(state: Path, channel: str, keeper: str, command: Command) -> int:
             raise Refusal("workspace unavailable before request, check the worker log and capacity")
         with socket.socket(fileno=fds[0]) as guest:
             try:
-                code = relay(guest, command)
+                code = relay(guest, command, pool=channel == "pool.sock")
             except GuestTransportError as error:
                 raise Refusal("workspace response interrupted, check the outcome before retrying") from error
     if command == Command.OPEN and code == 0:

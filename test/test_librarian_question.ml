@@ -659,7 +659,7 @@ let a_turn_whose_save_failed_is_shown () =
 (* §5.6: past a history clear the units are of another conversation than the
    working state the tail holds, so the question shows none of it. *)
 let a_cleared_conversation_is_not_shown () =
-  let working_state_line conversation =
+  let working_state_line ?(from = from) conversation =
     match
       Question.make ~lane ~from ~shows:(With_memory (memory (facts ())))
         ~reach:{ reach with conversation } ~trace:"trace-1"
@@ -670,6 +670,13 @@ let a_cleared_conversation_is_not_shown () =
     | Nothing_readable _ -> fail "the units hold items"
   in
   let held = {|working_state: "triage the release blockers"|} in
+  let cleared =
+    match from with
+    | Committed c -> Log.Committed { c with working_state = Some "" }
+    | Started _ -> fail "fixture needs a commit"
+  in
+  check string "a cleared summary is absent just as after reset"
+    (working_state_line Starts_over) (working_state_line ~from:cleared Goes_on);
   check string "the same conversation" held (working_state_line Goes_on);
   check string "after a clear" "working_state: null" (working_state_line Starts_over);
   check string "up to a clear" held (working_state_line Ended)

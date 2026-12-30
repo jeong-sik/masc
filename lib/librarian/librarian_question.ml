@@ -132,7 +132,7 @@ let fact_json names index (fact : Types.fact) =
 
 let working_state : Librarian_log.line -> string option = function
   | Started _ -> None
-  | Committed commit -> commit.working_state
+  | Committed commit -> Librarian_log.stated_working_state commit.working_state
 ;;
 
 (* {1 Units} *)

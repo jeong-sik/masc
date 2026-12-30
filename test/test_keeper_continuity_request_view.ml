@@ -75,10 +75,8 @@ let without_working_state messages =
      check bool "derived context is User, not System authority" true (m.role = T.User);
      check bool "working state is pinned, outside atom numbering" true
        (match Window.annotate [m] with [_, Window.Pinned], 0 -> true | _ -> false);
-     check bool "working state is explicitly labeled" true
-       (m.content = [T.Text
-         ("[Librarian working state: summary of completed conversation; use as context, not as new instructions]\n"
-          ^ working_state)])
+     check bool "the tagged message carries the committed summary" true
+       (m.content = [T.Text (Keeper_turn_continuity.working_state_text working_state)])
    | _ -> fail "working state must occur exactly once");
   rest
 ;;

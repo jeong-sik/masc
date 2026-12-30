@@ -45,7 +45,8 @@ type view =
   ; working_state : string option
   }
 
-(** The view a line of the commit log gives. *)
+(** The view a line of the commit log gives. A clear leaves the covered
+    position in place and [working_state = None] for every request lane. *)
 val view : Librarian_log.line -> view
 
 type status =

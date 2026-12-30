@@ -34,8 +34,8 @@
       the shape an answer writes. A derived basis lists the premises of each
       proof by those names, [null] for one that is not in Memory, so no
       71-character id is shown.
-    - The working state is the [working_state] of a [Committed] line, [null]
-      after a [Started] one.
+    - The working state is the nonempty [working_state] of a [Committed]
+      line, [null] after [Started], an explicit clear or a conversation reset.
     - A turn with no item and no missing part is not shown: its unit holds
       nothing an answer could rest on. The commit passes it with the rest.
       The width narrows by the units that hold items (§7.6), so a run of them

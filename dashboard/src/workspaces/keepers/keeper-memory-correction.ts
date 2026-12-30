@@ -22,6 +22,8 @@ import { postKeeperMemoryCorrection, type MemoryCorrectionAnswer } from './keepe
 import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
 import { pendingRecovery, recoveryMessage, retractionInFlight, startRetraction } from './keeper-retraction-recovery'
 
+export const retainedSummaryNotice = '기존 작업 요약은 그대로 남았습니다.'
+
 const TEXT_ROWS = 6
 
 type Unsaved = Exclude<MemoryCorrectionAnswer, { readonly kind: 'corrected' | 'already_corrected' }>
@@ -103,7 +105,10 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
     const open = mounted.current
     if (answer.kind === 'corrected' || answer.kind === 'already_corrected') {
       const lost = answer.kind === 'corrected' ? answer.lostSupport : 0
-      pushShellToast(`기억을 고쳤습니다.${lost > 0 ? ` 근거를 잃은 기억 ${lost}건이 함께 빠졌습니다.` : ''}`, 'success')
+      const notes = ['기억을 고쳤습니다.']
+      if (lost > 0) notes.push(`근거를 잃은 기억 ${lost}건이 함께 빠졌습니다.`)
+      if (answer.kind === 'corrected' && answer.workingStateRetained) notes.push(retainedSummaryNotice)
+      pushShellToast(notes.join(' '), 'success')
       if (open) onClose()
       onChanged()
       return
@@ -138,7 +143,7 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
           event.preventDefault()
           void save()
         }}></textarea>
-      <p id=${hint}>저장하면 Keeper는 다음 턴부터 고친 글을 읽습니다. 고치기 전 글은 「바뀐 기억」에 남습니다.${
+      <p id=${hint}>현재 기억을 고칩니다. 이전 글은 「바뀐 기억」에 남고, 기존 대화와 작업 요약에는 이전 내용이 남을 수 있습니다.${
         fact.basis.kind === 'derived' && ' 이 기억은 다른 기억에서 끌어냈습니다. 그중에 공개되지 않은 기억이 있으면, 고친 글도 그 기억이 빠질 때 함께 빠집니다.'}</p>
       ${resting.length > 0 && html`
         <div className="ap-error sev-warn">

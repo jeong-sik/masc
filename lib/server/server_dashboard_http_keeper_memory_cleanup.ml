@@ -243,8 +243,7 @@ let retract_through_writer ~base_path ~keeper ~actor (parsed : current_memory_re
     next [] parsed.retractions
 ;;
 
-(* A committed retraction says what left Memory in the two fields the
-   Keeper's retraction receipt uses. *)
+(* Use the Keeper tool's projection of this exact commit. *)
 let retraction_json
       (({ memory_id; reason = (_ : string) } : retraction), (result : Answer.retracted))
   =
@@ -257,7 +256,7 @@ let retraction_json
        ; "outcome", `String "retracted"
        ; "revision", `Int commit.revision
        ]
-       @ Keeper_tool_memory_write.removal_receipt commit.effects)
+       @ Keeper_tool_memory_write.removal_receipt commit)
 ;;
 
 type correction_outcome =
@@ -470,7 +469,7 @@ let handle_memory_correction state ~actor request reqd keeper_name body =
      | Corrected commit ->
        corrected
          (("revision", `Int commit.revision)
-          :: Keeper_tool_memory_write.removal_receipt commit.effects)
+          :: Keeper_tool_memory_write.removal_receipt commit)
      | Already_corrected -> corrected []
      | Not_current ->
        respond_error request reqd ~status:`Conflict

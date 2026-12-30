@@ -31,6 +31,7 @@ module Receipt_key = struct
   let revision = "revision"
   let recorded_at = "recorded_at"
   let rows_written = "rows_written"
+  let working_state_retained = "working_state_retained"
   let what_committed = "what_committed"
 
   (* [revision] and [recorded_at] move on every write, including a
@@ -73,9 +74,20 @@ let answer_of_output output_text =
 let memory_ids ids = `List (List.map (fun id -> `String id) ids)
 
 (* What a commit took out of Memory: every fact that left, and the derived
-   facts among them that left because a premise did. A retraction and a
-   supersession report it in the same two fields. *)
-let removal_receipt (effects : Librarian_effects.t) =
+   facts among them that left because a premise did. Only the direct
+   target determines whether to report the ordinary working summary. *)
+let removal_receipt (commit : Librarian_log.commit) =
+  let effects = commit.effects in
+  let summary =
+    match commit.cause with
+    | Direct { write = (Retract { id; _ } | Supersede { old = id; _ }); _ } ->
+      if Os_types.is_ordinary_memory_id id then
+        let work = Librarian_log.stated_working_state commit.working_state in
+        [ Receipt_key.working_state_retained, `Bool (Option.is_some work) ]
+      else []
+    | Direct { write = Remember _; _ }
+    | Read _ | Adopt _ | Make_room _ | Skip _ | Molt_and_synthesize _ | Checkpoint _ -> []
+  in
   let lost_support
         ((fact : Os_types.fact), (removal : Librarian_effects.removal))
     =
@@ -96,6 +108,7 @@ let removal_receipt (effects : Librarian_effects.t) =
   ; ( Receipt_key.support_invalidations
     , `List (List.filter_map lost_support effects.removed) )
   ]
+  @ summary
 ;;
 
 (* --- Receipts --- *)
@@ -329,7 +342,7 @@ let write_committed
       match supersedes with
       | None -> []
       | Some old ->
-        (Receipt_key.superseded_memory_id, `String old) :: removal_receipt commit.effects
+        (Receipt_key.superseded_memory_id, `String old) :: removal_receipt commit
     in
     succeeded
       (identity_receipt disposition
@@ -479,7 +492,7 @@ let retract
           ; "reason", `String reason
           ; id_history ~keepers_dir:binding.keepers_dir ~meta ~memory_id
           ]
-          @ removal_receipt commit.effects)
+          @ removal_receipt commit)
      | Ok Not_current -> retract_failed Fact_not_found about
      | Error why -> retract_failed (Retract_unwritable why) (unwritable_fields ~about why)
      | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled

@@ -16,7 +16,7 @@ import {
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { postKeeperMemoryCorrection } from './keeper-memory-actions-api'
+import { postKeeperMemoryCorrection, postKeeperMemoryRetractions } from './keeper-memory-actions-api'
 import { KeeperMemoryTab, ORDINARY_MEMORY_LABEL, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
 import { requireRecovery } from './keeper-retraction-recovery'
 
@@ -385,6 +385,33 @@ describe('the answer to a correction', () => {
     vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () => response))
     return postKeeperMemoryCorrection(KEEPER, { plan_id: 'plan', memory_id: digest('a'), claim: 'A new text.' })
   }
+
+  it('preserves each confirmed edit and reads summary presence only from its own receipt', async () => {
+    for (const retained of [true, false, undefined, 'unknown']) {
+      const observed = typeof retained === 'boolean' ? retained : null
+      const answer = await ask(json({
+        ok: true, keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'), corrected_memory_id: digest('b'),
+        outcome: 'corrected', working_state_retained: retained, support_invalidations: [{}],
+      }))
+      expect(answer).toEqual({ kind: 'corrected', lostSupport: 1, workingStateRetained: observed })
+    }
+    const retractions = ['a', 'b', 'c'].map(hex => ({ memory_id: digest(hex), reason: 'source changed' }))
+    const reply = json({
+      ok: true, keeper: KEEPER, plan_id: 'batch',
+      retractions: [
+        { memory_id: digest('a'), outcome: 'retracted', working_state_retained: true },
+        { memory_id: digest('b'), outcome: 'not_current' },
+        { memory_id: digest('c'), outcome: 'retracted', working_state_retained: false },
+      ],
+    })
+    vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () => reply))
+    const result = await postKeeperMemoryRetractions(KEEPER, retractions, 'batch')
+    expect(result.ok && result.value).toEqual([
+      { memoryId: digest('a'), outcome: 'retracted', workingStateRetained: true },
+      { memoryId: digest('b'), outcome: 'not_current' },
+      { memoryId: digest('c'), outcome: 'retracted', workingStateRetained: false },
+    ])
+  })
 
   it('stays open when nothing says what became of the write', async () => {
     for (const response of [

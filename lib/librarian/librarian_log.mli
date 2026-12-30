@@ -178,6 +178,11 @@ type line =
   (** Nothing of that turn log has been read. *)
   | Committed of commit
 
+val stated_working_state : string option -> string option
+(** The summary left for the next reader. [Set ""] records an explicit
+    clear on the commit. Like an absent value it leaves no text to send.
+    The stored value itself remains unchanged for journal replay. *)
+
 (** The snapshot a line says the file holds after it: [snapshot] of a
     [Started], [after] of a [Committed]. *)
 val snapshot_after : line -> Digest.digest

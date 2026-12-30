@@ -6,6 +6,9 @@
     the trace [plan_id], in the order of the request (RFC
     librarian-call-only-proposes §8.5). The answer lists what each one did:
     [retracted], with the facts that left Memory, or [not_current].
+    For an ordinary target only, [retracted] and [corrected] include
+    [working_state_retained] from the commit. A personal retraction
+    discloses nothing about the Keeper's ordinary working summary.
 
     The first retraction without a confirmed current snapshot ends the
     request. [append_unconfirmed] requires checking the journal after

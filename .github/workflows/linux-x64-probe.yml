@@ -98,6 +98,7 @@ on:
           - radio-reserve
           - radio-programme
           - radio-feature
+          - radio-dialogue
           - radio-viewer
           - radio-captions
           - radio-rtmp
@@ -1222,7 +1223,7 @@ jobs:
           if-no-files-found: error
 
   radio-paths:
-    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-feature' || inputs.target == 'radio-credit' || inputs.target == 'radio-length'
+    if: inputs.target == 'radio-paths' || inputs.target == 'radio-reserve' || inputs.target == 'radio-programme' || inputs.target == 'radio-feature' || inputs.target == 'radio-dialogue' || inputs.target == 'radio-credit' || inputs.target == 'radio-length'
     name: Measure the public receiver and fallback at playback
     runs-on: ubuntu-24.04
     timeout-minutes: 32
@@ -1259,7 +1260,7 @@ jobs:
           pnpm exec playwright install --with-deps chromium
           { node --version; "$RUNNER_TEMP/radio/bin/python" --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
       - name: Prepare the station's speech model in the disposable runner
-        if: inputs.target == 'radio-programme' || inputs.target == 'radio-feature'
+        if: inputs.target == 'radio-programme' || inputs.target == 'radio-feature' || inputs.target == 'radio-dialogue'
         env:
           HF_HUB_DISABLE_XET: "1"
           HF_HUB_DISABLE_TELEMETRY: "1"
@@ -1279,7 +1280,7 @@ jobs:
           (dst.parent/"proof"/"model.txt").write_text("Supertone/supertonic-3 "+version+"\n")
           PY
       - name: Route the disposable receiver to its own virtual sound device
-        if: inputs.target == 'radio-feature'
+        if: inputs.target == 'radio-feature' || inputs.target == 'radio-dialogue'
         run: |
           set -euo pipefail
           sudo timeout 180 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends pulseaudio pulseaudio-utils
@@ -1300,7 +1301,7 @@ jobs:
           driver_name=paths
           if [[ "$PROBE" == "radio-length" ]]; then driver_name=length; fi
           if [[ "$PROBE" == "radio-reserve" ]]; then driver_name=reserve; fi
-          if [[ "$PROBE" == "radio-programme" || "$PROBE" == "radio-feature" ]]; then driver_name=programme; fi
+          if [[ "$PROBE" == "radio-programme" || "$PROBE" == "radio-feature" || "$PROBE" == "radio-dialogue" ]]; then driver_name=programme; fi
           if [[ "$PROBE" == "radio-credit" ]]; then driver_name=credit; fi
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/"$driver_name".py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
       - name: Save independent receipts and received streams

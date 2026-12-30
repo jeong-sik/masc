@@ -16,9 +16,13 @@ program=[
  ("M2","지호","tide","가장 이른 아침","그러고 보니 첫차를 타는 사람보다, 첫차를 기다리는 빵이 먼저 깨어 있군요. 내일은 조금 일찍 나와 봐야겠어요."),
  ("F2","유진","booth","오늘의 마지막 인사","오늘도 수고 많으셨습니다. 지금까지 마스크 라디오, 보이는 라디오 시험 방송이었습니다. 편안한 밤 보내세요."),
 ]
-extended=os.environ.get("PROBE")=="radio-feature"
+dialogue=os.environ.get("PROBE")=="radio-dialogue"
+extended=os.environ.get("PROBE")=="radio-feature" or dialogue
 if extended:
     import feature
+    if dialogue:
+        import discussion
+        feature.turns=discussion.turns
     program=feature.turns
 
 def media(*args,content=None):
@@ -115,16 +119,19 @@ async def exercise():
         audio=t.store.audio_dir
         turns,length=await asyncio.to_thread(render,audio)
         private=t.data_dir/"studio-output.toml"
-        pins=[line["sha256"] for line in turns]
-        private.write_text('[channels.main]\nprofile="full-hd"\naudio="stereo"\napproved_sha256='+json.dumps(pins)+"\n")
-        private.chmod(0o600)
+        if not dialogue:
+            pins=[line["sha256"] for line in turns]
+            private.write_text('[channels.main]\nprofile="full-hd"\naudio="stereo"\napproved_sha256='+json.dumps(pins)+"\n")
+            private.chmod(0o600)
         cfg=t.data_dir/"station.toml"
         text=cfg.read_text()
         for src,dest in (("Receiver Test FM","MASC Radio"),("Multi-channel receiver tests","보이는 라디오 · 기술 시험 방송"),
                          ("Main Stream","밤의 주파수"),("Main All Day","방송실의 두 사람" if extended else "새벽 산책"),("DJ Alpha","유진"),("DJ Beta","지호")):
             text=text.replace(src,dest)
+        if dialogue:text=text.replace("Guest Charlie","지호").replace('host-b = "지호"', 'host-b = "예비 진행자"')
         cfg.write_text(text)
         t.config.reload_strict()
+        if dialogue: ids=discussion.prepare(t,turns,private,out)
         epoch=time.monotonic()
         t.air.clock=lambda:t.now+time.monotonic()-epoch
         options=[]
@@ -185,13 +192,19 @@ async def exercise():
                 current=t.store.current_segment("main")
                 if current:
                     t.store.finish_segment(current["id"],status=SegmentStatus.FINISHED,now=when)
-                segment=t.store.enqueue_segment(channel="main",kind=SegmentKind.VOICE,speaker="station",
-                    speaker_name=line["speaker"],title=line["title"],text=line["text"],duration=line["slot"]+(6 if line==turns[-1] else 0),
-                    audio_file=line["file"],now=when)
+                if dialogue:
+                    segment=t.store.get_segment(ids[line["index"]])
+                    assert segment["status"]==SegmentStatus.QUEUED
+                    if segment["is_panel"]:assert t.store.reply_origin_current(segment["id"],when,starting=True)
+                else:
+                    segment=t.store.enqueue_segment(channel="main",kind=SegmentKind.VOICE,speaker="station",
+                        speaker_name=line["speaker"],title=line["title"],text=line["text"],duration=line["slot"]+(6 if line==turns[-1] else 0),
+                        audio_file=line["file"],now=when)
                 assert t.store.start_segment(segment["id"],when)
                 slot=t.air.public_on_air("main",observe=True)["playing"]
                 assert slot and slot["id"]==segment["id"] and slot["speaker"]==line["speaker"]
-                air_times.append(dict(at=round(time.time()*1000),id=segment["id"],title=line["title"],speaker=line["speaker"]))
+                if dialogue:assert slot["is_panel"]==bool(line["index"]%2)
+                air_times.append(dict(at=round(time.time()*1000),id=segment["id"],title=line["title"],speaker=line["speaker"],is_panel=slot["is_panel"]))
                 (out/"onair.json").write_text(json.dumps(air_times,ensure_ascii=False,indent=2))
                 t.air.notify_change("main","segment_start")
                 await send(line["scene"])

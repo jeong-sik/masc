@@ -3,7 +3,7 @@ rfc: "design-studio-code-for-apps"
 title: "고른 시안을 앱 화면 코드로도 내보낸다"
 status: Draft
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 author: claude
 related: ["keepers-draw-designs-and-people-choose-them", "design-studio-codebase-lift-and-parts"]
 ---
@@ -150,8 +150,8 @@ LoafRow(name: "식빵", note: "아침 여덟 시에 나와요.", price: "4,500")
 
 ## 3. 잰 것과 한계
 
-2026-12-30에 시험용 시안 여덟 쪽(`tools/design/scripts/planted/`)과 지어낸 세 쪽을 앱으로 빌드해 iPhone 시뮬레이터에서 열었다(`tools/design/scripts/phone.ts`).
-요소마다 가로 자리, 폭, 높이가 원래 페이지와 모두 1px 안인 비율이다. 폭 360, 390, 440 순서로 적었다. iOS 18은 다섯 쪽만 봤다.
+2026-12-31에 시험용 시안 열 쪽(`tools/design/scripts/planted/`)과 지어낸 여섯 쪽(둘은 `tools/design/scripts/phone/`에 있다)을 앱으로 빌드해 iPhone 시뮬레이터에서 열었다(`tools/design/scripts/phone.ts`).
+요소마다 가로 자리, 폭, 높이가 원래 페이지와 모두 1px 안인 비율이다. 폭 360, 390, 440 순서로 적었다. iOS 18은 여덟 쪽만 봤다. 포스터에는 앱 화면이 없어서 뺐다.
 
 | 쪽 | 요소 | iOS 26.5 | iOS 18.6 |
 |---|---:|---|---|
@@ -159,18 +159,24 @@ LoafRow(name: "식빵", note: "아침 여덟 시에 나와요.", price: "4,500")
 | `tasteful-brand` | 97 | 100 · 100 · 100 |  |
 | `tasteful-incident` | 252 | 99 · 100 · 100 | 99 · 100 · 100 |
 | `tasteful-energy` | 92 | 99 · 100 · 100 |  |
-| `plain-energy` | 129 | 100 · 99 · 99 |  |
-| `tasteful-pricing` | 130 | 78 · 100 · 100 |  |
-| `plain-essay` | 51 | 94 · 96 · 100 |  |
+| `tasteful-essay` | 41 | 93 · 90 · 85 |  |
 | `tasteful-pills` | 19 | 100 · 100 · 100 | 100 · 100 · 100 |
-| 입력칸과 진행 막대(지어냄) | 42 | 90 · 90 · 90 | 90 · 90 · 90 |
-| 사진과 무늬(지어냄) | 22 | 100 · 100 · 100 |  |
+| `tasteful-pricing` | 130 | 78 · 100 · 100 |  |
+| `plain-bakery` | 26 | 85 · 100 · 85 |  |
+| `plain-energy` | 129 | 100 · 99 · 99 |  |
+| `plain-essay` | 51 | 94 · 96 · 100 |  |
+| 사진과 무늬(지어냄) | 20 | 100 · 100 · 100 |  |
 | 입력칸과 접히는 칸(지어냄) | 53 | 100 · 100 · 100 | 100 · 100 · 100 |
+| 입력칸과 진행 막대(지어냄) | 42 | 100 · 100 · 100 | 100 · 100 · 100 |
+| 폭과 선을 따로 정한 요소(지어냄) | 70 | 100 · 100 · 100 | 100 · 100 · 100 |
+| 목록의 점과 번호(지어냄) | 46 | 100 · 100 · 100 | 100 · 100 · 100 |
+| 부품 열 개를 쓴 주문 화면(지어냄) | 76 | 97 · 91 · 97 | 97 · 91 · 97 |
 
 100%가 아닌 곳은 까닭이 이렇다.
 
 - `tasteful-pricing`은 360에서 원래 페이지가 화면보다 24px 넓다.
-- 입력칸 쪽의 체크 상자는 iOS의 스위치가 되어 그 줄이 4px 높아진다.
+- `plain-bakery`는 큰 글자가 화면 폭을 따라 커진다. 앱에서는 390에서의 크기로 고정하고, 그렇다고 `lost`에 적는다.
+- 주문 화면의 두 요소는 뷰 하나로 그릴 수 없어서 풀어 쓴 부품이다. 그림은 같은데 재는 틀이 그 부품의 자리를 다르게 센다.
 - 나머지는 글의 줄이 다른 자리에서 바뀐 곳이다.
 
 줄 높이를 맞추는 길은 둘이다. iOS 26부터는 `lineHeight`로, 그 전에는 `Layout`과 `TextRenderer`로 맞춘다.

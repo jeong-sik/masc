@@ -2422,6 +2422,7 @@ let test_task_cancel_roundtrip () =
 (* The server receives the request at 09:00 on Friday in Seoul. A daily
    rule for that time must next run on Saturday, a weekday rule on Monday. *)
 let test_schedule_create_roundtrip () =
+  with_workspace @@ fun config _ ->
   let schema =
     match Tool_schemas_schedule.find_definition "masc_schedule_create" with
     | Some definition -> definition.Tool_schemas_schedule.schema.input_schema
@@ -2446,15 +2447,12 @@ let test_schedule_create_roundtrip () =
   let timestamp iso = Wire_common.parse_rfc3339_unix iso |> ok in
   let dispatched_at = timestamp "2026-12-25T00:00:00Z" in
   let request repeat first_run =
-    Wire_schedules.make_schedule_create ~keeper_name:"alpha"
+    Wire_schedules.make_schedule_create ~schedule_id:(Wire_schedules.fresh_schedule_id ()) ~keeper_name:"alpha"
       ~message:"Check the queue" ~first_run ~repeat
   in
   let check_wake label repeat first_run expected =
-    let body =
-      request repeat first_run
-      |> Result.map_error (Say.resolve Say.Lang_en)
-      |> ok |> Wire_schedules.encode_schedule_create
-    in
+    let submitted = request repeat first_run |> Result.map_error (Say.resolve Say.Lang_en) |> ok in
+    let body = Wire_schedules.encode_schedule_create submitted in
     let args =
       match validate body with
       | Ok args -> args
@@ -2462,7 +2460,7 @@ let test_schedule_create_roundtrip () =
           Alcotest.fail
             (label ^ ": " ^ rejection.Masc.Tool_input_validation.message)
     in
-    ignore (ok (Masc.Tool_schedule.keeper_wake_payload_from_args args));
+    let payload = ok (Masc.Tool_schedule.keeper_wake_payload_from_args args) in
     let recurrence = ok (Masc.Tool_schedule.recurrence_of_arg args) in
     Alcotest.(check bool) (label ^ ": server read the chosen rule") true
       (recurrence = repeat);
@@ -2475,7 +2473,24 @@ let test_schedule_create_roundtrip () =
     match due with
     | Ok due_at ->
         Alcotest.(check (float 0.001)) (label ^ ": first wake") (timestamp expected)
-          due_at
+          due_at;
+        let actor : Schedule_domain.actor =
+          { id = "operator"; kind = Human_operator; display_name = None } in
+        let schedule_id = Yojson.Safe.Util.(args |> member "schedule_id" |> to_string) in
+        let create () = Schedule_service.create config ~now:dispatched_at ~runner_tick_sec:1.
+            ~schedule_id ~requested_at:dispatched_at ~requested_by:actor ~scheduled_by:actor
+            ~due_at ~payload ~source:Operator_request ~recurrence () in
+        let saved = create () |> Result.map_error Schedule_service.service_error_to_string |> ok in
+        let data = Masc.Tool_schedule.schedule_request_json saved in
+        let answer = `Assoc [ "ok", `Bool true; "data", data ] in
+        let receipt = answer |> Yojson.Safe.to_string |> Yojson.Safe.from_string
+            |> Wire_schedules.decode_schedule_create submitted |> ok in
+        Alcotest.(check bool) (label ^ ": confirmed the first due time on the saved instance") true
+          (receipt.first_due = Wire_schedules.Checked
+           && String.equal receipt.created_instance saved.schedule_instance_id);
+        (match create () with
+         | Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) -> ()
+         | Ok _ | Error _ -> Alcotest.fail "a retried creation must be refused as a duplicate")
     | Error _ -> Alcotest.fail (label ^ ": server refused the due time")
   in
   let open Wire_schedules in

@@ -259,8 +259,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       (* 409 answers with the version that is there. *)
       let refusal status = if status = 409 then Some decode else None in
       say (Reply_artifact_share { id; result = read_refusals decode ~refusal })
-  | Post_schedule_create _ ->
-      from_modal Nav.Schedule_form (Say.make ~ko:"예약 생성 완료" ~en:"Schedule created")
+  | Post_schedule_create { request; modal_submission_id } ->
+      let result = read (Wire_schedules.decode_schedule_create request) in
+      say (Reply_schedule_create { schedule_id = request.schedule_id; modal_submission_id; result })
   | Post_connector_bind _ ->
       from_modal Nav.Connector_form (Say.make ~ko:"커넥터 연결 완료" ~en:"Connector bound")
   | Post_connector_unbind _ ->

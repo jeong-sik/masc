@@ -561,9 +561,22 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     step ready (key Keymap.Input.Enter)
   in
   let submitted ?repeat ?expected_date first_run expected_delay expected_repeat =
-    let _, commands = submit_schedule ?repeat first_run in
+    let waiting, commands = submit_schedule ?repeat first_run in
     match posted_requests commands with
-    | [ (Cmd.Post_schedule_create request as post) ] ->
+    | [ (Cmd.Post_schedule_create { request; modal_submission_id } as post) ] ->
+        let unresolved, reads = Update.step ~now:t0 waiting
+            (Msg.Http_reply { epoch = waiting.epoch; reply = Msg.Reply_schedule_create {
+                schedule_id = request.schedule_id; modal_submission_id;
+                result = Error (Msg.Decode_error "lost receipt") } }) in
+        Alcotest.(check bool) "a missing receipt refreshes the ledger without posting again" true
+          (has_cmd (function Cmd.Http_get { req = Cmd.Get_schedule_page _; _ } -> true | _ -> false) reads
+           && posted_requests reads = []);
+        let _, retry = step unresolved (key Keymap.Input.Enter) in
+        Alcotest.(check bool) "a manual retry reuses the schedule id with a fresh submission number" true
+          (match posted_requests retry with
+           | [ Cmd.Post_schedule_create { request = retried; modal_submission_id = retry_id } ] ->
+               request = retried && retry_id <> modal_submission_id
+           | _ -> false);
         Alcotest.(check string) "who wakes" "alpha" request.keeper_name;
         Alcotest.(check string) "wake payload" "Check the queue" request.message;
         let body = Cmd.post_request_body post |> Yojson.Safe.Util.to_assoc in

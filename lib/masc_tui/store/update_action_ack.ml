@@ -274,6 +274,42 @@ let goal_transition ~now ~goal_id ~modal_submission_id result m =
       if retain then retain_and_refresh ~now ~for_modal label m []
       else apply_with_level ~level ~now ~label ~ack_scope ~for_modal (Ok ()) m
 
+let schedule_create ~now ~schedule_id ~modal_submission_id result (m : Model.t) =
+  let open Masc_tui_protocol.Wire_schedules in
+  let for_modal =
+    match m.inline_modal with
+    | Some { schedule_draft_id = Some id; _ } when String.equal schedule_id id ->
+        submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind Nav.Schedule_form) m
+    | Some _ | None -> None
+  in
+  let ack_scope = Msg.Ack_close_modal_and_refresh in
+  let with_id notice = Say.concat ~sep:" · " [ notice; Say.literal (Text_util.sanitize_single_line schedule_id) ] in
+  let label = with_id (Say.make ~ko:"예약 등록" ~en:"Schedule creation") in
+  match result with
+  | Ok { first_due; _ } ->
+      let level, notice =
+        match first_due with
+        | Checked -> Model.Toast_success, Say.make ~ko:"예약 등록됨" ~en:"Schedule created"
+        | Zone_unavailable zone ->
+            let zone = Text_util.sanitize_single_line zone in
+            Model.Toast_warning,
+            Say.make ~ko:("예약 등록됨 · 이 기기에서 첫 실행 시각을 확인할 수 없습니다 · " ^ zone)
+              ~en:("Schedule created · cannot check the first due time on this device · " ^ zone)
+      in
+      apply_with_level ~now ~level ~label:(with_id notice) ~ack_scope ~for_modal (Ok ()) m
+  | Error err ->
+      (match Msg.write_outcome err with
+       | Msg.Write_refused ->
+           apply ~now ~label ~ack_scope ~for_modal (Error err) m |> refresh_after_action
+       | Msg.Write_unknown ->
+           let next, cmds =
+             Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:label err m
+           in
+           let notice = with_id (Say.make
+             ~ko:"등록 결과 미확인 · 다시 제출하기 전에 예약 번호를 확인하세요."
+             ~en:"Creation unconfirmed · check the schedule id before resubmitting.") in
+           retain_and_refresh ~now ~for_modal notice next cmds)
+
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with
   | Published { unresolved = []; _ } -> Model.Toast_success, label

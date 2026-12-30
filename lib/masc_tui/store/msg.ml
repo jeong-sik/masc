@@ -454,6 +454,11 @@ type http_reply =
       generation : int;
       result : (Wire_verification.verification_snapshot, http_error) result;
     }
+  | Reply_schedule_create of {
+      schedule_id : string;
+      modal_submission_id : int;
+      result : (Wire_schedules.schedule_receipt, http_error) result;
+    }
   | Reply_schedules of
       (Wire_schedules.schedule_row list * string option, http_error) result
   | Reply_schedule_page of

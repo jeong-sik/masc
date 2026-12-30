@@ -30,7 +30,7 @@ let now () = Unix.gettimeofday ()
 
 let schedule_id = function
   | Some id -> id
-  | None -> Random_id.prefixed ~prefix:"sched-" ~bytes:16
+  | None -> Schedule_contract_values.fresh_schedule_id ()
 ;;
 
 let make_request

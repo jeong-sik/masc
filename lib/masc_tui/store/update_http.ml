@@ -64,6 +64,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.planning_backlog counts m
   | Msg.Reply_verifications { view; generation; result } ->
       Update_http_work.verifications ~now ~view ~generation result m
+  | Msg.Reply_schedule_create { schedule_id; modal_submission_id; result } ->
+      Update_action_ack.schedule_create ~now ~schedule_id ~modal_submission_id result m
   | Msg.Reply_schedules result ->
       Update_http_work.schedules ~now result m
   | Msg.Reply_schedule_page (query, result) ->

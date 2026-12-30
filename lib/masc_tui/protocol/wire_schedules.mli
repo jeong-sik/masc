@@ -189,7 +189,10 @@ type schedule_start =
   | After_seconds of int
   | From_date of local_date
 
+val fresh_schedule_id : unit -> string
+
 type schedule_create_request = private {
+  schedule_id : string;
   keeper_name : string;
   message : string;
   first_run : schedule_start;
@@ -197,6 +200,7 @@ type schedule_create_request = private {
 }
 
 val make_schedule_create :
+  schedule_id:string ->
   keeper_name:string ->
   message:string ->
   first_run:schedule_start ->
@@ -207,6 +211,18 @@ val make_schedule_create :
 
 val encode_schedule_create : schedule_create_request -> Yojson.Safe.t
 (** Body for [POST /api/v1/tools/masc_schedule_create]. *)
+
+type first_due_check = Checked | Zone_unavailable of string
+
+type schedule_receipt = private {
+  created_instance : string;
+  first_due : first_due_check;
+}
+
+val decode_schedule_create :
+  schedule_create_request -> Yojson.Safe.t -> (schedule_receipt, string) result
+(** Check the creation against the submitted id, Keeper, message, rule and
+    first run. The server may have a zone file the terminal lacks. *)
 
 val sched_nonblank : field:string -> string -> (string, string) result
 

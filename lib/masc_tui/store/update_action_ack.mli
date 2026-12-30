@@ -10,6 +10,11 @@ val apply :
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val schedule_create :
+  now:Clock.Mono.t -> schedule_id:string -> modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_schedules.schedule_receipt, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val publication_notice :
   Say.t -> Masc_tui_protocol.Wire_board_mutation.publication -> Model.toast_level * Say.t
 

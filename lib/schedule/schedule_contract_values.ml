@@ -1,3 +1,9 @@
+let keeper_wake_kind = "masc.keeper_wake"
+
+(* NDT-OK: used at the creation boundary. The caller keeps this id until
+   the form closes, including after a transport failure. *)
+let fresh_schedule_id () = Random_id.prefixed ~prefix:"sched-" ~bytes:16
+
 type decode_error =
   { field : string
   ; rejected : string

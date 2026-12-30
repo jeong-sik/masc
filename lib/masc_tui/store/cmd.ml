@@ -365,7 +365,10 @@ type post_request =
       expected_artifact_revision : int;
       expected_artifact_sha256 : string;
     }
-  | Post_schedule_create of Wire_schedules.schedule_create_request
+  | Post_schedule_create of {
+      request : Wire_schedules.schedule_create_request;
+      modal_submission_id : int;
+    }
   | Post_connector_bind of {
       connector : string;
       target : Wire_connectors.binding_target;
@@ -1167,7 +1170,7 @@ let post_request_body = function
       Wire_artifacts.encode_artifact_share_request ~expected_workspace ~id
         ~shared ~operation_id ~expected_version ~expected_artifact_revision
         ~expected_artifact_sha256
-  | Post_schedule_create req -> Wire_schedules.encode_schedule_create req
+  | Post_schedule_create { request; _ } -> Wire_schedules.encode_schedule_create request
   | Post_connector_bind { connector = _; target; keeper_name; stance } ->
       Wire_connectors.encode_connector_bind ~target ~keeper_name ~stance
   | Post_connector_unbind { connector = _; target; keeper_name } ->

@@ -19,6 +19,7 @@
    test_app_process
    test_app_reads
    test_app_scheduler
+   test_app_schedules
    test_app_skill_editor
    test_app_study
    test_app_streams)

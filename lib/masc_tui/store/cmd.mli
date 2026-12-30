@@ -386,7 +386,10 @@ type post_request =
       expected_artifact_revision : int;
       expected_artifact_sha256 : string;
     }
-  | Post_schedule_create of Wire_schedules.schedule_create_request
+  | Post_schedule_create of {
+      request : Wire_schedules.schedule_create_request;
+      modal_submission_id : int;
+    }
   | Post_connector_bind of {
       connector : string;
       target : Wire_connectors.binding_target;

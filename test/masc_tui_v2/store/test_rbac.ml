@@ -474,10 +474,10 @@ let test_streams_and_d4_elevations () =
     (Rbac_policy.decide_get Rbac.worker_session catalog);
   let schedule =
     match
-      Wire_schedules.make_schedule_create ~keeper_name:"alpha" ~message:"Scheduled wake"
+      Wire_schedules.make_schedule_create ~schedule_id:"sched-alice" ~keeper_name:"alpha" ~message:"Scheduled wake"
         ~first_run:(Wire_schedules.After_seconds 60) ~repeat:Wire_schedules.One_shot
     with
-    | Ok request -> Cmd.Post_schedule_create request
+    | Ok request -> Cmd.Post_schedule_create { request; modal_submission_id = 1 }
     | Error detail -> Alcotest.fail (Say.resolve Say.Lang_en detail)
   in
   check_verdict "account Worker can create a Schedule on unified server" Rbac.Allowed

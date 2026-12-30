@@ -1,5 +1,11 @@
 (** Typed wire vocabulary shared by the schedule domain and its tool schemas. *)
 
+val keeper_wake_kind : string
+
+val fresh_schedule_id : unit -> string
+(** Choose once per new schedule. Reusing the id on a retry lets the store
+    refuse a second creation if the original already committed. *)
+
 type decode_error =
   { field : string
   ; rejected : string

@@ -201,44 +201,10 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
                 ^ Ops_common.say model ~ko:"프로세스 내 라이터 비활성"
                     ~en:"No in-process writer"
               , Theme.Status_historical )
-          | None -> (
-              match Observed.to_option model.knowledge.world_memory with
-              | Some wm -> (
-                  match wm.librarian_writers with
-                  | Wire_world_memory.Writers_running { keepers; _ } -> (
-                      match
-                        List.find_opt
-                          (fun (r : Wire_world_memory.librarian_writer_row) ->
-                            String.equal r.keeper name)
-                          keepers
-                      with
-                      | Some row ->
-                          let g, t, lbl = writer_state_badge row.state in
-                          let snap = format_snap row.snapshot_file in
-                          let acts =
-                            if row.available_act_tokens = [] then ""
-                            else
-                              " " ^ Glyph.to_utf8 Glyph.Separator_dot ^ " "
-                              ^ String.concat " "
-                                  (List.map (fun tk -> "[" ^ tk ^ "]")
-                                     row.available_act_tokens)
-                          in
-                          ( Glyph.to_utf8 g ^ " " ^ Say.resolve model.lang lbl
-                            ^ snap ^ acts
-                          , t )
-                      | None ->
-                          ( Glyph.to_utf8 Glyph.Live_idle ^ " "
-                            ^ Ops_common.say model ~ko:"대기 중" ~en:"Standing by"
-                          , Theme.Status_historical ))
-                  | Wire_world_memory.Writers_none_in_process ->
-                      ( Glyph.to_utf8 Glyph.Missing_absent ^ " "
-                        ^ Ops_common.say model ~ko:"라이터 없음" ~en:"No writer"
-                      , Theme.Status_historical ))
-              | None ->
-                  ( Glyph.to_utf8 Glyph.Missing_unreported ^ " "
-                    ^ Ops_common.say model ~ko:"라이터 상태 미보고"
-                        ~en:"Writer unreported"
-                  , Theme.Status_historical ))
+          | None ->
+              ( Glyph.to_utf8 Glyph.Missing_unreported ^ " "
+                ^ Ops_common.say model ~ko:"기록기 상태 미확인" ~en:"Writer status unknown"
+              , Theme.Status_historical )
         in
         let act_receipt =
           match model.knowledge.last_memory_act_answer with
@@ -262,16 +228,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
              (status_line ^ act_receipt))
       end
     in
-    let writer_status_opt =
-      match
-        Observed.to_option
-          (Knowledge_memory_store.memory_diff_for ~keeper:(Some name)
-             ~window:model.knowledge.memory_diff_window model.knowledge)
-      with
-      | Some { body = Wire_memory_diff.Keeper_diff { writer_status; _ }; _ } ->
-          Some writer_status
-      | Some { body = Wire_memory_diff.World_diff _; _ } | None -> None
-    in
+    let writer_status_opt = Memory_recovery.writer ~keeper:name model.knowledge in
     Masc_tui_screens_core.Memory_explorer.render_keeper_memory ~grid
       ~rect:content ~theme ~model ~keeper:name
       ~focused ~diff_scroll:model.nav.keeper_detail_scroll_offset;

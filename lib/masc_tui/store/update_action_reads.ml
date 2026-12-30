@@ -208,48 +208,7 @@ let sync_settings_live_tui (m : Model.t) (cfg : Config_store.t) =
     ~board_sort:(Wire_board.board_sort_to_string m.knowledge.board_sort_by)
     cfg
 
-let resolve_memory_act_keeper (m : Model.t) =
-  let keeper_tab_active =
-    Option.is_none (Model.active_inspector m)
-    && Nav.equal_workspace m.nav.workspace Nav.Keepers
-    && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
-    && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
-  in
-  match if keeper_tab_active then Model.selected_keeper_name m else None with
-  | Some name -> Some name
-  | None -> (
-      match m.knowledge.memory_diff_keeper with
-      | Some k when not (String.equal (String.trim k) "") -> Some k
-      | Some _ | None -> (
-          match Observed.to_option m.knowledge.world_memory with
-          | Some wm -> (
-              match wm.librarian_writers with
-              | Wire_world_memory.Writers_running { keepers; _ } -> (
-                  match
-                    List.find_opt
-                      (fun (w : Wire_world_memory.librarian_writer_row) ->
-                        match w.state with
-                        | Wire_world_memory.Writer_stopped _
-                        | Wire_world_memory.Writer_refused_at_bottom ->
-                            true
-                        | Wire_world_memory.Writer_open
-                        | Wire_world_memory.Writer_idle
-                        | Wire_world_memory.Writer_asking
-                        | Wire_world_memory.Writer_resting
-                        | Wire_world_memory.Writer_booting
-                        | Wire_world_memory.Writer_retired
-                        | Wire_world_memory.Writer_no_writer ->
-                            w.available_act_tokens <> [])
-                      keepers
-                  with
-                  | Some w -> Some w.keeper
-                  | None -> (
-                      match keepers with
-                      | first :: _ -> Some first.keeper
-                      | [] -> Model.target_keeper m))
-              | Wire_world_memory.Writers_none_in_process ->
-                  Model.target_keeper m)
-          | None -> Model.target_keeper m))
+let resolve_memory_act_keeper = Memory_recovery.target
 
 let selected_board_post_for_crud (m : Model.t) : Wire_board.board_post option =
   match Model.active_inspector m with

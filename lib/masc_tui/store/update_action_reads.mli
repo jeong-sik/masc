@@ -30,6 +30,7 @@ val find_actionable_ask : Model.t -> Wire_approvals.ask_row option
 val sync_settings_live_tui : Model.t -> Config_store.t -> Config_store.t
 
 val resolve_memory_act_keeper : Model.t -> string option
+(** The visible scope only. Never default a write to another writer or chat. *)
 
 val selected_board_post_for_crud : Model.t -> Wire_board.board_post option
 

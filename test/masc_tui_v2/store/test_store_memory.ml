@@ -101,6 +101,79 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     (has_path "/api/v1/keepers/alpha/memory-os-internals" paths1);
   Alcotest.(check bool) "fetches the fleet's memory health" true
     (has_path (Wire_keeper_memory_health.keeper_memory_health_path ()) paths1);
+  let press key m = Update.step ~now:t0 m (Msg.Key_event (char_key key)) in
+  let recoveries cmds =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = Cmd.Post_memory_act { keeper; act; _ }; _ } -> Some (keeper, act)
+        | _ -> None)
+      cmds
+  in
+  let no_resume m =
+    let next, sent = press "a" m in
+    Alcotest.(check bool) "no recovery was submitted" true (recoveries sent = []);
+    next
+  in
+  let blank (m : Model.t) =
+    Alcotest.(check bool) "the person must name a Keeper" true
+      (match m.inline_modal with
+       | Some md ->
+           List.exists (fun (f : Model.modal_form_field) -> f.key = "memory_keeper" && f.value = "") md.fields
+       | None -> false)
+  in
+  let named =
+    let fleet =
+      { m0.fleet with
+        selected_keeper = Some "beta";
+        keepers = Observed.known ~observed_at:t0 [ sample_keeper "beta" ];
+        keeper_dive_tab = Nav.Keeper_memory }
+    in
+    { m0 with fleet }
+  in
+  blank (no_resume named);
+  let details =
+    { named with nav = { named.nav with workspace = Nav.Keepers; pane_index = 1 } }
+  in
+  let _, from_details = press "a" details in
+  Alcotest.(check bool) "the Keeper memory pane uses its own selection" true
+    (recoveries from_details = [ ("beta", Wire_world_memory.Act_resume) ]);
+  let gone = { details.fleet with selected_keeper = Some "gone" } in
+  blank (no_resume { details with fleet = gone });
+  let no_selection = { named with fleet = { named.fleet with selected_keeper = None } } in
+  let toggled, _ = press "m" no_selection in
+  Alcotest.(check (option string)) "toggle never picks the first Keeper" None
+    toggled.knowledge.memory_diff_keeper;
+  blank (no_resume m0);
+  blank (fst (press "A" m0));
+  Alcotest.(check (option (list string))) "alpha has no recovery, even though beta does"
+    (Some []) (Memory_recovery.actions ~keeper:"alpha" m1.knowledge);
+  ignore (no_resume m1);
+  let beta, _ = press "j" m1 in
+  let _, sent = press "a" beta in
+  Alcotest.(check bool) "resume only the selected writer" true
+    (recoveries sent = [ ("beta", Wire_world_memory.Act_resume) ]);
+  let duplicated =
+    match wm.librarian_writers with
+    | Writers_running ({ keepers = [ first; second ]; _ } as writers) ->
+        { wm with librarian_writers = Writers_running { writers with keepers = [ first; second; second ] } }
+    | Writers_running _ | Writers_none_in_process -> Alcotest.fail "expected two writers"
+  in
+  let duplicate_rows = { beta.knowledge with world_memory = Observed.known ~observed_at:t0 duplicated } in
+  ignore (no_resume { beta with knowledge = duplicate_rows });
+  let filtered = { beta.knowledge with filter_query = "alpha" } in
+  blank (no_resume { beta with knowledge = filtered });
+  let stale = { beta.knowledge with world_memory = Observed.invalidate beta.knowledge.world_memory } in
+  ignore (no_resume { beta with knowledge = stale });
+  let without_matching_report writer_status =
+    let diff = Diff_fixture.keeper_diff ~writer_status [] in
+    let knowledge = Knowledge_memory_store.set_memory_diff ~keeper:(Some "beta")
+        ~window:beta.knowledge.memory_diff_window (Observed.known ~observed_at:t0 diff) beta.knowledge in
+    ignore (no_resume { beta with knowledge })
+  in
+  without_matching_report Wire_memory_diff.Keeper_writer_none;
+  without_matching_report
+    (Keeper_writer_active { keeper = "alpha"; state = Writer_stopped "offline";
+                            available_act_tokens = [ "resume" ]; snapshot_file = None });
   (* Move Up back to World Memory (idx 0) resets memory_diff_keeper to None *)
   let m_world, cmds_w = Update.step ~now:t0 m1 (Msg.Key_event (char_key "k")) in
   Alcotest.(check (option string)) "Up back to idx 0 restores World scope" None

@@ -26,6 +26,9 @@ val int_field : string -> t -> int option
 val object_field : string -> t -> t option
 (** [None] when the field is absent or is not an object. *)
 
+val list_field : string -> t -> t list option
+(** A list's items under the same duplicate-key policy as the document. *)
+
 val string_list_field : string -> t -> string list option
 (** [None] when the field is absent, is not a list, or holds an item that is
     not a string. *)

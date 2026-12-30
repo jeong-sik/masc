@@ -520,27 +520,31 @@ let build_conversations_info_request ?(asking = []) ~token ~channel_id () =
   in
   (url, headers, form_encode (("channel", channel_id) :: asking))
 
+(* Both users.conversations and conversations.info return conversation
+   objects. A missing name says nothing about the two DM flags. *)
+let conversation_info channel =
+  let open Option.Syntax in
+  let* channel_id = Gate_rest_json.string_field "id" channel in
+  let channel_name =
+    match Gate_rest_json.string_field "name" channel with
+    | Some name when String.trim name <> "" -> Some name
+    | Some _ | None -> None
+  in
+  Some
+    { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel
+    ; is_mpim = Gate_rest_json.bool_field "is_mpim" channel }
+
 let conversation_of_response ~status ~body read =
   let* json = parse_web_response ~status ~body in
-  (match Gate_rest_json.object_field "channel" json with
-   | Some channel ->
-     (match Gate_rest_json.string_field "id" channel with
-      | Some channel_id ->
-        (* A direct message has no [name]. Absent rather than blank, so a
-           renderer never prints an empty label where a channel goes. *)
-        let channel_name =
-          match Gate_rest_json.string_field "name" channel with
-          | Some name when String.trim name <> "" -> Some name
-          | Some _ | None -> None
-        in
-        Ok (read ~channel_id ~channel_name channel)
-      | None -> Error (Other "ok=true but missing channel.id"))
-   | None -> Error (Other "ok=true but missing 'channel'"))
+  match Gate_rest_json.object_field "channel" json with
+  | Some channel ->
+    (match conversation_info channel with
+     | Some info -> Ok (read info channel)
+     | None -> Error (Other "ok=true but missing channel.id"))
+  | None -> Error (Other "ok=true but missing 'channel'")
 
 let parse_conversations_info_response ~status ~body =
-  conversation_of_response ~status ~body (fun ~channel_id ~channel_name channel ->
-    { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel
-    ; is_mpim = Gate_rest_json.bool_field "is_mpim" channel })
+  conversation_of_response ~status ~body (fun info _ -> info)
 
 let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id () =
@@ -561,11 +565,11 @@ type conversation_audience =
   }
 
 let parse_conversation_audience_response ~status ~body =
-  conversation_of_response ~status ~body (fun ~channel_id:(_ : string) ~channel_name channel ->
+  conversation_of_response ~status ~body (fun info channel ->
     let said name = Gate_rest_json.bool_field name channel in
-    { conversation_name = channel_name
-    ; im = said "is_im"
-    ; mpim = said "is_mpim"
+    { conversation_name = info.channel_name
+    ; im = info.is_im
+    ; mpim = info.is_mpim
     ; private_ = said "is_private"
     ; ext_shared = said "is_ext_shared"
     ; pending_ext_shared = said "is_pending_ext_shared"
@@ -1030,32 +1034,20 @@ let build_users_conversations_request ~token ~types ~cursor =
 
 let parse_users_conversations_response ~status ~body =
   let* json = parse_web_response ~status ~body in
-  (match Gate_rest_json.to_yojson json with
-   | `Assoc fields ->
-     (match List.assoc_opt "channels" fields with
-      | Some (`List items) ->
-        (* A channel without an id or a name cannot be named; its id
-           keeps standing in, as before this read. *)
-        let channels =
-          List.filter_map
-            (fun item ->
-               match yojson_string_field "id" item, yojson_string_field "name" item with
-               | Some id, Some name -> Some (id, name)
-               | (Some _ | None), (Some _ | None) -> None)
-            items
-        in
-        let next_cursor =
-          match
-            Option.bind
-              (Gate_rest_json.object_field "response_metadata" json)
-              (Gate_rest_json.string_field "next_cursor")
-          with
-          | Some cursor when String.trim cursor <> "" -> Some cursor
-          | Some _ | None -> None
-        in
-        Ok { channels; next_cursor }
-      | Some _ | None -> Error (Other "channels must be an array"))
-   | _ -> Error (Other "ok=true but response is not an object"))
+  match Gate_rest_json.list_field "channels" json with
+  | Some items ->
+    let channels = List.filter_map conversation_info items in
+    let next_cursor =
+      match
+        Option.bind
+          (Gate_rest_json.object_field "response_metadata" json)
+          (Gate_rest_json.string_field "next_cursor")
+      with
+      | Some cursor when String.trim cursor <> "" -> Some cursor
+      | Some _ | None -> None
+    in
+    Ok { channels; next_cursor }
+  | None -> Error (Other "channels must be an array")
 
 let users_conversations ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~types ~cursor () =

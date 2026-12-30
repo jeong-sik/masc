@@ -30,7 +30,16 @@ val learn :
     the affected type. *)
 
 val remember : directory -> channel_id:string -> name:string -> unit
-(** A channel the Keeper's app passed it a message from. *)
+(** A display name alone never establishes the conversation kind. *)
+
+val confirmed_channel : directory -> channel_id:string -> bool
+(** Only a matching Slack conversation with both DM flags explicitly false
+    in this opening of the app. This does not grant anyone access. *)
+
+val confirm_channel :
+  directory -> channel_id:string -> Slack_rest_client.conversation_info_ok -> bool
+(** Keep only the kind of a channel verified by a direct lookup.
+    A missing flag, a DM or a different ID cannot confirm a channel. *)
 
 val lookup : directory -> channel_id:string -> string option
 (** The channel's name in this opening of the app. *)

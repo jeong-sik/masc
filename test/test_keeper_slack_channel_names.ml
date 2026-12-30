@@ -119,8 +119,8 @@ let test_late_page_cannot_repopulate_a_replaced_app () =
          (Channels.channels ~keeper_name);
        Channels.remember next ~channel_id ~name:"current"
      | Slack_rest_client.Private_channel -> ());
-    Ok { Slack_rest_client.channels = [ channel_id, "late"; "C0PRIVATE", "private" ]
-       ; next_cursor = None });
+    Slack_rest_client.parse_users_conversations_response ~status:200
+      ~body:(ok_page ~channels:[ channel_id, "late"; "C0PRIVATE", "private" ] ~next_cursor:""));
   Channels.close old;
   check bool "no directory for the old workspace" true
     (Option.is_none (Channels.for_app ~keeper_name ~team_id:"T1"));
@@ -151,7 +151,8 @@ let test_a_cursor_cycle_ends_only_its_own_list () =
       | Slack_rest_client.Private_channel, Some "first" -> [ "CG", "gamma" ], None
       | _ -> fail "unexpected cursor"
     in
-    Ok { Slack_rest_client.channels; next_cursor });
+    Slack_rest_client.parse_users_conversations_response ~status:200
+      ~body:(ok_page ~channels ~next_cursor:(Option.value ~default:"" next_cursor)));
   check (list (pair string string)) "keeps the last page and reads private channels"
     [ "CA", "alpha"; "CB", "beta"; "CG", "gamma" ] (Channels.channels ~keeper_name:luna)
 

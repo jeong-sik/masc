@@ -699,10 +699,104 @@ let a_held_answer_does_not_reopen_the_bot_thread () =
     (judged_at_turn_start rig)
 ;;
 
+let learn_channels (rig : Rig.t) body =
+  Keeper_slack_channel_names.learn rig.channels
+    ~conversation_types:[ Slack_rest_client.Public_channel ]
+    ~fetch_page:(fun ~types:_ ~cursor:_ ->
+      Slack_rest_client.parse_users_conversations_response ~status:200 ~body)
+;;
+
+let listed_bot_uses_the_apps_channel_facts () =
+  Rig.with_rig @@ fun rig ->
+  learn_channels rig
+    {|{"ok":true,"channels":[{"id":"C123","name":"team","is_im":false,"is_mpim":false}]}|};
+  Keeper_slack_channel_names.remember rig.channels ~channel_id:Rig.channel ~name:"renamed";
+  let send ?user ?channel_type ts =
+    Rig.receipt_label (rig.with_bot
+      (bot_mention ~thread:"1710000000.000850" ?user ~channel_type ts))
+  in
+  let selection = "writer:guest;slack_mention:C123:U0ROBOT" in
+  mention_patch rig ~enabled:true ~selection;
+  check string "channel knowledge grants no other bot access" "bot_echo"
+    (send ~user:"UOTHER" "1710000000.000851");
+  check string "the event can rule out a channel" "sender_not_allowed"
+    (send ~channel_type:"mpim" "1710000000.000852");
+  check string "a list-confirmed channel needs no conversations.info" "durable"
+    (send "1710000000.000853");
+  rig.drain ();
+  check (list string) "the only admitted message is a guest turn" ["guest"]
+    (judged_at_turn_start rig);
+  mention_patch rig ~enabled:false ~selection;
+  check string "a warm directory never revives a revoked grant" "bot_echo"
+    (send "1710000000.000854");
+  check (list string) "its pending turn lost authority" ["refused"]
+    (judged_at_turn_start rig)
+;;
+
+let late_channel_lookup_serves_redelivery () =
+  let pending, answer = Eio.Promise.create () and calls = ref 0 in
+  let read_mention_channel ~channel_id =
+    incr calls;
+    Eio.Promise.await pending;
+    Ok { Slack_rest_client.channel_id; channel_name = Some "private"; is_im = Some false
+       ; is_mpim = Some false }
+  in
+  Rig.with_rig ~read_mention_channel @@ fun rig ->
+  Fun.protect ~finally:(fun () -> ignore (Eio.Promise.try_resolve answer () : bool)) @@ fun () ->
+  let selection = "writer:guest;slack_mention:C123:U0ROBOT" in
+  mention_patch rig ~enabled:true ~selection;
+  let event = bot_mention ~channel_type:None ~thread:"1710000000.000860" "1710000000.000861" in
+  let acks = ref [] in
+  let receive id =
+    Slack_socket_client.For_testing.deliver
+      ~admit:(fun ev -> Server_slack_names.with_sender_team ~clock:rig.clock ev rig.with_bot)
+      ~send_ack:(fun id -> acks := id :: !acks) { envelope_id = Some id; event }
+    |> Rig.receipt_label
+  in
+  check string "deadline before the channel answer" "retryable" (receive "first");
+  check (list string) "no premature ACK" [] !acks;
+  check (pair int int) "nothing accepted" (0, 0) (rig.kept ());
+  Eio.Promise.resolve answer ();
+  rig.drain ();
+  check (pair int int) "the lookup cannot admit an expired event" (0, 0) (rig.kept ());
+  check string "a redelivery can use the late answer" "durable" (receive "retry");
+  rig.drain ();
+  check int "one request across deliveries" 1 !calls;
+  check (list string) "only the retry is acknowledged" ["retry"] !acks;
+  check (list string) "one guest turn" ["guest"] (judged_at_turn_start rig);
+  check (option string) "a guest check never publishes a private name" None
+    (Keeper_slack_channel_names.lookup rig.channels ~channel_id:Rig.channel)
+;;
+
+let channel_lookup_stays_with_its_opening () =
+  let module Channels = Keeper_slack_channel_names in
+  let replacement = ref None and calls = ref 0 in
+  Fun.protect ~finally:(fun () -> Option.iter Channels.close !replacement) @@ fun () ->
+  let read_mention_channel ~channel_id =
+    incr calls;
+    if !calls = 1 then Error (Slack_rest_client.Http_status { code = 503; body = "" })
+    else (
+      replacement := Some (Channels.open_app ~keeper_name:Rig.keeper ~team_id:Rig.team);
+      Ok { Slack_rest_client.channel_id; channel_name = None; is_im = Some false; is_mpim = Some false })
+  in
+  Rig.with_rig ~read_mention_channel @@ fun rig ->
+  mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT";
+  let send () =
+    Rig.receipt_label (rig.with_bot (bot_mention ~channel_type:None "1710000000.000865"))
+  in
+  check string "temporary error" "retryable" (send ());
+  check string "replaced mid-read in the same workspace" "sender_not_allowed" (send ());
+  check string "the old socket cannot reuse its result" "sender_not_allowed" (send ());
+  check int "one fresh call after the error" 2 !calls;
+  check bool "no evidence transferred" false
+    (Channels.confirmed_channel (Option.get !replacement) ~channel_id:Rig.channel);
+  check (pair int int) "no message or wake on either opening" (0, 0) (rig.kept ())
+;;
+
 let channels_are_not_group_messages () =
   let reads = ref [] in
   let on_read = ref ignore in
-  let read_mention_channel ~timeout_sec:_ ~channel_id =
+  let read_mention_channel ~channel_id =
     reads := channel_id :: !reads;
     !on_read ();
     let channel = match channel_id with
@@ -718,6 +812,13 @@ let channels_are_not_group_messages () =
            ~body:({|{"ok":true,"channel":|} ^ channel ^ "}")
   in
   Rig.with_rig ~read_mention_channel @@ fun rig ->
+  Keeper_slack_channel_names.remember rig.channels ~channel_id:"GGROUP" ~name:"group";
+  learn_channels rig
+    {|{"ok":true,"channels":[
+      {"id":"GUNKNOWN","name":"partial","is_im":false},
+      {"id":"GOTHER","name":"wrong","is_im":false,"is_mpim":"false"},
+      {"id":"GGROUP","name":"group","is_im":false,"is_mpim":true},
+      {"id":" GLATE ","name":"padded","is_im":false,"is_mpim":false}]}|};
   let enable () = mention_patch rig ~enabled:true
     ~selection:"writer:guest;slack_mention:GPRIVATE,GGROUP,GUNKNOWN,GOTHER,GLATE:U0ROBOT,U0NEW" in
   enable ();
@@ -813,6 +914,12 @@ let cases =
   ; test_case "one lifetime per effective mention selection" `Quick a_mention_grant_has_one_lifetime
   ; test_case "a held answer keeps its thread reservation" `Quick a_held_answer_does_not_reopen_the_bot_thread
   ; test_case "a G id needs Slack channel facts" `Quick channels_are_not_group_messages
+  ; test_case "a listed bot uses channel facts learned at app open" `Quick
+      listed_bot_uses_the_apps_channel_facts
+  ; test_case "an ACK deadline leaves only the channel read for Slack's retry" `Quick
+      late_channel_lookup_serves_redelivery
+  ; test_case "a channel lookup cannot cross app openings" `Quick
+      channel_lookup_stays_with_its_opening
   ; test_case "selected direct mentions preserve personal invitations" `Quick direct_mentions_do_not_change_invitations
   ; test_case "thread membership belongs to the current grant" `Quick a_new_grant_does_not_inherit_a_join
   ; test_case "no fork" `Quick no_fork_takes_a_guest_s_message

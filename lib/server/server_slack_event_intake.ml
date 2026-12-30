@@ -1,34 +1,44 @@
 module Gw = Slack_gateway_state
 open Result.Syntax
 
-(* A private channel and a group DM can both have a G id. Only look up
-   the type when Slack omitted it and the member and channel matched a
-   list. No writer, channel name or message is saved by this lookup. *)
-let mention_in_channel ~clock ~channel_id ~read = function
+(* Only a list match reaches this check. Prefer the event's own kind.
+   Correlate a failed check to the eventual receipt without writing the
+   sender, channel, message timestamp or text to the log. *)
+let mention_in_channel ~clock ~(app : Server_slack_gateway_app.gateway_app)
+    ~channel_id ~ts ~mention_channels = function
   | Some (Gw.Public_channel | Gw.Private_channel) -> Ok true
   | Some (Gw.Direct_message | Gw.Group_direct_message | Gw.App_home_messages) -> Ok false
   | None ->
-    match Server_slack_names.channel_before_ack ~clock (fun ~timeout_sec ->
-            read ~timeout_sec ~channel_id) with
-    | Some (Ok (info : Slack_rest_client.conversation_info_ok)) ->
-      Ok (String.equal info.channel_id channel_id
-          && info.is_im = Some false && info.is_mpim = Some false)
-    | None -> Server_slack_gateway_app.ingress_refusal "Slack channel verification timed out"
-    | Some (Error error) ->
-      let why = Slack_app.call_error_of_rest error in
-      if Slack_app.retryable why then
-        Server_slack_gateway_app.ingress_refusal (Slack_app.call_error_to_string why)
-      else (
-        Log.Server.warn "Slack mention channel not confirmed channel=%s: %s"
-          channel_id (Format.asprintf "%a" Slack_rest_client.pp_error error);
-        Ok false)
+    let diagnostic reason =
+      let event_id = Server_slack_original_messages.slack_attention_key ~channel_id ~ts
+        |> Keeper_external_attention.event_id_of_dedupe_key in
+      Printf.sprintf "Slack mention channel keeper=%s event_id=%s reason=%s"
+        app.keeper_name event_id reason
+    in
+    let retry reason = Server_slack_gateway_app.ingress_refusal (diagnostic reason) in
+    let reject reason =
+      Log.Server.warn "%s" (diagnostic reason);
+      Ok false
+    in
+    match mention_channels with
+    | None -> retry "directory_unavailable"
+    | Some channels ->
+      match Server_slack_names.verify_mention_channel ~clock ~keeper_name:app.keeper_name
+              ~team_id:app.team_id ~channel_id channels with
+      | Some (Ok true) -> Ok true
+      | Some (Ok false) -> reject "unconfirmed"
+      | None -> retry "deadline"
+      | Some (Error error) ->
+        let why = Slack_app.call_error_of_rest error in
+        if Slack_app.retryable why then retry "lookup_unavailable"
+        else reject "lookup_refused"
 ;;
 
 let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deliver ?user_directory ?bot_user_id
     ~context_cache
     ?approval_registry ?approval_late_store
     ?approval_operator_keeper_authorized
-    ?edit_message ?post_ephemeral ?read_mention_channel ?reaction_reads ingress
+    ?edit_message ?post_ephemeral ?mention_channels ?reaction_reads ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let ephemeral authorize =
     Option.value post_ephemeral ~default:(Server_slack_controls.default_post_ephemeral ~app ~clock) ~authorize
@@ -122,12 +132,9 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
     in
     let listed registration =
       let refuse () = Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) in
-      let read = Option.value read_mention_channel ~default:(fun ~timeout_sec ~channel_id ->
-        Slack_rest_client.conversations_info ~clock ~timeout_sec ~token:app.bot_token ~channel_id ())
-      in
       if not (Server_slack_gateway_app.installation_current app ()) then refuse ()
       else
-        let* channel = mention_in_channel ~clock ~channel_id ~read conversation in
+        let* channel = mention_in_channel ~clock ~app ~channel_id ~ts:event_id ~mention_channels conversation in
         let writer = Server_slack_keeper_queue_entry.Guest_message in
         let* current =
           if not channel then Ok false
@@ -135,7 +142,7 @@ let submit_event ~(app : Server_slack_gateway_app.gateway_app) ?prior_join ?deli
             match conversation with
             | Some _ -> Ok true
             | None ->
-              (* A list edit while conversations.info was pending must
+              (* A list edit while channel verification was pending must
                  not reserve this thread or retain the message. *)
               Server_slack_original_dispatch.admission_current ~app ~writer
                 ~user_id ~channel_id ~event_team_id

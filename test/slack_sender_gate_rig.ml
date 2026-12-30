@@ -73,6 +73,7 @@ let of_no_workspace = "U0NOWHERE"
 type t =
   { fixture : F.t
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
+  ; channels : Keeper_slack_channel_names.directory
   ; submit : Gw.slack_event -> receipt
         (** Through [keeper]'s registered workspace, with a gateway team. *)
   ; reinstalled : Gw.slack_event -> receipt
@@ -141,7 +142,7 @@ let install_apps ~workspace =
 ;;
 
 let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
-    ?(read_mention_channel = fun ~timeout_sec:_ ~channel_id:_ -> fail "unexpected conversations.info") f =
+    ?(read_mention_channel = fun ~channel_id:_ -> fail "unexpected conversations.info") f =
   let previous = Env_config_slack.connector_state () in
   Fun.protect ~finally:(fun () ->
     Slack_apps.set_keeper_apps ~folder_problems:[] [];
@@ -167,6 +168,11 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
   ignore (F.register_slack_owner ~app_id:"AOWN" fixture ~keeper ~owner:fixture.admin_user_id ~team ~user:"U0ADMIN1");
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
+  let channels = Keeper_slack_channel_names.open_app ~keeper_name:keeper ~team_id:team in
+  Eio.Switch.on_release sw (fun () -> Keeper_slack_channel_names.close channels);
+  let mention_channels =
+    Server_slack_names.mention_channels ~sw ~directory:channels ~fetch:read_mention_channel
+  in
   let base_dir = Env_config_core.base_path () in
   let other_approvals = Keeper_tool_approval_registry.create () in
   let turns = ref 0 in
@@ -249,6 +255,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
   in
   f
     { fixture
+    ; channels
     ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
     ; submit =
         Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache ~deliver:ignore
@@ -272,7 +279,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; with_bot =
         Server_slack_event_intake.submit_event ~app:own_app_gateway ~context_cache
-          ~bot_user_id:own_bot ~deliver:mark ~user_directory ~read_mention_channel
+          ~bot_user_id:own_bot ~deliver:mark ~user_directory ~mention_channels
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; thread =

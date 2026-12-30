@@ -82,7 +82,10 @@ describe('personal memory section', () => {
         held = []
         return json({
           ok: true, keeper: KEEPER, plan_id: body.plan_id,
-          retractions: [{ memory_id: MEMORY_ID, outcome: 'retracted' }],
+          retractions: [{
+            memory_id: MEMORY_ID, outcome: 'retracted', revision: 8,
+            removed_memory_ids: [MEMORY_ID], support_invalidations: [],
+          }],
         })
       }
       throw new Error(`unexpected request: ${url}`)
@@ -147,7 +150,10 @@ describe('personal memory section', () => {
     await waitFor(() => expect(view.queryByText(row.claim)).toBeNull())
     answer(json({
       ok: true, keeper: KEEPER, plan_id: sent[0]?.plan_id,
-      retractions: [{ memory_id: MEMORY_ID, outcome: 'retracted' }],
+      retractions: [{
+        memory_id: MEMORY_ID, outcome: 'retracted', revision: 8,
+        removed_memory_ids: [MEMORY_ID], support_invalidations: [],
+      }],
     }))
 
     await waitFor(() => expect(onRetracted).toHaveBeenCalledTimes(1))

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createHash, webcrypto } from 'node:crypto'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
@@ -20,6 +21,7 @@ import { postKeeperMemoryCorrection, postKeeperMemoryRetractions } from './keepe
 import { KeeperMemoryTab, ORDINARY_MEMORY_LABEL, VERIFY_MEMORY_RECOVERY_LABEL } from './keeper-memory-tab'
 import { requireRecovery } from './keeper-retraction-recovery'
 
+const memoryIdOf = (text: string) => 'sha256:' + createHash('sha256').update(text, 'utf8').digest('hex')
 const KEEPER = 'sample-keeper'
 const digest = (hex: string) => `sha256:${hex.repeat(64)}`
 
@@ -40,8 +42,8 @@ const drawnFrom = (...derivations: string[][]) => ({
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
-const corrected = ({ plan_id, memory_id }: Correction) => json({
-  ok: true, keeper: KEEPER, plan_id, memory_id, corrected_memory_id: digest('b'), outcome: 'corrected',
+const corrected = ({ plan_id, memory_id, claim }: Correction) => json({
+  ok: true, keeper: KEEPER, plan_id, memory_id, corrected_memory_id: memoryIdOf(claim), outcome: 'corrected',
   revision: 8, removed_memory_ids: [memory_id], support_invalidations: [],
 })
 
@@ -99,6 +101,7 @@ async function openForm(claim: string) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('crypto', webcrypto)
   resetAuthStateForTests()
   resourceCache.clearAll()
   authSession.value = makeSignedInSession({ role: 'admin' })
@@ -121,7 +124,7 @@ describe('correcting a memory', () => {
     const sent = serve(memory, async (correction) => {
       await held
       memory.revision = 8
-      memory.facts = [fact('b', correction.claim)]
+      memory.facts = [{ ...fact('b', correction.claim), memory_id: memoryIdOf(correction.claim) }]
       return corrected(correction)
     })
     const page = await openForm('The key is in the vault.')
@@ -176,17 +179,28 @@ describe('correcting a memory', () => {
       .toEqual(['Cache cleanup runs there.', 'Caches live on the old host.'])
   })
 
+  it('preserves the submitted text when another claim is acknowledged under the same plan', async () => {
+    const sent = serve({ revision: 7, facts: [fact('a', 'Original')] }, (request) =>
+      corrected({ ...request, claim: 'Older submission' }))
+    const page = await openForm('Original')
+    page.type('새로 고친 기억 ✅')
+    fireEvent.click(page.button('저장'))
+    await page.form().findByRole('alert')
+    expect(page.field().value).toBe('새로 고친 기억 ✅')
+    expect(sent).toHaveLength(1)
+  })
+
   it('repeats the same request after a lost answer', async () => {
     const memory: Memory = { revision: 7, facts: [fact('a', 'The key is in the vault.')] }
     const sent = serve(memory, (correction, count) => {
       if (count === 1) {
         memory.revision = 8
-        memory.facts = [fact('b', correction.claim)]
+        memory.facts = [{ ...fact('b', correction.claim), memory_id: memoryIdOf(correction.claim) }]
         throw new TypeError('connection reset')
       }
       const { plan_id, memory_id } = correction
       return json({
-        ok: true, keeper: KEEPER, plan_id, memory_id, corrected_memory_id: digest('b'), outcome: 'already_corrected',
+        ok: true, keeper: KEEPER, plan_id, memory_id, corrected_memory_id: memoryIdOf(correction.claim), outcome: 'already_corrected',
       })
     })
     const page = await openForm('The key is in the vault.')
@@ -318,14 +332,14 @@ describe('correcting a memory', () => {
       | 'invalid_keeper_name'
       | 'rests_on_fact'
       | 'invalid_request' = 'unanswered'
-    serve(memory, () => {
+    serve(memory, ({ plan_id, memory_id }) => {
       switch (mode) {
         case 'unanswered': throw new TypeError('connection reset')
         case 'not_current': return json({ error: 'memory is not current', code: 'memory_fact_not_current' }, 409)
         case 'keeper_not_registered':
           return json({
             ok: false, code: 'memory_unwritable', unwritable: 'keeper_not_registered',
-            keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'),
+            keeper: KEEPER, plan_id, memory_id,
           }, 503)
         case 'forbidden': return json({ error: 'admin required' }, 403)
         case 'snapshot_unreadable': return json({ error: 'the snapshot could not be read', code: 'snapshot_unreadable' }, 503)
@@ -390,8 +404,9 @@ describe('the answer to a correction', () => {
     for (const retained of [true, false, undefined, 'unknown']) {
       const observed = typeof retained === 'boolean' ? retained : null
       const answer = await ask(json({
-        ok: true, keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'), corrected_memory_id: digest('b'),
-        outcome: 'corrected', working_state_retained: retained, support_invalidations: [{}],
+        ok: true, keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'), corrected_memory_id: memoryIdOf('A new text.'),
+        outcome: 'corrected', working_state_retained: retained, revision: 8, removed_memory_ids: [digest('c'), digest('a')],
+        support_invalidations: [{ memory_id: digest('c'), missing_premise_ids: [digest('a')] }],
       }))
       expect(answer).toEqual({ kind: 'corrected', lostSupport: 1, workingStateRetained: observed })
     }
@@ -399,9 +414,9 @@ describe('the answer to a correction', () => {
     const reply = json({
       ok: true, keeper: KEEPER, plan_id: 'batch',
       retractions: [
-        { memory_id: digest('a'), outcome: 'retracted', working_state_retained: true },
+        { memory_id: digest('a'), outcome: 'retracted', working_state_retained: true, revision: 8, removed_memory_ids: [digest('a')], support_invalidations: [] },
         { memory_id: digest('b'), outcome: 'not_current' },
-        { memory_id: digest('c'), outcome: 'retracted', working_state_retained: false },
+        { memory_id: digest('c'), outcome: 'retracted', working_state_retained: false, revision: 9, removed_memory_ids: [digest('c')], support_invalidations: [] },
       ],
     })
     vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () => reply))
@@ -411,6 +426,70 @@ describe('the answer to a correction', () => {
       { memoryId: digest('b'), outcome: 'not_current' },
       { memoryId: digest('c'), outcome: 'retracted', workingStateRetained: false },
     ])
+  })
+
+  it('requires the exact UTF-8 claim and a complete set of removals', async () => {
+    const id = digest('a')
+    const claim = 'A new text.'
+    const identity = { ok: true, keeper: KEEPER, plan_id: 'plan', memory_id: id, corrected_memory_id: memoryIdOf(claim) }
+    const loss = { memory_id: digest('c'), missing_premise_ids: [id] }
+    const receipt = { ...identity, outcome: 'corrected', revision: 8, removed_memory_ids: [id], support_invalidations: [] }
+    expect(await ask(json({ ...identity, outcome: 'already_corrected' }))).toEqual({ kind: 'already_corrected' })
+    for (const malformed of [
+      { corrected_memory_id: memoryIdOf('A new text') }, { corrected_memory_id: undefined },
+      { revision: 0 }, { revision: 1.5 }, { removed_memory_ids: [] }, { removed_memory_ids: [id, id] },
+      { removed_memory_ids: [digest('c')] }, { removed_memory_ids: [id, digest('c')] },
+      { support_invalidations: [loss] }, { removed_memory_ids: [id, digest('c')], support_invalidations: [loss, loss] },
+      { removed_memory_ids: [id, digest('c')], support_invalidations: [{ ...loss, missing_premise_ids: [] }] },
+      { removed_memory_ids: [id, identity.corrected_memory_id], support_invalidations: [{ ...loss, memory_id: identity.corrected_memory_id }] },
+      { outcome: 'already_corrected' }, { error: 'not written' },
+    ]) expect(await ask(json({ ...receipt, ...malformed }))).toEqual({ kind: 'unanswered' })
+    expect(await ask(json(receipt, 202))).toEqual({ kind: 'unanswered' })
+    expect(await ask(json({ ...identity, outcome: 'already_corrected', corrected_memory_id: digest('c') })))
+      .toEqual({ kind: 'unanswered' })
+    const unicode = '다음 차례는 민지입니다. 🗓'
+    vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () =>
+      json({ ...receipt, corrected_memory_id: memoryIdOf(unicode) })))
+    expect(await postKeeperMemoryCorrection(KEEPER, { plan_id: 'plan', memory_id: id, claim: unicode }))
+      .toEqual({ kind: 'corrected', lostSupport: 0, workingStateRetained: null })
+  })
+
+  it('sends nothing if claim identity cannot be computed or the session changes during the digest', async () => {
+    const request = { plan_id: 'plan', memory_id: digest('a'), claim: 'Changed' }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('crypto', { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) })
+    expect((await postKeeperMemoryCorrection(KEEPER, request)).kind).toBe('refused')
+    vi.stubGlobal('crypto', webcrypto)
+    const answer = postKeeperMemoryCorrection(KEEPER, request)
+    bumpSessionEpoch()
+    expect((await answer).kind).toBe('unanswered')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('never infers a definite refusal from an unknown writer or a mismatched error receipt', async () => {
+    const body = { ok: false, keeper: KEEPER, plan_id: 'plan', memory_id: digest('a'),
+      code: 'memory_unwritable', unwritable: 'keeper_not_registered' }
+    for (const bad of [
+      { ...body, unwritable: 'store_stopped' }, { ...body, plan_id: 'another' },
+      { ...body, memory_id: digest('c') }, { ...body, ok: true }, { ...body, code: 'gateway' },
+      { ...body, code: 'memory_fact_not_current' }, { ...body, effect_disposition: 'proven_post_effect' },
+    ]) expect(await ask(json(bad, 503))).toEqual({ kind: 'unanswered' })
+  })
+
+  it('does not confirm an absent or repeated removal and checks per-row outcomes', async () => {
+    const id = digest('a')
+    const request = [{ memory_id: id, reason: 'no longer valid' }]
+    const retraction = { outcome: 'retracted', memory_id: id, revision: 8, removed_memory_ids: [id], support_invalidations: [] }
+    for (const row of [
+      { ...retraction, removed_memory_ids: [digest('b')] }, { ...retraction, removed_memory_ids: [id, id] },
+      { ...retraction, revision: -1 }, { ...retraction, outcome: 'not_current' }, { ...retraction, support_invalidations: [{}] },
+    ]) {
+      vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () =>
+        json({ ok: true, keeper: KEEPER, plan_id: 'plan', retractions: [row] })))
+      const result = await postKeeperMemoryRetractions(KEEPER, request, 'plan')
+      expect(result).toMatchObject({ ok: false, error: { kind: 'decode' } })
+    }
   })
 
   it('stays open when nothing says what became of the write', async () => {
@@ -425,7 +504,14 @@ describe('the answer to a correction', () => {
 
   it('stays open when the server does not answer in time', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const answer = ask(new Promise<Response>(() => {}))
+    let sending!: () => void
+    const started = new Promise<void>(resolve => { sending = resolve })
+    vi.stubGlobal('fetch', withWorkspaceRead(authSession.peek(), async () => {
+      sending()
+      return new Promise<Response>(() => {})
+    }))
+    const answer = postKeeperMemoryCorrection(KEEPER, { plan_id: 'plan', memory_id: digest('a'), claim: 'A new text.' })
+    await started
     await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS)
     expect(await answer).toEqual({ kind: 'unanswered' })
   })

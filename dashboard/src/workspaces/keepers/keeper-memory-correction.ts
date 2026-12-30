@@ -104,11 +104,14 @@ export function KeeperMemoryCorrection({ keeper, fact, facts, onChanged, onClose
     // `onClose` closes the form on the screen now, which can be another one.
     const open = mounted.current
     if (answer.kind === 'corrected' || answer.kind === 'already_corrected') {
-      const lost = answer.kind === 'corrected' ? answer.lostSupport : 0
-      const notes = ['기억을 고쳤습니다.']
-      if (lost > 0) notes.push(`근거를 잃은 기억 ${lost}건이 함께 빠졌습니다.`)
-      if (answer.kind === 'corrected' && answer.workingStateRetained) notes.push(retainedSummaryNotice)
-      pushShellToast(notes.join(' '), 'success')
+      if (answer.kind === 'already_corrected') {
+        pushShellToast('같은 내용의 기억이 이미 있습니다. 새로 기록하지 않았습니다.', 'info')
+      } else {
+        const notes = ['기억을 고쳤습니다.']
+        if (answer.lostSupport > 0) notes.push(`근거를 잃은 기억 ${answer.lostSupport}건이 함께 빠졌습니다.`)
+        if (answer.workingStateRetained) notes.push(retainedSummaryNotice)
+        pushShellToast(notes.join(' '), 'success')
+      }
       if (open) onClose()
       onChanged()
       return

@@ -10,6 +10,7 @@ type how =
 type absorbed =
   { left : Librarian_archive.left
   ; how : how
+  ; named_into : string
   ; into : string
   ; into_current : bool
   }
@@ -97,7 +98,7 @@ let read_using lookup ~keepers_dir ~keeper_id ~current =
                  named_into
              in
              Either.Left
-               { left = entry; how; into; into_current = StringSet.mem into current_ids }
+               { left = entry; how; named_into; into; into_current = StringSet.mem into current_ids }
            | Ended why -> Either.Right { left = entry; why })
         sorted
     in
@@ -130,7 +131,7 @@ let left_at (left : Librarian_archive.left) =
   Keeper_memory_time.json left.at
 ;;
 
-let absorbed_to_json ({ left; how; into; into_current } : absorbed) =
+let absorbed_to_json ({ left; how; into; into_current; _ } : absorbed) =
   `Assoc
     (fact_fields left
      @ [ "store", `String "absorbed_memory"

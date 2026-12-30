@@ -766,12 +766,12 @@ let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
 let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
     ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
   let slots = Slots.of_resolved_lane lane.resolved in
-  let pending_of, captured =
+  let pending_of, captured, previous_claims =
     compute (fun () ->
       let pending = List.fold_left
           (fun map (fact : Ledger.pending_fact) -> Ledger.Fact_map.add fact.fact fact map)
           Ledger.Fact_map.empty reconciliation.new_facts in
-      pending, Inputs.capture ~bases reconciliation)
+      pending, Inputs.capture ~bases reconciliation, Ledger.previous_claim_ids reconciliation)
   in
   let pass =
     Stdlib.Mutex.protect owner.mutex (fun () ->
@@ -851,7 +851,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
            ~render
            ~ledger
            ~current:reconciliation.current_facts
-           ~previous_claims:reconciliation.previous_claims
+           ~previous_claims
            ~pending
            ~size:request.size
            ~window_tokens

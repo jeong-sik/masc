@@ -83,13 +83,18 @@ type provenance_change =
   ; vanished_keepers : string list
   }
 
+type previous_claim = { previous_id : string; origins : string list }
+
 type reconciliation =
   { ledger : t
   ; current_facts : pending_fact list
   ; new_facts : pending_fact list
   ; vanished : fact_ref list
-  ; previous_claims : string list Fact_map.t
+  ; previous_claims : previous_claim list Fact_map.t
   }
+
+let previous_claim_ids read =
+  Fact_map.map (List.map (fun prior -> prior.previous_id)) read.previous_claims
 
 type detailed_reconciliation =
   { observed_ledger : t
@@ -723,9 +728,10 @@ let observe_departures t keepers =
                   let previous =
                     match earlier_claim with
                     | Some claim_id ->
-                      let claims = Option.value ~default:[] (Fact_map.find_opt into previous) in
-                      if List.mem claim_id claims then previous
-                      else Fact_map.add into (List.sort String.compare (claim_id :: claims)) previous
+                      let origin = Keeper_memory_os_types.memory_id absorbed.earlier in
+                      let add sources = Some (origin :: Option.value sources ~default:[]) in
+                      let claims = Option.value ~default:String_map.empty (Fact_map.find_opt into previous) in
+                      Fact_map.add into (String_map.update claim_id add claims) previous
                     | None -> previous
                   in
                   Fact_map.add earlier () kept, previous, carried
@@ -750,7 +756,12 @@ let observe_departures t keepers =
 
 let reconcile_detailed t keepers =
   let support = Inventory.support keepers in
-  let kept, previous_claims, carried = observe_departures t keepers in
+  let kept, previous, carried = observe_departures t keepers in
+  let previous_claims =
+    Fact_map.map (fun by_id ->
+      String_map.bindings by_id |> List.map (fun (previous_id, origins) -> { previous_id; origins }))
+      previous
+  in
   (* A store may list one claim twice. Its identity is one fact. *)
   let current, observed_order =
     List.fold_left

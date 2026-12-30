@@ -1090,7 +1090,7 @@ let test_collection_overlap () =
     let bases = Context.ordinary_bases context in
     let batch =
       match Request.prepare ~search:Request.Selected_only ~render:(fun json -> Ok (Yojson.Safe.to_string json))
-              ~ledger:read.ledger ~current:read.current_facts ~previous_claims:read.previous_claims
+              ~ledger:read.ledger ~current:read.current_facts ~previous_claims:(Ledger.previous_claim_ids read)
               ~pending:read.new_facts ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) with
       | Ok (Some batch) -> batch
       | Ok None | Error _ -> fail "expected a readable request"
@@ -1327,24 +1327,40 @@ let test_previous_claims restored () =
     | [first; second] -> first, second
     | _ -> fail "expected two completed source units" in
   let old = "opens at noon" and via = "opens at noon local time" and current = "opens at twelve UTC" in
+  let other = "the clock uses local time" in
   let prior = "last crossing at sunset" and sibling = "last crossing before sunset" in
   let id = Types.memory_id_of_claim in
   let statement claim : Librarian_answer.new_fact =
     { claim; category = Types.Fact; basis = Observed Transcript; from_units = ["turn"] } in
   let record = Masc_test_deps.commit_memory_read ~config ~keeper_name:keeper_id ~trace_id ~working_state:Keep in
-  record ~ops:[Add (statement old); Add (statement prior)] first;
-  record ~memory:["open", id old; "close", id prior]
-    ~ops:[Revise { ref_ = "open"; into = statement via };
-          Revise { ref_ = "close"; into = statement sibling }] second;
+  let change_close = Librarian_answer.Revise { ref_ = "close"; into = statement sibling } in
+  (match restored with
+   | `Original | `Intermediate ->
+     record ~ops:[Add (statement old); Add (statement prior)] first;
+     record ~memory:["open", id old; "close", id prior]
+       ~ops:[Revise { ref_ = "open"; into = statement via }; change_close] second
+   | `Unlinked | `Contributing ->
+     (* The same two paths merge. Only the ledger below decides whether
+        the second one supplied a previous claim. *)
+     record ~ops:[Add (statement old); Add (statement other); Add (statement prior)] first;
+     record ~memory:["open", id old; "clock", id other; "close", id prior]
+       ~ops:[Merge { refs = ["open"; "clock"]; into = statement via }; change_close] second);
   let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
   let add claim = ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript })) in
   ignore (write (Supersede { old = id via; claim = current; category = Types.Fact;
                              basis = Observed Transcript }));
   seed_peer ~base_path "mooring";
   let fact claim = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim } in
-  let selected = List.map (fun claim -> { Ledger.fact = fact claim; claim }) [old; prior] in
-  let decisions = List.map (fun claim -> { Ledger.fact = fact claim; decision = Ledger.Create_claim claim })
-      [old; prior] in
+  let selected, decisions =
+    let selected = List.map (fun claim -> { Ledger.fact = fact claim; claim }) [old; prior] in
+    let decisions = List.map (fun claim -> { Ledger.fact = fact claim; decision = Ledger.Create_claim claim })
+        [old; prior] in
+    match restored with
+    | `Original | `Intermediate | `Unlinked -> selected, decisions
+    | `Contributing ->
+      { Ledger.fact = fact other; claim = other } :: selected,
+      { Ledger.fact = fact other; decision = Ledger.Join_new_claim (fact old) } :: decisions
+  in
   let ledger = Ledger.apply (get (Ledger.load ~base_path)) ~selected decisions
       |> Result.map_error Ledger.apply_error_to_string |> get in
   get (Ledger.save ~base_path ledger);
@@ -1367,7 +1383,9 @@ let test_previous_claims restored () =
     let seen = Atomic.get visits in
     Atomic.set visits (rows :: seen);
     (match seen with
-     | [] -> add (match restored with `Original -> old | `Intermediate -> via)
+     | [] -> add (match restored with
+         | `Original -> old | `Intermediate -> via | `Unlinked | `Contributing -> other)
+     | [_] when restored = `Unlinked -> ()
      | [_] -> check_inputs base_path (Inputs.Previous_claims_unconfirmed, []) ["previous_claims"]
      | _ :: _ :: _ -> ());
     answered body
@@ -1375,12 +1393,14 @@ let test_previous_claims restored () =
   let server, _ = scene_server ~sw ~net ~clock ~search classify in
   publish_lane base_path [server.base_url];
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
-    let later = match restored with
-      | `Original -> [current, []; unrelated, []]
-      | `Intermediate -> [current, []; unrelated, []; via, [old]] in
     let sort = List.sort Stdlib.compare in
+    let later = match restored with
+      | `Unlinked -> [sort [other, []; unrelated, []]]
+      | `Contributing -> [[sibling, [prior]]; sort [current, [old]; unrelated, []]]
+      | `Original -> [[sibling, [prior]]; sort [current, []; unrelated, []]]
+      | `Intermediate -> [[sibling, [prior]]; sort [current, []; unrelated, []; via, [old]]] in
     check (list (list (pair string (list string)))) "only an actual interruption changes grouping and links"
-      [sort [current, [old]; sibling, [prior]]; [sibling, [prior]]; sort later]
+      (sort [current, [old]; sibling, [prior]] :: later)
       (List.rev (Atomic.get visits));
     let ledger = get (Ledger.load ~base_path) in
     List.iter (fun claim ->
@@ -1412,7 +1432,7 @@ let test_restored_predecessor () =
   let departures = Context.Available { Context.absorbed; extent = Full; molted = [] } in
   let read = Ledger.reconcile ledger [{ keeper with departures }] in
   let batch = match Request.prepare ~search:Request.Selected_only ~render:(fun json -> Ok (Yojson.Safe.to_string json))
-      ~ledger ~current:read.current_facts ~pending:read.new_facts ~previous_claims:read.previous_claims
+      ~ledger ~current:read.current_facts ~pending:read.new_facts ~previous_claims:(Ledger.previous_claim_ids read)
       ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) with
     | Ok (Some batch) -> batch
     | Ok None | Error _ -> fail "expected a request for the revision" in
@@ -2999,6 +3019,10 @@ let () =
             (test_previous_claims `Intermediate)
         ; test_case "an unverified path cannot protect a retained subject's previous claims" `Quick
             test_restored_predecessor
+        ; test_case "a merged branch without a prior claim does not withdraw the answer" `Quick
+            (test_previous_claims `Unlinked)
+        ; test_case "every contributor to a single prior claim retains its own path" `Quick
+            (test_previous_claims `Contributing)
         ; test_case "a removed then restored fact still withdraws the search" `Quick
             (test_ordinary_commits `Restored)
         ; test_case "a commit with the expected revision but a different basis withdraws" `Quick

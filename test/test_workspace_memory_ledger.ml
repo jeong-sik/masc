@@ -515,7 +515,7 @@ let test_a_revised_fact_waits_for_the_curator () =
     waiting.reconciliation.vanished;
   Alcotest.(check (list fact_ref)) "the new fact is new" [ restated.fact ] (new_refs waiting.reconciliation);
   Alcotest.(check (list (pair fact_ref (list string)))) "the new fact names the earlier fact's claim"
-    [ restated.fact, [ claim_id ] ] (Ledger.Fact_map.bindings waiting.reconciliation.previous_claims);
+    [ restated.fact, [ claim_id ] ] (Ledger.Fact_map.bindings (Ledger.previous_claim_ids waiting.reconciliation));
   let joined = applied waiting.reconciliation.ledger ~selected:[restated]
     [ { Ledger.fact = restated.fact; decision = Ledger.Join_claim claim_id } ] in
   let after_join = Ledger.reconcile_detailed joined (revised restated.claim) in
@@ -566,7 +566,7 @@ let test_a_revision_waits_for_its_own_keeper () =
   Alcotest.(check (list fact_ref)) "the earlier fact waits for its own Keeper's fact" []
     after.reconciliation.vanished;
   Alcotest.(check (list (pair fact_ref (list string)))) "the previous claim names alpha's fact"
-    [ revised.fact, [ earlier_claim ] ] (Ledger.Fact_map.bindings after.reconciliation.previous_claims)
+    [ revised.fact, [ earlier_claim ] ] (Ledger.Fact_map.bindings (Ledger.previous_claim_ids after.reconciliation))
 
 (* The same rule through the stores a Keeper writes: the context reads the
    departures from the Keeper's commit log against its snapshot. *)

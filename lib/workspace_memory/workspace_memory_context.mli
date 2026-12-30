@@ -45,10 +45,10 @@ val keepers : t -> keeper list
 
 type ordinary_basis = private
   { image : Keeper_memory_commit_notifications.snapshot
-  ; predecessors : string list Set_util.StringMap.t
+  ; successors : string Set_util.StringMap.t
   }
-(** All ordinary predecessor ids by their current endpoint, including
-    intermediate replacements. Only the ledger can attribute a claim. *)
+(** One immediate successor per departed id on a chain reaching a current
+    fact. Only the ledger knows which origins supplied a previous claim. *)
 
 val ordinary_bases : t -> ordinary_basis Set_util.StringMap.t
 (** Snapshot identities vouched for by an open writer, with matching

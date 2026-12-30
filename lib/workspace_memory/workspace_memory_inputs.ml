@@ -63,19 +63,30 @@ let required ~ledger (batch : Request.batch) =
   List.fold_left include_row { none with conflicts } batch.rows
 ;;
 
-(* Index only paths ending at a readable subject with previous claims.
-   A departed id has one last exit and hence a single current endpoint.
-   If we cannot identify any predecessors, do not assume the path survived. *)
+(* Follow only the origins the projected ledger used. Two branches can
+   end at the same current fact while only one explains a previous claim.
+   An intermediate replacement on that branch still matters. *)
 type paths = { destination : string By_id.t; intact : Ids.t }
+let no_paths = { destination = By_id.empty; intact = Ids.empty }
 
-let paths predecessors previous =
-  Ids.fold (fun target paths ->
-    match By_id.find_opt target predecessors with
-    | None | Some [] -> paths
-    | Some sources ->
-      let destination = List.fold_left (fun index id -> By_id.add id target index) paths.destination sources in
-      { destination; intact = Ids.add target paths.intact })
-    previous { destination = By_id.empty; intact = Ids.empty }
+let add_paths ~successors ~target claims paths =
+  let rec follow index seen id =
+    if String.equal id target || By_id.find_opt id index = Some target then
+      Some (Ids.fold (fun source map -> By_id.add source target map) seen index)
+    else if Ids.mem id seen || By_id.mem id index then None
+    else match By_id.find_opt id successors with
+      | None -> None
+      | Some next -> follow index (Ids.add id seen) next
+  in
+  let add index origin = Option.bind index (fun map -> follow map Ids.empty origin) in
+  let protect index (claim : Ledger.previous_claim) =
+    match claim.origins with
+    | [] -> None
+    | origins -> List.fold_left add index origins
+  in
+  match List.fold_left protect (Some paths.destination) claims with
+  | None -> paths
+  | Some destination -> { destination; intact = Ids.add target paths.intact }
 ;;
 
 let interrupt paths affected =
@@ -109,21 +120,26 @@ let empty = Collecting Stores.empty
 (* Bound each Keeper's set by the original authorized read. A long
    queue wait can only shrink it, even if the writer never stops. *)
 let capture ~bases (read : Ledger.reconciliation) =
-  let include_current inputs (source : Ledger.pending_fact) =
-    let uses_history = match Ledger.Fact_map.find_opt source.fact read.previous_claims with
-      | Some (_ :: _) -> true
-      | None | Some [] -> false in
-    include_fact inputs ~uses_history source.fact
+  let include_current stores (source : Ledger.pending_fact) =
+    match source.fact with
+    | Source_bound _ -> stores
+    | Ordinary { keeper_id; claim_sha256 } ->
+      match By_id.find_opt keeper_id bases with
+      | None -> stores
+      | Some (basis : Workspace_memory_context.ordinary_basis) ->
+        let id = Keeper_memory_os_types.ordinary_memory_id_of_digest claim_sha256 in
+        let add prior =
+          let _, remaining, paths = Option.value prior ~default:(basis.image, Ids.empty, no_paths) in
+          let paths = match Ledger.Fact_map.find_opt source.fact read.previous_claims with
+            | None | Some [] -> paths
+            | Some claims -> add_paths ~successors:basis.successors ~target:id claims paths in
+          Some (basis.image, Ids.add id remaining, paths)
+        in
+        Stores.update (keeper_id, Commits.Ordinary) add stores
   in
-  let inputs = List.fold_left include_current Stores.empty read.current_facts in
-  Stores.filter_map (fun (keeper, store) dependencies ->
-    match store with
-    | Commits.Source_bound -> None
-    | Ordinary ->
-      Option.map (fun (basis : Workspace_memory_context.ordinary_basis) ->
-        Tracked { image = basis.image; remaining = dependencies.ids; history_stable = true
-                ; paths = paths basis.predecessors dependencies.previous })
-        (Set_util.StringMap.find_opt keeper bases)) inputs
+  List.fold_left include_current Stores.empty read.current_facts
+  |> Stores.map (fun (image, remaining, paths) ->
+    Tracked { image; remaining; history_stable = true; paths })
 ;;
 
 let advance read (step : Commits.rewrite) =

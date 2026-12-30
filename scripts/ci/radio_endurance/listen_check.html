@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MASC Radio · 좌우 채널 수신실</title>
+<style>
+:root{color-scheme:dark;--bg:#101017;--ink:#f8f3e8;--soft:#c3becf;--line:#3a3744;--gold:#ffda92;--a:#8ce6d4;--b:#ffac8a;--c:#b6adff;--numbers:ui-monospace,"SF Mono","Consolas",monospace}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);margin:auto;width:min(1100px,92%);font:16px/1.65 system-ui,"Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+header,footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:22px 0;font-size:.85rem}
+header{border-bottom:1px solid var(--line)}header b{letter-spacing:.1em}header span{color:var(--a)}
+h1,h2,h3,p,figure,figcaption{margin:0}h1{font-size:clamp(1.8rem,4.8vw,3.45rem);letter-spacing:-.053em;line-height:1.2}h2{letter-spacing:-.03em;font-size:1.45rem;line-height:1.45}
+a{color:var(--gold);text-underline-offset:4px}a:hover{color:var(--ink)}
+p{color:var(--soft);max-width:58rem;margin-top:10px;font-size:.95rem}
+section{border-bottom:1px solid var(--line);padding:34px 0}
+.intro{display:grid;grid-template-columns:1.25fr .85fr;gap:28px;align-items:end}.tag,.num,output,time,code{font-family:var(--numbers);font-variant-numeric:tabular-nums}
+.tag{font-size:.84rem;letter-spacing:.04em;color:var(--b);margin-bottom:12px}
+figure{margin-top:24px;background:#171722;border:1px solid var(--line);border-radius:14px;padding:clamp(10px,2vw,22px)}
+#bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 22px}
+.tabs,.links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+button{min-height:44px;background:#272536;border:1px solid #534e61;color:var(--ink);border-radius:8px;padding:7px 17px;cursor:pointer;font:inherit;font-size:.92rem;font-weight:600}
+button:hover{color:var(--gold);border-color:var(--gold)}button[aria-pressed="true"]{background:var(--gold);color:#211c17;border-color:transparent}
+:focus-visible{outline:3px solid var(--a);outline-offset:3px}
+time{font-size:1.1rem;color:var(--a)}[hidden]{display:none!important}audio{display:block;width:100%;margin:15px 0 12px}output{font-size:.85rem;color:var(--gold);line-height:1.6}
+.graph{margin-top:14px;position:relative;padding-left:62px;--head:0%}
+.line{position:relative;border-bottom:1px solid #383543;padding:6px 0;background:repeating-linear-gradient(to right,#423b4a 0,#423b4a 1px,transparent 1px,transparent calc(100%/12))}
+.line b{position:absolute;top:50%;left:-60px;transform:translateY(-50%);font-size:.85rem}
+.line canvas{display:block;width:100%;height:68px}
+#lanes{position:relative}
+#lanes::after{content:"";position:absolute;inset:0 auto 0 var(--head);background:#ffe9c0;width:2px;pointer-events:none}
+.line[data-pick="true"]{background-color:#2b293a}
+#cursor{width:100%;margin:0;height:34px;accent-color:var(--gold)}
+#scale{display:flex;justify-content:space-between;color:var(--soft);font: .75rem var(--numbers)}
+figcaption,.small{color:var(--soft);font-size:.86rem;margin-top:10px}
+#faults{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(14px,3vw,38px);margin:8px 0 6px}
+.case{display:flex;flex-direction:column;margin-top:26px;border-top:2px solid var(--a);padding:12px 0}
+.case p{margin-bottom:15px;font-size:.88rem}
+.case button{margin-top:auto}h3{font-size:1.05rem}.case span{color:var(--soft);display:block;letter-spacing:0}
+.links{gap:10px 25px;margin-top:18px;font-size:.89rem}
+.measure{display:grid;grid-template-columns:1.05fr 1fr 1fr 1fr;align-items:baseline;gap:15px;padding:16px 0;border-bottom:1px solid var(--line)}
+.measure small{color:var(--soft);display:block;margin-bottom:4px}
+.measure .num{font-size:.91rem;color:var(--a)}
+.warning{color:var(--gold)}
+@media(max-width:720px){.intro,#faults{grid-template-columns:1fr;gap:8px}.measure{grid-template-columns:repeat(2,1fr);gap:10px}#bar{align-items:flex-start}.tabs{width:100%}.tabs button{flex:1;padding-inline:7px;font-size:.85rem}.case{margin-top:14px}.line canvas{height:52px}.graph{padding-left:50px}.line b{left:-46px;font-size:.8rem}.links{gap:7px 18px}section{padding-block:24px}}
+@media(max-width:360px){.tabs button{flex:1 1 39%}}
+</style>
+<header><b>MASC RADIO　/　수신실</b><span>오프라인 · 48 kHz</span></header>
+<main>
+<section>
+<div class="intro"><div><div class="tag">교정 신호　/　24초</div><h1>두 쪽을 더하면<br>소리가 사라집니다</h1></div>
+<div><p>하나의 수신 파일에서 네 가지 듣기 방식을 만들었습니다. 12초에서 왼쪽을 듣다가 모노를 선택해 보세요. 양쪽에서 반대 방향으로 움직이는 파형이 서로 지워집니다.</p>
+<p class="warning">고정 주파수 시험음입니다. 재생 전에 음량을 낮춰 주세요.</p></div></div>
+<figure>
+<div id="bar"><div class="tabs" role="group" aria-label="듣는 채널 선택">
+<button data-audio="stereo" aria-pressed="true" type="button">스테레오</button>
+<button data-audio="left" aria-pressed="false" type="button">왼쪽</button>
+<button data-audio="right" aria-pressed="false" type="button">오른쪽</button>
+<button data-audio="mono" aria-pressed="false" type="button">모노</button>
+</div><time id="timer">00.00 / 24.00</time></div>
+<div id="players"></div>
+<output id="selection" aria-live="polite">스테레오 · 수신한 좌우 채널</output>
+<div class="graph"><div id="lanes"></div>
+<input id="cursor" type="range" min="0" max="24" value="0" step=".01" aria-label="청취 위치, 초">
+<div id="scale" aria-hidden="true"></div></div>
+<figcaption>수신 표본 960개마다 절댓값이 가장 큰 값을 같은 축척으로 그렸습니다. 색이 비어 있는 구간은 신호가 거의 없거나 완전히 사라진 곳입니다. 모노 파일은 좌우 평균을 정수 표본으로 반올림했습니다.</figcaption>
+</figure>
+<div id="faults"></div>
+<div class="links"><a href="recording/index.html">원본과 판정 보기 →</a><a href="recording/tv.mp4">수신 영상</a><a href="recording/radio.m4a">수신 라디오</a><a href="data/signals.json">표본과 파일 해시</a></div>
+</section>
+<section>
+<div class="tag">다른 편성　/　한국어 합성 음성</div>
+<h2>세 방송 파일에 같은 검사를 적용했습니다</h2>
+<p>저장한 녹화를 다시 디코딩했습니다. 좌우를 따로 봤을 때 가장 긴 무음과, 두 채널을 평균했을 때 음량이 가장 많이 줄어드는 0.5초 구간을 표시합니다.</p>
+<div id="reads"></div>
+<p class="small">신호가 −60 dBFS보다 작은 구간을 0.5초부터 무음으로 셌습니다. 모노 손실은 스테레오의 평균 전력이 −60 dBFS 이상인 구간만 계산했습니다. 〈새벽 산책〉은 당시 송신자 확인 기록이 없어 두 파일만 측정했습니다.</p>
+<div class="links"><a href="data/results.json">수신 수치 전체</a><a href="data/origins.json">실행 출처</a><a href="inventory.json">파일별 SHA-256</a></div>
+</section>
+</main>
+<footer><span>MASC RADIO　/　방송 점검 기록</span><a href="#bar">수신기로 돌아가기 ↑</a></footer>
+<script type="application/json" id="source">/*SAMPLE*/</script>
+<script>
+const $=id=>document.getElementById(id)
+const record=JSON.parse($("source").textContent)
+const colors={left:"#8ce6d4",right:"#ffac8a",mono:"#b6adff"}
+const words={stereo:"스테레오",left:"왼쪽",right:"오른쪽",mono:"모노"}
+const tips={stereo:"수신한 좌우 채널",left:"왼쪽 신호만 양쪽에서 재생",right:"오른쪽 신호만 양쪽에서 재생",mono:"좌우 신호를 더한 뒤 절반으로 줄여 재생"}
+const media={},add=(parent,tag,text,name)=>{const q=document.createElement(tag);if(text)q.textContent=text;if(name)q.className=name;parent.append(q);return q}
+let current="stereo",revision=0
+function paint() {
+  const at=media[current].currentTime
+  $("timer").textContent=at.toFixed(2).padStart(5,"0")+" / 24.00"
+  $("cursor").value=at
+  $("lanes").style.setProperty("--head",100*at/24+"%")
+}
+function choose(name, at, resume){
+  const prev=media[current],tick=++revision
+  if (at===undefined) at=prev.currentTime
+  if (resume===undefined) resume=!prev.paused
+  if(name!==current){
+    media[name].volume=prev.volume
+    media[name].muted=prev.muted
+    prev.pause()
+    prev.hidden=true
+    current=name
+  }
+  const a=media[name]
+  a.hidden=false
+  if(!resume)a.pause()
+  if(Math.abs(a.currentTime-at)>.0001)a.currentTime=at
+  for(const b of document.querySelectorAll("[data-audio]"))b.setAttribute("aria-pressed",String(b.dataset.audio===name))
+  for(const row of document.querySelectorAll(".line"))row.dataset.pick=String(row.dataset.track===name)
+  $("selection").textContent=words[name]+" · "+tips[name]
+  paint()
+  if(resume) a.play().catch(()=>{if(revision===tick)$("selection").textContent="재생 버튼을 눌러 주세요."})
+}
+for(const name of Object.keys(words)){
+  const a=media[name]=add($("players"),"audio")
+  a.setAttribute("aria-label",words[name]+" 수신 파일")
+  a.hidden=name!=="stereo"
+  a.controls=true;a.preload="auto";a.src=record.signals[name].file
+  a.volume=.15
+  a.onplay=()=>{if(current!==name)a.pause()}
+  a.ontimeupdate=a.onseeked=()=>{if(name===current)paint()}
+}
+for (const b of document.querySelectorAll("[data-audio]"))b.onclick=()=>{if(current!==b.dataset.audio){
+  choose(b.dataset.audio)
+}}
+$("cursor").oninput=e=>{media[current].currentTime=+e.target.value;paint()}
+for(let i=0;i<=24;i+=4)add($("scale"),"span",i+"s")
+for(const row of record.tracks){
+  const k=row.key,line=add($("lanes"),"div",null,"line")
+  line.dataset.track=k
+  add(line,"b",words[k]).style.color=colors[k]
+  const c=add(line,"canvas"),ctx=c.getContext("2d")
+  c.width=1200;c.height=158
+  c.setAttribute("aria-label",words[k]+" 수신 표본의 20ms 구간별 피크")
+  ctx.fillStyle=colors[k]
+  record.signals[k].peak.forEach((v,i)=>{
+    const h=Math.min(77,Math.round(74*v/4300))
+    if(h)ctx.fillRect(i,79-h,1,h*2)
+  })
+  const tile=add($("faults"),"article",null,"case")
+  tile.style.borderColor=colors[k]
+  const head=add(tile,"h3",words[k]+(k==="mono"?" 완전 상쇄":" 무음"))
+  add(head,"span",row.start.toFixed(3)+" – "+row.end.toFixed(3)+"초","num")
+  add(tile,"p",k==="mono"?"두 채널에는 소리가 있지만 두 값을 더하면 0이 되는 첫 검사 구간입니다.":"한쪽 신호가 끊겨도 다른 쪽이 들려서 전체 무음 검사를 통과했습니다.")
+  const b=add(tile,"button","구간으로 이동")
+  b.type="button";b.dataset.jump=k
+  b.setAttribute("aria-label",words[k]+" 구간으로 이동")
+  b.onclick=()=>{choose("stereo",row.start,false);$("bar").scrollIntoView({block:"nearest"})}
+}
+for(const id of ["short","dialogue","pause"]){
+  const r=record.tests[id],section=add($("reads"),"div",null,"measure")
+  const link=add(section,"a",r.name+"　↗")
+  link.href="data/"+id+".json"
+  function val(k,v){const q=add(section,"div");add(q,"small",k);add(q,"div",v,"num")}
+  val("통합 음량",r.level+" LUFS")
+  const quiet=r.channels.quiet_frames.map(([a,b])=>((b-a)/48000).toFixed(3))
+  val("좌우 무음 최장",quiet.join(" / ")+"초")
+  const loss=r.channels.mono.loss_db
+  val("모노 합산 손실",loss===null?"측정 불가":loss.toFixed(4)+" dB")
+}
+</script></html>

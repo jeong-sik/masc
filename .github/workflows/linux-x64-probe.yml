@@ -33,6 +33,8 @@ on:
           - radio-archive
           - radio-quality
           - radio-window-pair
+          - radio-listening-lab
+          - radio-listening-mac
           - radio-stereo
           - radio-stall-cuts
           - radio-burst
@@ -4300,6 +4302,84 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: radio-burst-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-listening-lab:
+    if: inputs.target == 'radio-listening-lab' || inputs.target == 'radio-listening-mac'
+    name: Check the received Korean programmes and stereo faults on the selected host
+    runs-on: ${{ inputs.target == 'radio-listening-mac' && 'macos-26' || 'ubuntu-24.04' }}
+    timeout-minutes: 42
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      PHASE: ${{ inputs.aircheck_run }}
+      PROFILE: ${{ inputs.target }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Obtain the recorded signals with verified workflow and product identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir "$RUNNER_TEMP/proof"
+          printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$RUNNER_TEMP/proof/source.txt"
+          python3 -B driver/scripts/ci/radio_endurance/listen_check.py fetch "$RUNNER_TEMP" | tee "$RUNNER_TEMP/proof/import.log"
+      - name: Measure channel and mono levels in the same seven recordings
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" = macOS ]]; then
+            brew install ffmpeg@8
+            export PATH="$(brew --prefix ffmpeg@8)/bin:$PATH"
+            py="$(command -v python3.12 || command -v python3.13 || true)"
+            if test -z "$py"; then brew install python@3.12; py="$(brew --prefix python@3.12)/bin/python3.12"; fi
+          else
+            sudo timeout 160 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
+            sudo timeout 530 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk pulseaudio zip
+            py=python3
+          fi
+          { uname -sm; "$py" --version; ffmpeg -version; ffprobe -version; } > "$RUNNER_TEMP/proof/environment.txt"
+          "$py" -u -B driver/scripts/ci/radio_endurance/listen_check.py analyse "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/proof/check.log"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: runner.os == 'Linux'
+        with:
+          node-version: '24'
+      - name: Operate the channel comparison and controls on three browsers
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          { node --version; pnpm exec playwright --version; } >> "$RUNNER_TEMP/proof/environment.txt"
+          cd ..
+          pulseaudio --start --exit-idle-time=-1
+          node driver/scripts/ci/radio_endurance/listen_check.cjs "$RUNNER_TEMP/proof"
+          cd "$RUNNER_TEMP/proof"
+          zip -q -r -1 listening.zip listening
+          unzip -tq listening.zip
+          sha256sum listening.zip listening/index.html > sha256.txt
+      - name: Save measurements and offline stereo demonstration
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ inputs.target }}-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

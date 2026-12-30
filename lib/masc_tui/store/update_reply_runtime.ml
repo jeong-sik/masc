@@ -92,40 +92,49 @@ let declaration ~now ~submission_id ~file_name
       lane_addons = Observed.invalidate m.runtime.lane_addons;
       addon_declaration_doc = Observed.invalidate m.runtime.addon_declaration_doc }
   in
+  (* A receipt can arrive after the editor closes or another draft opens.
+     Name the earlier submission without giving it ownership of that draft. *)
+  let attributed notice =
+    if current then notice
+    else Say.concat ~sep:" · " [ Say.make ~ko:"이전 제출" ~en:"Earlier submission"; notice ]
+  in
+  let warn m notice =
+    let m =
+      if current then form_error Declaration (Say.resolve m.Model.lang notice) m
+      else m
+    in
+    Model.with_toast ~now ~level:Model.Toast_warning
+      (attributed (Say.concat ~sep:" · " [ context; notice ])) m
+  in
+  let unconfirmed err =
+    let next, cmds =
+      Update_incident.record_http_incident ~now ~source ~context err
+        { m with runtime = invalidate () }
+    in
+    let notice =
+      Say.make ~ko:"저장 결과를 확인하지 못했습니다. 다시 보내기 전에 파일을 확인하세요."
+        ~en:"Save unconfirmed. Check the current file before submitting again."
+    in
+    (warn next notice, cmds @ refresh)
+  in
   match result with
-  | Error err when not current ->
-      Update_incident.record_http_incident ~now ~source ~context err m
-  | Error ((Msg.Transport _ | Msg.Decode_error _) as err) ->
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source ~context err
-          { m with runtime = invalidate () }
-      in
-      let notice =
-        Say.make ~ko:"저장 결과를 확인하지 못했습니다. 다시 보내기 전에 파일을 확인하세요."
-          ~en:"Save unconfirmed. Check the current file before submitting again."
-      in
-      ( form_error Declaration (Say.resolve next.lang notice) next
-        |> Model.with_toast ~now ~level:Model.Toast_warning notice
-      , cmds @ refresh )
+  | Error ((Msg.Transport _ | Msg.Decode_error _) as err) -> unconfirmed err
+  | Error (Msg.Http_error { status; _ } as err) when status >= 500 || status = 408 ->
+      unconfirmed err
   | Error ((Msg.Http_error _ | Msg.Workspace_mismatch _) as err) ->
-      fail ~now ~source ~context Declaration err m
-  | Ok _ when not current ->
-      (* A publication may change the list. It cannot claim a later draft,
-         replace a newer document or consume a pending read. *)
-      ({ m with runtime = invalidate () }, refresh)
+      if current then fail ~now ~source ~context Declaration err m
+      else Update_incident.record_http_incident ~now ~source ~context err m
   | Ok Wire_lane_addons.Declaration_withheld ->
       let notice =
         Say.make
           ~ko:"서버가 문서를 공개하지 않아 저장 내용을 확인할 수 없습니다. 파일과 소유자를 확인하세요."
           ~en:"Document withheld. Check the current file and its owner before submitting again."
       in
-      ( form_error Declaration (Say.resolve m.lang notice) { m with runtime = invalidate () }
-        |> Model.with_toast ~now ~level:Model.Toast_warning notice
-      , refresh )
+      (warn { m with runtime = invalidate () } notice, refresh)
   | Ok (Wire_lane_addons.Declaration_published { state; document; durability; owner_recheck_required }) ->
       let runtime = invalidate () in
       let runtime =
-        if owner_recheck_required || Option.is_some runtime.pending_addon_decl_path then runtime
+        if not current || owner_recheck_required || Option.is_some runtime.pending_addon_decl_path then runtime
         else Runtime_addons_store.apply_addon_declaration_doc ~observed_at:now
                ~source_path:document.source_path document runtime
       in
@@ -145,7 +154,8 @@ let declaration ~now ~submission_id ~file_name
       let level, notices =
         match durability with
         | Wire_lane_addons.Declaration_durable ->
-            (if owner_recheck_required then Model.Toast_warning else Model.Toast_success), notices
+            (if owner_recheck_required then Model.Toast_warning
+             else if current then Model.Toast_success else Model.Toast_info), notices
         | Wire_lane_addons.Declaration_unconfirmed detail ->
             let detail = Chat_secrets.scrub_secrets_in_text detail in
             (Model.Toast_warning,
@@ -154,9 +164,9 @@ let declaration ~now ~submission_id ~file_name
       in
       let pending = Say.make ~ko:"적용 대기 중" ~en:"Reconciliation pending" in
       let toast = Say.concat ~sep:" · " (notices @ [ pending ]) in
-      ( close Declaration { m with runtime }
-        |> Model.with_toast ~now ~level toast
-      , refresh )
+      let next = { m with runtime } in
+      let next = if current then close Declaration next else next in
+      (Model.with_toast ~now ~level (attributed toast) next, refresh)
 
 let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
     (result : (Wire_lane_addons.addon_action_receipt, Msg.http_error) result) (m : Model.t) =

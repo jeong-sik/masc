@@ -68,7 +68,36 @@ let test_declaration_submissions () =
   let next, next_id = send retry in
   let confirmed = Ok (Wire_lane_addons.Declaration_published
       { state = Declaration_unchanged; document; durability = Declaration_durable; owner_recheck_required = false }) in
-  let late, _ = saved next first_id confirmed in
+  let refresh_only (m : Model.t) commands =
+    commands = [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
+  in
+  let late, commands = saved { next with toast = None } first_id confirmed in
+  Alcotest.(check bool) "an earlier success is informational and leaves the next submission alone" true
+    (refresh_only late commands && (modal late).submitting
+     && (match late.toast with Some t -> t.level = Model.Toast_info | None -> false));
+  let pending, pending_id = read initial in
+  let ambiguous =
+    [ Error (Msg.Decode_error "late error"); Error (Msg.Transport Health.Timeout);
+      Error (Msg.Http_error { status = 502; body = ""; api_error = None });
+      Ok Wire_lane_addons.Declaration_withheld;
+      Ok (Wire_lane_addons.Declaration_published
+           { state = Declaration_unchanged; document; durability = Declaration_unconfirmed "fsync";
+             owner_recheck_required = false });
+      Ok (Wire_lane_addons.Declaration_published
+           { state = Declaration_unchanged; document; durability = Declaration_durable;
+             owner_recheck_required = true }) ]
+  in
+  List.iter (fun outcome ->
+    let free, reads = saved { pending with toast = None } first_id outcome in
+    Alcotest.(check bool) "a late warning refreshes only the list and preserves a pending read" true
+      (warning free && refresh_only free reads && Option.is_none free.inline_modal
+       && free.runtime.pending_addon_decl_path = Some (source_path, pending_id));
+    let active, reads = saved { next with toast = None } first_id outcome in
+    Alcotest.(check bool) "a late warning leaves the other draft and its report intact" true
+      (warning active && refresh_only active reads && (modal active).submitting
+       && (modal active).submission_id = next_id && Option.is_none (modal active).error
+       && Observed.to_option active.runtime.addon_declaration_doc =
+          Observed.to_option next.runtime.addon_declaration_doc)) ambiguous;
   let late, _ = saved late first_id (Error (Msg.Decode_error "late error")) in
   Alcotest.(check bool) "earlier receipts cannot settle a later submission of the same text" true
     (first_id <> next_id && (modal late).submitting && (modal late).submission_id = next_id

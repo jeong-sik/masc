@@ -465,14 +465,30 @@ class CouncilTest(unittest.TestCase):
         self.assertEqual(case.close(verdict())["measurement"]["reported_tokens"],
                          {"input_tokens": 49, "output_tokens": 11})
 
+    def test_a_failure_before_invocation_does_not_hide_quorum_usage(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        rejected = {"input_tokens": None, "output_tokens": None, "observed_attempts": 0,
+                    "total_attempts": 0, "attempts": [["Not_invoked"]]}
+        answer = reported(9, 2)
+        panel = [["Failed", {"usage": rejected}], ["Answered", {"usage": answer}]]
+        aggregate = {**answer, "attempts": rejected["attempts"] + answer["attempts"]}
+        self.server.finish(usage={"panel": panel, "panel_usage": aggregate})
+        self.assertEqual(case.close(verdict())["measurement"]["reported_tokens"],
+                         {"input_tokens": 54, "output_tokens": 12})
+
     def test_retry_subtotals_cannot_mask_missing_usage_or_aggregate_mismatch(self) -> None:
         case = self.prepare()
         case.publish(case.digest)
         incomplete = {**reported(4, 1), "total_attempts": 2,
                       "attempts": [["Unreported"], *reported(4, 1)["attempts"]]}
+        unavailable = {"input_tokens": None, "output_tokens": None, "observed_attempts": None,
+                       "total_attempts": None, "attempts": []}
         for usage in (
             {"panel_usage": reported(5, 3)},
             {"judge_usage": reported(10, 3)},
+            {"panel": [["Failed", {"usage": unavailable}], ["Answered", {"usage": reported(9, 2)}]]},
+            {"panel_usage": {**reported(9, 2), "attempts": [["Not_invoked"], *reported(9, 2)["attempts"]]}},
             {"judges": [["Synthesized", {"usage": incomplete}]], "judge_usage": incomplete},
             {"panel": [["Answered", {"usage": incomplete}]], "panel_usage": incomplete},
         ):

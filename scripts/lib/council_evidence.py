@@ -165,8 +165,8 @@ def route(config: dict, spec: dict) -> Route:
     return Route(nonempty(patch["revision"]), cable["id"], reporter("settled"), reporter("degraded"))
 
 
-def complete_usage(value: dict | None) -> dict | None:
-    """Only a Reported attempt covers both axes. An explicit zero is observed."""
+def reported_calls(value: dict | None) -> list[dict] | None:
+    """An empty list means no invocation. None means incomplete observations."""
     if not isinstance(value, dict) or not isinstance(value.get("attempts"), list):
         return None
     counts = []
@@ -178,13 +178,16 @@ def complete_usage(value: dict | None) -> dict | None:
                 counts.append({"input_tokens": inputs, "output_tokens": outputs})
             case _:  # Partial or unreported calls leave even nonzero subtotals incomplete.
                 return None
+    if any(type(value.get(k)) is not int or value[k] != len(counts)
+           for k in ("observed_attempts", "total_attempts")):
+        return None
+    if not counts:
+        # A seat rejected before the provider ran has no token readings.
+        return [] if all(k in value and value[k] is None for k in ("input_tokens", "output_tokens")) else None
     total = totals(counts)
-    if total is None:
+    if total is None or any(type(value.get(k)) is not int or value[k] != n for k, n in total.items()):
         return None
-    expected = {**total, "observed_attempts": len(counts), "total_attempts": len(counts)}
-    if any(type(value.get(k)) is not int or value[k] != n for k, n in expected.items()):
-        return None
-    return total
+    return counts
 
 
 def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) -> list[dict | None]:
@@ -195,12 +198,13 @@ def seat_usage(rows: list, aggregate: dict | None, outcomes: tuple[str, ...]) ->
         if kind not in outcomes:
             return [None]
         usage = node.get("usage")
-        count = complete_usage(usage)
-        if count is None:
+        calls = reported_calls(usage)
+        if calls is None:
             return [None]
         attempts.extend(usage["attempts"])
-        seats.append(count)
-    if (not seats or aggregate is None or complete_usage(aggregate) != totals(seats)
+        if calls:
+            seats.append(totals(calls))
+    if (not seats or aggregate is None or reported_calls(aggregate) is None
             or attempts != aggregate["attempts"]):
         return [None]
     return seats

@@ -46,15 +46,24 @@ function goal(completion: typeof previous | typeof idle, goalId = id) {
   }
 }
 
-function receipt(refs: readonly string[], goalId = id) {
-  return { ok: true, message: JSON.stringify({
+const deferred = { status: 'deferred', durable_retry: true, detail: 'internal outbox diagnostic' }
+
+function transitionReply(fields: Record<string, unknown>, effect_delivery: unknown) {
+  const data = { ...fields, effect_delivery }
+  return { ok: true, message: JSON.stringify(data), result: {
+    disposition: 'completed', tool_name: 'masc_goal_transition', data,
+  } }
+}
+
+function receipt(refs: readonly string[], goalId = id, delivery: unknown = { status: 'delivered' }) {
+  return transitionReply({
     status: 'ok', goal_id: goalId, action: 'request_complete',
     goal: { id: goalId, phase: 'verifying' },
     verification: {
       goal_id: goalId, completion: { state: 'proof_pending', request_id: 'next', criterion: { revision } },
       submitted_evidence: refs.map(reference => ({ kind: 'collaboration', reference, content_omitted: true })),
     },
-  }) }
+  }, delivery)
 }
 
 const calls: Record<string, unknown>[] = []
@@ -145,11 +154,43 @@ it('submits selected Board and Task sources once, keeping the phase note out of 
   expect(calls).toHaveLength(1)
 })
 
-function phaseReply(action: string, goal: Record<string, unknown>, noop: boolean) {
-  return Response.json({ ok: true, message: JSON.stringify({
+function phaseReply(action: string, goal: Record<string, unknown>, noop: boolean, delivery: unknown = { status: 'delivered' }) {
+  return Response.json(transitionReply({
     status: 'ok', goal_id: id, action, noop, goal: { id, ...goal },
-  }) })
+  }, delivery))
 }
+
+it.each(['phase', 'proof'] as const)('keeps the saved %s and reports a pending outbox without asking for a retry', async kind => {
+  const { section, submit, view } = await open()
+  const task = () => view.getByLabelText<HTMLTextAreaElement>('할 일 ID')
+  const note = () => view.getByLabelText<HTMLInputElement>('단계 전환 메모')
+  fireEvent.change(task(), { target: { value: 't1' } })
+  fireEvent.input(note(), { target: { value: 'wait' } })
+  if (kind === 'proof') {
+    answer = () => Response.json(receipt(['task:t1'], id, deferred))
+    fireEvent.click(submit)
+  } else {
+    answer = () => phaseReply('pause', { phase: 'paused', resume_phase: 'executing', last_review_note: 'wait' }, false, deferred)
+    fireEvent.click(section.getByRole('button', { name: '일시정지' }))
+  }
+  await view.findByText(/후속 기록은 서버가 다시 전달/)
+  expect(shellToasts.peek().map(t => t.tone)).toEqual(['warning'])
+  expect(view.container.textContent).not.toContain(deferred.detail)
+  expect(task().value).toBe(kind === 'proof' ? '' : 't1')
+  expect(note().value).toBe(kind === 'phase' ? '' : 'wait')
+  expect(calls).toHaveLength(1)
+})
+
+it('preserves proof sources on an unconfirmed delivery and never repeats the write', async () => {
+  const { section, submit, view } = await open()
+  fireEvent.change(section.getByLabelText('할 일 ID'), { target: { value: 't1' } })
+  answer = () => Response.json(receipt(['task:t1'], id, { ...deferred, durable_retry: false }))
+  fireEvent.click(submit)
+  await view.findByText(/검증 접수를 확인하지 못했습니다/)
+  expect(view.getByLabelText<HTMLTextAreaElement>('할 일 ID').value).toBe('t1')
+  expect(shellToasts.peek().map(t => t.tone)).toEqual(['error'])
+  expect(calls).toHaveLength(1)
+})
 
 it('requires a reason only for dropping and keeps proof input independent of a pause', async () => {
   const { section, view } = await open()
@@ -440,7 +481,10 @@ it('carries a stale proof id under the new criterion and refuses an unreadable r
 it('checks the receipt against the Goal, the criterion and all submitted references', () => {
   const refs = ['board:17', 'task:7']
   const request: ProofRequest = { action: 'request_complete', expected_verification: expected, evidence_refs: refs }
-  expect(proofReceipt(receipt(refs), id, request)).toBe('next')
+  expect(proofReceipt(receipt(refs), id, request)).toEqual({ requestId: 'next', delivery: 'delivered' })
+  const success = receipt(refs)
+  expect(proofReceipt({ ...success, result: { ...success.result, data: { ...success.result.data, noop: false } } },
+    id, request)).toBeNull()
   expect(proofReceipt(receipt(refs, 'another'), id, request)).toBeNull()
   expect(proofReceipt(receipt(['board:17', 'board:17']), id, request)).toBeNull()
   expect(proofReceipt(receipt(refs), id, {

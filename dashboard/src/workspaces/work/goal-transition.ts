@@ -1,5 +1,5 @@
-import { parseUniqueJson } from '../../lib/json-unique'
-import { isRecord } from '../../lib/type-guards'
+import { completedToolData } from '../../lib/completed-tool'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { decodeGoalPhaseStrict, type GoalAction, type GoalItem } from './types'
 
 export type PhaseAction = Exclude<GoalAction, 'request_complete'>
@@ -13,14 +13,33 @@ export function phaseRequest(action: PhaseAction, raw: string): PhaseRequest | n
   return note ? { action, note } : { action }
 }
 
-// The HTTP tool route wraps Tool_result.message in an activity response.
+export type GoalDelivery = 'delivered' | 'deferred'
+
+function deliveryOf(value: unknown): GoalDelivery | null {
+  if (!isRecord(value)) return null
+  if (value.status === 'delivered' && !('durable_retry' in value) && !('detail' in value)) return 'delivered'
+  if (value.status === 'deferred' && value.durable_retry === true && isNonBlank(value.detail)) return 'deferred'
+  return null
+}
+
+// Goal_phase.to_yojson represents a suspension as a pair, while the
+// embedded Goal has phase and resume_phase as two sibling fields.
+function matchesPhase(phase: unknown, step: Step): boolean {
+  if (step.resumePhase === null) return phase === step.phase.toLowerCase()
+  return isRecord(phase) && Object.keys(phase).length === 2
+    && phase.state === step.phase.toLowerCase() && phase.resume_phase === step.resumePhase.toLowerCase()
+}
+
 export function transitionReceipt(value: unknown, goalId: string, action: GoalAction) {
-  if (!isRecord(value) || value.ok !== true || typeof value.message !== 'string') return null
-  let result: unknown
-  try { result = parseUniqueJson(value.message) } catch { return null }
-  if (!isRecord(result) || result.status !== 'ok' || result.goal_id !== goalId || result.action !== action
-    || !isRecord(result.goal) || result.goal.id !== goalId) return null
-  return { result, goal: result.goal }
+  const result = completedToolData(value, 'masc_goal_transition')
+  if (!result || !isNonBlank(goalId) || result.status !== 'ok' || result.goal_id !== goalId
+    || result.action !== action || !isRecord(result.goal) || result.goal.id !== goalId) return null
+  const delivery = deliveryOf(result.effect_delivery)
+  const step = decodeGoalPhaseStrict(result.goal)
+  if (!delivery || !step.ok || result.goal.phase !== step.value.phase.toLowerCase()
+    || (result.goal.resume_phase ?? null) !== (step.value.resumePhase?.toLowerCase() ?? null)
+    || ('phase' in result && !matchesPhase(result.phase, step.value))) return null
+  return { result, goal: result.goal, step: step.value, delivery }
 }
 
 type Step = Pick<GoalItem, 'phase' | 'resumePhase'>
@@ -38,15 +57,12 @@ function matchesChange(before: Step, action: PhaseAction, after: Step): boolean 
 
 export function phaseReceipt(
   value: unknown, before: Pick<GoalItem, 'id' | 'phase' | 'resumePhase'>, request: PhaseRequest,
-): 'applied' | 'unchanged' | 'unconfirmed' {
+): { change: 'applied' | 'unchanged'; delivery: GoalDelivery } | null {
   const receipt = transitionReceipt(value, before.id, request.action)
-  if (!receipt) return 'unconfirmed'
-  const { result, goal } = receipt
-  const step = decodeGoalPhaseStrict(goal)
-  if (!step.ok || !matchesChange(before, request.action, step.value)) return 'unconfirmed'
+  if (!receipt || !matchesChange(before, request.action, receipt.step)) return null
+  const { result, goal, delivery } = receipt
   // Repeating a change leaves the original operator's note in place.
-  if (result.noop === true) return 'unchanged'
-  if (result.noop !== false) return 'unconfirmed'
-  if (request.note !== undefined && goal.last_review_note !== request.note) return 'unconfirmed'
-  return 'applied'
+  if (result.noop === true) return { change: 'unchanged', delivery }
+  if (result.noop !== false || (request.note !== undefined && goal.last_review_note !== request.note)) return null
+  return { change: 'applied', delivery }
 }

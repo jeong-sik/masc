@@ -41,7 +41,7 @@ import { randomUuid } from '../../lib/uuid'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { GoalProofSources, type ProofDraft } from './goal-proof-sources'
 import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
-import { phaseReceipt, phaseRequest, type PhaseAction, type PhaseRequest } from './goal-transition'
+import { phaseReceipt, phaseRequest, type GoalDelivery, type PhaseAction, type PhaseRequest } from './goal-transition'
 import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
@@ -493,7 +493,7 @@ export function GoalsTab(props: GoalsTabProps) {
   const goalWrite = useOneWrite<GoalAction | 'measure'>()
   const [otherAction, setOtherAction] = useState<string | null>(null)
   const actionBusy = goalWrite.running ?? otherAction
-  const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
+  const [actionFeedback, setActionFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   const [confirmFailure, setConfirmFailure] = useState<{ readonly goalId: string; readonly reason: string } | null>(null)
 
   // Verification verdict state
@@ -596,6 +596,16 @@ export function GoalsTab(props: GoalsTabProps) {
         if (isHere()) setActionFeedback({ kind: 'err', message })
         pushShellToast(`${goal.title} · ${message}`, 'error')
       }
+      const retryNotice = ' 후속 기록은 서버가 다시 전달할 예정입니다.'
+      const reportSaved = (delivery: GoalDelivery, message: string, tone: 'info' | 'success') => {
+        if (delivery === 'delivered') {
+          pushShellToast(`${goal.title} · ${message}`, tone)
+          return
+        }
+        const warning = message + retryNotice
+        if (isHere()) setActionFeedback({ kind: 'warn', message: warning })
+        pushShellToast(`${goal.title} · ${warning}`, 'warning')
+      }
       if (selectedGoalRef.current !== goal.id) return reportFailure('선택한 목표가 바뀌어 요청을 보내지 않았습니다.')
       if (resourceCache.peek(goalListKey) !== goalsRecorded) {
         return reportFailure('목표 정보가 변경되었습니다. 요청을 보내지 않았습니다. 최신 상태를 확인한 뒤 다시 실행하세요.')
@@ -615,25 +625,22 @@ export function GoalsTab(props: GoalsTabProps) {
           pushShellToast(`${goal.title} · 측정값을 기록했습니다.`, 'success')
         } else reportFailure('저장 결과를 확인하지 못했습니다. 다시 보내기 전에 최근 측정을 확인하세요.')
       } else if (input.action === 'request_complete') {
-        const id = proofReceipt(res.value, goal.id, input)
-        if (id) {
+        const proof = proofReceipt(res.value, goal.id, input)
+        if (proof) {
           if (wanted()) changeDraft(goal.id, { proof: null })
-          pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
+          reportSaved(proof.delivery, '완료 검증 요청을 보냈습니다.', 'success')
         } else reportFailure('검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.')
       } else {
-        switch (phaseReceipt(res.value, goal, input)) {
-          case 'applied':
-            if (wanted()) changeDraft(goal.id, { note: '' })
-            pushShellToast(`${goal.title} · ${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
-            break
-          case 'unchanged':
-            if (input.note) reportFailure('목표가 이미 요청한 단계여서 입력한 사유는 저장되지 않았습니다.')
-            else pushShellToast(`${goal.title} · 이미 요청한 단계입니다.`)
-            break
-          case 'unconfirmed':
-            reportFailure('목표의 변경 결과를 확인하지 못했습니다. 다시 보내기 전에 목표의 단계와 사유를 확인해 주세요.')
-            break
-        }
+        const saved = phaseReceipt(res.value, goal, input)
+        if (!saved) {
+          reportFailure('목표의 변경 결과를 확인하지 못했습니다. 다시 보내기 전에 목표의 단계와 사유를 확인해 주세요.')
+        } else if (saved.change === 'applied') {
+          if (wanted()) changeDraft(goal.id, { note: '' })
+          reportSaved(saved.delivery, `${actionLabel(input.action)} 요청을 반영했습니다.`, 'success')
+        } else if (input.note) {
+          reportFailure('목표가 이미 요청한 단계여서 입력한 사유는 저장되지 않았습니다.'
+            + (saved.delivery === 'deferred' ? retryNotice : ''))
+        } else reportSaved(saved.delivery, '이미 요청한 단계입니다.', 'info')
       }
       // A write can commit before its reply is lost. Retire the previous
       // actions even on transport failure. Only a fresh read enables them.
@@ -964,7 +971,8 @@ export function GoalsTab(props: GoalsTabProps) {
           </div>
 
           ${actionFeedback && html`
-            <div className="wk-notice wk-notice--err" role="alert">
+            <div className=${'wk-notice wk-notice--' + actionFeedback.kind}
+              role=${actionFeedback.kind === 'err' ? 'alert' : 'status'}>
               ${actionFeedback.message}
             </div>
           `}

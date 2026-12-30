@@ -112,7 +112,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.deepEqual(await values('누적 분류'), recorded(history))
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('직전 수집'), previous)
-  assert(await row('직전 수집').getByText(/이전 근거를 철회하지 않습니다/).isVisible())
+  const retention = pass => row(pass).getByRole('status').getByText(/이전 근거를 철회하지 않습니다/)
+  assert(await retention('직전 수집').isVisible())
   assert.deepEqual(await recordTimes(), [history.since, history.latest.committed_at])
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')
@@ -160,6 +161,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('비교 자료'), [7, 1])
   assert.deepEqual(await values('이번 수집'), [1, 1, 1])
+  assert(await retention('이번 수집').isVisible())
   assert.deepEqual(await values('직전 수집'), previous)
   assert.deepEqual(await recordTimes(), [history.since, updated.latest.committed_at])
   assert.equal(await region.getByRole('status').count(), 2)
@@ -204,6 +206,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.deepEqual(await values('직전 정리'), [progress.subjects, progress.confirmed])
   assert.deepEqual(await values('대기 직전'), [3, 3, 12, 5, 2, 1])
   assert.deepEqual(await values('직전 수집'), [1, 1, 1])
+  assert(await retention('직전 수집').isVisible())
+  assert.equal(await retention('이번 수집').count(), 0)
   const [recordBox, detailBox] = await Promise.all([
     report.boundingBox(), region.locator('dl[aria-label="공유 기억 정리 상세"]').boundingBox(),
   ])

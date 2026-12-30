@@ -112,7 +112,7 @@ async function posted(view, csrf, title) {
     headers: { 'content-type': 'application/octet-stream', 'x-filename': basename(workbook) },
   })
   assert.ok([200, 201].includes(upload.status), `the upload was answered ${upload.status}: ${upload.bytes}`)
-  const { attachment_id: id } = JSON.parse(upload.bytes)
+  const { data: { attachment_id: id } } = JSON.parse(upload.bytes)
   const written = await ask(view, csrf, '/graphql', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({

@@ -2,6 +2,7 @@ open Alcotest
 open Masc
 module Curator = Server_workspace_memory_curator
 module Ledger = Workspace_memory_ledger
+module Inputs = Workspace_memory_inputs
 module Log_store = Workspace_memory_log
 module Current = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
@@ -320,7 +321,7 @@ let tick ~clock base_path =
   after_pass ~clock base_path (fun () -> Curator.retry_pending_observations ~base_path)
 ;;
 
-let check_withdrawal base_path expected reason =
+let check_withdrawal ?(checks = []) base_path expected reason =
   match Curator.Status.read ~base_path with
   | Ok (Some status) ->
     let ended = Option.map (fun (pass : Curator.pass) -> pass.outcome) status.last_pass in
@@ -331,9 +332,20 @@ let check_withdrawal base_path expected reason =
     let result = Curator.Status.to_json status |> member "last_pass" |> member "outcome"
                  |> member "classification" in
     check string "the operator sees the same reason" reason (member "reason" result |> to_string);
-    check (list string) "no source or account identity in the reason" ["kind"; "reason"]
+    let keys = match checks with
+      | [] -> ["kind"; "reason"]
+      | _ :: _ ->
+        check (list string) "only the failed input checks" checks
+          (member "input_checks" result |> to_list |> List.map to_string);
+        ["input_checks"; "kind"; "reason"]
+    in
+    check (list string) "no source or account identity in the reason" keys
       (to_assoc result |> List.map fst |> List.sort String.compare)
   | Ok None | Error _ -> fail "missing last pass during the replacement"
+;;
+
+let check_inputs base_path losses checks =
+  check_withdrawal ~checks base_path (Curator.Input_committed losses) "input_committed"
 ;;
 
 let check_read_failure ~base_path ~inventory =
@@ -727,21 +739,38 @@ let test_search_lane_replaced () =
       check int "one decision for each subject" 2 (claim_count base_path)))
 ;;
 
-let test_search_loses_its_subject () =
+let test_search_loses_its_subject store () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+    let module Commits = Keeper_memory_commit_notifications in
+    let keeper_id = "archivist" in
+    let save revision claim =
+      match store with
+      | Commits.Ordinary -> commit_facts ~base_path ~keeper_id [claim]
+      | Source_bound ->
+        let module Source = Keeper_memory_source_current in
+        let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
+        let source = { Source.path = "notes/guide.md"; sha256 = Agent_core_sha256.hex claim } in
+        let updated_at = float_of_int revision in
+        let snapshot : Source.t =
+          { revision; updated_at; trace_id = "curator-source"; invalidations = [];
+            facts = [{ claim; source; first_seen = updated_at }] } in
+        get (Fs_compat.save_file_atomic_strict (Source.path_for_keepers_dir ~keepers_dir ~keeper_id)
+          (Yojson.Safe.to_string (Source.to_json snapshot)));
+        Commits.notify_committed { keepers_dir; keeper_id; store; revision }
+    in
     let changed = Atomic.make false in
     let search subjects =
-      if not (Atomic.exchange changed true) then
-        commit_facts ~base_path ~keeper_id:"archivist" ["replacement"]
-      else check_withdrawal base_path Curator.Input_committed "input_committed";
+      if not (Atomic.exchange changed true) then save 2 "replacement"
+      else (match store with
+        | Ordinary -> check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"]
+        | Source_bound -> check_inputs base_path (Inputs.Source_bound_committed, []) ["source_bound"]);
       search_answer (fun _ -> []) subjects
     in
     let server, classified = scene_server ~sw ~net ~clock ~search (fun _ -> answered) in
     publish_lane base_path [server.base_url];
     commit_facts ~base_path ~keeper_id:"author" ["original"];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
-      after_pass ~clock base_path (fun () ->
-        commit_facts ~base_path ~keeper_id:"archivist" ["withdrawn"]);
+      after_pass ~clock base_path (fun () -> save 1 "withdrawn");
       check (list (list string)) "only the current subject reaches classification"
         [["original"]; ["replacement"]] (classified ());
       let report = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
@@ -779,7 +808,7 @@ let test_replaced_subject phase () =
         if phase <> `Classification then replace second;
         [peer]
       | [_] ->
-        check_withdrawal base_path Curator.Input_committed "input_committed";
+        check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"];
         (match phase with
          | `Search -> replace last; [peer]
          | `Classification -> [peer]
@@ -917,8 +946,10 @@ let test_ordinary_commits scenario () =
           (* A delayed notice cannot bridge a missing transition. *)
           Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
             ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after))
-      else if scenario <> `Continuous then
-        check_withdrawal base_path Curator.Input_committed "input_committed";
+      else (match scenario with
+        | `Continuous -> ()
+        | `Restored -> check_inputs base_path (Inputs.Subject_affected, []) ["subject"]
+        | `Recovery | `Gap -> check_inputs base_path (Inputs.Continuity_unconfirmed, []) ["continuity"]);
       search_answer (fun _ -> ["Harbor"]) subjects
     in
     let classify _ body =
@@ -966,7 +997,7 @@ let test_evidence_departure change () =
   let shown = keep "marigold" in
   let other = keep "obsidian" in
   let first, second = match change with
-    | `Conflict -> Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
+    | `Conflict | `Both -> Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
     | `Shown | `Unrelated -> Ledger.Create_claim shown.claim, Ledger.Create_claim other.claim
   in
   let ledger = Ledger.apply Ledger.empty ~selected:[shown; other]
@@ -976,7 +1007,7 @@ let test_evidence_departure change () =
   commit_facts ~base_path ~keeper_id:"observer" [subject];
   let search = search_answer (fun _ -> [shown.claim]) in
   let attempts = Atomic.make [] in
-  let removed = if change = `Shown then shown else other in
+  let removed = match change with `Shown | `Both -> shown | `Conflict | `Unrelated -> other in
   let classify claims body =
     if List.mem subject claims then (
       let input = classification_input (user_content body) in
@@ -985,7 +1016,13 @@ let test_evidence_departure change () =
       let before = Atomic.get attempts in
       Atomic.set attempts ((List.sort String.compare sources, List.length conflicts) :: before);
       if before = [] then
-        ignore (write (Retract { id = Types.memory_id_of_claim removed.claim; reason = "correction" })));
+        ignore (write (Retract { id = Types.memory_id_of_claim removed.claim; reason = "correction" }))
+      else match change with
+        | `Unrelated -> fail "unrelated retraction retired the request"
+        | `Shown -> check_inputs base_path (Inputs.Neighbor_affected, []) ["neighbor"]
+        | `Conflict -> check_inputs base_path (Inputs.Conflict_unconfirmed, []) ["conflict"]
+        | `Both -> check_inputs base_path (Inputs.Neighbor_affected, [Inputs.Conflict_unconfirmed])
+                     ["neighbor"; "conflict"]);
     answered body
   in
   let server, _ = scene_server ~sw ~net ~clock ~search classify in
@@ -996,6 +1033,7 @@ let test_evidence_departure change () =
       | `Unrelated -> [sources, 0]
       | `Shown -> [sources, 0; [subject], 0]
       | `Conflict -> [sources, 1; sources, 0]
+      | `Both -> [sources, 1; [subject; other.claim], 0]
     in
     check (list (pair (list string) int)) "only changed evidence needs another classification"
       expected (List.rev (Atomic.get attempts));
@@ -1007,7 +1045,6 @@ let test_evidence_departure change () =
 
 let test_restored_predecessor () =
   with_fixture @@ fun ~sw ~net:_ ~clock ~base_path ~config ->
-  let module Inputs = Workspace_memory_inputs in
   let module Request = Workspace_memory_request in
   let module Context = Workspace_memory_context in
   let module Commits = Keeper_memory_commit_notifications in
@@ -1040,10 +1077,10 @@ let test_restored_predecessor () =
       if event.keeper_id = keeper_id then seen := Inputs.observe event proof !seen) in
   Fun.protect ~finally:unsubscribe (fun () ->
     add current;
-    check bool "last_seen leaves the link in place" true (Inputs.current !seen required);
+    check bool "last_seen leaves the link in place" true (Option.is_none (Inputs.losses !seen required));
     add earlier.claim;
-    check bool "a returning predecessor changes the link without removing the subject" false
-      (Inputs.current !seen required))
+    check bool "a returning predecessor changes the link without removing the subject" true
+      (Inputs.losses !seen required = Some (Inputs.Previous_claims_unconfirmed, [])))
 ;;
 
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
@@ -2277,8 +2314,10 @@ let () =
             (test_evidence_preflight `Revoked)
         ; test_case "search reset, refusal and recovery leave classification independent" `Quick
             test_search_reset_and_retry
-        ; test_case "a source committed during search replaces the old subject before assignment" `Quick
-            test_search_loses_its_subject
+        ; test_case "a write without a retention proof retires the old search" `Quick
+            (test_search_loses_its_subject Keeper_memory_commit_notifications.Ordinary)
+        ; test_case "a file-bound write retires the old search with its own reason" `Quick
+            (test_search_loses_its_subject Keeper_memory_commit_notifications.Source_bound)
         ; test_case "another replacement leaves the surviving search alone" `Quick
             (test_replaced_subject `Search)
         ; test_case "a withdrawn assignment gives surviving subjects a fresh search" `Quick
@@ -2293,6 +2332,8 @@ let () =
             (test_evidence_departure `Shown)
         ; test_case "losing the other side of a quoted conflict withdraws the answer" `Quick
             (test_evidence_departure `Conflict)
+        ; test_case "one retraction can affect both retrieved evidence and conflict membership" `Quick
+            (test_evidence_departure `Both)
         ; test_case "a returning predecessor can change a retained subject's previous claims" `Quick
             test_restored_predecessor
         ; test_case "a removed then restored fact still withdraws the search" `Quick

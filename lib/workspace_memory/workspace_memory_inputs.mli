@@ -24,4 +24,18 @@ val required : ledger:Workspace_memory_ledger.t -> Workspace_memory_request.batc
 (** The subjects and evidence the request depends on, including the
     membership of any conflict it quotes. *)
 
-val current : t -> inputs -> bool
+(** What failed at one check. A change can affect several roles. A
+    broken snapshot chain does not establish a change to a given row. *)
+type loss =
+  | Subject_affected
+  | Neighbor_affected
+  | Conflict_unconfirmed
+  | Previous_claims_unconfirmed
+  | Continuity_unconfirmed
+  | Source_bound_committed
+
+type losses = loss * loss list
+
+val losses : t -> inputs -> losses option
+(** [None] when all dependencies remain usable. Otherwise report each
+    failed check once, without identifying a source or ordering writes. *)

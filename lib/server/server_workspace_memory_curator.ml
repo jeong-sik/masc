@@ -30,7 +30,7 @@ let compute work =
   Domain_pool_ref.submit_cpu_or_inline ~name:"workspace-curator-compute" work
 let raw_excerpt = Keeper_exact_flow_detail.raw_response_excerpt
 
-type withdrawal = Read_scope_changed | Pass_retired | Lane_changed | Input_committed
+type withdrawal = Read_scope_changed | Pass_retired | Lane_changed | Input_committed of Inputs.losses
 
 type callback_error = Superseded of withdrawal | Reader_unavailable of string
 
@@ -557,8 +557,7 @@ type owner =
 let invalidation (owner : owner) pass required =
   if not (Narrowing.live ~stopped:owner.stopped owner.memory pass) then Some Pass_retired
   else if owner.lane_changed then Some Lane_changed
-  else if not (Inputs.current owner.inputs required) then Some Input_committed
-  else None
+  else Option.map (fun losses -> Input_committed losses) (Inputs.losses owner.inputs required)
 ;;
 
 (* Report the check that stopped the request. Several changes may already
@@ -847,9 +846,9 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
        | Ok (Some (batch, step)) ->
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
          let withdraw = function
-           | Input_committed ->
+           | Input_committed _ as why ->
              let+ _ended = decide (fun memory -> Narrowing.input_changed memory pass ~sent) in
-             Withdrawn Input_committed
+             Withdrawn why
            | (Read_scope_changed | Lane_changed | Pass_retired) as why -> Ok (Withdrawn why)
          in
          let required = compute (fun () -> Inputs.required ~ledger batch) in
@@ -1267,6 +1266,15 @@ module Status = struct
     | Replacement_in_progress -> "replacing"
   ;;
 
+  let input_check = function
+    | Inputs.Subject_affected -> `String "subject"
+    | Neighbor_affected -> `String "neighbor"
+    | Conflict_unconfirmed -> `String "conflict"
+    | Previous_claims_unconfirmed -> `String "previous_claims"
+    | Continuity_unconfirmed -> `String "continuity"
+    | Source_bound_committed -> `String "source_bound"
+  ;;
+
   let step_end_to_json = function
     | Nothing_pending -> `Assoc [ "kind", `String "nothing_pending" ]
     | Not_asked standing ->
@@ -1277,13 +1285,14 @@ module Status = struct
         ]
     | Drained -> `Assoc [ "kind", `String "drained" ]
     | Withdrawn why ->
-      let reason = match why with
-        | Read_scope_changed -> "read_scope_changed"
-        | Pass_retired -> "pass_retired"
-        | Lane_changed -> "lane_changed"
-        | Input_committed -> "input_committed"
+      let reason, detail = match why with
+        | Read_scope_changed -> "read_scope_changed", []
+        | Pass_retired -> "pass_retired", []
+        | Lane_changed -> "lane_changed", []
+        | Input_committed (first, rest) ->
+          "input_committed", [ "input_checks", `List (List.map input_check (first :: rest)) ]
       in
-      `Assoc [ "kind", `String "withdrawn"; "reason", `String reason ]
+      `Assoc (("kind", `String "withdrawn") :: ("reason", `String reason) :: detail)
     | Lane_silent -> `Assoc [ "kind", `String "lane_silent" ]
     | Host_failed (step, detail) ->
       `Assoc

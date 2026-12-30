@@ -87,8 +87,22 @@ const withdrawalWords = new Map<string, string>([
   ['input_committed', '참고한 기억 저장소에서 쓰기 알림을 받아 요청을 거두었습니다.'],
 ])
 
+const inputCheckWords = new Map<string, string>([
+  ['subject', '분류하려던 기억이 변경 대상에 포함됐습니다.'],
+  ['neighbor', '비교하려고 찾은 원문이 변경 대상에 포함됐습니다.'],
+  ['conflict', '인용한 충돌에 같은 기록들이 남았는지 확인할 수 없었습니다.'],
+  ['previous_claims', '이전 주장과의 연결이 유지됐는지 확인할 수 없었습니다.'],
+  ['continuity', '일반 기억의 저장 이력이 이어지는지 확인할 수 없었습니다.'],
+  ['source_bound', '파일에 연결된 기억의 저장소가 갱신됐습니다.'],
+])
+
 const PassEndSchema = Schema.Union(
   Schema.Struct({ kind: Schema.Literal('nothing_pending', 'drained', 'lane_silent') }),
+  Schema.Struct({
+    kind: Schema.Literal('withdrawn'),
+    reason: Schema.Literal('input_committed'),
+    input_checks: Schema.NonEmptyArray(Schema.NonEmptyString),
+  }),
   Schema.Struct({ kind: Schema.Literal('withdrawn'), reason: Schema.optional(Schema.String) }),
   Schema.Struct({
     kind: Schema.Literal('not_asked'),
@@ -262,8 +276,18 @@ function elapsed(last: LastPass) {
   return html`<time dateTime=${`PT${seconds}S`}> · ${formatDuration(seconds)} 소요</time>`
 }
 
+function inputWithdrawal(checks: readonly string[]) {
+  const reasons = new Set(checks.map(code => inputCheckWords.has(code) ? code : undefined))
+  return html`이전 요청을 거두었습니다.
+    <ul className="kn-curator-limits" aria-label="직전 요청을 거둔 이유">
+      ${Array.from(reasons, code => html`<li key=${code ?? 'unknown'}>
+        ${code === undefined ? '이 버전에서 표시할 수 없는 검사 결과가 있습니다.' : inputCheckWords.get(code)}
+      </li>`)}
+    </ul>`
+}
+
 /** The prior pass and the active request can have different coverage. */
-function ending(last: LastPass): { readonly words: string; readonly well: boolean } {
+function ending(last: LastPass): { readonly words: ReactNode; readonly well: boolean } {
   const { outcome } = last
   if (outcome.kind === 'raised') return { words: `도중에 멈췄습니다. ${outcome.detail}`, well: false }
   const { classification } = outcome
@@ -271,8 +295,8 @@ function ending(last: LastPass): { readonly words: string; readonly well: boolea
     case 'drained': return { words: '읽은 기억의 검토를 마쳤습니다.', well: true }
     case 'nothing_pending': return { words: '읽은 기억 중 새로 분류할 항목이 없었습니다.', well: true }
     case 'withdrawn': return {
-      words: withdrawalWords.get(classification.reason ?? '')
-        ?? '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
+      words: 'input_checks' in classification ? inputWithdrawal(classification.input_checks)
+        : withdrawalWords.get(classification.reason ?? '') ?? '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
       well: true,
     }
     case 'lane_silent': return { words: '정리에 사용할 모델 응답을 얻지 못했습니다.', well: false }

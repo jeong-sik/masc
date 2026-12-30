@@ -106,6 +106,14 @@ const inputCheckWords = new Map<string, string>([
   ['source_bound', '파일에 연결된 기억의 저장소가 갱신됐습니다.'],
 ])
 
+const continuityWords = new Map<string, string>([
+  ['read_unverified', '읽은 기억의 기준 버전을 확인할 수 없었습니다.'],
+  ['notice_without_proof', '쓰기 알림에 저장 전후를 대조할 정보가 없었습니다.'],
+  ['disconnected_notices', '수집 중 받은 쓰기 알림의 앞뒤 버전이 이어지지 않았습니다.'],
+  ['read_outside_chain', '수집 중 받은 쓰기 알림에서 읽은 버전을 찾지 못했습니다.'],
+  ['predecessor_mismatch', '수집 후 받은 쓰기 알림의 이전 버전이 마지막으로 확인한 버전과 달랐습니다.'],
+])
+
 const searchProblemWords = new Map<string, string>([
   ['template', '검색어 요청에 쓸 지침을 준비하지 못했습니다.'],
   ['walk_unavailable', '검색어를 요청할 실행 환경을 준비하지 못했습니다.'],
@@ -126,7 +134,7 @@ const searchProblemWords = new Map<string, string>([
   ['invalid_plan', '검색 대상이나 검색어, 조회 건수 등 응답 검사를 통과하지 못했습니다.'],
 ])
 
-const decodeSearchProblems = Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.NonEmptyString))
+const decodeReasons = Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.NonEmptyString))
 
 // Validate the optional diagnosis separately. A malformed or unrelated
 // extension must not hide the rest of the pass or the current queue.
@@ -141,6 +149,7 @@ const PassEndSchema = Schema.Union(
     kind: Schema.Literal('withdrawn'),
     reason: Schema.optional(Schema.String),
     input_checks: Schema.optional(Schema.Unknown),
+    continuity_checks: Schema.optional(Schema.Unknown),
   }),
   Schema.Struct({
     kind: Schema.Literal('not_asked'),
@@ -207,7 +216,7 @@ function limits(coverage: Schema.Schema.Type<typeof CoverageSchema> | undefined,
   if (!coverage) return null
   const { original_only, omitted_neighbors } = coverage
   if (original_only === 0 && omitted_neighbors === 0) return null
-  const problems = decodeSearchProblems(coverage.search_problems)
+  const problems = decodeReasons(coverage.search_problems)
   return html`<div className="kn-curator-limits">
     ${original_only > 0 && html`<span>검색어를 만들지 못한 기억 ${count(original_only)}건은 원문으로만 찾았습니다.</span>`}
     ${original_only > 0 && problems.ok && observations(label, problems.value, searchProblemWords)}
@@ -336,9 +345,11 @@ function elapsed(last: LastPass) {
   return html`<time dateTime=${`PT${seconds}S`}> · ${formatDuration(seconds)} 소요</time>`
 }
 
-function inputWithdrawal(checks: readonly string[]) {
+function inputWithdrawal(checks: readonly string[], continuity: unknown) {
+  const details = checks.includes('continuity') && decodeReasons(continuity)
   return html`이전 요청을 거두었습니다.
-    ${observations('직전 요청을 거둔 이유', checks, inputCheckWords)}`
+    ${observations('직전 요청을 거둔 이유', checks, inputCheckWords)}
+    ${details && details.ok && observations('저장 이력을 확인하지 못한 이유', details.value, continuityWords)}`
 }
 
 /** The prior pass and the active request can have different coverage. */
@@ -352,7 +363,7 @@ function ending(last: LastPass): { readonly words: ReactNode; readonly well: boo
     case 'withdrawn': {
       const details = decodeInputChecks(classification)
       return {
-        words: details.ok ? inputWithdrawal(details.value.input_checks)
+        words: details.ok ? inputWithdrawal(details.value.input_checks, classification.continuity_checks)
           : withdrawalWords.get(classification.reason ?? '') ?? '조건이 바뀌어 진행 중이던 요청을 거두었습니다.',
         well: true,
       }

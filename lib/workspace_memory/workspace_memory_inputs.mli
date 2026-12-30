@@ -28,6 +28,16 @@ val required : ledger:Workspace_memory_ledger.t -> Workspace_memory_request.batc
 (** The subjects and evidence the request depends on, including the
     membership of any conflict it quotes. *)
 
+(** First failed retention check per ordinary store. Subsequent writes
+    cannot repair it or change what failed. No store identity survives
+    in the set of failed checks. *)
+type interruption =
+  | Read_unverified
+  | Notice_without_proof
+  | Disconnected_notices
+  | Read_outside_chain
+  | Predecessor_mismatch
+
 (** What failed at one check. A change can affect several roles. A
     broken snapshot chain does not establish a change to a given row. *)
 type loss =
@@ -35,7 +45,7 @@ type loss =
   | Neighbor_affected
   | Conflict_unconfirmed
   | Previous_claims_unconfirmed
-  | Continuity_unconfirmed
+  | Continuity_unconfirmed of interruption
   | Source_bound_committed
 
 type losses = loss * loss list

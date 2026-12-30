@@ -195,10 +195,12 @@ it('attributes only the last withdrawal and drops its reason on a phase-only rea
   expect(previous()).toContain('쓰기 알림')
   expect(previous()).not.toBe(denied)
   const reasons = () => view.queryByRole('list', { name: '직전 요청을 거둔 이유' })
-  const refresh = async (reason: string, input_checks: unknown) => {
-    answer = ended({ kind: 'withdrawn', reason, input_checks })
+  const continuity = () => view.queryByRole('list', { name: '저장 이력을 확인하지 못한 이유' })
+  const refresh = async (reason: string, input_checks: unknown, continuity_checks?: unknown) => {
+    answer = ended({ kind: 'withdrawn', reason, input_checks, continuity_checks })
     act(() => { rereadMountedViews() })
     expect(reasons()).toBeNull()
+    expect(continuity()).toBeNull()
     await view.findByText('직전 정리')
   }
   await refresh('input_committed', ['neighbor', 'conflict', 'future_input', 'future_check', 'neighbor'])
@@ -217,7 +219,22 @@ it('attributes only the last withdrawal and drops its reason on a phase-only rea
   expect(reasons()?.querySelectorAll('li')).toHaveLength(1)
   expect(previous()).toContain('저장 이력')
   expect(previous()).not.toContain('변경 대상')
-  await refresh('read_scope_changed', ['subject'])
+  expect(continuity()).toBeNull()
+  await refresh('input_committed', ['continuity', 'previous_claims'],
+    ['read_unverified', 'notice_without_proof', 'read_unverified', 'unpublished_code'])
+  expect(reasons()?.querySelectorAll('li')).toHaveLength(2)
+  expect(continuity()?.querySelectorAll('li')).toHaveLength(3)
+  expect(continuity()?.textContent).toContain('기준 버전')
+  expect(continuity()?.textContent).toContain('저장 전후')
+  expect(previous()).not.toContain('unpublished_code')
+  await refresh('input_committed', ['continuity'], ['read_unverified', { keeper: 'private' }])
+  expect(reasons()).not.toBeNull()
+  expect(continuity()).toBeNull()
+  expect(previous()).not.toContain('private')
+  await refresh('input_committed', ['neighbor'], ['read_unverified'])
+  expect(continuity()).toBeNull()
+  await refresh('read_scope_changed', ['continuity'], ['predecessor_mismatch'])
+  expect(continuity()).toBeNull()
   expect(reasons()).toBeNull()
   expect(previous()).toBe(denied)
   answer = ended({ kind: 'withdrawn' })
@@ -236,11 +253,17 @@ it('attributes only the last withdrawal and drops its reason on a phase-only rea
   expect(previous()).toContain('분류하려던 기억')
   expect(previous()).toContain('이전 주장')
   expect(previous()).toContain('파일에 연결된 기억')
+  await refresh('input_committed', ['continuity'],
+    ['disconnected_notices', 'read_outside_chain', 'predecessor_mismatch'])
+  expect(continuity()?.querySelectorAll('li')).toHaveLength(3)
+  expect(continuity()?.textContent).toContain('수집 후')
+  expect(continuity()?.textContent).not.toContain('기준 버전')
   answer = { owner: { phase: 'asking' } }
   act(() => { rereadMountedViews() })
   await view.findByRole('status')
   expect(view.container.querySelector('dl')).toBeNull()
   expect(reasons()).toBeNull()
+  expect(continuity()).toBeNull()
 })
 
 it('rechecks a slot wait without a memory change and withdraws the prior slot on a scoped read', async () => {

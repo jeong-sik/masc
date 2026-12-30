@@ -880,6 +880,23 @@ The array order says nothing about which write happened first.
 | `continuity` | The ordinary writer could not establish uninterrupted retention for this read. |
 | `source_bound` | A store containing file-bound inputs received a commit. |
 
+When `input_checks` includes `continuity`, the same refusal also reports
+`continuity_checks`. Each ordinary store retains its first failure for
+this read. The response lists each distinct cause once across the stores
+needed by this request. It never names a store, record or revision.
+
+| Code | What could not be verified |
+| --- | --- |
+| `read_unverified` | The request had no confirmed starting snapshot for a write. |
+| `notice_without_proof` | A write notice did not attest to both snapshots. |
+| `disconnected_notices` | While collecting, the next write did not start at the preceding write's end. |
+| `read_outside_chain` | The confirmed read matched no snapshot in the chain received during collection. |
+| `predecessor_mismatch` | After installation, the next write did not start at the last confirmed snapshot. |
+
+These observations do not establish which fact changed or whether any
+data was lost. They do not attribute a withdrawal to an inventory gap.
+Missing or malformed details leave the general continuity result intact.
+
 Phase-only responses omit the last pass. An older server may omit the
 array. An absent or malformed array leaves the general reason available.
 

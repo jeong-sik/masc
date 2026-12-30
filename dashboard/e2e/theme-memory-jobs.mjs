@@ -133,7 +133,8 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     current_progress: next,
     last_pass: { ...lastPass, progress, inventory: partial, ended_at: new Date().toISOString(),
       outcome: { kind: 'ended', classification: {
-        kind: 'withdrawn', reason: 'input_committed', input_checks: ['neighbor', 'conflict'],
+        kind: 'withdrawn', reason: 'input_committed', input_checks: ['neighbor', 'conflict', 'continuity'],
+        continuity_checks: ['read_outside_chain'],
       } } },
     current_inventory: { kind: 'collected' },
     activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
@@ -145,7 +146,9 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await queues.getByRole('listitem').count(), 1)
   const reasons = region.getByRole('list', { name: '직전 요청을 거둔 이유' })
-  assert.equal(await reasons.getByRole('listitem').count(), 2)
+  assert.equal(await reasons.getByRole('listitem').count(), 3)
+  const continuity = region.getByRole('list', { name: '저장 이력을 확인하지 못한 이유' })
+  assert.equal(await continuity.getByRole('listitem').count(), 1)
   assert.deepEqual(await queues.locator('code').allTextContents(), ids)
   assert.deepEqual(await values(), [
     2, next.subjects, next.confirmed, 3, 3, 12, 5, 2, 1, progress.subjects, progress.confirmed, 1, 1, 1,
@@ -164,6 +167,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await queues.count(), 0)
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await reasons.count(), 0)
+  assert.equal(await continuity.count(), 0)
   assert.deepEqual(requests, ['GET', 'GET', 'GET', 'GET'])
   assert.deepEqual(reads, ['current', 'writers'])
   assert(await onTarget(point))

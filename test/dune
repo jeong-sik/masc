@@ -5160,7 +5160,8 @@
 
 (test
  (name test_lane_addon_declaration)
- (modules test_lane_addon_declaration lane_webhook_ingress_cases)
+ (modules test_lane_addon_declaration lane_webhook_ingress_cases lane_webhook_ci_cases)
+ (deps ../docs/examples/lane-addons/ci-runs.toml)
  (libraries masc_test_deps masc.auth masc.server masc.patchbay masc.patchbay_stage masc_schedule masc.sqlite_file digestif base64 bigstringaf httpun str eio eio_main yojson unix))
 
 (test

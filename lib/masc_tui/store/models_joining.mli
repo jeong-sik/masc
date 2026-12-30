@@ -34,6 +34,9 @@ val login_removed : attempt:int -> service:string -> (unit, Say.t) result -> ste
 (** {1 A key and an answer} *)
 
 val key_replaced : attempt:int -> (unit, Say.t) result -> step
+val check_key_before_retry : attempt:int -> Say.t -> step
+(** Discard the submitted secret and read settings again without automatically
+    asking a provider that might still hold the old key. *)
 val check_told : attempt:int -> Wire_model_check.event -> step
 val check_ended : attempt:int -> may_be_asked:bool -> (unit, Say.t) result -> step
 

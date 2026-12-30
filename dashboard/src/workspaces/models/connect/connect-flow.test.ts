@@ -26,6 +26,10 @@ const EMPTY = makeSettings({ defaultOrder: null, keepers: [makeKeeper('writer', 
 const BEFORE = having('r1', ['glm-1'], [glm('glm-1')])
 const AFTER = having('r2', ['glm-1', 'glm-2'], [glm('glm-1', 'glm-2')])
 
+const savedKey = (sourceRevision: string) => ({
+  sourceRevision, durabilityUnconfirmed: false, lockReleaseUnconfirmed: false,
+})
+
 /** A flow on the real save line. `connect` answers in turn, and the last answer again after that. */
 function start(first: ModelSettings, connects: readonly (() => ReturnType<typeof connectAccount>)[], over: Partial<FlowServer> = {}) {
   const settings = fakeLineServer(first)
@@ -41,7 +45,7 @@ function start(first: ModelSettings, connects: readonly (() => ReturnType<typeof
       if (!answer) throw new Error('the test did not say how this is answered')
       return answer()
     }),
-    replaceKey: vi.fn(async () => ({ kind: 'done', value: 'replaced' }) as const),
+    replaceKey: vi.fn(async () => ({ kind: 'done', value: savedKey('r2') }) as const),
     say: vi.fn(async () => null),
     check: vi.fn(async (_steps, { onAnswer }): Promise<CheckEnd> => {
       onAnswer({ at: 0, answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } })
@@ -181,7 +185,7 @@ it('goes on from a login that was done when it is tried again, and signs in anew
 
 it.each([
   ['keeps the result unconfirmed while the settings are what they were', 'r1', { kind: 'unheard', act: 'replace_key' }, 0],
-  ['asks the account when nobody can say whether its key was replaced', 'r2', { kind: 'unheard', act: 'replace_key' }, 1],
+  ['does not verify a key on the strength of an unrelated edit', 'r2', { kind: 'unheard', act: 'replace_key' }, 0],
 ])('%s', async (_, revision, outcome, asked) => {
   const { settings, server, flow, row } = start(BEFORE, [], { replaceKey: async () => {
     settings.now = { ...BEFORE, revision }
@@ -195,7 +199,7 @@ it.each([
 
 it('sends a key once for each press, on the settings the screen shows', async () => {
   const { settings, server, flow, row } = start(BEFORE, [], {
-    replaceKey: vi.fn(async (revision: string) => (revision === 'r1' ? { kind: 'turned_down', message: 'moved on' } as const : { kind: 'done', value: 'replaced' } as const)),
+    replaceKey: vi.fn(async (revision: string) => (revision === 'r1' ? { kind: 'turned_down', message: 'moved on' } as const : { kind: 'done', value: savedKey('r2') } as const)),
   })
   const sentOn = () => vi.mocked(server.replaceKey).mock.calls.map(([revision]) => revision)
   settings.now = AFTER
@@ -205,6 +209,18 @@ it('sends a key once for each press, on the settings the screen shows', async ()
 
   expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe('accepted')
   expect(sentOn()).toEqual(['r1', 'r2'])
+  expect(server.check).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  { ...savedKey('r2'), durabilityUnconfirmed: true },
+  { ...savedKey('r2'), lockReleaseUnconfirmed: true },
+  savedKey('r3'),
+])('does not verify a different or unconfirmed saved revision %j', async value => {
+  const { flow, server, row } = start(AFTER, [], { replaceKey: async () => ({ kind: 'done', value }) })
+  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe('unconfirmed')
+  expect(row()?.outcome).toMatchObject({ kind: 'key_warning', changed: value.sourceRevision !== AFTER.revision })
+  expect(server.check).not.toHaveBeenCalled()
 })
 
 it('signs in to the login the screen shows', async () => {

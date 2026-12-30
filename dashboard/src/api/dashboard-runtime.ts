@@ -123,13 +123,17 @@ function isCommitDetail(value: unknown): value is string {
   return typeof value === 'string' && /[^ \t\n\r\f]/.test(value)
 }
 
+function validCommitOrder(order: unknown): order is string {
+  return typeof order === 'string' && /^[1-9][0-9]{0,18}$/.test(order)
+    && BigInt(order) <= 9223372036854775807n
+}
+
 export function decodeRuntimeConfigCommit(raw: unknown): RuntimeConfigCommit | undefined {
   if (!hasExactKeys(raw, ['source_revision', 'order', 'durability', 'durability_detail', 'warnings'])) return undefined
   const sourceRevision = raw.source_revision
   const order = raw.order
   if (typeof sourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(sourceRevision)) return undefined
-  if (typeof order !== 'string' || !/^[1-9][0-9]{0,18}$/.test(order)
-    || BigInt(order) > 9223372036854775807n) return undefined
+  if (!validCommitOrder(order)) return undefined
   if (!Array.isArray(raw.warnings)) return undefined
   const warnings: RuntimeConfigCommit['warnings'] = []
   for (const warning of raw.warnings) {
@@ -354,6 +358,32 @@ function decodeCommittedRuntimeTomlConfig(raw: unknown): CommittedRuntimeTomlCon
   }
 }
 
+/** Identifies the saved configuration. No key, file name or OS diagnostic is returned. */
+export interface CredentialReceipt {
+  readonly sourceRevision: string
+  readonly durabilityUnconfirmed: boolean
+  readonly lockReleaseUnconfirmed: boolean
+}
+
+function savedCredential(raw: unknown, provider: string, previous: string): CredentialReceipt {
+  if (!hasExactKeys(raw, [
+    'ok', 'configured', 'verification', 'provider_id', 'expected_source_revision',
+    'source_revision', 'order', 'durability_unconfirmed', 'lock_release_unconfirmed',
+  ]) || raw.ok !== true || raw.configured !== true || raw.verification !== 'not_run'
+      || !provider.trim() || raw.provider_id !== provider || raw.expected_source_revision !== previous
+      || !/^[0-9a-f]{64}$/.test(previous) || typeof raw.source_revision !== 'string'
+      || !/^[0-9a-f]{64}$/.test(raw.source_revision) || raw.source_revision === previous
+      || !validCommitOrder(raw.order) || typeof raw.durability_unconfirmed !== 'boolean'
+      || typeof raw.lock_release_unconfirmed !== 'boolean') {
+    throw new Error('Could not confirm the key replacement for this account and revision')
+  }
+  return {
+    sourceRevision: raw.source_revision,
+    durabilityUnconfirmed: raw.durability_unconfirmed,
+    lockReleaseUnconfirmed: raw.lock_release_unconfirmed,
+  }
+}
+
 export async function saveRuntimeSetupCredential(
   providerId: string,
   secret: string,
@@ -361,18 +391,13 @@ export async function saveRuntimeSetupCredential(
   options: { readonly timeoutMs?: number } = {},
 ) {
   const epoch = currentSessionEpoch()
-  const result = await apiMutate<unknown>('POST', '/api/v1/setup/credential', {
+  const result = await apiMutate<CredentialReceipt>('POST', '/api/v1/setup/credential', {
     provider_id: providerId,
     secret,
     source_revision: sourceRevision,
   }, {
     ...options,
-    decode: (raw) => {
-      if (!isRecord(raw) || raw.ok !== true) {
-        throw new Error('Expected a credential save receipt')
-      }
-      return raw
-    },
+    decode: raw => savedCredential(raw, providerId, sourceRevision),
   })
   if (result.ok) {
     if (isEpochCurrent(epoch)) announceRuntimeTomlWritten()

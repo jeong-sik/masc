@@ -649,6 +649,12 @@ let test_another_key () =
   Alcotest.(check bool) "one that is refused can be corrected" true
     (Models_entry.takes_text (entry store') && String.equal (typed store') "k-t2u");
   Alcotest.check requests "on the settings as they are by then" [ Settings Read ] sent;
+  let unconfirmed, reads =
+    Models_joining.check_key_before_retry ~attempt:1 (Say.literal "outcome unknown") store in
+  Alcotest.check requests "no verification call or replacement replay after a lost reply"
+    [ Settings Read ] reads;
+  Alcotest.(check bool) "discard only the sent secret" true
+    (Option.is_none unconfirmed.panel && Option.is_some unconfirmed.told);
   let _, sent = replaced (Ok ()) store in
   Alcotest.(check bool) "the settings are read, and the account is asked for an answer" true
     (match sent with
@@ -673,6 +679,9 @@ let test_a_late_answer_about_a_key () =
   let late = Models_joining.key_replaced ~attempt:1 (Error (Say.literal "it is refused")) in
   let another, _ = key_field ~from:(fst (press [ escape ] sent)) "openrouter-home" in
   let another = paste "k-2" another in
+  let detached, _ =
+    Models_joining.check_key_before_retry ~attempt:1 (Say.literal "outcome unknown") another in
+  Alcotest.(check string) "an older unknown reply leaves a new key alone" "k-2" (typed detached);
   let after, reads = late another in
   Alcotest.check requests "the settings can have moved on" [ Settings Read ] reads;
   Alcotest.(check bool) "nothing is said in the window of the other one" true

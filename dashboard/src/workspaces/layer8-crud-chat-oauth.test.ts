@@ -207,10 +207,15 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
   it('announces a changed file for a saved credential, and distinguishes an unreadable receipt from a server refusal', async () => {
     const generation = runtimeTomlSourceGeneration.peek()
+    const receipt = {
+      ok: true, configured: true, provider_id: 'openai', verification: 'not_run',
+      expected_source_revision: 'a'.repeat(64), source_revision: 'b'.repeat(64), order: '3',
+      durability_unconfirmed: true, lock_release_unconfirmed: false,
+    }
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ error: 'stale revision' }, 400))
-      .mockResolvedValueOnce(jsonResponse({}))
       .mockResolvedValueOnce(jsonResponse({ ok: true }))
+      .mockResolvedValueOnce(jsonResponse(receipt))
 
     const refusal = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
     expect(refusal).toMatchObject({ ok: false, outcomeUncertain: false })
@@ -221,8 +226,19 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 1)
 
     const saved = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
-    expect(saved.ok).toBe(true)
+    expect(saved).toMatchObject({ ok: true, value: {
+      sourceRevision: receipt.source_revision, durabilityUnconfirmed: true, lockReleaseUnconfirmed: false,
+    } })
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 2)
+    for (const patch of [
+      { configured: false }, { provider_id: 'other' }, { expected_source_revision: 'c'.repeat(64) },
+      { source_revision: receipt.expected_source_revision }, { order: '0' }, { order: '9223372036854775808' },
+      { verification: 'passed' }, { lock_release_unconfirmed: null }, { error: 'denied' },
+    ]) {
+      globalThis.fetch = vi.fn().mockResolvedValueOnce(jsonResponse({ ...receipt, ...patch }))
+      expect(await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64)))
+        .toMatchObject({ ok: false, outcomeUncertain: true })
+    }
   })
 
   it('preserves literal auxiliary tags in fenced assistant examples', () => {

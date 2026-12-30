@@ -164,8 +164,10 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
            (read_refusals
               (Wire_models_answer.decode_saved changes)
               ~refusal:(fun _ -> Some Wire_models_answer.decode_declined)))
-  | Post_model_account_key { attempt; _ } ->
-      say (Reply_model_account_key { attempt; result = ack () })
+  | Post_model_account_key { attempt; account; revision; key = _ } ->
+      let result = read (Runtime_commit_wire.Credential.of_yojson
+        ~provider_id:account ~expected_source_revision:revision) in
+      say (Reply_model_account_key { attempt; result })
   | Post_model_login { attempt; request; _ } ->
       say (Reply_model_login { attempt; request; result = ack () })
   | Post_model_login_removal { attempt; service; login = _ } ->

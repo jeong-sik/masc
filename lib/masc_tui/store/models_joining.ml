@@ -217,6 +217,15 @@ let key_replaced ~attempt result : step =
       let says = Say.concat ~sep:" " [ failed; why ] in
       ((if Option.is_none t.panel then Models_store.tell says t else t), reads)
 
+let check_key_before_retry ~attempt reason (t : Models_store.t) =
+  let t =
+    match waits ~attempt t with
+    | Some _ -> Models_store.tell reason (Models_store.close t)
+    | None when Option.is_none t.panel -> Models_store.tell reason t
+    | None -> t
+  in
+  t, [ Models_request.Settings Read ]
+
 let check ~attempt heard : step =
  fun t ->
   match t.panel with
@@ -278,7 +287,7 @@ let lost ~reason t =
       after (login_known ~attempt ~login (Error reason) t)
   | Some (Get_in { entry = { way = Key { attempt = Some attempt; _ }; into = Again _ }; _ })
     ->
-      after (key_replaced ~attempt (Error reason) t)
+      after (check_key_before_retry ~attempt reason t)
   | Some (Check { attempt; progress = Asking; _ }) ->
       after (check_ended ~attempt ~may_be_asked:true (Error reason) t)
   | Some (Model choice) ->

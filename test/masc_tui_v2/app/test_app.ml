@@ -2,6 +2,7 @@ let () =
   Alcotest.run "masc_tui_app"
     (List.concat
        [ Test_app_music_launch.suites
+       ; Test_app_model_accounts.suites
        ; Test_app_cli_args.suites
        ; Test_app_connectors.suites
        ; Test_app_scheduler.suites

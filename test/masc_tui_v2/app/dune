@@ -18,6 +18,7 @@
    test_app_lifecycle
    test_app_local_programs
    test_app_music_launch
+   test_app_model_accounts
    test_app_process
    test_app_reads
    test_app_scheduler

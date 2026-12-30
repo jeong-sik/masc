@@ -230,3 +230,4 @@ memory/
 
 # What tools/browser installs
 tools/browser/node_modules/
+tools/browser/dist/

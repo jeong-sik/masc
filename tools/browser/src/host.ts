@@ -348,6 +348,7 @@ export async function serve(place: Home, settings: { browser?: string; headless:
     await rm(place.socket, { force: true })
     const listening = server = createServer(socket => { host.serve(socket) })
     await new Promise<void>((resolve, reject) => { listening.once('error', reject).listen(place.socket, resolve) })
+    await rm(place.starting, { force: true })
     ready()
     await running.ended
     await host.settled()

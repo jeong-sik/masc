@@ -230,6 +230,14 @@ test('sign-ins and spaces outlive the browser, and no port is open to drive it',
   assert.deepEqual(again, { url: `${pages.at}/cookie`, title: 'session=kept', label: true })
 })
 
+test('a browser goes on starting when the script that started it is stopped', async t => {
+  if (!browser.own) { t.skip('ends only the browser of this test'); return }
+  await browser.command('quit')
+  await browser.interrupt()
+  const names = await browser.script(async ({ listTaskSpaces }) => (await listTaskSpaces() as { name: string }[]).map(space => space.name), null)
+  assert.ok(names.includes(SPACE))
+})
+
 test('what masc sends a workflow runs as it is', async () => {
   // The scripts of assets/browser are the ones that the server embeds. The
   // frame around them is lib/browser_ego_peer.ml's, taken from its source.

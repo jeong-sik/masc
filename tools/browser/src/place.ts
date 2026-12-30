@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { SdkError } from './errors.ts'
 
 export const home = (folder: string) => ({
-  folder, socket: join(folder, 's'), profile: join(folder, 'profile'), scratch: join(folder, 'scratch'), spaces: join(folder, 'spaces.json'),
+  folder, socket: join(folder, 's'), starting: join(folder, 'starting'), profile: join(folder, 'profile'), scratch: join(folder, 'scratch'), spaces: join(folder, 'spaces.json'),
 })
 export type Home = ReturnType<typeof home>
 

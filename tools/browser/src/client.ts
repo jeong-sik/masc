@@ -1,6 +1,6 @@
 // A script's side of the connection. It starts the browser when none runs.
 import { spawn } from 'node:child_process'
-import { mkdir, open, readFile, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { type Socket, connect as dial } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -26,13 +26,18 @@ async function start(place: Home, host: string[]): Promise<void> {
   const log = await open(join(place.folder, 'log'), 'a', 0o600)
   try {
     const child = spawn(process.execPath, host, { detached: true, stdio: ['ignore', log.fd, log.fd, 'ipc'], serialization: 'json' })
-    await new Promise<void>((resolve, reject) => {
+    const answered = new Promise<void>((resolve, reject) => {
       const slow = setTimeout(() => { child.kill(); reject(new SdkError(`the browser did not start within ${START_MS}ms`)) }, START_MS)
       const settle = (done: () => void) => { clearTimeout(slow); child.removeAllListeners(); done() }
       child.once('message', (said: { ready?: boolean; error?: string }) => { settle(() => { if (said.ready) resolve(); else reject(new SdkError(said.error ?? 'the browser did not start')) }) })
       child.once('error', error => { settle(() => { reject(error) }) })
       child.once('exit', code => { settle(() => { reject(new SdkError(`the browser's process ended at its start (${code ?? 'signal'}); see ${join(place.folder, 'log')}`)) }) })
     })
+    answered.catch(() => undefined)
+    // masc stops a script that takes too long, and the browser goes on
+    // starting. The next script waits for it by this number.
+    if (child.pid !== undefined) await writeFile(place.starting, String(child.pid))
+    await answered
     child.disconnect()
     child.unref()
   } finally { await log.close() }
@@ -44,17 +49,17 @@ async function socketOf(place: Home, host: string[]): Promise<Socket> {
   const running = await reach(place.socket)
   if (running) return running
   await mkdir(place.folder, { recursive: true, mode: 0o700 })
-  const lock = join(place.folder, 'starting'), until = Date.now() + START_MS
+  const until = Date.now() + START_MS
   while (Date.now() < until) {
-    const mine = await open(lock, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return undefined; throw error })
+    const mine = await open(place.starting, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return undefined; throw error })
     if (mine) {
       try {
         await mine.writeFile(String(process.pid))
         if (!await reach(place.socket).then(socket => { socket?.destroy(); return socket !== undefined })) await start(place, host)
-      } finally { await mine.close(); await rm(lock, { force: true }) }
+      } finally { await mine.close(); await rm(place.starting, { force: true }) }
     } else {
-      const holder = Number(await readFile(lock, 'utf8').catch(() => ''))
-      if (holder > 0 && !runs(holder)) await rm(lock, { force: true })
+      const holder = Number(await readFile(place.starting, 'utf8').catch(() => ''))
+      if (holder > 0 && !runs(holder)) await rm(place.starting, { force: true })
       else await pause(50)
     }
     const started = await reach(place.socket)

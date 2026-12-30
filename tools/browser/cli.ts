@@ -66,7 +66,10 @@ async function main(): Promise<void> {
     case 'nodejs': return run(values.eval ?? await text(process.stdin))
     case 'login': return login(first ?? 'about:blank')
     case 'quit': return quit()
-    case 'host': return (await import('./src/host.ts')).serve(place, { headless: values.headless ?? false, ...(values.browser === undefined ? {} : { browser: values.browser }) }, () => { process.send?.({ ready: true }) })
+    case 'host': return (await import('./src/host.ts')).serve(place, { headless: values.headless ?? false, ...(values.browser === undefined ? {} : { browser: values.browser }) }, () => {
+      // The script that started this may be gone by now, and then nobody hears it.
+      process.send?.({ ready: true }, () => undefined)
+    })
     default: throw new SdkError(USAGE)
   }
 }

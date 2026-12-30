@@ -6,11 +6,12 @@
 //   node test/contract.test.ts ego-browser  the ego that is installed here
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { Sdk } from '../src/sdk.ts'
 
@@ -25,6 +26,8 @@ export interface Program {
   shown: boolean
   folder: string
   command: (...args: string[]) => Promise<{ code: number | null; output: string }>
+  /** Starts the browser with a script, and stops that script before the browser is there. */
+  interrupt: () => Promise<void>
   /** Runs the function in a script's process. It sees the SDK and its one argument, and nothing of this file. */
   script: <A, T>(body: (sdk: Sdk, argument: A) => Promise<T>, argument: A) => Promise<T>
   end: () => Promise<void>
@@ -34,9 +37,12 @@ export async function program(named: string | undefined = process.argv[2]): Prom
   const own = named === undefined || named === WINDOW, shown = named !== undefined
   // A short path: a Unix socket goes into it.
   const folder = await mkdtemp(join(tmpdir(), 'mb-'))
-  const command = (...args: string[]) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+  const start = (...args: string[]) => {
     const [file, first] = own ? [process.execPath, [CLI, '--home', join(folder, 'home'), ...(shown ? [] : ['--headless'])]] : [named, []]
-    const child = spawn(file, [...first, ...args], { stdio: ['ignore', 'pipe', 'pipe'], timeout: LIMIT_MS })
+    return spawn(file, [...first, ...args], { stdio: ['ignore', 'pipe', 'pipe'], timeout: LIMIT_MS })
+  }
+  const command = (...args: string[]) => new Promise<{ code: number | null; output: string }>((resolve, reject) => {
+    const child = start(...args)
     let output = ''
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (chunk: string) => { output += chunk })
     child.once('error', reject)
@@ -44,6 +50,11 @@ export async function program(named: string | undefined = process.argv[2]): Prom
   })
   return {
     own, shown, folder, command,
+    interrupt: async () => {
+      const script = start('nodejs', '-e', ''), starting = join(folder, 'home', 'starting')
+      for (let holder = script.pid; holder === script.pid; await pause(5)) holder = Number(await readFile(starting, 'utf8').catch(() => '')) || script.pid
+      script.kill('SIGKILL')
+    },
     script: async (body, argument) => {
       const names = ['taskSpace', 'claimTaskSpace', 'takeOverTaskSpace', 'listTaskSpaces', 'profiles']
       const { code, output } = await command('nodejs', '-e',

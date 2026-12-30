@@ -536,15 +536,17 @@ if [ -n "$from_ref" ]; then
   lock_repo=$deploy
 fi
 
-# Old installers print recovery advice instead of emitting progress events.
-# Keep that output on the terminal. Pin the selected ref across the wrapper
-# re-exec so it cannot change to an installer using a different protocol.
+# Somebody at a terminal sees the steps as a list (scripts/lib/install_progress.py),
+# which runs this script again and draws the events it writes. Every other run
+# prints as it goes. A commit from before the list writes no events, so all it
+# prints stays on the terminal. The commit is named to the second run, so a
+# branch that moves meanwhile cannot bring in an installer of the other kind.
 if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
    [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
   if [ -z "$from_ref" ]; then
     exec python3 -I "$repo/scripts/lib/install_progress.py" \
       bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
-  elif git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py"; then
+  elif git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
     exec python3 -I "$repo/scripts/lib/install_progress.py" \
       bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"} --from "$commit"
   else
@@ -616,7 +618,8 @@ if [ -n "$from_ref" ]; then
       --from) shift 2 ;;
       --verbose) shift ;;
       --no-document-image)
-        if grep -Eq '^[[:space:]]*--no-document-image\)' "$deploy/scripts/install-local-build.sh"; then
+        # A commit from before the list builds no such image and refuses the option.
+        if [ -f "$deploy/scripts/lib/install_progress.py" ]; then
           forward+=("$1")
         fi
         shift ;;

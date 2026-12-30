@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import pty
+import shutil
 import signal
 import subprocess
 import sys
@@ -109,6 +110,7 @@ class InstallOnATerminal(unittest.TestCase):
         )
         self.assertEqual(status, 0, shown)
         self.assertIn("legacy: radio update failed; retry it from the workspace", shown)
+        self.assertNotIn("fatal:", shown)
         self.assertEqual(install.logs(), [])
 
     def test_verbose_prints_what_the_steps_print(self):
@@ -160,6 +162,62 @@ class InstallOnATerminal(unittest.TestCase):
         self.assertEqual(status, INTERRUPTED, shown)
         self.assertNotIn("Traceback", shown)
         self.assertFalse((install.prefix / "masc").exists())
+
+
+class InstallOfACommit(unittest.TestCase):
+    """A clean main, which hands over to the copy of the installer its commit carries."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.repo = self.root / "repo"
+        (self.repo / "scripts/lib").mkdir(parents=True)
+        for folder in ("no-hooks", "tmp"):
+            (self.root / folder).mkdir()
+        self.env = {**local_build.unnamed_env(self.root), "TMPDIR": str(self.root / "tmp"),
+                    "TERM": "xterm-256color", "MASC_INSTALL_VIEW": ""}
+        self.env.pop("MASC_DUNE_LOCK_HELD", None)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        for name, value in (("core.hooksPath", self.root / "no-hooks"),
+                            ("user.email", "fixture@example.invalid"), ("user.name", "fixture")):
+            self.git("config", name, str(value))
+        (self.repo / ".gitignore").write_text(".worktrees/\n")
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-C", str(self.repo), *arguments],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def script(self, name, text):
+        path = self.repo / "scripts" / name
+        path.write_text("#!/usr/bin/env bash\n" + text)
+        path.chmod(0o755)
+
+    def commit(self, subject):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+    def commit_this_installer(self):
+        for name in ("scripts/install-local-build.sh", "scripts/release-companions.json",
+                     "scripts/lib/install_progress.py", "scripts/lib/install-dashboard-beside-binary.sh"):
+            shutil.copyfile(local_build.REPO / name, self.repo / name)
+        for studio in ("build-music-studio.sh", "build-design-studio.sh"):
+            self.script(studio, "exit 0\n")
+        self.script("dune-local.sh", "echo 'Error: Unbound value fixture'\nexit 23\n")
+        return self.commit("this installer")
+
+    def install(self, *options):
+        return on_terminal(["bash", str(self.repo / "scripts/install-local-build.sh"),
+                            "--prefix", str(self.root / "prefix"), *options], self.env)
+
+    def test_the_steps_go_on_in_the_copy_the_commit_carries(self):
+        self.commit_this_installer()
+        status, shown = self.install()
+        self.assertEqual(status, 23, shown)
+        self.assertIn("this installer", shown)
+        self.assertIn("Error: Unbound value fixture", shown)
+        self.assertNotIn("install-local-build: installing", shown)
 
 
 class ProgressOfACommand(unittest.TestCase):

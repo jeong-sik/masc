@@ -14,6 +14,7 @@ import { clockWords, counted, say } from '../words'
 import { Press } from './connect-parts'
 import { findsFound, serviceRow, type ConnectSession } from './connect-session'
 import type { Connections, Found } from './connections-read'
+import type { LoginRemovalGuard } from './kept-logins'
 import { LoginRemoval } from './login-removal'
 
 interface LeftLogin {
@@ -53,7 +54,7 @@ const asFound = ({ service, id, login }: LeftLogin, { services }: Connections): 
   sameLoginAs: [],
 })
 
-function LeftRow({ left, found, onLook }: { readonly left: LeftLogin; readonly found: Found; readonly onLook: () => void }) {
+function LeftRow({ left, found, guard, onLook }: { readonly left: LeftLogin; readonly found: Found; readonly guard: LoginRemovalGuard; readonly onLook: () => void }) {
   const { now } = useModels()
   /** `kept` once the person has been asked, and keeps it. */
   const [removal, setRemoval] = useState<'asks' | 'kept' | 'removed' | null>(null)
@@ -77,7 +78,7 @@ function LeftRow({ left, found, onLook }: { readonly left: LeftLogin; readonly f
         `}
       </div>
       ${removal === 'asks' && html`<${LoginRemoval}
-        found=${found} onRemoved=${() => setRemoval('removed')} onLook=${onLook} onKeep=${() => setRemoval('kept')}
+        found=${found} guard=${guard} onRemoved=${() => setRemoval('removed')} onLook=${onLook} onKeep=${() => setRemoval('kept')}
       />`}
     </li>
   `
@@ -93,9 +94,13 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
     reading.current?.abort()
     const mine = new AbortController()
     reading.current = mine
+    const confirmRemoval = session.loginRemoval.confirmAfterRead()
     const answer = await fetchLeft(mine.signal)
-    if (mountedRef.current && reading.current === mine) setRead(answer)
-  }, [])
+    if (mountedRef.current && reading.current === mine) {
+      if (answer.ok) confirmRemoval(answer.value)
+      setRead(answer)
+    }
+  }, [session])
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -135,7 +140,7 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
         )}</p>
         <ul className="mdl-ways">
           ${rows.map(({ left, found }) => html`<${LeftRow}
-            key=${`${left.service}/${left.id}`} left=${left} found=${found}
+            key=${`${left.service}/${left.id}`} left=${left} found=${found} guard=${session.loginRemoval}
             onLook=${() => {
               session.flow.forgetLogin(serviceRow(found))
               void look()

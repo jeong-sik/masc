@@ -12,6 +12,7 @@ import { createSaveLine } from '../save-line'
 import { openConnectSession, type ConnectSession } from './connect-session'
 import type { Connections, Found } from './connections-read'
 import { LeftLogins } from './left-logins'
+import { createLoginRemovalGuard } from './kept-logins'
 import { LoginRemoval } from './login-removal'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -75,6 +76,39 @@ it('lists the login folders the window does not offer on demand, and removes one
   expect(removed).toEqual([{ service: 'codex', kept_login: 'k2' }])
 })
 
+it('keeps deletion blocked across confirmation close and reopen until a successful read', async () => {
+  const folders = { accounts: [folder('codex', 'k2', UNREAD)] }
+  const failReads: (() => void)[] = []
+  let holdRead = false
+  const remove = vi.fn(async () => json({ ok: true }))
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).includes('/logins/remove')) return remove()
+    if (!holdRead) return json(folders)
+    return new Promise<Response>(resolve => { failReads.push(() => resolve(json({ error: 'locked' }, 503))) })
+  }))
+  await open()
+  await unfold()
+  const row = () => within(screen.getByTestId('connect-left'))
+  const openRemoval = () => fireEvent.click(row().getByRole('button', { name: /^로그인 삭제/ }))
+  openRemoval()
+  holdRead = true
+  fireEvent.click(row().getByRole('button', { name: /^삭제/ }))
+  await row().findByText(/폴더가 삭제됐는지 확인할 수 없습니다/)
+  await waitFor(() => expect(failReads).toHaveLength(2))
+  fireEvent.click(row().getByRole('button', { name: '닫기' }))
+  openRemoval()
+  expect(row().queryByRole('button', { name: /^삭제/ })).toBeNull()
+  expect(remove).toHaveBeenCalledTimes(1)
+  await act(async () => { for (const fail of failReads) fail() })
+  const reload = await screen.findByRole('button', { name: '다시 불러오기' })
+  expect(remove).toHaveBeenCalledTimes(1)
+  holdRead = false
+  fireEvent.click(reload)
+  await screen.findByTestId('connect-left')
+  openRemoval()
+  expect(row().getByRole('button', { name: /^삭제/ })).toBeTruthy()
+})
+
 it('says that the folders could not be read, reads them again, and shows nothing where every one is offered above', async () => {
   const answer = vi.fn(async () => json({ error: 'locked' }, 503))
   vi.stubGlobal('fetch', answer)
@@ -102,7 +136,7 @@ it.each([
   function Harness() {
     const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
     return html`<${ModelsContext.Provider} value=${view}>
-      <${LoginRemoval} found=${offered} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
+      <${LoginRemoval} found=${offered} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
     <//>`
   }
   render(html`<${Harness} />`)
@@ -132,7 +166,7 @@ it('blocks double-submit, disables keep while removing, prevents repeated Enter,
   function Harness() {
     const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
     return html`<${ModelsContext.Provider} value=${view}>
-      <${LoginRemoval} found=${{ ...offered, way: { kind: 'kept_login', id: 'k2' } }} onRemoved=${onRemoved} onLook=${onLook} onKeep=${onKeep} />
+      <${LoginRemoval} found=${{ ...offered, way: { kind: 'kept_login', id: 'k2' } }} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved} onLook=${onLook} onKeep=${onKeep} />
     <//>`
   }
   const rendered = render(html`<${Harness} />`)
@@ -169,7 +203,7 @@ it('blocks double-submit, disables keep while removing, prevents repeated Enter,
   function Harness2() {
     const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
     return html`<${ModelsContext.Provider} value=${view}>
-      <${LoginRemoval} found=${{ ...offered, way: { kind: 'kept_login', id: 'k3' } }} onRemoved=${onRemoved2} onLook=${onLook2} onKeep=${vi.fn()} />
+      <${LoginRemoval} found=${{ ...offered, way: { kind: 'kept_login', id: 'k3' } }} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved2} onLook=${onLook2} onKeep=${vi.fn()} />
     <//>`
   }
   const rendered2 = render(html`<${Harness2} />`)
@@ -271,7 +305,7 @@ it('calls onLook after row unmount for in_use and unheard, and skips onLook for 
     function CaseHarness() {
       const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
       return html`<${ModelsContext.Provider} value=${view}>
-        <${LoginRemoval} found=${offered} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
+        <${LoginRemoval} found=${offered} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
       <//>`
     }
     const rendered = render(html`<${CaseHarness} />`)

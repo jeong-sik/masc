@@ -163,6 +163,7 @@ struct Tiles<Piece: View>: View {
         for left in begins(x, size.width, all.width, across) { for top in begins(y, size.height, all.height, down) { context.draw(one, in: CGRect(origin: CGPoint(x: left, y: top), size: size)) } }
       } symbols: { piece.frame(width: size.width, height: size.height).tag(0) }
     }
+    .clipped()
   }
   private func begins(_ first: CGFloat, _ every: CGFloat, _ room: CGFloat, _ goes: Bool) -> [CGFloat] { goes ? Array(stride(from: first - (first / every).rounded(.up) * every, to: room, by: every)) : [first] }
 }

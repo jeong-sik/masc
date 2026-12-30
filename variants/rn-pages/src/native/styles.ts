@@ -1,5 +1,5 @@
 // What a style of a page says, as numbers, colours and lists.
-import type { Hex } from '../colour.ts'
+import { type Colour, contrast, fromHex, type Hex } from '../colour.ts'
 import type { Style } from '../eyes/layout.ts'
 import type { Outcome } from '../loss.ts'
 import type { Part, Sides } from './screen.ts'
@@ -19,6 +19,9 @@ const CLEAR = /^#[\da-f]{6}00$/
 export const isHex = (value: string): value is Hex => /^#([\da-f]{6}|[\da-f]{8})$/.test(value)
 /** None for one that shows nothing. */
 export const colourOf = (value: string | undefined): Hex | undefined => (value !== undefined && isHex(value) && !CLEAR.test(value) ? value : undefined)
+
+/** What a phone writes over a screen by itself, such as the time, is white there. */
+export const isDark = (ground: Hex): boolean => { const [under, white, black] = [ground, '#ffffff', '#000000'].map(colour => fromHex(colour)!) as [Colour, Colour, Colour]; return contrast(white, under) > contrast(black, under) }
 
 /** Cuts a list at its commas, but not at those inside brackets or in what is quoted. */
 export function listed(value: string, at = ','): string[] {

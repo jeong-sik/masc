@@ -10,16 +10,18 @@ import { promisify } from 'node:util'
 import { transform } from 'esbuild'
 import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
-import type { Area, LayoutBox } from '../src/eyes/layout.ts'
+import type { Area, LayoutBox, Style } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import type { Pixels } from '../src/eyes/png.ts'
+import type { Family } from '../src/faces.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
 import { type Node, type Screen, turned, withEach } from '../src/native/screen.ts'
-import { koreanSpace } from '../src/native/spaces.ts'
+import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
+import { dressed } from '../src/native/typeface.ts'
 import { isWords } from '../src/native/words.ts'
-import { openFont } from '../src/sfnt.ts'
+import { type Font, openFont } from '../src/sfnt.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
 import { AT, laidAgain } from './native/relaid.ts'
@@ -41,7 +43,7 @@ const PAGE = `<style>
   .cells p:first-child { grid-column: 1 / 3 }
   .card { position: relative; width: 60%; min-height: 80px; margin: 0 auto; padding: 12px 16px; border: 2px solid #b06c34 }
   .card s { position: absolute; right: -8px; bottom: 10%; width: 24px; height: 24px; background: #2b1a10 }
-  .bars { display: flex; gap: 6px }
+  .bars { display: flex; gap: 6px; min-width: 0 }
   .bars i { width: 40px; height: 10px; background: #2b1a10 }
   .ends { display: flex; justify-content: space-between; align-items: baseline }
   .ends big { font-size: 28px }
@@ -154,35 +156,55 @@ function fontOf(tables: Readonly<Record<string, Buffer>>): Buffer {
 }
 const words = (...all: number[]): Buffer => { const data = Buffer.alloc(2 * all.length); all.forEach((n, i) => { data.writeUInt16BE(n & 0xffff, 2 * i) }); return data }
 const tag = (name: string): number[] => [name.charCodeAt(0) << 8 | name.charCodeAt(1), name.charCodeAt(2) << 8 | name.charCodeAt(3)]
-/** Its glyphs are nothing, a space, and the space of Korean. */
-const SPACE = 1, KOREAN_SPACE = 2, WIDTHS = [500, 224, 280]
-const EM = 1000
-const bread = (): Buffer => fontOf({
-  // One letter, U+0020, by a table of format 4.
-  'cmap': words(0, 1, 3, 1, 0, 12, 4, 32, 0, 4, 4, 1, 0, 0x20, 0xffff, 0, 0x20, 0xffff, SPACE - 0x20, 1, 0, 0),
-  'head': Buffer.concat([words(1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, EM), Buffer.alloc(34)]), 'OS/2': Buffer.alloc(96), 'hhea': words(1, 0, 900, -300, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, WIDTHS.length), 'hmtx': words(...WIDTHS.flatMap(width => [width, 0])),
-  'name': Buffer.concat([words(0, 1, 18, 3, 1, 0x409, 13, 8, 0), Buffer.from('OFL!', 'utf16le').swap16()]),
-  // For Korean the feature `locl` sets the one space in the place of the other.
-  'GSUB': words(
-    1, 0, 10, 36, 50, 1, ...tag('hang'), 8, 0, 1, ...tag('KOR '), 10, 0, 0xffff, 1, 0,
-    1, ...tag('locl'), 8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 1, 6, KOREAN_SPACE - SPACE, 1, 1, SPACE,
-  ),
-})
+const EM = 1000, LETTER = 500
+/** A glyph for nothing, a space, the space of Korean, and then its letters. */
+const NOTHING = 0, SPACE = 1, KOREAN_SPACE = 2, FIRST = 3
+interface Kind { readonly letters: string; readonly above: number; readonly below: number; readonly space: number; readonly koreanSpace: number }
+const fontWith = ({ letters, above, below, space, koreanSpace }: Kind): Font => {
+  const widths = [LETTER, space, koreanSpace, ...Array<number>(letters.length).fill(LETTER)], told = [{ code: 0x20, glyph: SPACE }, ...[...letters].map((letter, i) => ({ code: letter.codePointAt(0)!, glyph: FIRST + i }))].toSorted((a, b) => a.code - b.code), codes = [...told.map(one => one.code), 0xffff]
+  return openFont(fontOf({
+    // A table of format 4, with a row for each letter.
+    'cmap': words(0, 1, 3, 1, 0, 12, 4, 16 + 8 * codes.length, 0, 2 * codes.length, 0, 0, 0, ...codes, 0, ...codes, ...told.map(({ code, glyph }) => glyph - code), 1, ...codes.map(() => 0)),
+    'head': Buffer.concat([words(1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, EM), Buffer.alloc(34)]), 'OS/2': Buffer.alloc(96), 'hhea': words(1, 0, above, -below, 0, LETTER, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, widths.length), 'hmtx': words(...widths.flatMap(width => [width, 0])),
+    'name': Buffer.concat([words(0, 1, 18, 3, 1, 0x409, 13, 8, 0), Buffer.from('OFL!', 'utf16le').swap16()]),
+    // For Korean the feature `locl` sets the one space in the place of the other.
+    'GSUB': words(
+      1, 0, 10, 36, 50, 1, ...tag('hang'), 8, 0, 1, ...tag('KOR '), 10, 0, 0xffff, 1, 0,
+      1, ...tag('locl'), 8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 1, 6, KOREAN_SPACE - SPACE, 1, 1, SPACE,
+    ),
+  }))
+}
+/** Of letters that a page sets at one px: how large they come out, how far a line goes over and under them, and how wide a space is. */
+function setAtOne({ bytes, tables }: Font): readonly string[] {
+  const read = (name: string, offset: number) => bytes.readInt16BE(tables.get(name)! + offset), em = read('head', 18)
+  return [EM / em, read('hhea', 4) / em, read('hhea', 6) / em, read('OS/2', 68) / em, read('OS/2', 70) / em, read('hmtx', 4 * SPACE) / em, read('hmtx', 4 * NOTHING) / EM].map(n => n.toFixed(2))
+}
 
 test('a file for a phone is called by its weight, has the space of Korean, stands as high as the page has it, and is a whole font', () => {
-  const font = openFont(bread()), space = koreanSpace(font), level = { scale: 1.1, above: 0.9, below: 0.3 }
-  assert.deepEqual(space, { glyph: SPACE, width: WIDTHS[KOREAN_SPACE] })
-  const made = openFont(ownFont(font, { names: { family: 'Slow Bread', style: 'Bold', postscript: 'SlowBread-Bold' }, space, level })), { bytes, tables } = made, at = (name: string, offset: number) => bytes.readUInt16BE(tables.get(name)! + offset)
-  assert.deepEqual([at('hmtx', 4 * SPACE), at('hmtx', 0)], [WIDTHS[KOREAN_SPACE], WIDTHS[0]])
-  // Of letters that a page sets at one px: how large they come out, and how far a line goes over and under them.
-  const em = at('head', 18), far = (name: string, offset: number) => bytes.readInt16BE(tables.get(name)! + offset) / em, near = (all: readonly number[]) => all.map(n => n.toFixed(2)), { scale, above, below } = level
-  assert.deepEqual(near([EM / em, far('hhea', 4), far('hhea', 6), far('OS/2', 68), far('OS/2', 70)]), near([scale, above * scale, -below * scale, above * scale, -below * scale]))
+  const font = fontWith({ letters: '', above: 900, below: 300, space: 224, koreanSpace: 280 })
+  assert.deepEqual([spaceOf(font, true), spaceOf(font, false)], [0.28, 0.224])
+  const made = openFont(ownFont(font, { names: { family: 'Slow Bread', style: 'Bold', postscript: 'SlowBread-Bold' }, scale: 1.1, above: 0.99, below: 0.33, space: 0.28 })), { bytes, tables } = made, at = (name: string, offset: number) => bytes.readUInt16BE(tables.get(name)! + offset)
+  assert.deepEqual(setAtOne(made), ['1.10', '0.99', '-0.33', '0.99', '-0.33', '0.28', '0.50'])
   const names = new Map(Array.from({ length: at('name', 2) }, (_, i) => { const row = 6 + 12 * i, from = tables.get('name')! + at('name', 4) + at('name', row + 10); return [at('name', row + 6), Buffer.from(bytes.subarray(from, from + at('name', row + 8))).swap16().toString('utf16le')] as const }))
   // The licence stays what it was.
   assert.deepEqual([names.get(6), names.get(16), names.get(17), names.get(13)], ['SlowBread-Bold', 'Slow Bread', 'Bold', 'OFL!'])
   let sum = 0
   for (let from = 0; from < bytes.length; from += 4) sum = (sum + bytes.readUInt32BE(from)) >>> 0
   assert.equal(sum, 0xb1b0afba, 'the sum of a font is told in its head')
+})
+
+test('words in the second font of a list stand in lines of the first one, with its spaces between them', async () => {
+  const family = (name: string, level: Family['level']): Family => ({ family: name, category: 'sans serif', korean: false, italic: false, weights: [400], axes: {}, level })
+  const all = new Map([
+    ['Rye', { family: family('Rye', undefined), font: fontWith({ letters: 'a', above: 800, below: 200, space: 300, koreanSpace: 300 }) }],
+    ['Loaf', { family: family('Loaf', { hangul: 0.43, capital: 0.4, middle: 0.2 }), font: fontWith({ letters: '빵', above: 900, below: 300, space: 224, koreanSpace: 280 }) }],
+  ])
+  const at: Area = { x: 0, y: 0, w: 390, h: 24 }, box = (tag: string, style: Style, kids: LayoutBox['kids']): LayoutBox => ({ mark: tag, tag, at, style, asked: {}, attributes: tag === 'html' ? { lang: 'ko' } : {}, kids })
+  const page = box('html', {}, [box('body', { 'font-family': 'Rye, Loaf', 'font-size': '16px', 'line-height': '24px', 'color': '#2b1a10' }, [{ text: '빵 빵 a', rows: 1, at, tall: 24 }])])
+  const { screen } = screenOf(page, { frame: frameOf('390'), pictureAt: () => undefined }), { faces, screen: said } = await dressed(screen, { familyOf: name => all.get(name)?.family, find: async ({ family: name }) => all.get(name)?.font })
+  const files = new Map([...faces.values()].map(face => [face.family, setAtOne(face.font)]))
+  assert.deepEqual(files.get('Loaf'), ['2.00', '0.80', '-0.20', '0.80', '-0.20', '0.30', '0.50'])
+  assert.deepEqual(said.body.is === 'words' && said.body.runs.map(({ text, type }) => [text, type.families[0]]), [['빵 빵 ', 'Loaf'], ['a', 'Rye']])
 })
 
 const LOAF = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32" onload="alert(1)"><path d="M4 28C4 12 12 4 24 4s20 8 20 24z" fill="#b06c34"/></svg>'
@@ -203,7 +225,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
   const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), native = await read('react-native/SlowBreadScreen.tsx')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
-  const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('sources')), /"([^"]+)"/g)
+  const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
   assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)

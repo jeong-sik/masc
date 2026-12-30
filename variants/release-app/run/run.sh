@@ -2,9 +2,10 @@
 # Two releases of the engine in one app for iOS, built by Xcode and shown by the simulator.
 set -uo pipefail
 out="$1"; mkdir -p "$out"
-within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 "$it" 2>/dev/null && echo "-- stopped after ${most}s: $*" ) & local dog=$!; wait "$it"; local how=$?; kill "$dog" 2>/dev/null; return $how; }
+# What watches the time must not hold the pipe that a command writes to: whoever reads that would wait for the whole time.
+within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 "$it" 2>/dev/null && echo "$(date +%T) stopped after ${most}s: $*" >> "$out/steps.txt" ) > /dev/null 2>&1 & local dog=$!; wait "$it"; local how=$?; kill "$dog" 2>/dev/null; return $how; }
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }
-log "begins"; xcodebuild -version | tr '\n' ' '
+log "begins"; xcodebuild -version | tr '\n' ' '; all=()
 ( HOMEBREW_NO_AUTO_UPDATE=1 within 240 brew install xcodegen > "$out/brew.txt" 2>&1; log "xcodegen: $?" ) & tool=$!
 # A phone of 390pt, as wide as the drawing.
 xcrun simctl list devices available -j > "$out/devices.json"
@@ -18,6 +19,7 @@ within 240 node --test run/release.ts 2>&1 | tee "$out/released.txt"; log "relea
 cp /tmp/released/*.tar /tmp/released/*.webp "$out/"
 cp -R run/app run/project.yml /tmp/released/
 wait "$tool"; cd /tmp/released || exit 1
+for one in oven-note slow-bread; do ( within 200 xcrun swift package --package-path "$one" --scratch-path "/tmp/spm-$one" describe > "$out/$one.package.txt" 2>&1; log "$one is a package: $?" ) & all+=($!); done; wait "${all[@]}"
 xcodegen generate > "$out/xcodegen.txt" 2>&1; log "project: $?"
 within 900 xcodebuild -project Try.xcodeproj -scheme Try -destination "id=$1" -derivedDataPath /tmp/built CODE_SIGNING_ALLOWED=NO build > "$out/built.txt" 2>&1; log "built: $?"
 rg -n "error:|warning:" "$out/built.txt" 2>/dev/null | sort -u | head -40 || grep -nE "error:|warning:" "$out/built.txt" | sort -u | head -40

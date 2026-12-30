@@ -6,8 +6,8 @@ import type { Loss } from '../loss.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
-import { fitOf, lookOf, UNSAID_OF_WORDS } from './looks.ts'
-import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
+import { edgesOf, fitOf, lookOf, UNSAID_OF_WORDS } from './looks.ts'
+import { type Along, type Cell, type Edge, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
@@ -209,16 +209,24 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   }
   /** A table is a grid whose columns are as wide as what stands in all its rows makes them, so they are told by the shares that they came to. */
   const tableOf = (box: LayoutBox): Inner => {
-    const rowsOf = (kids: readonly Kid[], look: readonly LayoutBox[]): { readonly row: LayoutBox; readonly behind: readonly LayoutBox[] }[] =>
-      kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-row' ? [{ row: kid, behind: [kid, ...look] }] : /^table-.*group$/.test(displayOf(kid)) ? rowsOf(kid.kids, [kid]) : []))
-    const rows = rowsOf(box.kids, []), all = rows.flatMap(({ row, behind }, r) => row.kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'table-cell' || !kid.at ? [] : [{ cell: kid, at: kid.at, behind, r }])))
+    // Rows and groups of them have edges only where those of all cells are drawn as one. The edge of a group is that of its first row, or of its last.
+    const isOne = box.style['border-collapse'] === 'collapse', edgeOf = (one: LayoutBox, side: 'top' | 'bottom') => (isOne ? edgesOf(one.style)[side] : undefined)
+    const rowsOf = (kids: readonly Kid[]): readonly { readonly row: LayoutBox; readonly behind: readonly LayoutBox[]; readonly top: Edge | undefined; readonly bottom: Edge | undefined }[] => kids.flatMap(kid => {
+      if (isWords(kid)) return []
+      const top = edgeOf(kid, 'top'), bottom = edgeOf(kid, 'bottom')
+      if (displayOf(kid) === 'table-row') return [{ row: kid, behind: [kid], top, bottom }]
+      const held = /^table-.*group$/.test(displayOf(kid)) ? rowsOf(kid.kids) : []
+      return held.map((one, i) => ({ ...one, behind: [...one.behind, kid], top: one.top ?? (i ? undefined : top), bottom: one.bottom ?? (i < held.length - 1 ? undefined : bottom) }))
+    })
+    const rows = rowsOf(box.kids), all = rows.flatMap(({ row, behind }, r) => row.kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'table-cell' || !kid.at ? [] : [{ cell: kid, at: kid.at, behind, r }])))
     const starts = [...new Set(all.map(({ at }) => Math.round(at.x)))].toSorted((a, b) => a - b), right = Math.max(...all.map(({ at }) => at.x + at.w)), first = all[0]
     const beside = first && all.find(({ r, at }) => r === first.r && at.x > first.at.x), below = first && all.find(({ r, at }) => r > first.r && at.x < first.at.x + first.at.w), gapX = first && beside ? Math.max(0, tenth(beside.at.x - first.at.x - first.at.w)) : 0
     const cells = all.map(({ cell, at, behind, r }): Cell => {
       const node = nodeOf(cell, { among: 'grid', x: 'stretch', y: 'stretch' }), sits: End = cell.style['vertical-align'] === 'top' || cell.style['vertical-align'] === 'baseline' || cell.style['vertical-align'] === undefined ? 'start' : cell.style['vertical-align'] === 'bottom' ? 'end' : 'center'
       const column = starts.findIndex(x => Math.abs(x - at.x) <= 1), across = Math.max(1, starts.filter(x => x > at.x + 1 && x < at.x + at.w - 1).length + 1), down = Number(cell.attributes['rowspan'] ?? 1) || 1
       // A row has no box in a grid, so its cells wear what it does.
-      const looks = behind.map(one => lookOf(one, one.at ?? at, pictureAt, () => undefined).look), look = { ...node.look, ground: [...node.look.ground, ...looks.flatMap(l => l.ground)], edges: { ...(looks[0]?.edges.top ? { top: looks[0].edges.top } : {}), ...(looks[0]?.edges.bottom ? { bottom: looks[0].edges.bottom } : {}), ...node.look.edges } }
+      const looks = behind.map(one => lookOf(one, one.at ?? at, pictureAt, () => undefined).look), top = rows[r]!.top, bottom = (rows[r + down - 1] ?? rows[r]!).bottom
+      const look = { ...node.look, ground: [...node.look.ground, ...looks.flatMap(l => l.ground)], edges: { ...(top ? { top } : {}), ...(bottom ? { bottom } : {}), ...node.look.edges } }
       const least = node.height.is === 'fixed' ? { ...node.least, height: node.height.px } : node.least, sized = { ...node, look, least, width: FILLS, height: FILLS }
       const isAlone = node.is === 'column' || sits === 'start'
       return { column, row: r, across, down, x: 'stretch', y: 'stretch', node: node.is === 'column' ? { ...sized, ...ownOf(node), along: sits } as Node : isAlone ? sized : { ...sized, ...EMPTY, along: sits, kids: [{ ...PLAINLY, ...(cell.at ? { at: within(cell.at, node.pad) } : {}), width: FILLS, height: HUGS, ...ownOf(node) } as Node] } }

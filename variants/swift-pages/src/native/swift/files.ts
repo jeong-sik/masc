@@ -5,7 +5,7 @@ import type { Loss } from '../../loss.ts'
 import { block, type Code, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
 import { type Node, nodesOf } from '../screen.ts'
-import type { Miss } from '../styles.ts'
+import { isDark, type Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { LAYOUTS } from './layouts.ts'
@@ -37,7 +37,7 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
       theme.worn().length ? 'public init() { Faces.load() }' : 'public init() {}', '',
-      ...block('public var body: some View', changed([`ScrollView { ${type}Content() }`], [...held.under, `.background(${ground})`, ...held.over])),
+      ...block('public var body: some View', changed([`ScrollView { ${type}Content() }`], [...held.under, `.background(${ground})`, ...held.over, `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])),
     ]), '',
     ...block(`struct ${type}Content: View`, [
       ...states, ...(states.length ? [''] : []),

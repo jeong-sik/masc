@@ -34,7 +34,7 @@ const LINED = { under: 'underline', through: 'line-through' } as const
 /** What to call something where its author did not. */
 const USUAL: Readonly<Record<Exclude<Node, { is: 'grid' | 'field' }>['is'], string>> = { row: 'row', column: 'column', words: 'box', drawing: 'icon', picture: 'picture' }
 /** What a part cannot be called, because React Native has it. */
-const TAKEN = ['Folds', 'Image', 'Pressable', 'ScrollView', 'StyleSheet', 'SvgXml', 'Switch', 'Text', 'TextInput', 'View', 'Words']
+const TAKEN = ['Folds', 'Image', 'Pressable', 'ScrollView', 'StatusBar', 'StyleSheet', 'SvgXml', 'Switch', 'Text', 'TextInput', 'View', 'Words']
 type Given = readonly (string | false | undefined)[]
 /** What lies in something beside what it holds. */
 interface Beside { readonly behind: () => Code; readonly above: () => Code }

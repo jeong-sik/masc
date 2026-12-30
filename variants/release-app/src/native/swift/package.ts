@@ -24,7 +24,8 @@ export function packageFile({ module, code, asks, files }: Given): string {
     '// swift-tools-version: 5.9', 'import PackageDescription', '',
     'let package = Package(', `  name: ${quoted(module)},`, '  platforms: [.iOS(.v17), .macOS(.v14)],', `  products: [.library(name: ${quoted(module)}, targets: [${quoted(module)}])],`,
     '  targets: [', '    .target(', `      name: ${quoted(module)},`, '      path: ".",',
-    '      exclude: [', ...listed(left.map(quoted)), '      ],', `      sources: [${quoted(code.replace(/\/$/, ''))}],`,
+    // It finds the code by itself. A folder that is named for its code has no place for pictures.
+    '      exclude: [', ...listed(left.map(quoted)), '      ],',
     '      resources: [', ...listed(resources.map(one => `.process(${quoted(one)})`)), '      ]', '    )', '  ]', ')',
   ].join('\n')}\n`
 }

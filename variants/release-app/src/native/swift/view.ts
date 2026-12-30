@@ -1,6 +1,6 @@
 // Writes the code of a screen in SwiftUI from its tree.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
-import { type Across, type Drawing, type Edges, type End, type Field, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
+import { type Across, type Drawing, type Edges, type End, type Field, FILLS, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
@@ -49,7 +49,7 @@ export function paddingOf(sides: Sides): string[] {
   if (top === bottom && left === right) return top === left ? (top ? [`.padding(${number(top)})`] : []) : [...one('horizontal', left), ...one('vertical', top)]
   return [...(left === right ? one('horizontal', left) : [...one('leading', left), ...one('trailing', right)]), ...(top === bottom ? one('vertical', top) : [...one('top', top), ...one('bottom', bottom)])]
 }
-const partOf = ({ of, and }: Part): string => (and === undefined ? fine(of) : `Share(${fine(of)}, and: ${number(and)})`)
+const partOf = ({ of, and }: Part, more = 0): string => { const all = (and ?? 0) + more; return Math.abs(all) < 0.05 ? fine(of) : `Share(${fine(of)}, and: ${number(all)})` }
 const trackOf = (track: Track): string => (track.is === 'fixed' ? `.fixed(${number(track.px)})` : track.is === 'part' ? `.part(${fine(track.of)})` : track.is === 'hug' ? '.content' : track.share ? `.share(${number(track.share)})` : '.auto')
 
 export function writeScreen({ frame, body, over, under }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
@@ -154,16 +154,22 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   // -- What stands freely --
   const far = (inset: Inset | undefined): string | undefined => inset && ('px' in inset ? `.points(${number(inset.px)})` : `.part(${number(inset.part)})`)
   const freeOf = ({ from, node }: Free, where: 'overlay' | 'background', edges: Edges = {}): Code => {
-    const { top, right, bottom, left } = from, isPart = [top, right, bottom, left].some(at => at && 'part' in at), px = (at: Inset | undefined) => (at && 'px' in at ? at.px : 0)
+    const { top, right, bottom, left } = from, { width, height, apart } = node, px = (at: Inset | undefined) => (at && 'px' in at ? at.px : 0)
     // A part of a side is one of the room inside its edges.
     const edge = (side: keyof Edges) => edges[side]?.width ?? 0, inside = (side: keyof Edges, at: Inset | undefined) => far(at && 'px' in at ? { px: at.px - edge(side) } : at)
-    if (isPart) return block(`.${where}`, changed(block(call('Pinned', [top && `top: ${inside('top', top)}`, right && `right: ${inside('right', right)}`, bottom && `bottom: ${inside('bottom', bottom)}`, left && `left: ${inside('left', left)}`]), viewOf(node, 'free', 'start')), paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') })))
+    if (width.is === 'part' || height.is === 'part' || [top, right, bottom, left].some(at => at && 'part' in at)) {
+      const whole: Node = { ...node, ...(width.is === 'part' ? { width: FILLS } : {}), ...(height.is === 'part' ? { height: FILLS } : {}) }
+      return block(`.${where}`, changed(block(call('Pinned', [
+        top && `top: ${inside('top', top)}`, right && `right: ${inside('right', right)}`, bottom && `bottom: ${inside('bottom', bottom)}`, left && `left: ${inside('left', left)}`,
+        width.is === 'part' && `width: ${partOf(width, apart.left + apart.right)}`, height.is === 'part' && `height: ${partOf(height, apart.top + apart.bottom)}`,
+      ]), viewOf(whole, 'free', 'start')), paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') })))
+    }
     return block(`.${where}(alignment: ${corner(left ? 'start' : 'end', top ? 'start' : 'end')})`, changed(viewOf(node, 'free', 'start'), paddingOf({ top: px(top), right: px(right), bottom: px(bottom), left: px(left) })))
   }
 
   /** The room that a view takes, once its own padding is around what it holds. */
   const framesOf = (node: Node, way: Way, across: Across): Code => {
-    const { width, height, least, most, pad, ratio } = node, fixed: string[] = [], open: string[] = [], isBlank = isEmpty(node), loose = isLoose(node, way, across)
+    const { width, height, least, most, pad, ratio, apart } = node, fixed: string[] = [], open: string[] = [], isBlank = isEmpty(node), loose = isLoose(node, way, across)
     const side = (name: 'width' | 'height', size: Size) => {
       const Name = name === 'width' ? 'Width' : 'Height', lower = least[name], upper = most[name], [a, b] = name === 'width' ? [pad.left, pad.right] : [pad.top, pad.bottom]
       // In a stack that has no height to give away, what grows downwards takes what it holds.
@@ -181,7 +187,9 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     }
     side('width', width)
     side('height', height)
-    const at = holdsAt(node), aligned = at === '.center' || isBlank ? [] : [`alignment: ${at}`], part = [width.is === 'part' && way !== 'flex' && `width: ${partOf(width)}`, height.is === 'part' && `height: ${partOf(height)}`].filter(Boolean)
+    const at = holdsAt(node), aligned = at === '.center' || isBlank ? [] : [`alignment: ${at}`], beside = apart.left + apart.right, over = apart.top + apart.bottom
+    // What it keeps free around it is taken from the room before it takes its part.
+    const part = [width.is === 'part' && way !== 'flex' && `width: ${partOf(width, width.of * beside)}`, height.is === 'part' && `height: ${partOf(height, height.of * over)}`].filter(Boolean)
     return [...(fixed.length ? [`.frame(${[...fixed, ...aligned].join(', ')})`] : []), ...(open.length ? [`.frame(${[...open, ...aligned].join(', ')})`] : []), ...(part.length ? [`.part(${part.join(', ')})`] : [])]
   }
 
@@ -217,7 +225,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
       if (x) all.push(call('.grows', ['from: nil', sits && `across: ${sits}`]))
       else if (isFill(width)) all.push(call('.grows', [width.share !== 1 && number(width.share), ...(typeof from === 'object' ? [`part: ${fine(from.of)}`, from.and !== undefined && `and: ${number(from.and)}`] : [from === 'content' ? 'from: nil' : from + sideways !== 0 && `from: ${number(from + sideways)}`]), sits && `across: ${sits}`]))
       else if (width.is === 'fixed' && width.gives) all.push(call('.grows', ['0', `from: ${number(width.px)}`, sits && `across: ${sits}`]))
-      else if (width.is === 'part') all.push(call('.takes', [fine(width.of), width.and !== undefined && `and: ${number(width.and)}`, sits && `across: ${sits}`]))
+      else if (width.is === 'part') { const more = (width.and ?? 0) + sideways; all.push(call('.takes', [fine(width.of), more !== 0 && `and: ${number(more)}`, sits && `across: ${sits}`])) }
       else if (sits) all.push(`.sits(${sits})`)
     }
     return all

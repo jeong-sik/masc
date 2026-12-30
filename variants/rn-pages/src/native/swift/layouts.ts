@@ -226,15 +226,16 @@ extension View {
   func part(width: Share? = nil, height: Share? = nil) -> some View { Part(width: width, height: height) { frame(maxWidth: width == nil ? nil : .infinity, maxHeight: height == nil ? nil : .infinity) } }
 }
 
-/// Stands so far from the edges of what it is laid over, in points or in parts of a side. Between two edges it takes all of the room.
+/// Stands so far from the edges of what it is laid over, in points or in parts of a side. Between two edges it takes all of the room,
+/// or the part of the whole side that it is told.
 struct Pinned: Layout {
-  var top: Far?, right: Far?, bottom: Far?, left: Far?
+  var top: Far?, right: Far?, bottom: Far?, left: Far?, width: Share?, height: Share?
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions(by: .zero) }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     let up = top?(bounds.height), down = bottom?(bounds.height), before = left?(bounds.width), after = right?(bounds.width)
     for view in subviews {
       let room = CGSize(width: max(0, bounds.width - (before ?? 0) - (after ?? 0)), height: max(0, bounds.height - (up ?? 0) - (down ?? 0)))
-      let offered = ProposedViewSize(width: room.width, height: up != nil && down != nil ? room.height : nil), size = view.sizeThatFits(offered)
+      let offered = ProposedViewSize(width: width.flatMap { $0(bounds.width) } ?? room.width, height: height.flatMap { $0(bounds.height) } ?? (up != nil && down != nil ? room.height : nil)), size = view.sizeThatFits(offered)
       let x = before.map { bounds.minX + $0 } ?? after.map { bounds.maxX - $0 - size.width } ?? bounds.minX, y = up.map { bounds.minY + $0 } ?? down.map { bounds.maxY - $0 - size.height } ?? bounds.minY
       view.place(at: CGPoint(x: x, y: y), proposal: offered)
     }

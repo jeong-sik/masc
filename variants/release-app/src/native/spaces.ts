@@ -1,7 +1,7 @@
-// The room that Korean has between two words. Some fonts have a wider space for
-// it than for Latin, by a rule that asks for the language. A browser knows that
-// from the page. iOS asked for it only from 27 on, so a file that is made for a
-// phone has that room as its own.
+// The room between two words. Some fonts have a wider space for Korean than for
+// Latin, by a rule that asks for the language. A browser knows that from the
+// page. iOS asked for it only from 27 on, so a file that is made for a phone has
+// that room as its own.
 import { type Font, glyphOf } from '../sfnt.ts'
 
 const RULES = 'GSUB', LOCAL = 'locl', HANGUL = 'hang', KOREAN = 'KOR ', SINGLE = 1, EXTENDED = 7
@@ -38,10 +38,8 @@ function koreanFor({ bytes, tables }: Font, glyph: number): number {
   return glyph
 }
 
-/** The glyph of a space, and how wide Korean has it. None where that is as wide as it is by itself. */
-export function koreanSpace(font: Font): { readonly glyph: number; readonly width: number } | undefined {
-  const { bytes, tables } = font, widths = tables.get('hmtx'), hhea = tables.get('hhea'), glyph = glyphOf(font, ' ')
-  if (widths === undefined || hhea === undefined || !glyph) return undefined
-  const told = bytes.readUInt16BE(hhea + 34), widthOf = (one: number) => bytes.readUInt16BE(widths + 4 * Math.min(one, told - 1)), width = widthOf(koreanFor(font, glyph))
-  return glyph < told && width !== widthOf(glyph) ? { glyph, width } : undefined
+/** How wide it is, in em. */
+export function spaceOf(font: Font, isKorean: boolean): number | undefined {
+  const { bytes, tables } = font, glyph = glyphOf(font, ' '), told = bytes.readUInt16BE(tables.get('hhea')! + 34)
+  return glyph ? bytes.readUInt16BE(tables.get('hmtx')! + 4 * Math.min(isKorean ? koreanFor(font, glyph) : glyph, told - 1)) / bytes.readUInt16BE(tables.get('head')! + 18) : undefined
 }

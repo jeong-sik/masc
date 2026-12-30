@@ -2,7 +2,7 @@
 # The example pages as SwiftUI: written, compiled, drawn at three widths and held against Chromium.
 set -uo pipefail
 out="$1"; mkdir -p "$out" /tmp/pages; PAGES="${PAGES:-tasteful-pills tasteful-bakery plain-energy tasteful-incident tasteful-pricing tasteful-brand tasteful-energy plain-essay photos desk}"
-within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 "$it" 2>/dev/null && echo "-- stopped after ${most}s: $*" ) & local dog=$!; wait "$it"; local how=$?; kill "$dog" 2>/dev/null; return $how; }
+within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 "$it" 2>/dev/null && echo "$(date +%T) stopped after ${most}s: $*" >> "$out/steps.txt" ) > /dev/null 2>&1 & local dog=$!; wait "$it"; local how=$?; kill "$dog" 2>/dev/null; return $how; }
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }
 export -f within
 log "begins"

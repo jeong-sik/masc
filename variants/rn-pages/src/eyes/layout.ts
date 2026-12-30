@@ -48,7 +48,7 @@ export const PLAIN: Style = {
   'margin-top': '0px', 'margin-right': '0px', 'margin-bottom': '0px', 'margin-left': '0px', 'padding-top': '0px', 'padding-right': '0px', 'padding-bottom': '0px', 'padding-left': '0px',
   'flex-direction': 'row', 'flex-wrap': 'nowrap', 'flex-grow': '0', 'flex-shrink': '1', 'row-gap': 'normal', 'column-gap': 'normal',
   'justify-content': 'normal', 'align-items': 'normal', 'align-content': 'normal', 'justify-items': 'normal', 'align-self': 'auto', 'justify-self': 'auto', 'vertical-align': 'baseline', 'grid-template-columns': 'none', 'grid-template-rows': 'none',
-  'border-top-width': '0px', 'border-right-width': '0px', 'border-bottom-width': '0px', 'border-left-width': '0px',
+  'border-collapse': 'separate', 'border-top-width': '0px', 'border-right-width': '0px', 'border-bottom-width': '0px', 'border-left-width': '0px',
   'border-top-style': 'none', 'border-right-style': 'none', 'border-bottom-style': 'none', 'border-left-style': 'none',
   'border-top-color': '', 'border-right-color': '', 'border-bottom-color': '', 'border-left-color': '',
   'border-top-left-radius': '0px', 'border-top-right-radius': '0px', 'border-bottom-right-radius': '0px', 'border-bottom-left-radius': '0px',

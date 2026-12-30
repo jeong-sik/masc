@@ -5,9 +5,18 @@ type t
 
 type page
 
+val prepare_page :
+  store:Dated_jsonl.t -> keeper:string -> (Ids.Turn_ref.t * float) list -> unit -> page
+(** A reader for this exact selection. Repeated reads validate the day files
+    and process only appended rows while their cursors hold. An invalidated
+    cursor requires a new read of that file. No metric row text is kept. *)
+
 val read_page : store:Dated_jsonl.t -> keeper:string -> (Ids.Turn_ref.t * float) list -> page
-(** One reverse scan for all requested (turn, capture timestamp) pairs.
-    A settlement that predates a new preparation cannot answer for it. *)
+(** One read for all requested (turn, capture timestamp) pairs.
+    A settlement that predates a new preparation cannot answer for it.
+    Each lookup ends at its own row or the end of the requested day range.
+    Duplicate identity fields and conflicting preparation times for one
+    reference make that reading unreadable. *)
 
 val find : page -> Ids.Turn_ref.t -> t
 val page_cacheable : page -> bool

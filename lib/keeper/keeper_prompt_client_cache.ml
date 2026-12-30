@@ -164,91 +164,185 @@ let cacheable = function
   | Unreported | Unreadable | Unresolved _ | Incomplete_series | Measured _ -> true
 ;;
 
-module Turns = Map.Make (Int)
-
 type page = (string * int, t) Hashtbl.t
 
+let key_of_ref ref = Ids.Turn_ref.trace_id ref, Ids.Turn_ref.absolute_turn ref
+
 let find page ref =
-  let key = Ids.Turn_ref.trace_id ref, Ids.Turn_ref.absolute_turn ref in
-  Option.value (Hashtbl.find_opt page key) ~default:Unreported
+  Option.value (Hashtbl.find_opt page (key_of_ref ref)) ~default:Unreported
 ;;
 
 let page_cacheable page = Hashtbl.to_seq_values page |> Seq.for_all cacheable
 
-let read_page ~store ~keeper captures =
-  let now = Time_compat.now () in
-  let page = Hashtbl.create (List.length captures) in
-  let pending = Hashtbl.create 1 in
-  let since =
-    List.fold_left
-      (fun since (ref, at) ->
-         let trace = Ids.Turn_ref.trace_id ref and turn = Ids.Turn_ref.absolute_turn ref in
-         if not (Float.is_finite at) || at < 0. || at > now then (
-           Hashtbl.replace page (trace, turn) (if at > now then Retry_read else Unreadable);
-           since)
-         else (
-           let turns = Option.value (Hashtbl.find_opt pending trace) ~default:Turns.empty in
-           Hashtbl.replace pending trace (Turns.add turn at turns);
-           Float.min since at))
-      now captures
+module Target = Map.Make (struct
+    type t = string * int
+    let compare (a, i) (b, j) =
+      match String.compare a b with 0 -> Int.compare i j | order -> order
+  end)
+module Files = Map.Make (String)
+
+(* Only an exact requested identity can settle a turn. The day file
+   orders appends. A lower turn number says nothing about a missing row. *)
+let project ~fields ~wanted ~emit row =
+  let values key = Keeper_metric_usage.values key row in
+  let rec identify unique = function
+    | [] -> Some unique
+    | (key, expected) :: rest ->
+      (match values key with
+       | [ value ] when Yojson.Safe.equal value expected -> identify unique rest
+       | candidates when List.exists (Yojson.Safe.equal expected) candidates ->
+         identify false rest
+       | _ -> None)
   in
-  let gap = ref Unreported in
-  let record trace turn row =
-    match Hashtbl.find_opt pending trace with
-    | None -> ()
-    | Some turns ->
-      (* A Keeper runs one turn at a time. Only a turn row in this trace
-         closes gaps above it. Heartbeats can have older wall times. *)
-      let older, wanted, skipped = Turns.split turn turns in
-      Turns.iter (fun n _ -> Hashtbl.replace page (trace, n) !gap) skipped;
-      if Turns.is_empty older then Hashtbl.remove pending trace
-      else Hashtbl.replace pending trace older;
+  match identify true fields with
+  | None -> ()
+  | Some unique ->
+    match values "trace_id", values "keeper_turn_id" with
+    | [ `String trace ], [ `Int turn ] ->
+      let key = trace, turn in
       Option.iter
         (fun captured_at ->
-           let reading =
-             match Json_util.get_float row "ts_unix" with
-             | Some at when Float.is_finite at && at >= captured_at -> of_turn row
-             | Some at when Float.is_finite at -> Unreported
-             | Some _ | None -> Unreadable
+           let at_time at =
+             if not (Float.is_finite at) || at < 0. then Unreadable
+             else if at < captured_at then Unreported
+             else of_turn row
            in
-           Hashtbl.replace page (trace, turn) reading)
+           let reading =
+             match unique, values "ts_unix" with
+             | true, [ `Float at ] -> at_time at
+             | true, [ `Int at ] -> at_time (float_of_int at)
+             | _ -> Unreadable
+           in
+           emit key reading)
+        (Target.find_opt key wanted)
+    | [], _ | _, [] -> ()
+    | traces, turns ->
+      (* A conflicting identity must not select the first field or
+         expose an earlier success for one of its candidates. *)
+      Target.iter
+        (fun ((trace, turn) as key) _ ->
+           if List.mem (`String trace) traces && List.mem (`Int turn) turns
+           then emit key Unreadable)
         wanted
-  in
-  let select entry =
-    (match entry with
-     | Dated_jsonl.Malformed_json _ -> gap := Unreadable
-     | Dated_jsonl.Parsed row ->
-       match Keeper_metrics_record.kind_of_json row with
-       | Some Turn when Json_util.assoc_string_opt "name" row = Some keeper ->
-         (match Json_util.assoc_string_opt "trace_id" row,
-                Json_util.assoc_int_opt "keeper_turn_id" row with
-          | Some trace, Some turn -> record trace turn row
-          | None, _ | _, None -> ())
-       | Some (Turn | Heartbeat) | None -> ());
-    if Hashtbl.length pending = 0 then Some () else None
-  in
-  let rec visit = function
-    | [] -> ()
-    | path :: older ->
-      (match Dated_jsonl.find_latest_entry_in_file_result path select with
-       | Ok (Some ()) -> ()
-       | Ok None -> visit older
-       | Error _ -> gap := Retry_read)
-  in
-  if Hashtbl.length pending > 0 then (
-    match Dated_jsonl.range_day_file_paths_result store
-            ~since:(Jsonl_writer.day_key ~ts:since) ~until:(Jsonl_writer.day_key ~ts:now)
-    with
-    | Ok paths -> visit (List.rev paths)
-    | Error _ -> gap := Retry_read);
-  Hashtbl.iter
-    (fun trace turns -> Turns.iter (fun turn _ -> Hashtbl.replace page (trace, turn) !gap) turns)
-    pending;
-  page
 ;;
 
+(* A page reader belongs to one immutable selection of capture times.
+   Keep only that selection's results, never the full metrics rows. A
+   heartbeat or a late settlement extends each file's fold, and replacing
+   a file discards that file's previous answers. *)
+let read_file ~project path previous =
+  let empty = Target.empty, false in
+  let consume (rows, damaged) = function
+    | Dated_jsonl.Malformed_json _ -> rows, true
+    | Dated_jsonl.Parsed row ->
+      let next = ref rows in
+      project ~emit:(fun key reading -> next := Target.add key reading !next) row;
+      !next, damaged
+  in
+  let read cursor init =
+    Dated_jsonl.fold_selected_file_appended_entries_result path ~cursor ~init ~f:consume
+  in
+  let from_start () = read None empty in
+  match previous with
+  | None -> from_start ()
+  | Some (init, cursor) ->
+    match read (Some cursor) init with
+    | Ok Dated_jsonl.Cursor_invalidated -> from_start ()
+    | (Ok (Dated_jsonl.Appended _) | Error _) as result -> result
+;;
+
+let prepare_page ~store ~keeper captures =
+  let fields = ("name", `String keeper) :: Keeper_metrics_record.fields Turn in
+  let files = Atomic.make Files.empty in
+  fun () ->
+    let now = Time_compat.now () in
+    let page = Hashtbl.create (List.length captures) in
+    let wanted, since =
+      List.fold_left
+        (fun (wanted, since) (ref, at) ->
+           let key = key_of_ref ref in
+           let refuse reading =
+             Hashtbl.replace page key reading;
+             Target.remove key wanted, since
+           in
+           if Hashtbl.mem page key
+              || Option.exists (fun old -> not (Float.equal old at)) (Target.find_opt key wanted)
+           then refuse Unreadable
+           else if not (Float.is_finite at) || at < 0. then refuse Unreadable
+           else if at > now then refuse Retry_read
+           else Target.add key at wanted, Float.min since at)
+        (Target.empty, now) captures
+    in
+    let project = project ~fields ~wanted in
+    let previous = Atomic.get files in
+    let rec visit current damaged missing = function
+      | [] -> Ok (current, damaged, missing)
+      | _ when Target.is_empty missing -> Ok (current, damaged, missing)
+      | path :: older ->
+        match read_file ~project path (Files.find_opt path previous) with
+        | Error _ | Ok Dated_jsonl.Cursor_invalidated -> Error (current, missing)
+        | Ok (Dated_jsonl.Appended ((rows, bad), cursor)) ->
+          let missing = Target.fold (fun key reading acc ->
+            if Target.mem key acc then Hashtbl.replace page key reading;
+            Target.remove key acc) rows missing in
+          visit (Files.add path ((rows, bad), cursor) current) (damaged || bad) missing older
+    in
+    let fill missing reading =
+      Target.iter (fun key _ -> Hashtbl.replace page key reading) missing in
+    if not (Target.is_empty wanted) then (
+      match Dated_jsonl.range_day_file_paths_result store
+              ~since:(Jsonl_writer.day_key ~ts:since) ~until:(Jsonl_writer.day_key ~ts:now)
+      with
+      | Error _ -> fill wanted Retry_read
+      | Ok paths ->
+        let remember current =
+          (* Never keep a fold that omitted a then-future preparation. *)
+          if Target.cardinal wanted = List.length captures
+          then ignore (Atomic.compare_and_set files previous current)
+        in
+        match visit Files.empty false wanted (List.rev paths) with
+        | Error (current, missing) ->
+          remember current;
+          fill missing Retry_read
+        | Ok (current, damaged, missing) ->
+          remember current;
+          fill missing (if damaged then Unreadable else Unreported));
+    page
+;;
+
+let read_page ~store ~keeper captures = prepare_page ~store ~keeper captures ()
+;;
+
+(* A single detail normally has a recent settlement. Keep the short reverse
+   walk for it, stopping on the first exact match, with the same projection. *)
 let read ~store ~keeper ~turn_ref ~captured_at =
-  find (read_page ~store ~keeper [ turn_ref, captured_at ]) turn_ref
+  let now = Time_compat.now () in
+  if not (Float.is_finite captured_at) || captured_at < 0. then Unreadable
+  else if captured_at > now then Retry_read
+  else
+    let fields = ("name", `String keeper) :: Keeper_metrics_record.fields Turn in
+    let wanted = Target.singleton (key_of_ref turn_ref) captured_at in
+    let gap = ref Unreported in
+    let select = function
+      | Dated_jsonl.Malformed_json _ -> gap := Unreadable; None
+      | Dated_jsonl.Parsed row ->
+        let answer = ref None in
+        project ~fields ~wanted ~emit:(fun _ reading -> answer := Some reading) row;
+        !answer
+    in
+    let rec visit = function
+      | [] -> !gap
+      | path :: older ->
+        (match Dated_jsonl.find_latest_entry_in_file_result path select with
+         | Ok (Some reading) -> reading
+         | Ok None -> visit older
+         | Error _ -> Retry_read)
+    in
+    match Dated_jsonl.range_day_file_paths_result store
+            ~since:(Jsonl_writer.day_key ~ts:captured_at) ~until:(Jsonl_writer.day_key ~ts:now)
+    with
+    | Ok paths -> visit (List.rev paths)
+    | Error _ -> Retry_read
 ;;
 
 let to_json = function

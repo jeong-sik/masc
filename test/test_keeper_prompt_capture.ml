@@ -342,6 +342,7 @@ let test_captured_client_cache () =
     let open Yojson.Safe.Util in
     let previous_day = captured_at -. Masc_time_constants.day in
     append ~at:previous_day R.Turn_total (sample 50 (Some 40));
+    let older_path = latest_store_file store in
     Alcotest.(check string) "a prior day cannot supply a new preparation's reading"
       "unreported" (read () |> member "state" |> to_string);
     let check_unresolved reason =
@@ -362,6 +363,29 @@ let test_captured_client_cache () =
     append ~trace:"other-trace" R.Turn_total (sample 123 (Some 5));
     append ~name:"other-keeper" R.Turn_total (sample 124 (Some 6));
     append ~turn:8 R.Turn_total (sample 125 (Some 7));
+    (* The lower turn is appended later, so both the one-turn lookup
+       and the reverse page walk encounter it first. *)
+    append ~turn:6 R.Turn_total (sample 42 (Some 4));
+    let ref_for absolute_turn = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+    let page_for turns =
+      Client_cache.read_page ~store ~keeper (List.map (fun n -> ref_for n, captured_at) turns)
+    in
+    let result_for page n =
+      Client_cache.find page (ref_for n) |> Client_cache.to_json
+    in
+    let page = page_for [9;8;7;6] in
+    List.iter (fun (n, expected) ->
+      Alcotest.(check int) "a late lower turn does not hide a different settlement"
+        expected (result_for page n |> member "cache_read_input_tokens" |> to_int))
+      [6,4;7,75;8,7];
+    Alcotest.(check string) "a genuinely missing turn has no reading"
+      "unreported" (result_for page 9 |> member "state" |> to_string);
+    let different_times = [turn_ref,captured_at; turn_ref,captured_at -. 1.] in
+    List.iter (fun lookups ->
+      let conflicting = Client_cache.read_page ~store ~keeper lookups in
+      Alcotest.(check string) "one turn reference cannot identify two preparations"
+        "unreadable" (result_for conflicting 7 |> member "state" |> to_string))
+      [different_times; List.rev different_times];
     Dated_jsonl.append_at store ~ts:captured_at (`Assoc (Metrics.fields Heartbeat));
     let reading = read () in
     Alcotest.(check string) "the reading names its scope"
@@ -405,6 +429,21 @@ let test_captured_client_cache () =
       ; [projection ~extra:["cache_read_tokens", `Int 30] "trusted" 30]
       ; [projected; projected]; [projected; "usage_resolution", `Null]
       ; [projected; "cache_window", `Null; "cache_window", `Null] ];
+    List.iter (fun field ->
+      append ~extras:[projected] R.Turn_total settled;
+      append ~extras:[projected; field] R.Turn_total settled;
+      Alcotest.(check string) "ambiguous identity cannot expose either a new or older reading"
+        "unreadable" (read () |> member "state" |> to_string))
+      [ "schema", `String "other"; "record_kind", `String "heartbeat";
+        "name", `String "other-keeper"; "trace_id", `String "other-trace";
+        "keeper_turn_id", `Int 8; "ts_unix", `Float captured_at ];
+    append ~extras:[projected; "keeper_turn_id", `Int 8] R.Turn_total settled;
+    let page = page_for [6;7;8] in
+    List.iter (fun n ->
+      Alcotest.(check string) "a contradictory key cannot identify either turn" "unreadable"
+        (result_for page n |> member "state" |> to_string)) [7;8];
+    Alcotest.(check int) "no other turn is affected by those keys" 4
+      (result_for page 6 |> member "cache_read_input_tokens" |> to_int);
     append R.Per_request (sample 50 (Some 48));
     Alcotest.(check string) "a request cannot stand in for the client total"
       "unreported" (read () |> member "state" |> to_string);
@@ -430,7 +469,59 @@ let test_captured_client_cache () =
       true (Client_cache.cacheable damaged);
     append ~cursor basis total;
     Alcotest.(check int) "a later valid row restores the same turn's measurement"
-      75 (read () |> member "cache_read_input_tokens" |> to_int))
+      75 (read () |> member "cache_read_input_tokens" |> to_int);
+    let path = latest_store_file store in
+    let replace text =
+      match Fs_compat.save_file_atomic path text with
+      | Ok () -> ()
+      | Error detail -> Alcotest.fail detail
+    in
+    let refresh = Client_cache.prepare_page ~store ~keeper
+        [turn_ref,captured_at; ref_for 6,captured_at] in
+    let current n = result_for (refresh ()) n in
+    let count n = current n |> member "cache_read_input_tokens" |> to_int in
+    replace "";
+    append R.Turn_total (sample 32 (Some 17));
+    Alcotest.(check int) "cold page reads a settlement" 17 (count 7);
+    let opened = ref false in
+    let repeated = Dated_jsonl.For_testing.with_before_file_open ~path
+        ~before_open:(fun () -> opened := true) (fun () -> count 7) in
+    Alcotest.(check int) "the same selection still has the settlement" 17 repeated;
+    Alcotest.(check bool) "an unchanged metrics file was not reopened" false !opened;
+    append ~turn:6 R.Turn_total (sample 22 (Some 8));
+    Alcotest.(check int) "a late append fills the missing turn" 8 (count 6);
+    Alcotest.(check int) "other settled rows survive the append" 17 (count 7);
+    append R.Turn_total (sample 32 (Some 12));
+    Alcotest.(check int) "newest occurrence of the same key" 12 (count 7);
+    replace "";
+    append ~turn:6 R.Turn_total (sample 25 (Some 0));
+    Alcotest.(check int) "replacement resets the old file and preserves zero" 0 (count 6);
+    Alcotest.(check string) "a removed row is no longer reported" "unreported"
+      (current 7 |> member "state" |> to_string);
+    replace "{pending";
+    Alcotest.(check bool) "a partial write must not publish a new cursor" false
+      (Client_cache.page_cacheable (refresh ()));
+    replace "";
+    append R.Turn_total (sample 19 (Some 7));
+    Alcotest.(check int) "recovery after a failed refresh" 7 (count 7);
+    Fs_compat.save_file_atomic older_path "{pending" |> Result.get_ok;
+    let refresh_with_older = Client_cache.prepare_page ~store ~keeper
+        [turn_ref,captured_at; ref_for 6,previous_day] in
+    let check_refresh () =
+      let page = refresh_with_older () in
+      Alcotest.(check int) "latest file still answers the settled turn" 7
+        (result_for page 7 |> member "cache_read_input_tokens" |> to_int);
+      Alcotest.(check string) "the missing turn has no measurement" "unreadable"
+        (result_for page 6 |> member "state" |> to_string);
+      Alcotest.(check bool) "the page with the missing turn remains retryable" false
+        (Client_cache.page_cacheable page)
+    in
+    check_refresh ();
+    opened := false;
+    Dated_jsonl.For_testing.with_before_file_open ~path
+      ~before_open:(fun () -> opened := true) check_refresh;
+    Alcotest.(check bool) "older read failure does not reopen the latest file"
+      false !opened)
 ;;
 
 let test_timeline_cache_windows () =

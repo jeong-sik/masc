@@ -36,7 +36,7 @@ let turn_cache_key ~config ~keeper ~turn_ref =
    is the same one, of the same size and times. *)
 let provider_input_manifest_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_captures_index_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
-let prompt_index_usage_cache = Read_cache.create ~max_entries:64 ~ttl_s:30.0
+let prompt_index_readers = Read_cache.create ~max_entries:64 ~ttl_s:30.0
 let prompt_capture_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_client_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
 let prompt_diff_cache = Read_cache.create ~max_entries:64 ~ttl_s:60.0
@@ -164,13 +164,13 @@ let read_prompt_index ~config ~keeper ~limit =
     String.concat "\000"
       (List.map (fun (turn, at) -> Printf.sprintf "%s@%h" (Ids.Turn_ref.to_string turn) at) captures)
   in
-  let+ readings =
-    Read_cache.read prompt_index_usage_cache ~key
-      ~stamp:(fun () ->
-        Option.map (fun latest -> latest ^ "\000" ^ version) (latest_store_file_stamp metrics))
-      ~settled:Usage.page_cacheable
-      (fun () -> Ok (Usage.read_page ~store:metrics ~keeper captures))
+  (* Cache the reader for the selected preparations. It validates every
+     metrics file it reads, including earlier days, on every request. *)
+  let+ read_usage =
+    Read_cache.read prompt_index_readers ~key ~stamp:(fun () -> Some version)
+      (fun () -> Ok (Usage.prepare_page ~store:metrics ~keeper captures))
   in
+  let readings = read_usage () in
   Capture.index_page_to_json ~cache_field:(fun ref -> Usage.response_field (Usage.find readings ref)) page
 ;;
 

@@ -783,6 +783,12 @@ classifications and missing join targets. New groups take stable IDs from
 their founding source identities. Later changes in support preserve the ID.
 Existing IDs and older single-source conflict entries remain readable.
 
+Before saving, the locked ledger resolves each decision against the result
+of the whole batch. Creation and membership records therefore name the same
+persisted group and report its final corroboration stage even when the last
+join changed that stage. A missing destination fails the update. The server
+uses these results after the save to commit the separate activity log.
+
 For a World promotion to join a ledger claim, every source ID supplied by
 the proposing Keeper must belong to that one claim. An earlier World fact
 can transfer its supporters only when the same condition holds for every

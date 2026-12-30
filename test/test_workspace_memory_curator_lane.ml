@@ -2357,6 +2357,19 @@ let test_startup_recovery_and_partial_member_survival () =
       check (option int) "claim has 2 supporting keepers" (Some 2)
         (Option.map (fun (p : Ledger.claim_provenance) -> p.support_count)
            (Ledger.claim_provenance ledger ~claim_id));
+      let logged = List.map (fun (entry : Log_store.change_entry) ->
+        let open Yojson.Safe.Util in
+        let source = member "fact" entry.payload |> Ledger.fact_ref_of_json |> get in
+        check bool "the logged source belongs to the saved claim" true
+          (Ledger.disposition ledger source = Some (Ledger.Claim_member claim_id));
+        check string "the event points to the same claim" ("claim:" ^ claim_id) entry.fact_id;
+        check string "the payload has the persisted ID" claim_id (member "claim_id" entry.payload |> to_string);
+        check string "both assignments carry the stage after joining"
+          (Ledger.corroboration_stage_to_string Ledger.Consolidated)
+          (member "stage" entry.payload |> to_string);
+        member "kind" entry.payload |> to_string) log_report.committed_changes in
+      check (list string) "the creator and the join share the final group"
+        ["claim_created"; "claim_joined"] logged;
       (* Drop reviewer's fact -> partial member survival *)
       let checkpoint =
         match Curator.For_testing.await_idle ~base_path () with

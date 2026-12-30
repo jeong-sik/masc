@@ -523,7 +523,7 @@ let save ~base_path t =
            attempted_write := true;
            save_unlocked ~base_path t)))
 
-let update ~base_path f =
+let update_with_result ~base_path f =
   io (fun () ->
     let* () = require_base ~base_path in
     Fs_compat.mkdir_p (directory ~base_path);
@@ -535,15 +535,19 @@ let update ~base_path f =
       (fun () ->
          File_lock_eio.with_lock (path ~base_path) (fun () ->
            let* current = load_unlocked ~base_path in
-           let* next = f current in
+           let* next, result = f current in
            let ledger_path = path ~base_path in
            if Sys.file_exists ledger_path && String.equal (sha256 current) (sha256 next) then
-             Ok next
+             Ok (next, result)
            else begin
              attempted_write := true;
              let* () = save_unlocked ~base_path next in
-             Ok next
+             Ok (next, result)
            end)))
+
+let update ~base_path f =
+  update_with_result ~base_path (fun current -> let+ next = f current in next, ())
+  |> Result.map fst
 
 type read_source = World_database | Curator_ledger
 
@@ -1032,3 +1036,53 @@ let apply_plan t plan =
 let apply t ~selected rows =
   let* plan = prepare ~selected rows in
   apply_plan t plan
+
+type applied_assignment =
+  | Claim_created of fact_ref * claim_provenance
+  | Claim_joined of fact_ref * claim_provenance
+  | Conflict_created of { fact : fact_ref; conflict_id : string; description : string }
+  | Conflict_joined of { fact : fact_ref; conflict_id : string }
+  | Fact_excluded of { fact : fact_ref; reason : string }
+
+(* Resolve the whole group before reporting anyone's corroboration stage.
+   A join can change the stage of its creator in this same plan. *)
+let apply_plan_locked ~base_path plan =
+  update_with_result ~base_path (fun current ->
+    let* ledger = apply_plan current plan |> Result.map_error apply_error_to_string in
+    let provenance = lazy (claim_provenance_table ledger) in
+    let recorded ({ fact; decision } : assignment) =
+      let membership = disposition ledger fact in
+      let missing = Error "assignment lacks a matching ledger destination" in
+      let claim () =
+        match membership with
+        | Some (Claim_member id) ->
+          String_map.find_opt id (Lazy.force provenance)
+          |> Option.to_result ~none:"assigned claim lacks provenance"
+        | Some (Conflict_member _ | Excluded _) | None -> missing
+      in
+      let conflict () =
+        match membership with
+        | Some (Conflict_member id) ->
+          let+ description =
+            conflict_description ledger id
+            |> Option.to_result ~none:"assigned conflict lacks a description"
+          in
+          id, description
+        | Some (Claim_member _ | Excluded _) | None -> missing
+      in
+      match decision with
+      | Create_claim _ -> let+ entry = claim () in Claim_created (fact, entry)
+      | Join_claim _ | Join_new_claim _ -> let+ entry = claim () in Claim_joined (fact, entry)
+      | Create_conflict _ ->
+        let+ conflict_id, description = conflict () in
+        Conflict_created { fact; conflict_id; description }
+      | Join_conflict _ | Join_new_conflict _ ->
+        let+ conflict_id, _ = conflict () in
+        Conflict_joined { fact; conflict_id }
+      | Exclude _ ->
+        (match membership with
+         | Some (Excluded reason) -> Ok (Fact_excluded { fact; reason })
+         | Some (Claim_member _ | Conflict_member _) | None -> missing)
+    in
+    let+ changes = Masc_result_list.map recorded plan.ordered in
+    ledger, changes)

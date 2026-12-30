@@ -203,7 +203,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
 
   const handleAdded = async ({ name, id }: RegisteredRepository) => {
     const startEpoch = currentSessionEpoch()
-    const revision = selectionRevision.current
+    const revision = ++selectionRevision.current
     pushShellToast(`저장소 '${name}' 등록 완료.`, 'success')
     setShowAddForm(false)
     void loadPulls('manual')
@@ -253,6 +253,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     } catch (error) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (isRepositoryRefusal(error)) {
+        if (error.status === 404 || error.status === 409) void loadRepos('manual')
         pushShellToast(`저장소 등록 해제 실패 · ${error.status} · ${error.detail ?? error.message}`, 'error')
         return
       }

@@ -399,7 +399,7 @@ describe('settings: Git repositories', () => {
     buttonNamed('beta')!.click()
     await settled()
     buttonNamed('등록 해제')!.click()
-    await vi.waitFor(() => expect(buttonNamed('해제 확인')).not.toBeNull())
+    await vi.waitFor(() => expect(buttonNamed('해제 확인')).toBeDefined())
     buttonNamed('해제 확인')!.click()
     await vi.waitFor(() => {
       expect(toasts().some(toast => toast.includes('404 · repository missing'))).toBe(true)
@@ -428,6 +428,53 @@ describe('settings: Git repositories', () => {
     id: 'gamma', name: 'gamma', url: '/srv/gamma', resolved_local_path: '/work/gamma',
     default_branch: 'release', auto_sync: true, sync_interval: 60, status: 'active',
   }
+
+  it('keeps the row selected by the operator while the registration read is pending', async () => {
+    let registered = false
+    let finish: (() => void) | undefined
+    stubServer((url, method) => {
+      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
+        registered = true
+        return jsonResponse(registeredGamma)
+      }
+      if (registered && isReposQuery(url, method)) {
+        return new Promise<Response>(resolve => {
+          finish = () => resolve(jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('gamma')])))
+        })
+      }
+      return undefined
+    })
+    await registerGamma()
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    buttonNamed('beta')!.click()
+    await vi.waitFor(() => expect(shownRepo()).toBe('beta'))
+    await act(async () => finish!())
+    await vi.waitFor(() => expect(repoLine('gamma')).toBeDefined())
+    expect(shownRepo()).toBe('beta')
+  })
+
+  it('rereads the list without claiming another repository was removed', async () => {
+    let reads = 0
+    const seen = stubServer((url, method) => {
+      if (isReposQuery(url, method)) reads++
+      if (method === 'DELETE') return jsonResponse({ id: 'other', removed: true })
+      return undefined
+    })
+    mount()
+    await settled()
+    buttonNamed('beta')!.click()
+    await settled()
+    const before = reads
+    buttonNamed('등록 해제')!.click()
+    await vi.waitFor(() => expect(buttonNamed('해제 확인')).toBeDefined())
+    buttonNamed('해제 확인')!.click()
+    await vi.waitFor(() => {
+      expect(toasts().some(t => t.includes('결과를 확인하지 못했습니다'))).toBe(true)
+      expect(reads).toBeGreaterThan(before)
+    })
+    expect(seen.filter(s => s.startsWith('DELETE '))).toHaveLength(1)
+    expect(shownRepo()).toBe('beta')
+  })
 
   it('keeps an unconfirmed draft, rereads and never replays the write', async () => {
     let reads = 0

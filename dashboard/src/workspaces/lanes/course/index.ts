@@ -8,6 +8,7 @@ import { modules, recipes, type Part, type Recipe } from '../recipes/catalog'
 import { empty } from '../recipes/filters'
 import { Guide } from '../recipes/guide'
 import { activity } from './activity'
+import { Comparison } from './comparison'
 import { PatchDiagram } from './diagram'
 import { Exercise } from './exercise'
 import { Laboratory } from './laboratory'
@@ -36,13 +37,23 @@ function Lesson({ recipe, complete, solved }: {
   const page = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set())
   const [none, setNone] = useState(false)
-  const [checked, setChecked] = useState(false)
+  const [stage, setStage] = useState<'predict' | 'result' | 'compare'>('predict')
   const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
-  const jump = (part: 'question' | 'lab') => {
+  const jump = (part: 'question' | 'lab' | 'compare' | 'result') => {
     const target = page.current?.querySelector<HTMLElement>(`[data-part="${part}"]`)
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ block: 'start' })
   }
+  const compare = () => {
+    if (stage === 'compare') jump('compare')
+    else setStage('compare')
+  }
+  const previousStage = useRef(stage)
+  useLayoutEffect(() => {
+    if (stage === 'compare') jump('compare')
+    else if (stage === 'result' && previousStage.current === 'compare') jump('result')
+    previousStage.current = stage
+  }, [stage])
   const task = useMemo(() => activity(recipe), [recipe])
   const index = lessons.findIndex(item => item.id === recipe.id)
   const next = index < 0 ? undefined : lessons[index + 1]
@@ -55,12 +66,12 @@ function Lesson({ recipe, complete, solved }: {
       return nextSet
     })
     setNone(false)
-    setChecked(false)
+    setStage('predict')
   }
   const toggleNone = () => {
     setSelected(new Set())
     setNone((prev) => !prev)
-    setChecked(false)
+    setStage('predict')
   }
   return html`
     <div className="pc-stack" data-testid="course-lesson" ref=${page}>
@@ -74,14 +85,16 @@ function Lesson({ recipe, complete, solved }: {
           <button className="pb-btn" type="button" onClick=${() => jump('lab')}>배선 실습 ↓</button>
         </div>
       </header>
-      <${PatchDiagram}
+      ${stage === 'compare' ? html`
+        <${Comparison} task=${task} back=${() => setStage('result')} />
+      ` : html`<${PatchDiagram}
         task=${task}
         selected=${selected}
-        checked=${checked}
+        checked=${stage === 'result'}
         hoveredCableId=${hoveredCableId}
         onToggleCable=${toggleCable}
         onHoverCable=${setHoveredCableId}
-      />
+      />`}
       <div className="pc-columns">
         <section className="pc-box">
           <h3>${task.lesson ? recipe.title : '업무 순서'}</h3>
@@ -91,12 +104,13 @@ function Lesson({ recipe, complete, solved }: {
           task=${task}
           selected=${selected}
           none=${none}
-          checked=${checked}
+          checked=${stage !== 'predict'}
           hoveredCableId=${hoveredCableId}
           onToggleCable=${toggleCable}
           onToggleNone=${toggleNone}
           onHoverCable=${setHoveredCableId}
-          onCheckedChange=${setChecked}
+          onCheckedChange=${(checked: boolean) => setStage(checked ? 'result' : 'predict')}
+          compare=${compare}
           complete=${complete}
         />
       </div>

@@ -16,10 +16,11 @@ import {
   type PatchbayMemberStatus,
 } from '../../../patchbay/patchbay-model'
 import { kindLabel } from '../patchbay-hidden-modules'
-import { events, type Signal } from '../recipes/catalog'
+import { events } from '../recipes/catalog'
 import type { Availability } from '../recipes/example-paths'
 import type { Ports } from '../recipes/ports'
 import type { Activity } from './activity'
+import { signalLabel } from './trace'
 
 export type WireVerdict = Activity['rows'][number]['state']
 
@@ -154,13 +155,6 @@ function gateConditionLabel(gate: Gate, ports: Ports): string {
   }
 }
 
-function incomingSignalLabel(from: string, signal: Signal, ports: Ports): string {
-  const label = shortJackLabel(from, ports.names)
-  return signal === 'reviews' || signal === 'output' || signal === 'acted'
-    ? `${events[signal]} · ${label}`
-    : label
-}
-
 function sourceSocketText(jack: string, ports: Ports): { readonly label: string; readonly code: string | null } {
   const parsed = parseOutJack(jack)
   if (!parsed) return { label: shortJackLabel(jack, ports.names), code: null }
@@ -229,16 +223,10 @@ function switchBranchLabel(branch: string): string {
   return portLabelOn('utility', `branch:${branch}`)
 }
 
-function aggregateSwitchVerdict(wires: readonly DiagramWire[]): WireVerdict {
-  if (wires.some((wire) => wire.verdict === 'open')) return 'open'
-  if (wires.some((wire) => wire.verdict === 'dynamic')) return 'dynamic'
-  if (wires.some((wire) => wire.verdict === 'closed')) return 'closed'
-  if (wires.some((wire) => wire.verdict === 'outside')) return 'outside'
-  return 'other'
-}
-
 export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramModel {
   const split = task.built.verdictSplit
+  const roster = (id: string): Availability =>
+    task.availability === 'unknown' && !task.idleGroups.has(id) ? 'current' : task.availability
   const utilities = new Map(task.built.patch.utilities.map((u) => [u.id, u]))
   const splitInputScope = split ? parseFilterExpr(split.input.whenFilter) : null
   const splitScopeLabel = splitInputScope?.kind === 'goal' ? `목표 ${splitInputScope.value}` : null
@@ -329,19 +317,19 @@ export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramM
 
   const sources: DiagramSourceCard[] = [...sourceBuckets.entries()].map(([key, { owner, jacks }]) => ({
     key,
-    ...sourceCardMeta(owner, ports, task.availability),
+    ...sourceCardMeta(owner, ports, owner.kind === 'group' ? roster(owner.id) : 'current'),
     sockets: jacks.map((jack) => {
       const text = sourceSocketText(jack, ports)
       return {
         jack,
         label: text.label,
         code: text.code,
-        incoming: jack === task.from,
+        incoming: task.incoming.has(jack),
       }
     }),
   }))
 
-  const switchNode: DiagramSwitchNode | null = split && switchWires.length > 0
+  const switchNode: DiagramSwitchNode | null = split && task.switchInput && switchWires.length > 0
     ? {
         utilityId: split.id,
         address: moduleAddrKey({ kind: 'utility', id: split.id }),
@@ -349,7 +337,7 @@ export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramM
         inputCableId: split.input.id,
         fromJack: split.input.fromJack,
         scopeLabel: splitScopeLabel,
-        inputVerdict: aggregateSwitchVerdict(switchWires),
+        inputVerdict: task.switchInput.state,
         branches: switchWires.map((wire) => ({
           branch: wire.viaSwitch!.branch,
           jack: wire.fromJack,
@@ -409,7 +397,7 @@ export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramM
       roleSummary,
       deliveryLabel: entry.deliveryLabel,
       wakeLabel: entry.wakeLabel,
-      members: isGroup ? effectiveMembers(entry.parsed.id, ports, task.availability) : [],
+      members: isGroup ? effectiveMembers(entry.parsed.id, ports, roster(entry.parsed.id)) : [],
       sockets: [...entry.sockets.entries()].map(([jack, sock]) => ({
         jack,
         portLabel: sock.portLabel,
@@ -421,8 +409,9 @@ export function buildLessonDiagram(task: Activity, ports: Ports): LessonDiagramM
   return {
     patchId: task.built.patch.id,
     patchTitle: task.recipe.title,
-    incomingLabel: incomingSignalLabel(task.from, task.signal, ports),
-    incomingGoalLabel: task.linked ? (task.goal ? `목표 · ${task.goal}` : '목표 연결 없음') : null,
+    incomingLabel: signalLabel(task, ports),
+    incomingGoalLabel: !task.linked ? null : task.goal === null ? '목표 연결 미확인'
+      : task.goal ? `목표 · ${task.goal}` : '목표 연결 없음',
     incomingGoalMissing: task.linked && !task.goal,
     allBusy: task.availability === 'busy',
     hasGroupTarget: targets.some((target) => target.kind === 'group'),

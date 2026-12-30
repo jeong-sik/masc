@@ -6,9 +6,9 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { activity, grade, ports as coursePorts } from '../../src/workspaces/lanes/course/activity'
+import { traceEvent } from '../../src/workspaces/lanes/course/trace'
 import { exampleOutput, recipePorts } from '../../src/workspaces/lanes/patchbay-recipes.test-fixture'
 import { events, recipes, type Recipe, type Signal } from '../../src/workspaces/lanes/recipes/catalog'
-import { examplePaths } from '../../src/workspaces/lanes/recipes/example-paths'
 import { canSplit, compose, newRoute, scopedSignals, type Route } from '../../src/workspaces/lanes/recipes/wiring'
 
 const suggested = new Set(recipes.flatMap(r => r.wires.map(([signal]) => signal)))
@@ -101,7 +101,8 @@ const cases = [...recipes, ...(remaining.length ? [custom] : [])].map(scenario)
 const course = recipes.map(recipe => {
   const task = activity(recipe)
   if (!task.ok) throw new Error(recipe.id + ' · ' + task.reason)
-  const sources = [...new Set(task.selections.routes.map(row => row.source))]
+  const sources = [...task.events.keys()]
+  assert.ok(sources.includes(task.from), 'Missing original exercise event: ' + recipe.id)
   const input = { id: task.built.patch.id, toml: task.built.patch.toml, sources,
     course: { idle: task.availability !== 'busy' } }
   return { task, input }
@@ -152,20 +153,32 @@ const exercises = [...course, ...comparisons].map(({ task, input }, i) => {
   for (const row of trials) {
     const where = [input.id, roster, row.from].join(' · ')
     assert.deepEqual(row.disabled, [], where + ' · disabled')
-    const paths = examplePaths(task.built, coursePorts, row.from)
-    const decide = paths.decide(roster, new Map())
-    const cables = paths.input.filter(c => c.id !== task.built.verdictSplit?.input.id)
-    const compare = (goal: string, effects: Decision[]) => {
-      const expected = cables.flatMap(c => {
-        const state = decide(c, goal)
-        if (state === 'outside') return []
-        return [c.id + '/' + (state === 'open' ? 'wake' : state === 'dynamic' ? 'unread' : 'closed')]
+    const signal = task.events.get(row.from)!
+    const compare = (goal: string | null, effects: Decision[]) => {
+      const { rows, switchInput } = traceEvent(task.built, coursePorts, signal, goal, roster)
+      const walkthrough = switchInput ? [switchInput, ...rows] : rows
+      const expected = walkthrough.flatMap(({ cable, state }) => {
+        const id = cable.id + '/'
+        switch (state) {
+          case 'open': return [id + (cable === switchInput?.cable ? 'forward' : 'wake')]
+          case 'dynamic': return [id + 'unread']
+          case 'links-unread': return [id + 'links_unread']
+          case 'closed': return [id + 'closed']
+          case 'upstream':
+          case 'outside':
+          case 'other': return []
+        }
       })
-      const actual = effects.filter(d => d.kind !== 'forward').flatMap(d => d.cables.map(id => id + '/' + d.kind))
+      const actual = effects.flatMap(d => d.cables.map(id => id + '/' + d.kind))
       assert.deepEqual(actual.sort(), expected.sort(), where + ' · goal=' + goal)
     }
     compare(task.selections.scope, row.enabled)
-    if (row.withoutGoal) compare('', row.withoutGoal)
+    if (scopedSignals.has(signal.signal)) {
+      assert.ok(row.withoutGoal && row.otherGoal && row.unreadGoal, where + ' · missing Goal controls')
+      compare('', row.withoutGoal)
+      compare('elsewhere', row.otherGoal)
+      compare(null, row.unreadGoal)
+    }
   }
   if (i < course.length) {
     const event = trials.find(row => row.from === task.from)!
@@ -196,6 +209,8 @@ const summary = {
   additionalDecisions: count([...additional.flatMap(row => row.trials), ...groupChecks]),
   courseQuestions: course.length, courseRostersCompared: comparisons.length,
   courseEvents: exercises.reduce((n, row) => n + row.trials.length, 0),
+  courseComparisons: exercises.reduce((n, row) => n + row.trials.reduce((total, trial) =>
+    total + [trial.enabled, trial.withoutGoal, trial.otherGoal, trial.unreadGoal].filter(Array.isArray).length, 0), 0),
 }
 if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify({ summary, results, additional, groupChecks, exercises }, null, 2) + '\n')
 console.log('Patchbay · Dashboard → TOML → OCaml', summary)

@@ -14,6 +14,7 @@ import {
 
 export interface PatchDiagramProps {
   readonly task: Activity
+  readonly selectionNote?: string
   readonly selected: ReadonlySet<string>
   readonly checked: boolean
   readonly hoveredCableId: string | null
@@ -40,12 +41,14 @@ const MEMBER_STATUS_LABEL: Readonly<Record<PatchbayMemberStatus, string>> = {
   STOPPED: '중지',
 }
 
-const VERDICT_META: Readonly<Record<WireVerdict, { readonly mark: string; readonly label: string }>> = {
+export const verdictMeta: Readonly<Record<WireVerdict, { readonly mark: string; readonly label: string }>> = {
   open: { mark: '✓', label: '열림' },
   closed: { mark: '×', label: '닫힘' },
   dynamic: { mark: '?', label: '보류' },
+  'links-unread': { mark: '?', label: '목표 미확인' },
   outside: { mark: '⊘', label: '목표 제외' },
   other: { mark: '—', label: '다른 신호' },
+  upstream: { mark: '↥', label: '입구에서 멈춤' },
 }
 
 function fmt(value: number): string {
@@ -128,7 +131,7 @@ function useBoardGeometry(stage: HTMLDivElement | null, active: boolean, signatu
 }
 
 function MemberRoster({ members }: { readonly members: readonly DiagramMember[] }) {
-  if (members.length === 0) return null
+  if (members.length === 0) return html`<small className="pb-recipe-warn">명단 확인 불가</small>`
   return html`
     <div className="pc-member-list" aria-label="그룹 구성원 상태">
       ${members.map((member) => {
@@ -161,7 +164,7 @@ function WireStateTag({ wire, selected, checked }: {
   readonly checked: boolean
 }) {
   if (checked) {
-    const meta = VERDICT_META[wire.verdict]
+    const meta = verdictMeta[wire.verdict]
     return html`
       <span className="pc-verdict-tag" data-verdict=${wire.verdict}>
         <span aria-hidden="true">${meta.mark}</span> ${meta.label}
@@ -176,7 +179,7 @@ function wireAriaLabel(wire: DiagramWire, selected: boolean, checked: boolean): 
   const base = wire.viaSwitch
     ? `판정 분기 배선 ${wire.index}: ${wire.viaSwitch.branchLabel} → ${wire.role}`
     : `배선 ${wire.index}: ${wire.sourceLabel} → ${wire.role} (${wire.conditionSummary})`
-  if (checked) return `${base}, 결과 ${VERDICT_META[wire.verdict].label}`
+  if (checked) return `${base}, 결과 ${verdictMeta[wire.verdict].label}`
   return selected ? `${base}, 선택함` : base
 }
 
@@ -295,8 +298,9 @@ function TargetCard({ card, activeCableIds, selectedCableIds, checked, openCable
   `
 }
 
-function SwitchCard({ node, selected, checked, hoveredCableId, onToggleCable, onHoverCable }: {
+function SwitchCard({ node, selected, selectionNote, checked, hoveredCableId, onToggleCable, onHoverCable }: {
   readonly node: DiagramSwitchNode
+  readonly selectionNote?: string
   readonly selected: ReadonlySet<string>
   readonly checked: boolean
   readonly hoveredCableId: string | null
@@ -304,7 +308,7 @@ function SwitchCard({ node, selected, checked, hoveredCableId, onToggleCable, on
   readonly onHoverCable: (cableId: string | null) => void
 }) {
   const anySelected = !checked && node.branches.some((b) => selected.has(b.wire.cableId))
-  const anyHighlighted = node.branches.some((b) => hoveredCableId === b.wire.cableId)
+  const anyHighlighted = hoveredCableId === node.inputCableId || node.branches.some((b) => hoveredCableId === b.wire.cableId)
   return html`
     <div
       className="pc-switch-card"
@@ -322,6 +326,9 @@ function SwitchCard({ node, selected, checked, hoveredCableId, onToggleCable, on
         <span className="pc-card-kicker">제어 · Switch</span>
         <strong className="pc-card-title">${node.title}</strong>
         ${node.scopeLabel && html`<span className="pc-badge" data-badge-kind="scope">입구 · ${node.scopeLabel}</span>`}
+        ${checked && html`<span className="pc-verdict-tag" data-verdict=${node.inputVerdict}>
+          입구 ${verdictMeta[node.inputVerdict].label}
+        </span>`}
       </div>
       <div className="pc-switch-branches">
         ${node.branches.map((branch) => {
@@ -354,6 +361,7 @@ function SwitchCard({ node, selected, checked, hoveredCableId, onToggleCable, on
               <span className="pc-wire-badges">
                 <span className="pc-badge" data-badge-kind="branch">${branch.ruleLabel}</span>
               </span>
+              ${isSelected && selectionNote && html`<small>${selectionNote}</small>`}
               <span
                 className="pc-port-pin pc-port-pin--out"
                 data-pc-anchor=${`branch-out:${branch.jack}`}
@@ -380,6 +388,7 @@ interface SvgSegment {
 
 export function PatchDiagram({
   task,
+  selectionNote,
   selected,
   checked,
   hoveredCableId,
@@ -390,10 +399,7 @@ export function PatchDiagram({
   const [rootEl, setRootEl] = useState<HTMLElement | null>(null)
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrowContainer(rootEl)
-  const signature = useMemo(
-    () => `${model.patchId}:${model.wires.map((w) => w.cableId).join(',')}:${checked}:${selected.size}`,
-    [model, checked, selected.size],
-  )
+  const signature = JSON.stringify([model.patchId, task.from, task.goal, task.availability, checked, [...selected]])
   const geometry = useBoardGeometry(stageEl, !narrow, signature)
 
   const activeCableIds = useMemo(() => {
@@ -412,8 +418,9 @@ export function PatchDiagram({
     for (const wire of model.wires) {
       if (hoveredCableId === wire.cableId) set.add(wire.sourceJack)
     }
+    if (model.switchNode && hoveredCableId === model.switchNode.inputCableId) set.add(model.switchNode.fromJack)
     return set
-  }, [model.wires, hoveredCableId])
+  }, [model.wires, model.switchNode, hoveredCableId])
 
   const openSourceJacks = useMemo(() => {
     const set = new Set<string>()
@@ -461,7 +468,7 @@ export function PatchDiagram({
       const fromSrc = geometry.anchors.get(`out:${sw.fromJack}`)
       const toSw = geometry.anchors.get(`switch-in:${sw.utilityId}`)
       const swSelected = sw.branches.some((b) => selected.has(b.wire.cableId))
-      const swHighlighted = sw.branches.some((b) => hoveredCableId === b.wire.cableId)
+      const swHighlighted = hoveredCableId === sw.inputCableId || sw.branches.some((b) => hoveredCableId === b.wire.cableId)
       if (fromSrc && toSw) {
         out.push({
           id: `${sw.inputCableId}:in`,
@@ -577,6 +584,7 @@ export function PatchDiagram({
                     <${WireStateTag} wire=${wire} selected=${isSelected} checked=${checked} />
                   </span>
                   <${WireBadges} wire=${wire} />
+                  ${isSelected && selectionNote && html`<small>${selectionNote}</small>`}
                 </button>
                 ${target && html`
                   <div
@@ -648,6 +656,7 @@ export function PatchDiagram({
                       <${WireStateTag} wire=${wire} selected=${isSelected} checked=${checked} />
                     </span>
                     <${WireBadges} wire=${wire} />
+                    ${isSelected && selectionNote && html`<small>${selectionNote}</small>`}
                     <span className="pc-port-pin pc-port-pin--out" data-pc-anchor=${`wire-out:${wire.cableId}`} aria-hidden="true"></span>
                   </button>
                 `
@@ -656,6 +665,7 @@ export function PatchDiagram({
                 <${SwitchCard}
                   node=${model.switchNode}
                   selected=${selected}
+                  selectionNote=${selectionNote}
                   checked=${checked}
                   hoveredCableId=${hoveredCableId}
                   onToggleCable=${onToggleCable}
@@ -722,10 +732,11 @@ export function PatchDiagram({
       <footer className="pc-diagram-foot">
         <div className="pc-diagram-legend">
           ${checked ? html`
-            <span className="pc-verdict-tag" data-verdict="open"><span aria-hidden="true">✓</span> 열림</span>
-            <span className="pc-verdict-tag" data-verdict="closed"><span aria-hidden="true">×</span> 닫힘</span>
-            <span className="pc-verdict-tag" data-verdict="outside"><span aria-hidden="true">⊘</span> 목표 제외</span>
-            <span className="pc-verdict-tag" data-verdict="other"><span aria-hidden="true">—</span> 다른 신호</span>
+            ${[...new Set(model.wires.map(wire => wire.verdict))].map(state => html`
+              <span key=${state} className="pc-verdict-tag" data-verdict=${state}>
+                <span aria-hidden="true">${verdictMeta[state].mark}</span> ${verdictMeta[state].label}
+              </span>
+            `)}
           ` : html`
             <span>배선 카드를 누르거나 아래 문제에서 예상 경로를 고르세요. 정답 확인 전에는 통과 결과를 미리 표시하지 않습니다.</span>
           `}

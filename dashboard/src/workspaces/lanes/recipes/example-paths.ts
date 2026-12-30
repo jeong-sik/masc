@@ -8,15 +8,29 @@ import {
 import { verifierInput, type Ports } from './ports'
 import type { Composition } from './wiring'
 
-export type ExampleState = PatchbayGateState | 'outside'
+export type ExampleState = PatchbayGateState | 'outside' | 'links-unread'
 export type Availability = 'unknown' | 'busy' | 'current'
 
 export function examplePaths(composition: Composition, ports: Ports, from: string) {
   const source = parseOutJack(from)!
-  const input = composition.patch.cables.filter(c =>
-    c.fromJack === from || (verifierInput(from, ports) && c.fromJack === ports.verdictSource)
-    || (source.port.kind === 'verdict_stopped'
-      && c.fromJack === outJack(moduleAddrKey(source.owner), 'verdict_rejected')))
+  const heard = new Set([from])
+  if (verifierInput(from, ports) && ports.verdictSource) heard.add(ports.verdictSource)
+  if (source.port.kind === 'verdict_stopped') heard.add(outJack(moduleAddrKey(source.owner), 'verdict_rejected'))
+  // Patchbay_producer.task_voice always emits a workspace Task event.
+  // A named actor also rings their own jack and their groups' jacks. A
+  // workspace-only example supplies no actor, so never infer the reverse.
+  const { owner, port } = source
+  if ((owner.kind === 'group' || owner.kind === 'keeper') && (port.kind === 'task_submitted' || port.kind === 'task_created')) {
+    heard.add(outJack('domain:tasks', port.kind))
+    if (owner.kind === 'keeper') {
+      for (const group of ports.groups) {
+        if (group.members.some(member => member.name === owner.name)) {
+          heard.add(outJack(moduleAddrKey({ kind: 'group', id: group.id }), port.kind))
+        }
+      }
+    }
+  }
+  const input = composition.patch.cables.filter(c => heard.has(c.fromJack))
   const parent = new Map<string, PatchbayCable>()
   for (const line of [...input]) {
     const next = parseInJack(line.toJack)?.target
@@ -35,13 +49,16 @@ export function examplePaths(composition: Composition, ports: Ports, from: strin
   const decide = (availability: Availability, phases: ReadonlyMap<string, string>) => {
     const groups = availability === 'unknown' ? [] : availability === 'current' ? ports.groups
       : ports.groups.map(group => ({ ...group, members: group.members.map(m => ({ ...m, status: 'BUSY' as const })) }))
-    const check = (cable: PatchbayCable, id: string): ExampleState => {
+    // Patchbay_loop_laws.Cable.route: a known mismatch skips the Gate.
+    // With unread links (null), a known shut Gate still decides the path.
+    const check = (cable: PatchbayCable, id: string | null): ExampleState => {
       const filter = parseFilterExpr(cable.whenFilter)
-      return filter.kind === 'goal' && filter.value !== id ? 'outside'
-        : filter.kind !== 'goal' && filter.kind !== 'any' ? 'dynamic'
-        : evaluateGateState(cable.gate, { groups, goalPhases: phases, approvalClear: 'dynamic' })
+      if (filter.kind === 'goal' && id !== null && filter.value !== id) return 'outside'
+      if (filter.kind !== 'goal' && filter.kind !== 'any') return 'dynamic'
+      const gate = evaluateGateState(cable.gate, { groups, goalPhases: phases, approvalClear: 'dynamic' })
+      return filter.kind === 'goal' && id === null && gate !== 'closed' ? 'links-unread' : gate
     }
-    return (cable: PatchbayCable, id: string): ExampleState => {
+    return (cable: PatchbayCable, id: string | null): ExampleState => {
       // The editor scopes the Switch input and puts recipient conditions on
       // its outputs. Evaluate both ends in order even if that layout changes.
       const entry = parent.get(cable.id)
@@ -49,5 +66,5 @@ export function examplePaths(composition: Composition, ports: Ports, from: strin
       return first === 'open' ? check(cable, id) : first
     }
   }
-  return { input, linked, idle, watch, decide }
+  return { input, parent, linked, idle, watch, decide }
 }

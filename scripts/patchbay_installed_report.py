@@ -110,7 +110,8 @@ def installation(evidence, number, record, source):
                picture(folder, preset, 'reopened', '저장 후 다시 연 패치'),
                picture(folder, preset, 'handbook-approval', '매뉴얼 · 다른 대화만 빼고 같은 대화의 승인 요청 확인'),
                picture(folder, preset, 'recipe-verdict', '55번 시연 · 진척 없는 반려와 빈 그룹의 서버 판정'),
-               picture(folder, preset, 'course-branches', '강좌 · 진척 없는 반려에서 두 경로 찾기')]
+               picture(folder, preset, 'course-branches', '강좌 · 진척 없는 반려에서 두 경로 찾기'),
+               picture(folder, preset, 'course-comparison', '강좌 · 목표 연결 미확인으로 분기 입구에서 보류')]
     mobile = [picture(folder, preset, f'menu-{key}', text) for key, text in MENUS.items()]
     panels = [picture(folder, preset, 'panel-320', '자리 이름과 모델 순서'),
               picture(folder, preset, 'panel-unwired', '필요한 답과 연결 부족 안내')]
@@ -134,6 +135,8 @@ def installation(evidence, number, record, source):
         observation('예시 저장 뒤에도 서버 개정 번호·승인 규칙·배선 유지', preset, 'handbook-no-save'),
         observation('강좌에서 두 갈래를 찾고 예시 초안을 만들어도 저장된 배선 유지', preset,
                     'course-branches', 'course-draft', 'course-no-save'),
+        observation('비교 화면에서 목표 연결을 읽지 못하면 분기 전에 멈추고 원래 답을 복원', preset,
+                    'course-comparison'),
         observation('패널 입력과 선택값 너비', preset, 'panel-1440', 'panel-390', 'panel-320', 'panel-unwired'),
         observation('자리 이름 편집과 Tab 이동', preset, 'panel-keyboard'),
         observation('연결 부족 경고 해제와 저장본 유지', preset, 'panel-recovery'),

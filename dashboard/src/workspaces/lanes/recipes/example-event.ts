@@ -7,14 +7,13 @@ import { TrialRoute } from './trial-results'
 import type { Composition } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
-const labels = { open: '열림', closed: '닫힘', dynamic: '판정 보류', outside: '목표 범위 밖' }
+const labels = { open: '열림', closed: '닫힘', dynamic: '판정 보류', outside: '목표 범위 밖', 'links-unread': '목표 연결 미확인' }
 
-export function ExampleEvent({ composition, ports, from, scope, initialAvailability = 'current' }: {
+export function ExampleEvent({ composition, ports, from, scope }: {
   readonly composition: Composition; readonly ports: Ports; readonly from: string; readonly scope: string
-  readonly initialAvailability?: Availability
 }) {
   const { input, watch, idle, linked, decide } = examplePaths(composition, ports, from)
-  const [availability, setAvailability] = useState(initialAvailability)
+  const [availability, setAvailability] = useState<Availability>('current')
   const [phases, setPhases] = useState(() => new Map(watch.map(id => [id, DEFAULT_GOAL_PHASE] as [string, string])))
   const [goal, setGoal] = useState(linked ? scope : '')
   const decision = decide(availability, phases)

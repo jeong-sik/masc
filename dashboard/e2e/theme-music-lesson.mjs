@@ -73,9 +73,14 @@ async function checkChoice(app, { el, directory }) {
   await choice.locator('summary').press('Enter')
   await choice.locator('input[value=metronome]').press('Space')
   await choice.locator('summary').press('Escape')
-  await metronome.press('Enter')
+  // Keys take the focus to it, as they do for a person. Firefox does not count a focus that a
+  // script moves after the mouse was used.
+  const { keyboard } = metronome.page(), isAt = () => metronome.evaluate(button => button === document.activeElement)
+  for (let steps = 0; steps < 20 && !await isAt(); steps += 1) await keyboard.press('Shift+Tab')
+  assert(await isAt())
+  await keyboard.press('Enter')
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
-  assert(await metronome.evaluate(button => button === document.activeElement))
+  assert(await isAt())
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
   await el('toolChoice').locator('summary').click()

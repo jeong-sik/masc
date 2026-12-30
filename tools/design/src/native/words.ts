@@ -5,7 +5,8 @@ import { tenth } from './areas.ts'
 import { type End, leadOf, type Node, type Run, type Type } from './screen.ts'
 import { colourOf, edgeWidths, listed, type Miss, px } from './styles.ts'
 
-export const isWords = (kid: LayoutBox | Said): kid is Said => 'text' in kid
+export type Kid = LayoutBox | Said
+export const isWords = (kid: Kid): kid is Said => 'text' in kid
 export const displayOf = (box: LayoutBox): string => box.style['display'] ?? 'block'
 export const isFree = ({ style }: LayoutBox): boolean => /^(absolute|fixed)$/.test(style['position'] ?? '')
 

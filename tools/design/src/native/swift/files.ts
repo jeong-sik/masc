@@ -23,6 +23,7 @@ const MIXED = /[\uac00-\ud7a3][\dA-Za-z]|[\dA-Za-z][\uac00-\ud7a3]/
 export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells = false }: Given): Made {
   const theme = theming(faces, named), files = new Map<string, string>(), drawings = drawingsBy(nameFor), pictures = new Set<string>(), type = typeFor(name), file = `${type}Screen.swift`, lost = new Map<string, Loss>()
   const missAt = ({ mark, is }: Node): Miss => (what, say, outcome = 'dropped') => { const one = { in: file, what: `${mark ?? is}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
+  if (nodesOf(screen).some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each is a button that does nothing yet. screen.json has their addresses.' })
   const mixed = nodesOf(screen).flatMap(node => (node.is === 'words' && node.byWord && !node.straight && node.rows > 1 ? MIXED.exec(node.runs.map(run => run.text).join(''))?.[0] ?? [] : []))
   if (mixed.length) lost.set('mixed', { in: file, what: 'lines that end only between words', outcome: 'approximated', say: `SwiftUI keeps Korean words whole, and can still end a line between a digit or a Latin letter and a Korean one, as in "${mixed[0]}".` })
   // A catalog draws an SVG at any size, and takes neither WebP nor AVIF.
@@ -38,7 +39,7 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
   files.set(file, written([
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
-      theme.worn().length ? 'public init() { Faces.load() }' : 'public init() {}', '',
+      'public init() {}', '',
       ...block('public var body: some View', changed(page, [...held.under, ...behind, ...held.over, `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])),
     ]), '',
     ...block(`struct ${type}Content: View`, [

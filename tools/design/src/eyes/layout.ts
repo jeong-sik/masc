@@ -3,6 +3,7 @@
 // them lie there, so that somebody who has no browser can lay them out again.
 // Runs inside the laid-out page, so it holds everything it uses.
 import type { Area } from './boxes.ts'
+import { barIn, hintOf, stateOf } from './controls.ts'
 import { openNumbers } from './numbers.ts'
 import { readRules } from './rules.ts'
 
@@ -62,7 +63,7 @@ export const PLAIN: Style = {
 /** What each of these was asked to be, where nothing asks. */
 export const FREE: Style = {
   'width': 'auto', 'height': 'auto', 'min-width': 'auto', 'min-height': 'auto', 'max-width': 'none', 'max-height': 'none', 'flex-basis': 'auto', 'top': 'auto', 'right': 'auto', 'bottom': 'auto', 'left': 'auto',
-  'margin-top': '0px', 'margin-right': '0px', 'margin-bottom': '0px', 'margin-left': '0px', 'grid-template-columns': 'none',
+  'margin-top': '0px', 'margin-right': '0px', 'margin-bottom': '0px', 'margin-left': '0px', 'grid-template-columns': 'none', 'grid-template-rows': 'none', 'grid-auto-rows': 'auto',
 }
 
 /** `MARK` is the attribute that holds the mark of an element, and the names of all that the engine writes begin with `OURS`. */
@@ -238,8 +239,8 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   }
   // Nobody can ask how large these were asked to be, so it is read from the rules that reach them.
   const STANDS = ['top', 'right', 'bottom', 'left', 'width', 'height'], apart = (list: string) => list.match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
-  const besides = readRules(MARK, value => value).rules.filter(({ on }) => on).flatMap(({ selector, sets }) => apart(selector).flatMap(one => {
-    const [, of = '', side] = /^\s*(.*?)::?(before|after)\s*$/s.exec(one) ?? []
+  const rules = readRules(MARK, value => value).rules.filter(({ on }) => on), besides = rules.flatMap(({ selector, sets }) => apart(selector).flatMap(one => {
+    const [, of = '', side] = /^\s*(.*?)::?(before|after|(?:-webkit-input-)?placeholder|-webkit-progress-(?:bar|value))\s*$/s.exec(one) ?? []
     return side ? [{ of: of && !/[\s>+~]$/.test(of) ? of : `${of}*`, side: `::${side}`, sets }] : []
   }))
   const reaches = (e: Element, selector: string) => { try { return e.matches(selector) } catch { return false } }
@@ -273,19 +274,18 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     ...[...e.childNodes].flatMap((n): readonly (LayoutBox | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
     ...beside(e, '::after'),
   ]
+  const hinted = (e: Element): Style => ((e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && e.placeholder ? { 'placeholder-color': hintOf(e, besides.filter(({ of, side }) => side.endsWith('placeholder') && reaches(e, of)).map(({ sets }) => sets), hex) } : {})
+  const barOf = (e: HTMLProgressElement) => barIn(e, areaOf(e.getBoundingClientRect()), rules.filter(({ selector }) => reaches(e, selector)), besides.filter(({ of }) => reaches(e, of)), () => ({ style: wears(getComputedStyle(e)), asked: asks(e) }))
   const boxOf = (e: Element): readonly LayoutBox[] => {
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
     numbers.meet(s)
-    const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? '']))
-    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) attributes['value'] = e.value
-    if (e instanceof HTMLInputElement && e.checked) attributes['checked'] = ''
-    if (e instanceof HTMLSelectElement) attributes['value'] = e.selectedOptions[0]?.textContent?.trim() ?? ''
+    const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e), ...hinted(e) }
     // An element in a text has a piece in each of its lines.
     const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = wears(s, moves.get(e))
     return [{
       ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes,
-      ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
+      ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
     }]
   }
   const root = document.documentElement, page = boxOf(document.body)
@@ -294,4 +294,4 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   await Promise.all([...pictures].map(async ([address, size]) => { const file = new Image(); file.src = address; await file.decode().catch(() => undefined); Object.assign(size, { w: file.naturalWidth, h: file.naturalHeight }) }))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [readRules, openNumbers]
+readLayout.uses = [readRules, openNumbers, stateOf, hintOf, barIn]

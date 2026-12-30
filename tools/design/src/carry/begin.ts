@@ -48,9 +48,9 @@ function inApps(name: string): string[] {
   const screen = `${typeFor(name)}Screen`
   return [
     '### On iOS, in SwiftUI',
-    'In Xcode, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
+    'In Xcode 26 or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
-    `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does.`,
+    `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
   ]
 }
 

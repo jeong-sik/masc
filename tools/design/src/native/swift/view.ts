@@ -1,6 +1,6 @@
 // Writes the code of a screen in SwiftUI from its tree.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
-import { type Across, type Drawing, type Edges, type End, type Field, FILLS, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
+import { type Across, type Drawing, type Edges, type End, type Field, FILLS, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Row, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
@@ -33,7 +33,7 @@ const endOf = (across: Across): End => (across === 'center' || across === 'end' 
 const alongEnd = (along: Stack['along']): End => (along === 'center' || along === 'end' ? along : 'start')
 /** Where what it holds stands in it where there is more room than that takes. */
 const holdsAt = (node: Node): string =>
-  (node.is === 'row' ? corner(alongEnd(node.along), endOf(node.across)) : node.is === 'column' ? corner(endOf(node.across), alongEnd(node.along)) : node.is === 'words' ? corner(node.align, 'start') : node.is === 'grid' ? '.topLeading' : '.center')
+  (node.is === 'row' ? corner(alongEnd(node.along), endOf(node.across)) : node.is === 'column' ? corner(endOf(node.across), alongEnd(node.along)) : node.is === 'words' ? corner(node.align, node.down ?? 'start') : node.is === 'grid' ? '.topLeading' : '.center')
 
 const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(c => c.node) : [])
@@ -52,17 +52,22 @@ function paddingOf(sides: Sides): string[] {
 const partOf = ({ of, and }: Part, more = 0): string => { const all = (and ?? 0) + more; return Math.abs(all) < 0.05 ? fine(of) : `Share(${fine(of)}, and: ${number(all)})` }
 const trackOf = (track: Track): string => (track.is === 'fixed' ? `.fixed(${number(track.px)})` : track.is === 'part' ? `.part(${fine(track.of)})` : track.is === 'hug' ? '.content' : track.share ? `.share(${number(track.share)})` : '.auto')
 
+/** A row is as high as what stands in it, but for one that says more. */
+const rowOf = (row: Row): string => (row.is === 'fixed' ? `.fixed(${number(row.px)})` : row.is === 'fill' ? call('.share', [number(row.share), row.least !== undefined && `least: ${number(row.least)}`]) : row.least === undefined ? '.content' : `.least(${number(row.least)})`)
+/** Words as they are. In a string alone SwiftUI reads marks, so that 4*6*8 loses its stars. */
+const textOf = (words: string): string => `Text(verbatim: ${quoted(words)})`
+
 export function writeScreen({ frame, body, over, under }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
   const views: Views[] = [], states: string[] = [], free = naming()
 
   // -- Words --
   const styled = ({ type }: Run): string[] => [`${face(type)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined.is}(${type.lined.ink ? ink(type.lined.ink) : ''})`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])]
-  const runOf = (run: Run): string => `Text(${quoted(run.text)}).run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
+  const runOf = (run: Run): string => `${textOf(run.text)}.run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
   const wordsOf = (node: Words): Code => {
     const { runs, align, straight, balanced, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}${balanced ? ', balanced: true' : ''}`
     if (runs.some(run => run.ground)) missAt(node)('a colour behind a few words', 'They stand on the same ground as the others.')
     if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
-    const set = runs.length === 1 && !first.raised ? changed([`Text(${quoted(first.text)})`], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${face(first.type)}, ${number(first.type.size)}, ${line})`]
+    const set = runs.length === 1 && !first.raised ? changed([textOf(first.text)], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${face(first.type)}, ${number(first.type.size)}, ${line})`]
     return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : [])])
   }
 
@@ -98,7 +103,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     const grow = kids.flatMap(k => (isFill(k.width) ? [{ share: k.width.share, base: baseOf(k) }] : [])), [first] = grow, broken = kids.filter(k => !isFill(k.width) && k.width.is !== 'fixed' && isBroken(k))
     return wraps !== undefined || along === 'around' || kids.some(k => k.width.is === 'part' || (k.width.is === 'fixed' && k.width.gives)) || (grow.length > 1 && grow.some(g => g.share !== first!.share || typeof g.base !== 'number' || g.base !== first!.base)) || broken.length > 1 || (broken.length > 0 && grow.length > 0)
   }
-  const rowOf = (row: Stack): Code => {
+  const lineOf = (row: Stack): Code => {
     const { kids, gap, along, across, wraps } = row
     if (isShared(row)) return block(call('Flex', [gap !== 0 && `gap: ${number(gap)}`, wraps !== undefined && `wraps: ${number(wraps)}`, along !== 'start' && `along: .${along}`, across !== 'stretch' && `across: .${across}`]), kids.flatMap(kid => viewOf(kid, 'flex', across)))
     const isSpread = along === 'between' || along === 'evenly', space = `Spacer(minLength: ${number(isSpread ? gap : 0)})`, grows = kids.some(k => isFill(k.width) && hasWords(k))
@@ -117,7 +122,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   const foldsOf = ({ kids: [title, ...rest], folds, gap, across }: Stack): Code => [
     `${call('Folds', [folds === 'open' && 'isOpen: true', gap !== 0 && `spacing: ${number(gap)}`]).replace('()', '')} {`, ...indented(title ? viewOf(title, 'column', across) : []), '} rest: {', ...indented(rest.flatMap(kid => viewOf(kid, 'column', across))), '}',
   ]
-  const gridOf = ({ columns, gapX, gapY, cells }: Grid): Code => block(call('Tracks', [`columns: [${columns.map(trackOf).join(', ')}]`, gapX !== 0 && `gapX: ${number(gapX)}`, gapY !== 0 && `gapY: ${number(gapY)}`]), cells.flatMap(({ column, row, across, down, x, y, node }) => {
+  const gridOf = ({ columns, rows, height, least, pad, gapX, gapY, cells }: Grid): Code => block(call('Tracks', [`columns: [${columns.map(trackOf).join(', ')}]`, rows && `rows: [${rows.map(rowOf).join(', ')}]`, height.is !== 'hug' && 'fills: true', least.height !== undefined && least.height > pad.top + pad.bottom && `least: ${number(least.height - pad.top - pad.bottom)}`, gapX !== 0 && `gapX: ${number(gapX)}`, gapY !== 0 && `gapY: ${number(gapY)}`]), cells.flatMap(({ column, row, across, down, x, y, node }) => {
     // What reaches to the ends of its cell does so by itself.
     const fills = { ...node, width: x === 'stretch' && node.width.is === 'hug' ? { is: 'fill', share: 1 } as const : node.width, height: y === 'stretch' && node.height.is === 'hug' ? { is: 'fill', share: 1 } as const : node.height }
     return changed(viewOf(fills, 'grid', y), [`.${call('cell', [`${column}`, `${row}`, across > 1 && `across: ${across}`, down > 1 && `down: ${down}`, x !== 'stretch' && `x: .${x}`, y !== 'stretch' && `y: .${y}`])}`])
@@ -125,13 +130,17 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
 
   // -- Fields --
   const fieldOf = (field: Field): Code => {
-    const { kind, value, hint, type, on, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)})`, says = quoted(means.label ?? hint)
-    const change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
-    if (kind === 'check' || kind === 'one of') { change('a box to tick', 'It is the switch of the system.'); states.push(`@State private var ${name} = ${on}`); return [`Toggle(${says}, isOn: $${name}).labelsHidden()`] }
-    if (kind === 'range') { change('a slider', 'It is the one of the system.'); states.push(`@State private var ${name} = ${number(Number(value) || 0)}`); return [`Slider(value: $${name})`] }
+    const { kind, value, hint, hintInk, type, on, ends, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${kind === 'long text' ? 'many' : 'one'})`
+    // Nobody sees what it is called, and a screen reader says it.
+    const says = means.label ?? hint, label = says ? `{ ${textOf(says)} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
+    if (kind === 'check' || kind === 'one of') { change('a box to tick', 'It is the switch of the system.'); states.push(`@State private var ${name} = ${on}`); return changed([`Toggle(isOn: $${name}) ${label}`], ['.labelsHidden()']) }
+    if (kind === 'range') { change('a slider', 'It is the one of the system.'); states.push(`@State private var ${name}: Double = ${number(Number(value) || 0)}`); return [`${call('Slider', [`value: $${name}`, ends && `in: ${ends.map(number).join('...')}`])}${says ? ` ${label}` : ''}`] }
     if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     states.push(`@State private var ${name} = ${quoted(value)}`)
-    return changed([`TextField(${says}, text: $${name}${kind === 'long text' ? ', axis: .vertical' : ''})`], [set, '.textFieldStyle(.plain)'])
+    const isLong = kind === 'long text', words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`]
+    const hinted = hint ? [`.hint(${textOf(hint)}.set(${words.join(', ')}), shows: ${name}.isEmpty${isLong ? ', many: true' : ''})`, ...(says === hint ? [] : [`.accessibilityHint(${textOf(hint)})`])] : []
+    // Without words of its own for an empty field the system would show there what it is called.
+    return changed([`${call('TextField', [`text: $${name}`, `prompt: ${textOf('')}`, isLong && 'axis: .vertical'])} ${label}`], [set, ...hinted, '.textFieldStyle(.plain)'])
   }
 
   const contentOf = (node: Node): Code => {
@@ -142,7 +151,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     switch (node.is) {
       case 'words': return wordsOf(node)
       // What it keeps free goes to the side with what it holds.
-      case 'row': return node.scrolls ? block('ScrollView(.horizontal, showsIndicators: false)', changed(rowOf(node), paddingOf(node.pad))) : rowOf(node)
+      case 'row': return node.scrolls ? block('ScrollView(.horizontal, showsIndicators: false)', changed(lineOf(node), paddingOf(node.pad))) : lineOf(node)
       case 'column': return node.folds ? foldsOf(node) : columnOf(node)
       case 'grid': return gridOf(node)
       case 'drawing': return [`Image(${quoted(drawing(node))}, bundle: .design).resizable()`]
@@ -193,6 +202,11 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     return [...(fixed.length ? [`.frame(${[...fixed, ...aligned].join(', ')})`] : []), ...(open.length ? [`.frame(${[...open, ...aligned].join(', ')})`] : []), ...(part.length ? [`.part(${part.join(', ')})`] : [])]
   }
 
+  /** A name for what holds others is that of each of them, unless it says what it is for. */
+  const spokenAs = ({ is, means }: Node): Code => {
+    if ((is !== 'row' && is !== 'column' && is !== 'grid') || means.button || means.link !== undefined) return []
+    return means.whole ? ['.accessibilityElement()'] : means.label ? ['.accessibilityElement(children: .contain)'] : means.heading ? ['.accessibilityElement(children: .combine)'] : []
+  }
   function viewOf(node: Node, way: Way, across: Across): Code {
     const { width, most, apart, pushes, pad, over, under, look, means, at, self, ratio, mark } = node
     let code = node.is === 'row' && node.scrolls ? contentOf(node) : changed(contentOf(node), paddingOf(pad))
@@ -205,7 +219,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
     code = changed(code, [...framesOf(node, way, across), ...under.toReversed().flatMap(one => freeOf(one, 'background', look.edges)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', look.edges)), ...worn.whole])
     if (means.button || means.link !== undefined) code = changed(block(`Button {} label:`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
-    else code = changed(code, [...(means.label ? [`.accessibilityLabel(${quoted(means.label)})`] : []), ...(means.heading ? ['.accessibilityAddTraits(.isHeader)', `.accessibilityHeading(.h${Math.min(LEVELS, means.heading)})`] : [])])
+    else code = changed(code, [...spokenAs(node), ...(means.label && node.is !== 'field' ? [`.accessibilityLabel(${textOf(means.label)})`] : []), ...(means.done === undefined ? [] : [`.accessibilityValue(${textOf(`${Math.round(means.done * 100)}%`)})`]), ...(means.heading ? ['.accessibilityAddTraits(.isHeader)', `.accessibilityHeading(.h${Math.min(LEVELS, means.heading)})`] : [])])
     if (tells && mark !== undefined) code = changed(code, [`.tells(${quoted(mark)}${isLoose(node, way, across) || (node.is === 'words' && width.is === 'hug' && node.rows > 1) ? ', loose: true' : ''})`])
     if (code.length > LONG && node !== body) {
       const name = free(nameFor(node.called ?? '') ?? node.is)

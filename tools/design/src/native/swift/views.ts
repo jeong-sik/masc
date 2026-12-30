@@ -7,16 +7,19 @@ import SwiftUI
 
 // MARK: - Words
 
-/// A font of the design, by the name that its file has.
-struct Face {
-  var name: String?
-  var weight: Font.Weight = .regular
+/// A font of the design, by its file. Nothing else in the app can take one of the same name for it. What it holds never changes, so any thread can read it.
+struct Face: @unchecked Sendable {
+  private var letters: CTFontDescriptor?
+  private var weight: Font.Weight = .regular
 
-  init(_ name: String) { self.name = name }
+  init(file: String) {
+    let url = Bundle.design.url(forResource: file, withExtension: nil), all = url.flatMap { CTFontManagerCreateFontDescriptorsFromURL($0 as CFURL) }
+    letters = (all as? [CTFontDescriptor])?.first
+  }
   private init(weight: Font.Weight) { self.weight = weight }
   static func system(_ weight: Font.Weight) -> Face { Face(weight: weight) }
 
-  func made(_ size: CGFloat) -> CTFont? { name.map { CTFontCreateWithName($0 as CFString, size, nil) } }
+  func made(_ size: CGFloat) -> CTFont? { letters.map { CTFontCreateWithFontDescriptor($0, size, nil) } }
   func font(_ size: CGFloat) -> Font { made(size).map { Font($0) } ?? .system(size: size, weight: weight) }
 }
 
@@ -25,13 +28,15 @@ enum Lined { case under(Color? = nil), through(Color? = nil) }
 
 /// Sets lines that are each \`line\` high, with their letters where a browser has them.
 struct Lines: ViewModifier {
-  var face: Face, size: CGFloat, line: CGFloat, balanced = false
+  /// Words that somebody types stand in a field, which can hold one line or \`many\`.
+  enum Typed { case one, many }
+  var face: Face, size: CGFloat, line: CGFloat, balanced = false, typed: Typed? = nil
   func body(content: Content) -> some View {
     // A browser has whole points over and under the baseline, and shares what a line has beside them.
     let font = face.made(size), over = (font.map(CTFontGetAscent) ?? size * 0.95).rounded(), under = (font.map(CTFontGetDescent) ?? size * 0.24).rounded()
     let baseline = over + ((line - over - under) / 2).rounded(.down)
-    if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-      // However high such a line is, its baseline is as far down as its letters are large.
+    if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *), typed == nil {
+      // However high such a line is, its baseline is as far down as its letters are large. In a field it is not.
       let rows = Rows(line: line, down: baseline - size, balanced: balanced)
       rows { content.lineHeight(.exact(points: line)) }
     } else if line < over + under {
@@ -39,8 +44,9 @@ struct Lines: ViewModifier {
       let own = over + under, rows = Rows(line: line, down: baseline - over, apart: own, balanced: balanced)
       rows { content.textRenderer(Closer(by: own - line)) }
     } else {
-      let more = line - over - under, rows = Rows(line: line, down: baseline - over, between: more, balanced: balanced)
-      rows { content.lineSpacing(more) }
+      // A field has its letters where its system wants them, and says where that is. iOS 18 moves the one line of a field by what it keeps between lines.
+      let more = line - over - under, rows = Rows(line: line, down: baseline - over, baseline: typed == nil ? nil : baseline, between: more, balanced: balanced)
+      rows { content.lineSpacing(typed == .one ? 0 : more) }
     }
   }
 }
@@ -52,7 +58,7 @@ private struct Closer: TextRenderer {
 }
 /// Words that take as many times the height of a line as they have lines. The system goes up to the next pixel for each piece of text.
 private struct Rows: Layout {
-  var line: CGFloat, down: CGFloat, apart: CGFloat? = nil, between: CGFloat = 0, balanced = false
+  var line: CGFloat, down: CGFloat, baseline: CGFloat? = nil, apart: CGFloat? = nil, between: CGFloat = 0, balanced = false
   /// The room for the words in each room that was asked about.
   func makeCache(subviews: Subviews) -> [CGFloat: CGFloat] { [:] }
   /// Lines are about as long as each other in the least room that needs no more of them.
@@ -74,7 +80,8 @@ private struct Rows: Layout {
   }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGFloat]) {
     guard let words = subviews.first else { return }
-    words.place(at: CGPoint(x: bounds.minX, y: bounds.minY + down), proposal: room(words, in: proposal.width, &cache))
+    let room = room(words, in: proposal.width, &cache), y = baseline.map { $0 - words.dimensions(in: room)[.firstTextBaseline] } ?? down
+    words.place(at: CGPoint(x: bounds.minX, y: bounds.minY + y), proposal: room)
   }
 }
 
@@ -92,7 +99,13 @@ extension Text {
   init(of runs: Text...) { self = runs.dropFirst().reduce(runs[0]) { Text("\($0)\($1)") } }
 }
 extension View {
-  func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line)) }
+  func set(_ face: Face, _ size: CGFloat, line: CGFloat, ink: Color, typed: Lines.Typed) -> some View { font(face.font(size)).foregroundStyle(ink).modifier(Lines(face: face, size: size, line: line, typed: typed)) }
+  /// Words in a field that nobody wrote in yet. iOS 26 draws a prompt in the font of the system, whatever font that is given.
+  func hint(_ words: some View, shows: Bool, many: Bool = false) -> some View {
+    overlay(alignment: .topLeading) {
+      if shows { words.lineLimit(many ? nil : 1).fixedSize(horizontal: false, vertical: true).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+  }
 }
 
 // MARK: - What opens and closes

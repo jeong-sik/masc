@@ -1,6 +1,6 @@
 // Lays a screen out again from its tree alone, for tests: where everything
 // comes to lie as it did, the tree says enough for a toolkit to do the same.
-import type { Across, Edge, Edges, Free, Inset, Look, Node, Paint, Part, Run, Screen, Sides, Size, Stack, Track, Type } from '../../src/native/screen.ts'
+import type { Across, Edge, Edges, Free, Inset, Look, Node, Paint, Part, Row, Run, Screen, Sides, Size, Stack, Track, Type } from '../../src/native/screen.ts'
 
 export const AT = 'data-at'
 type Way = 'row' | 'column' | 'grid' | 'free'
@@ -37,6 +37,7 @@ const type = (t: Type) => [
 const run = (r: Run) => `<span style="${text([...type(r.type), ...(r.ground ? [`background:${r.ground}`] : []), ...(r.raised ? [`vertical-align:${px(r.raised)}`, 'line-height:0'] : [])].join(';'))}">${text(r.text)}</span>`
 
 const track = (t: Track) => (t.is === 'fill' ? (t.share ? `minmax(0, ${t.share}fr)` : 'auto') : t.is === 'fixed' ? px(t.px) : t.is === 'part' ? share(t) : 'max-content')
+const row = (r: Row) => (r.is === 'fixed' ? px(r.px) : `minmax(${r.least === undefined ? 'auto' : px(r.least)}, ${r.is === 'fill' ? `${r.share}fr` : 'auto'})`)
 function sized(node: Node, way: Way, across: Across): string[] {
   const { width, height, least, most, ratio, self, apart, pushes } = node, one = (side: 'width' | 'height', size: Size): string[] => {
     const along = way === (side === 'width' ? 'row' : 'column')
@@ -69,11 +70,11 @@ export function laidAgain(screen: Screen, turns: boolean): string {
         heldIn(node.kids.map(kid => element(kid, node.is, node.across)), node),
       ]
       case 'grid': return [
-        ['display:grid', `grid-template-columns:${node.columns.map(track).join(' ')}`, `gap:${px(node.gapY)} ${px(node.gapX)}`],
+        ['display:grid', `grid-template-columns:${node.columns.map(track).join(' ')}`, ...(node.rows ? [`grid-template-rows:${node.rows.map(row).join(' ')}`] : []), `gap:${px(node.gapY)} ${px(node.gapX)}`],
         node.cells.map(({ column, row, across, down, x, y, node: kid }) => element(kid, 'grid', 'start', [`grid-area:${row + 1} / ${column + 1} / span ${down} / span ${across}`, `justify-self:${x}`, `align-self:${y}`])).join(''),
       ]
       case 'words': return [
-        ['display:block', ...type(node.runs[0]!.type), `text-align:${node.align}`, `white-space:${node.straight ? 'pre' : 'pre-line'}`, `word-break:${node.byWord ? 'keep-all' : 'normal'}`, `text-wrap-style:${node.balanced ? 'balance' : 'auto'}`, 'overflow-wrap:break-word'],
+        ['display:block', ...(node.down ? [`align-content:${node.down}`] : []), ...type(node.runs[0]!.type), `text-align:${node.align}`, `white-space:${node.straight ? 'pre' : 'pre-line'}`, `word-break:${node.byWord ? 'keep-all' : 'normal'}`, `text-wrap-style:${node.balanced ? 'balance' : 'auto'}`, 'overflow-wrap:break-word'],
         node.runs.map(run).join(''),
       ]
       case 'drawing': return [['line-height:0'], node.svg]

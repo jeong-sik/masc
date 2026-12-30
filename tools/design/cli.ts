@@ -23,7 +23,7 @@ import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
 import { placeOf, put } from './src/carry/folder.ts'
-import { phoneAmong } from './src/carry/native.ts'
+import { laidOn, phoneAmong } from './src/carry/native.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
@@ -144,7 +144,9 @@ async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>):
   const started = performance.now(), draft = await draftAt(sheet)
   const { made, phone } = await drawing(async (make, hand, jobOf) => {
     const made = await make(draft), frame = release && !made.specimen ? phoneAmong(made.shown.map(({ seen }) => seen.frame)) : undefined
-    return { made, phone: frame && { frame, layout: await hand.layout(await jobOf(draft), frame), fonts: withCustomFound(openFonts(values.fonts), []) } }
+    if (!frame) return { made, phone: undefined }
+    const job = await jobOf(draft)
+    return { made, phone: { ...await laidOn(frame, at => hand.layout(job, at)), fonts: withCustomFound(openFonts(values.fonts), []) } }
   })
   await mkdir(values.out, { recursive: true })
   const stem = join(values.out, basename(sheet, extname(sheet)))

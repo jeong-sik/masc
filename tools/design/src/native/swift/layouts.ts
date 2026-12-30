@@ -133,21 +133,27 @@ extension View {
 
 /// Columns that share their room, with cells that can reach over several of them.
 struct Tracks: Layout {
-  enum Track { case fixed(CGFloat), part(CGFloat), share(CGFloat), content, auto }
+  enum Track { case fixed(CGFloat), part(CGFloat), share(CGFloat, least: CGFloat = 0), content, auto, least(CGFloat) }
   struct Cell { var column = 0, row = 0, across = 1, down = 1, x = Across.stretch, y = Across.stretch }
   struct Key: LayoutValueKey { static let defaultValue = Cell() }
 
   var columns: [Track]
+  /// Without them each row is as high as what stands in it.
+  var rows: [Track] = []
+  /// Whether the rows take all of the height that they are offered, and how much they take at least. What is left goes to those that share it,
+  /// or else to all that are not fixed.
+  var fills = false
+  var least: CGFloat = 0
   var gapX: CGFloat = 0
   var gapY: CGFloat = 0
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let widths = widths(subviews, room: proposal.width), heights = heights(subviews, widths)
+    let widths = widths(subviews, room: proposal.width), heights = heights(subviews, widths, room: proposal.height)
     return CGSize(width: long(widths, gapX), height: long(heights, gapY))
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    let widths = widths(subviews, room: bounds.width), heights = heights(subviews, widths)
+    let widths = widths(subviews, room: bounds.width), heights = heights(subviews, widths, room: bounds.height)
     for view in subviews {
       let cell = view[Key.self], width = span(widths, cell.column, cell.across, gapX), height = span(heights, cell.row, cell.down, gapY)
       let size = view.sizeThatFits(ProposedViewSize(width: width, height: cell.y == .stretch ? height : nil))
@@ -168,23 +174,52 @@ struct Tracks: Layout {
       case .fixed(let width): width
       case .part(let share): (room ?? 0) * share
       case .share: room == nil ? natural(index) : 0
-      case .content, .auto: natural(index)
+      case .content, .auto, .least: natural(index)
       }
     }
     guard let room else { return widths }
-    let left = room - long(widths, gapX), shares = columns.map { if case .share(let share) = $0 { share } else { CGFloat(0) } }, all = shares.reduce(0, +)
+    let left = room - long(widths, gapX), shares = shares(columns), all = shares.reduce(0, +)
     if all > 0 { for index in widths.indices { widths[index] += max(0, left) * shares[index] / max(all, 1) } }
     let soft = columns.indices.filter { if case .auto = columns[$0] { true } else { false } }
     if !soft.isEmpty, all == 0 || left < 0 { let whole = soft.map { widths[$0] }.reduce(0, +); for index in soft { widths[index] += left > 0 ? left / CGFloat(soft.count) : whole > 0 ? left * widths[index] / whole : 0 } }
     return widths
   }
 
-  private func heights(_ subviews: Subviews, _ widths: [CGFloat]) -> [CGFloat] {
-    var heights = Array(repeating: CGFloat(0), count: subviews.map { $0[Key.self].row + $0[Key.self].down }.max() ?? 0)
+  private func shares(_ tracks: [Track]) -> [CGFloat] { tracks.map { if case .share(let share, _) = $0 { share } else { 0 } } }
+
+  private func heights(_ subviews: Subviews, _ widths: [CGFloat], room: CGFloat?) -> [CGFloat] {
+    let many = subviews.map { $0[Key.self].row + $0[Key.self].down }.max() ?? 0, tracks = rows + Array(repeating: .content, count: max(0, many - rows.count))
+    var heights = tracks.map { track -> CGFloat in
+      switch track {
+      case .fixed(let height): height
+      case .share(_, let least), .least(let least): least
+      default: 0
+      }
+    }
     for view in subviews.sorted(by: { $0[Key.self].down < $1[Key.self].down }) {
-      let cell = view[Key.self], height = view.sizeThatFits(ProposedViewSize(width: span(widths, cell.column, cell.across, gapX), height: nil)).height
-      let missing = height - span(heights, cell.row, cell.down, gapY)
-      if missing > 0 { heights[cell.row + cell.down - 1] += missing }
+      let cell = view[Key.self]
+      guard let last = (cell.row..<cell.row + cell.down).last(where: { if case .fixed = tracks[$0] { false } else { true } }) else { continue }
+      let height = view.sizeThatFits(ProposedViewSize(width: span(widths, cell.column, cell.across, gapX), height: nil)).height
+      heights[last] += max(0, height - span(heights, cell.row, cell.down, gapY))
+    }
+    let shares = shares(tracks), sharing = tracks.indices.filter { shares[$0] > 0 }, one = sharing.map { heights[$0] / shares[$0] }.max() ?? 0
+    var even = heights
+    for row in sharing { even[row] = one * shares[row] }
+    // Rows that share are as high for their shares as the one that needs most, unless the grid says how high all of them are.
+    let offered = fills ? room.flatMap { $0.isFinite ? $0 : nil } : nil, whole = max(offered ?? long(even, gapY), least)
+    if sharing.isEmpty {
+      let soft = tracks.indices.filter { if case .fixed = tracks[$0] { false } else { true } }, left = whole - long(heights, gapY)
+      if left > 0 { for row in soft { heights[row] += left / CGFloat(soft.count) } }
+      return heights
+    }
+    if offered == nil, whole <= long(even, gapY) { return even }
+    // One that needs more than its part takes that, and the others share the rest.
+    var open = sharing
+    while !open.isEmpty {
+      let taken = tracks.indices.filter { !open.contains($0) }.reduce(gapY * CGFloat(tracks.count - 1)) { $0 + heights[$1] }
+      let part = max(0, whole - taken) / max(1, open.reduce(0) { $0 + shares[$1] }), large = open.filter { heights[$0] > part * shares[$0] }
+      if large.isEmpty { for row in open { heights[row] = part * shares[row] }; break }
+      open.removeAll(where: large.contains)
     }
     return heights
   }

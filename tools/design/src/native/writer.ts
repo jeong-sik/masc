@@ -13,7 +13,7 @@ export interface Given {
   readonly named: ReadonlyMap<Hex, string>
   /** The text of every picture that is a drawing, by its file. */
   readonly svgs?: ReadonlyMap<string, string>
-  /** Whether every view tells where it came to lie, for a test. */
+  /** Whether every view tells where it came to lie, for scripts/phone.ts. */
   readonly tells?: boolean
 }
 export interface Made {

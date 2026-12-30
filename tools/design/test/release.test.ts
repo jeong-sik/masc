@@ -81,7 +81,7 @@ async function carried(change: Partial<Release> = {}, fonts = fontless) {
 }
 
 test('a release holds what its list says, under paths that no name of an author reaches out of', async () => {
-  const { files, held, text } = await carried({}, { whole: async () => ({ data: Buffer.from('whole'), licence: Buffer.from('OFL') }) })
+  const { files, held, text } = await carried({}, { whole: async family => ({ family, data: Buffer.from('whole'), licence: Buffer.from('OFL') }) })
   assert.deepEqual([...untar(tar(files)).keys()].filter(name => !/^slow-bread(\/[\w-][\w.-]*)+$/.test(name)), [])
   const listed = (JSON.parse(text('release.json')) as { files: Record<string, { sha256: string }> }).files
   assert.deepEqual(new Map(Object.entries(listed).map(([name, { sha256 }]) => [name, sha256])), new Map([...held].filter(([name]) => name !== 'release.json').map(([name, data]) => [name, createHash('sha256').update(data).digest('hex')])))
@@ -89,6 +89,13 @@ test('a release holds what its list says, under paths that no name of an author 
   const pictures = [...held.keys()].filter(name => name.startsWith('pictures/'))
   assert.deepEqual([pictures.length, new Set(pictures.map(p => p.toLowerCase())).size, pictures.filter(p => !text('sheet.html').includes(p))], [3, 3, []])
   assert.equal(text('story.txt').trim().split('\n').length, 1)
+})
+
+test('a page that no app shows as its screen has no code for apps, and the release says so', async () => {
+  const { held, lost } = await carried(), told = (all: typeof lost) => all.filter(one => one.in === 'screen.json').length
+  assert.deepEqual([[...held.keys()].filter(name => /^swift\/|^(?:Package\.swift|screen\.json)$/.test(name)), told(lost)], [[], 1])
+  // Where nobody has written a page yet, none is missed.
+  assert.equal(told((await carried({ sheet: undefined })).lost), 0)
 })
 
 test('sheet.html stands on its files in the order of a drawing, and asks nobody else', async () => {

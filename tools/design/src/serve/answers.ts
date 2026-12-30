@@ -1,7 +1,7 @@
 // What this program answers, a function for each question.
 import { AT_TWICE, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
-import { phoneAmong } from '../carry/native.ts'
+import { laidOn, phoneAmong } from '../carry/native.ts'
 import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
 import { paired } from '../difference/laid.ts'
@@ -161,7 +161,7 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
     async carry({ draft, page, pictures, name, version, story }) {
       const job = await jobOf(draft, [], bytes), { html, specimen, lang, foundation, parts, assets, fonts: customFonts = [] } = job, drawn = (await bytes.find(page, 'the page')).toString('utf8')
       const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
-      const frame = specimen ? undefined : phoneAmong(pictures.map(p => frameOf(p.frame))), phone = frame && { frame, layout: await inTurn(hand => hand.layout(job, frame)), fonts: withCustomFound(fonts, customFonts) }
+      const frame = specimen ? undefined : phoneAmong(pictures.map(p => frameOf(p.frame))), phone = frame && await inTurn(async hand => ({ ...await laidOn(frame, at => hand.layout(job, at)), fonts: withCustomFound(fonts, customFonts) }))
       const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: specimen ? undefined : html, parts, assets, page: drawn, drawings, phone }, withCustomWhole(fonts, customFonts)).catch(heavy), packed = tar(files)
       return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
     },

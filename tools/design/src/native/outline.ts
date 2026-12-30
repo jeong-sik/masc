@@ -58,7 +58,7 @@ function strokeOf(points: readonly Point[]): string {
 /** A letter as a path, with its baseline at a point. None for a font that keeps its outlines in another way, and for a letter that it has not. */
 export function pathOf(font: Font, letter: string, size: number, x: number, y: number): string | undefined {
   const glyph = glyphOf(font, letter), by = size / emOf(font)
-  return !font.tables.has('glyf') || (!glyph && letter.trim()) ? undefined : glyph ? contoursOf(font, glyph, [by, 0, 0, -by, x, y]).map(strokeOf).join('') : ''
+  return !font.tables.has('glyf') || !font.tables.has('loca') || (!glyph && letter.trim()) ? undefined : glyph ? contoursOf(font, glyph, [by, 0, 0, -by, x, y]).map(strokeOf).join('') : ''
 }
 
 const WORDS = /<text([^>]*)>([^<]*)<\/text>/g, plain = (text: string) => text.replace(/&(lt|gt|quot|amp);/g, (_, name: string) => ({ lt: '<', gt: '>', quot: '"', amp: '&' })[name]!)

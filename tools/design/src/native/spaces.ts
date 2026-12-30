@@ -38,8 +38,10 @@ function koreanFor({ bytes, tables }: Font, glyph: number): number {
   return glyph
 }
 
-/** How wide it is, in em. */
+/** How wide it is, in em. None for a font that has none, or that does not say it. */
 export function spaceOf(font: Font, isKorean: boolean): number | undefined {
-  const { bytes, tables } = font, glyph = glyphOf(font, ' '), told = bytes.readUInt16BE(tables.get('hhea')! + 34)
-  return glyph ? bytes.readUInt16BE(tables.get('hmtx')! + 4 * Math.min(isKorean ? koreanFor(font, glyph) : glyph, told - 1)) / bytes.readUInt16BE(tables.get('head')! + 18) : undefined
+  const { bytes, tables } = font, glyph = glyphOf(font, ' '), [head, hhea, hmtx] = ['head', 'hhea', 'hmtx'].map(tag => tables.get(tag))
+  if (!glyph || head === undefined || hhea === undefined || hmtx === undefined) return undefined
+  const own = bytes.readUInt16BE(hhea + 34) - 1
+  return bytes.readUInt16BE(hmtx + 4 * Math.min(isKorean ? koreanFor(font, glyph) : glyph, own)) / bytes.readUInt16BE(head + 18)
 }

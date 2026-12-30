@@ -6,8 +6,8 @@ export const indented = (code: Code): string[] => code.map(line => (line ? STEP 
 /** `HStack {`, what stands in it, and its end. */
 export const block = (head: string, held: Code, end = '}'): string[] => [`${head} {`, ...indented(held), end]
 
-/** Letters that look like a usual space, or like nothing. A string has them by their numbers. */
-export const UNSEEN = /[\u00a0\u2000-\u200d\u2060\ufeff]/g
+/** Letters that look like a usual space, or like nothing, and those that a string cannot hold as they are. Code has them by their numbers. */
+export const UNSEEN = /[^\P{C}\n]|[^\P{Z} ]/gu
 export const number = (n: number): string => String(Math.round(n * 100) / 100 || 0)
 /** A part of a whole, of which a hundredth is a few points of a wide view. */
 export const fine = (n: number): string => String(Math.round(n * 10000) / 10000 || 0)

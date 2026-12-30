@@ -30,13 +30,16 @@ const NOTE = '/* These fonts have only the letters of this page and are not for 
 /** The page as it is handed on. SIL counts a font as embedded in a document where taking it out is difficult or clearly discouraged: openfontlicense.org/ofl-faq, 1.11. */
 export const handedOn = (page: string): string => page.replace(/<style data-from="fonts">(?=@font-face )/, style => style + NOTE)
 
+/** One text for all files of a family, whatever a page calls it. */
+export const licenceFile = (family: string): string => `fonts/${inPath(family)}.licence.txt`
+
 /** The fonts of a page as files, and the rules that find them there. `called` is the file of the page itself. */
 export async function fontsOf(page: string, called: string, values: Values | undefined, fonts: WholeFonts): Promise<Fonts> {
   const files: [string, Buffer][] = [], rules: string[] = [], levelled = new Map<string, boolean>(), lost: Loss[] = [], faces = facesIn(page)
   for (const { family, weight, italic, isLevelled, rule } of faces) {
     const whole = await fonts.whole(family, { weight, italic }), file = `fonts/${inPath(family)}-${inPath(weight)}${italic ? '-italic' : ''}.woff2`
     if (!whole) { lost.push({ in: 'fonts/', what: `${family} ${weight}`, outcome: 'dropped', say: `The font or its licence is not in the font folder. ${called} has its letters inside; everything else is set in the next font of the list.` }); continue }
-    files.push([file, whole.data], [`fonts/${inPath(family)}.licence.txt`, whole.licence])
+    files.push([file, whole.data], [licenceFile(whole.family), whole.licence])
     rules.push(rule(file))
     levelled.set(family, isLevelled)
   }

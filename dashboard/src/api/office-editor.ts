@@ -49,41 +49,50 @@ function decodeEdit(raw: unknown): OfficeEdit {
   return { ticket, editor: new URL(editor).origin, configuration }
 }
 
-const SavesSchema = Schema.Struct({
+const NewsSchema = Schema.Struct({
+  being_edited: Schema.Boolean,
   saves: Schema.Array(Schema.Struct({
-    row: Schema.Struct({
-      at: Schema.Finite,
-      still_open: Schema.Boolean,
-      saved: Schema.optional(Schema.NonEmptyString),
-      failed: Schema.optional(Schema.String),
-      unchanged: Schema.optional(Schema.Boolean),
-    }),
-    attachment: Schema.Unknown,
+    edited_at: Schema.Finite,
+    still_open: Schema.Boolean,
+    saved: Schema.optional(Schema.NonEmptyString),
+    failed: Schema.optional(Schema.String),
+    unchanged: Schema.optional(Schema.Boolean),
+    attachment: Schema.optional(Schema.Unknown),
+    attachment_error: Schema.optional(Schema.String),
   })),
 })
 
 export interface OfficeSave {
-  /** Seconds since 1970. */
-  readonly at: number
-  /** False once the editor closed. A failed one may be followed by another. */
-  readonly stillOpen: boolean
+  /** The last change in the file, in seconds since 1970. The same time is the same content. */
+  readonly editedAt: number
   readonly outcome:
     | { readonly kind: 'saved'; readonly copy: AttachmentRef }
     | { readonly kind: 'failed'; readonly detail: string }
-    /** What the editor holds is the original, so there is no copy. */
+    /** The file is the original, so there is no copy. */
     | { readonly kind: 'unchanged' }
 }
 
-function decodeSaves(raw: unknown): readonly OfficeSave[] {
-  return Schema.decodeUnknownSync(SavesSchema)(raw).saves.map(({ row, attachment }) => {
-    const save = { at: row.at, stillOpen: row.still_open }
-    if (row.failed !== undefined) return { ...save, outcome: { kind: 'failed', detail: row.failed } }
-    if (row.unchanged === true) return { ...save, outcome: { kind: 'unchanged' } }
-    const copy = decodeAttachmentRef(attachment)
-    return copy
-      ? { ...save, outcome: { kind: 'saved', copy } }
-      : { ...save, outcome: { kind: 'failed', detail: '저장된 첨부를 찾지 못했습니다.' } }
-  })
+export interface OfficeEditNews {
+  /** False while a lost connection is away too, so it is no end by itself. */
+  readonly beingEdited: boolean
+  /** The newest content last. */
+  readonly saves: readonly OfficeSave[]
+}
+
+function decodeNews(raw: unknown): OfficeEditNews {
+  const { being_edited: beingEdited, saves } = Schema.decodeUnknownSync(NewsSchema)(raw)
+  return {
+    beingEdited,
+    saves: saves.map((save): OfficeSave => {
+      const editedAt = save.edited_at
+      if (save.failed !== undefined) return { editedAt, outcome: { kind: 'failed', detail: save.failed } }
+      if (save.unchanged === true) return { editedAt, outcome: { kind: 'unchanged' } }
+      const copy = decodeAttachmentRef(save.attachment)
+      return copy
+        ? { editedAt, outcome: { kind: 'saved', copy } }
+        : { editedAt, outcome: { kind: 'failed', detail: save.attachment_error ?? '저장된 첨부를 찾지 못했습니다.' } }
+    }),
+  }
 }
 
 export interface OfficeEditorRequestOptions {
@@ -107,10 +116,9 @@ export function startOfficeEdit(
   })
 }
 
-/** In the order the editor saved; the closing ones last. */
-export function fetchOfficeSaves(
+export function fetchOfficeEditNews(
   edit: Pick<OfficeEdit, 'ticket'>,
   options: OfficeEditorRequestOptions = {},
-): Promise<Result<readonly OfficeSave[], ApiError>> {
-  return apiGet(`${OFFICE_EDITOR_PATH}/saves/${edit.ticket}`, { ...options, decode: decodeSaves })
+): Promise<Result<OfficeEditNews, ApiError>> {
+  return apiGet(`${OFFICE_EDITOR_PATH}/saves/${edit.ticket}`, { ...options, decode: decodeNews })
 }

@@ -28,26 +28,25 @@ function workbook(sha256 = SHA, filename = '예산.xlsx'): AttachmentRef {
   }
 }
 
-const row = (outcome: Record<string, unknown>, still_open: boolean) =>
-  ({ at: 1_798_629_000, document: SHA, editor_name: 'Member', still_open, ...outcome })
-const saved = (sha256: string, still_open: boolean) =>
-  ({ row: row({ saved: sha256 }, still_open), attachment: workbook(sha256, '예산-edited.xlsx') })
-const unchanged = { row: row({ unchanged: true }, false), attachment: null }
-const failed = { row: row({ failed: 'the editor answered 500 for the saved file' }, false), attachment: null }
+const START = 1_798_629_000
+const saved = (sha256: string, still_open: boolean, edited_at = START) =>
+  ({ edited_at, still_open, saved: sha256, attachment: workbook(sha256, '예산-edited.xlsx') })
+const failed = (edited_at: number) =>
+  ({ edited_at, still_open: false, failed: 'the editor answered 500 for the saved file' })
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-/** masc, as far as this window sees it. [saves] is read again at each request. */
-function server({ state = { state: 'ready', editor: EDITOR }, saves = [] as unknown[] } = {}) {
-  const now = { saves }
+/** masc, as far as this window sees it. [now] is read again at each request. */
+function server({ state = { state: 'ready', editor: EDITOR }, being_edited = true, saves = [] as unknown[] } = {}) {
+  const now = { being_edited, saves }
   const fetchImpl = vi.fn<typeof fetch>(async (input) => {
     const { pathname } = new URL(String(input), 'http://localhost')
     if (pathname.endsWith('/office-editor')) return json(state)
     if (pathname.includes('/office-editor/edits/')) {
       return json({ ticket: 'ticket.1', editor: EDITOR, configuration: CONFIGURATION }, 201)
     }
-    if (pathname.endsWith('/office-editor/saves/ticket.1')) return json({ saves: now.saves })
+    if (pathname.endsWith('/office-editor/saves/ticket.1')) return json(now)
     return new Response(null, { status: 404 })
   })
   return { now, fetchImpl }
@@ -118,7 +117,8 @@ describe('<ExcelEditorModal>', () => {
       await screen.findByTestId('excel-editor-saved')
       expect(publish).not.toHaveBeenCalled()
 
-      masc.now.saves = [...masc.now.saves, saved('c'.repeat(64), false)]
+      masc.now.being_edited = false
+      masc.now.saves = [...masc.now.saves, saved('c'.repeat(64), false, START + 9)]
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect(publish).toHaveBeenCalledOnce()
       expect(publish.mock.calls[0]![0].sha256).toBe('c'.repeat(64))
@@ -130,22 +130,43 @@ describe('<ExcelEditorModal>', () => {
     }
   })
 
-  it('posts what was saved before when the editor closes with nothing more', async () => {
+  it('stays open while the editor has lost its connection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const masc = server({ being_edited: false, saves: [saved('b'.repeat(64), false)] })
+      const publish = vi.fn<PublishEditedCopy>(async () => {})
+      const onClose = await edited(masc.fetchImpl, publish)
+      await screen.findByTestId('excel-editor-saved')
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      expect(screen.queryByTestId('excel-editor-frame')).not.toBeNull()
+      expect(publish).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('posts the copy it has when only the same content failed to save again', async () => {
     const publish = vi.fn<PublishEditedCopy>(async () => {})
-    await edited(server({ saves: [saved('b'.repeat(64), true), unchanged] }).fetchImpl, publish)
+    const saves = [saved('b'.repeat(64), true), failed(START)]
+    await edited(server({ being_edited: false, saves }).fetchImpl, publish)
+    close()
     await waitFor(() => expect(publish).toHaveBeenCalledOnce())
     expect(publish.mock.calls[0]![0].sha256).toBe('b'.repeat(64))
+    expect(screen.queryByTestId('excel-editor-save-error')).toBeNull()
   })
 
   it('goes away when the edit ended without a copy', async () => {
-    const onClose = await edited(server({ saves: [unchanged] }).fetchImpl)
+    const onClose = await edited(server({ being_edited: false }).fetchImpl)
+    expect(onClose).not.toHaveBeenCalled()
+    close()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   })
 
   it('keeps an older copy off the post while the closing save has failed, and posts the one sent again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      const masc = server({ saves: [saved('b'.repeat(64), true), failed] })
+      const masc = server({ being_edited: false, saves: [saved('b'.repeat(64), true), failed(START + 9)] })
       const publish = vi.fn<PublishEditedCopy>(async () => {})
       const onClose = await edited(masc.fetchImpl, publish)
       close()
@@ -155,7 +176,7 @@ describe('<ExcelEditorModal>', () => {
       expect(publish).not.toHaveBeenCalled()
       expect(onClose).not.toHaveBeenCalled()
 
-      masc.now.saves = [...masc.now.saves, saved('c'.repeat(64), false)]
+      masc.now.saves = [...masc.now.saves, saved('c'.repeat(64), false, START + 9)]
       await act(() => vi.advanceTimersByTimeAsync(5_000))
       expect(publish).toHaveBeenCalledOnce()
       expect(publish.mock.calls[0]![0].sha256).toBe('c'.repeat(64))

@@ -14,9 +14,6 @@ type reader_stop = Lsp_process_manager.reader_stop =
       (** Anything else: output it could not read, a released session,
           cancellation. The text is the exception's. *)
 
-(** [Output_ended] reads ["End_of_file"], as the exception prints. *)
-val reader_stop_to_string : reader_stop -> string
-
 (** Why a request got no answer value. *)
 type request_failure =
   | Answered_error of string
@@ -32,7 +29,8 @@ type request_failure =
           was cancelled. *)
 
 (** The text a client is shown. [Disconnected] reads
-    ["LSP process <lang_id> disconnected: <reader_stop_to_string stop>"]. *)
+    ["LSP process <lang_id> disconnected: <why the reader stopped>"], where
+    [Output_ended] reads ["End_of_file"], as the exception prints. *)
 val request_failure_to_string : request_failure -> string
 
 type pending_request = {

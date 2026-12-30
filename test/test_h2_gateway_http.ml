@@ -14,7 +14,8 @@ let with_loopback_identity run =
   Masc_test_deps.with_http_base_url None (fun () ->
     Masc_test_deps.with_process_env Env_config_core.host_env_key None run)
 
-let with_gateway ?https_port ?(on_routes = fun _ -> ()) ~make_routes run =
+let with_gateway ?https_port ?(on_routes = fun _ -> ()) ?(on_fixture = fun _ -> ())
+    ~make_routes run =
   with_loopback_identity @@ fun () ->
   let base_path = Filename.temp_dir "h2-gateway-" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -52,6 +53,7 @@ let with_gateway ?https_port ?(on_routes = fun _ -> ()) ~make_routes run =
         let clock = Eio.Stdenv.clock env in
         let routes = make_routes ~sw ~clock in
         on_routes routes;
+        on_fixture fx;
         let handler =
           Server_h2_gateway.make_request_handler ~trust_policy ~routes
         in
@@ -107,6 +109,22 @@ let request ?token ~meth client path =
 let status ?token ~meth client path = fst (request ?token ~meth client path)
 
 let production ~sw ~clock = Server_routes_http.make_routes ~sw ~clock
+
+(* The terminal opens a WebSocket, which needs an HTTP/1.1 connection. The
+   handler looks at the session and the Origin first, so the request carries
+   both. *)
+let test_the_terminal_upgrade_is_unavailable_on_h2 () =
+  let admin = ref [] in
+  with_gateway
+    ~on_fixture:(fun fx ->
+      admin := Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" fx)
+    ~make_routes:production
+    (fun ~player:_ ~reader:_ client ->
+      let code, _, _ =
+        request_with_headers ~extra_headers:!admin ~meth:`GET client
+          "/api/v1/infra/sandboxes/workspace-pool/terminal"
+      in
+      check int "an administrator's request has no upgrade to use" 426 code)
 
 (* A route registered as [Ready_read_signed_in] asks for a credential under unified
    Auth_gate RBAC on HTTP/2 as on HTTP/1.1. *)
@@ -836,8 +854,8 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
 let () =
   run "H2 gateway"
     [ ( "one table"
-      , [ test_case "the upgrade-only LSP route is unavailable on h2" `Quick
-            test_upgrade_only_lsp_route_is_unavailable_on_h2
+      , [ test_case "the VM terminal's upgrade is unavailable on h2" `Quick
+            test_the_terminal_upgrade_is_unavailable_on_h2
         ; test_case "public read follows the router" `Quick test_public_read_follows_the_router
         ; test_case "token permission follows the router" `Quick
             test_token_permission_follows_the_router

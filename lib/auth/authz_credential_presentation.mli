@@ -24,8 +24,8 @@ type request =
         (** Every value of the [__Host-masc_session] cookie, from every
             [Cookie] field. *)
   ; query_credential : bool
-        (** A credential in the query string: [token], [sse_kind=observer], or
-            the IDE LSP token. *)
+        (** A credential in the query string: [token] or
+            [sse_kind=observer]. *)
   }
 
 (** A credential that is there and does not read. *)

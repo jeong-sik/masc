@@ -88,8 +88,8 @@ type request =
   ; session_cookie : session_cookies
   ; bearer : bool  (** An [Authorization] or an internal token header is there. *)
   ; query_credential : bool
-        (** A credential in the query string: [token], [sse_kind=observer], or
-            the IDE LSP token. *)
+        (** A credential in the query string: [token] or
+            [sse_kind=observer]. *)
   ; origin : origin
   ; csrf : string option  (** The value of {!csrf_header}, if any. *)
   }

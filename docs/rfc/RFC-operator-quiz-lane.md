@@ -25,8 +25,8 @@ The design in one paragraph:
 
 - An `operator-quiz` Lane Add-on package runs in its own container and keeps its own append-only log on its persistent state volume.
 - A Schedule sends it a `compose` action at the times the operator picks.
-- The package reads recent fleet records through the host, then asks its `author` exact-output lane for questions as JSON that must match a schema shipped in the package.
-- It checks every quote against the record bytes it read, writes the answer key to its log, and only then raises the questions in TUI Approvals.
+- In 0.10.0 a new quiz uses the `author` lane twice. The first call organizes authorized material into topic notes. The second receives only checked notes as study material. Both return the package's JSON schema.
+- The package verifies citations, saves the questions with their keys and opens an operator ask. The Dashboard and TUI let the operator read the saved notes before and during the quiz.
 - Choice answers are graded by comparing choice ids. Free-text answers go to its `grade` exact-output lane.
 - The package publishes score, sessions, the debt map and review items as ordinary Lane rows. The TUI shows them on the generic Add-on Results screen.
 
@@ -52,13 +52,13 @@ The operator's own words were relayed for O3 and O4 only. O1, O2 and O5-O8 were 
 ### 1.2 Design decisions
 
 - D1. The feature is a Lane Add-on package, `operator-quiz`. It appears in the Lanes list as one `package` row (`docs/spec/00-glossary.md:1374-1384`).
-- D2. Question writing and free-text grading are two exact-output lanes owned by the package: `author` and `grade`. The package ships their JSON Schemas. The operator writes their models in `runtime.toml`.
+- D2. The package owns two exact-output lanes. `author` prepares notes and writes questions in separate calls. `grade` judges written answers. The package ships their JSON Schemas. The operator selects models in `runtime.toml`.
 - D3. The package never calls the host. The host asks the package what it is waiting for and delivers results (§4.4). The package's state says what it waits for. The host's records say what happened.
 - D4. The answer key is on the package's persistent volume before the question exists anywhere the operator can see it.
 - D5. A choice grade is a pure function of the key and the answer. It is never stored.
 - D6. A free-text grade is the `grade` lane's output, accepted by the package and stored as `Judged`. A later `Judged` replaces an earlier one for display and scoring. Both stay in the log.
 - D7. The operator disputes a grade with a `dispute` action carrying their own words. The package regrades through the `grade` lane. The operator never writes a grade (O5).
-- D8. The code has no spacing intervals or due dates. The `author` lane sees each review item's attempt history and picks re-asks, following the practice written in the package prompt (§7).
+- D8. During preparation `author` receives the histories of eligible review items and chooses which to revisit (§7). The prompt describes the spacing practice.
 - D9. Success is measured by recovery on re-asked items (§14), not by the average score.
 - D10. Every question cites at least one record with a verbatim quote. The package checks every quote against record bytes the host read and retained, for all seven source kinds. The check is exact containment in those bytes. It tests whether a quote the model claims is really there; it is not a word or pattern match that guesses meaning (§4.11).
 
@@ -224,9 +224,9 @@ Read on 2026-10-20 for the previous revision and not re-read: `<base-path>/.masc
 1. A Schedule fires `masc.lane_act` with `{installation_id = "operator-quiz", action = {kind = "compose", questions = 5}}` (K5). `questions` is required: the operator says how many to ask, and the package has no default.
 2. The host queues the action on the installation's live worker. The package records a new session in its log and returns `confirmed`.
 3. The action reaching a terminal receipt starts a host request cycle (K2). The package lists what it waits for: record reads first (K3).
-4. The host reads the records, retains the bytes, and delivers each page. The package stores its cursors and asks for an `author` call with the new material and the review items' histories.
-5. The host runs the `author` lane (K1) and delivers the JSON. The package checks every question and quote. It appends `Posed` rows with the keys, then lists an `ask` without keys or sources.
-6. The host records the installation ask (K4). The question appears in Approvals.
+4. The host reads the selected records, retains the bytes and delivers each page. The package sends the new material and eligible review histories to `author` for `prepare_notes`.
+5. The package checks each note and quote. It sends the accepted notes to `author` for `write_questions` and checks every question against that request. It appends `Posed` rows with the keys before listing an `ask` with the matching notes.
+6. The host records the installation ask and its `study_notes` (K4). The keys, rubrics and explanations stay with the package until the answer.
 7. The operator answers in Approvals. The answer is recorded by the host and starts a cycle. The host delivers the answers.
 8. The package grades choices on the spot. For each free-text answer it asks for a `grade` call, and stores the result as `Judged`.
 9. After the cycle, the host runs one ordinary observation. The package publishes its projection rows, and the TUI Results screen shows them.
@@ -245,11 +245,14 @@ sequenceDiagram
   H->>W: lane_host_requests
   W-->>H: read_records, read_file
   H->>W: lane_host_result (pages, retained hashes)
-  W-->>H: exact_output author
-  H->>L: one-shot call, package schema
+  W-->>H: exact_output author (prepare_notes)
+  H->>L: selected material and eligible history
+  H->>W: lane_host_result (notes JSON)
+  W-->>H: exact_output author (write_questions)
+  H->>L: checked notes
   H->>W: lane_host_result (questions JSON)
-  W->>V: Posed rows with keys
-  W-->>H: ask (no keys, no sources)
+  W->>V: Posed rows with notes and keys
+  W-->>H: ask (questions and study notes)
   H->>T: question in Approvals
   T->>H: answer
   H->>W: lane_host_result (answers)
@@ -458,7 +461,7 @@ repository_id = "masc"
 
 - A new store per declaration in the Lane store, append-only, with `Asked`, `Answered` and `Withdrawn`.
 - It reuses `Keeper_ask.question`, `Keeper_ask.parse_answers`, `Keeper_ask.answer`, the responder record and the first-terminal-wins fold (`lib/keeper/keeper_ask.mli:191-196`).
-- The asker is the installation: its declaration id and package title. It carries no Keeper continuation. A question may name the Keeper the package asks for, and the answer then reaches that Keeper too (`docs/guides/lane-addon-toml.md`). The quiz names none.
+- The installation is the asker. Only an operator-only study ask may include `study_notes`. When present they match the questions one for one, in order, by `question_id`. Each has a topic, a summary and verbatim excerpts. A retry with changed notes cannot replace an existing ask. A Keeper-directed ask cannot carry them ([installation asks](../guides/lane-addon-toml.md)).
 - Routes: `GET /api/v1/lane-addons/asks` (open by default, `include_resolved` optional) and `POST /api/v1/lane-addons/ask-answer`. The responder is recorded as the Dashboard surface, as Keeper answers are.
 - An answer starts a K2 cycle. If the worker is down, the answer waits in the store and is delivered when the next worker lists the `ask` again. No separate delivery ledger is needed.
 - Only the package withdraws its own question.
@@ -550,10 +553,10 @@ The binding also names `language` and `timezone`. The time zone is the operator'
 |---|---|
 | `Session_opened` | session id, action request id, requested question count, grants, language, opened time |
 | `Material_read` | session id, request id, digest of the kept request and result under `/state/operator-quiz/pages/` (the page's cursor, completeness and SHA-256 are in it) |
-| `Exact_requested` | session id, request id, output name, request digest. The request body is already at `/state/operator-quiz/requests/<digest>.json` |
+| `Exact_requested` | session id, request id, output name, request digest and, for new author requests, `phase`. The request body is already at `/state/operator-quiz/requests/<digest>.json` |
 | `Grade_requested` | ask id, question id, grade request id, request digest. Written with the answer for each written answer, and again at the next `compose` after a `Grade_failed`. The body is kept the same way |
-| `Posed` | ask request id, question id, item id, topic, key (`choices` ids or `points` rubric), sources |
-| `Draft_rejected` | author request id, question index, reason |
+| `Posed` | ask request id, question id, item id, topic, question, key (choice ids or rubric), sources, and the saved study summary and explanation when present |
+| `Draft_rejected` | author request id, index within that request's notes or questions, reason |
 | `Session_failed` | session id, reason (closed, see Sessions) |
 | `Answer_received` | host ask id, answers, responder, answered time |
 | `Judged` | ask id, question id, verdict (`correct`, `incorrect`, `void`), rationale (for `void`, what is wrong with the question or key), grade request id |
@@ -568,22 +571,22 @@ What the last read leads to is written together with it, in one write. A write t
 
 **Compose, step by step.**
 1. List `read_records` from each grant's cursor until each reports `complete`. The cursor is the last one recorded by a session that reached `asked`; material read by a failed or superseded session is read again. With no such cursor the read starts `since` the first session the log holds, the time the operator turned the quiz on, not from the start of the history: the author only ever sees the newest material that fits one request, and reading a workspace's whole Board and history first ran the worker out of memory on its first live session (#44537). List `read_file` for the files the new commits changed under the grant paths. While reading, the worker keeps only each result's status, cursor and, for a repository page, the commit ids and covered paths; record bodies and file contents stay in the retained pages. A worker that kept every page it read, or read every kept page back after a restart, ran out of memory on that same first session (#44537).
-2. List `exact_output author` with:
+2. List `exact_output author` for `prepare_notes`. Its input includes
    - the material, each record with its retained SHA-256, read back from the retained pages from the last read backwards and only as far as one request can hold, since the request keeps only the newer part that fits;
    - every review item's attempt history, without the items that an open question is about (§7);
    - the requested count and the language.
 
-   The material may be empty: with no new record, the history alone lets the `author` ask a missed item again, citing its earlier sources (§7).
-3. On the result, check each question:
-   - every key choice id is one of its choices;
-   - a `Single` question has exactly one key;
-   - a question without choices has a rubric;
-   - every source names a record the package read;
-   - every quote occurs byte for byte in that record's retained bytes.
-4. A question that fails is dropped as `Draft_rejected`, with the reason. The package does not list another `author` request to replace it. If no question passes, the session fails with `no_question_passed`.
-5. Append the `Posed` rows. Only after that write succeeds, list the `ask`, without keys or sources.
+   If no new records are available, a review item can supply previously verified quotes from its own history.
+3. Accept notes only when `questions` is empty. Require a topic, a summary and at least one verbatim quote. Check the source, pin and exact quote against the retained input. A review note must identify one eligible item offered in that request. Assign each accepted note a `note_id`. With none left, fail with `no_note_passed` and keep the previous reading cursor.
+4. List `exact_output author` for `write_questions` with the accepted notes. The writer receives neither raw material nor attempt histories. Its result must have an empty `notes` array. Check each question as follows.
+   - Require a `note_id` in this request. Derive topic, summary, citations and review identity from that note.
+   - Recheck that any review item can still be asked. A direct review may have opened while the writer was running.
+   - Enforce the requested format and valid keys. Single choice needs exactly one key. Written questions need a rubric.
+5. Record rejected candidates as `Draft_rejected` against the corresponding request. Keep valid siblings. If no question passes, fail with `no_question_passed`.
+6. Append `Posed` rows. Once those writes succeed, list the `ask` with the saved notes for the questions actually posed. Keep grading fields out of the ask.
+7. A direct `review` reuses eligible misses and skips with saved notes, without author calls or cursor movement. An old ask without notes can still be answered and graded. A pending author request without a phase must be superseded by a fresh compose.
 
-The only follow-up `author` requests inside one session are the reductions of §7 after an input refusal. Each one is smaller than the one before, unless an answer arrives in between: a request holds the items as they are when it is written, so a question answered wrongly by then adds its item. The reductions still end, because each one leaves out the items that are not owed or half of the records. When nothing is left to drop, the session fails.
+Both phases share the existing author binding. A typed size refusal can lead to a smaller request in the same phase (§7). Dispatch and delivery recheck grant identities, the retained body and the recorded phase.
 
 **Sessions.** A session is the package's record, not a host state. The host knows only requests, results, questions and answers. A session's state is a fold of the log; only the events in the Log table are stored.
 
@@ -601,10 +604,12 @@ The only follow-up `author` requests inside one session are the reductions of §
 - `author_invalid_output {request_id}`;
 - `author_input_refused {request_id; kind}`: refused after the reductions of §7 had nothing left to drop;
 - `author_outcome_unknown {request_id}`;
-- `author_request_exceeds_frame {request_id}`: one material record alone made the author request larger than the package's reply frame, so it could not be listed (§7);
+- `author_request_exceeds_frame {request_id}` when the smallest available input still exceeds the package's reply frame (§7)
+- `ask_request_exceeds_frame {request_id}` when the questions with their notes cannot fit a single ask
 - `result_exceeds_frame {request_id}`: an author or ask result was larger than the frame. Read results are read back in pieces instead;
 - `no_material`: every grant was read and held no new record, and no item can be asked again: none was asked before, or an open question is about each of them;
-- `no_question_passed`: every draft became `Draft_rejected`, each with its own reason.
+- `no_note_passed` when preparation returned no usable notes
+- `no_question_passed` when the writer returned no usable questions
 
 Every state ends on an event the package sees. None ends on elapsed time or on a count.
 
@@ -621,8 +626,8 @@ There is no limit on how many sessions can be `asked` at once. Each `compose` ad
 |---|---|---|
 | Record bytes a question cites | Lane store blobs (K3) | The citation must stay checkable after an edit or a release deletes the source |
 | Exact request and outcome | Lane store (K1) | Persist before the model call (`docs/constitution.xml:240-243`); a restart must not call the model again for a request whose started marker is retained |
-| Question text and the operator's answer | Installation question store (K4) | The answer reaches the host, possibly while the worker is down |
-| Key, topic, review item, sources | Package log on `/state` | Must exist before the answer; only the package knows what they mean |
+| Question text, public study notes and the operator's answer | Installation question store (K4) | The same material must remain available while the worker is down |
+| Key, explanation, topic, summary, review item, sources | Package log on `/state` | The question and its evidence must survive a restart and a direct review |
 | Free-text verdict | Package log `Judged`, plus the retained `grade` outcome | The package's acceptance and the model's output are different facts |
 | A session's failure, a grade's failure | Package log `Session_failed`, `Grade_failed` | A delivered final result must be consumed by a durable event (§4.9) |
 | Choice verdict | Not stored | A pure function of key and answer |
@@ -663,8 +668,8 @@ New host state is limited to the first three rows. Each one holds a fact that wo
 - Each kind's pin has one spelling, written by the package and read back strictly: `p-<hex>`, `p-<hex>/c-<hex>`, `<sha>:<path>`, `<sha>`, `<name>@<revision>`, `<number>@<merge sha>`, and `<number>/r<review id>` or `<number>/c<comment id>`. A record whose id would give another spelling is refused as a result, before any pin is written. A `repo_file` pin names no line range: the quote is checked by containment in the whole file.
 - Each source carries a verbatim `quote` with no whitespace or case normalisation, plus the SHA-256 of the retained bytes. The key must follow from the quoted text. The `author` prompt asks for that, and the dispute path checks it.
 - `repo_file` covers changelog fragments (cited by a commit that still has them), `CHANGELOG.md` release sections, RFCs, the constitution and code. ocaml-refactor-woman's review pitfalls fit `pr_comment`.
-- A source is never shown before the answer, because a citation like "PR #44081" can give the answer away.
-- Selection is guidance in the `author` prompt, not code. Prefer:
+- The operator sees each note's topic, summary and exact quotes before answering. The reveal adds the explanation, verdict and source identities. The exact quote check does not establish the correctness of a summary or a key.
+- The note preparation prompt asks the model to prefer
   - things the operator decided or merged;
   - records since the last session;
   - release notes;
@@ -681,7 +686,7 @@ New host state is limited to the first three rows. Each one holds a fact that wo
 
 - An answer `Chose ids` is correct when its id set equals the key set, and incorrect otherwise. A `Multi` question needs the exact set; there is no partial credit.
 - The verdict is recomputed whenever the package builds its rows, and never stored.
-- On a re-ask, the prompt tells the `author` lane to reshuffle choice positions and draw wrong choices from real neighbouring facts.
+- The writer chooses plausible misunderstandings of the same note as distractors. Direct review preserves the saved question and its note.
 
 ### 6.2 Free text
 
@@ -718,13 +723,13 @@ New host state is limited to the first three rows. Each one holds a fact that wo
   - how many correct answers in a row end the history;
   - its topic and sources.
 - No code computes a due date. A table of intervals would be a number deciding what to ask, and there is no local data to choose between Leitner boxes, SM-2 and FSRS.
-- The `author` lane receives every item's history and picks re-asks. The package prompt describes a starting practice in words:
+- The `prepare_notes` call receives eligible review histories. The package prompt suggests the following practice.
   - ask a missed item again on a later day;
   - leave longer gaps after each correct answer;
   - stop asking an item after several correct answers spread over time.
-- The package checks that every `reask_of` names a known item.
-- While a question about an item is open (its session is `asked`), the `author` is not told of the item and a `reask_of` cannot name it. So an item waits for one answer at a time, and the answer to one question never shows the key or the sources of another that is still open. Once the question is answered, the item can be asked again.
-- If the provider refuses the `author` request as too large, the package sends the open-debt items (latest attempt a miss) alone and marks the session `history_scope = open_debt_only`. If it is still too large, the package sends the newer half of the material, and halves again on each refusal. A request that would not fit the package's own reply frame is cut the same way before it is listed; the frame is the transport limit the worker already has. The older half is not asked about in this session; the next session reads from this session's cursors. When one record is left and the provider still refuses, the session fails with `author_input_refused`. These react to the provider's typed refusal. They are not size rules.
+- A review note names an item through `reask_of`. The worker checks that item against the offered histories and current eligibility. The writer selects a retained note via `note_id`.
+- An item with an open question stays out of new prompts and direct review until an answer arrives. Checking it again when the writer returns prevents two simultaneous questions about the same review item.
+- A typed size refusal during preparation narrows history to items with an outstanding miss (`history_scope = open_debt_only`) and then halves material, keeping the newer half. During writing, retries can only take a subset of the previous notes. The package applies the same reductions before listing a request that would exceed its reply frame. If nothing can be dropped after a provider refusal, the session fails with `author_input_refused`.
 - Trade-off: this is less predictable than a coded schedule. Every re-ask shows in the item history, and R (§14) shows whether it works. If R stays low, a coded schedule is the next RFC.
 
 ## 8. Projections: score, history, debt map
@@ -732,7 +737,7 @@ New host state is limited to the first three rows. Each one holds a fact that wo
 The package computes these from its log and publishes them as rows on every observation. The host retains them as it retains any output. Nothing new is stored.
 
 - **Attempt state (closed):** `open | withdrawn | correct of by | incorrect of by | skipped | awaiting_judgment | void`, where `by = key | judgment of judged_at`.
-- **`quiz/sessions`:** one row per compose. It shows the session's state (§4.9 Sessions), counts of correct, incorrect, skipped, awaiting and void questions, and the session's history scope. A `failed` session shows its typed reason and request id; a `superseded` session names the session that replaced it. Every session that fails has a row, so a session that fails after its scheduled occurrence `Succeeded` is visible here. A compose that never ran has no session; its receipt says why (§4.7). The row is a projection; nothing reads it to decide anything.
+- **`quiz/sessions`** has one row per compose with state (§4.9), question counts and history scope. While writing, the title distinguishes note preparation from question writing. Rejected candidates in new sessions carry `phase` and `request_id`. Failed sessions show the reason and, when available, the request id. Superseded sessions name their replacement. A compose that never ran has only its receipt (§4.7).
 - **`quiz/questions`:** one row per answered question. This is the reveal: your answer, the expected answer, the verdict and its chain, and the sources with quotes and hashes. A question that is still open has no row, so the key never shows early.
 - **Score:** correct divided by (correct + incorrect + skipped), per session and over all attempts. It is always shown with its numerator and denominator. Rows carry timestamps; grouping by local day happens on display. The score is not used as a control or as the success signal.
 - **`quiz/topics` (debt map):** one row per topic, showing:
@@ -744,11 +749,11 @@ The package computes these from its log and publishes them as rows on every obse
 
   There are no weights and no ranking formula. Order on screen is by open debt, then name, for display only.
 - **`quiz/items`:** the review items of §7.
-- **`quiz/measures`:** R, G and P (§14) as fractions, plus counts of rejected drafts, failed sessions by reason, failed grades, refused calls and questions posed but never asked. It carries no pass or fail field.
+- **`quiz/measures`** includes R, G and P (§14) and counts of rejected notes and questions, failed sessions by reason, failed grades, refused inputs and questions posed but never asked. A normal transition between author phases adds zero to `author_refusals`.
 
 ## 9. TUI surfaces
 
-- **Today's quiz:** Approvals, through K4 and K6. Same answering keys as today.
+- **Today's quiz** appears in Approvals through K4 and K6. Press `B` in navigation mode to open the study notes. Return to the draft without losing answers.
 - **Reveal after answering:** the Approvals answer receipt jumps to the installation's Results. `quiz/questions` rows show the reveal through the package's presentation readings.
 - **History, debt map, items, measures:** the same Results screen, through the other four lanes.
 - **Material, calls, refusals:** the K6 "Host requests" view, and the Records tab for raw rows.
@@ -826,7 +831,9 @@ Day to day:
 - **Q2. GitHub credential.** Decided: K3 reads merged PRs and review comments with the server's `[repositories] github_token_file` token, read-only, as the PR overview does (`lib/server/server_repository_pulls.mli`). No separate credential is introduced.
 - **Q3. Leftover history.** Decided: L13 keeps the released `CHANGELOG.md` lines (`CHANGELOG.md:5479`, `:5605-5606`) and the evidence manifests that only list file hashes. They record what shipped or what a past run read; they do not describe the current system.
 
-No operator decision is open. The choice of a separate K4 store (§12 A6) is the author's; the operator can reverse it.
+### 13.3 Open-book study (2026-12-30)
+
+The operator chose to have the package automatically organize currently allowed material by topic, use only those notes for new questions and keep the notes available during the quiz. This applies to scheduled and manual rounds.
 
 ### 13.3 Review responses (2026-10-20)
 

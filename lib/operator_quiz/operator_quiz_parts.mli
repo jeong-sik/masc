@@ -127,6 +127,13 @@ module History_scope : sig
   val of_string : string -> t option
 end
 
+(** Both steps use the installation's existing author output. *)
+module Author_phase : sig
+  type t = Prepare_notes | Write_questions
+  val to_string : t -> string
+  val of_string : string -> t option
+end
+
 (** The package's exact outputs, as [lane.toml] declares them. *)
 module Exact_output : sig
   type t = Author | Grade

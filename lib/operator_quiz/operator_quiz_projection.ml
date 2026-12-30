@@ -99,6 +99,21 @@ let review_rows sessions (items : Grading.item list) =
 
 let sum = List.fold_left ( + ) 0
 
+(* Only an input refusal repeats a phase. The request records the phase
+   even when a cut write loses the separate history context. *)
+let author_refusals (session : Session.t) =
+  let rec count n = function
+    | (one : Event.Exact_requested.t) :: ((next :: _) as rest) ->
+      let retry = one.output = Exact_output.Author && next.output = Exact_output.Author && one.phase = next.phase in
+      count (if retry then n + 1 else n) rest
+    | [_] | [] -> n in
+  let terminal = match Session.failure session with
+    | Some (Failure.Author_input_refused _) -> 1
+    | Some (Not_allowed _ | Author_invalid_output _ | Author_outcome_unknown _ | No_note_passed
+           | No_question_passed | No_material | Result_exceeds_frame _ | Author_request_exceeds_frame _
+           | Ask_request_exceeds_frame _) | None -> 0 in
+  count terminal session.requests
+
 let measures_row sessions (items : Grading.item list) zone observed_at =
   let* recoveries = Masc_result_list.map (fun item -> recovered item zone) items in
   let recoveries = List.filter_map Fun.id recoveries in
@@ -129,15 +144,13 @@ let measures_row sessions (items : Grading.item list) zone observed_at =
         if List.mem_assoc kind failures then List.map (fun (name, count) ->
             if String.equal name kind then (name, count + 1) else (name, count)) failures
         else failures @ [ (kind, 1) ]) [] sessions in
-  let refused = Option.value ~default:0 (List.assoc_opt "author_input_refused" failures) in
   let fields =
     [ "recovery", Row.fraction (List.length (List.filter Fun.id recoveries)) (List.length recoveries);
       "participation", Row.fraction graded posed; "score", Row.fraction correct graded;
       "changed_grades", Row.fraction (sum changed) graded;
       "rejected_drafts", `Int (sum (List.map (fun (session : Session.t) -> List.length session.rejected) sessions));
       "failed_sessions", `Assoc (List.map (fun (kind, count) -> kind, `Int count) failures);
-      "author_refusals", `Int (sum (List.map (fun (session : Session.t) ->
-          max (List.length session.requests - 1) 0) sessions) + refused);
+      "author_refusals", `Int (sum (List.map author_refusals sessions));
       "posed_never_answered", `Int (sum (List.map (fun (session : Session.t) ->
           match session.state with
           | Session.Failed _ -> List.length session.posed
@@ -172,9 +185,8 @@ let with_backup ~now backup output =
   { rows = List.map attach output.rows; export }
 
 let observation ?scopes ?grant_scopes ?grade_delivery ~zone ~now ?export sessions =
-  (* Items and topics come from answered sessions only: a question still
-     open must not show its sources, because a citation can give the answer
-     away. An item asked again keeps the sources its earlier answers revealed. *)
+  (* Items and topics summarize answered sessions. A pending ask carries
+     its own study notes without adding a graded attempt. *)
   let revealed = List.filter (fun session -> Option.is_some (Session.answer session)) sessions in
   let* items = Grading.items revealed in
   let session_row (session : Session.t) =

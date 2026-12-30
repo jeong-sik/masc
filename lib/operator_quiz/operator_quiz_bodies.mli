@@ -17,13 +17,15 @@ val author_request_id : Operator_quiz_session.t -> string
 (** [<session>-author-<n>], where [n] counts the session's exact requests
     so far. *)
 
+type author_request = private { phase : Operator_quiz_parts.Author_phase.t; body : Yojson.Safe.t }
+
 val notes_body :
   prompt:string ->
   Operator_quiz_session.t ->
   history:Operator_quiz_grading.item list ->
   scope:Operator_quiz_parts.History_scope.t ->
   Material.t list ->
-  (Yojson.Safe.t, [> Addon_records.Errors.log_error ]) result
+  (author_request, [> Addon_records.Errors.log_error ]) result
 (** The session's next author request, {!author_request_id}. Its one user
     message is the JSON
     payload, keys sorted: the language, the question count, the format,
@@ -36,7 +38,7 @@ val questions_body :
   prompt:string -> Operator_quiz_session.t ->
   scope:Operator_quiz_parts.History_scope.t ->
   Operator_quiz_note.t list ->
-  (Yojson.Safe.t, [> Addon_records.Errors.log_error ]) result
+  (author_request, [> Addon_records.Errors.log_error ]) result
 (** Only checked notes, with no record bodies or attempt history. *)
 
 type input =
@@ -45,8 +47,10 @@ type input =
 
 type author_payload = { history_scope : Operator_quiz_parts.History_scope.t; input : input }
 
-val author_payload : Yojson.Safe.t -> (author_payload, [> Addon_records.Errors.log_error ]) result
-(** The phase and its exact input, read back from the kept user message. *)
+val author_payload :
+  phase:Operator_quiz_parts.Author_phase.t option -> Yojson.Safe.t ->
+  (author_payload, [> Addon_records.Errors.log_error ]) result
+(** The phase and its exact input must agree with the retained event. *)
 
 type dispute = { note : string; prior : Operator_quiz_grading.verdict; records : Material.t list }
 (** The operator's words, the verdict they dispute, and the records the

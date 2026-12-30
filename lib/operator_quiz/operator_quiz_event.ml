@@ -20,7 +20,13 @@ module Material_read = struct
 end
 
 module Exact_requested = struct
-  type t = { session_id : string; request_id : string; output : Exact_output.t; digest : string }
+  type t = {
+    session_id : string;
+    request_id : string;
+    output : Exact_output.t;
+    digest : string;
+    phase : Author_phase.t option;
+  }
 end
 
 module Author_context_recorded = struct
@@ -154,9 +160,10 @@ let to_json = function
   | Material_read { session_id; request_id; digest } ->
     event "material_read" [ "session_id", `String session_id; "request_id", `String request_id;
                             "digest", `String digest ]
-  | Exact_requested { session_id; request_id; output; digest } ->
-    event "exact_requested" [ "session_id", `String session_id; "request_id", `String request_id;
-                              "output", `String (Exact_output.to_string output); "digest", `String digest ]
+  | Exact_requested { session_id; request_id; output; digest; phase } ->
+    event "exact_requested" ([ "session_id", `String session_id; "request_id", `String request_id;
+                               "output", `String (Exact_output.to_string output); "digest", `String digest ]
+      @ Option.fold ~none:[] ~some:(fun p -> [ "phase", `String (Author_phase.to_string p) ]) phase)
   | Author_context_recorded { session_id; request_id; history_scope } ->
     event "author_context_recorded" [ "session_id", `String session_id; "request_id", `String request_id;
                                       "history_scope", `String (History_scope.to_string history_scope) ]

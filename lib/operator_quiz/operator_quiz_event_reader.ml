@@ -57,7 +57,14 @@ let exact_requested fields =
     | Some output -> Ok output
     | None -> refuse (Printf.sprintf "output %s is not an exact output of this package" (Json.repr_string name)) in
   let* digest = Field.text (get "digest") "digest" in
-  Ok (Exact_requested { session_id; request_id; output; digest })
+  let* phase = match List.assoc_opt "phase" fields, output with
+    | None, _ -> Ok None
+    | Some (`String name), Exact_output.Author ->
+      (match Author_phase.of_string name with
+       | Some phase -> Ok (Some phase)
+       | None -> refuse "unknown author phase")
+    | Some _, (Exact_output.Author | Grade) -> refuse "invalid phase for this output" in
+  Ok (Exact_requested { session_id; request_id; output; digest; phase })
 
 let author_context_recorded fields =
   let get = Field.get fields in
@@ -123,6 +130,9 @@ let of_json value : (t, Addon_records.Errors.log_error) result =
     | `String name -> Some name
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> None in
   let read label keys decode = let* fields = Field.exact value ("event" :: keys) label in decode fields in
+  let optional keys = match value with
+    | `Assoc fields -> List.filter (fun key -> List.mem_assoc key fields) keys
+    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> [] in
   let opening = [ "session_id"; "action_request_id"; "questions"; "grants"; "language"; "opened_at" ] in
   match name with
   | Some "session_opened" ->
@@ -141,15 +151,13 @@ let of_json value : (t, Addon_records.Errors.log_error) result =
       let* request_id = Field.text (get "request_id") "request_id" in
       let* digest = Field.text (get "digest") "digest" in
       Ok (Material_read { session_id; request_id; digest }))
-  | Some "exact_requested" -> read "exact_requested" [ "session_id"; "request_id"; "output"; "digest" ] exact_requested
+  | Some "exact_requested" ->
+    read "exact_requested" ([ "session_id"; "request_id"; "output"; "digest" ] @ optional [ "phase" ]) exact_requested
   | Some "author_context_recorded" ->
     read "author_context_recorded" [ "session_id"; "request_id"; "history_scope" ] author_context_recorded
   | Some "posed" ->
-    let optional = match value with
-      | `Assoc fields -> List.filter (fun key -> List.mem_assoc key fields) [ "explanation"; "study_note" ]
-      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> [] in
     read "posed" ([ "session_id"; "ask_id"; "question_id"; "item_id"; "topic"; "question"; "key"; "sources" ]
-                  @ optional) posed
+                  @ optional [ "explanation"; "study_note" ]) posed
   | Some "draft_rejected" ->
     read "draft_rejected" [ "session_id"; "request_id"; "index"; "reason" ] (fun fields ->
       let get = Field.get fields in

@@ -43,7 +43,9 @@ let author_request_id (session : Session.t) =
   Printf.sprintf "%s-%s-%d" session.session_id (Exact_output.to_string Exact_output.Author)
     (List.length session.requests)
 
-let author_body ~prompt (session : Session.t) ~scope input =
+type author_request = { phase : Author_phase.t; body : Yojson.Safe.t }
+
+let author_body ~prompt ~phase (session : Session.t) ~scope input =
   let* mode = match session.study with
     | Some { mode = (Study.Read _ as mode); _ } -> Ok (Study.name mode)
     | Some { mode = Study.Review _; _ } | None ->
@@ -51,19 +53,20 @@ let author_body ~prompt (session : Session.t) ~scope input =
   let payload =
     `Assoc ([ "language", `String session.language; "questions", `Int session.questions;
               "mode", `String mode; "as_of", `Float session.opened_at;
-              "history_scope", `String (History_scope.to_string scope) ] @ input) in
+              "history_scope", `String (History_scope.to_string scope);
+              "phase", `String (Author_phase.to_string phase) ] @ input) in
   let* text = message_text payload in
-  Ok (exact_body ~request_id:(author_request_id session) ~output:Exact_output.Author ~system:prompt text)
+  Ok { phase; body = exact_body ~request_id:(author_request_id session) ~output:Exact_output.Author ~system:prompt text }
 
 let notes_body ~prompt session ~history ~scope records =
   let history = Quiz_course_laws.told Grading.open_debt scope history in
-  author_body ~prompt session ~scope
-    [ "phase", `String "prepare_notes"; "material", `List (List.map Material.to_json records);
+  author_body ~prompt ~phase:Author_phase.Prepare_notes session ~scope
+    [ "material", `List (List.map Material.to_json records);
       "items", `List (List.map item_json history) ]
 
 let questions_body ~prompt session ~scope notes =
-  author_body ~prompt session ~scope
-    [ "phase", `String "write_questions"; "notes", `List (List.map Note.to_json notes) ]
+  author_body ~prompt ~phase:Author_phase.Write_questions session ~scope
+    [ "notes", `List (List.map Note.to_json notes) ]
 
 type input =
   | Records of { material : Material.t list; items : (string * Source.t list) list }
@@ -73,7 +76,10 @@ type author_payload = { history_scope : History_scope.t; input : input }
 
 let unkept = refusef "a kept author request does not carry its payload: %s"
 
-let author_payload body =
+let author_payload ~phase body =
+  let* phase = match phase with
+    | Some phase -> Ok phase
+    | None -> unkept "no recorded author phase. Start a new round to prepare study notes" in
   let message = match body with
     | `Assoc fields ->
       (match List.assoc_opt "messages" fields with
@@ -104,19 +110,21 @@ let author_payload body =
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> unkept "not an item" in
   let exact keys = Addon_records.Field.exact (`Assoc payload)
       ("phase" :: "language" :: "questions" :: "mode" :: "as_of" :: "history_scope" :: keys) "author input" in
-  let* input = match List.assoc_opt "phase" payload with
-    | Some (`String "prepare_notes") ->
+  let* () = match List.assoc_opt "phase" payload with
+    | Some (`String name) when Author_phase.of_string name = Some phase -> Ok ()
+    | Some _ | None -> unkept "the author phase does not match the request" in
+  let* input = match phase with
+    | Author_phase.Prepare_notes ->
       let* fields = exact [ "material"; "items" ] in
       let* material = list fields "material" Material.of_json in
       let* items = list fields "items" item in
       Ok (Records { material; items })
-    | Some (`String "write_questions") ->
+    | Author_phase.Write_questions ->
       let* fields = exact [ "notes" ] in
       let* notes = list fields "notes" Note.of_json in
       (match notes with
        | [] -> unkept "no checked notes"
-       | _ :: _ -> Ok (Notes notes))
-    | Some _ | None -> unkept "no recognized author phase. Start a new round to prepare study notes" in
+       | _ :: _ -> Ok (Notes notes)) in
   Ok { history_scope; input }
 
 type dispute = { note : string; prior : Grading.verdict; records : Material.t list }

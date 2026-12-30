@@ -26,6 +26,11 @@ worker supplies its topic, evidence and review identity. A size retry can
 drop notes but cannot add records. With no usable notes the round ends as
 `no_note_passed` and does not advance the reading cursor.
 
+The session shows which phase is running. Its `rejected_drafts` entries
+link each rejected note or question to the phase and request that produced
+it. `author_refusals` counts size refusals, including a final refusal when
+the input cannot shrink further. A successful two-step round counts zero.
+
 The operator's ask carries `study_notes` in question order, with topic,
 summary and excerpts. The Dashboard and TUI read the saved version during
 the quiz. Keys, rubrics and explanations stay with the worker until the

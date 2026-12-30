@@ -1,10 +1,13 @@
 (* The two model deliveries are independent. Never use a live installation
    or provider to test a quiz. *)
 open Operator_quiz_fake_host
+module W = Operator_quiz_worker_harness
 
 let check = Alcotest.(check bool)
 let json = Alcotest.(check (testable Yojson.Safe.pp Yojson.Safe.equal))
 let send quiz request result = check "accepted" true (ok "deliver" (deliver quiz request result))
+let fields output lane = get "fields" (one lane (W.rows output lane))
+let refusals output = get "author_refusals" (fields output "quiz/measures")
 
 let prepare quiz action =
   let id = compose ~action ~questions:2 quiz in
@@ -59,6 +62,14 @@ let only_the_kept_notes_can_be_asked state =
   check "no key, rubric or explanation" true
     (List.for_all (fun field -> get field q = `Null) ["key"; "rubric"; "explanation"]);
   json "the same open book after restarting" ask (one "ask after restart" (restarted_listing quiz));
+  let output = W.observe (W.start state) in
+  json "changing phase is not a refusal" (`Int 0) (refusals output);
+  let rejected = items (get "rejected_drafts" (fields output "quiz/sessions")) in
+  let rejected_first phase request =
+    List.exists (fun row -> get "phase" row = `String phase
+        && get "request_id" row = get "request_id" request && get "index" row = `Int 0) rejected in
+  check "rejections at the same index name their own request and phase" true
+    (List.length rejected = 2 && rejected_first "prepare_notes" first && rejected_first "write_questions" second);
   answer quiz id [Q.Parts.Response.Skipped];
   let again = compose ~mode:(Q.Parts.Study.Review ()) ~action:"again" quiz in
   json "a direct review carries the original note" notes (get "study_notes" (first_of quiz again))
@@ -80,7 +91,8 @@ let no_shortcut state =
   let request = first_of quiz third_id in
   send quiz request (`Assoc ["status", `String "input_refused"; "kind", `String "context_overflow"]);
   check "no retry with raw material when a single note cannot fit"
-    true (listing quiz = [] && state_of quiz third_id = "failed")
+    true (listing quiz = [] && state_of quiz third_id = "failed");
+  json "only the terminal size refusal counts" (`Int 1) (refusals (W.observe (W.start state)))
 
 let refusal_narrows_the_book state =
   let quiz = quiz state in
@@ -98,7 +110,24 @@ let refusal_narrows_the_book state =
   send quiz retry (author_result ~notes:[] ~questions:[
     question_from ~note_id:"n1" earlier; question_from ~note_id:(str (get "note_id" retained)) later ]);
   let posed = one "the omitted note is no longer eligible" (session quiz id).posed in
-  check "the remaining evidence is unchanged" true (posed.study_note = Some "Next")
+  check "the remaining evidence is unchanged" true (posed.study_note = Some "Next");
+  json "one retry of the writer counts once" (`Int 1) (refusals (W.observe (W.start state)))
+
+let changed_phase_stops_dispatch state =
+  let quiz = quiz state in
+  let _, request = prepare quiz "changed" in
+  let log = log_path quiz in
+  let change line =
+    if String.equal line "" then line else
+      let event = Yojson.Safe.from_string line in
+      if get "event" event = `String "exact_requested" then
+        dumps (merge event [ "phase", `String "write_questions" ])
+      else line in
+  write_file log (String.split_on_char '\n' (read_file log) |> List.map change |> String.concat "\n");
+  restart quiz;
+  check "a claimed writer cannot receive a retained material request" true
+    (Result.is_error (listing_result quiz)
+     && Result.is_error (deliver quiz request (author_result ~notes:[] ~questions:[])))
 
 let unscoped_request_cannot_restart state =
   let quiz = quiz state in
@@ -110,7 +139,7 @@ let unscoped_request_cannot_restart state =
   let digest = ok "digest" (Q.Store.digest body) in
   ok "keep" (Addon_records.Blobs.write (Q.Log.blobs state Q.Log.Requests) digest body);
   ok "log" (Q.Log.append (Q.Log.create state)
-    [Q.Event.Exact_requested {session_id; request_id; output = Q.Parts.Exact_output.Author; digest}]);
+    [Q.Event.Exact_requested {session_id; request_id; output = Q.Parts.Exact_output.Author; digest; phase = None}]);
   restart quiz;
   check "a valid digest cannot send unscoped records to a writer" true (Result.is_error (listing_result quiz));
   let replacement, request = prepare quiz "replace" in
@@ -140,5 +169,6 @@ let cases =
   [case "the checked open book survives rebind, restart, answering and review" only_the_kept_notes_can_be_asked;
    case "empty and mixed proposals cannot bypass note preparation" no_shortcut;
    case "question retries can only narrow their book" refusal_narrows_the_book;
+   case "the logged phase must match the retained body" changed_phase_stops_dispatch;
    case "an unscoped request cannot restart" unscoped_request_cannot_restart;
    case "a review opened during writing keeps its item" review_opened_during_writing]

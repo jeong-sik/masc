@@ -26,7 +26,13 @@ end
 
 (** An exact request; its body is kept under [requests/] by [digest]. *)
 module Exact_requested : sig
-  type t = { session_id : string; request_id : string; output : Exact_output.t; digest : string }
+  type t = {
+    session_id : string;
+    request_id : string;
+    output : Exact_output.t;
+    digest : string;
+    phase : Author_phase.t option;  (** Recorded with the request, even on a cut write. *)
+  }
 end
 
 (** The history an author request was written with, apart from its wire body. *)

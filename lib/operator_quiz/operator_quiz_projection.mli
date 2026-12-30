@@ -3,8 +3,11 @@
 
     R counts review items that had a miss followed by a graded attempt on a
     later local day, and whether that first later attempt was correct. P is
-    graded attempts over posed questions. G is the judgments that changed a
-    verdict a question already had, over graded attempts. All are n/d. *)
+    graded attempts over posed questions. An author input refusal is
+    followed by a retry of the same phase or a final input refusal. A
+    transition from notes to questions is a successful step.
+    G is the judgments that changed a verdict a question already had,
+    over graded attempts. R, P and G are n/d. *)
 
 module Session = Operator_quiz_session
 
@@ -53,8 +56,8 @@ val observation :
     [quiz/measures] row. The session carries its own recorded scope unless
     [scopes] supplies the historical projection fixture. [grant_scopes]
     identifies the sources available to model requests. [grade_delivery]
-    adds live diagnostics to waiting grades only. Items and topics come from answered sessions only: a question still
-    open must not show its sources, because a citation can give the answer
-    away. The measures row is observed at [now] with an export, which it
+    adds live diagnostics to waiting grades only. Items and topics come
+    from answered sessions. An open ask carries its own study notes.
+    The measures row is observed at [now] with an export, which it
     names as evidence, and otherwise at the latest row time, so an
     observation with nothing new gives the same rows. *)

@@ -269,6 +269,16 @@ module History_scope = struct
   let of_string = function "all" -> Some All | "open_debt_only" -> Some Open_debt_only | _ -> None
 end
 
+module Author_phase = struct
+  type t = Prepare_notes | Write_questions
+
+  let to_string = function Prepare_notes -> "prepare_notes" | Write_questions -> "write_questions"
+  let of_string = function
+    | "prepare_notes" -> Some Prepare_notes
+    | "write_questions" -> Some Write_questions
+    | _ -> None
+end
+
 module Exact_output = struct
   type t = Author | Grade
 

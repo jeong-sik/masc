@@ -215,17 +215,17 @@ let material store (session : Session.t) ~history =
       let count = List.length out in
       if count > 0 && count >= 2 * checked then
         (* Another page can still fit after omitting mastered items. *)
-        let* body = notes_body store session ~history ~scope out in
-        if store.fits body then go out count older else Ok out
+        let* request = notes_body store session ~history ~scope out in
+        if store.fits request.body then go out count older else Ok out
       else go out checked older in
   go [] 0 (List.rev reads)
 
-let keep_author store (session : Session.t) ~scope body =
+let keep_author store (session : Session.t) ~scope (request : Bodies.author_request) =
   let request_id = Bodies.author_request_id session in
-  let* digest = keep store body store.requests in
+  let* digest = keep store request.body store.requests in
   let session_id = session.session_id in
   Ok (Quiz_course_laws.The_request
-        (Event.Exact_requested { session_id; request_id; output = Exact_output.Author; digest },
+        (Event.Exact_requested { session_id; request_id; output = Exact_output.Author; digest; phase = Some request.phase },
          [ Event.Author_context_recorded { session_id; request_id; history_scope = scope } ]))
 
 let request_notes store (session : Session.t) ~history ~scope records =
@@ -236,8 +236,8 @@ let request_notes store (session : Session.t) ~history ~scope records =
     match Quiz_course_laws.when_all_is_read records (Quiz_course_laws.told Grading.open_debt scope history) with
     | Nothing_to_ask -> failed Failure.No_material
     | Ask_for_questions ->
-      let* body = notes_body store session ~history ~scope records in
-      if store.fits body then keep_author store session ~scope body
+      let* request = notes_body store session ~history ~scope records in
+      if store.fits request.body then keep_author store session ~scope request
       else
         match Quiz_course_laws.after_a_refusal Grading.open_debt history scope records with
         | Some (scope, newer) -> go scope newer
@@ -250,8 +250,8 @@ let rec request_questions store (session : Session.t) ~scope notes =
   match notes with
   | [] -> failed Failure.No_note_passed
   | _ :: _ ->
-    let* body = Bodies.questions_body ~prompt:store.prompts.author session ~scope notes in
-    if store.fits body then keep_author store session ~scope body
+    let* request = Bodies.questions_body ~prompt:store.prompts.author session ~scope notes in
+    if store.fits request.body then keep_author store session ~scope request
     else match Quiz_course_laws.smaller notes with
       | Some fewer -> request_questions store session ~scope fewer
       | None -> failed (Failure.Author_request_exceeds_frame { request_id = Bodies.author_request_id session })

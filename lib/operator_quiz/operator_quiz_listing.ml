@@ -57,7 +57,7 @@ let resolve ~scopes store sessions entry =
     Ok (Option.map (fun request -> Read { session; request }) next)
   | Pending_author (session, requested) ->
     let* body = Store.read_author store requested in
-    let* payload = Operator_quiz_bodies.author_payload body in
+    let* payload = Operator_quiz_bodies.author_payload ~phase:requested.phase body in
     Ok (Some (Author { session; request_id = requested.request_id; body; payload }))
   | Pending_grade (session, _) when not (Operator_quiz_parts.Study.covers scopes session.study) ->
     (* A withheld grade stays pending and the question reports grants_changed. *)

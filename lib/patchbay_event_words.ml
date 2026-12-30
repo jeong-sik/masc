@@ -157,7 +157,7 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
            (named_work ~refs ~subject))
   | Patchbay_signal.Fusion_degraded ->
       seen
-        (Printf.sprintf "A deliberation about %s ended without an answer"
+        (Printf.sprintf "A deliberation about %s ended without a confirmed answer"
            (named_work ~refs ~subject))
   | Patchbay_signal.Walk_ended ending -> (
       let work = named_work ~refs ~subject in
@@ -367,7 +367,7 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Fusion_settled ->
       Printf.sprintf "%s 심의 완료." (named_work_ko ~refs ~subject)
   | Patchbay_signal.Fusion_degraded ->
-      Printf.sprintf "%s 심의가 답변 없이 종료됨." (named_work_ko ~refs ~subject)
+      Printf.sprintf "%s 심의 종료. 최종 답변 미확인." (named_work_ko ~refs ~subject)
   | Patchbay_signal.Walk_ended ending -> (
       let work = named_work_ko ~refs ~subject in
       match ending with

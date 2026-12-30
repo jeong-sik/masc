@@ -125,23 +125,19 @@ let queued_events ~(config : Workspace.config) keeper_name =
 let check_rows label expected rows =
   Alcotest.(check (list (triple string string string))) label expected rows
 
-(* The same rows by event id, each with its sentence and with the words that
-   came beside it. *)
+let told_events ~base_path keeper_name =
+  match Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+  | Error detail -> Alcotest.fail detail
+  | Ok queue ->
+      List.filter_map Keeper_event_queue.patchbay_event (Keeper_event_queue.to_list queue)
+
 let check_told label expected ~base_path keeper_name =
   let told =
-    match
-      Masc.Keeper_registry_event_queue.snapshot_result ~base_path keeper_name
-    with
-    | Error detail -> Alcotest.fail detail
-    | Ok queue ->
-        List.filter_map
-          (fun stimulus ->
-            Option.map
-              (fun (event : Keeper_event_queue.patchbay_event) ->
-                ( event.pe_event_id
-                , (event.pe_sentence, Option.bind event.pe_outcome Keeper_event_queue.work_outcome_text) ))
-              (Keeper_event_queue.patchbay_event stimulus))
-          (Keeper_event_queue.to_list queue)
+    List.map
+      (fun (event : Keeper_event_queue.patchbay_event) ->
+        ( event.pe_event_id
+        , (event.pe_sentence, Option.bind event.pe_outcome Keeper_event_queue.work_outcome_text) ))
+      (told_events ~base_path keeper_name)
   in
   Alcotest.(check (list (pair string (pair string (option string)))))
     label expected

@@ -200,9 +200,16 @@ export function outputMonitor(t) {
   function stereoInput(output) {
     const panel = $("stereo-input");
     const reading = output?.playlists ? output.stereo_input : undefined;
-    const key = reading ? output.playlists.radio + "#" + reading.end_frame : undefined;
-    if (lastWindow === key) return;
-    lastWindow = key;
+    const feed = reading && output.playlists.radio;
+    if (lastWindow?.feed === feed && lastWindow?.end === reading?.end_frame) return;
+    // A quiet pause in speech tells us nothing about recovery. Carry the
+    // last warning only across contiguous windows on the same live feed.
+    // The nearest nonzero peaks at the threshold are −60.2 and −59.9 dBFS.
+    const pause = reading && output.sound === "air" && lastWindow?.feed === feed
+      && lastWindow.end + output.fps / 2 === reading.end_frame
+      && reading.peak_dbfs.slice(0, 2).every(v => v === null || v < -60);
+    const low = pause ? lastWindow.low : reading?.low;
+    lastWindow = reading && { feed, end: reading.end_frame, low };
     panel.hidden = !reading;
     const channels = { left: t("Left", "왼쪽"), right: t("Right", "오른쪽"), mono: t("Mono", "모노") };
     Object.keys(channels).forEach((id, i) => {
@@ -210,8 +217,9 @@ export function outputMonitor(t) {
       $("peak-" + id).value = level ?? -96;
       $("level-" + id).textContent = !reading ? "" : level === null ? t("Silent", "무음") : level.toFixed(1);
     });
-    const low = reading?.low;
-    const message = low ? channels[low] + t(" input below −60 dBFS", " 입력이 −60 dBFS 미만입니다") : "";
+    const message = low
+      ? t("Last signal · ", "최근 신호 · ") + channels[low] + t(" input below −60 dBFS", " 입력이 −60 dBFS 미만입니다")
+      : "";
     const banner = $("low-input");
     if (banner.textContent !== message) banner.textContent = message;
     const last = reading?.last_low;

@@ -1046,8 +1046,12 @@ right and mono `(L+R)/2` inputs over each complete, non-overlapping
 half second delivered to the encoder. It flags one side below −60 dBFS
 when the other is active, or mono below that level with both sides
 active. The count is in half-second windows. The most recent range is
-in seconds from the start of encoding. Both sides quiet produce no
-channel warning. Panning can be intentional and shorter gaps can fall
+in seconds from the start of encoding. When both sides are quiet the
+count stays unchanged. During consecutive quiet windows of approved
+audio the console keeps the warning from the last signal, so a pause
+in speech does not repeat the announcement. A healthy signal, a gap
+in the readings or a different feed clears that reminder.
+Panning can be intentional and shorter gaps can fall
 inside a louder window. Check the return feed and use the recording
 checks below for decoded channel silence and RMS loss.
 

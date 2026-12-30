@@ -740,6 +740,43 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.shutdownRetries = joins.length - report.joins;
     assert(joins.slice(report.joins).every(token => token === retiring.publisher));
     report.retiredStatusCleared = staleStatus;
+    if (stereo) {
+      // Replay the two measured levels around a speech pause, with no
+      // publisher connected. Count changes to the announcement itself.
+      const reader = await open(origin, 390);
+      await reader.route("**/studio/console.js", route => route.fulfill({ contentType: "text/javascript", body: "" }));
+      await reader.goto(origin + "/studio?ch=main");
+      const trace = await reader.evaluate(async ({ output, fail }) => {
+        const { outputMonitor } = await import("/studio/monitor.mjs");
+        const display = outputMonitor((en, ko) => ko);
+        const banner = document.getElementById("low-input");
+        const observer = new MutationObserver(() => {});
+        observer.observe(banner, { childList: true, subtree: true, characterData: true });
+        const quiet = { ...fail, low: null, peak_dbfs: [null, -60.2, -66.2] };
+        const ok = output.stereo_input, feed = output.playlists.radio;
+        let end = fail.end_frame;
+        function show(peaks, sound = "air", radio = feed, windows = 1) {
+          end += output.fps / 2 * windows;
+          const stereo_input = { ...peaks, end_frame: end };
+          display.show({ accepted: 1, skipped: 0, painted: 1, last_paint_ms: null,
+            output: { ...output, stereo_input, sound, playlists: { ...output.playlists, radio } } });
+          return [!!banner.textContent, observer.takeRecords().length > 0];
+        }
+        const rows = [
+          show(fail), show(quiet), show(quiet), show(fail), show(ok),
+          show(fail), show(quiet, "unapproved"), show(fail), show(quiet, "air", feed, 2),
+          show(fail), show(quiet, "air", feed + "?other"),
+        ];
+        observer.disconnect();
+        return rows;
+      }, { output: ready.output, fail: {
+        ...report.rightLow.live, low: report.rightLow.live.last_low.input, peak_dbfs: report.rightLow.levels,
+      } });
+      const on = [true, true], off = [false, true], held = [true, false];
+      assert.deepEqual(trace, [on, held, held, held, off, on, off, on, off, on, off]);
+      report.warningChanges = trace;
+      await reader.close();
+    }
     // A listener can press while the next channel's first on-air
     // response is still in flight. Release after that response is drawn.
     let showCinema;

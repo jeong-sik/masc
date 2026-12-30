@@ -18,8 +18,10 @@
     tool is loaded:
     [No_epoch] before the first commit, [Epoch id] for the latest committed
     anchor, [Unreadable] when the compaction store could not be read. An
-    [Unreadable] epoch equals no epoch, itself included, so no load crosses a
-    bind it was made or bound under. *)
+    [Unreadable] epoch equals no epoch, itself included, so a bind that reads
+    [Unreadable] carries no load into its turn. A load that reads [Unreadable]
+    is recorded under the epoch its turn holds, and only when that one is
+    [Unreadable] too does it not outlive the turn. *)
 type compaction_epoch =
   | No_epoch
   | Epoch of int
@@ -70,7 +72,9 @@ type t
     [current_compaction_epoch] is read here and again at each load: a turn
     commits its compaction while it composes a request, after this bind, and a
     load made after that belongs to the new epoch. Such a load retires the
-    ones made before the commit. It may yield. *)
+    ones made before the commit. A load that reads [Unreadable] keeps the
+    epoch held so far and retires none; a commit it could not see gives the
+    next bind another epoch, which drops them. It may yield. *)
 val create
   :  restored:restored
   -> trace_id:Keeper_id.Trace_id.t

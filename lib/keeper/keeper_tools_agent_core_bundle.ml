@@ -911,7 +911,7 @@ let make_tool_bundle_for_capability_surface
           | Error err ->
             Log.Keeper.warn
               ~keeper_name:meta.name
-              "compaction store unreadable; tool loads are not carried past this turn: %s"
+              "compaction store unreadable; tool loads may not be carried past this turn: %s"
               (Keeper_compaction.store_error_to_string err);
             Keeper_tool_load_receipts.Unreadable
       in

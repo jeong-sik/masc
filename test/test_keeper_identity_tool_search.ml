@@ -1556,8 +1556,39 @@ let test_a_load_after_this_turns_compaction_reaches_the_next_turn () =
     [] (Load_receipts.pending_names (bind 10))
 ;;
 
-(* A load made while the compaction store could not be read cannot show that
-   its window is still the one being bound. Inside that turn its loads still
+(* The store is unreadable for one load only. The epoch the turn holds stands
+   for it, so neither that load nor the one before it is lost. When a
+   compaction was committed unseen, both are dropped by the next bind. *)
+let test_a_load_that_cannot_read_the_epoch_keeps_the_one_held () =
+  let offering = offered two_offered in
+  let after_the_load ~next =
+    let context = Agent_core.Context.create_sync () in
+    let epoch = ref (Load_receipts.Epoch 6) in
+    let bind keeper_turn =
+      make_receipts ~task:(task_id "task-901") ~keeper_turn
+        ~current_compaction_epoch:(fun () -> !epoch) ~context offering
+    in
+    let load receipts name =
+      Load_receipts.loaded receipts ~invocation:(invocation ("load-" ^ name)) ~names:[ name ]
+        ~apply:(fun () -> ())
+      |> function Ok () -> () | Error error -> fail (Load_receipts.error_to_string error)
+    in
+    let turn_8 = bind 8 in
+    load turn_8 "atlassian_confluence_search";
+    epoch := Load_receipts.Unreadable;
+    load turn_8 "atlassian_jira_search";
+    epoch := next;
+    Load_receipts.pending_names (bind 9)
+  in
+  check (list string) "both reach the next turn of the same epoch"
+    [ "atlassian_confluence_search"; "atlassian_jira_search" ]
+    (after_the_load ~next:(Load_receipts.Epoch 6));
+  check (list string) "neither crosses a compaction the load could not see"
+    [] (after_the_load ~next:(Load_receipts.Epoch 7))
+;;
+
+(* A turn that never read its epoch cannot show that the window of its loads
+   is still the one being bound. Inside that turn its loads still
    accumulate. *)
 let test_an_unreadable_epoch_carries_no_load () =
   let offering = offered two_offered in
@@ -1926,6 +1957,8 @@ let () =
             test_an_uncalled_load_stays_for_its_compaction_epoch
         ; test_case "a load after this turn's compaction reaches the next turn" `Quick
             test_a_load_after_this_turns_compaction_reaches_the_next_turn
+        ; test_case "a load that cannot read the epoch keeps the one held" `Quick
+            test_a_load_that_cannot_read_the_epoch_keeps_the_one_held
         ; test_case "an unreadable epoch carries no load" `Quick
             test_an_unreadable_epoch_carries_no_load
         ; test_case "invalid restore preserves live state" `Quick

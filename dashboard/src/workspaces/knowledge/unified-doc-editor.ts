@@ -73,7 +73,6 @@ import {
   DOCUMENT_RENDERER_MISSING_MESSAGE,
   DOCUMENT_RENDERER_SETUP_COMMAND,
   downloadAttachment,
-  type AttachmentRef,
 } from '../../api/attachments'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -532,7 +531,7 @@ export function ArtifactDraftEditor({
   const [exportNotice, setExportNotice] = useState<ExportNoticeState>(null)
   const [downloadingExportId, setDownloadingExportId] = useState<string | null>(null)
   const [copiedSetupCmd, setCopiedSetupCmd] = useState(false)
-  const exportedAttachmentsRef = useRef<Map<string, AttachmentRef>>(new Map())
+  const exportInFlight = useRef(false)
 
   const mountedRef = useRef(true)
   const draftRef = useRef<DraftFullView | null>(null)
@@ -560,9 +559,15 @@ export function ArtifactDraftEditor({
   const applyDraftView = useCallback((next: DraftFullView) => {
     // Reads can be answered out of order. An older one would show text that was saved over.
     const cur = draftRef.current
-    if (cur && cur.target.generation === next.target.generation && cur.rev > next.rev) return
-    draftRef.current = next
-    setDraft(next)
+    const sameDraft = cur?.target.artifact_id === next.target.artifact_id
+      && cur.target.generation === next.target.generation
+    if (cur && sameDraft && cur.rev > next.rev) return
+    // Exports append to the ledger without advancing the draft revision.
+    const view = cur && sameDraft && cur.exports && cur.exports.length > (next.exports?.length ?? 0)
+      ? { ...next, exports: cur.exports }
+      : next
+    draftRef.current = view
+    setDraft(view)
   }, [])
 
   const hasDirty = Object.keys(dirtyTextByBlock).length > 0
@@ -1312,7 +1317,9 @@ export function ArtifactDraftEditor({
 
   const handleExport = useCallback(async (format: DraftExportFormat) => {
     const cur = draftRef.current
-    if (!cur || savingRef.current || Object.keys(dirtyRef.current).length > 0) return
+    if (!cur || cur.target.artifact_id !== artifactId || exportInFlight.current || savingRef.current
+      || Object.keys(dirtyRef.current).length > 0) return
+    exportInFlight.current = true
     setExportingFormat(format)
     setExportNotice(null)
     setCopiedSetupCmd(false)
@@ -1322,7 +1329,9 @@ export function ArtifactDraftEditor({
         format,
         draft_revision: cur.rev,
       })
-      if (!mountedRef.current) return
+      const latest = draftRef.current
+      if (!mountedRef.current || !latest || latest.target.artifact_id !== artifactId
+        || latest.target.generation !== cur.target.generation) return
       if (!res.ok) {
         setExportNotice({ kind: 'error', message: res.error.message })
         pushShellToast(res.error.message, 'error')
@@ -1331,11 +1340,7 @@ export function ArtifactDraftEditor({
       const outcome = res.value
       switch (outcome.status) {
         case 'exported': {
-          exportedAttachmentsRef.current.set(outcome.export.attachment, outcome.attachment)
-          const latestCur = draftRef.current
-          if (latestCur && latestCur.target.generation === cur.target.generation) {
-            applyDraftView({ ...latestCur, exports: outcome.exports })
-          }
+          applyDraftView({ ...latest, exports: outcome.exports })
           pushShellToast(
             `${DOCUMENT_FORMAT_LABELS[outcome.format]} 내보내기 완료 (draft r${outcome.draft_revision})`,
             'success',
@@ -1370,13 +1375,14 @@ export function ArtifactDraftEditor({
           break
       }
     } finally {
+      exportInFlight.current = false
       if (mountedRef.current) setExportingFormat(null)
     }
   }, [artifactId, applyDraftView, loadOrOpen])
 
   const handleDownloadExportReceipt = useCallback(async (receipt: DraftExportReceipt) => {
-    const cached = exportedAttachmentsRef.current.get(receipt.attachment)
-    const targetRef = cached ?? {
+    // Deduplicated content can still carry another upload's original filename.
+    const targetRef = {
       id: receipt.attachment,
       url: attachmentUrlForId(receipt.attachment),
       mime_type: DOCUMENT_FORMAT_WIRE_MIME[receipt.format],

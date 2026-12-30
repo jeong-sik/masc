@@ -13,14 +13,16 @@ import { type ApiError, apiGet, apiMutate, decodeFailed } from '../core/transpor
 import { err, ok, type Result } from '../lib/result'
 import {
   DOCUMENT_RENDERER_SETUP_COMMAND,
-  decodeAttachmentRef,
+  DOCUMENT_FORMAT_WIRE_MIME,
+  decodeStoredAttachment,
   parseDocumentFormat,
   type AttachmentRef,
   type DocumentFormat,
 } from './attachments'
 import { isRecord } from '../lib/type-guards'
 import { asCount, asSafeInt } from '../lib/json-coerce'
-import { isCanonicalUuidV7 } from '../lib/uuid'
+import { isCanonicalUuidV7, uuidV7 } from '../lib/uuid'
+import { isWorkspaceAttachmentId } from '../lib/keeper-media'
 
 export interface DraftTarget {
   readonly artifact_id: string
@@ -248,6 +250,8 @@ export interface DraftDeltaView {
 export type DraftExportResult =
   | {
       readonly status: 'exported'
+      readonly target: DraftTarget
+      readonly export_id: string
       readonly format: DraftExportFormat
       readonly draft_revision: number
       readonly attachment: AttachmentRef
@@ -941,11 +945,12 @@ export function parseDraftExportFormat(raw: unknown): DraftExportFormat | null {
 export function decodeDraftExportReceipt(raw: unknown): DraftExportReceipt | null {
   if (!isRecord(raw)) return null
   const format = parseDraftExportFormat(raw.format)
-  const attachment = asStr(raw.attachment)?.trim() ?? ''
-  const draft_revision = asSafeInt(raw.draft_revision)
-  const actor = asStr(raw.actor)?.trim() ?? ''
-  const at = asStr(raw.at)?.trim() ?? ''
-  if (!format || !attachment || draft_revision === null || draft_revision < 0 || !actor || !at) {
+  const attachment = raw.attachment
+  const draft_revision = asCount(raw.draft_revision)
+  const actor = asStr(raw.actor)
+  const at = asStr(raw.at)
+  if (!format || raw.format !== format || !isWorkspaceAttachmentId(attachment)
+    || draft_revision === null || !actor?.trim() || !at?.trim()) {
     return null
   }
   return { format, attachment, draft_revision, actor, at }
@@ -1488,14 +1493,23 @@ export function decodeDraftExportSuccess(raw: unknown): Extract<DraftExportResul
   if (!isRecord(raw) || raw.status !== 'exported') return null
   const format = parseDraftExportFormat(raw.format)
   const draft_revision = asSafeInt(raw.draft_revision)
-  const attachment = decodeAttachmentRef(raw.attachment)
+  const target = decodeTarget(raw.target)
+  const attachment = decodeStoredAttachment(raw.attachment)
   const receipt = decodeDraftExportReceipt(raw.export)
   const exports = decodeDraftExportReceiptList(raw.exports, false)
-  if (!format || draft_revision === null || draft_revision < 0 || !attachment || !receipt || !exports) {
-    return null
-  }
+  const last = exports?.at(-1)
+  if (!target || !isCanonicalUuidV7(target.generation) || !isCanonicalUuidV7(raw.export_id)
+    || !format || raw.format !== format || draft_revision === null || !attachment || !receipt || !exports
+    || raw.error !== undefined || raw.errors !== undefined || (raw.ok !== undefined && raw.ok !== true)
+    || receipt.attachment !== attachment.id || receipt.format !== format || receipt.draft_revision !== draft_revision
+    || attachment.kind !== 'document'
+    || (attachment.mime_type !== DOCUMENT_FORMAT_WIRE_MIME[format] && attachment.mime_type !== 'application/octet-stream')
+    || last?.attachment !== receipt.attachment || last.format !== format || last.draft_revision !== draft_revision
+    || last.actor !== receipt.actor || last.at !== receipt.at) return null
   return {
     status: 'exported',
+    target,
+    export_id: raw.export_id,
     format,
     draft_revision,
     attachment,
@@ -1513,11 +1527,25 @@ export async function exportArtifactDraft(
   },
   opts?: { readonly signal?: AbortSignal; readonly fetchImpl?: typeof fetch },
 ): Promise<Result<DraftExportResult, ApiError>> {
+  let exportId: string
+  try {
+    exportId = uuidV7()
+  } catch {
+    return err({ kind: 'validation', status: null, code: 'export_id_unavailable',
+      message: '내보내기 요청을 식별할 수 없어 전송하지 않았습니다.', retryable: false })
+  }
   const res = await apiMutate<unknown>(
     'POST',
     `/api/v1/artifact-drafts/${encodeURIComponent(artifactId)}/exports`,
-    payload,
-    { signal: opts?.signal, fetchImpl: opts?.fetchImpl },
+    { ...payload, export_id: exportId },
+    {
+      signal: opts?.signal,
+      fetchImpl: opts?.fetchImpl,
+      decode: (raw, status) => {
+        if (status !== 201) throw new Error('내보내기 완료 응답을 확인할 수 없습니다.')
+        return raw
+      },
+    },
   )
   if (!res.ok) {
     const details = extractStructuredErrorDetails(res.error)
@@ -1559,8 +1587,10 @@ export async function exportArtifactDraft(
     }
   }
   const decoded = decodeDraftExportSuccess(res.value)
-  if (!decoded) {
-    return err(decodeFailed('문서 내보내기 응답을 해석할 수 없습니다.'))
+  if (!decoded || decoded.target.artifact_id !== artifactId || decoded.target.artifact_id !== payload.target.artifact_id
+    || decoded.target.generation !== payload.target.generation || decoded.export_id !== exportId
+    || decoded.format !== payload.format || decoded.draft_revision !== payload.draft_revision) {
+    return err(decodeFailed('요청한 문서와 내보낸 파일이 일치하는지 확인할 수 없습니다. 내보내기 기록을 확인하세요.'))
   }
   return ok(decoded)
 }

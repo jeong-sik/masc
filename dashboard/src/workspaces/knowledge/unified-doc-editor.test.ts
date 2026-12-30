@@ -2098,6 +2098,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     const expAttId = `att_${'b'.repeat(64)}`
     const exportPayloads: Array<Record<string, unknown>> = []
     let downloadedUrl: string | null = null
+    const downloads: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
 
     const initialDraft = {
       mode: 'full',
@@ -2143,7 +2147,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
             return Promise.resolve(
               jsonResponse(
                 {
-                  status: 'exported',
+                  status: 'exported', target: initialDraft.target, export_id: body.export_id,
                   format: 'docx',
                   draft_revision: 4,
                   attachment: {
@@ -2153,8 +2157,9 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
                     url: `/api/v1/attachments/${expAttId}`,
                     mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                     kind: 'document',
-                    bytes: 2048,
-                    filename: 'export-doc-r4.docx',
+                    bytes: 2048, width: null, height: null, origin: 'tool_capture',
+                    created_at_unix: 1733101560, retention: 'durable',
+                    filename: 'old-upload.bin',
                   },
                   export: receipt,
                   exports: [receipt],
@@ -2185,6 +2190,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
               ),
             )
           }
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${ART_ID}`)) {
+          // Newer text, read just before the append, arrives after the receipt.
+          return Promise.resolve(jsonResponse({ ...initialDraft, rev: 5, exports: [] }))
         }
         if (method === 'GET' && url.includes(`/api/v1/attachments/${expAttId}`)) {
           downloadedUrl = url
@@ -2226,14 +2235,21 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     expect(receiptsBar.textContent).toContain('DOCX')
     expect(receiptsBar.textContent).toContain('r4')
     expect(exportPayloads[0]).toEqual({
+      export_id: expect.any(String),
       target: { artifact_id: ART_ID, generation: gen },
       format: 'docx',
       draft_revision: 4,
     })
 
+    emitTestObserverFrame({
+      id: 'before-export', event: 'dashboard_observation_changed',
+      data: { topic: 'artifact_draft', scope: ['artifact', ART_ID] }, raw: '',
+    })
+    await waitFor(() => expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 5'))
     fireEvent.click(view.getByTestId('draft-export-download-docx-0'))
     await waitFor(() => {
       expect(downloadedUrl).toContain(`/api/v1/attachments/${expAttId}?download=1`)
+      expect(downloads).toEqual(['Exportable Report-r4.docx'])
     })
 
     // 2. Export XLSX with no_table -> inline guidance shown
@@ -2363,7 +2379,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse(
               {
-                status: 'exported',
+                status: 'exported', target, export_id: parsed.export_id,
                 format: 'docx',
                 draft_revision: reqRev,
                 attachment: {
@@ -2549,7 +2565,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
           return Promise.resolve(
             jsonResponse(
               {
-                status: 'exported',
+                status: 'exported', target, export_id: parsed.export_id,
                 format: 'docx',
                 draft_revision: rec.draft_revision,
                 attachment: {
@@ -2633,6 +2649,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     await waitFor(() => {
       expect(exportPayloads).toEqual([
         {
+          export_id: expect.any(String),
           target,
           format: 'docx',
           draft_revision: 1,

@@ -9,8 +9,8 @@
     nothing.
 
     The deliberation reads what the event points at
-    ({!Patchbay_panel_brief}) and runs the panel and judges wired in
-    the originating patch. The evidence ({!Panel_evidence_store}) carries the
+    ({!Patchbay_panel_brief}) and runs the dependencies of the output
+    selected by the patch. The evidence ({!Panel_evidence_store}) carries the
     request id, and the event it publishes carries one [panel_run] pointer
     to that evidence.
 

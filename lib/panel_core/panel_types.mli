@@ -3,7 +3,7 @@
 
 (** {1 토큰 사용량} *)
 
-(** 패널·심판 후보의 실행 시도 순서와 관측한 토큰 소계.
+(** 모델 호출과 비교 단계가 시도한 후보 순서와 관측한 토큰 소계.
     [Not_invoked]는 모델 호출 전의 거절이며 호출 수에서 제외한다.
     [observed_attempts]는 두 수치를 모두 보고한 완료 시도 수다.
     소계는 하나도 관측하지 않은 축에서 [None]이다. 시도 기록 자체가 없으면 횟수도 [None]이다. *)
@@ -32,9 +32,7 @@ val add_usage : usage -> usage -> usage
 
 (** {1 패널 결과} *)
 
-(** 패널 한 명(한 모델)이 실패하는 방식. silent default 없이 명시된 닫힌 합
-    (CLAUDE.md §Unknown→Permissive 회피). [Async_agent.all]이 per-agent 에러를
-    격리하므로 한 패널 실패가 나머지를 죽이지 않는다. *)
+(** 모델 호출 하나의 실패 사유. 수집 단계는 연결된 호출의 성공 수를 확인한다. *)
 type panel_failure =
   | Timeout  (** 구조적 타임아웃 (Masc_agent_core_bridge) *)
   | Bridge_error of string  (** MASC/AGENT_CORE bridge bootstrap or wrapper error *)
@@ -63,8 +61,7 @@ val panel_failure_of_yojson : Yojson.Safe.t -> (panel_failure, string) result
     [Timeout] / [Empty_response], and an [`Int] in the [Invalid_timeout_s]
     float slot, are rejected like any other unsupported shape. *)
 
-(** 성공한 패널 한 명의 답. (variant inline record는 ppx_deriving_yojson 비호환이라
-    named record로 분리한다.) *)
+(** 성공한 모델 호출의 답과 사용량. *)
 type panel_answer =
   { model : string
       (** Utility ID supplied to the model call. The route records the runtime. *)
@@ -73,9 +70,9 @@ type panel_answer =
   }
 [@@deriving yojson, show, eq]
 
-(** 실패한 패널 한 명. *)
+(** 실패한 모델 호출. *)
 type panel_error =
-  { failed_model : string  (** 패널 정체성 (panel_answer.model과 동일 의미). *)
+  { failed_model : string  (** [panel_answer.model]과 같은 유틸리티 ID. *)
   ; reason : panel_failure
   ; usage : usage  (** 소진된 시도들이 태운 토큰 합. Answered와 같은 합산. *)
   }
@@ -87,25 +84,24 @@ type panel_outcome =
   | Failed of panel_error
 [@@deriving yojson, show, eq]
 
-(** 성공한 답만 추출 (심판 입력 구성용). 입력 순서 보존. *)
+(** 입력 순서대로 성공한 모델 호출의 답만 추출한다. *)
 val answered_of : panel_outcome list -> panel_answer list
 
 (** A collection did not receive enough successful inputs. *)
 type skip_reason =
   | No_panel_answers of { total : int }
   | Quorum_shortfall of
-      { answered : int  (** 실제로 응답한 패널 수 *)
+      { answered : int  (** 이 수집 단계에 직접 연결한 성공 응답 수 *)
       ; required : int  (** The collecting utility's min_answered. *)
       }
-      (** 응답은 있으나 런타임 quorum(min_answered) 미달 — N-of-M 정책.
-          전멸([No_panel_answers])과 구분되는 사유다. *)
+      (** 성공 응답이 있지만 수집에 필요한 수에 못 미쳤다. *)
 [@@deriving yojson, show, eq]
 
 (** {1 심판 구조화 출력}
 
     심판의 JSON 답을 [Panel_judge_parse]가 읽어 만드는 닫힌 타입. *)
 
-(** 패널 다수가 동의한 지점 — 높은 확신으로 취급. *)
+(** 비교 단계가 제시한 주장과 그 주장을 뒷받침하는 입력의 ID. *)
 type claim =
   { text : string
   ; supporting_models : string list
@@ -142,7 +138,7 @@ type recommendation =
   }
 [@@deriving yojson, show, eq]
 
-(** 패널이 부족해 심의가 무효일 때 빠진 것. *)
+(** 비교 모델이 결정을 내리는 데 부족하다고 명시한 정보. *)
 type insufficiency = { missing_for_decision : string list }
 [@@deriving yojson, show, eq]
 
@@ -150,7 +146,7 @@ type insufficiency = { missing_for_decision : string list }
 type judge_decision =
   | Answer of string  (** resolved 텍스트 답 *)
   | Recommend of recommendation  (** 키퍼가 수행할 권고 *)
-  | Insufficient of insufficiency  (** 심의 무효 *)
+  | Insufficient of insufficiency  (** 추가 정보가 필요하다는 비교 결과. *)
 [@@deriving yojson, show, eq]
 
 (** 심판의 구조화 종합 — 다섯 필드 + resolved + decision. *)

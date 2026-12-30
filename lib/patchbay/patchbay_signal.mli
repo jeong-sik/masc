@@ -121,7 +121,7 @@ type trigger_fact =
   | Panel_settled
   | Panel_degraded
       (** A deliberation a cable started at [panel:<preset>.in.deliberate]
-          ended: with a judge's synthesis, or without one. *)
+          ended with its selected output available or unavailable. *)
   | Walk_ended of walk_ending
       (** A walk a cable started at [walk:<id>.in.run] ended. Its source is
           [walk:<id>], a name that holds only in the patch that declares the

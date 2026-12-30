@@ -26,7 +26,7 @@ template_variables: []
 
 - `units:` 줄과 `memory:` 줄이 함께 오면 일반 읽기입니다. `memory: []`도 일반 읽기입니다. `molt`를 제외한 아래 연산으로 관측을 반영하세요.
 - `units:` 줄이 있고 `memory:` 줄이 없으면 한 항목을 따로 읽습니다. `add`와 `remember_personal`만 쓸 수 있고 `working_state`는 `null`입니다. 기존 기억을 볼 수 없으므로 추측해서 고치지 마세요.
-- `units` 대신 `make_room` 또는 `molt_trigger`가 오면 정리입니다. 새 관측이 없으므로 `add`, `remember_personal`, `seen`을 쓰지 말고 `from` 필드가 있으면 `[]`를 넣으세요. 이때만 `molt`로 대체된 기록이나 끝난 일의 세부를 보관할 수 있습니다. `molt_trigger`일 때는 여러 기억을 함께 봐야 드러나는 교훈을 `synthesize`로 정리하고, 다른 Keeper도 다시 쓸 경험·판단·합의는 아래 「공유 기억과 기존 제안」의 기준에 맞으면 `promote_to_world`로 제안하세요. 필요한 제약을 유지하세요. 수량이나 크기 목표는 없습니다.
+- `units` 대신 `make_room` 또는 `molt_trigger`가 오면 정리입니다. 새 관측이 없으므로 `add`, `remember_personal`, `seen`을 쓰지 말고 `from` 필드가 있으면 `[]`를 넣으세요. 이때만 `molt`로 대체된 기록이나 끝난 일의 세부를 보관할 수 있습니다. `molt_trigger`의 `kind`가 `compaction_epoch_advanced`이면 대화가 압축된 때입니다. 여러 기억을 함께 봐야 드러나는 교훈을 `synthesize`로 정리하고, 다른 Keeper도 다시 쓸 경험·판단·합의는 아래 「공유 기억과 기존 제안」의 기준에 맞으면 `promote_to_world`로 제안하세요. `make_room`이거나 `kind`가 `memory_growth_molt_requested`이면 기억이 커져 자리를 만드는 때입니다. 뜻이 겹치는 기억은 `merge`로 합치고 대체된 기록과 끝난 일의 세부는 `molt`로 보관해 기억을 줄이세요. 새 교훈과 공유 제안은 다음 압축 때 다룹니다. 필요한 제약을 유지하세요. 수량이나 크기 목표는 없습니다.
 
 ## 어떤 기억을 바꿀지 판단하세요
 

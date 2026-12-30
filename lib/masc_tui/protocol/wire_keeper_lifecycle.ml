@@ -73,6 +73,11 @@ type keeper_lifecycle_reply =
   | Pause_committed of Keeper_state_machine_phase.phase option
   | Resume_committed of Keeper_state_machine_phase.phase
   | Projection_failed of string
+  | Clear_history_unconfirmed
+  | Clear_followup_failed
+  | Clear_session_record_unreadable
+  | Clear_pause_not_saved
+  | Unreadable_checkpoint_removed
   | Rejected of string
 
 let action_name = function
@@ -140,12 +145,60 @@ let decode_up_failure ~keeper body =
   let* _ = required_list_field write "warnings" in
   Ok (if applied then Projection_failed detail else Rejected detail)
 
+let decode_clear_failure ~keeper ~status body =
+  let* () = require_string_value body "name" keeper in
+  let* () = require_string_value body "action" "clear" in
+  let* () = absent body [ "success"; "committed"; "receipt"; "projection"; "keeper_config_write" ] in
+  let* ok = required_bool_field body "ok" in
+  let* _ = required_nonblank_string body "error" in
+  let* disposition = required_string_field body "effect_disposition" in
+  let* detail = required_object_field body "detail" in
+  match status, ok, disposition with
+  | 400, false, "proven_pre_effect" ->
+      let* () = absent detail [ "official_client_session_cleared"; "official_client_session_clear";
+                                "cleared_message_count"; "undecodable_checkpoint_removed"; "recovery" ] in
+      let* () = if has_field detail "name" then require_string_value detail "name" keeper else Ok () in
+      let* reason = required_nonblank_string body "error" in
+      Ok (Rejected reason)
+  | 500, false, ("proven_post_effect" | "effect_outcome_unknown") ->
+      let* () = require_string_value detail "name" keeper in
+      let* () = positive detail "official_client_session_cleared" in
+      let* recovery = optional_nonblank_string detail "recovery" in
+      Ok (if not (String.equal disposition "proven_post_effect") then Clear_history_unconfirmed
+          else match recovery with
+            | Some "restore_session_record" -> Clear_session_record_unreadable
+            | Some "check_paused_state" -> Clear_pause_not_saved
+            | Some _ | None -> Clear_followup_failed)
+  | _ -> Error "No matching clear failure disposition"
+
+let cleared ~keeper ~reason ~preserve_system_prompt body =
+  let* detail = required_object_field body "detail" in
+  let* () = absent detail [ "ok"; "success"; "status"; "error"; "error_code";
+                            "effect_disposition"; "official_client_session_clear" ] in
+  let* () = require_string_value detail "name" keeper in
+  let* () = require_string_value detail "reason" (String.trim reason) in
+  let* () = positive detail "official_client_session_cleared" in
+  let* _ = required_list_field detail "writers_kept" in
+  let* found = required_bool_field detail "checkpoint_found" in
+  if has_field detail "undecodable_checkpoint_removed" then
+    let* () = absent detail [ "cleared_message_count"; "preserve_system_prompt" ] in
+    let* removed = required_object_field detail "undecodable_checkpoint_removed" in
+    let* _ = required_nonblank_string removed "checkpoint_path" in
+    let* _ = required_nonblank_string removed "decode_error" in
+    if found then Ok Unreadable_checkpoint_removed
+    else Error "An absent checkpoint could not have been removed"
+  else
+    let* kept = required_bool_field detail "preserve_system_prompt" in
+    let* count = required_int_field detail "cleared_message_count" in
+    if Bool.equal kept preserve_system_prompt && count >= 0 && (found || count = 0)
+    then Ok Applied else Error "History clear does not match the request"
+
 let decode_keeper_lifecycle_reply ~keeper ~op body =
   let* () = require_string_value body "name" keeper in
   let* () = require_string_value body "action" (action_name op) in
   let* ok = required_bool_field body "ok" in
   let* () = if ok then require_write_ok body else absent body ["success"] in
-  let* () = absent body ["schema_version"; "keeper_config_write"] in
+  let* () = absent body ["schema_version"; "keeper_config_write"; "effect_disposition"] in
   let wake = [ "signalled"; "already_live" ] in
   let shutdown = [ "operation_id"; "already_absent"; "shutdown_status" ] in
   let resume = [ "operation"; "commit_status"; "receipt" ] in
@@ -199,7 +252,10 @@ let decode_keeper_lifecycle_reply ~keeper ~op body =
          | "submitted" -> Ok (Shutdown_submitted id)
          | "already_pending" -> Ok (Shutdown_pending id)
          | _ -> Error "Unknown shutdown operation status")
-  | Keeper_up | Keeper_clear _ ->
+  | Keeper_clear { reason; preserve_system_prompt } ->
+      let* () = absent body (wake @ disposition @ shutdown) in
+      cleared ~keeper ~reason ~preserve_system_prompt body
+  | Keeper_up ->
       let* () = absent body (wake @ disposition @ shutdown) in
       let* _ = required_member body "detail" in
       Ok Applied

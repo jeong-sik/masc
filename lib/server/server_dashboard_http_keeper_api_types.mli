@@ -153,4 +153,4 @@ val parse_keeper_workspace_body :
     tool arguments. The caller dispatches with this same captured config. *)
 
 val respond_keeper_body_error :
-  request:Httpun.Request.t -> Http_reqd.t -> keeper_body_error -> unit
+  ?clear_keeper:string -> request:Httpun.Request.t -> Http_reqd.t -> keeper_body_error -> unit

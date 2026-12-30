@@ -219,11 +219,7 @@ let test_paused_keeper_can_clear_without_resuming () =
   | None -> fail "keeper metadata disappeared"
 ;;
 
-(* The HTTP route builds the tool's arguments from the body, so what the body
-   asks to keep has to reach the clear or stop it. *)
-let test_the_route_refuses_a_misspelled_field () =
-  with_keeper ~paused:false ~install_owner:true
-  @@ fun ~config ~meta ~saved ~save:_ ~load ~clear:_ ~official_session ~restart:_ ->
+let with_clear_route ~(config : Workspace.config) ~meta run =
   Eio.Switch.run @@ fun sw ->
   let module Route = Server_dashboard_http_keeper_api_lifecycle_post in
   let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
@@ -245,13 +241,51 @@ let test_the_route_refuses_a_misspelled_field () =
     ignore
       (Httpun.Server_connection.read_eof connection
          (Bigstringaf.of_string ~off:0 ~len:bytes request) ~off:0 ~len:bytes
-       : int)
+       : int);
+    let output = Buffer.create 512 in
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write chunks ->
+          let bytes =
+            List.fold_left (fun n (chunk : Bigstringaf.t Httpun.IOVec.t) ->
+              Buffer.add_string output (Bigstringaf.substring chunk.buffer ~off:chunk.off ~len:chunk.len);
+              n + chunk.len) 0 chunks
+          in
+          Httpun.Server_connection.report_write_result connection (`Ok bytes);
+          drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let raw = Buffer.contents output in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    let rec payload i =
+      if i + 4 > String.length raw then fail "missing clear response"
+      else if String.sub raw i 4 = "\r\n\r\n" then
+        Yojson.Safe.from_string (String.sub raw (i + 4) (String.length raw - i - 4))
+      else payload (i + 1)
+    in
+    status, payload 0
   in
-  post [ "reason", `String "start over"; "preserve_system_promt", `Bool true ];
+  run post
+;;
+
+(* What the request asks to keep has to reach the clear or stop it. *)
+let test_the_route_refuses_a_misspelled_field () =
+  with_keeper ~paused:false ~install_owner:true
+  @@ fun ~config ~meta ~saved ~save:_ ~load ~clear:_ ~official_session ~restart:_ ->
+  with_clear_route ~config ~meta @@ fun post ->
+  let bad, _ = post [ "reason", `String "start over"; "preserve_system_promt", `Bool true ] in
+  check int "validation refusal" 400 bad;
   check bool "the misspelled field left history untouched" true
     (Context.messages_of_context saved = Context.messages_of_context (load ()));
   check bool "and kept the official-client session" true (Option.is_some (official_session ()));
-  post [ "reason", `String "start over"; "preserve_system_prompt", `Bool true ];
+  let status, result = post [ "reason", `String "start over"; "preserve_system_prompt", `Bool true ] in
+  check int "completed" 200 status;
+  let detail = Yojson.Safe.Util.member "detail" result in
+  check bool "a completed clear has a session receipt" true
+    Yojson.Safe.Util.(member "official_client_session_cleared" detail |> to_bool);
+  check bool "the preservation request reached the store" true
+    Yojson.Safe.Util.(member "preserve_system_prompt" detail |> to_bool);
   check_empty load;
   check_official_session_cleared official_session
 ;;
@@ -628,6 +662,53 @@ let test_a_clear_without_a_readable_record_is_a_failure () =
   check_empty load;
   check int "no line was added to the record" 2
     (List.length (Keeper_session_record.read_lines place |> require_ok))
+;;
+
+let test_http_clear_dispositions () =
+  let check_failure name (status, json) expected disposition =
+    let open Yojson.Safe.Util in
+    check int "HTTP status" expected status;
+    check bool "no false success" false (member "ok" json |> to_bool);
+    check string "keeper" name (member "name" json |> to_string);
+    check string "action" "clear" (member "action" json |> to_string);
+    check string "effect" (Tool_result.failure_effect_disposition_to_string disposition)
+      (member "effect_disposition" json |> to_string);
+    member "detail" json
+  in
+  let fields = [ "reason", `String "new conversation" ] in
+  with_keeper ~paused:false ~install_owner:false
+    (fun ~config ~meta ~saved ~save:_ ~load ~clear:_ ~official_session ~restart:_ ->
+      with_clear_route ~config ~meta @@ fun post ->
+      ignore (check_failure meta.name (post []) 400 Tool_result.Proven_pre_effect : Yojson.Safe.t);
+      ignore (check_failure meta.name (post fields) 400 Tool_result.Proven_pre_effect : Yojson.Safe.t);
+      check bool "refused before clearing anything" true
+        (Option.is_some (official_session ())
+         && Context.messages_of_context saved = Context.messages_of_context (load ())));
+  with_keeper ~paused:false ~install_owner:true
+    (fun ~config ~meta ~saved:_ ~save:_ ~load:_ ~clear:_ ~official_session ~restart:_ ->
+      let path = checkpoint_path config meta in
+      Fs_compat.save_file path malformed;
+      with_clear_route ~config ~meta @@ fun post ->
+      let response = with_mode (session_dir_of config meta) 0o555 (fun () -> post fields) in
+      let detail = check_failure meta.name response 500 Tool_result.Effect_outcome_unknown in
+      check bool "the client session alone is confirmed cleared" true
+        Yojson.Safe.Util.(member "official_client_session_cleared" detail |> to_bool);
+      check_official_session_cleared official_session;
+      check string "checkpoint still present" malformed (Fs_compat.load_file path));
+  with_keeper ~paused:false ~install_owner:true
+    (fun ~config ~meta ~saved:_ ~save:_ ~load ~clear:_ ~official_session ~restart:_ ->
+      let place = writer_record config meta in
+      start_record place;
+      Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 (Keeper_session_record.path place)
+        (fun channel -> Out_channel.output_string channel "not a record line\n");
+      with_clear_route ~config ~meta @@ fun post ->
+      let detail = check_failure meta.name (post fields) 500 Tool_result.Proven_post_effect in
+      check string "a new clear alone cannot repair the session record" "restore_session_record"
+        Yojson.Safe.Util.(member "recovery" detail |> to_string);
+      check bool "history ran before the follow-up failed" true
+        Yojson.Safe.Util.(member "cleared_message_count" detail |> to_int > 0);
+      check_official_session_cleared official_session;
+      check_empty load)
 ;;
 
 let guest = Outside_text_laws.Slack_account (Some "T1", "U1")
@@ -1101,6 +1182,8 @@ let () =
                ; test_case "active turn, clear, next turn" `Quick test_clear_does_not_race_the_active_turn
                ; test_case "paused keeper remains paused" `Quick test_paused_keeper_can_clear_without_resuming
                ; test_case "missing owner leaves history" `Quick test_missing_owner_does_not_clear
+               ; test_case "the HTTP clear distinguishes partial work from refusal" `Quick
+                   test_http_clear_dispositions
                ; test_case "the route refuses a misspelled field" `Quick
                    test_the_route_refuses_a_misspelled_field
                ; test_case "malformed checkpoint is deleted" `Quick

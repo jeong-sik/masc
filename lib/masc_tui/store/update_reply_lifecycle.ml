@@ -67,6 +67,10 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
   let refresh ?(cmds = []) ?(refresh_context = false) next =
     next, cmds @ View_fetches.keeper_lifecycle_refresh_fetches ~name:keeper ~refresh_context next
   in
+  let stale_context (next : Model.t) =
+    { next with keeper_context =
+        Keeper_context_store.mark_keeper_context_stale ~keeper next.keeper_context }
+  in
   let committed ?(refresh_context = false) ?detail level notice =
     let next =
       m |> settle_resume ~keeper ~op ~req_seq |> settle (Ok ())
@@ -77,11 +81,7 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
       | Some raw -> Model.with_incident ~source ~summary:notice ~detail:(safe raw)
                       ~status:Health.Resolved next
     in
-    let next =
-      if not refresh_context then next
-      else { next with keeper_context =
-               Keeper_context_store.mark_keeper_context_stale ~keeper next.keeper_context }
-    in
+    let next = if refresh_context then stale_context next else next in
     refresh ~refresh_context next
   in
   let phase_notice phase =
@@ -94,7 +94,13 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
          files. A later read must settle the ambiguity. *)
       let outcome =
         match err with
-        | Msg.Http_error { status = 400; _ } when op = Keeper_up -> Msg.Write_unknown
+        | Msg.Http_error { status = 400; _ } ->
+            (* Older servers reported a partial clear as a 400 too. A
+               proven refusal was already decoded before reaching here. *)
+            (match op with
+             | Keeper_up | Keeper_clear _ -> Msg.Write_unknown
+             | Keeper_reset | Keeper_shutdown | Keeper_boot
+             | Keeper_wakeup | Keeper_pause | Keeper_resume _ -> Msg.write_outcome err)
         | Msg.Http_error _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ | Msg.Transport _ ->
             Msg.write_outcome err
       in
@@ -108,21 +114,50 @@ let apply ~now ~keeper ~op ~req_seq ~modal_submission_id result (m : Model.t) =
                 "Unconfirmed · check the state before resubmitting" in
             Model.Toast_warning, notice, Say.resolve m.lang notice
       in
-      let next, cmds =
-        Update_incident.record_http_incident ~now ~source ~context err (settle (Error detail) m)
+      let refresh_context =
+        match op with
+        | Keeper_clear _ -> outcome = Msg.Write_unknown
+        | Keeper_up | Keeper_reset | Keeper_shutdown | Keeper_boot
+        | Keeper_wakeup | Keeper_pause | Keeper_resume _ -> false
       in
+      (* A second Enter must not repeat a clear whose effects are unknown. *)
+      let next = if refresh_context then stale_context (settle (Ok ()) m) else settle (Error detail) m in
+      let next, cmds = Update_incident.record_http_incident ~now ~source ~context err next in
       (match err with
        | Msg.Workspace_mismatch _ -> next, cmds
        | Msg.Http_error { status = (401 | 403 | 429); _ } ->
            Model.with_toast ~now ~level notice next, cmds
        | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ ->
-           refresh ~cmds (Model.with_toast ~now ~level notice next))
+           refresh ~refresh_context ~cmds (Model.with_toast ~now ~level notice next))
   | Ok (Rejected raw) ->
       let detail = safe raw in
       let notice = Say.concat ~sep:" · " [context; Say.literal detail] in
       m |> settle (Error detail)
         |> Model.with_incident ~source ~summary:context ~detail ~status:Health.Resolved
         |> Model.with_toast ~now ~level:Model.Toast_error notice |> refresh
+  | Ok Clear_history_unconfirmed ->
+      let notice =
+        label "공식 클라이언트 세션 삭제됨 · 대화 기록 삭제 여부를 확인하세요"
+          "Client session cleared. Check whether the conversation history was cleared."
+      in
+      m |> settle (Ok ()) |> stale_context
+        |> Model.with_toast ~now ~level:Model.Toast_warning notice |> refresh ~refresh_context:true
+  | Ok Clear_session_record_unreadable ->
+      committed ~refresh_context:true Model.Toast_warning
+        (label "메시지 삭제됨 · 세션 기록 손상. 재시도로 복구되지 않습니다. 백업을 복원한 뒤 다시 비우세요."
+           "Messages cleared. Retrying cannot repair the session record. Restore a backup, then clear again.")
+  | Ok Clear_pause_not_saved ->
+      committed ~refresh_context:true Model.Toast_warning
+        (label "메시지 삭제됨 · 일시 정지 상태를 저장하지 못했습니다. 실행 상태를 확인하세요."
+           "Messages cleared. Failed to save the pause. Check the Keeper's current state.")
+  | Ok Clear_followup_failed ->
+      committed ~refresh_context:true Model.Toast_warning
+        (label "메시지 삭제됨 · 후속 처리 실패. 대화 기록을 확인하세요"
+           "Messages cleared. Follow-up failed. Check conversation history.")
+  | Ok Unreadable_checkpoint_removed ->
+      committed ~refresh_context:true Model.Toast_warning
+        (label "읽을 수 없는 체크포인트를 삭제했습니다. 보존 내용을 확인하세요"
+           "Unreadable checkpoint removed. Check the retained context.")
   | Ok (Projection_failed detail) ->
       (* The server owns trace-guarded recovery. A second boot here could
          override a later pause or affect the Keeper's next incarnation. *)

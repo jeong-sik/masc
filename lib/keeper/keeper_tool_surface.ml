@@ -575,11 +575,15 @@ let end_conversation ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~hist
     The stores commit separately; no partial effect is reported as success. *)
 let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
   match resolve_keeper_name_config ?judged_keeper ~config args with
-  | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
+  | Error err ->
+    keeper_clear_failure ~class_:Tool_result.Workflow_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect ~code:Tool_args.Precondition_failed
+      ~message:err []
   | Ok name ->
     let reason = String.trim (get_string args "reason" "") in
     if String.equal reason "" then
       tool_result_error_data ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
         (validation_error_data "reason is required for masc_keeper_clear (audit trail)")
     else
     let preserve_system = get_bool args "preserve_system_prompt" false in
@@ -704,9 +708,12 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                     | (_ : string list), Error (Line_not_written rows) ->
                       not_finished
                         (still_comes_back (stored_turns @ ["saved messages, chat and calls: " ^ rows])) fields
-                    | [], Error (Does_not_read {path}) -> not_finished (record_does_not_read path) fields
-                    | (_ : string) :: _, Error (Does_not_read {path}) ->
-                      not_finished (record_does_not_read path ^ " Also, " ^ still_comes_back stored_turns) fields) with
+                    | (_ : string list), Error (Does_not_read {path}) ->
+                      let detail = match stored_turns with
+                        | [] -> record_does_not_read path
+                        | (_ : string) :: _ -> record_does_not_read path ^ " Also, " ^ still_comes_back stored_turns
+                      in
+                      not_finished detail (("recovery", `String "restore_session_record") :: fields)) with
               | Ok result -> result
               | Error detail ->
                 failure ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown

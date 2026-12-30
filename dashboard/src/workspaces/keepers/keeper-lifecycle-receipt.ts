@@ -13,6 +13,7 @@ export type KeeperReceipt =
   | { readonly kind: 'submitted' | 'already_pending'; readonly operation: string }
   | { readonly kind: 'pause'; readonly phase: KeeperPhase | 'unregistered' }
   | { readonly kind: 'resume'; readonly phase: KeeperPhase }
+  | { readonly kind: 'unreadable_checkpoint_removed' }
   | { readonly kind: 'projection_failed'; readonly reason: string }
   | { readonly kind: 'observed_turn_changed' | 'settling' | 'maintenance_running' | 'slot_held_by_autonomous_turn' }
   | { readonly kind: 'interrupt_failed'; readonly detail: string; readonly incident: string }
@@ -82,6 +83,47 @@ function directive(raw: Record<string, unknown>, status: number, command: Keeper
   return { kind: 'resume', phase }
 }
 
+function cleared(detail: unknown, keeper: string, reason: string): KeeperReceipt {
+  check(isRecord(detail) && detail.name === keeper && isNonBlank(reason)
+    && detail.reason === reason.trim() && detail.official_client_session_cleared === true
+    && Array.isArray(detail.writers_kept) && typeof detail.checkpoint_found === 'boolean')
+  absent(detail, 'ok', 'success', 'status', 'error', 'error_code', 'effect_disposition', 'official_client_session_clear')
+  if ('undecodable_checkpoint_removed' in detail) {
+    const removed = detail.undecodable_checkpoint_removed
+    absent(detail, 'cleared_message_count', 'preserve_system_prompt')
+    check(detail.checkpoint_found && isRecord(removed)
+      && isNonBlank(removed.checkpoint_path) && isNonBlank(removed.decode_error))
+    return { kind: 'unreadable_checkpoint_removed' }
+  }
+  const count = detail.cleared_message_count
+  check(detail.preserve_system_prompt === false && typeof count === 'number'
+    && Number.isSafeInteger(count) && count >= 0 && (detail.checkpoint_found || count === 0))
+  return { kind: 'applied' }
+}
+
+export type ClearFailure = 'refused' | 'session_cleared' | 'followup_failed' | 'session_record_unreadable' | 'pause_not_saved' | 'unconfirmed'
+
+export function clearFailure(body: unknown, status: number, keeper: string): ClearFailure {
+  if (!isRecord(body) || body.name !== keeper || body.action !== 'clear' || body.ok !== false
+    || !isNonBlank(body.error) || !isRecord(body.detail)
+    || ['success', 'committed', 'receipt', 'projection', 'keeper_config_write'].some(key => key in body)) {
+    return 'unconfirmed'
+  }
+  const detail = body.detail
+  if (status === 400 && body.effect_disposition === 'proven_pre_effect'
+    && (!('name' in detail) || detail.name === keeper)
+    && !('official_client_session_cleared' in detail || 'official_client_session_clear' in detail
+      || 'cleared_message_count' in detail || 'recovery' in detail
+      || 'undecodable_checkpoint_removed' in detail)) return 'refused'
+  if (status !== 500 || detail.name !== keeper || detail.official_client_session_cleared !== true) return 'unconfirmed'
+  if (body.effect_disposition === 'proven_post_effect') {
+    if (detail.recovery === 'restore_session_record') return 'session_record_unreadable'
+    if (detail.recovery === 'check_paused_state') return 'pause_not_saved'
+    return 'followup_failed'
+  }
+  return body.effect_disposition === 'effect_outcome_unknown' ? 'session_cleared' : 'unconfirmed'
+}
+
 export function decodeKeeperReceipt(raw: unknown, status: number, keeper: string, command: KeeperCommand): KeeperReceipt {
   check(isRecord(raw) && isNonBlank(keeper))
   absent(raw, 'success', 'schema_version')
@@ -119,8 +161,8 @@ export function decodeKeeperReceipt(raw: unknown, status: number, keeper: string
       check('detail' in raw)
       return { kind: 'applied' }
     case 'clear':
-      check('detail' in raw)
-      return { kind: 'applied' }
+      absent(raw, 'effect_disposition', 'keeper_config_write')
+      return cleared(raw.detail, keeper, command.reason)
     case 'reset':
       return { kind: 'applied' }
   }

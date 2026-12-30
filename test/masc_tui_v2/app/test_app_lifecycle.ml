@@ -62,9 +62,54 @@ let controls () =
      && Yojson.Safe.Util.member "reason" payload = `String "reset history");
   let _, cleared, cmds = post clearing clear
       (`Assoc [ "ok", `Bool true; "action", `String "clear"; "name", `String keeper
-              ; "detail", `String "cleared" ]) in
+              ; "detail", `Assoc [
+                  "name", `String keeper; "reason", `String "reset history";
+                  "official_client_session_cleared", `Bool true;
+                  "preserve_system_prompt", `Bool true; "checkpoint_found", `Bool false;
+                  "cleared_message_count", `Int 0; "writers_kept", `List [] ] ]) in
   Alcotest.(check bool) "a confirmed clear settles the conversation form" true
     (Option.is_none cleared.inline_modal && level Model.Toast_success cleared && refresh_only cmds)
+
+let clear_failure status () =
+  let modal_submission_id, m = submit (Nav.Keeper_clear_form keeper) in
+  let clear = request ~modal_submission_id
+      (Keeper_clear { reason = "reset history"; preserve_system_prompt = true }) in
+  let failure disposition detail =
+    `Assoc [ "ok", `Bool false; "action", `String "clear"; "name", `String keeper;
+             "effect_disposition", `String disposition; "error", `String "clear failed";
+             "detail", `Assoc detail ]
+  in
+  let detail = [ "name", `String keeper; "official_client_session_cleared", `Bool true ] in
+  with_writes ~status @@ fun post ->
+  let unconfirmed body =
+    let _, after, cmds = post m clear body in
+    Alcotest.(check bool) "unknown effects trigger a read without reissuing a clear" true
+      (level Model.Toast_warning after && Option.is_none after.inline_modal
+       && refresh_only cmds && Cmd.reads Cmd.Get_keeper_turns cmds)
+  in
+  unconfirmed (`Assoc [ "ok", `Bool false; "error", `String "ambiguous legacy response" ]);
+  unconfirmed (failure "effect_outcome_unknown" [ "name", `String "other" ]);
+  if Int.equal status 400 then (
+    unconfirmed (failure "proven_pre_effect" [ "name", `String "other" ]);
+    unconfirmed (failure "proven_pre_effect" [ "name", `String keeper; "recovery", `String "restore_session_record" ]);
+    let _, after, cmds = post m clear
+      (failure "proven_pre_effect" [ "name", `String keeper ]) in
+    Alcotest.(check bool) "only a proven refusal returns to the editor" true
+      (level Model.Toast_error after && Option.is_some after.inline_modal && refresh_only cmds))
+  else
+    List.iter (fun (disposition, extra, expected) ->
+      let reply, after, cmds = post m clear (failure disposition (extra @ detail)) in
+      Alcotest.(check bool) "partial clear closes the owned confirmation and rereads context" true
+        (level Model.Toast_warning after && Option.is_none after.inline_modal
+         && refresh_only cmds && Cmd.reads Cmd.Get_keeper_turns cmds
+         && match reply with
+            | Msg.Reply_keeper_lifecycle { result = Ok got; _ } -> got = expected
+            | _ -> false))
+      [ "effect_outcome_unknown", [], Clear_history_unconfirmed;
+        "effect_outcome_unknown", ["recovery", `String "restore_session_record"], Clear_history_unconfirmed;
+        "proven_post_effect", [], Clear_followup_failed;
+        "proven_post_effect", ["recovery", `String "check_paused_state"], Clear_pause_not_saved;
+        "proven_post_effect", ["recovery", `String "restore_session_record"], Clear_session_record_unreadable ]
 
 let accepted () =
   with_writes ~status:202 @@ fun post ->
@@ -151,5 +196,7 @@ let suites =
   [ "keeper_lifecycle",
     [ Alcotest.test_case "turn interruption binds the Keeper and the exact target" `Quick interrupt
     ; Alcotest.test_case "shutdown and clear own their forms" `Quick controls
+    ; Alcotest.test_case "clear before effects and legacy 400" `Quick (clear_failure 400)
+    ; Alcotest.test_case "partial clear reconciles without replay" `Quick (clear_failure 500)
     ; Alcotest.test_case "202 reconciles the original resume" `Quick accepted
     ; Alcotest.test_case "up refuses before or after writing" `Quick up_failure ] ]

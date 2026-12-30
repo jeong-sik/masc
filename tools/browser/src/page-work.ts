@@ -30,7 +30,8 @@ const CLICK = ['button', 'clickCount', 'delay', 'position', 'force', 'modifiers'
 type Work = (tab: Tab, args: Json[], tabs: Tabs) => Promise<Json | undefined>
 
 /** The one element that a target names. A role or a text that the page itself lacks is looked for in its frames. */
-async function one(tab: Tab, method: string, written: string, timeout: number): Promise<Locator> {
+const one = (tab: Tab, method: string, written: string, timeout: number) => tab.unblocked(`page.${method}`, () => look(tab, method, written, timeout))
+async function look(tab: Tab, method: string, written: string, timeout: number): Promise<Locator> {
   const { selector, ref } = translate(written)
   const failed = (why: string, kind: 'transient' | 'permanent') => unresolved(`page.${method} failed: ${why}`, kind)
   const count = (place: Page | Frame) => place.locator(selector).count().catch((error: unknown) => { throw failed(reason(error), 'permanent') })
@@ -57,13 +58,14 @@ async function one(tab: Tab, method: string, written: string, timeout: number): 
 
 /** A gesture on an element. It is tried without the press first, so that a failure there says for certain that nothing was pressed. */
 async function press(tab: Tab, tabs: Tabs, method: string, attempt: () => Promise<void>, act: () => Promise<void>): Promise<Json> {
-  await attempt().catch((error: unknown) => {
-    throw unresolved(`page.${method} timed out: ${held(error)}`, 'transient')
+  await tab.unblocked(`page.${method}`, attempt).catch((error: unknown) => {
+    throw error instanceof SdkError ? error : unresolved(`page.${method} timed out: ${held(error)}`, 'transient')
   })
-  return receipt(tab, tabs, act)
+  return receipt(tab, tabs, `page.${method}`, act)
 }
 
-async function receipt(tab: Tab, tabs: Tabs, act: () => Promise<unknown>): Promise<Json> {
+async function receipt(tab: Tab, tabs: Tabs, method: string, act: () => Promise<unknown>): Promise<Json> {
+  tab.free(method)
   const before = tab.popups.length
   const done = await tab.untilDialog(act)
   const dialog = 'dialog' in done ? done.dialog : tab.dialog
@@ -231,15 +233,15 @@ export const pageWork: Record<string, Work> = {
   },
   fill: async (tab, [selector, value, given], tabs) => {
     const timeout = time(options(given), USABLE_MS), target = await one(tab, 'fill', text(selector, 'selector'), timeout)
-    return receipt(tab, tabs, () => target.fill(text(value, 'text'), { timeout }))
+    return receipt(tab, tabs, 'page.fill', () => target.fill(text(value, 'text'), { timeout }))
   },
   focus: async (tab, [selector, given], tabs) => {
     const timeout = time(options(given), USABLE_MS), target = await one(tab, 'focus', text(selector, 'selector'), timeout)
-    return receipt(tab, tabs, () => target.focus({ timeout }))
+    return receipt(tab, tabs, 'page.focus', () => target.focus({ timeout }))
   },
   press: async (tab, [selector, key, given], tabs) => {
     const settings = options(given), timeout = time(settings, USABLE_MS), target = await one(tab, 'press', text(selector, 'selector'), timeout)
-    return receipt(tab, tabs, () => target.press(text(key, 'key'), { ...pick(settings, ['delay']), timeout }))
+    return receipt(tab, tabs, 'page.press', () => target.press(text(key, 'key'), { ...pick(settings, ['delay']), timeout }))
   },
   selectOption: async (tab, [selector, selection, given]) => {
     const timeout = time(options(given), USABLE_MS), target = await one(tab, 'selectOption', text(selector, 'selector'), timeout)
@@ -247,20 +249,20 @@ export const pageWork: Record<string, Work> = {
   },
   setInputFiles: async (tab, [selector, paths, given], tabs) => {
     const timeout = time(options(given), USABLE_MS), target = await one(tab, 'setInputFiles', text(selector, 'selector'), timeout)
-    return receipt(tab, tabs, () => target.setInputFiles(paths as string[], { timeout }))
+    return receipt(tab, tabs, 'page.setInputFiles', () => target.setInputFiles(paths as string[], { timeout }))
   },
 
-  'mouse.click': (tab, [x, y, given], tabs) => receipt(tab, tabs, () => tab.page.mouse.click(number(x, 'x'), number(y, 'y'), pick(options(given), ['button', 'clickCount', 'delay']))),
-  'mouse.move': (tab, [x, y, given], tabs) => receipt(tab, tabs, () => tab.page.mouse.move(number(x, 'x'), number(y, 'y'), pick(options(given), ['steps']))),
-  'mouse.down': (tab, [given], tabs) => receipt(tab, tabs, () => tab.page.mouse.down(pick(options(given), ['button', 'clickCount']))),
-  'mouse.up': (tab, [given], tabs) => receipt(tab, tabs, () => tab.page.mouse.up(pick(options(given), ['button', 'clickCount']))),
-  'mouse.wheel': (tab, [x, y], tabs) => receipt(tab, tabs, () => tab.page.mouse.wheel(number(x, 'deltaX'), number(y, 'deltaY'))),
-  'keyboard.press': (tab, [key, given], tabs) => receipt(tab, tabs, () => tab.page.keyboard.press(text(key, 'key'), pick(options(given), ['delay']))),
-  'keyboard.down': (tab, [key], tabs) => receipt(tab, tabs, () => tab.page.keyboard.down(text(key, 'key'))),
-  'keyboard.up': (tab, [key], tabs) => receipt(tab, tabs, () => tab.page.keyboard.up(text(key, 'key'))),
+  'mouse.click': (tab, [x, y, given], tabs) => receipt(tab, tabs, 'page.mouse.click', () => tab.page.mouse.click(number(x, 'x'), number(y, 'y'), pick(options(given), ['button', 'clickCount', 'delay']))),
+  'mouse.move': (tab, [x, y, given], tabs) => receipt(tab, tabs, 'page.mouse.move', () => tab.page.mouse.move(number(x, 'x'), number(y, 'y'), pick(options(given), ['steps']))),
+  'mouse.down': (tab, [given], tabs) => receipt(tab, tabs, 'page.mouse.down', () => tab.page.mouse.down(pick(options(given), ['button', 'clickCount']))),
+  'mouse.up': (tab, [given], tabs) => receipt(tab, tabs, 'page.mouse.up', () => tab.page.mouse.up(pick(options(given), ['button', 'clickCount']))),
+  'mouse.wheel': (tab, [x, y], tabs) => receipt(tab, tabs, 'page.mouse.wheel', () => tab.page.mouse.wheel(number(x, 'deltaX'), number(y, 'deltaY'))),
+  'keyboard.press': (tab, [key, given], tabs) => receipt(tab, tabs, 'page.keyboard.press', () => tab.page.keyboard.press(text(key, 'key'), pick(options(given), ['delay']))),
+  'keyboard.down': (tab, [key], tabs) => receipt(tab, tabs, 'page.keyboard.down', () => tab.page.keyboard.down(text(key, 'key'))),
+  'keyboard.up': (tab, [key], tabs) => receipt(tab, tabs, 'page.keyboard.up', () => tab.page.keyboard.up(text(key, 'key'))),
   'keyboard.paste': (tab, [content], tabs) => {
     const given = typeof content === 'string' ? { text: content } : { text: text(options(content)['text'], 'text'), ...(options(content)['html'] === undefined ? {} : { html: text(options(content)['html'], 'html') }) }
-    return receipt(tab, tabs, () => paste(tab, given))
+    return receipt(tab, tabs, 'page.keyboard.paste', () => paste(tab, given))
   },
   // These two answer nothing. masc proves the end of raw typing from the page's own events (assets/browser/ego-type-window.js).
   'keyboard.type': async (tab, [value, given]) => { await tab.unblocked('page.keyboard.type', () => tab.page.keyboard.type(text(value, 'text'), pick(options(given), ['delay']))); return undefined },

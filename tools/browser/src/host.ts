@@ -3,7 +3,7 @@
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { extname, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type Download, type FileChooser, errors } from 'playwright-core'
 import { type Running, startChromium } from './chromium.ts'
@@ -21,6 +21,8 @@ const EVENT_MS = 30_000
 const OUTLIVED_MS = 2_000
 // How long a page that is opened again may hold up the first script.
 const RETURN_MS = 5_000
+// How long the browser may take to write its profile down and end.
+const END_MS = 10_000
 const limitOf = (given: Json | undefined) => { const { timeout } = fields(given); return typeof timeout === 'number' ? timeout : EVENT_MS }
 
 /** What a script gets to know of a page. */
@@ -46,17 +48,19 @@ async function event<T>(name: string, given: Json | undefined, wait: (timeout: n
 
 export class Host {
   readonly #spaces = new Map<number, Space>()
+  readonly #running: Running
   readonly #place: Home
   readonly #headless: boolean
   #nextSpace = 1
   #tabs!: Tabs
   #saving: Promise<void> = Promise.resolve()
   #held = true
+  #ending: Promise<undefined> | undefined
 
-  private constructor(place: Home, headless: boolean) { this.#place = place; this.#headless = headless }
+  private constructor(running: Running, place: Home, headless: boolean) { this.#running = running; this.#place = place; this.#headless = headless }
 
   static async start(running: Running, place: Home, headless: boolean): Promise<Host> {
-    const host = new Host(place, headless)
+    const host = new Host(running, place, headless)
     host.#tabs = await Tabs.of(running.browser, tab => { host.#came(tab) }, tab => { host.#left(tab) })
     await host.#restore()
     host.#held = false
@@ -139,7 +143,7 @@ export class Host {
     return tab
   }
   #agentHas(space: Space): void {
-    if (space.ownership !== 'agent') throw new SdkError(`task space ${space.id} is in the user's control`, { code: 'EGO_USER_CONTROL', ownership: space.ownership })
+    if (space.ownership !== 'agent') throw new SdkError(`task space ${space.id} is in the user's control`, { code: 'EGO_TASK_SPACE_USER_IN_CONTROL', ownership: space.ownership })
   }
 
   async #browserWork(method: string, [which, given]: Json[]): Promise<Json | undefined> {
@@ -188,14 +192,14 @@ export class Host {
         if (!await space.returned(limit)) throw new SdkError(`the user kept control of task space ${space.id} for ${limit}ms`, { timeoutMs: limit }, 'TimeoutError')
         return undefined
       }
+    }
+    this.#agentHas(space)
+    switch (method) {
       case 'cdp': {
         const params = fields(second), answer = await this.#tabs.root.send(first as never, params as never) as Json
         if (first === 'Target.activateTarget') space.active = [...space.tabs].find(tab => tab.targetId === params['targetId']) ?? space.active
         return answer
       }
-    }
-    this.#agentHas(space)
-    switch (method) {
       case 'newPage': return face(space, await this.#tabs.open(space))
       case 'adopt': {
         const tab = this.#tab(space, { targetId: String(first) }), { as: wanted } = fields(second)
@@ -246,7 +250,11 @@ export class Host {
   async #pageWork(caller: Caller, space: Space, tab: Tab, method: string, args: Json[]): Promise<Json | undefined> {
     if (!READ_WITHOUT_CONTROL.has(method)) this.#agentHas(space)
     switch (method) {
-      case 'close': await tab.page.close(); return undefined
+      case 'close':
+        await tab.page.close()
+        space.leave(tab)
+        this.#save()
+        return undefined
       case 'screenshot': return screenshot(tab, args[0], this.#place.scratch)
       case 'waitForFileChooser': {
         if (tab.choosing) throw new SdkError('this Page is already waiting for a file chooser')
@@ -291,7 +299,7 @@ export class Host {
 
   async #answer(caller: Caller, place: Place, method: string, args: Json[]): Promise<Json | undefined> {
     switch (place.on) {
-      case 'browser': return method === 'quit' ? this.quit() : this.#browserWork(method, args)
+      case 'browser': return method === 'quit' ? this.end() : this.#browserWork(method, args)
       case 'space': return this.#spaceWork(this.#space(place.space), method, args)
       case 'page': { const space = this.#space(place.space); return this.#pageWork(caller, space, this.#tab(space, place), method, args) }
       case 'handle': return this.#handleWork(caller.handles.get(place.handle), method, args)
@@ -311,22 +319,31 @@ export class Host {
     })
   }
 
-  async quit(): Promise<undefined> {
+  get ending(): boolean { return this.#ending !== undefined }
+  /** Ends the browser, by force when it does not end by itself. */
+  end(): Promise<undefined> { return this.#ending ??= this.#ends() }
+  async #ends(): Promise<undefined> {
     await this.settled()
-    await this.#tabs.root.send('Browser.close')
+    // The browser takes a moment to end. A script that comes meanwhile waits
+    // for this process as for one that starts, and then starts the next.
+    await writeFile(this.#place.starting, String(process.pid)).catch(() => undefined)
+    await rm(this.#place.socket, { force: true })
+    void this.#tabs.root.send('Browser.close').catch(() => undefined)
+    await Promise.race([this.#running.ended, delay(END_MS, undefined, { ref: false })])
+    this.#running.process.kill('SIGKILL')
     return undefined
   }
 }
 
 async function toPerson(download: Download): Promise<void> {
-  const folder = join(homedir(), 'Downloads'), name = download.suggestedFilename(), end = extname(name)
+  const folder = join(homedir(), 'Downloads'), name = basename(download.suggestedFilename()) || 'download', end = extname(name)
   await mkdir(folder, { recursive: true })
   for (let copy = 0; ; copy++) {
     const path = join(folder, copy === 0 ? name : `${name.slice(0, name.length - end.length)} (${copy})${end}`)
     // `wx` claims the name, so a file that is there is never written over.
     try { await writeFile(path, '', { flag: 'wx' }) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue; throw error }
-    await download.saveAs(path)
+    await download.saveAs(path).catch(async (error: unknown) => { await rm(path, { force: true }); throw error })
     return
   }
 }
@@ -339,22 +356,27 @@ export async function serve(place: Home, settings: { browser?: string; headless:
   await mkdir(place.scratch, { recursive: true })
   await registerSelectors()
   const headless = settings.headless || !hasScreen()
-  const running = await startChromium({ program: await findChromium(settings.browser), profile: place.profile, headless, scratch: place.scratch })
+  // Whoever ends this process ends the browser with it, also while it starts.
+  const starting = new AbortController()
+  let host: Host | undefined
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { if (host) void host.end(); else starting.abort() })
+  const running = await startChromium({ program: await findChromium(settings.browser), profile: place.profile, headless, scratch: place.scratch, signal: starting.signal })
   let server: Server | undefined
   try {
-    const host = await Host.start(running, place, headless)
-    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { void host.quit().catch(() => running.process.kill()) })
+    const started = host = await Promise.race([Host.start(running, place, headless), running.ended.then(() => { throw new SdkError('the browser ended at its start') })])
     // The browser holds the lock of its profile, so whatever lies at this path is left from one that ended.
     await rm(place.socket, { force: true })
-    const listening = server = createServer(socket => { host.serve(socket) })
+    const listening = server = createServer(socket => { started.serve(socket) })
     await new Promise<void>((resolve, reject) => { listening.once('error', reject).listen(place.socket, resolve) })
     await rm(place.starting, { force: true })
     ready()
     await running.ended
-    await host.settled()
+    await started.settled()
   } finally {
     server?.close()
     await rm(place.socket, { force: true })
     if (running.process.exitCode === null) running.process.kill()
+    // A browser that ended by itself left this to whoever starts the next one.
+    if (host?.ending) await rm(place.starting, { force: true })
   }
 }

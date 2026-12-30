@@ -127,12 +127,17 @@ test('a dialog cuts a press short, stops the page and is answered', async () => 
   const seen = await visit('/dialog', async page => {
     const receipt = await page.click('#ask'), info = await page.info()
     const blocked = await page.evaluate('1').then(() => null, (error: { code?: string; dialog?: { type?: string } }) => ({ code: error.code, type: error.dialog?.type }))
-    return { receipt, info, blocked, answered: await page.acceptDialog('Kim'), title: await page.title(), again: await page.acceptDialog() }
-  }, null) as { receipt: { dialog: { type: string; message: string } }; info: { dialog: { defaultPrompt: string } }; blocked: unknown; answered: boolean; title: string; again: boolean }
+    const input: unknown[] = []
+    for (const work of [() => page.click('#ask'), () => page.hover('#ask'), () => page.press('#ask', 'a'), () => page.mouse.click(5, 5), () => page.keyboard.press('a')]) {
+      input.push(await work().then(() => null, (error: { code?: string }) => error.code))
+    }
+    return { receipt, info, blocked, input, answered: await page.acceptDialog('Kim'), title: await page.title(), again: await page.acceptDialog() }
+  }, null) as { receipt: { dialog: { type: string; message: string } }; info: { dialog: { defaultPrompt: string } }; blocked: unknown; input: unknown[]; answered: boolean; title: string; again: boolean }
   assert.equal(seen.receipt.dialog.type, 'prompt')
   assert.equal(seen.receipt.dialog.message, 'Your name?')
   assert.equal(seen.info.dialog.defaultPrompt, 'nobody')
   assert.deepEqual(seen.blocked, { code: 'EGO_PAGE_DIALOG_OPENED', type: 'prompt' })
+  assert.deepEqual(seen.input, Array(5).fill('EGO_PAGE_DIALOG_OPENED'))
   assert.deepEqual([seen.answered, seen.title, seen.again], [true, 'Kim', false])
 })
 
@@ -209,25 +214,31 @@ test('a space that a person has is theirs until it is taken back', async t => {
     const handed = await failure(task.handOff()), theirs = await owner()
     if (handed !== null) return { handed: false, theirs }
     const kept = await failure(task.waitForControl({ timeout: 300, interval: 100 })), pressed = await failure(page?.click('h1') ?? Promise.resolve())
+    const shown = await failure(task.cdp('Target.activateTarget', { targetId: page?.targetId ?? '' }))
     const back = await takeOverTaskSpace(name)
     await back.waitForControl({ timeout: 300 })
-    return { handed: true, theirs, kept: kept !== null, pressed: pressed !== null, back: await owner(), again: await failure(page?.click('h1') ?? Promise.resolve()) }
+    return { handed: true, theirs, kept: kept !== null, pressed, shown, back: await owner(), again: await failure(page?.click('h1') ?? Promise.resolve()) }
   }, SPACE)
   t.diagnostic(browser.shown ? 'in a window' : 'without a window there is nothing to hand over')
-  assert.deepEqual(seen, browser.shown ? { handed: true, theirs: 'agentDelegatedToUser', kept: true, pressed: true, back: 'agent', again: null } : { handed: false, theirs: 'agent' })
+  assert.deepEqual(seen, browser.shown ? { handed: true, theirs: 'agentDelegatedToUser', kept: true, pressed: 'EGO_TASK_SPACE_USER_IN_CONTROL', shown: 'EGO_TASK_SPACE_USER_IN_CONTROL', back: 'agent', again: null } : { handed: false, theirs: 'agent' })
 })
 
 test('sign-ins and spaces outlive the browser, and no port is open to drive it', async t => {
   if (!browser.own) { t.skip('ends only the browser of this test'); return }
   assert.equal(await visit('/cookie', async page => { await page.reload(); return page.title() }, null), 'session=kept')
   assert.ok(!(await readdir(join(browser.folder, 'home/profile'))).includes('DevToolsActivePort'))
+  await browser.script(async ({ taskSpace }, { name, url }) => {
+    const page = await (await taskSpace(name)).newPage()
+    await page.goto(url)
+    await page.close()
+  }, { name: SPACE, url: `${pages.at}/next` })
   await browser.command('quit')
   const again = await browser.script(async ({ taskSpace }, name) => {
-    const task = await taskSpace(name), [tab] = await task.tabs()
+    const task = await taskSpace(name), tabs = await task.tabs(), [tab] = tabs
     await tab?.page.waitForLoadState()
-    return { url: tab?.url, title: await tab?.page.title(), label: tab?.label !== undefined }
+    return { tabs: tabs.length, url: tab?.url, title: await tab?.page.title(), label: tab?.label !== undefined }
   }, SPACE)
-  assert.deepEqual(again, { url: `${pages.at}/cookie`, title: 'session=kept', label: true })
+  assert.deepEqual(again, { tabs: 1, url: `${pages.at}/cookie`, title: 'session=kept', label: true })
 })
 
 test('a browser goes on starting when the script that started it is stopped', async t => {
@@ -236,6 +247,11 @@ test('a browser goes on starting when the script that started it is stopped', as
   await browser.interrupt()
   const names = await browser.script(async ({ listTaskSpaces }) => (await listTaskSpaces() as { name: string }[]).map(space => space.name), null)
   assert.ok(names.includes(SPACE))
+})
+
+test('a browser that is stopped as it starts leaves nothing that holds the profile', async t => {
+  if (!browser.own) { t.skip('ends only the browser of this test'); return }
+  assert.ok(await browser.abandon())
 })
 
 test('what masc sends a workflow runs as it is', async () => {

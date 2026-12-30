@@ -6,7 +6,7 @@
 //   node test/contract.test.ts ego-browser  the ego that is installed here
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { type RequestListener, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -28,6 +28,8 @@ export interface Program {
   command: (...args: string[]) => Promise<{ code: number | null; output: string }>
   /** Starts the browser with a script, and stops that script before the browser is there. */
   interrupt: () => Promise<void>
+  /** Ends the process that holds a browser before that browser has answered, and says whether the browser ended too. */
+  abandon: () => Promise<boolean>
   /** Runs the function in a script's process. It sees the SDK and its one argument, and nothing of this file. */
   script: <A, T>(body: (sdk: Sdk, argument: A) => Promise<T>, argument: A) => Promise<T>
   end: () => Promise<void>
@@ -52,8 +54,26 @@ export async function program(named: string | undefined = process.argv[2]): Prom
     own, shown, folder, command,
     interrupt: async () => {
       const script = start('nodejs', '-e', ''), starting = join(folder, 'home', 'starting')
-      for (let holder = script.pid; holder === script.pid; await pause(5)) holder = Number(await readFile(starting, 'utf8').catch(() => '')) || script.pid
+      for (let holder = script.pid; holder === script.pid; await pause(5)) {
+        assert.equal(script.exitCode, null, 'the script ended before its browser was seen to start')
+        holder = Number(await readFile(starting, 'utf8').catch(() => '')) || script.pid
+      }
       script.kill('SIGKILL')
+    },
+    abandon: async () => {
+      const silent = join(folder, 'silent'), at = join(folder, 'silent.pid')
+      await writeFile(silent, `#!/bin/sh\necho $$ > '${at}'\nexec sleep 60\n`, { mode: 0o755 })
+      const host = spawn(process.execPath, [CLI, '--home', join(folder, 'other'), '--browser', silent, '--headless', 'host'], { stdio: 'ignore', timeout: LIMIT_MS })
+      const ended = new Promise(resolve => { host.once('exit', resolve) })
+      let pid = 0
+      for (; pid === 0; await pause(20)) {
+        assert.equal(host.exitCode, null, 'the process ended before its browser started')
+        pid = Number(await readFile(at, 'utf8').catch(() => ''))
+      }
+      host.kill()
+      await ended
+      for (let tries = 0; tries < 100; tries++, await pause(20)) try { process.kill(pid, 0) } catch { return true }
+      return false
     },
     script: async (body, argument) => {
       const names = ['taskSpace', 'claimTaskSpace', 'takeOverTaskSpace', 'listTaskSpaces', 'profiles']

@@ -37,10 +37,10 @@ function pipes(write: Writable, read: Readable): ConnectOverCDPTransport {
 
 export interface Running { browser: Browser; process: ChildProcess; ended: Promise<void> }
 
-/** Starts the program on a profile folder, which keeps its sign-ins from one start to the next. */
-export async function startChromium(options: { program: string; profile: string; headless: boolean; scratch: string }): Promise<Running> {
+/** Starts the program on a profile folder, which keeps its sign-ins from one start to the next. The signal ends the program. */
+export async function startChromium(options: { program: string; profile: string; headless: boolean; scratch: string; signal: AbortSignal }): Promise<Running> {
   const child = spawn(options.program, [...FLAGS, ...(options.headless ? ['--headless'] : []), `--user-data-dir=${options.profile}`],
-    { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] })
+    { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'], signal: options.signal })
   const ended = new Promise<void>(resolve => { child.once('exit', () => resolve()); child.once('error', () => resolve()) })
   const failed = new Promise<never>((_, reject) => {
     child.once('error', error => reject(new SdkError(`${options.program} did not start: ${error.message}`)))
@@ -48,7 +48,13 @@ export async function startChromium(options: { program: string; profile: string;
     child.once('exit', code => reject(new SdkError(`${options.program} ended at its start (${code ?? 'signal'}); its profile ${options.profile} may be open in another browser`)))
   })
   failed.catch(() => undefined)
-  const transport = pipes(child.stdio[3] as Writable, child.stdio[4] as Readable)
-  const browser = await Promise.race([chromium.connectOverCDP(transport, { isLocal: true, artifactsDir: options.scratch }), failed])
-  return { browser, process: child, ended }
+  try {
+    const transport = pipes(child.stdio[3] as Writable, child.stdio[4] as Readable)
+    const browser = await Promise.race([chromium.connectOverCDP(transport, { isLocal: true, artifactsDir: options.scratch }), failed])
+    return { browser, process: child, ended }
+  } catch (error) {
+    // Left alone it would keep the lock of the profile, and no other could start.
+    child.kill()
+    throw error
+  }
 }

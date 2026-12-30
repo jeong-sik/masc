@@ -90,15 +90,19 @@ export class Tab {
     } finally { if (tell) this.#blocked.delete(tell) }
   }
 
-  /** The same for work that has no answer to give once a dialog is open. */
+  #interrupted(method: string, dialog: Fields): SdkError {
+    return new SdkError(`${method} was interrupted by a JavaScript ${String(dialog['type'])} dialog; answer it first`,
+      { code: 'EGO_PAGE_DIALOG_OPENED', method, sessionId: this.targetId, dialog }, 'DialogOpenedError')
+  }
+  /** Refuses work that would wait for a page whose dialog has no answer yet. */
+  free(method: string): void { if (this.dialog) throw this.#interrupted(method, this.dialog) }
+
+  /** `untilDialog` for work that has no answer to give once a dialog is open. */
   async unblocked<T>(method: string, work: () => Promise<T>): Promise<T> {
-    const refuse = (dialog: Fields): never => {
-      throw new SdkError(`${method} was interrupted by a JavaScript ${String(dialog['type'])} dialog; answer it first`,
-        { code: 'EGO_PAGE_DIALOG_OPENED', method, sessionId: this.targetId, dialog }, 'DialogOpenedError')
-    }
-    if (this.dialog) refuse(this.dialog)
+    this.free(method)
     const done = await this.untilDialog(work)
-    return 'dialog' in done ? refuse(done.dialog) : done.value
+    if ('dialog' in done) throw this.#interrupted(method, done.dialog)
+    return done.value
   }
 }
 

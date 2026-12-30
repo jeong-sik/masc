@@ -51,6 +51,7 @@ val supports_json_mode : t -> bool
 module Cache_usage : sig
   val timing_count : Yojson.Safe.t -> int option
   val chat : ?cache_n:int -> Yojson.Safe.t -> Types.reported_cache_usage
+  val chat_invalid_partition : Yojson.Safe.t -> bool
   val responses : Yojson.Safe.t -> Types.reported_cache_usage
   val chat_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option
   val responses_breakdown : Yojson.Safe.t -> Types.cache_write_breakdown option

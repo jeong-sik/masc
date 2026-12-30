@@ -816,7 +816,35 @@ data: [DONE]
 
 |} in
   exercise_token_usage ~prefill_hit:None ~cache_evidence:(None, None) true "cache unreported"
-    make_openai_config unmeasured [ Some 10, Some 2 ]
+    make_openai_config unmeasured [ Some 10, Some 2 ];
+  let check_partition label read write hit =
+    let body = Printf.sprintf
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":%d,"cache_write_tokens":%d}},"timings":{"cache_n":6,"prompt_n":4,"prompt_ms":1}}
+
+data: [DONE]
+
+|} read write in
+    exercise_token_usage ~prefill_hit:hit ~cache_evidence:(Some write, Some read)
+      true label make_openai_config body [ Some 10, Some 2 ]
+  in
+  check_partition "read exceeds the prompt" 11 0 None;
+  check_partition "read and write exceed the prompt" 7 4 None;
+  check_partition "measured partition fits the prompt" 7 3 (Some true);
+  let check_wire label input read write input_count hit =
+    let body = Printf.sprintf
+      {|data: {"id":"c","model":"m","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{%s"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":%d%s}},"timings":{"prompt_n":4,"prompt_ms":1}}
+
+data: [DONE]
+
+|} input read write in
+    exercise_token_usage ~prefill_hit:hit true label make_openai_config
+      body [ input_count, Some 2 ]
+  in
+  check_wire "invalid input" {|"prompt_tokens":-1,|} 1 "" None None;
+  check_wire "invalid write" {|"prompt_tokens":10,|} 1 {|,"cache_write_tokens":-1|} (Some 10) None;
+  check_wire "omitted write" {|"prompt_tokens":10,|} 1 "" (Some 10) (Some true);
+  check_wire "explicit zero read and write" {|"prompt_tokens":10,|} 0
+    {|,"cache_write_tokens":0|} (Some 10) (Some false)
 ;;
 
 let test_cumulative_anthropic_cache () =

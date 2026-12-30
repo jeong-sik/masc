@@ -125,10 +125,10 @@ let estimate_cost
       ()
   =
   if not (valid_rates pricing) then Incomplete [Invalid_pricing]
-  else if input_tokens < 0 || output_tokens < 0
-          || cache_creation_input_tokens < 0 || cache_read_input_tokens < 0
-          || cache_creation_input_tokens > input_tokens
-          || cache_read_input_tokens > input_tokens - cache_creation_input_tokens
+  else if output_tokens < 0 ||
+          Option.is_none
+            (Prompt_cache_counts.make ~input:input_tokens ~read:(Some cache_read_input_tokens)
+               ~write:(Some cache_creation_input_tokens))
   then Incomplete [Inconsistent_token_counts]
   else (
     let regular_input = input_tokens - cache_creation_input_tokens - cache_read_input_tokens in

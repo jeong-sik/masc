@@ -909,6 +909,8 @@ type inference_telemetry =
     (** Present on decoded HTTP exchanges, even when neither count was
         reported. Typed transports can supply a complete [api_usage] directly.
         Absent on older telemetry. *)
+  ; invalid_cache_partition : bool [@default false]
+    (** An explicitly malformed provider input or cache write count. *)
   ; reported_cache_usage : reported_cache_usage option [@default None]
     (** Captured by the raw response parser before [api_usage] normalizes
         absent cache token fields to [0]. [None] means no parser capture exists;
@@ -1155,7 +1157,10 @@ val observed_throughput :
 val cache_read_from_timing : input_tokens:int option -> cache_n:int option -> int option
 
 (** A captured cache count is authoritative, including a measured zero
-    without a compatibility usage record. Older typed responses can instead
+    without a compatibility usage record. With a measured input, read
+    and write counts must fit that input. A contradictory observation
+    leaves the hit state unknown and retains its raw counts.
+    Older typed responses can instead
     supply a bounded cache timing. With neither observation, a positive
     compatibility count within the measured input establishes a hit.
     A compatibility zero can be a default and stays unknown. *)

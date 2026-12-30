@@ -66,6 +66,7 @@ let make_telemetry ?canonical_model_id () : Agent_core.Types.inference_telemetry
   ; canonical_model_id
   ; reported_model = None
   ; reported_token_usage = None
+  ; invalid_cache_partition = false
   ; reported_cache_usage = None
   ; reasoning_source = None
   ; reasoning_prefix = None

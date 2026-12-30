@@ -63,6 +63,7 @@ let make_telemetry ?timings ?request_latency_ms ?ttfrc_ms ?prefill_ms ()
   ; canonical_model_id = None
   ; reported_model = None
   ; reported_token_usage = None
+  ; invalid_cache_partition = false
   ; reported_cache_usage = None
   ; reasoning_source = None
   ; reasoning_prefix = None
@@ -285,13 +286,13 @@ let test_clear_provider () =
 
 (* --- AGENT_CORE response projection --- *)
 
-let observed_sample ?usage ?cache_read ?timings input output =
+let observed_sample ?usage ?cache_read ?cache_write ?timings input output =
   let telemetry : Agent_core.Types.inference_telemetry =
     { (make_telemetry ?timings ()) with
       reported_token_usage = Some
         { reported_input_tokens = input; reported_output_tokens = output }
     ; reported_cache_usage = Some
-        { cache_creation_input_tokens = None; cache_read_input_tokens = cache_read }
+        { cache_creation_input_tokens = cache_write; cache_read_input_tokens = cache_read }
     }
   in
   DOB.sample_of_response ~provider_id:"provider" ~model_id:"model" ~status:DOB.Success
@@ -340,6 +341,27 @@ let test_cache_precedence () =
     observed_sample ~usage ?cache_read ~timings:(timing n) (Some 10) (Some 5)
   in
   let check = Alcotest.(check (option bool)) in
+  let with_counts input read write =
+    observed_sample ~usage ~cache_read:read ~cache_write:write ~timings:(timing 5)
+      (Some input) (Some 5)
+  in
+  check "wire read exceeds input, valid timing cannot repair it" None (sample ~cache_read:11 6).cache_hit;
+  check "read and write overlap" None (with_counts 10 7 4).cache_hit;
+  check "write alone exceeds input, no observed miss" None (with_counts 10 0 11).cache_hit;
+  check "negative write cannot yield a hit" None (with_counts 10 1 (-1)).cache_hit;
+  check "no overflow while checking the split" None (with_counts max_int max_int 1).cache_hit;
+  check "exact full partition" (Some true) (with_counts 10 7 3).cache_hit;
+  check "explicit zero at empty input" (Some false) (with_counts 0 0 0).cache_hit;
+  check "positive read at empty input" None (with_counts 0 1 0).cache_hit;
+  check "an invalid denominator is not a cache-only report" None (with_counts (-1) 1 0).cache_hit;
+  setup ();
+  List.iter DOB.record
+    [ with_counts 10 7 4; with_counts 10 0 1; with_counts 10 7 3; sample ~cache_read:11 6 ];
+  let summary = DOB.summary () in
+  Alcotest.(check int) "all responses are retained" 4 summary.sample_count;
+  Alcotest.(check int) "only consistent hits and misses are measured" 2 summary.cache_count;
+  Alcotest.(check (option (float 0.))) "one hit among the two measurements"
+    (Some 0.5) summary.cache_hit_ratio;
   check "wire miss outranks timing" (Some false) (sample ~cache_read:0 7).cache_hit;
   check "unreported cannot be recovered" None (sample 7).cache_hit;
   check "rejected timing cannot be recovered" None (sample 11).cache_hit;
@@ -512,6 +534,25 @@ let test_invalid_ollama_rate () =
     ; {|"eval_count":4,"eval_duration":1000,"eval_duration":2000|} ]
 ;;
 
+let test_invalid_chat_cache_partition () =
+  let check label usage expected =
+    let body =
+      {|{"id":"c","model":"m","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":|}
+      ^ usage ^ "}" in
+    let response =
+      match Llm_provider.Backend_openai_parse.parse_openai_response_result body with
+      | Ok response -> response
+      | Error _ -> Alcotest.fail "expected a parsed OpenAI response"
+    in
+    let sample = DOB.sample_of_response ~provider_id:"p" ~model_id:"m" ~status:DOB.Success response in
+    Alcotest.(check (option bool)) label expected sample.cache_hit
+  in
+  check "invalid input" {|{"prompt_tokens":-1,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1}}|} None;
+  check "invalid write" {|{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1,"cache_write_tokens":-1}}|} None;
+  check "omitted write" {|{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1}}|} (Some true);
+  check "zero read and write" {|{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}|} (Some false)
+;;
+
 let test_chat_timing_evidence () =
   let open Llm_provider in
   let check fields expected =
@@ -676,6 +717,7 @@ let () =
     ; ( "provider timing"
       , [ Alcotest.test_case "Ollama rate basis" `Quick test_ollama_rate_source
         ; Alcotest.test_case "invalid Ollama rate" `Quick test_invalid_ollama_rate
+        ; Alcotest.test_case "OpenAI malformed cache counts remain unmeasured" `Quick test_invalid_chat_cache_partition
         ; Alcotest.test_case "OpenAI timed counts and rate evidence" `Quick test_chat_timing_evidence
         ] )
     ; ( "signal values"

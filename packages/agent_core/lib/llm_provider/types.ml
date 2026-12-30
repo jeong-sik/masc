@@ -1435,6 +1435,8 @@ type inference_telemetry =
   ; canonical_model_id : string option
   ; reported_model : reported_model option [@default None]
   ; reported_token_usage : reported_token_usage option [@default None]
+  ; invalid_cache_partition : bool [@default false]
+    (** An explicitly malformed provider input or cache write count. *)
   ; reported_cache_usage : reported_cache_usage option [@default None]
   ; reported_gateway_spend : reported_gateway_spend option [@default None]
   ; reasoning_source : Reasoning_source.t option
@@ -1473,6 +1475,7 @@ let default_inference_telemetry : inference_telemetry =
   ; canonical_model_id = None
   ; reported_model = None
   ; reported_token_usage = None
+  ; invalid_cache_partition = false
   ; reported_cache_usage = None
   ; reported_gateway_spend = None
   ; reasoning_source = None
@@ -1574,16 +1577,20 @@ let usage_model_id response =
   | Some (Provider_model_not_reported | Conflicting_stream_models) | None -> None
 ;;
 
-let reported_tokens_of_usage ~(usage : api_usage option) ~(telemetry : inference_telemetry option) =
-  let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
-  let counts input output =
-    { reported_input_tokens = valid input; reported_output_tokens = valid output }
-  in
+let token_observation ~(usage : api_usage option) ~(telemetry : inference_telemetry option) =
   match telemetry, usage with
-  | Some { reported_token_usage = Some reported; _ }, _ ->
-    counts reported.reported_input_tokens reported.reported_output_tokens
-  | _, Some usage -> counts (Some usage.input_tokens) (Some usage.output_tokens)
-  | _, None -> counts None None
+  | Some { reported_token_usage = Some reported; _ }, _ -> reported
+  | _, Some usage ->
+    { reported_input_tokens = Some usage.input_tokens
+    ; reported_output_tokens = Some usage.output_tokens }
+  | _, None -> { reported_input_tokens = None; reported_output_tokens = None }
+;;
+
+let reported_tokens_of_usage ~usage ~telemetry =
+  let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
+  let observed = token_observation ~usage ~telemetry in
+  { reported_input_tokens = valid observed.reported_input_tokens
+  ; reported_output_tokens = valid observed.reported_output_tokens }
 ;;
 
 type throughput =
@@ -1621,18 +1628,33 @@ let observed_throughput ~output_tokens ~request_ms (telemetry : inference_teleme
       | None -> request ()
 ;;
 
+let bounded_cache_read ~input ~read ~write =
+  Option.map (fun (c : Prompt_cache_counts.t) -> c.read)
+    (Prompt_cache_counts.make ~input ~read ~write)
+;;
+
 let cache_read_from_timing ~input_tokens ~cache_n =
-  match input_tokens, cache_n with
-  | Some input, Some n when n >= 0 && n <= input -> Some n
-  | _ -> None
+  Option.bind input_tokens (fun input -> bounded_cache_read ~input ~read:cache_n ~write:None)
 ;;
 
 let cache_hit (response : api_response) =
+  let observation = token_observation ~usage:response.usage ~telemetry:response.telemetry in
+  let input = observation.reported_input_tokens in
   let count =
     match response.telemetry with
-    | Some { reported_cache_usage = Some reported; _ } -> reported.cache_read_input_tokens
+    | Some { invalid_cache_partition = true; _ } -> None
+    | Some { reported_cache_usage = Some reported; _ } ->
+      (* A wire count alone can establish that the provider reported a
+         read or a miss. A measured denominator also constrains it. Never
+         replace a contradictory report with a timing or a legacy count. *)
+      let read = reported.cache_read_input_tokens in
+      let write = reported.cache_creation_input_tokens in
+      (match input with
+       | Some input -> bounded_cache_read ~input ~read ~write
+       | None ->
+         (match write with Some n when n < 0 -> None | Some _ | None -> read))
     | Some _ | None ->
-      let cache_n =
+      let read =
         match response.telemetry with
         | Some { timings = Some { cache_n = Some _ as count; _ }; _ } -> count
         | Some _ | None ->
@@ -1642,7 +1664,8 @@ let cache_hit (response : api_response) =
           | Some usage when usage.cache_read_input_tokens > 0 -> Some usage.cache_read_input_tokens
           | Some _ | None -> None
       in
-      cache_read_from_timing ~input_tokens:(reported_tokens response).reported_input_tokens ~cache_n
+      let write = Option.map (fun (u : api_usage) -> u.cache_creation_input_tokens) response.usage in
+      Option.bind input (fun input -> bounded_cache_read ~input ~read ~write)
   in
   match count with
   | Some n when n >= 0 -> Some (n > 0)

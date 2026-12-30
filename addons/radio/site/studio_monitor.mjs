@@ -216,6 +216,8 @@ export function outputMonitor(t) {
       + t(" · reductions ", " · 감속 ") + output.input_reductions
       + t(" · late input (now / max) ", " · 입력 지연(현재 / 최대) ")
       + output.encoder_late_ms + " / " + output.max_encoder_late_ms + " ms"
+      + (output.cue_advance_ms && output.sound === "air"
+        ? t(" · audio advanced to first picture ", " · 첫 화면에 맞춰 소리를 앞당긴 시간 ") + output.cue_advance_ms + " ms" : "")
       + t(" · colour bars ", " · 컬러바 ") + output.slate_frames
       + t(" · silent blocks ", " · 무음 블록 ") + output.silent_blocks;
   }

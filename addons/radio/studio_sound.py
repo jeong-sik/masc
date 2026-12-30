@@ -79,6 +79,10 @@ class Cue:
     start: float
     end: float
 
+    @property
+    def timing_key(self) -> tuple[str, float]:
+        return self.segment, self.start
+
 
 def master(
     candidates: Iterable[tuple[dict, str | None]], permit: Permit,
@@ -210,10 +214,11 @@ class Soundtrack:
         self.position = max(0, round((at - cue.start) * RATE))
         # Seek after the pipe input. Only the exact bytes checked above reach
         # the decoder. No filenames, URLs, device inputs or playlists.
+        # FFmpeg's duration parser requires decimal seconds for tiny seeks.
         self.decoder = await asyncio.create_subprocess_exec(
             self.permit.encoder, "-nostdin", "-loglevel", "error", "-xerror",
             "-protocol_whitelist", "pipe", "-f", "mp3", "-threads", "1", "-i", "pipe:0",
-            "-ss", str(self.position / RATE), "-vn", "-ac", str(self.permit.channel.audio_channels), "-ar", str(RATE),
+            "-ss", f"{self.position / RATE:.6f}", "-vn", "-ac", str(self.permit.channel.audio_channels), "-ar", str(RATE),
             "-f", "s16le", "pipe:1", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
@@ -227,13 +232,22 @@ class Soundtrack:
         lead = max(0, round((cue.start - at) * RATE)) * self.sample_bytes if cue else 0
         if cue and (lead >= len(self.silence) or at >= cue.end):
             cue = None
+        offset = round((at - cue.start) * RATE) if cue else 0
         if cue != self.cue:
-            await self._open(cue, at)
+            previous = self.cue
+            if (cue and previous and self.decoder
+                    and cue.timing_key == previous.timing_key and cue.source == previous.source
+                    and abs(offset - self.position) * self.sample_bytes < len(self.silence) / 2):
+                # Keep the decoder for a new end at the next slot. If this
+                # slot was already read and discarded, seek back to it.
+                self.cue = cue
+            else:
+                await self._open(cue, at)
         if not cue or not self.decoder:
             return self.silence
         # The output clock counts samples, not timer wakeups. Seek afresh on
         # an actual station clock jump, never repeat or cut PCM for jitter.
-        if abs(round((at - cue.start) * RATE) - self.position) * self.sample_bytes > len(self.silence):
+        if abs(offset - self.position) * self.sample_bytes > len(self.silence):
             await self._open(cue, at)
         decoder = self.decoder
         if decoder is None:

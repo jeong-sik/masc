@@ -1,6 +1,6 @@
 import { isRecord } from '../../lib/type-guards'
 import { configurationOf } from './addon-rack'
-import { isServingWorker, type LaneAddonInstanceRow } from './types'
+import { isServingWorker, type LaneAddonInstanceRow, type LaneAddonModelAttempt } from './types'
 
 /** The host and the workshop both use Unix seconds. Never infer a deadline
  * from an observation time, a Keeper's schedule or the text of a request. */
@@ -8,7 +8,10 @@ function seconds(value: unknown): number | null {
   return typeof value === 'number' && value > 0 && Number.isFinite(new Date(value * 1000).getTime()) ? value : null
 }
 
-function providerWait(attempt: Record<string, unknown> | null) {
+// Use the wire field names but validate each value independently at the boundary.
+type RawModelAttempt = Partial<Record<keyof LaneAddonModelAttempt, unknown>>
+
+function providerWait(attempt: RawModelAttempt | null) {
   const responses: string[] = []
   if (attempt?.http_429_observed === true) responses.push('한도 초과(HTTP 429)')
   if (attempt?.http_401_observed === true) responses.push('인증 필요(HTTP 401)')
@@ -16,7 +19,7 @@ function providerWait(attempt: Record<string, unknown> | null) {
   return responses.length ? '모델 연결 한 곳 이상에서 ' + responses.join(' · ') : '모델 연결 대기'
 }
 
-function modelReason(value: unknown, attempt: Record<string, unknown> | null) {
+function modelReason(value: unknown, attempt: RawModelAttempt | null) {
   switch (value) {
     case 'lane_unconfigured': return '모델 연결 미설정'
     case 'lane_off': return '모델 연결 꺼짐'
@@ -51,7 +54,7 @@ export function hostWaits(instance: LaneAddonInstanceRow): HostWait[] {
   const outputs = instance.package?.exact_outputs
   return waiting.filter(isRecord).map(item => {
     const reason = isRecord(item.reason) ? item.reason : null
-    const attempt = isRecord(item.model) ? item.model : null
+    const attempt: RawModelAttempt | null = isRecord(item.model) ? item.model : null
     // A provider may quote the caller's input in its detail. Never inspect it
     // for a status, a deadline or the name of the job to open.
     const name = attempt?.job

@@ -350,17 +350,23 @@ idle_sec = 30
         self.assertEqual(len(self.started), 2)
 
     def test_recovery_still_attempts_to_start_after_an_io_failure(self):
-        def lose_backup():
-            if self.ready.call_count > 1:
+        backup = self.root / "compute.previous.toml"
+
+        def lose_backup(*, deadline=None):
+            if deadline is not None:
                 return
-            (self.root / "compute.previous.toml").unlink()
+            backup.unlink()
             raise TimeoutError("service start failed")
 
         self.ready.side_effect = lose_backup
-        with self.assertRaises(OSError):
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(FileNotFoundError) as failure:
             self.update(self.bundle)
+        self.assertEqual(failure.exception.filename, str(backup))
         self.assertEqual(len(self.started), 2)
         self.assertEqual(self.original.read_bytes(), binary(OLD))
+        self.assertFalse(receipt.getvalue())
+        self.operator.assert_not_called()
 
     def test_timed_out_channel_belongs_to_the_unprivileged_child_before_rollback(self):
         self.probe.side_effect = subprocess.TimeoutExpired("probe", 65)

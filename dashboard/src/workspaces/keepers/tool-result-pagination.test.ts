@@ -1645,7 +1645,8 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
         return jsonResponse({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [] })
       }
       if (url.includes('/operator-note')) {
-        return jsonResponse({ keeper: 'code-reviewer-sister', pending: false, note: { text: '' } })
+        return jsonResponse({ keeper: 'code-reviewer-sister', pending: false,
+          note: { text: 'Already passed on', created_by: 'op', created_at: 1, consumed_at: 2, consumed_turn: 1 } })
       }
       if (isKeeperSandboxGqlUrl(url, 'code-reviewer-sister')) {
         return jsonResponse(keeperSandboxFoundGqlBody({ keeper: 'code-reviewer-sister', backend: 'microvm' }))

@@ -20,11 +20,12 @@ import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { isImeComposing } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
+import { failureOutcome } from '../runtime/write-outcome'
 import { canAdminOperatorKeeper } from './keeper-access'
 import { keeperEvent } from './keeper-observer-events'
 import { fetchKeeperOperatorNoteApi, saveKeeperOperatorNoteApi } from './keeper-operator-note-api'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
-import type { KeeperOperatorNoteData, KeeperOwnership } from './types'
+import type { KeeperOwnership } from './types'
 
 /**
  * A turn of this Keeper began or let go of its place. Words count as read once a turn has built its request with them,
@@ -35,40 +36,31 @@ function movesTurnOf(data: unknown, keeperName: string): boolean {
   return event?.type === 'keeper_turn_changed' && event.keeper === keeperName
 }
 
-/** While words wait, asks again whenever a turn of this Keeper moves, without a word on screen: they may have been read. */
-function useFollowUntilRead(
-  keeperName: string,
-  waiting: KeeperOperatorNoteData | null,
-  accept: (note: KeeperOperatorNoteData) => void,
-) {
-  const savedAt = waiting?.created_at
-  const acceptRef = useRef(accept)
-  acceptRef.current = accept
+/** Follow the same managed read as the initial load. A save supersedes
+ * every earlier read, even when both notes have the same timestamp. */
+function useFollowUntilRead(keeperName: string, waiting: boolean, refresh: () => Promise<unknown>) {
   useEffect(() => {
-    if (savedAt === undefined) return undefined
-    const controller = new AbortController()
-    const ask = async () => {
-      const answer = await fetchKeeperOperatorNoteApi(keeperName, controller.signal)
-      // Aborted once other words are saved, so an answer about the old ones never takes their place.
-      if (!controller.signal.aborted && answer.ok) acceptRef.current(answer.value)
-    }
+    if (!waiting) return undefined
+    const ask = () => { void refresh() }
     const stops = [
-      subscribeObserverFrames((frame) => { if (movesTurnOf(frame.data, keeperName)) void ask() }),
-      subscribeObserverReconnect(() => { void ask() }),
-      subscribeObserverResync(() => { void ask() }),
+      subscribeObserverFrames((frame) => { if (movesTurnOf(frame.data, keeperName)) ask() }),
+      subscribeObserverReconnect(ask),
+      subscribeObserverResync(ask),
     ]
-    return () => {
-      controller.abort()
-      for (const stop of stops) stop()
-    }
-  }, [keeperName, savedAt])
+    return () => { for (const stop of stops) stop() }
+  }, [keeperName, waiting, refresh])
 }
 
-export function KeeperNextTurnWords({ keeperName, ownership }: {
+type NoteProps = {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
-}) {
-  const epoch = sessionEpoch.value
+}
+
+export function KeeperNextTurnWords(props: NoteProps) {
+  return html`<${NextTurnEditor} key=${JSON.stringify([sessionEpoch.value, props.keeperName])} ...${props} />`
+}
+
+function NextTurnEditor({ keeperName, ownership }: NoteProps) {
   const errId = useId()
   const locked = !canAdminOperatorKeeper(ownership, authSession.value)
   const read = useKeeperRead(useCallback(
@@ -76,7 +68,7 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
   ), true)
   const waiting = read.data?.pending ? read.data : null
   const delivered = read.data && !read.data.pending ? read.data : null
-  useFollowUntilRead(keeperName, waiting, read.accept)
+  useFollowUntilRead(keeperName, waiting !== null, read.refresh)
 
   const [edited, setEdited] = useState<string | null>(null)
   const words = edited ?? waiting?.text ?? ''
@@ -92,33 +84,46 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
       request.current = null
     }
   }, [])
+  // A matching pending read confirms the desired state, never which
+  // request wrote it. A historical delivery with the same text cannot.
+  const [uncertain, setUncertain] = useState<string | null>(null)
   useEffect(() => {
-    request.current?.abort()
-    request.current = null
-    setSaving(false)
+    if (!read.received || uncertain === null || waiting?.text !== uncertain) return
+    setEdited((current) => current === uncertain ? null : current)
     setProblem(null)
-  }, [keeperName, epoch])
+    setUncertain(null)
+  }, [read.received, waiting, uncertain])
 
   const save = async () => {
-    if (!canAdminOperatorKeeper(ownership, authSession.peek()) || request.current || words.trim() === '') return
+    if (!canAdminOperatorKeeper(ownership, authSession.peek()) || request.current || edited === null || words.trim() === '') return
     const startEpoch = currentSessionEpoch()
     const controller = new AbortController()
     request.current = controller
     setSaving(true)
     setProblem(null)
+    setUncertain(null)
+    const reconcile = () => {
+      void read.refresh()
+      setUncertain(words)
+      setProblem('저장 여부를 확인할 수 없습니다. 다시 보내기 전에 저장된 메모를 확인하세요.')
+    }
     try {
       const result = await saveKeeperOperatorNoteApi(keeperName, words, controller.signal)
       if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!result.ok) {
-        setProblem(result.error.message)
+        if (failureOutcome(result.error.kind) === 'refused') {
+          setProblem(`저장 거절 · ${result.error.message}`)
+        } else {
+          reconcile()
+        }
         return
       }
       read.accept(result.value)
       setEdited((current) => current === words ? null : current)
-      pushShellToast('다음 턴에 전합니다', 'success')
-    } catch (error) {
+      pushShellToast('다음 턴에 전할 말을 저장했습니다.', 'success')
+    } catch {
       if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(startEpoch)) return
-      setProblem(error instanceof Error ? error.message : String(error))
+      reconcile()
     } finally {
       if (request.current === controller) {
         request.current = null
@@ -136,7 +141,7 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
           ${edited !== null && html`<span className="kp-pill" data-tone="warn">저장되지 않은 초안</span>`}
         </div>
       </div>
-      <${KeeperReadNotice} label="전할 말" read=${read} />
+      ${!(read.loading && read.data !== null) && html`<${KeeperReadNotice} label="전할 말" read=${read} />`}
       <textarea
         className="kp-textarea"
         rows=${3}
@@ -160,16 +165,22 @@ export function KeeperNextTurnWords({ keeperName, ownership }: {
         ${locked
           ? html`<span className="kp-roster-sub" data-testid="keeper-note-admin-locked">관리자만 저장할 수 있습니다.</span>`
           : html`
-              <button type="button" className="btn-primary" disabled=${saving || words.trim() === ''} onClick=${() => void save()}>
+              <button type="button" className="btn-primary" disabled=${saving || edited === null || words.trim() === ''} onClick=${() => void save()}>
                 ${saving ? html`<${InlineSpinner} size="xs" /> 저장 중…` : '다음 턴에 전하기'}
               </button>
             `}
         ${saving && html`<span className="sr-only" role="status">저장 중…</span>`}
-        ${problem !== null && html`<span id=${errId} className="ap-error" role="alert">저장 실패 · ${problem}</span>`}
+        ${problem !== null && html`<span id=${errId} className="ap-error" role="alert">${problem}</span>`}
       </div>
+      ${waiting && edited !== null && edited !== waiting.text && html`
+        <div className="kp-kv-box" data-testid="keeper-words-waiting">
+          <span className="kp-kv-k">저장된 말 · 다음 턴 대기</span>
+          <span style=${{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>${waiting.text}</span>
+        </div>
+      `}
       ${delivered && html`
         <div className="kp-kv-box" data-testid="keeper-words-delivered">
-          <span className="kp-kv-k">${delivered.consumed_turn === null ? '전에 전한 말' : `턴 #${delivered.consumed_turn}에 전한 말`}</span>
+          <span className="kp-kv-k">턴 #${delivered.consumed_turn} 요청에 포함된 말</span>
           <span style=${{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>${delivered.text}</span>
         </div>
       `}

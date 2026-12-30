@@ -1033,15 +1033,15 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
     (match st.operator_note with
     | Observed.Value { data = n; _ } as obs ->
         let stale = Observed.is_stale obs in
-        let st_s =
-          if n.pending then Ops_common.say model ~ko:"아직 안 읽음" ~en:"not read yet"
-          else
-            match n.consumed_turn with
-            | Some t ->
-                Ops_common.say model
-                  ~ko:(Printf.sprintf "턴 #%d에서 읽음" t)
-                  ~en:(Printf.sprintf "read at turn #%d" t)
-            | None -> Ops_common.say model ~ko:"읽음" ~en:"read"
+        let st_s, current_tone =
+          match n.delivery with
+          | Pending ->
+              Ops_common.say model ~ko:"다음 턴 대기" ~en:"pending", Theme.Status_attention
+          | Consumed { turn; _ } ->
+              Ops_common.say model
+                ~ko:(Printf.sprintf "턴 #%d 요청에 포함" turn)
+                ~en:(Printf.sprintf "included in turn #%d" turn),
+              Theme.Status_ok
         in
         let txt_one =
           Ops_common.scrub_secrets_in_text n.text
@@ -1051,7 +1051,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           if stale then
             (Ops_common.say model ~ko:"마지막 조회" ~en:"Last read" ^ " · " ^ st_s,
              Theme.Status_historical)
-          else st_s, (if n.pending then Theme.Status_attention else Theme.Status_ok)
+          else st_s, current_tone
         in
         push (Typography.status ~bg theme tone)
           (Printf.sprintf "%s [%s · %s]: %s" words status n.created_by txt_one)

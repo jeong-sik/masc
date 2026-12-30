@@ -19,14 +19,14 @@
     accumulates, which is what the chat path already does and what one-turn
     lifetime exists to avoid. *)
 
-type delivery =
+type delivery = Shared_types.Operator_note.delivery =
   | Pending
   | Consumed of
       { at : float
       ; turn : int
       }
 
-type note =
+type note = Shared_types.Operator_note.t =
   { text : string
   ; created_at : float
   ; created_by : string
@@ -36,6 +36,7 @@ type note =
 type write_error =
   | Unknown_keeper of string
   | Empty_text
+  | Missing_author
   | Too_large of
       { bytes : int
       ; max_bytes : int

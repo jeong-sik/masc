@@ -188,8 +188,8 @@ let notes m (st : Keeper_context_store.keeper_state) =
   in
   let note =
     match Observed.to_option st.operator_note with
-    | Some { pending = true; _ } -> Some (say m ~ko:"운영 메모 대기" ~en:"Note pending")
-    | Some { pending = false; _ } | None -> None
+    | Some { delivery = Pending; _ } -> Some (say m ~ko:"운영 메모 대기" ~en:"Note pending")
+    | Some { delivery = Consumed _; _ } | None -> None
   in
   let memory =
     match Observed.to_option st.turn_records with

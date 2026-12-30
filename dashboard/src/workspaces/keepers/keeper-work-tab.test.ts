@@ -8,16 +8,98 @@ import {
 } from '../../test-support/sandboxes-graphql'
 import { html } from '../../lib/html'
 import { act, render, fireEvent, waitFor } from '@testing-library/react'
+import * as observer from '../../core/observer'
 import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { shellToasts } from '../../shell/shell-state'
 import { decodeKeeperLinkedTasks } from './keeper-linked-tasks-api'
 import { decodeToolApprovalModes } from './keeper-tool-approval-modes'
+import { KeeperNextTurnWords } from './keeper-next-turn-words'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 import { setUpKeeperScreens } from './keeper-screens.test-fixture'
 
 describe('the Work tab', () => {
   setUpKeeperScreens()
+
+  const saved = { text: 'draft', created_at: 5, created_by: 'dana', consumed_at: null, consumed_turn: null }
+  const confirmation = { ok: true, keeper: 'alpha', pending: true, note: saved }
+
+  it.each([
+    { ...confirmation, ok: false },
+    { ...confirmation, keeper: 'other' },
+    { ...confirmation, note: { ...saved, text: 'different' } },
+    { ...confirmation, note: { ...saved, created_by: '' } },
+    { ...confirmation, note: { ...saved, created_at: null } },
+    { ...confirmation, note: { ...saved, consumed_turn: 1 } },
+    { ...confirmation, note: { ...saved, consumed_at: 8, consumed_turn: 1 } },
+    { ...confirmation, pending: false, note: { ...saved, consumed_at: 8, consumed_turn: 1 } },
+    { keeper: 'alpha', pending: true, note: saved },
+  ])('preserves edits when the note write cannot be confirmed (%j)', async (reply) => {
+    let posts = 0
+    vi.stubGlobal('fetch', async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts++
+        return Response.json(reply)
+      }
+      return Response.json({ keeper: 'alpha', pending: true, note: { ...saved, text: posts ? 'server now' : 'older' } })
+    })
+    const view = render(html`<${KeeperNextTurnWords} keeperName="alpha" ownership=${{ kind: 'operator' }} />`)
+    const area = view.getByLabelText('다음 턴에 전할 말 입력') as HTMLTextAreaElement
+    await waitFor(() => expect(area.value).toBe('older'))
+    fireEvent.input(area, { target: { value: 'draft' } })
+    fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
+    await view.findByRole('alert')
+    await view.findByText('server now')
+    expect(area.value).toBe('draft')
+    expect(posts).toBe(1)
+    expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
+  })
+
+  it.each([true, false])('reconciles a pending note without attributing a lost write or losing later edits (edited=%s)', async (edited) => {
+    let resolve!: (value: Response) => void
+    const read = new Promise<Response>((done) => { resolve = done })
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ...confirmation, note: { ...saved, text: 'old' } }))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockReturnValueOnce(read)
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(html`<${KeeperNextTurnWords} keeperName="alpha" ownership=${{ kind: 'operator' }} />`)
+    const area = await view.findByDisplayValue('old') as HTMLTextAreaElement
+    fireEvent.input(area, { target: { value: 'draft' } })
+    fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
+    await view.findByRole('alert')
+    if (edited) fireEvent.input(area, { target: { value: 'new words' } })
+    await act(async () => resolve(Response.json(confirmation)))
+    await waitFor(() => expect(view.queryByRole('alert')).toBeNull())
+    expect(area.value).toBe(edited ? 'new words' : 'draft')
+    expect(Boolean(view.queryByText('저장되지 않은 초안'))).toBe(edited)
+    expect((view.getByRole('button') as HTMLButtonElement).disabled).toBe(!edited)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
+  })
+
+  it('ignores an earlier turn read that finishes after a confirmed save, even at the same timestamp', async () => {
+    let emit!: observer.ObserverListener
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation(fn => { emit = fn; return () => {} })
+    let resolve!: (value: Response) => void
+    const read = new Promise<Response>((done) => { resolve = done })
+    const older = { ...confirmation, note: { ...saved, text: 'old' } }
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json(older))
+      .mockReturnValueOnce(read).mockResolvedValueOnce(Response.json(confirmation))
+    vi.stubGlobal('fetch', fetcher)
+    const view = render(html`<${KeeperNextTurnWords} keeperName="alpha" ownership=${{ kind: 'operator' }} />`)
+    const area = await view.findByDisplayValue('old') as HTMLTextAreaElement
+    act(() => emit(observer.observerFrame('message', JSON.stringify({ type: 'keeper_turn_changed', name: 'alpha' }))))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
+    expect(view.queryByText(/마지막 조회 표시 중/)).toBeNull()
+    fireEvent.input(area, { target: { value: 'draft' } })
+    fireEvent.click(view.getByRole('button', { name: '다음 턴에 전하기' }))
+    await waitFor(() => expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(true))
+    await act(async () => resolve(Response.json(older)))
+    expect(area.value).toBe('draft')
+    expect(view.queryByText('저장되지 않은 초안')).toBeNull()
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
 
   it('lists the task, sandbox and tool calls of a Keeper and sends a note for its next turn', async () => {
     let savedNoteBody: Record<string, unknown> | null = null
@@ -53,9 +135,9 @@ describe('the Work tab', () => {
       if (url.includes('/operator-note')) {
         if (init?.method === 'POST') {
           savedNoteBody = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
-          return json({ keeper: 'code-reviewer-sister', pending: true, note: { text: savedNoteBody.text, created_by: 'op', created_at: 200, consumed_turn: null } })
+          return json({ ok: true, keeper: 'code-reviewer-sister', pending: true, note: { text: savedNoteBody.text, created_by: 'op', created_at: 200, consumed_at: null, consumed_turn: null } })
         }
-        return json({ keeper: 'code-reviewer-sister', pending: false, note: { text: 'Initial note', created_by: 'op', created_at: 100, consumed_turn: 5 } })
+        return json({ keeper: 'code-reviewer-sister', pending: false, note: { text: 'Initial note', created_by: 'op', created_at: 100, consumed_at: 105, consumed_turn: 5 } })
       }
       if (isKeeperSandboxGqlUrl(url, 'code-reviewer-sister')) {
         return json(keeperSandboxFoundGqlBody({ keeper: 'code-reviewer-sister', backend: 'microvm' }))
@@ -151,7 +233,7 @@ describe('the Work tab', () => {
     fireEvent.input(note, { target: { value: 'Temporary draft' } })
     fireEvent.input(note, { target: { value: '' } })
     await act(async () => {
-      resolveNote(json({ keeper, pending: false, note: { text: 'Old saved note' } }))
+      resolveNote(json({ keeper, pending: false, note: { text: 'Old saved note', created_by: 'op', created_at: 100, consumed_at: 110, consumed_turn: 5 } }))
       resolveSandbox(json({ error: 'Sandbox unavailable' }, 503))
     })
     expect((await view.findByTestId('keeper-words-delivered')).textContent).toContain('Old saved note')
@@ -172,10 +254,10 @@ describe('the Work tab', () => {
     expect((view.getByRole('button', { name: '저장 중…' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.input(note, { target: { value: 'Keep editing during the save' } })
     await act(async () => {
-      resolveSave(json({ ok: true, keeper, pending: true, note: { text: 'Save this draft' } }))
+      resolveSave(json({ ok: true, keeper, pending: true, note: { text: 'Save this draft', created_by: 'op', created_at: 120, consumed_at: null, consumed_turn: null } }))
     })
     await waitFor(() =>
-      expect(shellToasts.value.some((t) => t.tone === 'success' && t.message === '다음 턴에 전합니다')).toBe(true),
+      expect(shellToasts.value.some((t) => t.tone === 'success' && t.message === '다음 턴에 전할 말을 저장했습니다.')).toBe(true),
     )
     expect(saves).toEqual([{ text: 'Save this draft' }])
     expect(note.value).toBe('Keep editing during the save')

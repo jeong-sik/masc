@@ -27,12 +27,10 @@ let keeper_run_next_path = "/api/v1/keepers/turn/run-next"
 
 type keeper_operator_note = {
   keeper : string;
-  pending : bool;
   text : string;
   created_at : float;
   created_by : string;
-  consumed_at : float option;
-  consumed_turn : int option;
+  delivery : Shared_types.Operator_note.delivery;
 }
 
 type keeper_directive =
@@ -40,23 +38,30 @@ type keeper_directive =
   | Directive_wakeup
   | Directive_resume of { operator_operation_id : string }
 
-let decode_keeper_operator_note ~keeper:expected_keeper json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* keeper = required_nonblank_string body "keeper" in
-  let* () =
-    if String.equal keeper expected_keeper then Ok ()
-    else Error "operator note response belongs to a different Keeper"
+let note_from_body ~keeper body =
+  let* () = require_string_value body "keeper" keeper in
+  let* pending = required_bool_field body "pending" in
+  let* raw = required_object_field body "note" in
+  let* { Shared_types.Operator_note.text; created_at; created_by; delivery } =
+    Shared_types.Operator_note.of_json raw
   in
-  let* note = required_object_field body "note" in
-  let* text = required_string_field note "text" in
-  let* created_at = required_finite_float note "created_at" in
-  let* created_by_opt = optional_nonblank_string note "created_by" in
-  let created_by = Option.value ~default:"operator" created_by_opt in
-  let* consumed_at = optional_finite_float note "consumed_at" in
-  let* consumed_turn = optional_int_field note "consumed_turn" in
-  let* pending_opt = optional_bool_field body "pending" in
-  let pending = Option.value ~default:(Option.is_none consumed_at) pending_opt in
-  Ok { keeper; pending; text; created_at; created_by; consumed_at; consumed_turn }
+  match pending, delivery with
+  | true, Pending | false, Consumed _ -> Ok { keeper; text; created_at; created_by; delivery }
+  | false, Pending | true, Consumed _ -> Error "Note status conflicts with delivery stamp"
+
+let decode_keeper_operator_note ~keeper json =
+  let* _, body = unwrap_v2_or_raw json in
+  if has_field body "error" || has_field body "error_code"
+     || (has_field body "ok" && required_bool_field body "ok" <> Ok true)
+  then Error "Operator note read also reported a failure"
+  else note_from_body ~keeper body
+
+let decode_operator_note_write ~keeper ~text json =
+  let* () = require_write_ok json in
+  let* note = note_from_body ~keeper json in
+  match note.delivery with
+  | Pending when String.equal text note.text -> Ok note
+  | Pending | Consumed _ -> Error "Expected the pending note with the submitted text"
 
 let expected_workspace_json (ws : Wire_common.expected_workspace) =
   `Assoc
@@ -90,7 +95,7 @@ let encode_keeper_directive_body ~expected_workspace directive =
   in
   `Assoc (base @ [ ("expected_workspace", expected_workspace_json expected_workspace) ])
 
-let operator_note_max_bytes = 4096
+let operator_note_max_bytes = Shared_types.Operator_note.max_bytes
 
 let encode_operator_note_body ~text = `Assoc [ ("text", `String text) ]
 

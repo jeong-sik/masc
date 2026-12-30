@@ -1576,6 +1576,7 @@ let handle_keeper_operator_note_post state agent_name req reqd body_str =
            | Keeper_operator_note.Write_failed _ -> `Internal_server_error
            | Keeper_operator_note.Unknown_keeper _
            | Keeper_operator_note.Empty_text
+           | Keeper_operator_note.Missing_author
            | Keeper_operator_note.Too_large _ -> `Bad_request
          in
          Http.Response.json_value ~status ~request:req

@@ -42,6 +42,13 @@ if "edition" in runs:
     expected["faults"]=("radio-quality","quality","a41fd5856730ab974e2eadd62bda92e74e3a9844")
     expected["late"]=("radio-stall-cuts","stall-cuts","e0188b1f07b2fd9207335dccdb8c8ef1532e972e")
     expected["fixed"]=("radio-stall-cuts","stall-cuts","3556642c8a4bd1b0228834fa5253e3b266cfc82a")
+if "hearDemo" in runs:
+    assert "edition" in runs
+    expected["tune"]=("radio-visual-start","visual-start","4d1ed57817006baf25dc865bb4582b056a16936f")
+    expected["latency"]=("radio-visual-start","visual-start","4d1ed57817006baf25dc865bb4582b056a16936f")
+    expected["hearDemo"]=("radio-listening-lab","radio-listening-lab","2984a83ae4b9c1765ee78ec3d791892003053c11")
+    expected["mac"]=("radio-listening-mac","radio-listening-mac","2984a83ae4b9c1765ee78ec3d791892003053c11")
+    expected["onsite"]=("radio-stereo","stereo","cab502261d562fe1d3a47779dfe40951ff348ce5")
 assert set(runs)==set(expected)
 record={}
 def fetch(key,identifier,title,prefix,sha):

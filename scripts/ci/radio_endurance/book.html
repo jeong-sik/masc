@@ -228,7 +228,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     </svg>MASC Radio
   </a>
   <span class="tag">수신 기록 · 오프라인</span>
-  <nav aria-label="내용"><a href="#timeline">연속 송출</a><a href="#outputs">수신 파일</a><a href="#impairment">손실 재현</a><a id="demo-nav" hidden href="#cuts-demo">지연 비교</a><a href="#checks">입력 점검</a><a href="#data">근거</a></nav>
+  <nav aria-label="내용"><a href="#timeline">연속 송출</a><a href="#outputs">수신 파일</a><a href="#impairment">손실 재현</a><a id="demo-nav" hidden href="#cuts-demo">지연 비교</a><a href="#channels" id="channel-nav" hidden>좌우 비교</a><a href="#checks">입력 점검</a><a href="#data">근거</a></nav>
 </header>
 <main>
   <section class="wall" aria-labelledby="programme">
@@ -492,6 +492,21 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     <p class="details">각 항목은 같은 조건에서 수정 전후를 각각 비교했습니다. 항목마다 소스와 송출 시간이 다릅니다. 해당 기록을 열면 개별 측정값을 볼 수 있습니다.</p>
     <div id="audience-measures"></div>
     <div class="links"><a id="station-points">통합 수치</a><a href="#data">소스와 실행 번호</a></div>
+  </section>
+  <section class="unit" id="channels" hidden aria-labelledby="compare-title">
+    <div class="section-id">L　/　R　/　MONO</div>
+    <h2 id="compare-title">두 쪽에서 들리던 소리가 모노에서 사라집니다</h2>
+    <p class="prose" id="listen-how"></p>
+    <div class="links"><a class="primary-play" id="hearing">24초 수신본에서 직접 듣기 →</a>
+      <a id="original-check">녹화 지점 확인</a><a id="raw-meter">송출 입력 비교</a></div>
+    <p class="listen-note" id="both-platforms"></p>
+    <p class="details" id="input-comparison"></p>
+    <div class="links"><a id="linux-pcm">Linux 기록</a><a id="mac-pcm">macOS 기록</a><a id="timed-peaks">0.5초마다 다시 계산한 값</a></div>
+    <h3 class="case-title">페이지를 열고 첫 소리가 나기까지</h3>
+    <p class="details">채널 링크에서 방송 정보와 현재 편성을 동시에 요청하도록 바꿨습니다. 새 브라우저 환경에서 화면에 방송이 표시되면 청취를 눌렀습니다. 1 kHz 시험음이 브라우저 출력에 잡힌 시각을 조건별로 12번씩, 총 144번 쟀습니다. 왼쪽이 변경 전, 오른쪽이 변경 후 중앙값입니다. 물리 스피커까지의 시간은 포함하지 않습니다.</p>
+    <div id="startup-results"></div>
+    <p class="details">750 ms는 방송국과 현재 방송 응답에 각각 더한 지연입니다. 첫 그림은 별도 시험에서 세 번씩 경과 시간을 쟀습니다. 일부 조건에서는 느려졌고, Firefox에는 소리를 다시 켜는 과정도 있었습니다.</p>
+    <div class="links"><a id="first-sound">첫 소리 144회</a><a id="first-paint">화면과 오디오 모드 132회</a></div>
   </section>
   <section class="unit" id="checks" aria-labelledby="level">
     <div class="section-id">04　/　송출 전 점검</div>
@@ -977,9 +992,38 @@ if (d.edition) {
   row("새 음원 24개 읽기","voice-burst",delta(checks.voice,"disks")+"회","전체 요청 "+fmt(checks.voice[0].requests)+"건씩 보냈습니다. 256명이 32 KiB씩 받은 시간은 "+delta(checks.voice,"excerpt")+" ms였습니다.")
   row("불필요한 외부 플레이어 요청","providers-providers",checks.loads.join(" → ")+"회","시험 서버로 돌려서 센 값입니다. 재생에 필요한 6건은 두 번 모두 요청했습니다.")
   checks.first.forEach(([key,x,y])=>row(key+" 첫 화면","start-screens",fmt(x)+" → "+fmt(y)+" ms","그림 모듈과 방송국·현재 방송 응답에 각각 750ms를 추가했습니다. 세 번의 중앙값입니다."))
+  if (checks.listening) {
+    const {listening:z,live:v}=checks
+    el("channels").hidden=el("channel-nav").hidden=false
+    put("listen-how","먼저 음량을 낮추세요. 모노 구간으로 이동해 "+z.start+"초부터 왼쪽 소리를 듣고 재생 중에 모노를 눌러 보세요. 같은 시각의 소리를 번갈아 듣습니다.")
+    href("hearing","listening/index.html")
+    href("original-check","listening/recording/index.html")
+    href("raw-meter","data/stereo.json")
+    href("linux-pcm","listening/data/results.json")
+    href("mac-pcm","data/mac-results.json")
+    href("timed-peaks","data/stereo-mixed.json")
+    href("first-sound","data/latency-screens.json")
+    href("first-paint","data/tune-screens.json")
+    put("both-platforms","같은 파일 "+z.inputs+"개를 두 환경에서 열었습니다. 판정은 모두 같았고 디코딩한 파형의 해시는 "+z.differ+"개가 달랐습니다. Linux에서는 0.5초 구간 "+z.cancelled+"개가 모노에서 완전히 상쇄됐고 macOS에서 가장 큰 감소는 "+z.mac_loss.toFixed(2)+" dB였습니다. FFmpeg 버전과 장비도 다릅니다.")
+    const names={left:"왼쪽",right:"오른쪽",mono:"모노"}
+    const spans=v.signals.map(([k,a,b])=>names[k]+" "+a+"–"+b+"초").join(", ")
+    put("input-comparison","별도 송출에서 인코더가 받은 "+fmt(v.frames)+"블록을 다시 계산했습니다. 스테레오 "+v.windows+"구간과 상태 응답 "+fmt(v.replies)+"건을 대조했고, −60 dBFS 미만으로 표시한 구간은 "+spans+"였습니다. 인코더에 넣은 0.5초 단위 피크와 수신 후의 파형은 기준과 시간축이 다릅니다.")
+    for(const {engine,delay,readings:r} of checks.first_signal) {
+      const pretty={chromium:"Chromium",webkit:"WebKit",firefox:"Firefox"}
+      const point=metric=>r.map(x=>fmt(Math.round(x[metric]*10)/10)).join(" → ")+" ms"
+      const item=document.createElement("div"),a=document.createElement("a"),b=document.createElement("b"),s=document.createElement("span")
+      item.className="measure"
+      a.href="data/latency-screens.json"
+      a.textContent=pretty[engine]+(delay?" · 750 ms 추가":" · 기본")
+      b.textContent=point("first")
+      s.textContent="클릭부터 "+point("click")+" · 가장 늦은 첫 소리 "+point("slowest")+" · 첫 그림 "+point("image")
+      item.append(a,b,s)
+      el("startup-results").append(item)
+    }
+  }
   el("cuts-demo").hidden=false
 }
-const names={edition:"사라진 3초 수신 원본",captions:"자막과 전환",heard:"경로별 음성 인식",tail:"끝 무음과 발화별 파형",audience:"편성 동시 요청",voice:"파일 동시 열기",start:"보이는 라디오 첫 화면",pairing:"라디오와 영상 녹화",cut:"4초 중단 지점",providers:"외부 재생기 요청",faults:"검은 화면과 정지",late:"송출 지연 재현",fixed:"지연 시 화면 전환 수정",fine:"세 가지 신호 전환 분석",story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+const names={onsite:"인코더 채널 입력",tune:"채널 링크 첫 그림",latency:"버튼을 누른 뒤의 소리",hearDemo:"좌우와 모노 청취",mac:"macOS에서 같은 녹화 분석",edition:"사라진 3초 수신 원본",captions:"자막과 전환",heard:"경로별 음성 인식",tail:"끝 무음과 발화별 파형",audience:"편성 동시 요청",voice:"파일 동시 열기",start:"보이는 라디오 첫 화면",pairing:"라디오와 영상 녹화",cut:"4초 중단 지점",providers:"외부 재생기 요청",faults:"검은 화면과 정지",late:"송출 지연 재현",fixed:"지연 시 화면 전환 수정",fine:"세 가지 신호 전환 분석",story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

@@ -103,6 +103,16 @@ async function exercise(browser,name,width,height) {
       }
       log.lab=await pg.locator("#audience-measures .measure").allTextContents()
       assert.equal(log.lab.length,9)
+      if(q.checks.listening){
+        await pg.locator("#channel-nav").click()
+        await pg.locator("#channels").waitFor()
+        assert.equal(await pg.locator("#startup-results .measure").count(),6)
+        log.firstHear=await pg.locator("#startup-results .measure").allTextContents()
+        assert(log.firstHear[0].includes("Chromium"))
+        assert.equal(await pg.locator("#hearing").getAttribute("href"),"listening/index.html")
+        await bounds()
+        await shot("channels","#channels")
+      }
       const thresholds=getJson("data/faults-frames.json")
       for(const [type,label] of [["black","검은 화면"],["freeze","정지 화면"]]){
         const bounds=new Set(thresholds.filter(o=>o.kind===type).map(o=>o.actual.maximum))
@@ -444,6 +454,37 @@ async function exercise(browser,name,width,height) {
       assert(log.voice.source.endsWith("/captions/radio.m4a"))
       log.air=await launch("#episode-open","#show-srt",".step",5,"srt",reply.from_s,reply.to_s,"words",reply.text)
       assert(log.air.url.endsWith("/episode/index.html") && log.air.source.endsWith("/episode/recording/srt.mp4") && log.air.width===1920)
+      if(log.firstHear){
+        await pg.goto(url)
+        await pg.click("#hearing")
+        await pg.waitForFunction(()=>document.querySelectorAll("audio").length===4&&[...document.querySelectorAll("audio")].every(e=>Math.abs(e.duration-24)<1e-4))
+        assert(pg.url().endsWith("/listening/index.html"))
+        await bounds()
+        await pg.click('[data-jump="mono"]')
+        await pg.waitForFunction(()=>{const p=document.querySelector("audio:not([hidden])");return !p.seeking&&p.paused&&Math.abs(p.currentTime-12)<.02})
+        await pg.click('[data-audio="left"]')
+        await pg.waitForFunction(()=>{const p=document.querySelector("audio:not([hidden])");return p.currentSrc.endsWith("/left.wav")&&!p.seeking&&p.paused&&Math.abs(p.currentTime-12)<.02})
+        await pg.evaluate(async()=>{const p=document.querySelector("audio:not([hidden])");p.volume=.02;await p.play()})
+        await pg.waitForFunction(()=>document.querySelector("audio:not([hidden])").currentTime>12.1)
+        const before=await pg.evaluate(()=>document.querySelector("audio:not([hidden])").currentTime)
+        await pg.click('[data-audio="mono"]')
+        await pg.waitForFunction(at=>{
+          const p=document.querySelector("audio:not([hidden])")
+          return p.currentSrc.endsWith("/mono.wav")&&!p.paused&&!p.seeking&&p.currentTime>at+.12
+        },before)
+        log.hearing=await pg.evaluate(before=>{
+          const active=[...document.querySelectorAll("audio")].filter(x=>!x.paused).map(x=>x.currentSrc)
+          const current=document.querySelector("audio:not([hidden])")
+          const result={before,active,pos:current.currentTime,errors:window.playbackFaults}
+          current.pause()
+          return result
+        },before)
+        assert.equal(log.hearing.active.length,1)
+        assert(log.hearing.active[0].endsWith("/mono.wav")&&log.hearing.pos<16&&log.hearing.before>=12)
+        assert.deepEqual(log.hearing.errors,[])
+        await bounds()
+        await shot("mono")
+      }
     }
     assert.deepEqual(log.errors,[])
     assert.deepEqual(log.requests,[])

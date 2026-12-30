@@ -598,6 +598,88 @@ if "edition" in sources:
         tests93["stalls"][k]=clip_results
     for a,b in zip(tests93["stalls"]["late"],tests93["stalls"]["fixed"]):
         assert a["profile"]==b["profile"] and b["early"]==0 and b["missing"]>0
+    if "hearDemo" in sources:
+        # Preserve the received WAVs, hashes and all seven raw verdicts.
+        labs=root/"hearDemo"/"listening"
+        inventory=read(labs/"inventory.json")
+        files=set(str(p.relative_to(labs)) for p in labs.rglob("*") if p.is_file())
+        assert files==set(inventory)|{"inventory.json"}
+        for item,stamp in inventory.items():
+            file=labs/item
+            assert file.stat().st_size==stamp["bytes"] and digest(file)==stamp["sha256"]
+        a=read(labs/"data"/"results.json")
+        b=import_test("mac","results.json")
+        assert a==read(root/"hearDemo"/"results.json") and len(a)==len(b)==7
+        assert sources["hearDemo"]["sha"]==sources["mac"]["sha"]
+        for key,val in a.items():
+            assert val["sha256"]==b[key]["sha256"] and val["channels"]["frames"]==b[key]["channels"]["frames"]
+            assert val["policy"]["within_limits"]==b[key]["policy"]["within_limits"]
+        test=a["mixed"]
+        assert not test["policy"]["within_limits"] and test["verified"] and test["seconds"]==24
+        assert test["channels"]["mono"]["status"]=="cancelled" and b["mixed"]["channels"]["mono"]["status"]=="measured"
+        intro=read(labs/"data"/"signals.json")
+        for side,x in intro.items():
+            path=labs/x["file"]
+            assert path.name==side+".wav" and digest(path)==x["sha256"]
+            with wave.open(str(path),"rb") as signal:
+                assert signal.getnchannels()==(2 if side=="stereo" else 1)
+                assert signal.getsampwidth()==2 and signal.getframerate()==48000 and signal.getnframes()==1152000
+                assert hashlib.sha256(signal.readframes(signal.getnframes())).hexdigest()==x["pcm"]
+        assert intro["stereo"]["pcm"]==test["sample_hash"]
+        shutil.copytree(labs,out/"listening")
+        tests93["listening"]=dict(inputs=len(a),differ=sum(t["sample_hash"]!=b[k]["sample_hash"] for k,t in a.items()),
+             cancelled=test["channels"]["mono"]["cancelled"],mac_loss=b["mixed"]["channels"]["mono"]["loss_db"],
+             start=test["channels"]["mono"]["interval"][0]/48000,files=len(inventory))
+        timing=[]
+        raw_view=import_test("tune","screens.json")
+        raw_sound=import_test("latency","screens.json")
+        for key,data,count in [("tune",raw_view,132),("latency",raw_sound,144)]:
+            assert data["source"]==sources[key]["sha"] and len(data["checks"])==count
+            assert all(t["ok"] and not t["errors"] and not t["denied"] for t in data["checks"])
+        assert raw_view["source"]==raw_sound["source"]
+        for engine in ("chromium","firefox","webkit"):
+            for delay in (750,0):
+                readings=[]
+                for side in ("before","after"):
+                    def select_group(testcase,mode):
+                        return [r for r in testcase["checks"] if r["engine"]==engine and r["side"]==side
+                                and r["mode"]==mode and r["delay"]==delay]
+                    picture_group=select_group(raw_view,"auto")
+                    sound_group=select_group(raw_sound,"listen")
+                    assert len(picture_group)==3 and len(sound_group)==12
+                    assert all(t["screen"]["width"]==1920 and not t["started"] for t in picture_group)
+                    assert all(t["tuned"] and t["started"] and abs(t["sound"]["hz"]/t["sound"]["speed"]-1000)<5
+                               and t["events"][0]["phase"]=="tune" for t in sound_group)
+                    readings.append(dict(side=side,image=round(statistics.median(r["screen"]["ms"] for r in picture_group),2),
+                        first=round(statistics.median(r["sound"]["ms"] for r in sound_group),2),
+                        click=round(statistics.median(r["sound"]["ms"]-r["events"][0]["ms"] for r in sound_group),2),
+                        slowest=round(max(r["sound"]["ms"] for r in sound_group),2),
+                        unmute=sum(r["unmuted"] for r in sound_group)))
+                timing.append(dict(engine=engine,delay=delay,readings=readings))
+        tests93["first_signal"]=timing
+        # These samples were collected in their own transmission, with
+        # decoder priming and a different encoder clock from the WAVs.
+        sets={}
+        for key in ("mixed","clean","mono","silent"):
+            folder=root/"onsite"/key
+            proof=read(folder/"live-meter.json")
+            m=proof["summary"]
+            assert m["case"]==key and m["samples"]==4000*m["frames"] and m["fps"]==12
+            assert m["windows"]==len(proof["reference"])
+            assert digest(folder/"delivered.s16le")==m["sha"]
+            for source,label in (("ws","publisher"),("http","api")):
+                assert len(proof["observations"][source])==m[label]["checked"]
+                for n,state,reading in proof["observations"][source]:
+                    assert reading==(proof["reference"].get(str(n//6*6)) if state=="live" else None)
+            assert bool(m["low"])==(key=="mixed")
+            save(raw/("stereo-"+key+".json"),proof)
+            sets[key]=m
+        mix=sets["mixed"]
+        assert set(mix["low"])=={"left","right","mono"}
+        tests93["live"]=dict(frames=sum(v["frames"] for v in sets.values()),windows=sum(v["windows"] for v in sets.values()),
+             replies=sum(v[s]["checked"] for v in sets.values() for s in ("api","publisher")),
+             signals=mix["intervals"],cost=mix["meter"]["us_per_block"])
+        save(raw/"stereo.json",sets)
     edition["checks"]=tests93
     save(raw/"edition.json",edition)
 data=dict(edition=edition,story=story,native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)

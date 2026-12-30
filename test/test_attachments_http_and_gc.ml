@@ -186,6 +186,44 @@ let with_router ?operator_keepers f =
              f ~env ~fx ~base_path ~state ~router ~worker ~player))))
 ;;
 
+let test_upload_attempt_identity () =
+  with_router (fun ~env:_ ~fx:_ ~base_path ~state:_ ~router ~worker ~player:_ ->
+    let png = make_png ~width:31 ~height:29 ~seed:41 in
+    let sha256 = Agent_core_sha256.digest_string png in
+    let store = Att.create ~base_path in
+    let send ids =
+      dispatch_in_eio
+        ~router ~meth:"POST" ~path:"/api/v1/attachments" ~auth_headers:worker
+        ~headers:(("Content-Type", "image/png") :: List.map (fun id -> "X-Masc-Upload-Id", id) ids)
+        ~body:png ()
+      |> split_response
+    in
+    let first = Random_id.uuid_v7 () and second = Random_id.uuid_v7 () in
+    List.iter (fun ids ->
+      let status, _, _ = send ids in
+      Alcotest.(check int) "invalid or repeated upload id" 400 status;
+      match Att.get_meta_by_sha256 store ~sha256 with
+      | Ok None -> ()
+      | Ok (Some _) | Error _ -> Alcotest.fail "invalid attempt must not create a record")
+      [ [ "bad" ]; [ "" ]; [ first; second ]; [ first; first ] ];
+    let check id =
+      let status, _, body = send [id] in
+      Alcotest.(check int) "stored" 201 status;
+      let open Yojson.Safe.Util in
+      let answer = Yojson.Safe.from_string body in
+      Alcotest.(check string) "this attempt" id (answer |> member "upload_id" |> to_string);
+      let data = member "data" answer in
+      Alcotest.(check string) "stored content" (Att.id_of_sha256 sha256) (data |> member "id" |> to_string);
+      Alcotest.(check int) "exact byte count" (String.length png) (data |> member "bytes" |> to_int)
+    in
+    check first;
+    check second;
+    let status, _, legacy = send [] in
+    Alcotest.(check int) "without header" 201 status;
+    let fields = Yojson.Safe.from_string legacy |> Yojson.Safe.Util.to_assoc in
+    Alcotest.(check bool) "no attempt inherited from the stored file" false (List.mem_assoc "upload_id" fields))
+;;
+
 let test_http_auth_and_upload_variants () =
   with_router (fun ~env:_ ~fx:_ ~base_path:_ ~state:_ ~router ~worker ~player ->
     let png = make_png ~width:64 ~height:48 ~seed:5 in
@@ -1348,7 +1386,8 @@ let () =
   Alcotest.run
     "attachments_http_and_gc"
     [ ( "http, gc scope, and mcp resource"
-      , [ Alcotest.test_case "HTTP upload/get/head/304/download/thumb/meta/media-delegation" `Quick test_http_auth_and_upload_variants
+      , [ Alcotest.test_case "upload attempt and stored content" `Quick test_upload_attempt_identity
+        ; Alcotest.test_case "HTTP upload/get/head/304/download/thumb/meta/media-delegation" `Quick test_http_auth_and_upload_variants
         ; Alcotest.test_case "HTTP ?max_px and ?format=png with Process_eio.init active" `Quick test_derivatives_with_process_eio_init
         ; Alcotest.test_case "start and seek streamed media" `Quick test_streamed_media_range
         ; Alcotest.test_case "HTTP Range 206/416 streaming and video ?poster=1" `Quick test_http_range_and_video_poster

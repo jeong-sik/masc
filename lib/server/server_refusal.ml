@@ -136,6 +136,7 @@ module Code = struct
     | Invalid_keeper
     | Invalid_max_px
     | Invalid_multipart
+    | Invalid_upload_id
     | Invalid_page_number
     | Invalid_query
     | Mime_mismatch
@@ -466,6 +467,7 @@ module Code = struct
     | Invalid_keeper -> "invalid_keeper"
     | Invalid_max_px -> "invalid_max_px"
     | Invalid_multipart -> "invalid_multipart"
+    | Invalid_upload_id -> "invalid_upload_id"
     | Invalid_page_number -> "invalid_page_number"
     | Invalid_query -> "invalid_query"
     | Mime_mismatch -> "mime_mismatch"
@@ -771,6 +773,7 @@ module Code = struct
     | Invalid_keeper
     | Invalid_max_px
     | Invalid_multipart
+    | Invalid_upload_id
     | Invalid_page_number
     | Invalid_query
     | Missing_id

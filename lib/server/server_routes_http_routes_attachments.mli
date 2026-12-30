@@ -3,11 +3,14 @@
     Endpoints (HTTP/1.1 & HTTP/2):
     - [POST /api/v1/attachments] ([CanBroadcast]): accepts raw binary body
       ([Content-Type], optional percent-encoded [X-Filename]) or
-      [multipart/form-data] with a [file] part. Public uploads ALWAYS store
-      [origin = User_upload] and [retention = Durable] (untrusted client
-      origin/retention/keeper headers and form fields are ignored) and never
-      accept opaque binaries. Returns [201 Created]
-      [{ "ok": true, "data": <meta_wire_json> }].
+      [multipart/form-data] with a [file] part. Uploads request [User_upload]
+      and [Durable]. Reusing bytes keeps the original name and origin, and
+      promotes ephemeral retention. Client origin, retention and keeper
+      hints are ignored. Opaque binaries are refused. Returns [201 Created]
+      [{ "ok": true, "data": <meta_wire_json> }]. A single optional
+      [X-Masc-Upload-Id] (canonical UUIDv7) adds the same [upload_id] to this
+      success response. It identifies the HTTP attempt and is never persisted
+      on the shared attachment or used for authorization or deduplication.
     - [GET /api/v1/attachments/limits] ([CanReadState]): the largest file the
       store takes now, [{ "ok": true, "data": { "max_bytes", "max_video_bytes" } }]
       ({!Attachment_store.max_bytes}, {!Attachment_store.max_video_bytes}).

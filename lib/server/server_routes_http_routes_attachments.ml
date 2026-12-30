@@ -417,6 +417,16 @@ let put_error_http = function
     , [] )
 ;;
 
+let upload_identity request =
+  match Httpun.Headers.get_multi request.Httpun.Request.headers "x-masc-upload-id" with
+  | [] -> Ok []
+  | [ id ] ->
+    (match Random_id.parse_uuid_v7 id with
+     | Ok value when String.equal id value -> Ok [ "upload_id", `String value ]
+     | Ok _ | Error _ -> Error ())
+  | _ :: _ :: _ -> Error ()
+;;
+
 let handle_upload state request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
   let max_upload =
@@ -443,8 +453,15 @@ let handle_upload state request reqd =
     ~max_bytes:read_limit
     ~on_body:(fun raw_body ->
       let received = String.length raw_body in
-      match declared_len with
-      | Some declared when declared <> received ->
+      match upload_identity request, declared_len with
+      | Error (), _ ->
+        respond_err
+          ~status:`Bad_request
+          ~code:Server_refusal.Code.(Attachment Invalid_upload_id)
+          ~message:"send a single canonical UUIDv7 in X-Masc-Upload-Id"
+          request
+          reqd
+      | Ok _, Some declared when declared <> received ->
         respond_err
           ~status:`Bad_request
           ~code:Server_refusal.Code.(Attachment Truncated_upload)
@@ -452,7 +469,7 @@ let handle_upload state request reqd =
           ~extra:[ "declared_bytes", `Int declared; "received_bytes", `Int received ]
           request
           reqd
-      | Some _ | None ->
+      | Ok identity, (Some _ | None) ->
         let header_filename () =
           Option.map Uri.pct_decode (Http.Request.header request "x-filename")
         in
@@ -502,9 +519,9 @@ let handle_upload state request reqd =
                 request
                 reqd
                 (`Assoc
-                   [ "ok", `Bool true
-                   ; "data", Attachment_store.meta_to_wire_json meta
-                   ])
+                   ([ "ok", `Bool true
+                    ; "data", Attachment_store.meta_to_wire_json meta
+                    ] @ identity))
             | Error err ->
               let status, code, message, extra = put_error_http err in
               respond_err ~status ~code ~message ~extra request reqd)))

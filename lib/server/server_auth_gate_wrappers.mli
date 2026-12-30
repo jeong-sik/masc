@@ -7,6 +7,22 @@
     multi-account authorization zone is published, every wrapper fails closed
     with HTTP 503. *)
 
+(** Classify an HTTP request method for multi-account CSRF enforcement:
+    [GET] and [HEAD] are {!Authz_browser_request.Safe}; every other method is
+    {!Authz_browser_request.Unsafe}. *)
+val method_of : Httpun.Request.t -> Authz_browser_request.method_
+
+(** Classify the request's [Origin] header for multi-account browser session
+    enforcement. Only {!Server_auth.Same_origin} maps to
+    {!Authz_browser_request.Same_origin}; a dev origin that single-user mode
+    allows, a rejected origin, multiple [Origin] fields, and a malformed
+    [Origin] field all map to {!Authz_browser_request.Other_origin}
+    (design 5.3). *)
+val origin_of
+  :  request_authority:Server_request_authority.authority
+  -> Httpun.Request.t
+  -> Authz_browser_request.origin
+
 val gate_request
   :  ?forbid_query_token:bool
   -> request_authority:Server_request_authority.authority

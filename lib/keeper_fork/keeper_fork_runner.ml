@@ -96,11 +96,20 @@ let station_changed t ~installation =
 let inventory t installation = version (Atomic.get t.stations) installation
 let generation t installation = Atomic.get t.maintenance,inventory t installation
 
+let report_error hooks ?keeper detail =
+  match hooks.error ~keeper detail with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+  | exception _ -> ()
+;;
+
+let report t ?keeper detail = report_error t.hooks ?keeper detail
+
 let notify t ~keeper =
   match t.changed ~keeper with
   | () -> ()
-  | exception _ ->
-    (try t.hooks.error ~keeper:(Some keeper) "fork observer failed" with _ -> ())
+  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+  | exception _ -> report t ~keeper "fork observer failed"
 ;;
 
 let committed t = function
@@ -142,7 +151,7 @@ let released t (r:Store.row) =
     (match t.released ~keeper:r.input.keeper with
      | () -> ()
      | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
-     | exception _ -> t.hooks.error ~keeper:(Some r.input.keeper) "channel release notification failed")
+     | exception _ -> report t ~keeper:r.input.keeper "channel release notification failed")
   | Thought _ | Panel _ | Panel_delivery _ -> ()
 ;;
 
@@ -229,13 +238,6 @@ let reserve_key ~seen ~busy ~mark key =
 let reservation table =
   let seen = Hashtbl.copy table in
   reserve_key ~seen:(Hashtbl.mem seen) ~busy:(Hashtbl.mem table) ~mark:(Hashtbl.add seen)
-;;
-
-let report t ?keeper detail =
-  match t.hooks.error ~keeper detail with
-  | () -> ()
-  | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
-  | exception _ -> ()
 ;;
 
 let protect t ?keeper f =
@@ -630,7 +632,7 @@ let discover t ~sw live =
    asks for one new observation after the call, irrespective of how
    many rooms joined in the meantime. Different Keepers never wait
    for the same mailbox. *)
-let release_notifier ~sw ~report wake =
+let release_notifier ~sw ~hooks wake =
   let states = Hashtbl.create 16 in
   let get keeper = Option.value (Hashtbl.find_opt states keeper) ~default:Laws.Dormant in
   let set keeper next = Hashtbl.replace states keeper next in
@@ -639,7 +641,7 @@ let release_notifier ~sw ~report wake =
      | () -> ()
      | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
      | exception exn ->
-       (try report ~keeper:(Some keeper) (Printexc.to_string exn) with _ -> ()));
+       report_error hooks ~keeper (Printexc.to_string exn));
     match Laws.finish_release (get keeper) with
     | Dormant -> ()
     | (Notifying | Notify_again) as next -> set keeper next; drain keeper in
@@ -653,7 +655,7 @@ let release_notifier ~sw ~report wake =
 ;;
 
 let start ?(changed=fun ~keeper:_ -> ()) ?(released=fun ~keeper:_ -> ()) ~sw store hooks =
-  let released = release_notifier ~sw ~report:hooks.error released in
+  let released = release_notifier ~sw ~hooks released in
   let t = { store; hooks; changed; released; requested = Atomic.make false; maintenance = Atomic.make 0;
             stations = Atomic.make Stations.empty;
             work = Eio.Semaphore.make 0 } in

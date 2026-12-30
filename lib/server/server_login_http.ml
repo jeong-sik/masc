@@ -35,25 +35,6 @@ let post ~clock ~url ~headers ~body =
 
 let max_request_bytes = 16 * 1024
 
-let method_of (request : Httpun.Request.t) =
-  match request.meth with
-  | `GET | `HEAD -> Q.Safe
-  | `POST | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other (_ : string) -> Q.Unsafe
-;;
-
-(* A dev origin that single-user mode allows is another origin here:
-   multi-account mode allows no credentialed cross-origin request
-   (design 5.3). *)
-let origin_of ~request_authority request =
-  match Server_auth.classify_request_origin ~request_authority request with
-  | Server_auth.Single_origin { admission = Server_auth.Same_origin; origin = (_ : string) } -> Q.Same_origin
-  | Server_auth.Single_origin
-      { admission = Server_auth.Allowed_dev_origin | Server_auth.Rejected; origin = (_ : string) }
-  | Server_auth.Multiple_origins
-  | Server_auth.Malformed_origin -> Q.Other_origin
-  | Server_auth.Missing_origin -> Q.No_origin
-;;
-
 let cookie request name = Server_routes_http_common.get_cookie_value request name
 
 (* Every value of a session cookie, over every [Cookie] field, so that two of
@@ -63,11 +44,11 @@ let session_cookies request =
 ;;
 
 let browser_request ~request_authority request =
-  { Q.method_ = method_of request
+  { Q.method_ = Server_auth_gate_wrappers.method_of request
   ; session_cookie = session_cookies request
   ; bearer = Server_auth.request_carries_auth_credential request
   ; query_credential = Server_auth.request_carries_query_credential request
-  ; origin = origin_of ~request_authority request
+  ; origin = Server_auth_gate_wrappers.origin_of ~request_authority request
   ; csrf = Http.Request.header request Q.csrf_header
   }
 ;;
@@ -146,7 +127,7 @@ let start t provider request reqd =
         (R.start
            t
            provider
-           ~origin:(origin_of ~request_authority request)
+           ~origin:(Server_auth_gate_wrappers.origin_of ~request_authority request)
            ~session_cookie:(session_cookies request)
            ~fields:(form_of body))))
 ;;
@@ -1003,7 +984,7 @@ let local_route answer request reqd =
     let answer =
       answer
         ~is_loopback_peer
-        ~origin:(origin_of ~request_authority request)
+        ~origin:(Server_auth_gate_wrappers.origin_of ~request_authority request)
         ~content_type:(Http.Request.header request "content-type")
         ~session_cookie:(session_cookies request)
     in

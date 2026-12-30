@@ -752,6 +752,119 @@ let cancellation_isolation db _ _ =
   check "unrelated sibling delivered" ((find db third.id).phase = Joined (Proposed (draft "next")))
 ;;
 
+let notify_cancellation db _ _ =
+  let errors = ref [] in
+  let mode = ref `Fail_both in
+  let entered, notify_entered = Promise.create () in
+  let error_entered, notify_error_entered = Promise.create () in
+  let changed ~keeper:_ =
+    match !mode with
+    | `Fail_both | `Cancel_in_error -> failwith "observer unavailable"
+    | `Cancel_in_changed ->
+      ignore (Promise.try_resolve notify_entered () : bool);
+      Eio.Fiber.await_cancel ()
+  in
+  let error ~keeper:name msg =
+    errors := (name, msg) :: !errors;
+    match !mode with
+    | `Fail_both -> failwith "error hook unavailable"
+    | `Cancel_in_error ->
+      ignore (Promise.try_resolve notify_error_entered () : bool);
+      Eio.Fiber.await_cancel ()
+    | `Cancel_in_changed -> ()
+  in
+  let prepare _ = Alcotest.fail "no owner should claim work here" in
+  let deliver _ ~receipt = Ok receipt in
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+      Eio.Switch.run (fun sw ->
+        let runner =
+          Runner.start ~changed ~sw db
+            { (hooks ~prepare ~deliver) with
+              active_owner = (fun ~keeper:_ -> None); error }
+        in
+        (* Ordinary exceptions from both [changed] and [hooks.error] are
+           caught and reported without failing admission. *)
+        (match Runner.submit runner (input "ordinary-failure") with
+         | Ok (S.Created _) -> ()
+         | Ok (S.Existing _) | Error _ -> Alcotest.fail "ordinary observer failure broke submit");
+        check "ordinary observer failure recorded"
+          (!errors = [ Some keeper, "fork observer failed" ]);
+        (* Caller cancellation raised inside [changed] propagates out of [submit]. *)
+        mode := `Cancel_in_changed;
+        let cancelled_in_changed = ref false in
+        Eio.Fiber.first
+          (fun () ->
+             match Runner.submit runner (input "cancel-in-changed") with
+             | _ -> Alcotest.fail "submit swallowed caller cancellation from changed"
+             | exception (Eio.Cancel.Cancelled _ as exn) ->
+               cancelled_in_changed := true;
+               raise exn)
+          (fun () -> Promise.await entered);
+        check "caller cancellation from changed propagates" !cancelled_in_changed;
+        check "caller cancellation is not misreported as observer failure"
+          (List.length !errors = 1);
+        (* Caller cancellation raised inside [hooks.error] after an ordinary
+           [changed] failure also propagates instead of being swallowed. *)
+        mode := `Cancel_in_error;
+        let cancelled_in_error = ref false in
+        Eio.Fiber.first
+          (fun () ->
+             match Runner.submit runner (input "cancel-in-error") with
+             | _ -> Alcotest.fail "submit swallowed caller cancellation from hooks.error"
+             | exception (Eio.Cancel.Cancelled _ as exn) ->
+               cancelled_in_error := true;
+               raise exn)
+          (fun () -> Promise.await error_entered);
+        check "caller cancellation from hooks.error propagates" !cancelled_in_error)))
+;;
+
+let release_notifier_error_cancellation db reopen _ =
+  let ready pair =
+    let pending = create db (fst pair) in
+    let r = some (claim db) in
+    check "claim ready dialogue" (r.id = pending.id);
+    delivery db (snd pair) r "answer"
+  in
+  ignore (ready (dialogue ~root:"1" "1") : S.row);
+  let second = ready (dialogue ~root:"2" "2") in
+  let db = reopen () in
+  let wake_entered, notify_wake_entered = Promise.create () in
+  let second_joined, notify_second_joined = Promise.create () in
+  let error_entered, notify_error_entered = Promise.create () in
+  let wake_calls = ref 0 in
+  let deliver (r : S.row) ~receipt =
+    if r.id = second.id then Promise.await wake_entered;
+    Ok receipt
+  in
+  let changed ~keeper:_ =
+    if Option.is_some (find db second.id).joined then
+      ignore (Promise.try_resolve notify_second_joined () : bool)
+  in
+  let released ~keeper:_ =
+    incr wake_calls;
+    if !wake_calls = 1 then (
+      ignore (Promise.try_resolve notify_wake_entered () : bool);
+      Promise.await second_joined;
+      Eio.Fiber.yield ();
+      failwith "release wake failed")
+  in
+  let error ~keeper:_ _ =
+    ignore (Promise.try_resolve notify_error_entered () : bool);
+    Eio.Fiber.await_cancel ()
+  in
+  let prepare _ = Alcotest.fail "delivery cannot compute" in
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+      Eio.Switch.run (fun sw ->
+        ignore
+          (Runner.start ~changed ~released ~sw db
+             { (hooks ~prepare ~deliver) with error });
+        Promise.await error_entered)));
+  check "cancelled release error reporting stops drain instead of looping"
+    (!wake_calls = 1)
+;;
+
 let workspace db _ _ =
   let other = create db (input "same") in
   with_store (fun second _ _ ->
@@ -1154,6 +1267,9 @@ let () =
                   case "ongoing outage waits for readiness" (journal_disappears ~missing:3);
                   case "deferred read survives a failed scan" transient_partition;
                   case "hook local cancellation" cancellation_isolation;
+                  case "observer and error hook cancellation propagation" notify_cancellation;
+                  case "release notifier error hook cancellation stops drain"
+                    release_notifier_error_cancellation;
                   case "workspace incidence" workspace];
     "supervisor", [case "retired unresolved conversation" retired_hold;
                    case "retired waiting branch" retired_waiter;

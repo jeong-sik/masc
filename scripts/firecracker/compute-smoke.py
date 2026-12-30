@@ -68,43 +68,60 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale):
     subprocess.run([*ssh, "probe"], check=True, stdout=subprocess.PIPE, timeout=30)
     generation, = overview()["activity"]
     assert generation != stale
+
+    def receive(proc, marker):
+        end = time.monotonic() + 10
+        data = bytearray()
+        while marker not in data:
+            if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
+                raise AssertionError(("PTY response timeout", data[-256:]))
+            part = os.read(proc.stdout.fileno(), 4096)
+            assert part, ("PTY ended before response", data[-256:])
+            data.extend(part)
+
+    def send(proc, data):
+        proc.stdin.write(struct.pack(">H", len(data)) + data)
+        proc.stdin.flush()
+
     with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-        def receive(marker):
-            end = time.monotonic() + 10
-            data = bytearray()
-            while marker not in data:
-                if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
-                    raise AssertionError(("PTY response timeout", data[-256:]))
-                part = os.read(proc.stdout.fileno(), 4096)
-                assert part, ("PTY ended before response", data[-256:])
-                data.extend(part)
-
-        def send(data):
-            proc.stdin.write(struct.pack(">H", len(data)) + data)
-            proc.stdin.flush()
-
         try:
-            receive(b"masc-pty-v1\n")
+            receive(proc, b"masc-pty-v1\n")
             assert overview()["activity"][generation]["terminal"] is True
             refuse()
             proc.stdin.write(struct.pack(">HHH", 0, 37, 105))
-            send(b"test -t 0 && test -t 1 && pwd\r")
-            receive(b"/masc-work/firecracker-proof")
-            send(b"python3 -IS -c 'import os; print(tuple(os.get_terminal_size()))'\r")
-            receive(b"(105, 37)")
-            send(b"printf 'holding-%s\\n' input; sleep 60\r")
-            receive(b"holding-input")
-            send(b"\x03")
-            receive(b"^C")
-            send(b"printf 'resumed-%s\\n' input\r")
-            receive(b"resumed-input")
-            send(b"exit 0\r")
-            assert proc.wait(timeout=10) == 0
+            send(proc, b"test -t 0 && test -t 1 && pwd\r")
+            receive(proc, b"/masc-work/firecracker-proof")
+            send(proc, b"python3 -IS -c 'import os; print(tuple(os.get_terminal_size()))'\r")
+            receive(proc, b"(105, 37)")
+            send(proc, b"printf 'holding-%s\\n' input; sleep 60\r")
+            receive(proc, b"holding-input")
+            send(proc, b"\x03")
+            receive(proc, b"^C")
+            send(proc, b"printf 'resumed-%s\\n' input\r")
+            receive(proc, b"resumed-input")
+            send(proc, b"printf 'leaving-%s\\n' shell; exit 0\r")
+            receive(proc, b"leaving-shell")
+            try:
+                assert proc.wait(timeout=10) == 0
+            except subprocess.TimeoutExpired as error:
+                # Capture only this fixed, disposable shell's trailing bytes.
+                tail = os.read(proc.stdout.fileno(), 1024) if select.select([proc.stdout], [], [], 0)[0] else None
+                raise AssertionError(("SSH did not exit after shell exit", tail, overview()["activity"])) from error
         finally:
             if proc.poll() is None:
                 proc.kill()
-    await_result(lambda: not overview()["activity"])
-    print("Workspace PTY PASS: pinned shell, two-way I/O, resize, interrupt, stale refusal and idle release.")
+    await_result(lambda: not overview()["activity"].get(generation, {}).get("terminal"))
+    # A browser can disappear in the middle of a foreground command. The
+    # worker must release the console without waiting for that command.
+    with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        try:
+            receive(proc, b"masc-pty-v1\n")
+            send(proc, b"printf 'busy-%s\\n' shell; sleep 60\r")
+            receive(proc, b"busy-shell")
+        finally:
+            proc.kill()
+    await_result(lambda: not overview()["activity"], seconds=20)
+    print("Workspace PTY PASS: pinned shell, two-way I/O, resize, interrupt, exit, disconnect, stale refusal and idle release.")
 
 
 def exercise_workspace(root, temp, state, launcher, user, port, key, known_hosts, capacity, *, pool=False):

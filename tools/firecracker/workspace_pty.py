@@ -8,7 +8,23 @@ import struct
 import termios
 
 
-def pump(master: int) -> None:
+def drain(master: int) -> bool:
+    try:
+        data = os.read(master, 16384)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        if error.errno == errno.EIO:  # Linux slave closed
+            return False
+        raise
+    if not data:
+        return False
+    while data:
+        data = data[os.write(1, data):]
+    return True
+
+
+def pump(master: int, shell: int) -> None:
     # Each input record starts with a big-endian uint16. Nonzero is
     # the byte count, zero introduces a (rows, columns) resize. Read
     # only one record ahead even when the foreground job stops reading.
@@ -22,21 +38,18 @@ def pump(master: int) -> None:
             length = int.from_bytes(incoming[:2], "big")
             wanted += length or 4
         reading, writing, _ = select.select(
-            [master] if pending else [master, 0], [master] if pending else [], [],
+            [master, shell] if pending else [master, shell, 0], [master] if pending else [], [],
         )
-        if master in reading:
-            try:
-                data = os.read(master, 16384)
-            except BlockingIOError:
-                continue
-            except OSError as error:
-                if error.errno == errno.EIO:  # Linux slave closed
-                    return
-                raise
-            if not data:
-                return
-            while data:
-                data = data[os.write(1, data):]
+        if shell in reading:
+            # A job can inherit the slave and keep it open after the
+            # interactive shell exits. Drain the tty's final queued lines
+            # without waiting on that job or letting it extend the lease.
+            for _ in range(16):
+                if not drain(master):
+                    break
+            return
+        if master in reading and not drain(master):
+            return
         if master in writing:
             try:
                 pending = pending[os.write(master, pending):]
@@ -71,7 +84,11 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     try:
         termios.tcsetwinsize(master, (24, 80))
-        pump(master)
+        shell = os.pidfd_open(pid)
+        try:
+            pump(master, shell)
+        finally:
+            os.close(shell)
     finally:
         os.close(master)
         if os.waitpid(pid, os.WNOHANG)[0] == 0:

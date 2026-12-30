@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigPatchChange, ConfigSchemaData } from '../../api/config-schema'
-import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import type { ApiError } from '../../core/transport'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
@@ -34,6 +34,7 @@ describe('internet access changed from the list of sandboxes', () => {
   let begun: number
 
   beforeEach(() => {
+    bumpSessionEpoch()
     resetAuthStateForTests()
     resetShellStateForTests()
     resetRelayEnvironmentForTest()
@@ -132,6 +133,32 @@ describe('internet access changed from the list of sandboxes', () => {
     measured = { at: measured.at + 1, modes: { ...files, apple: 'none' } }
     await readAgain()
     await vi.waitFor(async () => expect(await isOpen('apple')).toBe(false))
+  })
+
+  it('keeps the choice for the next screen, which asks for the measurement that is still missing', async () => {
+    const first = open()
+    busy = true
+    await first.press('apple')
+    await vi.waitFor(() => expect(asked).toBe(1))
+    first.view.unmount()
+
+    // This one reads what was measured before the save.
+    busy = false
+    const next = open()
+    expect(await next.isOpen('apple')).toBe(true)
+    await vi.waitFor(() => expect(begun).toBe(1))
+    expect(await next.isOpen('apple')).toBe(true)
+
+    // Taking it back from here writes over the value that was saved there.
+    await next.press('apple')
+    await vi.waitFor(() => expect(files.apple).toBe('none'))
+  })
+
+  it('writes over a value that was written by hand in other letters', async () => {
+    files.apple = 'None '
+    const { press } = open()
+    await press('apple')
+    await vi.waitFor(() => expect(files.apple).toBe('inherit'))
   })
 
   it('puts the switch back and says why when the press is not written, until a later one is', async () => {

@@ -40,6 +40,75 @@
   background: var(--info-soft);
 }
 
+/* Keep search and the editor within reach even with a long imported catalog. */
+.kn-skill-catalog, .kn-skill-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 0;
+}
+.kn-skill-viewer .wka-h { flex-wrap: wrap; }
+.kn-skill-viewer .wka-h > div { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.kn-skill-catalog .wka-h { margin: 0; color: var(--fg-2); font-size: var(--fs-13); }
+.kn-skill-search { display: flex; align-items: center; position: relative; }
+.kn-skill-search svg { position: absolute; left: var(--sp-3); color: var(--fg-3); pointer-events: none; }
+.kn-skill-search .kn-input { width: 100%; padding-inline-start: calc(2 * var(--sp-3) + 16px); min-height: 38px; }
+.kn-skill-results { display: flex; flex-direction: column; gap: var(--sp-1); min-height: 0; overflow-y: auto; }
+.kn-skill-catalog .kn-skill-row {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--sp-2);
+  gap: var(--sp-2);
+  height: auto;
+  min-height: 38px;
+  text-align: start;
+  white-space: normal;
+  line-height: var(--lh-body);
+}
+.kn-skill-row[aria-current] { border-color: var(--info-border); color: var(--info-fg); background: var(--info-soft); }
+.kn-skill-name { display: grid; min-width: 0; gap: var(--sp-1); overflow-wrap: anywhere; }
+.kn-skill-name > bdi { font-size: var(--fs-13); }
+.kn-skill-name small, .kn-skill-location { color: var(--fg-2); font-size: var(--fs-12); }
+.kn-skill-row > .tnum { font-size: var(--fs-11); color: var(--fg-3); flex: none; }
+.kn-skill-location {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  padding-block-end: var(--sp-2);
+  border-block-end: 1px solid var(--line-quiet);
+  overflow-wrap: anywhere;
+}
+.kn-skill-location strong { color: var(--info-fg); }
+.kn-skill-rejected {
+  color: var(--warn-fg);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-13);
+}
+.kn-skill-rejected summary { cursor: pointer; padding: var(--sp-2); }
+.kn-skill-rejected ul {
+  margin: 0;
+  padding: 0 var(--sp-2) var(--sp-2) var(--sp-6);
+  overflow-wrap: anywhere;
+  max-height: 24dvh;
+  overflow-y: auto;
+}
+.kn-skill-rejected li + li { margin-top: var(--sp-2); }
+@media (min-width: 901px) {
+  .kn-scroll-body > .rt-skills-split { flex: 1 1 0; min-height: 24rem; grid-template-rows: minmax(0, 1fr); }
+  .rt-skills-split > .kn-skill-catalog, .rt-skills-split > .kn-skill-viewer { align-self: stretch; overflow-y: auto; }
+  .kn-skill-viewer > * { flex-shrink: 0; }
+}
+@media (max-width: 900px) {
+  .kn-skill-results { max-height: 32dvh; }
+  .kn-skill-catalog .kn-skill-row, .kn-skill-search .kn-input { min-height: 44px; }
+}
+
 .kn-scroll-body {
   flex: 1 1 auto;
   min-width: 0;

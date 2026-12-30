@@ -163,7 +163,7 @@ type target =
   ; entry : Skill_catalog_snapshot.entry
   ; anchor : Skill_source_config.anchor
   ; source_root : string
-  ; ownership_root : string
+  ; marketplace_root : string option
   ; path : string
   ; access : access
   }
@@ -461,16 +461,16 @@ let resolve_target ~base_path reference =
   let path =
     Filename.concat source_root (Filename.concat entry.directory "SKILL.md")
   in
-  let ownership_root = Option.value source_scan.source.source.marketplace_root ~default:source_root in
-  Ok { snapshot; entry; anchor = source_scan.source.source.anchor; source_root; ownership_root; path; access }
+  let marketplace_root = source_scan.source.source.marketplace_root in
+  Ok { snapshot; entry; anchor = source_scan.source.source.anchor; source_root; marketplace_root; path; access }
 ;;
 
 let read_current target =
   let max_bytes = Skill_source_config.skill_file_max_bytes in
   match
     Fs_compat.load_owned_regular_file_prefix
-      ~ownership_root:target.ownership_root ~max_bytes
-      target.path
+      ~ownership_root:(Option.value target.marketplace_root ~default:target.source_root)
+      ~max_bytes target.path
   with
   | Error { Fs_compat.failure; _ } ->
     (match failure with
@@ -535,9 +535,17 @@ let load ~base_path reference =
 
 let preview ~base_path reference ~source_text =
   let* target = resolve_target ~base_path reference in
-  let* _, actual = read_current target in
+  let* current, actual = read_current target in
   let* () = require_expected_revision reference actual in
-  validate_candidate target reference source_text
+  match target.marketplace_root with
+  | None -> validate_candidate target reference source_text
+  | Some _ when not (String.equal current source_text) -> Error Source_read_only
+  | Some _ ->
+    (* The revision and path were just rechecked. Reuse the document whose
+       header the snapshot admitted and enforce the same body rule as Keeper. *)
+    (match Keeper_skill_catalog.parse_document target.entry.document with
+     | Ok _ -> Ok { reference }
+     | Error error -> Error (Validation_failed (Keeper_skill_catalog.error_to_string error)))
 ;;
 
 let with_path_lock path f =

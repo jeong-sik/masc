@@ -605,6 +605,12 @@ plugins = ["authoring"]
      check bool "the imported package stays read-only" true
        (loaded.access = Server_skill_editor.Read_only)
    | Error _ -> fail "editor could not open the original imported document");
+  (match Server_skill_editor.preview ~base_path reference ~source_text:contents with
+   | Ok preview -> check bool "preview keeps both identities" true (Reference.equal reference preview.reference)
+   | Error error -> fail (Server_skill_editor.error_to_string error));
+  (match Server_skill_editor.preview ~base_path reference ~source_text:(contents ^ "changed") with
+   | Error Server_skill_editor.Source_read_only -> ()
+   | Ok _ | Error _ -> fail "an edited import is not the published package");
   Unix.rename plugin (base_path / "moved");
   Unix.symlink outside plugin;
   let output = read () in
@@ -612,6 +618,8 @@ plugins = ["authoring"]
     (String_util.contains_substring output "private-payload");
   check bool "even a byte-identical document behind the link is refused" true
     (Result.is_error (Server_skill_editor.load ~base_path reference));
+  check bool "preview rechecks the plugin path before reusing the published document" true
+    (Result.is_error (Server_skill_editor.preview ~base_path reference ~source_text:contents));
   let refusal = Yojson.Safe.Util.(get () |> member "error" |> member "data") in
   check string "MCP rejects the replaced parent before verifying the bytes" "file_unreadable"
     Yojson.Safe.Util.(member "reason" refusal |> to_string)

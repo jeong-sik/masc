@@ -9,9 +9,10 @@
 import { html } from '../../lib/html'
 import { canManageWorkspaceContent } from '../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
-import { Suspense, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
-import { BookOpen, Store } from 'lucide-react'
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { BookOpen, Search, Store } from 'lucide-react'
 import { graphql } from 'relay-runtime'
 import type { SkillsTabQuery, SkillsTabQuery$data } from '../../__generated__/SkillsTabQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -255,7 +256,27 @@ export function SkillsTab() {
 
   useEffect(() => { void readSkills('mount') }, [epoch, canReadMember])
 
-  const skillsList = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : []
+  const [search, setSearch] = useState('')
+  useEpochAdvance(epoch, () => setSearch(''))
+  const catalog = skillsObs.kind === 'value' ? skillsObs.data.snapshot.skills : null
+  // Count across the full catalog. Filtering by a source must not hide the
+  // fact that the same invocation name also belongs to another package.
+  const repeatedNames = useMemo(() => {
+    const seen = new Set<string>()
+    const repeated = new Set<string>()
+    for (const { identity: { name } } of catalog ?? []) {
+      if (seen.has(name)) repeated.add(name)
+      seen.add(name)
+    }
+    return repeated
+  }, [catalog])
+  const term = search.trim().toLowerCase()
+  const skillsList = useMemo(() => {
+    if (!catalog) return []
+    if (!term) return catalog
+    return catalog.filter(({ identity }) =>
+      [identity.name, identity.package_id, identity.source_id].some(value => value.toLowerCase().includes(term)))
+  }, [catalog, term])
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -338,34 +359,42 @@ export function SkillsTab() {
           className="rt-skills-split"
           style=${{ '--skills-list-w': `${skillsListWidth}px` } as Record<string, string>}
         >
-          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+          <div className="wka-card kn-skill-catalog">
             <div className="wka-h">
-              <h3>스킬 목록${skillsObs.kind === 'value' ? ` (${skillsList.length})` : ''}</h3>
+              <h3>스킬 목록</h3>
+              ${catalog && html`<span className="tnum" aria-live="polite">
+                ${term ? `${skillsList.length} / ${catalog.length}` : catalog.length}개
+              </span>`}
             </div>
+            <label className="kn-skill-search">
+              <${Search} size=${16} aria-hidden="true" />
+              <input className="kn-input" type="search" aria-label="스킬 이름, 폴더 또는 출처 검색"
+                placeholder="이름, 폴더 또는 출처 검색" value=${search}
+                onInput=${(e: SyntheticEvent<HTMLInputElement>) => setSearch(e.currentTarget.value)} />
+            </label>
             ${skillsObs.kind === 'value' && html`
               <${SkillRejections} rows=${skillsObs.data.snapshot.rejections} />
             `}
-            ${skillsObs.kind === 'value' && skillsList.length === 0
-              ? html`<div className="dtable-absent">발행된 스킬이 없습니다.</div>`
-              : skillsList.map((s) => html`
-                  <button
-                    key=${`${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}`}
-                    data-skill-key=${skillKey(s)}
-                    type="button"
-                    className="btn-ghost"
-                    disabled=${!canEdit}
-                    style=${{
-                      justifyContent: 'space-between',
-                      textAlign: 'left',
-                      background: skillKey(selectedSkill) === skillKey(s) ? 'var(--bg-4)' : undefined,
-                      minWidth: 0,
-                    }}
-                    onClick=${() => void handleOpenSkill(s)}
-                  >
-                    <span className="mono" title=${s.identity.name} style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>${s.identity.name}</span>
-                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
-                  </button>
-                `)}
+            <div className="kn-skill-results">
+              ${catalog && !skillsList.length && html`<div className="dtable-absent">
+                ${term ? '검색 결과가 없습니다.' : '발행된 스킬이 없습니다.'}
+              </div>`}
+              ${skillsList.map(s => {
+                const { name, package_id, source_id } = s.identity
+                const namedFolder = package_id !== name
+                const repeated = repeatedNames.has(name)
+                return html`<button type="button" key=${skillKey(s)} className="btn-ghost kn-skill-row"
+                  data-skill-key=${skillKey(s)} aria-current=${skillKey(selectedSkill) === skillKey(s) ? 'true' : undefined}
+                  disabled=${!canEdit} onClick=${() => void handleOpenSkill(s)}>
+                  <span className="kn-skill-name">
+                    <bdi className="mono">${name}</bdi>
+                    ${repeated && html`<small>출처 <bdi>${source_id}</bdi></small>`}
+                    ${namedFolder && html`<small>폴더 <bdi>${package_id}</bdi></small>`}
+                  </span>
+                  <span className="mono tnum">${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
+                </button>`
+              })}
+            </div>
             <${ReadState}
               reads=${[{ label: '스킬 목록', observation: skillsObs, late: skillsLate }]}
               onReread=${refreshSkills}
@@ -385,11 +414,11 @@ export function SkillsTab() {
             label="스킬 목록 너비 조절"
           />
 
-          <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+          <div className="wka-card kn-skill-viewer">
             <div className="wka-h">
               <h3>${selectedSkill ? `SKILL.md · ${selectedSkill.identity.name}` : 'SKILL.md 뷰어 / 편집기'}</h3>
               ${canEdit && selectedSkill && html`
-                <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                <div>
                   <button type="button" className="btn-ghost" disabled=${draft === null}
                     aria-pressed=${draft !== null && !draft.reading} onClick=${editor.toggle}>
                     ${draft === null || draft.reading ? '원문' : '읽기'}
@@ -399,6 +428,13 @@ export function SkillsTab() {
                 </div>
               `}
             </div>
+            ${canEdit && draft && !draft.writable && html`
+              <div className="kn-skill-location">
+                <strong>읽기 전용</strong>
+                <span>출처 <bdi>${draft.skill.identity.source_id}</bdi></span>
+                <span>폴더 <bdi>${draft.skill.identity.package_id}</bdi></span>
+              </div>
+            `}
             ${!canEdit
               ? html`<div className="dtable-absent" data-testid="skills-admin-locked" role="status">SKILL.md 본문 조회 및 편집은 관리자 전용입니다.</div>`
               : html`
@@ -420,7 +456,7 @@ export function SkillsTab() {
                           style=${{ width: '100%', padding: 'var(--sp-2)', fontSize: 'var(--fs-12)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
                         />
                       `
-                    : !selectedSkill ? html`<div className="dtable-absent">왼쪽에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`
+                    : !selectedSkill ? html`<div className="dtable-absent">목록에서 스킬을 선택하면 SKILL.md 본문을 불러옵니다.</div>`
                     : !editor.error && html`<div role="status">원문을 불러오는 중입니다.</div>`}
                 `}
           </div>

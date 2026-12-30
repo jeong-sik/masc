@@ -51,6 +51,10 @@ type turn_projection = private
           (#60628). Empty when there is no selection. *)
   }
 
+val parse_document : Agent_core.Skill_document.t -> (skill, error) result
+(** Check the readable instruction body of an already decoded document.
+    This does not authorize a new source or grant a reference. *)
+
 val parse_skill : directory:string -> string -> (skill, error) result
 
 type authored_source_error =

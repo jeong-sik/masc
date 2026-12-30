@@ -190,6 +190,8 @@ type error =
 
 val load : base_path:string -> Skill_reference.t -> (loaded, error) result
 val preview : base_path:string -> Skill_reference.t -> source_text:string -> (preview, error) result
+(** A marketplace preview checks the exact unmodified import. It cannot
+    validate alternate bytes as if they were the published package. *)
 
 (** Parse a new package without writing files or publishing a snapshot. This
     validates the source without reserving the package name or establishing

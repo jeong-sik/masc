@@ -47,6 +47,28 @@ let insert ~max_bytes ~later ~name first execution =
       else Extended { first; executions = Executions.add execution next.executions; runs; content }
   | None | Some _ -> start ()
 
+let direct_delivery : D.delivery_key -> bool = function
+  | Operation _ | Operation_native _ | Operation_checkpoint _ -> true
+  | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+  | Autonomous_turn _ | Operator_reply _ -> false
+
+let identify (row : Keeper_chat_store.chat_message) =
+  let open Option.Syntax in
+  let* provenance = row.delivery_provenance in
+  let* recorded = row.execution_id in
+  let* turn = row.turn_ref in
+  let* surface = row.surface in
+  let delivery = provenance.delivery_key in
+  match provenance.transcript_slot with
+  | Tool_call { execution_id; ordinal } ->
+      if direct_delivery delivery && Ids.Execution_id.equal recorded execution_id then
+        Some ({ turn; delivery; ordinal; surface; conversation = row.conversation_id;
+                workspace = row.workspace_id }, Ids.Execution_id.to_string execution_id)
+      else None
+  | Accepted_user | Tool_delivery _ | Terminal_result | Settled_failure
+  | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
+  | Approval_continuation | Autonomous_input_binding _ -> None
+
 let prepend ~max_bytes ~later ~name (row : Keeper_chat_store.chat_message) =
   (* Compare the original name, never a clipped or normalized preview.
      An identical provider call id is not an execution identity. *)
@@ -54,12 +76,6 @@ let prepend ~max_bytes ~later ~name (row : Keeper_chat_store.chat_message) =
      || String.equal name (Keeper_tool_name.to_string Keeper_delegate)
   then Separate
   else
-    match row.delivery_provenance, row.execution_id, row.turn_ref, row.surface with
-    | Some { D.delivery_key = ((Operation _ | Operation_native _ | Operation_checkpoint _) as delivery);
-             transcript_slot = Tool_call { execution_id; ordinal } },
-      Some recorded, Some turn, Some surface
-      when Ids.Execution_id.equal recorded execution_id ->
-        let first = { turn; delivery; ordinal; surface; conversation = row.conversation_id;
-                      workspace = row.workspace_id } in
-        insert ~max_bytes ~later ~name first (Ids.Execution_id.to_string execution_id)
-    | (None | Some _), _, _, _ -> Separate
+    match identify row with
+    | Some (first, execution) -> insert ~max_bytes ~later ~name first execution
+    | None -> Separate

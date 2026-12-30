@@ -146,7 +146,8 @@ let with_direct_calls f =
       let meta = make_meta "tool-preview" in
       let keeper_name = meta.name and config = Masc.Workspace.default_config base_dir in
       let surface = Masc.Surface_ref.Dashboard { session_id = None } in
-      let turn_ref = Ids.Turn_ref.make ~trace_id:meta.runtime.trace_id ~absolute_turn:1 in
+      let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+      let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
       let delivery_key = failure_key "original" in
       let call index call_name : K.tool_call =
         { call_id = "same-provider-call"; call_name;

@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name runtime_commit_wire)
+ (public_name masc.runtime_commit_wire)
+ (libraries masc.agent_core.digest yojson))

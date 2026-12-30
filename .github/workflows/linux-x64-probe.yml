@@ -247,9 +247,7 @@ jobs:
           pnpm --dir dashboard exec playwright install --with-deps chrome
           scripts/harness/excel/public_files.sh excel/before
       - name: Open, edit, save, and compare
-        run: |
-          node dashboard/e2e/excel-editor.mjs excel/before/ExcelPivotTableSample.xlsx excel/after
-          node dashboard/e2e/excel-editor.mjs excel/before/SimpleMacro.xlsm excel/after
+        run: node dashboard/e2e/excel-editor.mjs excel/after excel/before/ExcelPivotTableSample.xlsx excel/before/SimpleMacro.xlsm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

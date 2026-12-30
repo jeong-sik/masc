@@ -50,6 +50,10 @@ let with_subpath_keeper_or_admin ~scope ~path ~permission handler request reqd =
 
 let add_routes ~sw ~clock router =
   let direct_request_index = Server_keeper_direct_request_index.create ~sw in
+  let lifecycle action state agent_name req reqd =
+    Http.Request.read_body_async reqd (fun body_str ->
+        Keeper_api.handle_keeper_lifecycle_post ~body_str ~sw ~clock ~action state agent_name req reqd)
+  in
   router
   |> Server_connector_changes.add_routes ~sw ~clock
   |> Server_route.post
@@ -500,53 +504,29 @@ let add_routes ~sw ~clock router =
              ~scope:Server_auth_context.Operator_admin
              ~path
              ~permission:Masc_domain.CanAdmin
-             (fun state agent_name req reqd ->
-               Keeper_api.handle_keeper_lifecycle_post ~sw ~clock
-                 ~action:Keeper_api.Lifecycle_boot state agent_name req reqd
-             ) request reqd
+             (lifecycle Keeper_api.Lifecycle_boot) request reqd
        | Keeper_api.Keeper_post_up ->
-           (* D3: active Admin session may create/start an Operator Keeper and
-              commit Operator_registered; Person Keepers are refused inside
-              handle_keeper_lifecycle_post. *)
+           (* Only an active Admin may register an Operator Keeper. *)
            Server_auth_gate_wrappers.with_token_permission_auth ~permission:Masc_domain.CanAdmin
-             (fun state agent_name req reqd ->
-               Http.Request.read_body_async reqd (fun body_str ->
-                   Keeper_api.handle_keeper_lifecycle_post ~body_str ~sw ~clock
-                     ~action:Keeper_api.Lifecycle_up
-                     state agent_name req reqd
-               )
-             ) request reqd
+             (lifecycle Keeper_api.Lifecycle_up) request reqd
        | Keeper_api.Keeper_post_shutdown ->
-           (* D4: emergency shutdown permits Admin OR Person Keeper owner. *)
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Sandbox_or_stop
              ~path
              ~permission:Masc_domain.CanAdmin
-             (fun state agent_name req reqd ->
-               Keeper_api.handle_keeper_lifecycle_post ~sw ~clock
-                 ~action:Keeper_api.Lifecycle_shutdown state agent_name req reqd
-             ) request reqd
+             (lifecycle Keeper_api.Lifecycle_shutdown) request reqd
        | Keeper_api.Keeper_post_reset ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin
              ~path
              ~permission:Masc_domain.CanAdmin
-             (fun state agent_name req reqd ->
-               Keeper_api.handle_keeper_lifecycle_post ~sw ~clock
-                 ~action:Keeper_api.Lifecycle_reset state agent_name req reqd
-             ) request reqd
+             (lifecycle Keeper_api.Lifecycle_reset) request reqd
        | Keeper_api.Keeper_post_clear ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin
              ~path
              ~permission:Masc_domain.CanAdmin
-             (fun state agent_name req reqd ->
-               Http.Request.read_body_async reqd (fun body_str ->
-                 Keeper_api.handle_keeper_lifecycle_post ~body_str ~sw ~clock
-                   ~action:Keeper_api.Lifecycle_clear
-                   state agent_name req reqd
-               )
-             ) request reqd
+             (lifecycle Keeper_api.Lifecycle_clear) request reqd
        | Keeper_api.Keeper_post_checkpoints ->
            with_subpath_keeper_or_admin
              ~scope:Server_auth_context.Operator_admin

@@ -580,3 +580,23 @@ let error_json ?ok message =
 let respond_error ?(status = `Bad_request) ?request ?ok reqd message =
   Http_server_eio.Response.json_value ?request ~status
     (error_json ?ok message) reqd
+
+type keeper_body_error = Server_refusal.t
+
+let parse_keeper_workspace_body ~config ~allow_empty decode body =
+  let malformed detail = Server_refusal.message_only ~status:`Bad_request detail in
+  let parsed =
+    if allow_empty && String.equal body "" then Ok (`Assoc [])
+    else
+      try Ok (Yojson.Safe.from_string body)
+      with Yojson.Json_error detail -> Error (malformed ("invalid json: " ^ detail))
+  in
+  let open Result.Syntax in
+  let* json = parsed in
+  match Workspace.validate_expected_workspace ~config json with
+  | Error error -> Error (Server_refusal.expected_workspace error)
+  | Ok args -> Result.map_error malformed (decode args)
+
+let respond_keeper_body_error ~request reqd (error : keeper_body_error) =
+  let body = Server_refusal.to_json { error with fields = ("ok", `Bool false) :: error.fields } in
+  Http_server_eio.Response.json_value ~status:error.status ~request body reqd

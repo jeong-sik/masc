@@ -114,6 +114,11 @@ class Speech:
 
 
 @dataclass(frozen=True, slots=True)
+class PanelReply:
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
 class Local:
     root: Path
     path: str
@@ -136,7 +141,7 @@ Masters = tuple[Local | Vault, ...]
 @dataclass(frozen=True, slots=True)
 class Cue:
     segment: str
-    source: Speech | Masters
+    source: Speech | PanelReply | Masters
     start: float
     end: float
 
@@ -176,12 +181,18 @@ class Recording:
 
 def _approved(permit: Permit, cue: Cue) -> Recording | Sound:
     source = cue.source
-    if isinstance(source, Speech):
+    if isinstance(source, (Speech, PanelReply)):
+        if isinstance(source, PanelReply) and not any(seg == cue.segment for seg, _ in permit.channel.panel_replies):
+            return Sound.UNAPPROVED
         loaded = read_voice_safe(permit.audio_dir, source.name)
         if not loaded:
             return Sound.UNREADABLE
         stamp, audio = loaded
-        if hashlib.sha256(audio).hexdigest() not in permit.channel.approved:
+        digest = hashlib.sha256(audio).hexdigest()
+        if isinstance(source, PanelReply):
+            if (cue.segment, digest) not in permit.channel.panel_replies:
+                return Sound.UNAPPROVED
+        elif digest not in permit.channel.approved:
             return Sound.UNAPPROVED
         return Recording(audio, lambda: stat_voice_safe(permit.audio_dir, source.name) == stamp)
     # A local path without a catalogue pin can be an unapproved copy.

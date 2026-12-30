@@ -963,6 +963,22 @@ runs only during an explicitly selected transmission.
    approved_sha256 = ["<64 lowercase hexadecimal digits>"]
    ```
 
+   A recorded panel answer needs its own approval for this channel.
+   Get its segment ID from the accepted reply or the approved script's
+   `voice_segment_id`. Check the recording and permission for this use
+   before adding a mapping in the same channel table.
+
+   ```toml
+   approved_panel_replies = { "<reply segment ID>" = "<SHA-256 of the reply MP3>" }
+   ```
+
+   Both keys and values are 64 lowercase hexadecimal digits. A channel
+   clearing only panel answers can use `approved_sha256 = []` with a
+   nonempty reply table. A general digest cannot clear a panel answer.
+   Clearing a reply does not clear another segment using the same audio.
+   Set the grants before starting output. Editing a grant stops that
+   transmission and invalidates its playlists.
+
 2. In **Station studio**, choose **Check up to 1s of input** to measure
    the current item without opening a transmitter or playing audio.
    The studio checks the same grant and recording as the HLS sender,
@@ -1072,8 +1088,10 @@ recording declared by the station. The exact bytes also need an output
 grant. On opening a track the encoder checks the current master first,
 then its declared equivalents in station order until one passes.
 The maximum file size is 16 MiB. The encoder never captures provider
-players, guest microphones, the screen or camera. Panel segments, stage
-media and ineligible recordings are silent. An approved local file that
+players, guest microphones, the screen or camera. Only an on-air panel
+voice paired with an answered invitation whose host has spoken can use
+its reply grant. Prepared answers, overlapping responses, stage media
+and ineligible recordings stay out of the output. An approved local file that
 changes mid-track goes silent. A mute block lasts one video frame.
 Prepared media may still be in a player's buffer when a permission
 changes. Already downloaded files remain with their recipient.

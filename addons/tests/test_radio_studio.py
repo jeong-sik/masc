@@ -703,12 +703,13 @@ class LocalStudio(receiver.StationCase):
         self.assertIsNone((await sender.receive_json())["output"])
         self.assertEqual((await self.local.get("/studio/output/main/unknown/tv.m3u8")).status, 404)
 
-    def grant(self, audio: bytes, profile_name: str = "studio") -> tuple[Output, Permit]:
+    def grant(self, audio: bytes, profile_name: str = "studio", *, stereo: bool = False) -> tuple[Output, Permit]:
         directory = self.config.data_dir
         assert directory is not None
         profile = directory / "studio-output.toml"
         digest = hashlib.sha256(audio).hexdigest()
-        profile.write_text(f'[channels.main]\nprofile = "{profile_name}"\napproved_sha256 = ["{digest}"]\n')
+        layout = 'audio = "stereo"\n' if stereo else ""
+        profile.write_text(f'[channels.main]\nprofile = "{profile_name}"\n{layout}approved_sha256 = ["{digest}"]\n')
         profile.chmod(0o600)
         output = Output(directory, self.store.audio_dir, "ffmpeg")
         permission = output.permission("main")
@@ -1027,6 +1028,66 @@ class LocalStudio(receiver.StationCase):
                          {"seconds": 2, "end_frame": 48, "fresh": 24, "held": 0, "slate": 0, "silent": 0})
         self.assertEqual((report["held_frames"], report["slate_frames"], report["silent_blocks"]), (8, 4, 6))
         self.assertEqual((report["pcm_peak_dbfs"], report["silent_ms"], report["max_silent_ms"]), (-6.0, 0, 500))
+
+    async def test_stereo_peaks_only_cover_complete_delivered_half_seconds(self) -> None:
+        def exercise(name: str) -> None:
+            output, permit = self.grant(b"local", name, stereo=True)
+            room = Transmission(lambda: Programme({}, None), self.air.clock)
+            stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                               room.clock, PICTURE_TIMEOUT)
+            stream.state = State.LIVE
+            window = stream.picture.fps // 2
+
+            def feed(left: int, right: int, blocks: int = window) -> None:
+                block = struct.pack("<hh", left, right) * (len(stream.sound.silence) // 4)
+                for _ in range(blocks):
+                    stream._delivered(1, 1, block, 0)
+
+            def reading() -> dict[str, object]:
+                current = stream.report()["stereo_input"]
+                assert isinstance(current, dict)
+                return current
+
+            feed(-32768, 0, 1)
+            feed(0, 0, window - 2)
+            self.assertNotIn("stereo_input", stream.report())
+            feed(0, 0, 1)
+            first = {"end_frame": window, "peak_dbfs": [0.0, None, -6.0], "low": "right",
+                     "low_windows": 1, "last_low": {"input": "right", "end_frame": window}}
+            self.assertEqual(stream.report()["stereo_input"], first)
+            self.assertIsNone(stream.report()["pcm_peak_dbfs"])
+            feed(0, 16384)
+            self.assertEqual(reading()["low"], "left")
+            self.assertEqual(reading()["peak_dbfs"], [None, -6.0, -12.0])
+            feed(-8192, 8192)
+            anti = reading()
+            self.assertEqual(anti["peak_dbfs"], [-12.0, -12.0, None])
+            self.assertEqual(anti["low"], "mono")
+            self.assertEqual(stream.report()["pcm_peak_dbfs"], -12.0)
+            # Near cancellation can leave a half-integer sample. 32.5
+            # is below the floor while 33 is above it.
+            feed(8192, -8127)
+            self.assertEqual(reading()["low"], "mono")
+            feed(8192, -8126)
+            self.assertIsNone(reading()["low"])
+            feed(-32, 33)
+            self.assertEqual(reading()["low"], "left")
+            feed(32, -32)
+            self.assertIsNone(reading()["low"])
+            feed(0, 0)
+            self.assertEqual(reading()["peak_dbfs"], [None, None, None])
+            feed(-32768, -32768)
+            self.assertEqual(stream.report(seen_silences=stream.silence_count)["stereo_input"], {
+                "end_frame": 9 * window, "peak_dbfs": [0.0, 0.0, 0.0], "low": None,
+                "low_windows": 5, "last_low": {"input": "left", "end_frame": 6 * window},
+            })
+            self.assertEqual(anti["low_windows"], 3)
+            stream.state = State.REVOKED
+            self.assertNotIn("stereo_input", stream.report())
+
+        for name in ("studio", "hd", "full-hd"):
+            with self.subTest(name=name):
+                exercise(name)
 
     async def test_silence_history_counts_delivered_zero_blocks_and_splits_input_changes(self) -> None:
         output, permit = self.grant(b"local", "full-hd")

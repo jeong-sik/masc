@@ -1041,6 +1041,15 @@ the same scene. These figures measure the submitted frames, not pixel
 motion or the time a viewer saw the picture.
 The meter measures the current block's input peak before AAC encoding. It
 shows elapsed digital silence when all samples in the block are zero.
+For live stereo, the console also shows the sample peaks of the left,
+right and mono `(L+R)/2` inputs over each complete, non-overlapping
+half second delivered to the encoder. It flags one side below −60 dBFS
+when the other is active, or mono below that level with both sides
+active. The count is in half-second windows. The most recent range is
+in seconds from the start of encoding. Both sides quiet produce no
+channel warning. Panning can be intentional and shorter gaps can fall
+inside a louder window. Check the return feed and use the recording
+checks below for decoded channel silence and RMS loss.
 
 When a cut arrives while a picture is being prepared, the new title may
 occupy a slot just before the cue starts. If the station has already
@@ -1097,7 +1106,10 @@ before starting the decoders. This file preserves
 the original clock of the first AAC packets, the requested format and
 duration, studio observations, final publisher check and both file hashes.
 When available, the recorder runs the post-capture decoders with
-lower scheduling priority using nice. It checks the resolution, frame rate,
+lower scheduling priority using nice. Optional channel measurements run
+in the recorder's Python process at its inherited priority. On a busy
+station use `--analyze` after the broadcast for those measurements.
+The recorder checks the resolution, frame rate,
 decoded picture count, sample rate, channels and AAC block count against
 the requested duration and the studio settings. It counts video frames
 during the black and freeze checks. It writes the analysis time, sizes,

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 from studio_output import STUDIO, Output, Permit, Picture
-from studio_sound import RATE, Soundtrack, pcm_samples, peak_dbfs, reap
+from studio_sound import RATE, Soundtrack, StereoMeter, pcm_samples, peak_dbfs, reap
 
 if TYPE_CHECKING:
     from studio_sound import Cue
@@ -110,6 +110,7 @@ class Simulcast:
         self.picture = permit.channel.picture
         self.timeout = timeout
         self.sound = Soundtrack(permit, RATE // self.picture.fps)
+        self.stereo = StereoMeter(self.picture.fps) if permit.channel.audio_channels == 2 else None
         self.state = State.STARTING
         self.folder: Path | None = None
         self.frames = 0
@@ -160,6 +161,8 @@ class Simulcast:
             "playlists": {name.split(".")[0]: self.base + name for name in PLAYLISTS}
             if self.state == State.LIVE else None,
         }
+        if self.state == State.LIVE and self.stereo and self.stereo.latest:
+            result["stereo_input"] = self.stereo.latest
         # The status endpoint always gets a complete snapshot. A publisher
         # need not receive the same history with every JPEG request.
         # A recorder can finish while the input is still silent. Take
@@ -184,13 +187,16 @@ class Simulcast:
     def _meter(self, block: bytes) -> None:
         # The block at the encoder input. True peak and programme loudness
         # require a separate measurement of the decoded output.
-        if block == self.sound.silence:
-            self.peak_dbfs = None
+        silent = block == self.sound.silence
+        if self.stereo:
+            self.peak_dbfs = self.stereo.add(None if silent else block, self.frames + 1)
+        else:
+            self.peak_dbfs = None if silent else peak_dbfs(pcm_samples(block))
+        if silent:
             self.silent_blocks += 1
             self.silent_run += 1
             self.max_silent_run = max(self.max_silent_run, self.silent_run)
         else:
-            self.peak_dbfs = peak_dbfs(pcm_samples(block))
             self.silent_run = 0
 
     def _delivered(self, number: int | None, previous: int | None, block: bytes, late: float,

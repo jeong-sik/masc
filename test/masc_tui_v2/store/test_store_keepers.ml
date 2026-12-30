@@ -997,13 +997,15 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     {|{"action":"resume","operator_operation_id":"op-42","expected_workspace":{"base_path":"/repo","masc_root":"/repo/.masc"}}|}
     (Yojson.Safe.to_string (Cmd.post_request_body resume_req));
   let purge_req =
-    Cmd.Post_keeper_purge { keeper = "alpha"; expected_workspace = ws_pair }
+    Cmd.Post_keeper_purge { keeper = "alpha"; expected_workspace = ws_pair; submission_id = 1 }
   in
   Alcotest.(check string) "keeper purge path" "/api/v1/dashboard/agents/purge"
     (Cmd.post_request_path purge_req);
-  Alcotest.(check string) "keeper purge JSON"
-    {|{"agent_name":"alpha","expected_workspace":{"base_path":"/repo","masc_root":"/repo/.masc"}}|}
-    (Yojson.Safe.to_string (Cmd.post_request_body purge_req));
+  Alcotest.(check bool) "Keeper-only purge uses the expected workspace" true
+    (Yojson.Safe.equal
+       (`Assoc [ "agent_name", `String "alpha"; "expected_target_kind", `String "keeper";
+                 "expected_workspace", `Assoc [ "base_path", `String "/repo"; "masc_root", `String "/repo/.masc" ] ])
+       (Cmd.post_request_body purge_req));
   let attach_req =
     Cmd.Post_lane_addon_attach
       {
@@ -1175,7 +1177,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        sd_cmds);
-  (* [d] in Keepers Focus Mode opens Keeper_purge_confirm; Reply_keeper_purge Ok unzooms to roster *)
+  (* A purge submission is not a completed deletion. *)
   let m_kdive =
     {
       m_gamma with
@@ -1210,19 +1212,40 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        purge_cmds);
-  let m_purged, purged_cmds =
-    Update.step ~now:t1 m_purge_submitting
-      (Msg.Http_reply
-         {
-           epoch = m_purge_submitting.epoch;
-           reply = Msg.Reply_keeper_purge { keeper = "gamma"; result = Ok () };
-         })
+  let submission_id = (Option.get m_purge_submitting.inline_modal).submission_id in
+  let receipt id kind =
+    `Assoc ([ "ok", `Bool true; "accepted", `Bool true; "target_kind", `String "keeper";
+              "keeper_name", `String id; "operation_id", `String "op-gamma" ] @ kind)
   in
-  Alcotest.(check bool) "Reply_keeper_purge Ok closes modal and exits Keepers Focus Mode" true
-    (Option.is_none m_purged.inline_modal
-    && Option.is_none m_purged.nav.overlay
-    && (not m_purged.nav.zoomed)
-    && m_purged.nav.pane_index = 0);
+  let answer submission_id json =
+    let result = Wire_keeper_lifecycle.decode_keeper_purge ~keeper:"gamma" json
+        |> Result.map_error (fun detail -> Msg.Decode_error detail) in
+    Update.step ~now:t1 m_purge_submitting
+      (Msg.Http_reply { epoch = m_purge_submitting.epoch;
+         reply = Msg.Reply_keeper_purge { keeper = "gamma"; submission_id; result } })
+  in
+  let accepted = receipt "gamma" [] in
+  List.iter (fun json ->
+      let uncertain, cmds = answer submission_id json in
+      Alcotest.(check bool) "unconfirmed deletion keeps the form and never retries" true
+        (uncertain.nav.zoomed && Option.is_some (Option.get uncertain.inline_modal).error
+         && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)))
+    [ `Assoc [ "ok", `Bool true ]; receipt "other" [];
+      receipt "gamma" [ "operation_kind", `String "unknown" ];
+      `Assoc [ "ok", `Bool true; "accepted", `Bool false; "target_kind", `String "agent" ] ];
+  let old, _ = answer (submission_id - 1) accepted in
+  Alcotest.(check bool) "a different submission cannot close this form" true
+    (Option.get old.inline_modal).submitting;
+  let m_purged, purged_cmds = answer submission_id accepted in
+  let configured, _ =
+    answer submission_id (receipt "gamma" [ "operation_kind", `String "configuration_removal" ])
+  in
+  List.iter (fun (after : Model.t) ->
+      Alcotest.(check bool) "acceptance closes the confirmation but keeps focus and drafts" true
+        (Option.is_none after.inline_modal && Option.is_none after.nav.overlay
+         && after.nav.zoomed && after.drafts == m_purge_submitting.drafts
+         && Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_info) after.toast))
+    [ m_purged; configured ];
   Alcotest.(check bool) "accepted purge refreshes the roster in the current epoch" true
     (List.exists
        (function

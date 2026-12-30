@@ -1,6 +1,7 @@
 /** Start, stop, pause, interrupt, clear and delete a Keeper. */
 
 import { apiMutate } from '../../core/transport'
+import { decodeKeeperPurgeResponse, type KeeperPurgeResponse } from '../../api/keeper-deletions'
 import { randomUuid } from '../../lib/uuid'
 
 export function bootKeeperAction(name: string) {
@@ -32,9 +33,10 @@ export function interruptKeeperTurnAction(name: string, operationId?: string) {
 }
 
 export function deleteKeeperAction(name: string) {
-  return apiMutate<Record<string, unknown>>('POST', '/api/v1/dashboard/agents/purge', {
+  return apiMutate<KeeperPurgeResponse>('POST', '/api/v1/dashboard/agents/purge', {
     agent_name: name,
-  })
+    expected_target_kind: 'keeper',
+  }, { decode: raw => decodeKeeperPurgeResponse(raw, name) })
 }
 
 export function clearKeeperHistoryAction(name: string, reason: string) {

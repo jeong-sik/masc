@@ -239,8 +239,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_lanes.lane_addon_asks ~now result m
   | Msg.Reply_lane_addon_ask_answer { declaration_id; ask_id; result } ->
       Update_http_lanes.lane_addon_ask_answer ~now ~declaration_id ~ask_id result m
-  | Msg.Reply_keeper_purge { keeper; result } ->
-      Update_reply_keeper.purge ~now ~keeper result m
+  | Msg.Reply_keeper_purge { keeper; submission_id; result } ->
+      Update_reply_keeper.purge ~now ~keeper ~submission_id result m
   | Msg.Reply_mcp_clients result ->
       Update_http_runtime.mcp_clients ~now result m
   | Msg.Reply_sandboxes result ->

@@ -18,6 +18,7 @@ import {
   type KeeperDeletionInventory,
   type KeeperPurgeStatus,
 } from '../../api/keeper-deletions'
+import { reconcileDeletionDrafts } from './keeper-deletion-drafts'
 import './keeper-deletion-records.css'
 
 type DeletionRecordsRead =
@@ -51,10 +52,12 @@ export function KeeperDeletionRecords({ revision }: KeeperDeletionRecordsProps) 
   }, [])
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    const epoch = currentSessionEpoch()
     const generation = ++readGeneration.current
     const result = await fetchKeeperDeletions(signal)
-    if (!mountedRef.current || generation !== readGeneration.current) return
+    if (!mountedRef.current || generation !== readGeneration.current || !isEpochCurrent(epoch)) return
     if (result.ok) {
+      reconcileDeletionDrafts(epoch, result.value)
       setRead({ kind: 'value', inventory: result.value, refreshError: null })
       return
     }

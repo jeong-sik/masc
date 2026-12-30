@@ -1682,10 +1682,20 @@ let add_delete_action_routes router =
              match validate_expected_workspace state json with
              | Error error -> respond_expected_workspace_error ~request:req reqd error
              | Ok (config, json) ->
-             (match Safe_ops.json_string_opt "agent_name" json with
-             | None ->
+             let target =
+               match json with
+               | `Assoc fields ->
+                   List.filter_map
+                     (fun (key, value) -> if key = "expected_target_kind" then Some value else None)
+                     fields
+               | _ -> []
+             in
+             (match Safe_ops.json_string_opt "agent_name" json, target with
+             | None, _ ->
                respond_error ~request:req reqd (invalid_request "agent_name")
-             | Some requested_name ->
+             | Some _, target when target <> [] && target <> [`String "keeper"] ->
+               respond_error ~status:`Bad_request ~request:req reqd "invalid expected_target_kind"
+             | Some requested_name, target ->
                (match
                   Keeper_dashboard_purge.existing_operation
                     config
@@ -1729,6 +1739,8 @@ let add_delete_action_routes router =
                        ~request:req
                        reqd
                        operation)
+                  | Ok None when target <> [] ->
+                    respond_error ~status:`Not_found ~request:req reqd "keeper not found"
                   | Ok None ->
                     (match resolve_plain_agent_target config requested_name with
                     | Error error ->

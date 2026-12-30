@@ -56,9 +56,9 @@ let purge form ~keeper =
   let* expected_workspace =
     Form.expected_workspace form ~before:"purging a keeper"
   in
-  Form.post form
-    (Cmd.Post_keeper_purge
-       { keeper; expected_workspace = path_and_root expected_workspace })
+  Form.post_numbered form (fun submission_id ->
+      Cmd.Post_keeper_purge
+        { keeper; expected_workspace = path_and_root expected_workspace; submission_id })
 
 let control form ~keeper action =
   let before =

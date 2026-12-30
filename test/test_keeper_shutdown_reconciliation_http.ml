@@ -277,13 +277,22 @@ let test_purge_workspace_admission_and_retry () =
     let status, _ = post "" [] in
     check int "empty agent name remains invalid" 400 status;
     assert_unchanged ();
+    let keeper_only = "expected_target_kind", `String "keeper" in
+    let status, _ = post agent_name [keeper_only; "expected_workspace", expected base root] in
+    check int "a missing Keeper cannot select a plain agent" 404 status;
+    assert_unchanged ();
+    List.iter (fun fields ->
+      let status, _ = post agent_name fields in
+      check int "invalid or duplicate target conditions are rejected" 400 status;
+      assert_unchanged ())
+      [ [ "expected_target_kind", `Null ]; [ keeper_only; keeper_only ] ];
     let assert_existing status response =
       check int "existing operation remains retryable" 202 status;
       check string "retry names the same operation" (Operation_id.to_string existing.operation_id)
         Yojson.Safe.Util.(response |> member "operation_id" |> to_string);
       assert_unchanged ()
     in
-    let status, response = post existing_name [ "expected_workspace", expected base root ] in
+    let status, response = post existing_name [ keeper_only; "expected_workspace", expected base root ] in
     assert_existing status response;
     let status, response = post existing_name [] in
     assert_existing status response;

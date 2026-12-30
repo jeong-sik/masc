@@ -11,7 +11,9 @@
       field contains the canonical [base_path] and [masc_root]: a mismatch
       returns 409 before looking up or starting a purge, and malformed values
       return 400. Omitting the field preserves existing client behavior. A
-      person's Keeper is refused with 403.
+      person's Keeper is refused with 403. A request with
+      [expected_target_kind = "keeper"] never falls through to plain
+      agent cleanup when the Keeper is absent.
     - GET [/api/v1/dashboard/keepers/deletions] — the Keeper deletions on
       record: who asked for each, where its files lay and what failed.
     - [/api/v1/dashboard/keepers/deletions/retry] and

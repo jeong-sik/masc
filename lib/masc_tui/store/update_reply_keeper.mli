@@ -26,5 +26,6 @@ val control :
 val purge :
   now:Clock.Mono.t ->
   keeper:string ->
-  (unit, Msg.http_error) result ->
+  submission_id:int ->
+  (Wire_keeper_lifecycle.purge_receipt, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

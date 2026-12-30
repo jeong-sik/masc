@@ -56,8 +56,32 @@ let encode_keeper_purge ~agent_name ~expected_workspace =
   `Assoc
     [
       ("agent_name", `String (String.trim agent_name));
+      ("expected_target_kind", `String "keeper");
       ("expected_workspace", encode_ws_pair expected_workspace);
     ]
+
+type purge_kind = Runtime_shutdown | Configuration_removal
+type purge_receipt = { operation_id : string; kind : purge_kind }
+
+let decode_keeper_purge ~keeper json =
+  let* ok = required_bool_field json "ok" in
+  let* accepted = required_bool_field json "accepted" in
+  let* target = required_string_field json "target_kind" in
+  let* name = required_string_field json "keeper_name" in
+  let* operation_id = required_nonblank_string json "operation_id" in
+  let* kind =
+    if not (has_field json "operation_kind") then Ok Runtime_shutdown
+    else
+      let* kind = required_string_field json "operation_kind" in
+      match kind with
+      | "configuration_removal" -> Ok Configuration_removal
+      | _ -> Error "Unknown Keeper deletion kind"
+  in
+  if ok && accepted && String.equal target "keeper" && String.equal name (String.trim keeper)
+     && not (has_field json "error" || has_field json "error_code")
+     && member "operation_id" json = `String operation_id
+  then Ok { operation_id; kind }
+  else Error "Keeper deletion was not confirmed for this request"
 
 type keeper_lifecycle_reply = {
   ok : bool;

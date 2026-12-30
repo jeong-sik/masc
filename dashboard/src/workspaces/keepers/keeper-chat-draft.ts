@@ -73,12 +73,25 @@ export function keeperChatDraft(scope: string | null): KeeperChatDraft {
   return draft
 }
 
-/** The Keeper of `scope` is deleted, so nobody can send or discard its message any more. */
-export function forgetKeeperChatDraft(scope: string | null): void {
+/** Capture only the draft present at confirmation. Messages returned to the
+ * composer or edits made while a deletion is in progress must survive. */
+export function captureDraftForDeletion(scope: string | null): () => void {
   const draft = scope === null ? undefined : drafts.get(scope)
-  if (scope === null || !draft) return
-  revokeComposerPreviews(draft.attachments.peek())
-  drafts.delete(scope)
+  if (scope === null || !draft) return () => {}
+  const text = draft.text.peek()
+  const attachments = draft.attachments.peek()
+  const unsent = draft.unsent.peek()
+  const question = draft.sideQuestion.peek()
+  const returned = draft.returned
+  const returnedQuestion = draft.returnedQuestion
+  return () => {
+    if (drafts.get(scope) !== draft || draft.text.peek() !== text
+      || draft.attachments.peek() !== attachments || draft.unsent.peek() !== unsent
+      || draft.sideQuestion.peek() !== question || draft.returned !== returned
+      || draft.returnedQuestion !== returnedQuestion) return
+    revokeComposerPreviews(attachments)
+    drafts.delete(scope)
+  }
 }
 
 function isBoxEmpty({ text, attachments }: KeeperChatDraft): boolean {

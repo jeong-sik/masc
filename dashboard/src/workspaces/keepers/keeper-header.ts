@@ -39,8 +39,10 @@ import {
   isOperatorKeeper,
   isPersonKeeper,
 } from './keeper-access'
-import { forgetKeeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
-import { forgetKeeperEdits, keeperEdits } from './keeper-config-edits'
+import { keeperChatDraftScope } from './keeper-chat-draft'
+import { captureDeletionDrafts, reconcileDeletionDrafts } from './keeper-deletion-drafts'
+import { fetchKeeperDeletions, keeperDeletionStatus, type KeeperPurgeResponse } from '../../api/keeper-deletions'
+import { failureOutcome } from '../runtime/write-outcome'
 import {
   bootKeeperAction,
   deleteKeeperAction,
@@ -224,6 +226,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const [capturedDeletePhase, setCapturedDeletePhase] = useState<string | null>(null)
   const [deleteConfirmName, setDeleteConfirmName] = useState('')
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [pendingDeletion, setPendingDeletion] = useState<{
+    epoch: number
+    receipt: KeeperPurgeResponse
+    description: string
+  } | null>(null)
+  const deleting = useRef(false)
+  const pending = pendingDeletion?.epoch === currentSessionEpoch()
+    && pendingDeletion.receipt.keeper_name === keeper.name ? pendingDeletion : null
   const deleteModalRef = useRef<HTMLDivElement>(null)
   const deleteInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
@@ -364,7 +374,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           description: say('설정, 기억, 대화까지 모두 지웁니다', 'Removes its settings, memory and conversation'),
           danger: true,
           separatorBefore: !canEmergencyShutdown && canInterruptTurn && booted && keeper.active_turn === null,
-          disabled: busyAction !== null,
+          disabled: busyAction !== null || pending !== null,
           onSelect: () => {
             setCapturedDeletePhase(keeper.phase)
             setDeleteOpen(true)
@@ -403,31 +413,62 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     props.onLifecycleMutated()
   }
 
+  const readDeletion = async (receipt: KeeperPurgeResponse, startEpoch: number) => {
+    const read = await fetchKeeperDeletions()
+    if (!isEpochCurrent(startEpoch)) return
+    if (read.ok) reconcileDeletionDrafts(startEpoch, read.value)
+    if (!mountedRef.current) return
+    const status = read.ok ? keeperDeletionStatus(read.value, receipt) : null
+    setBusyAction(null)
+    if (status?.completed) {
+      setPendingDeletion(null)
+      props.onDeleted()
+      return
+    }
+    if (status?.phase === 'superseded') {
+      setPendingDeletion(null)
+      setStatusMessage({ tone: 'bad', text: status.description })
+      return
+    }
+    const description = status?.description ?? (read.ok
+      ? '해당 삭제 기록을 확인하지 못했습니다.'
+      : '삭제 기록을 읽지 못했습니다.')
+    setPendingDeletion({ receipt, epoch: startEpoch, description })
+  }
+
   const handleConfirmDelete = async () => {
     const cur = authSession.peek()
-    if (!canAdminOperatorKeeper(keeper.ownership, cur)) return
+    if (!canAdminOperatorKeeper(keeper.ownership, cur) || pending || deleting.current) return
     const targetKeeper = keeper.name
     if (deleteConfirmName.trim() !== targetKeeper) return
     const startEpoch = currentSessionEpoch()
+    const remember = captureDeletionDrafts(targetKeeper, keeperChatDraftScope(keeper, cur, startEpoch), startEpoch)
+    deleting.current = true
     setBusyAction('delete')
+    setStatusMessage(null)
     setDeleteError(null)
-    const res = await deleteKeeperAction(targetKeeper)
-    if (res.ok && isEpochCurrent(startEpoch)) {
-      forgetKeeperChatDraft(keeperChatDraftScope(keeper, cur, startEpoch))
-      forgetKeeperEdits(targetKeeper, keeperEdits(targetKeeper))
+    try {
+      const res = await deleteKeeperAction(targetKeeper)
+      if (!isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        if (!mountedRef.current) return
+        setBusyAction(null)
+        const msg = failureOutcome(res.error.kind) === 'refused'
+          ? `삭제 거절 · ${res.error.message}`
+          : '삭제 접수 여부를 확인할 수 없습니다. 다시 보내기 전에 삭제 기록을 확인하세요.'
+        setDeleteError(msg)
+        setStatusMessage({ tone: 'bad', text: msg })
+        return
+      }
+      remember(res.value)
+      if (mountedRef.current) {
+        closeDeleteModal()
+        setPendingDeletion({ receipt: res.value, epoch: startEpoch, description: '삭제 기록 확인 중' })
+      }
+      await readDeletion(res.value, startEpoch)
+    } finally {
+      deleting.current = false
     }
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusyAction(null)
-    if (!res.ok) {
-      const msg = `삭제 실패: ${res.error.message}`
-      setDeleteError(msg)
-      setStatusMessage({ tone: 'bad', text: msg })
-      return
-    }
-    setDeleteOpen(false)
-    setDeleteConfirmName('')
-    setDeleteError(null)
-    props.onDeleted()
   }
 
   // A phone on its side has height for one bar above the conversation: the
@@ -435,14 +476,22 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const barSlot = props.compact && isPhoneOnItsSide.value ? keeperBarSlot.value : null
   // A failed request says so in a row of its own, which the one-row bar has no room for:
   // there it stays in place, above the conversation.
-  const statusRow = statusMessage && html`
-    <div
-      className="ap-error"
-      data-tone=${statusMessage.tone}
-      role="alert"
-    >
-      ${statusMessage.text}
-    </div>
+  const statusRow = html`
+    ${pending && html`
+      <div role="status" data-testid="keeper-delete-pending">
+        삭제 접수 · ${pending.receipt.operation_id} · ${pending.description}
+        <button type="button" className="btn-ghost" disabled=${busyAction !== null}
+          onClick=${() => {
+            setBusyAction('check-deletion')
+            void readDeletion(pending.receipt, pending.epoch)
+          }}>삭제 기록 다시 확인</button>
+      </div>
+    `}
+    ${statusMessage && html`
+      <div className="ap-error" data-tone=${statusMessage.tone} role="alert">
+        ${statusMessage.text}
+      </div>
+    `}
   `
   // The delete dialog is drawn outside the bar as well, above every layer of the page.
   const deleteDialog = deleteOpen && html`

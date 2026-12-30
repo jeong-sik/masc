@@ -40,7 +40,7 @@ if [ "$(uname)" = Darwin ]; then phone=ios; make=iphone; else
   export ANDROID_AVD_HOME="$HOME/.android/avd" PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"; mkdir -p "$ANDROID_AVD_HOME"
 fi
 cp -R run/app/. $app/
-( within 260 node run/pages.rn.ts $app/pages $PAGES > "$out/written.txt" 2>&1; log "written: $?" ) & written=$!
+( within 700 node run/pages.rn.ts $app/pages $PAGES > "$out/written.txt" 2>&1; log "written: $?" ) & written=$!
 ( cd $app && within 300 npm install --no-audit --no-fund --legacy-peer-deps > "$out/npm.txt" 2>&1; log "packages: $?" ) & packages=$!
 ( cd /tmp/go && within 300 npx --yes expo-go@0.2.0 download $phone 58 > "$out/go.txt" 2>&1; log "Expo Go: $? $(ls /tmp/go | tr '\n' ' ')" ) & go=$!
 within 600 $make & up=$!
@@ -52,6 +52,7 @@ done
 node "$engine/node_modules/typescript/bin/tsc" -p $app > "$out/types.txt" 2>&1; log "types: $? $(grep -c 'error TS' "$out/types.txt")"
 # Its own name for a view goes where the page can read it.
 perl -pi -e "s#\btestID=#nativeID=#g; s#from 'react-native'#from '../../kit'# if /^import .*ScrollView/" $app/pages/*/*Screen.tsx; perl -pi -e "s#\btestID=#nativeID=#g" $app/pages/*/*.tsx
+PAGES=$(for page in $PAGES; do [ -f $app/pages/$page/was.json ] && echo $page; done | tr '\n' ' '); log "pages: $PAGES"
 node -e '
   const { readdirSync } = require("fs"), names = process.argv.slice(1), at = n => readdirSync(`/tmp/app/pages/${n}`).find(f => f.endsWith("Screen.tsx")).slice(0, -4)
   console.log(names.map((n, i) => `import { ${at(n)} } from "./pages/${n}/${at(n)}"\nimport { fontFiles as f${i} } from "./pages/${n}/theme"`).join("\n"))

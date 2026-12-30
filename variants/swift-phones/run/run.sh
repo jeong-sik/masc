@@ -9,7 +9,11 @@ old=$(cat run/old 2>/dev/null)
 phone() {
   local runtime device="iPhone 17e"
   if [ -n "$old" ]; then
-    within 1200 xcodebuild -downloadPlatform iOS -buildVersion "$old" > "$out/platform.txt" 2>&1; log "iOS $old: $?"
+    # On a machine that has just begun nothing answers for simulators yet.
+    for turn in 1 2 3 4 5; do
+      within 120 xcrun simctl list runtimes > /dev/null 2>&1
+      within 1200 xcodebuild -downloadPlatform iOS -buildVersion "$old" >> "$out/platform.txt" 2>&1; how=$?; log "iOS $old: $how"; [ $how -eq 0 ] && break; sleep 20
+    done
     runtime=$(xcrun simctl list runtimes | grep "iOS $old" | grep -o 'com.apple.CoreSimulator.SimRuntime[^ ]*' | head -1); device="iPhone 14"
   else
     runtime=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS[^ ]*' | sort -V | tail -1)
@@ -19,7 +23,7 @@ phone() {
 }
 log "begins"
 phone & up=$!
-within 150 node run/pages.eyes.ts /tmp/pages $PAGES 2>&1 | tee "$out/written.txt"; log "written"
+within 600 node run/pages.eyes.ts /tmp/pages $PAGES 2>&1 | tee "$out/written.txt"; log "written"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 one() {
   local page="$1" at="/tmp/pages/$1" app="/tmp/pages/$1/Try.app"

@@ -64,6 +64,7 @@ import {
   closeDocumentPageViewer,
   openDocumentPageViewer,
 } from './document-page-viewer-state'
+import { ExcelEditButton } from './excel-edit-button'
 import type { HwpEditorModalProps, PublishEditedCopy } from './hwp-editor-modal'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 import { ROUTE, entityPath } from '../../routes/paths'
@@ -390,6 +391,7 @@ export function DocumentPreviewCard({
   const canImportToDraft = canManageWorkspaceContent(session)
   const docFormat = documentFormatOfMime(attachment.mime_type) ?? documentFormatOfFilename(attachment.filename)
   const isHwpEditable = (docFormat === 'hwp' || docFormat === 'hwpx') && canWriteWorkspaceContent(session)
+  const isExcelEditable = docFormat === 'xlsx' && canWriteWorkspaceContent(session)
 
   const [hostRef, inView] = useInViewOnce<HTMLElement>()
   const [state, setState] = useState<CardRenditionState>(() =>
@@ -688,6 +690,9 @@ export function DocumentPreviewCard({
               >
                 ${hwpEditorLoading ? '편집기 불러오는 중…' : 'HWP 편집'}
               </button>
+            `}
+            ${isExcelEditable && inView && html`
+              <${ExcelEditButton} attachment=${attachment} publishEdited=${publishEdited} fetchImpl=${fetchImpl} />
             `}
             <button
               type="button"

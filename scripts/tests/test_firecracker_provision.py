@@ -145,7 +145,7 @@ class Provision(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux", "Linux Unix socket inventory required")
     def test_policy_provisions_the_proxy_only_on_read_only_guest_media(self) -> None:
-        path = self.store / ("fc-" + secrets.token_hex(16))
+        path = self.store / ("eg-" + secrets.token_hex(8))
         token = secrets.token_hex(24)
         url = f"http://masc:{token}@127.0.0.1:1022"
         env = dict.fromkeys(("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"), url)
@@ -185,7 +185,7 @@ class Provision(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux", "Linux Unix socket inventory required")
     def test_policy_refuses_other_modes_dns_and_inconsistent_or_injected_credentials(self) -> None:
-        path = self.store / ("fc-" + secrets.token_hex(16))
+        path = self.store / ("eg-" + secrets.token_hex(8))
         token = secrets.token_hex(24)
         url = f"http://masc:{token}@127.0.0.1:1022"
         env = dict.fromkeys(("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"), url)

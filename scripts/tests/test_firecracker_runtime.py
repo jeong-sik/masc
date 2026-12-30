@@ -182,8 +182,8 @@ class FirecrackerGuests(_Fixture):
                 "policy": {"socket": str(path), "port": 1022, "env": env}}
 
     def test_policy_routes_only_the_current_generation_and_keeps_the_listener_owned_by_masc(self) -> None:
-        first = self.store / ("fc-" + secrets.token_hex(16))
-        second = self.store / ("fc-" + secrets.token_hex(16))
+        first = self.store / ("eg-" + secrets.token_hex(8))
+        second = self.store / ("eg-" + secrets.token_hex(8))
         token = secrets.token_hex(24)
         request = self.policy_request(first, token)
         with socket.socket(socket.AF_UNIX) as proxy, socket.socket(socket.AF_UNIX) as other:
@@ -233,8 +233,8 @@ class FirecrackerGuests(_Fixture):
 
     def test_invalid_or_lost_policy_route_preserves_the_live_guest(self) -> None:
         initial = self.ensure(self.request())
-        live = self.store / ("fc-" + secrets.token_hex(16))
-        alias = self.store / ("fc-" + secrets.token_hex(16))
+        live = self.store / ("eg-" + secrets.token_hex(8))
+        alias = self.store / ("eg-" + secrets.token_hex(8))
         token = secrets.token_hex(24)
         alias.symlink_to(live)
         request = self.policy_request(live, token)

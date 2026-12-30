@@ -746,6 +746,8 @@ it('records read-only and unsupported gestures, and offers what a track that is 
   pointer(row, 'pointerdown', 30, 100)
   pointer(window, 'pointerup', 45, 140)
   await vi.waitFor(() => expect(diagnostics()).toHaveLength(2))
+  // The list of a song with one track opens folded.
+  field('toggleTracks').click()
   expect(row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))).toBe(false)
   document.querySelector<HTMLButtonElement>('.ms-context-menu button')!.click()
   expect(row.querySelector('[data-mix=mute]')!.getAttribute('aria-pressed')).toBe('true')

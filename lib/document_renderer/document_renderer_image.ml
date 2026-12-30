@@ -23,6 +23,7 @@ let image_inputs =
     ; { path = "page_look.py"; contents = Document_renderer_image_source.page_look_py }
     ; { path = "word_reference.py"; contents = Document_renderer_image_source.word_reference_py }
     ; { path = "workbook.py"; contents = Document_renderer_image_source.workbook_py }
+    ; { path = "workbook_kept.py"; contents = Document_renderer_image_source.workbook_kept_py }
     ; { path = "worker.py"; contents = Document_renderer_image_source.worker_py }
     ]
 ;;

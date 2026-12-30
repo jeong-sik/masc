@@ -40,6 +40,7 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, BilingualCopy>>>>
     0: { ko: '꺼짐', en: 'Off' },
   },
   'skills.available-list': {
+    deferred: { ko: '필요할 때 검색', en: 'Search on demand' },
     names: { ko: '이름만', en: 'Names' },
     'names-and-descriptions': { ko: '이름과 설명', en: 'Names and descriptions' },
   },

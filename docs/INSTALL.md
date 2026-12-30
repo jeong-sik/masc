@@ -909,11 +909,14 @@ selection is stated with `--skill` or `--no-skills` when the Keeper is
 created. Not every skill installed for Codex/Claude is copied to MASC
 automatically.
 
-The `keeper_skill` Available list shows Skill names only. To list
-`name: description` rows, add `available-list = "names-and-descriptions"`
-under `[skills]` in `runtime.toml`, above the first `[[skills.sources]]`; the
-default is `"names"`. A Keeper reads a description through
-`keeper_capability_search` either way.
+By default a Keeper can find Skills with `keeper_capability_search` and read
+one by exact name with `keeper_skill`. The reader carries no catalog rows.
+A profile without search receives the selected names instead.
+
+Set `available-list = "deferred"` under `[skills]` in `runtime.toml` to switch
+an existing explicit list to this default. Put it above any source and
+marketplace tables. Use `"names"` or `"names-and-descriptions"` to include those
+rows in each turn. See [Skill selection and discovery](SKILLS.md).
 
 ## Upgrade and recovery
 

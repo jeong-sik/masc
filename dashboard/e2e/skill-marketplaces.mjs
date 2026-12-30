@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 
 // A large listing on the built dashboard, with synthetic local paths and
@@ -378,4 +379,67 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await location.getByText(first.reference.identity.source_id).waitFor()
   assert.equal(await rows.count(), 2)
   assert.deepEqual(imported.reads, [first.reference, second.reference, first.reference])
+  await checkDiscoverySetting({ page, origin, size, capture, press })
+}
+
+// An operator can switch an existing explicit list to deferred discovery.
+// Keep the change in the fixture and check the value sent to the server.
+async function checkDiscoverySetting({ page, origin, size, capture, press }) {
+  let value = 'names'
+  const before = 'a'.repeat(64)
+  const after = 'b'.repeat(64)
+  let instance
+  const patches = []
+  await page.route(url => url.pathname === '/api/v1/config/schema', async route => {
+    const schema = await (await route.fetch()).json()
+    instance = schema.instance_id
+    schema.data.file_sha256 = value === 'names' ? before : after
+    schema.data.categories.push({
+      id: 'skills', title: 'Skills', field_count: 1, fields: [{
+        table: 'skills', key: 'available-list', full_key: 'skills.available-list', type: 'enum',
+        current_value: value, default_value: 'deferred', shipped_value: 'deferred',
+        provenance: 'project', value_state: value === 'names' ? 'written_unlike_shipped' : 'written_as_shipped',
+        reload_scope: 'hot_reload', secret: false, writable: true,
+        enum_values: ['deferred', 'names', 'names-and-descriptions'],
+      }],
+    })
+    return route.fulfill({ json: schema })
+  })
+  await page.route(url => url.pathname === '/api/v1/config/patch', route => {
+    const patch = route.request().postDataJSON()
+    patches.push(patch)
+    if (!patch.dry_run) value = patch.changes[0].value
+    return route.fulfill({ json: {
+      schema_version: 1, instance_id: instance, generated_at_unix: Date.now() / 1000,
+      data: {
+        applied: !patch.dry_run, dry_run: patch.dry_run, target: 'runtime', changed: true,
+        before_sha256: before, new_sha256: after, snapshot_id: patch.dry_run ? null : 'saved-skills',
+        reload_scope: 'hot_reload', unified_diff: '-available-list = "names"\n+available-list = "deferred"',
+      },
+    } })
+  })
+  const address = origin + '/dashboard/#' + settingsPagePath('memory', 'skills')
+  await page.goto(address)
+  const select = page.locator('[data-field-key="skills.available-list"] select')
+  await select.waitFor()
+  assert.equal(await select.inputValue(), 'names')
+  await select.selectOption('deferred')
+  const save = page.getByTestId('settings-save-bar')
+  await press(save.getByRole('button', { name: '바뀌는 것 보기' }))
+  await save.getByRole('button', { name: '바뀌는 것 접기' }).waitFor()
+  await select.scrollIntoViewIfNeeded()
+  await capture(page, size + '-skill-discovery')
+  await press(save.getByRole('button', { name: '저장', exact: true }))
+  await page.getByTestId('settings-apply-receipt').waitFor()
+  assert.deepEqual(patches.map(p => p.dry_run), [true, false])
+  for (const patch of patches) {
+    assert.equal(patch.target, 'runtime')
+    assert.equal(patch.expected_sha256, before)
+    assert.equal(patch.changes.length, 1)
+    const { op, table, key, value } = patch.changes[0]
+    assert.deepEqual([op, table, key, value], ['set_string', 'skills', 'available-list', 'deferred'])
+  }
+  await page.reload()
+  await select.waitFor()
+  assert.equal(await select.inputValue(), 'deferred')
 }

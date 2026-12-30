@@ -334,14 +334,19 @@ let with_available_list line = "[skills]\n" ^ line ^ source ""
 let test_available_list_values () =
   check
     available_list_testable
-    "no [skills] table lists names"
-    Names
+    "no [skills] table defers discovery"
+    Deferred
     (parse_exn "[runtime]\ndefault = \"main\"\n").available_list;
   check
     available_list_testable
-    "absent key lists names"
-    Names
+    "absent key defers discovery"
+    Deferred
     (parse_exn (with_available_list "")).available_list;
+  check
+    available_list_testable
+    "explicit deferred discovery"
+    Deferred
+    (parse_exn (with_available_list "available-list = \"deferred\"\n")).available_list;
   check
     available_list_testable
     "names"
@@ -376,12 +381,7 @@ let test_available_list_rejections () =
     (configured (source "available-list = \"names\"\n"))
     (function
       | Unexpected_source_field { index = 0; field = "available-list" } -> true
-      | _ -> false);
-  check
-    string
-    "the refusal names the values to write"
-    "skills.available-list is unsupported: \"name\" (use \"names\" or \"names-and-descriptions\")"
-    (diagnostic_to_string (Unsupported_available_list "name"))
+      | _ -> false)
 ;;
 
 let projected_available_list text =

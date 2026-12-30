@@ -348,7 +348,16 @@ let skill_capabilities surface = surface.skill_capabilities
 let skill_snapshot_revision surface = surface.skill_snapshot_revision
 
 let skill_available_list surface =
-  Keeper_skill_inventory.available_list surface.skill_inventory
+  (* The reader and its operator preview must agree about discovery. Use the
+     admitted descriptors, not the registry: a profile can deny search. *)
+  match Keeper_skill_inventory.available_list surface.skill_inventory with
+  | Some Deferred
+    when not
+           (List.exists
+              (fun (descriptor : Keeper_tool_descriptor.t) ->
+                 descriptor.runtime_handler = Keeper_tool_descriptor.Tool_capability_search)
+              surface.descriptors) -> Some Skill_source_config.Names
+  | choice -> choice
 ;;
 
 let with_attached_tools surface schemas =

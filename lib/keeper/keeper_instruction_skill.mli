@@ -41,9 +41,8 @@ val instruction_skill_description
   :  available_list:Skill_source_config.available_list
   -> instruction_skill list
   -> string
-(** Render the progressive-disclosure [keeper_skill] tool description: one row
-    per carried Skill. A row is the Skill's name, followed by its one-line
-    description when [available_list] is [Names_and_descriptions]. *)
+(** [Deferred] renders a fixed reader with no catalog rows. [Names] and
+    [Names_and_descriptions] append the selected Skills in stable order. *)
 
 val available_list_missing : Tool_bridge.schema_error
 (** Skills are listed but the turn's Skill snapshot has no accepted [[skills]]
@@ -55,7 +54,8 @@ val listing
   -> ( (Skill_source_config.available_list * instruction_skill list) option
      , Tool_bridge.schema_error )
      result
-(** The Available list a turn shows: [None] when it carries no Skill. Skills
+(** Build the reader only if a turn carries at least one Skill. Even
+    [Deferred] needs the selected Skills to resolve exact reads. Skills
     without a list setting are [available_list_missing], never a default. *)
 
 val instruction_skill_schema_tool

@@ -655,7 +655,7 @@ let test_a_setting_says_what_it_holds () =
       ; "keeper_readers.operator_keepers", "type", {|"enum"|}
       ; "keeper_readers.operator_keepers", "enum_values", {|["admins","everyone"]|}
       ; "skills.available-list", "type", {|"enum"|}
-      ; "skills.available-list", "enum_values", {|["names","names-and-descriptions"]|}
+      ; "skills.available-list", "enum_values", {|["deferred","names","names-and-descriptions"]|}
       ; "transport.http_base_url", "default_value", "null"
       ; "sandbox.microvm_dns", "default_value", "null"
       ];
@@ -1072,7 +1072,7 @@ operator_keepers = "admins"
       (fun value ->
          apply (Wc.Set_scalar { table = "skills"; key = "available-list"; value });
          Alcotest.(check string) ("Skill list after saving " ^ value) value (shown_skills ()))
-      [ "names"; "names-and-descriptions" ])
+      [ "names"; "names-and-descriptions"; "deferred" ])
 ;;
 
 let test_connector_runtime_schema_validation_and_hot_sync () =

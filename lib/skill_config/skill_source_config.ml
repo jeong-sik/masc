@@ -20,6 +20,7 @@ type source =
   }
 
 type available_list =
+  | Deferred
   | Names
   | Names_and_descriptions
 [@@deriving enumerate]
@@ -143,7 +144,10 @@ let access_to_string = function
   | Read_write -> "read-write"
 ;;
 
+let default_available_list = Deferred
+
 let available_list_to_string = function
+  | Deferred -> "deferred"
   | Names -> "names"
   | Names_and_descriptions -> "names-and-descriptions"
 ;;
@@ -233,10 +237,11 @@ let diagnostic_to_string = function
       (value_kind_to_string actual)
   | Unsupported_available_list value ->
     Printf.sprintf
-      "skills.available-list is unsupported: %S (use %S or %S)"
+      "skills.available-list is unsupported: %S (choose from %s)"
       value
-      (available_list_to_string Names)
-      (available_list_to_string Names_and_descriptions)
+      (all_of_available_list
+       |> List.map (fun choice -> Printf.sprintf "%S" (available_list_to_string choice))
+       |> String.concat ", ")
   | Invalid_sources_type actual ->
     Printf.sprintf
       "skills.sources must be an array of tables, got %s"
@@ -428,11 +433,9 @@ let resource_read_max_bytes_key = top_level_namespace ^ ".resource-read-max-byte
 let sources_key = top_level_namespace ^ ".sources"
 let available_list_key = top_level_namespace ^ ".available-list"
 
-(* The one place the default lives: a [[skills]] table without the key lists
-   names only. *)
 let available_list_of_doc doc =
   match List.assoc_opt available_list_key doc with
-  | None -> Ok Names
+  | None -> Ok default_available_list
   | Some (Keeper_toml_loader.Toml_string value) ->
     List.find_opt
       (fun choice -> String.equal (available_list_to_string choice) value)
@@ -522,7 +525,7 @@ let parse_doc doc =
   let available_list, available_list_diagnostics =
     match available_list_of_doc doc with
     | Ok available_list -> available_list, []
-    | Error diagnostic -> Names, [ diagnostic ]
+    | Error diagnostic -> default_available_list, [ diagnostic ]
   in
   let entries, source_container_diagnostics =
     match source_entries doc with

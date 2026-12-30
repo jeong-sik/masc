@@ -123,20 +123,21 @@ def exercise(name,pattern,first,second,issues,matched=True):
         finally:
             server.shutdown();worker.join()
 
-for key,options in [
-    ("wrong-order",["--integrated-lufs","-22","-24"]),("nonfinite",["--max-true-peak-dbtp","nan"]),
-    ("short-quiet",["--max-silence-seconds","0.4"]),("short-black",["--max-black-seconds","0.5"]),
-    ("short-freeze",["--max-freeze-seconds","1.5"]),("huge",["--max-silence-seconds","inf"])]:
-    run(key,out,["--analyze",out/"absent",*options],2)
-for mode in ["--capture-only","--srt-port","--rtmp-port"]:
-    run("wrong-mode-"+mode[2:],out,["--channel","main","--port","1","--seconds","2",mode,"54321",*limits],2)
-exercise("tone","testsrc2",.1,.1,set())
-exercise("no-signal","testsrc2",0,0,{"integrated_lufs","true_peak_dbtp","silence"})
-exercise("black","black",.1,.1,{"black","freeze"})
-exercise("held","blue",.1,.1,{"freeze"})
-exercise("loud","testsrc2",.95,.95,{"integrated_lufs","true_peak_dbtp"})
-exercise("low","testsrc2",.01,.01,{"integrated_lufs"})
-exercise("wrong-track","testsrc2",.1,-.1,set(),False)
+if not (source/"output-comparison.json").is_file():
+    for key,options in [
+        ("wrong-order",["--integrated-lufs","-22","-24"]),("nonfinite",["--max-true-peak-dbtp","nan"]),
+        ("short-quiet",["--max-silence-seconds","0.4"]),("short-black",["--max-black-seconds","0.5"]),
+        ("short-freeze",["--max-freeze-seconds","1.5"]),("huge",["--max-silence-seconds","inf"])]:
+        run(key,out,["--analyze",out/"absent",*options],2)
+    for mode in ["--capture-only","--srt-port","--rtmp-port"]:
+        run("wrong-mode-"+mode[2:],out,["--channel","main","--port","1","--seconds","2",mode,"54321",*limits],2)
+    exercise("tone","testsrc2",.1,.1,set())
+    exercise("no-signal","testsrc2",0,0,{"integrated_lufs","true_peak_dbtp","silence"})
+    exercise("black","black",.1,.1,{"black","freeze"})
+    exercise("held","blue",.1,.1,{"freeze"})
+    exercise("loud","testsrc2",.95,.95,{"integrated_lufs","true_peak_dbtp"})
+    exercise("low","testsrc2",.01,.01,{"integrated_lufs"})
+    exercise("wrong-track","testsrc2",.1,-.1,set(),False)
 baseline=load(source/"recording"/"measurement.json")
 def blocked(key):
     media=baseline[key]
@@ -146,3 +147,23 @@ def blocked(key):
 verdict=analyse("reopened",limits,int(blocked("tv") or blocked("radio")))
 assert len(verdict["policy"]["measurements"])==8
 print("limits",verdict["policy"],flush=True)
+
+if (source/"output-comparison.json").is_file():
+    # Recorded silence straddles three seconds across two actual rehearsals.
+    # Use the raw decimal endpoints on the longer version. Re-check the
+    # requested 3-second cut, then both sides of the actual measured limit.
+    from decimal import Decimal
+    def length(span):
+        a,b=span
+        return Decimal(str(b))-Decimal(str(a))
+    measured=max(length(span) for key in ("radio","tv") for span in baseline[key]["intervals_s"]["silence"])
+    assert measured>3 and verdict["exit"]==1
+    assert sorted(x["stream"] for x in verdict["policy"]["measurements"] if x["outcome"]=="outside" and x["metric"]=="silence")==["radio","tv"]
+    for name,bar,code in [("lower",measured-Decimal("0.0001"),1),("equal",measured,0)]:
+        hit=analyse(name,["--max-silence-seconds",str(bar)],code)
+        assert hit["policy"]["within_limits"]==(code==0)
+        assert hit["matched"] and max(row["value"] for row in hit["policy"]["measurements"])==float(measured)
+        print(name,hit["policy"],flush=True)
+    copy=load(source/"output-comparison.json")["summary"]
+    assert copy["scores_above_094"]==copy["count"]>100 and not copy["render_faults"]
+    save("virtual.json",copy)

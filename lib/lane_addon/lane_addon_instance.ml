@@ -44,7 +44,7 @@ type host_port = {
 type connection = {
   observe : binding:Yojson.Safe.t -> sources:Yojson.Safe.t -> (output, string) result;
   exported_tools : unit -> Mcp_protocol.Mcp_types.tool list;
-  call_exported_tool : on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> on_dispatch:(unit -> unit) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
+  call_exported_tool : on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> on_dispatch:(unit -> (unit, Lane_addon_call_context.host_refusal) result) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
     (Mcp_protocol.Mcp_types.tool_result, Lane_addon_call_context.invocation_error) result;
   action_schema : unit -> Yojson.Safe.t option;
   operator_schema : unit -> Yojson.Safe.t option;
@@ -172,7 +172,10 @@ type held_observation = {
   refresh_dependents : bool;
   settle : Lifecycle.state -> Lifecycle.state;
 }
+type retirement = Immediate | Package_refresh
+type export_activity = Taking_calls of int | Finishing_calls of int | Calls_closed
 type entry = {
+  mutable export_activity : export_activity;
   instance_id : string; run_id : string; package : package; binding : Yojson.Safe.t;
   mutable state : Lifecycle.state; mutable authority : Lifecycle.authority option;
   mutable resolved_image : Lane_addon_engine.image_identity option;
@@ -219,8 +222,33 @@ type entry = {
   mutable host_status : host_status;
   mutable host_cycle_resolved_asks : String_set.t option;
 }
-let retire_admission e =
+let begin_export e =
+  match e.export_activity with
+  | Taking_calls count ->
+      e.export_activity <- Taking_calls (count + 1);
+      Ok ()
+  | Finishing_calls _ | Calls_closed ->
+      Error (Lane_addon_call_context.Unavailable "Add-on instance is retiring")
+
+let finish_export e =
+  match e.export_activity with
+  | Taking_calls count -> e.export_activity <- Taking_calls (count - 1)
+  | Finishing_calls 1 ->
+      e.export_activity <- Calls_closed;
+      Eio.Condition.broadcast e.changed
+  | Finishing_calls count -> e.export_activity <- Finishing_calls (count - 1)
+  | Calls_closed -> ()
+
+let retire_admission ?(mode = Immediate) e =
   e.stopping <- true;
+  (match mode, e.export_activity with
+   | Package_refresh, Taking_calls count when count > 0 ->
+       e.export_activity <- Finishing_calls count
+   | Package_refresh, Finishing_calls _ | (Package_refresh | Immediate), Calls_closed -> ()
+   | Immediate, Finishing_calls _ ->
+       e.export_activity <- Calls_closed;
+       Eio.Condition.broadcast e.changed
+   | (Package_refresh | Immediate), Taking_calls _ -> e.export_activity <- Calls_closed);
   e.host_progress <- Host_progress.advance e.host_progress Retire;
   (* Every running exact call is cancelled even when one cancel raises. The
      first such exception is raised after the last cancel. *)

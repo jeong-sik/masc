@@ -33,12 +33,19 @@ for line in sys.stdin:
         result={"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"native-runtime-fixture","version":"1"}}
     elif method=="tools/list":
         result={"tools":[{"name":"lane_observe","inputSchema":{"type":"object"}},{"name":"lane_act","inputSchema":schema}]}
+        if os.path.exists(os.path.join(root,"hold-exports")):
+            result["tools"].append({"name":"fixture_write","inputSchema":{"type":"object"}})
     elif method=="tools/call":
         name=req["params"]["name"]
         value={"rows":[],"coverage":[]}
         if name=="lane_act":
             with open(os.path.join(root,"effects"),"a") as out: out.write(req["params"]["arguments"]["request_id"]+"\n")
             value={"status":"confirmed","result":{"applied":True},"output":value}
+        if name=="fixture_write":
+            import time
+            with open(os.path.join(root,"written"),"a") as out: out.write(str(os.getpid())+"\n")
+            while not os.path.exists(os.path.join(root,"answer")): time.sleep(0.005)
+            value={"pid":os.getpid()}
         result={"content":[],"structuredContent":value}
     else: raise RuntimeError(method)
     print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":result}),flush=True)
@@ -77,6 +84,86 @@ max_reply_bytes = 65536
 tool = "lane_act"
 |} script root);
   manifest
+(* The old worker records the write before it may answer. The second
+   invocation is admitted by the host, waiting on that worker's RPC mutex. *)
+let replace_during_export outcome () = with_fixture (fun clock root config ->
+  let sw = Option.get (Eio_context.get_root_switch_opt ()) in
+  let path = Filename.concat root in
+  write (path "hold-exports") "";
+  let original = write_native_manifest root in
+  let manifest = In_channel.with_open_bin original In_channel.input_all
+    ^ "\n[world.tools]\nexport = [\"fixture_write\"]\n" in
+  let publish name =
+    let dir = path name in
+    Unix.mkdir dir 0o700;
+    let file = Filename.concat dir "lane.toml" in
+    write file manifest; file in
+  let first = publish "first" and next = publish "next" in
+  let directory = path "declarations" in
+  Unix.mkdir directory 0o700;
+  let configure ?(authorized = true) ~enabled file =
+    write (Filename.concat directory "studio.toml") (Printf.sprintf {|id = "studio"
+enabled = %b
+operator_authority = %b
+run_id = "native-world"
+manifest_path = %S
+[binding]
+sources = []
+|} enabled authorized file) in
+  let reconcile () =
+    ignore (require (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory)) in
+  let access = Lane_addon_sources.Operator_configuration in
+  let exports () =
+    (Lane_addon_exports.tool_export_snapshot ~config ~access ~reserved:[]).exports in
+  let call export =
+    Lane_addon_tool_call.call_exported_tool ~config ~access ~reserved:[] ~export
+      ~arguments:(`Assoc []) in
+  let pid result = match result with
+    | Ok (reply : Mcp_protocol.Mcp_types.tool_result) ->
+        Option.get reply.structured_content |> member "pid" |> Yojson.Safe.Util.to_int
+    | Error _ -> fail "the worker did not return its reply" in
+  let entries = (Lane_addon_instance.manager config).entries in
+  let writes () = In_channel.with_open_bin (path "written") In_channel.input_lines in
+  configure ~enabled:true first; reconcile ();
+  wait clock (fun () -> exports () <> []);
+  let old = List.hd (exports ()) in
+  let entry = Hashtbl.find entries old.instance_id in
+  let running = Eio.Fiber.fork_promise ~sw (fun () -> call old) in
+  wait clock (fun () -> Sys.file_exists (path "written") && writes () <> []);
+  let old_pid = List.hd (writes ()) |> int_of_string in
+  let queued = Eio.Fiber.fork_promise ~sw (fun () -> call old) in
+  wait clock (fun () -> entry.active_tool_calls = 2);
+  configure ~enabled:true next; reconcile (); reconcile ();
+  check bool "the old instance takes no new work" true (exports () = []);
+  check bool "a stale handle is refused" true
+    (match call old with Error (Lane_addon_exports.Unavailable _) -> true | _ -> false);
+  (match outcome with
+  | `Disable | `Revoke ->
+    configure ~enabled:(outcome = `Revoke) ~authorized:(outcome <> `Revoke) next;
+    reconcile ();
+    wait clock (fun () -> not (Hashtbl.mem entries old.instance_id));
+    check bool "withdrawal interrupts the outstanding call without an answer" true
+      (match Eio.Promise.await_exn running with
+       | Error (Lane_addon_exports.Outcome_unknown _) -> true | _ -> false)
+  | `Finish ->
+    write (path "answer") "";
+    check int "original worker delivered its reply" old_pid (pid (Eio.Promise.await_exn running));
+    wait clock (fun () -> not (Hashtbl.mem entries old.instance_id)));
+  (match Eio.Promise.await_exn queued with
+   | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Unavailable _)) -> ()
+   | _ -> fail "queued write was not refused before dispatch");
+  check (list string) "only the original request was sent" [string_of_int old_pid] (writes ());
+  reconcile ();
+  if outcome <> `Finish then check bool "withdrawal prevents replacement" true (exports () = [])
+  else (
+    wait clock (fun () -> exports () <> []);
+    let current = List.hd (exports ()) in
+    check bool "fresh owner serves a new request" true
+      (current.instance_id <> old.instance_id && pid (call current) <> old_pid);
+    check int "one write per instance" 2 (List.length (writes ()));
+    configure ~enabled:false next; reconcile ();
+    wait clock (fun () -> not (Hashtbl.mem entries current.instance_id))))
+
 let native_installation_with_slot seed_slot () = with_fixture (fun clock root config ->
   let manifest = write_native_manifest root in
   let attach () = dispatch config Lane_addon_operation.Attach ["manifest_path",`String manifest;
@@ -730,6 +817,12 @@ let () =
   if Array.length Sys.argv<>3 then fail "expected the native launcher and the storage probe worker";
   launcher := Unix.realpath Sys.argv.(1);
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
+    test_case "a package refresh finishes the sent call and refuses the queued write" `Quick
+      (replace_during_export `Finish);
+    test_case "switching Off interrupts a package refresh waiting on a call" `Quick
+      (replace_during_export `Disable);
+    test_case "revoking operator authority overrides a pending package refresh" `Quick
+      (replace_during_export `Revoke);
     test_case "a storage worker copies bytes only after an operator grant" `Quick
       (storage_connection ~worker:(Unix.realpath Sys.argv.(2)));
     test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;

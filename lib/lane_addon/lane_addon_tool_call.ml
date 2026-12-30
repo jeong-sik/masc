@@ -225,12 +225,17 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
        delivery is made in the Keeper's name because the installation sent the
        webhook, so it does not show that the Keeper came by itself. *)
     let on_dispatch () =
+      (* Controller mediation can send several RPCs for the same invocation. *)
+      if !reached then Ok () else
+      let* () = Lane_addon_instance.begin_export e in
       reached := true;
-      match principal with
-      | Lane_addon_call_context.Keeper keeper_name ->
-        if Option.is_none webhook then Lane_addon_instance.note_keeper_call m e ~keeper_name
-      | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> () in
+      (match principal with
+       | Lane_addon_call_context.Keeper keeper_name ->
+         if Option.is_none webhook then Lane_addon_instance.note_keeper_call m e ~keeper_name
+       | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> ());
+      Ok () in
     Fun.protect ~finally:(fun () ->
+      if !reached then Lane_addon_instance.finish_export e;
       e.Lane_addon_instance.active_tool_calls <- e.Lane_addon_instance.active_tool_calls - in_flight;
       if !wake_after_return && not e.Lane_addon_instance.stopping then
         Eio.Cancel.protect (fun () -> Lane_addon_instance_inputs.wake_dependents m e)

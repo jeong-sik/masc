@@ -533,7 +533,7 @@ let queued_webhook_revocation () =
       let live = ref true and dispatched = ref 0 and checks = ref 0 in
       let arguments = `Assoc ["value",`Int 1; "webhook_event_id",`String event_id] in
       let principal = C.Keeper "receipt-finalizer" in
-      let on_dispatch () = incr dispatched in
+      let on_dispatch () = incr dispatched; Ok () in
       let recheck () =
         incr checks;
         if !live then Ok () else Error (C.Rejected "the original Keeper left") in
@@ -687,7 +687,7 @@ let queued_cancellation () = with_finalizer_fixture ~hooks:[] ~invocation:Lane_a
           protocol ~name:"increment" ~arguments:(`Assoc ["value",`Int 1])) in
       Eio.Promise.await holding;
       Eio.Fiber.first
-        (fun () -> ignore (Protocol.call_exported_tool ~on_dispatch:(fun () -> queued_dispatched:=true)
+        (fun () -> ignore (Protocol.call_exported_tool ~on_dispatch:(fun () -> queued_dispatched:=true; Ok ())
           protocol ~name:"increment" ~arguments:(`Assoc ["value",`Int 2]));
           queued_returned:=true)
         (fun () -> Eio.Fiber.yield (); Eio.Fiber.yield ());

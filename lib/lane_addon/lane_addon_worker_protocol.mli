@@ -86,7 +86,7 @@ type result_finalizer = name:string -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, string) result
 (** Mandatory host receipt processing when supplied. *)
 val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) ->
-  ?on_dispatch:(unit -> unit) ->
+  ?on_dispatch:(unit -> (unit, Lane_addon_call_context.host_refusal) result) ->
   ?finalize_result:result_finalizer ->
   ?stored_files:Lane_addon_stored_file.reader ->
   ?authorize:Lane_addon_call_context.mediation ->
@@ -94,8 +94,8 @@ val call_exported_tool : ?on_result:(Mcp_protocol.Mcp_types.tool_result -> unit)
   arguments:Yojson.Safe.t -> (Mcp_protocol.Mcp_types.tool_result, error) result
 (** Call the target through its exact initialized contract, without replay.
     [on_dispatch] runs under the RPC mutex right before each RPC of this call is
-    written; a call that never ran it reached nothing in the worker, and its
-    cancellation leaves the protocol serving. A call cancelled after it wrote
+    written. A refusal here prevents the write. A call whose first RPC was
+    never admitted leaves the protocol serving on cancellation. A call cancelled after it wrote
     revokes the protocol. A mediated call counts as written from its first
     RPC, the controller snapshot included, so one cancelled while its next
     RPC waits for the mutex also revokes: more than needed, never less.

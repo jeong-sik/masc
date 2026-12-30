@@ -29,5 +29,5 @@ val attach_entry :
   max_exact_in_flight:Lane_addon_config.exact_in_flight -> (Yojson.Safe.t, string) result
 
 val detach_entry :
-  sw:Eio.Switch.t -> Lane_addon_instance.manager -> Lane_addon_instance.entry ->
+  ?mode:Lane_addon_instance.retirement -> sw:Eio.Switch.t -> Lane_addon_instance.manager -> Lane_addon_instance.entry ->
   (Yojson.Safe.t, string) result

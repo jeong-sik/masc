@@ -104,7 +104,7 @@ type host_port = {
 type connection = {
   observe : binding:Yojson.Safe.t -> sources:Yojson.Safe.t -> (output, string) result;
   exported_tools : unit -> Mcp_protocol.Mcp_types.tool list;
-  call_exported_tool : on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> on_dispatch:(unit -> unit) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
+  call_exported_tool : on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> on_dispatch:(unit -> (unit, Lane_addon_call_context.host_refusal) result) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal -> name:string -> arguments:Yojson.Safe.t ->
     (Mcp_protocol.Mcp_types.tool_result, Lane_addon_call_context.invocation_error) result;
   action_schema : unit -> Yojson.Safe.t option;
   operator_schema : unit -> Yojson.Safe.t option;
@@ -211,7 +211,14 @@ type held_observation = {
   settle : Lane_addon_lifecycle.state -> Lane_addon_lifecycle.state;
 }
 
+type retirement = Immediate | Package_refresh
+type export_activity = Taking_calls of int | Finishing_calls of int | Calls_closed
+(** Counts logical exported calls from the first admitted RPC until return.
+    The observation refresh count is different. It includes waiters and
+    excludes reads. *)
+
 type entry = {
+  mutable export_activity : export_activity;
   instance_id : string; run_id : string; package : package; binding : Yojson.Safe.t;
   mutable state : Lane_addon_lifecycle.state; mutable authority : Lane_addon_lifecycle.authority option;
   mutable resolved_image : Lane_addon_engine.image_identity option;
@@ -261,7 +268,16 @@ type entry = {
   mutable host_cycle_resolved_asks : Set.Make(String).t option;
 }
 
-val retire_admission : entry -> unit
+val begin_export : entry -> (unit, Lane_addon_call_context.host_refusal) result
+(** Called under the RPC mutex. A queued call must still have a serving owner
+    when its first RPC is about to leave. *)
+val finish_export : entry -> unit
+(** Once for every successful [begin_export], on every exit path. *)
+
+val retire_admission : ?mode:retirement -> entry -> unit
+(** Stops all admission. Only an automatic [Package_refresh] may let calls
+    already dispatched finish. An immediate stop takes precedence, also
+    when it arrives during that wait. *)
 
 type configuration_reading = {
   directory : string;

@@ -82,7 +82,8 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
                   match Option.fold ~none:(Ok ()) ~some:(fun recheck -> recheck ()) check with
                   | Error why -> Error (Lane_addon_call_context.Host_refusal why)
                   | Ok () ->
-                    on_dispatch ();
+                    let open Result.Syntax in
+                    let* () = on_dispatch () |> Result.map_error (fun why -> Lane_addon_call_context.Host_refusal why) in
                     rpc ~name ~arguments
                     |> Result.map_error (fun detail -> Lane_addon_call_context.Transport_error detail)
                     |> Result.map (fun result -> on_result result;result))));

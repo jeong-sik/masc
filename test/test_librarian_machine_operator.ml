@@ -25,7 +25,7 @@ let not_applied_text (number, (why : Effects.why_not), (_ : Answer.new_fact opti
   | Unknown_ref | Ref_used_twice | Source_outside_question | Source_reserved_for_personal_memory
   | Not_valid_alone | Not_valid_in_range | Not_valid_in_room
   | Successor_unsupported | Promotion_refused
-  | Refused_by_world_memory { reason = (_ : string) } | Too_many_promotions ->
+  | Refused_by_world_memory { reason = (_ : string) } ->
     Printf.sprintf "op %d: another reason" number
 ;;
 

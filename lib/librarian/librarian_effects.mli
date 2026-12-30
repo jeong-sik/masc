@@ -64,9 +64,6 @@ type why_not =
   (** World Memory does not take the scope, the claim or the facets of a
       [Promote_to_world] op. [reason] is what it said, such as the limit and
       the size of the claim. *)
-  | Too_many_promotions
-  (** The answer had as many promotions before this one as one answer may
-      make. *)
 
 type t =
   { added : fact list

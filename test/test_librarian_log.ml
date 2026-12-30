@@ -137,7 +137,6 @@ let refusals : (Effects.why_not * string) list =
   ; Promotion_refused, {|{"kind":"promotion_refused"}|}
   ; ( Refused_by_world_memory { reason = "the claim is too long" }
     , {|{"kind":"refused_by_world_memory","reason":"the claim is too long"}|} )
-  ; Too_many_promotions, {|{"kind":"too_many_promotions"}|}
   ]
 ;;
 

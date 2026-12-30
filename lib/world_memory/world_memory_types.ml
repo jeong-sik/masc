@@ -211,7 +211,6 @@ let max_scope_bytes = 128
 let max_claim_bytes = 2_048
 let max_facet_bytes = 64
 let max_facets_per_fact = 16
-let max_promotion_batch_size = 32
 let max_change_log_summary_bytes = 256
 
 let has_any_control_char s =

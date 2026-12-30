@@ -29,7 +29,6 @@ type why_not =
   | Successor_unsupported
   | Promotion_refused
   | Refused_by_world_memory of { reason : string }
-  | Too_many_promotions
 
 type t =
   { added : fact list
@@ -72,7 +71,6 @@ let why_not_kind = function
   | Successor_unsupported -> "successor_unsupported"
   | Promotion_refused -> "promotion_refused"
   | Refused_by_world_memory { reason = (_ : string) } -> "refused_by_world_memory"
-  | Too_many_promotions -> "too_many_promotions"
 ;;
 
 let add_facts kept added =

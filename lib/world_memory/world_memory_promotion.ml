@@ -188,16 +188,6 @@ let apply_one db ~now ~actor ~keeper_id ~shared_claim (item : World_memory_write
     join_text ~promotion db ~now ~actor ~proposal ~scope ~claim ~facets ~category
 ;;
 
-let within_batch_limit items =
-  let count = List.length items in
-  if count <= max_promotion_batch_size
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf "world promotion batch exceeds %d-item limit (%d items)"
-         max_promotion_batch_size count)
-;;
-
 module Sequences = Set.Make (Int)
 
 (* A no-op can return an earlier row, even the same insert twice. Account
@@ -234,8 +224,7 @@ let apply ~base_path ~now ~keeper_id ~shared_claim items =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* items =
       World_memory_db.invalid
-        (let* () = within_batch_limit items in
-         let* keeper = Keeper_id.Keeper_name.of_string keeper_id in
+        (let* keeper = Keeper_id.Keeper_name.of_string keeper_id in
          let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper_id in
          World_memory_write.promotions ~keeper ~redaction items)
     in

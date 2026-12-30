@@ -10,8 +10,6 @@ module By_id = Set_util.StringMap
 module Op_numbers = Map.Make (Int)
 module Offsets = Set.Make (Int)
 
-let max_promotions_per_answer = 4
-
 type private_provenance =
   | Clean
   | Private_board of observation
@@ -192,7 +190,7 @@ let carried_after_refusal (why : Effects.why_not) (claim : Answer.new_fact optio
   | Effects.Promotion_refused | Source_reserved_for_personal_memory -> None
   | Unknown_ref | Ref_used_twice | Source_outside_question | Removed_during_flight _
   | Not_valid_alone | Not_valid_in_range | Not_valid_in_room | Successor_unsupported
-  | Refused_by_world_memory _ | Too_many_promotions -> claim
+  | Refused_by_world_memory _ -> claim
 ;;
 
 (* Refs whose facts are mutated/removed or confirmed — cannot be targeted twice
@@ -229,7 +227,6 @@ let screen
       ~keeper
       ~redact
       ~by_id
-      ~promotions_accepted
       ~shown
       ~current
       ~removed_since
@@ -352,9 +349,7 @@ let screen
       in
       Ok (Some (New_claim (memory_id_of_claim claim, synth_fact, offsets)), None)
     | Promote_to_world { scope; claim; category; facets; _ } ->
-      if promotions_accepted >= max_promotions_per_answer
-      then Error Effects.Too_many_promotions
-      else if has_private_provenance ~is_public_board_post ~fact_by_id:by_id readonly_named
+      if has_private_provenance ~is_public_board_post ~fact_by_id:by_id readonly_named
       then Error Effects.Promotion_refused
       else
         let* content =
@@ -541,49 +536,43 @@ let of_answer
   let removed_since, conflict =
     Settlement.prepare By_id.empty By_id.add By_id.find_opt memory_id removed_since
   in
-  let inspect named_before promotions_accepted number op =
-    screen ~is_public_board_post ~keeper ~redact ~by_id ~promotions_accepted ~shown ~current
-      ~removed_since ~named_before ~personal_sources ~at ~trace_id number op
+  let inspect named_before number op =
+    screen ~is_public_board_post ~keeper ~redact ~by_id ~shown ~current ~removed_since
+      ~named_before ~personal_sources ~at ~trace_id number op
   in
   (* Personal observations cite only units. Resolve them once, independently
-     of names and promotion counts. A reserved op cannot spend either. *)
+     of names. A reserved op cannot spend one. *)
   let prepared =
     List.mapi (fun number op ->
       let personal =
         match op with
-        | Answer.Remember_personal _ -> Some (inspect Ids.empty 0 number op)
+        | Answer.Remember_personal _ -> Some (inspect Ids.empty number op)
         | Add _ | Drop _ | Merge _ | Revise _ | Seen _ | Synthesize _ | Molt _
         | Promote_to_world _ -> None
       in
       number, op, personal) answer.ops
   in
   let reserved = reserve_personal_sources prepared in
-  let screened, refused, (_ : Ids.t), (_ : int) =
+  let screened, refused, (_ : Ids.t) =
     List.fold_left
-      (fun (screened, refused, named_before, promotions_accepted) (number, op, personal) ->
+      (fun (screened, refused, named_before) (number, op, personal) ->
          let checked =
            let* candidate, named =
              match personal with
              | Some result -> result
-             | None -> inspect named_before promotions_accepted number op
+             | None -> inspect named_before number op
            in
            let* () = check_reservation ~removed_since reserved candidate in
            Ok (candidate, named)
          in
          match checked with
          | Ok (screened_op, named) ->
-           let promotions_accepted =
-             if Option.is_some screened_op.promotion
-             then promotions_accepted + 1
-             else promotions_accepted
-           in
            ( screened_op :: screened
            , refused
-           , List.fold_left (fun ids id -> Ids.add id ids) named_before named
-           , promotions_accepted )
+           , List.fold_left (fun ids id -> Ids.add id ids) named_before named )
          | Error why ->
-           screened, (number, why, carried_after_refusal why (stated_fact op)) :: refused, named_before, promotions_accepted)
-      ([], [], Ids.empty, 0)
+           screened, (number, why, carried_after_refusal why (stated_fact op)) :: refused, named_before)
+      ([], [], Ids.empty)
       prepared
   in
   let screened = List.rev screened in

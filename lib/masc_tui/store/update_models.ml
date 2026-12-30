@@ -196,18 +196,18 @@ let login_known ~now ~attempt ~login =
   take ~now ~ko:"로그인 상태 확인" ~en:"Looking a login up"
     (Models_joining.login_known ~attempt ~login)
 
-let login_removed ~now ~attempt ~service (result : (unit, Msg.http_error) result) =
-  let result =
-    match result with
-    (* It was gone before this. *)
-    | Ok () | Error (Http_error { status = 404; _ }) -> Ok ()
-    | Error
-        ((Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _) as err) ->
-        Error err
-  in
-  take ~now ~ko:"남은 로그인 삭제" ~en:"Removing a login"
-    (Models_joining.login_removed ~attempt ~service)
-    result
+let login_removed ~now ~attempt (result : (Wire_model_kept_login.removed, Msg.http_error) result)
+    (m : Model.t) =
+  match result with
+  | Error err when Msg.write_outcome err = Write_unknown ->
+      let why =
+        Say.make ~ko:"로그인 폴더의 삭제 여부를 확인하지 못했습니다. 목록을 다시 확인하세요."
+          ~en:"Removal unconfirmed. Check the list of saved logins again."
+      in
+      act (Models_joining.login_removed ~attempt (Error why) m.runtime.models) m
+  | Ok _ | Error _ ->
+      take ~now ~ko:"남은 로그인 삭제" ~en:"Removing a login"
+        (Models_joining.login_removed ~attempt) result m
 
 let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
   match news with

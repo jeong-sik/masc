@@ -155,21 +155,22 @@ let login_took ~attempt input result : step =
         (into, Models_entry.not_taken input login, behind)
         (Models_store.tell (Say.concat ~sep:" " [ not_sent; why ]) t)
 
-let login_removed ~attempt ~service result : step =
+let login_removed ~attempt (result : (Wire_model_kept_login.removed, Say.t) result) : step =
  fun t ->
-  let says =
-    match result with
-    | Ok () when Wire_model_kept_login.leaves_token ~service ->
-        Say.make ~ko:"로그인 폴더를 삭제했습니다. 키체인의 토큰은 남아 있습니다."
-          ~en:"Deleted the login folder. Its token remains in the keychain."
-    | Ok () ->
-        Say.make ~ko:"이 컴퓨터에 저장된 로그인을 삭제했습니다."
-          ~en:"Deleted the saved login from this machine."
-    | Error why -> why
-  in
-  let t = Models_store.tell says t in
   match t.panel with
-  | Some (Remove_login { attempt = Some waits; _ }) when Int.equal waits attempt ->
+  | Some (Remove_login { attempt = Some waits; kept; _ }) when Int.equal waits attempt ->
+      let says =
+        match result with
+        | Ok { service; login }
+          when String.equal service kept.found.service && String.equal login kept.id ->
+            Say.make ~ko:"저장된 로그인 폴더를 삭제했습니다."
+              ~en:"Deleted the saved login folder."
+        | Ok _ ->
+            Say.make ~ko:"이 로그인 폴더가 삭제됐는지 확인할 수 없습니다."
+              ~en:"Deletion of this login folder is unconfirmed."
+        | Error why -> why
+      in
+      let t = Models_store.tell says t in
       (Models_store.show (Connect (Reading None)) t, [ Models_request.Connections ])
   | Some
       ( Remove_login _

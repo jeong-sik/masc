@@ -77,7 +77,7 @@ function LeftRow({ left, found, onLook }: { readonly left: LeftLogin; readonly f
         `}
       </div>
       ${removal === 'asks' && html`<${LoginRemoval}
-        found=${found} id=${left.id} onRemoved=${() => setRemoval('removed')} onLook=${onLook} onKeep=${() => setRemoval('kept')}
+        found=${found} onRemoved=${() => setRemoval('removed')} onLook=${onLook} onKeep=${() => setRemoval('kept')}
       />`}
     </li>
   `

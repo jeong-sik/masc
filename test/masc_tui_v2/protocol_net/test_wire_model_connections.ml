@@ -274,7 +274,22 @@ let test_a_login_is_begun () =
 let test_a_login_is_removed () =
   Alcotest.(check bool) "by the name it was found under" true
     (Wire_model_kept_login.body ~service:"codex" ~login:"codex-2"
-     = json {|{"service":"codex","kept_login":"codex-2"}|})
+     = json {|{"service":"codex","kept_login":"codex-2"}|});
+  let read fields =
+    Wire_model_kept_login.decode_removed ~service:"codex" ~login:"codex-2" (`Assoc fields)
+  in
+  let service = "service", `String "codex" in
+  let login = "kept_login", `String "codex-2" in
+  let ok = "ok", `Bool true in
+  let removed = "removed", `String "account_home" in
+  Alcotest.(check bool) "the matching account home" true
+    (Result.is_ok (read [ login; service; ok; removed ]));
+  Alcotest.(check bool) "no other reply says which folder was deleted" true
+    (List.for_all (fun fields -> Result.is_error (read fields))
+      [ [ ok ]; [ ok; login; service ]; [ "ok", `Bool false; removed; login; service ];
+        [ ok; removed; login; "service", `String "claude-code" ];
+        [ ok; removed; service; "kept_login", `String "codex-1" ];
+        [ ok; removed; service; login; login ]; [ ok; removed; service; login; "error", `String "failed" ] ])
 
 let test_a_login_is_followed () =
   let read event text = Wire_model_login.decode ~event (json text) in

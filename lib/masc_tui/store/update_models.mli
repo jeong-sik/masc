@@ -68,8 +68,7 @@ val login_known :
 val login_removed :
   now:Clock.Mono.t ->
   attempt:int ->
-  service:string ->
-  (unit, Msg.http_error) result ->
+  (Wire_model_kept_login.removed, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 (** A login no account was on is gone, or could not be removed. *)

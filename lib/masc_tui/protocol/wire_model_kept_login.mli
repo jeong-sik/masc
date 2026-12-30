@@ -1,11 +1,12 @@
-(** A login that stayed on this computer when its account was taken out, removed
-    for good: [POST /api/v1/runtime/models/logins/remove]. *)
+(** Removal of an unused login folder: [POST /api/v1/runtime/models/logins/remove]. *)
 
 val path : string
 
 val body : service:string -> login:string -> Yojson.Safe.t
 (** [login] is the one of {!Wire_model_connections.source.Kept_login}. *)
 
-val leaves_token : service:string -> bool
-(** The server removes the folder of a login. Claude Code keeps its token in the
-    keychain of macOS and not in that folder, so the token stays. *)
+type removed = private { service : string; login : string }
+
+val decode_removed : service:string -> login:string -> Yojson.Safe.t -> (removed, string) result
+(** Only confirms removal of that account home. Other credential stores and
+    sessions at the provider are outside the operation. *)

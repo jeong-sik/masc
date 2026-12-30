@@ -385,18 +385,14 @@ let remove_title ({ found; id = _ } : kept) =
         ~ko:(Printf.sprintf "%s에 저장된 %s 로그인을 삭제하시겠습니까?" found.label login)
         ~en:(Printf.sprintf "Delete the saved %s login for %s?" login found.label)
 
-let remove_about ({ found; id = _ } : kept) ~is_sent =
+let remove_about (_ : kept) ~is_sent =
   if is_sent then [ Models_sentence.calm ~ko:"삭제하는 중입니다." ~en:"Deleting." ]
   else
-    let removed =
+    [
       Models_sentence.calm
-        ~ko:"이 컴퓨터에 저장된 로그인 정보를 삭제합니다. 다시 사용하려면 새로 로그인해야 합니다."
-        ~en:"Deletes the saved login from this machine. You will need to sign in again to use it."
-    in
-    let stays =
+        ~ko:"로그인 폴더를 삭제합니다. 다시 사용하려면 새로 로그인해야 합니다."
+        ~en:"Deletes the login folder. Sign in again to use it.";
       Models_sentence.calm
-        ~ko:"폴더만 삭제합니다. Claude Code가 키체인에 저장한 토큰은 그대로 남습니다."
-        ~en:"Only its folder is deleted. The token Claude Code stored in the keychain remains."
-    in
-    if Wire_model_kept_login.leaves_token ~service:found.service then [ removed; stays ]
-    else [ removed ]
+        ~ko:"키체인 등 폴더 밖에 있는 인증 정보는 삭제하지 않습니다."
+        ~en:"Credentials stored outside the folder, including keychain entries, are untouched.";
+    ]

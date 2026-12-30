@@ -110,9 +110,16 @@ let connect state agent_name body =
 ;;
 
 let remove_login state agent_name body =
-  let* client, account_id = Result.map_error Answer.unread (Connection.kept_login_of_body body) in
+  let* { Connection.client; service; account_id } =
+    Result.map_error Answer.unread (Connection.kept_login_of_body body)
+  in
   Server_setup_unused_accounts.remove_login state ~actor:agent_name client ~account_id
-  |> Result.map (fun () -> [ "ok", `Bool true ])
+  |> Result.map (fun () ->
+    [ "ok", `Bool true
+    ; "removed", `String "account_home"
+    ; "service", `String (Runtime_service.name service)
+    ; "kept_login", `String account_id
+    ])
   |> Result.map_error (fun (status, message) -> Refusal.message_only ~status message)
 ;;
 

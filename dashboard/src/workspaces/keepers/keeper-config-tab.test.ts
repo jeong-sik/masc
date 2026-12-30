@@ -298,7 +298,10 @@ describe('Keeper connections', () => {
     resetRouterForTests()
   })
 
-  const github = { provider: 'github', provider_label: 'GitHub', attached: true }
+  const github = { provider: 'github', provider_label: 'GitHub', attached: true, enabled: true }
+  const refreshed = (account: string) => ({
+    keeper: 'alpha', provider: 'slack', provider_label: 'Slack', account, discovered_at: 1, tools: ['a'],
+  })
   const slack = { provider: 'slack', provider_label: 'Slack', attached: false, several_accounts: true }
   function setup(request: (url: string, init?: RequestInit) => Response | Promise<Response>) {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -593,6 +596,12 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
   })
 
+  it.each([undefined, null, 'false'])('does not guess a switch direction when enabled is %s', async enabled => {
+    const view = setup(() => json({ providers: [{ ...github, enabled }] }))
+    await view.findAllByText(/서비스가 켜져 있는지 확인할 수 없습니다/)
+    expect(view.queryByRole('switch', { name: 'GitHub 사용' })).toBeNull()
+  })
+
   it('keeps a refused switch on screen while the services are read again and another one is opened', async () => {
     let reads = 0
     const view = setup(url => {
@@ -667,6 +676,10 @@ describe('Keeper connections', () => {
       if (refused?.(path) === true) return json({ error: { message: 'token revoked' } }, 400)
       if (path.endsWith('/oauth-login')) {
         return json({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 })
+      }
+      if (path.endsWith('/identity-refresh')) {
+        const { account = 'default' } = JSON.parse(String(init?.body))
+        return json(refreshed(account))
       }
       if (path.endsWith('/oauth/disconnect')) return json({ revocation, deleted: { use_of_shared_login: false } })
       return json({ ok: true })
@@ -1222,7 +1235,7 @@ describe('Keeper connections', () => {
     await waitFor(() => {
       expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('false')
     })
-    resolveRefresh!(json({ ok: true }))
+    resolveRefresh!(json(refreshed('work')))
 
     // Opening OAuth client form, submitting, and advancing sessionEpoch clears clientBusy immediately
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
@@ -1302,7 +1315,7 @@ describe('Keeper connections', () => {
 
     // Settling Request 2 unlocks cleanly
     await act(async () => {
-      resolvers[1]!(json({ ok: true }))
+      resolvers[1]!(json(refreshed('work')))
     })
     await waitFor(() => {
       expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('false')
@@ -1355,7 +1368,7 @@ describe('Keeper connections', () => {
     // Same-epoch permission drop synchronously right before resolving the fetch (before React effect commits)
     await act(async () => {
       authSession.value = makePlayerSession()
-      resolveRefresh!(json({ ok: true }))
+      resolveRefresh!(json(refreshed('work')))
     })
     expect(shellToasts.value).toEqual([])
     expect(within(view.getByTestId('keeper-service-logins')).queryByRole('alert')).toBeNull()
@@ -1671,6 +1684,9 @@ describe('Keeper connections', () => {
       const path = new URL(url, 'http://localhost').pathname
       if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body ?? '{}')) })
       if (path.endsWith('/oauth/disconnect')) return pendingDisconnect
+      if (path.endsWith('/identity-switch')) {
+        return json({ ok: true, keeper: 'alpha', provider: 'slack', enabled: false })
+      }
       return json({ ok: true })
     })
 
@@ -1791,7 +1807,10 @@ describe('Keeper connections', () => {
   it('stays with a service once its login works again, and opens the linked one each time a link is followed', async () => {
     let ended = true
     const view = setup(url => {
-      if (url.includes('/identity-refresh')) ended = false
+      if (url.includes('/identity-refresh')) {
+        ended = false
+        return json(refreshed('default'))
+      }
       const account = { account: 'default', tool_count: 1, discovered_at: 1 }
       return json({ providers: [
         { ...github, enabled: true, tools: ['a'], accounts: [account] },

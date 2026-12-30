@@ -136,6 +136,15 @@ val decode_oauth_providers :
   Yojson.Safe.t -> (oauth_providers_snapshot, string) result
 val decode_oauth_attached_tools :
   Yojson.Safe.t -> (oauth_attached_tools_snapshot, string) result
+val decode_identity_switch :
+  keeper:string -> provider:string -> enabled:bool ->
+  Yojson.Safe.t -> (unit, string) result
+val decode_identity_refresh :
+  keeper:string -> provider:string -> account:string ->
+  Yojson.Safe.t -> (unit, string) result
+(** A refresh returns the discovered catalog for one account. An empty
+    list is a valid observation, an absent list is not. *)
+
 type oauth_disconnected =
   | Login_left_at_service
       (** masc forgot its tokens; the service was not asked to. *)

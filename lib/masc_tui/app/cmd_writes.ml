@@ -112,8 +112,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   let gate_changed reread decode label =
     say (Reply_gate_mutation { label; reread; result = read decode })
   in
-  let oauth_changed keeper label =
-    say (Reply_oauth_mutation { keeper; label; result = ack () })
+  let oauth_changed keeper decode label =
+    say (Reply_oauth_mutation { keeper; label; result = read decode })
   in
   let preset_changed ~submission_id name ~ko ~en decode =
     let label = Say.make ~ko:(ko ^ ": " ^ name) ~en:(en ^ ": " ^ name) in
@@ -298,12 +298,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_oauth_login { keeper; result })
   | Post_oauth_identity_refresh { keeper; provider; account } ->
       let target = Wire_keeper_oauth.account_scoped ~provider ~account in
-      oauth_changed keeper
+      oauth_changed keeper (Wire_keeper_oauth.decode_identity_refresh ~keeper ~provider ~account)
         (Say.make
            ~ko:("OAuth 도구 새로고침 완료: " ^ target)
            ~en:("OAuth tools refreshed: " ^ target))
-  | Post_oauth_identity_switch { keeper; _ } ->
-      oauth_changed keeper
+  | Post_oauth_identity_switch { keeper; provider; enabled } ->
+      oauth_changed keeper (Wire_keeper_oauth.decode_identity_switch ~keeper ~provider ~enabled)
         (Say.make ~ko:"OAuth 제공자 상태 전환됨" ~en:"OAuth provider toggled")
   | Post_oauth_disconnect { keeper; provider; account } ->
       let answer = read Wire_keeper_oauth.decode_oauth_disconnected in

@@ -45,7 +45,9 @@ describe('the settings that a link opens', () => {
           ],
         })
       }
-      if (url.includes('/identity-switch')) return json({ ok: true })
+      if (url.includes('/identity-switch')) return json({
+        ok: true, keeper: 'code-reviewer-sister', provider: 'github', enabled: false,
+      })
       if (url.includes('/oauth-login')) return json({ authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=123' })
       // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })

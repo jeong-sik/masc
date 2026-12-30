@@ -948,14 +948,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     onPick=${(provider: string) => { lastService.current = provider }}
                     renderSwitch=${(prov: KeeperAttachedProvider) => {
                       // Without an answer of whether it is on, the line beside the name says why.
-                      if (!canMutateOAuth || !heldUnderAnyAccount(prov) || prov.switch_problem !== undefined) return null
+                      const enabled = prov.enabled
+                      if (!canMutateOAuth || !heldUnderAnyAccount(prov) || prov.switch_problem !== undefined
+                        || typeof enabled !== 'boolean') return null
                       const isProvBusy = providerBusy.has(prov.provider)
                       return html`
                         <button
                           type="button"
                           role="switch"
                           className="ap-switch"
-                          aria-checked=${prov.enabled !== false}
+                          aria-checked=${enabled}
                           aria-disabled=${isProvBusy}
                           aria-busy=${isProvBusy}
                           aria-label=${`${prov.provider_label} 사용`}
@@ -966,7 +968,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             const token = beginProviderBusy(prov.provider)
                             if (token === null) return
                             const startEpoch = currentSessionEpoch()
-                            const next = !(prov.enabled ?? true)
+                            const next = !enabled
                             try {
                               const res = await setKeeperIdentitySwitch(targetKeeper, prov.provider, next)
                               if (!isProviderTokenCurrent(prov.provider, token, targetKeeper, startEpoch)) return
@@ -982,7 +984,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             }
                           }}
                         >
-                          ${prov.enabled === false ? '꺼짐' : '켜짐'}
+                          ${enabled ? '켜짐' : '꺼짐'}
                         </button>
                       `
                     }}

@@ -50,6 +50,11 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
   const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
   return list.filter(isRecord).map((p): KeeperAttachedProvider => {
     const cb = isRecord(p.callback) ? p.callback : null
+    const accounts = decodeKeeperAttachedAccounts(p.accounts)
+    const enabled = typeof p.enabled === 'boolean' ? p.enabled : undefined
+    const switchProblem = asNonEmptyString(p.switch_problem)
+      ?? (enabled === undefined && (p.attached === true || accounts.length > 0)
+        ? '서비스가 켜져 있는지 확인할 수 없습니다.' : undefined)
     return {
       provider: asNonEmptyString(p.provider) ?? '',
       provider_label: asNonEmptyString(p.provider_label) ?? asNonEmptyString(p.provider) ?? '',
@@ -58,14 +63,14 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
         : undefined,
       category: serviceCategoryOf(p.category),
       attached: p.attached === true,
-      enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
+      enabled: switchProblem ? undefined : enabled,
       tools: Array.isArray(p.tools)
         ? p.tools.filter((x): x is string => typeof x === 'string')
         : undefined,
-      accounts: decodeKeeperAttachedAccounts(p.accounts),
+      accounts,
       accounts_problem: asNonEmptyString(p.accounts_problem) ?? undefined,
       problem: asNonEmptyString(p.problem) ?? undefined,
-      switch_problem: asNonEmptyString(p.switch_problem) ?? undefined,
+      switch_problem: switchProblem,
       callback_url: cb ? (asNonEmptyString(cb.url) ?? undefined) : undefined,
       callback_problem: cb ? (asNonEmptyString(cb.problem) ?? undefined) : undefined,
       mcp_url: asNonEmptyString(p.mcp_url) ?? undefined,

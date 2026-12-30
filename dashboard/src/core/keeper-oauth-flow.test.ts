@@ -5,6 +5,7 @@ import {
   KEEPER_IDENTITY_TOPIC,
   disconnectKeeperOAuth,
   refreshKeeperIdentityTools,
+  setKeeperIdentitySwitch,
   startKeeperOAuthPopupFlow,
   type ActiveKeeperOAuthFlow,
   type KeeperOAuthFlowHandle,
@@ -153,6 +154,41 @@ describe('Keeper OAuth accounts', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(transport.writes).toEqual([{ path: '/api/v1/keepers/sangsu/oauth-login', body }])
     expect(transport.statusPaths.map(accountOf)).toEqual([read])
+  })
+
+  it('accepts a switch only for this Keeper, provider and exact requested state', async () => {
+    const saved = { ok: true, keeper: 'sangsu', provider: 'slack', enabled: false }
+    transport.start = saved
+    expect((await setKeeperIdentitySwitch('sangsu', 'slack', false)).ok).toBe(true)
+    for (const result of [
+      {}, { ok: true }, { ...saved, ok: false }, { ...saved, keeper: 'other' },
+      { ...saved, provider: 'github' }, { ...saved, enabled: true }, { ...saved, enabled: 'false' },
+      { ...saved, error: 'failed' }, { ...saved, switch_problem: 'stale' },
+    ]) {
+      transport.start = result
+      expect(await setKeeperIdentitySwitch('sangsu', 'slack', false))
+        .toMatchObject({ ok: false, error: { kind: 'decode', retryable: false } })
+    }
+  })
+
+  it('checks the account and the discovered tools, including an empty catalog', async () => {
+    const catalog = {
+      keeper: 'sangsu', provider: 'slack', provider_label: 'Slack', account: 'default',
+      discovered_at: 1.5, tools: [],
+    }
+    transport.start = catalog
+    expect((await refreshKeeperIdentityTools('sangsu', 'slack')).ok).toBe(true)
+    expect((await refreshKeeperIdentityTools('sangsu', 'slack', 'work')).ok).toBe(false)
+    transport.start = { ...catalog, account: 'work', tools: ['search'] }
+    expect((await refreshKeeperIdentityTools('sangsu', 'slack', 'work')).ok).toBe(true)
+    for (const result of [
+      {}, { ok: true }, { ...catalog, keeper: 'other' }, { ...catalog, provider: 'github' },
+      { ...catalog, discovered_at: -1 }, { ...catalog, tools: undefined },
+      { ...catalog, tools: ['search', null] }, { ...catalog, tools: ['  '] }, { ...catalog, error: 'stale' },
+    ]) {
+      transport.start = result
+      expect((await refreshKeeperIdentityTools('sangsu', 'slack')).ok).toBe(false)
+    }
   })
 
   it('detaches and refreshes the named account, and names none for default', async () => {

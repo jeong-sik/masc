@@ -27,13 +27,14 @@ import {
 import { signal } from '@preact/signals-react'
 import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
 import { resourceCache } from './resource-cache'
-import { apiGet, apiMutate, apiReadOnce, ssePostHeaders, type ApiError } from './transport'
+import { apiGet, apiMutate, apiReadOnce, decodeFailed, ssePostHeaders, type ApiError } from './transport'
 import { parseHttpsUrl, stripAnsi } from './setup-login-stream'
 import { decodeSharedLoginChange, sharingProblem, type SharedLoginChange } from './shared-login-change'
 import type { Result } from '../lib/result'
 import { DEFAULT_ACCOUNT } from '../lib/oauth-account'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
+import { Schema } from '../lib/wire-schema'
 
 /** Cache topic of the reads that say which services a Keeper is attached to. */
 export const KEEPER_IDENTITY_TOPIC = 'keeper_identity'
@@ -45,7 +46,7 @@ export const KEEPER_IDENTITY_TOPIC = 'keeper_identity'
 export const KEEPER_OAUTH_ATTEMPTS_DATASET = 'keeper_oauth_attempts'
 
 /**
- * How many attachment changes this session has made. Marking the topic stale reaches a read that holds
+ * Revision for confirmed or possibly changed attachments. Marking the topic stale reaches a read that holds
  * a value. A read that failed holds nothing to mark, so a view that reads again after each change
  * follows this count as well.
  */
@@ -921,17 +922,46 @@ export function disconnectKeeperOAuth(
     .then(res => res.ok ? { ok: true, value: readDetached(res.value) } : res)
 }
 
+const identityText = Schema.String.pipe(Schema.filter(value => value.trim() !== ''))
+const readSwitch = Schema.decodeUnknownResult(Schema.Struct({
+  ok: Schema.Literal(true), keeper: identityText, provider: identityText, enabled: Schema.Boolean,
+}), { onExcessProperty: 'error' })
+const readCatalog = Schema.decodeUnknownResult(Schema.Struct({
+  keeper: identityText, provider: identityText, provider_label: identityText, account: identityText,
+  discovered_at: Schema.Finite.pipe(Schema.filter(value => value >= 0)), tools: Schema.Array(identityText),
+}), { onExcessProperty: 'error' })
+
+function confirmIdentityWrite(
+  res: Result<unknown, ApiError>, matches: (raw: unknown) => boolean,
+): Result<void, ApiError> {
+  if (!res.ok) {
+    const { status, kind } = res.error
+    if (kind !== 'epoch_stale' && (kind === 'decode' || status === null || status === 408 || status >= 500)) {
+      keeperIdentityChanged()
+    }
+    return res
+  }
+  keeperIdentityChanged()
+  return matches(res.value)
+    ? { ok: true, value: undefined }
+    : { ok: false, error: decodeFailed('요청한 서비스 변경을 확인하지 못했습니다. 연결 목록을 다시 확인하세요.') }
+}
+
 /** Turns one attached service on or off for a Keeper. */
 export function setKeeperIdentitySwitch(
   keeper: string,
   provider: string,
   enabled: boolean,
-): Promise<Result<unknown, ApiError>> {
+): Promise<Result<void, ApiError>> {
   return apiMutate<unknown>(
     'POST',
     `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-switch`,
     { provider, enabled },
-  ).then(markingIdentityChange)
+  ).then(res => confirmIdentityWrite(res, raw => {
+    const answer = readSwitch(raw)
+    return answer.ok && answer.value.keeper === keeper && answer.value.provider === provider
+      && answer.value.enabled === enabled
+  }))
 }
 
 /** Has the server list one attached account's tools again; absent is `default`. */
@@ -939,10 +969,14 @@ export function refreshKeeperIdentityTools(
   keeper: string,
   provider: string,
   account?: string,
-): Promise<Result<unknown, ApiError>> {
+): Promise<Result<void, ApiError>> {
   return apiMutate<unknown>(
     'POST',
     `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-refresh`,
     { provider, ...accountFields(account) },
-  ).then(markingIdentityChange)
+  ).then(res => confirmIdentityWrite(res, raw => {
+    const answer = readCatalog(raw)
+    return answer.ok && answer.value.keeper === keeper && answer.value.provider === provider
+      && answer.value.account === (account ?? DEFAULT_ACCOUNT)
+  }))
 }

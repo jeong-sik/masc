@@ -369,11 +369,18 @@ describe('Keeper identity connections', () => {
     await waitFor(() => expect(asked()).toBe(1))
 
     // No component of the Config tab is mounted: the call itself marks the read.
-    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({
+      ok: true, keeper: 'alpha', provider: 'github', enabled: false,
+    }) as never)
     await setKeeperIdentitySwitch('alpha', 'github', false)
     await waitFor(() => expect(asked()).toBe(2))
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({
+      keeper: 'alpha', provider: 'github', provider_label: 'GitHub', account: 'default',
+      discovered_at: 1, tools: ['search'],
+    }) as never)
     await refreshKeeperIdentityTools('alpha', 'github')
     await waitFor(() => expect(asked()).toBe(3))
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({ deleted: { use_of_shared_login: false } }) as never)
     await disconnectKeeperOAuth('alpha', 'github')
     await waitFor(() => expect(asked()).toBe(4))
     const read = resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey([keeper('alpha')]))
@@ -401,10 +408,13 @@ describe('Keeper identity connections', () => {
     render(html`<${Marks} />`)
     await waitFor(() => expect(answers).toHaveLength(1))
     answers[0]?.()
-    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({
+      ok: true, keeper: 'alpha', provider: 'github', enabled: false,
+    }) as never)
     await setKeeperIdentitySwitch('alpha', 'github', false)
     await waitFor(() => expect(answers).toHaveLength(2))
-    // A second change while the second read is out: its answer is already outdated when it lands.
+    // An unconfirmed change also invalidates the in-flight read.
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({}) as never)
     await setKeeperIdentitySwitch('alpha', 'github', true)
     answers[1]?.()
     await waitFor(() => expect(answers).toHaveLength(3))
@@ -437,7 +447,9 @@ describe('Keeper identity connections', () => {
     vi.mocked(fetchRelaySnapshot).mockImplementation(
       () => (asked() > 5 ? new Promise<never>(() => {}) : Promise.resolve(down as never)),
     )
-    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({
+      ok: true, keeper: 'alpha', provider: 'github', enabled: false,
+    }) as never)
     await setKeeperIdentitySwitch('alpha', 'github', false)
     await waitFor(() => expect(notice()?.textContent).toContain('연결된 서비스 표시 · 마지막 조회 · 갱신 실패: Bad Gateway'))
     expect(marks()).toEqual(['github:on'])
@@ -470,7 +482,9 @@ describe('Keeper identity connections', () => {
     expect(asked()).toBe(1)
 
     answerWith([{ keeper: 'alpha', connections: [] }])
-    vi.mocked(apiMutate).mockResolvedValue(ok({}) as never)
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok({
+      ok: true, keeper: 'alpha', provider: 'github', enabled: false,
+    }) as never)
     await setKeeperIdentitySwitch('alpha', 'github', false)
     await waitFor(() => expect(read()?.kind).toBe('value'))
     expect(asked()).toBe(2)

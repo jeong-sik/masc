@@ -9,6 +9,7 @@
  * - POST /api/v1/repositories/<id>/sync
  */
 
+import { ApiRequestError } from '../../api/core'
 import { html } from '../../lib/html'
 import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
@@ -50,6 +51,11 @@ import type { InfraRepository, WorkspaceViewProps } from './types'
 import './infra.css'
 import './repos-lists.css'
 
+function isRepositoryRefusal(error: unknown): error is ApiRequestError & { status: number } {
+  return error instanceof ApiRequestError && error.status !== undefined
+    && error.status >= 400 && error.status < 500 && error.status !== 408
+}
+
 const MS_PER_SECOND = 1000
 const NO_REPOS: readonly InfraRepository[] = []
 
@@ -79,6 +85,11 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
   const reposObs = resourceCache.observe<readonly InfraRepository[]>(REPOS_KEY).value
   const pullsObs = resourceCache.observe<PullsSnapshot>(PULLS_KEY).value
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
+  const selectionRevision = useRef(0)
+  const selectRepo = (id: string) => {
+    selectionRevision.current += 1
+    setSelectedRepoId(id)
+  }
   const [query, setQuery] = useState('')
   const [showAddForm, setShowAddForm] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -192,12 +203,13 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
 
   const handleAdded = async ({ name, id }: RegisteredRepository) => {
     const startEpoch = currentSessionEpoch()
+    const revision = selectionRevision.current
     pushShellToast(`저장소 '${name}' 등록 완료.`, 'success')
     setShowAddForm(false)
     void loadPulls('manual')
     const list = await loadRepos('manual')
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (list.kind === 'value' && list.data.some((repo) => repo.id === id)) {
+    if (revision === selectionRevision.current && list.kind === 'value' && list.data.some((repo) => repo.id === id)) {
       setSelectedRepoId(id)
     }
   }
@@ -212,8 +224,12 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       pushShellToast(registered > 0 ? `작업 공간에서 저장소 ${registered}개를 찾아 등록했습니다.` : '작업 공간에 새로 등록할 저장소가 없습니다.', 'success')
-    } catch {
+    } catch (error) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (isRepositoryRefusal(error)) {
+        pushShellToast(`저장소 검색 실패 · ${error.status} · ${error.detail ?? error.message}`, 'error')
+        return
+      }
       void loadRepos('manual')
       pushShellToast('저장소 검색과 등록 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
@@ -234,8 +250,12 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       pushShellToast(`저장소 '${repo.name}' 등록을 해제했습니다.`, 'success')
-    } catch {
+    } catch (error) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (isRepositoryRefusal(error)) {
+        pushShellToast(`저장소 등록 해제 실패 · ${error.status} · ${error.detail ?? error.message}`, 'error')
+        return
+      }
       void loadRepos('manual')
       pushShellToast('등록 해제 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
@@ -411,7 +431,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
           `
           : html`
             <div ref=${tableWrapRef}>
-              <${RepoTable} repos=${filteredRepos} pulls=${pullsObs} selectedId=${selectedRepo?.id ?? null} onSelect=${setSelectedRepoId} />
+              <${RepoTable} repos=${filteredRepos} pulls=${pullsObs} selectedId=${selectedRepo?.id ?? null} onSelect=${selectRepo} />
             </div>
           `}
       `}

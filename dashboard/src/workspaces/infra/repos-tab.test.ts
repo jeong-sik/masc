@@ -380,6 +380,33 @@ describe('settings: Git repositories', () => {
     expect(toasts()).toEqual([])
   })
 
+  it('shows the HTTP reason when repository discovery is refused', async () => {
+    stubServer((url, method) => method === 'POST' && url.pathname === '/api/v1/repositories/discover'
+      ? jsonResponse({ error: 'workspace unavailable' }, 403) : undefined)
+    mount()
+    await settled()
+    buttonNamed('작업 공간 폴더에서 저장소 모두 찾아 등록')!.click()
+    await vi.waitFor(() => {
+      expect(toasts().some(toast => toast.includes('403 · workspace unavailable'))).toBe(true)
+    })
+  })
+
+  it('shows the HTTP reason when repository removal is refused', async () => {
+    stubServer((url, method) => method === 'DELETE' && url.pathname === '/api/v1/repositories/beta'
+      ? jsonResponse({ error: 'repository missing' }, 404) : undefined)
+    mount()
+    await settled()
+    buttonNamed('beta')!.click()
+    await settled()
+    buttonNamed('등록 해제')!.click()
+    await vi.waitFor(() => expect(buttonNamed('해제 확인')).not.toBeNull())
+    buttonNamed('해제 확인')!.click()
+    await vi.waitFor(() => {
+      expect(toasts().some(toast => toast.includes('404 · repository missing'))).toBe(true)
+    })
+    expect(shownRepo()).toBe('beta')
+  })
+
   const registerGamma = async () => {
     mount()
     await settled()

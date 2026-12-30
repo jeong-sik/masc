@@ -8,7 +8,7 @@ export function questionTitle(keeper: string): BilingualCopy {
 }
 
 export function installationBody(count: number): BilingualCopy {
-  return { ko: `질문 ${count}개가 도착했어요.`, en: count === 1 ? '1 new question' : `${count} new questions` }
+  return { ko: `질문 ${count}개가 도착했습니다.`, en: count === 1 ? '1 new question' : `${count} new questions` }
 }
 
 export const GOAL_TITLE: BilingualCopy = { ko: 'Goal 완료 확인 요청', en: 'Confirm goal completion' }

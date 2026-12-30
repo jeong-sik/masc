@@ -153,3 +153,18 @@
 
 .kp-drive-quota-percent[data-tone="warn"] { color: var(--warn-fg); }
 .kp-drive-quota-percent[data-tone="bad"] { color: var(--err-fg); }
+
+:where(:root[data-mobile="true"]) :is(
+  .kp-share-toggle,
+  .kp-share-keepers label,
+  .kp-identity-revoke label
+) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+:where(:root[data-mobile="true"]) .kp-shared-login-users summary {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min) - 1lh) / 2));
+  touch-action: manipulation;
+}

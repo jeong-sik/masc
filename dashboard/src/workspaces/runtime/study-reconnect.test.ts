@@ -53,7 +53,7 @@ it('keeps rehearsal through a temporary read failure and removes all results on 
   const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
   const progress = () => within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' }).value
   click('답과 근거 보기')
-  click('기억났어요')
+  click('기억했습니다')
   expect(progress()).toBe(1)
   click('다시 읽기')
   await view.findByRole('alert')

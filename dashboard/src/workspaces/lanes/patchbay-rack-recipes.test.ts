@@ -623,6 +623,37 @@ describe('choosing work recipes in the rack', () => {
     expect(container.querySelector('dialog')).toBeNull()
     expect(transport.savePatch).not.toHaveBeenCalled()
   })
+
+  it('groups fan-out signals with live readiness pills and marks Switch-pair recipes in the guide wire map', async () => {
+    const transport = makeMockTransport([])
+    await mountRack(available(false), { canWrite: false, transport })
+    click('pb-recipes-open')
+    const sheet = within(await within(container).findByRole('dialog'))
+    await sheet.findByTestId('recipe-01')
+    click('recipe-01')
+
+    const map01 = sheet.getByTestId('recipe-wire-map')
+    const groups01 = Array.from(map01.querySelectorAll<HTMLElement>('.pb-recipe-wire-group'))
+    expect(groups01.map(g => g.dataset.signal)).toEqual(['submit', 'reviews'])
+
+    const submitGroup = groups01[0]!
+    expect(submitGroup.dataset.fanout).toBe('true')
+    expect(submitGroup.dataset.ready).toBe('true')
+    expect(submitGroup.querySelector('.pb-recipe-wire-pill')?.textContent).toBe('출력 1개')
+    expect(Array.from(submitGroup.querySelectorAll('.pb-recipe-wire-role b'), el => el.textContent))
+      .toEqual(['법무 검토', '재무 검토'])
+
+    const reviewsGroup = groups01[1]!
+    expect(reviewsGroup.dataset.fanout).toBeUndefined()
+    expect(reviewsGroup.dataset.ready).toBe('false')
+    expect(reviewsGroup.querySelector('.pb-recipe-wire-pill')?.textContent).toBe('출력 없음')
+    expect(sheet.queryByTestId('recipe-switch-eligible')).toBeNull()
+
+    // Switch-pair recipe (55 has both pass + reject) displays the verdict-switch badge.
+    click('recipe-55')
+    expect(sheet.getByTestId('recipe-switch-eligible').textContent).toBe('판정 분기 가능')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
 })
 
 // Check the selectable routes as graphs. Disabled or unbound input is covered by the live-rack cases.

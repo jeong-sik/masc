@@ -81,6 +81,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
   const [query, setQuery] = useState('')
   const [showAddForm, setShowAddForm] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   useShortcutSearchTarget(rootRef)
   const tableWrapRef = useRef<HTMLDivElement>(null)
   const kbdCursorRef = useRef<number | null>(null)
@@ -348,6 +349,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       ${repos.length > 0 && html`
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', marginBottom: 'var(--sp-2)' }}>
           <input
+            ref=${searchInputRef}
             type="search"
             className="ap-input"
             data-shortcut-search="true"
@@ -376,7 +378,29 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
           `}
         </div>
         ${filteredRepos.length === 0
-          ? html`<div className="rp-empty">조건에 맞는 저장소가 없습니다.</div>`
+          ? html`
+            <div
+              className="rp-empty"
+              data-testid="repos-empty-filter"
+              style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)' }}
+            >
+              <span>조건에 맞는 저장소가 없습니다.</span>
+              <button
+                type="button"
+                className="btn-ghost btn-compact"
+                data-testid="repos-filter-reset"
+                onClick=${() => {
+                  kbdCursorRef.current = null
+                  setQuery('')
+                  queueMicrotask(() => {
+                    if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+                  })
+                }}
+              >
+                검색어 지우기
+              </button>
+            </div>
+          `
           : html`
             <div ref=${tableWrapRef}>
               <${RepoTable} repos=${filteredRepos} pulls=${pullsObs} selectedId=${selectedRepo?.id ?? null} onSelect=${setSelectedRepoId} />

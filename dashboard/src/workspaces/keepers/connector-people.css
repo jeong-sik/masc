@@ -20,7 +20,7 @@
   flex: none;
   border-radius: 50%;
   font: 680 11px/1 var(--font-sans, system-ui);
-  background: color-mix(in oklch, currentColor 13%, var(--bg-1));
+  background: color-mix(in oklab, currentColor 13%, var(--bg-1));
   color: var(--info-fg);
   border: 1px solid color-mix(in oklch, currentColor 18%, transparent);
   padding: 0;
@@ -128,3 +128,8 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 button.cr-avatar:hover { outline: 2px solid var(--info-fg); outline-offset: 2px; }
 button.cr-avatar:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 img.cr-avatar { background: var(--bg-2); aspect-ratio: 1; }
+
+:where(:root[data-mobile="true"]) .cr-photo-toggle {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}

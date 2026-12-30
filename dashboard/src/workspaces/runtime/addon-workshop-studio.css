@@ -202,3 +202,19 @@
   .lw-terms > div { grid-template-columns: 4.5em minmax(0, 1fr); }
   .lw-brief-summary div { display: grid; }
 }
+
+:root[data-mobile="true"] .lw-brief .lw-ways label {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+:root[data-mobile="true"] .lw-ops button,
+:root[data-mobile="true"] .lw-action button {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+:root[data-mobile="true"] .lw-journal summary,
+:root[data-mobile="true"] .lw-decision summary {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min) - 1lh) / 2));
+  touch-action: manipulation;
+}

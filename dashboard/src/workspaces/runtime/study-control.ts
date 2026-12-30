@@ -239,7 +239,7 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
             <button type="button" className="btn-ghost" onClick=${() => {
               setUnresolved((ids) => [...ids, attempt.request.id])
               setAttempt(null)
-            }}>기록을 확인했어요 · 새 회차 준비</button>
+            }}>기록을 확인했습니다 · 새 회차 준비</button>
           `}
         `}
       </div>`}

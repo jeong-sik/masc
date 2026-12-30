@@ -279,6 +279,7 @@ function TokensBody(props: {
   readonly formatRuntimeName?: (runtimeId: string) => string
 }) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
   useShortcutSearchTarget(bodyRef)
   const [table, setTable] = useState(false)
   const [restOpen, setRestOpen] = useState(false)
@@ -346,6 +347,7 @@ function TokensBody(props: {
       ${allRuntimes.length > 0 && html`
         <div className="qo-tokens-filter" data-testid="qo-tokens-filter">
           <input
+            ref=${searchInputRef}
             type="search"
             enterKeyHint="search"
             className="ap-input qo-tokens-search"
@@ -376,7 +378,28 @@ function TokensBody(props: {
                   ${filteredRuntimes.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}
                 </div>
               `
-            : html`<p className="qo-note" data-testid="qo-tokens-empty-filter">검색 조건에 맞는 모델이 없습니다.</p>`
+            : (() => {
+                const searchOnly = normalizedQuery !== '' && !errorsOnly
+                return html`
+                  <div className="qo-tokens-filter" data-testid="qo-tokens-empty-filter">
+                    <p className="qo-note">검색 조건에 맞는 모델이 없습니다.</p>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-compact"
+                      data-testid="qo-tokens-filter-reset"
+                      onClick=${() => {
+                        setQuery('')
+                        if (!searchOnly) setErrorsOnly(false)
+                        queueMicrotask(() => {
+                          if (searchInputRef.current?.isConnected) searchInputRef.current.focus()
+                        })
+                      }}
+                    >
+                      ${searchOnly ? '검색어 지우기' : '필터 초기화'}
+                    </button>
+                  </div>
+                `
+              })()
           : html`
               <div className="qo-ranks" role="list" aria-label="모델별 입력">
                 ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}

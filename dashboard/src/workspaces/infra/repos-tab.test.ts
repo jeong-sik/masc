@@ -813,6 +813,41 @@ describe('settings: Git repositories', () => {
     expect(rowButtons()[0]?.getAttribute('data-kbd-cursor')).toBe('true')
     searchInput.blur()
   })
+
+  it('recovers from 0-match repo search via 1-click 검색어 지우기 CTA and restores focus', async () => {
+    stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([repoRow('alpha'), repoRow('beta'), repoRow('gamma')]))
+      : undefined))
+    mount()
+    await settled()
+
+    const searchInput = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"][aria-label="저장소 검색"]')!
+    const rowButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.rp-repos tbody tr .rp-repo-btn'))
+
+    act(() => {
+      searchInput.value = 'zzz-no-repo'
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await vi.waitFor(() => {
+      expect(rowButtons()).toHaveLength(0)
+      expect(container.querySelector('[data-testid="repos-empty-filter"]')?.textContent).toContain('조건에 맞는 저장소가 없습니다.')
+    })
+
+    const resetBtn = container.querySelector<HTMLButtonElement>('[data-testid="repos-filter-reset"]')!
+    expect(resetBtn).not.toBeNull()
+    expect(resetBtn.textContent?.trim()).toBe('검색어 지우기')
+
+    resetBtn.focus()
+    act(() => {
+      resetBtn.click()
+    })
+    await vi.waitFor(() => {
+      expect(searchInput.value).toBe('')
+      expect(rowButtons().map(b => b.textContent?.trim())).toEqual(['alpha', 'beta', 'gamma'])
+      expect(container.querySelector('[data-testid="repos-empty-filter"]')).toBeNull()
+      expect(document.activeElement).toBe(searchInput)
+    })
+  })
 })
 
 describe('RepoTable when its status column folds', () => {

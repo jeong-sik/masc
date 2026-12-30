@@ -23,7 +23,7 @@
 .ck-fields dd { display: flex; gap: var(--sp-1); flex-wrap: wrap; align-items: center; margin: 0; min-width: 0; }
 .ck-fields [data-tone] {
   --tone: var(--fg-2);
-  background: color-mix(in oklch, var(--tone) 14%, var(--bg-1));
+  background: color-mix(in oklab, var(--tone) 14%, var(--bg-1));
   border-radius: var(--radius-sm);
   padding: var(--sp-0) var(--sp-2);
 }

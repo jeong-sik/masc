@@ -93,7 +93,7 @@ describe('the same push in two dashboard languages', () => {
     expect(pushNoticePlan(question, 'en')).toMatchObject({ title: 'Keeper question · 나래', options: { body, lang: 'en' } })
     expect(pushNoticePlan(message('addon_asks', { count: 1 }), 'en')).toMatchObject({ title, options: { body: '1 new question' } })
     expect(pushNoticePlan(message('addon_asks', { count: 2 }), 'en').options.body).toBe('2 new questions')
-    expect(pushNoticePlan(message('addon_asks', { count: 2 }), 'ko').options.body).toBe('질문 2개가 도착했어요.')
+    expect(pushNoticePlan(message('addon_asks', { count: 2 }), 'ko').options.body).toBe('질문 2개가 도착했습니다.')
     expect(pushNoticePlan(message('planning', undefined), 'ko')).toMatchObject({ title: 'Goal 완료 확인 요청', options: { body } })
   })
 

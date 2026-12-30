@@ -350,6 +350,7 @@ describe('Patchbay course', () => {
     fireEvent.click(wire0)
     expect(box0.checked).toBe(true)
     expect(wire0.getAttribute('aria-pressed')).toBe('true')
+    expect(wire0.getAttribute('aria-label')).not.toContain('선택함')
     fireEvent.click(box1)
     expect(wire1.getAttribute('aria-pressed')).toBe('true')
 

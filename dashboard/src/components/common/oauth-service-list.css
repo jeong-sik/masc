@@ -66,6 +66,11 @@
 }
 
 /* A phone lists the services with none shown beside them. */
+:where(:root[data-mobile="true"]) .ap-service-item {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
 :where(:root[data-mobile="true"]) .ap-service-split[data-pane="master"] .ap-service-item[aria-current="true"] {
   background: transparent;
 }

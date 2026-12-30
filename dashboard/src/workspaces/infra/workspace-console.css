@@ -54,3 +54,20 @@
 .fc-direct { display: grid; gap: var(--sp-1); margin-block: var(--sp-3); }
 .fc-direct ul { margin: 0; padding: 0; }
 .fc-direct .sbx-pill { margin-inline-start: var(--sp-2); }
+
+:where(:root[data-mobile="true"]) .fc-resources summary {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min) - 1lh) / 2));
+  touch-action: manipulation;
+}
+:where(:root[data-mobile="true"]) .fc-evidence-log > summary {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(var(--sp-2), calc((var(--mobile-touch-target-min) - 1lh) / 2));
+  touch-action: manipulation;
+}
+:where(:root[data-mobile="true"]) :is(.fc-console, .fc-note) > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}

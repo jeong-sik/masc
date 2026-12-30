@@ -136,3 +136,8 @@
 .ct-breakdown button:is(:hover,:focus-visible)::after { border-block-width: 2px; }
 .ct-breakdown button:hover { color: var(--info-fg); text-decoration: underline; text-underline-offset: 3px; }
 .ct-breakdown button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+:where(:root[data-mobile="true"]) .ct-breakdown button {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}

@@ -1,7 +1,6 @@
 import { graphql } from 'relay-runtime'
 import type { WorldBoardQuery } from '../../../__generated__/WorldBoardQuery.graphql'
 import { fetchRelaySnapshot } from '../../../core/relay-environment'
-import { unreadBoardNote } from '../../../lib/board-sources'
 import { ok } from '../../../lib/result'
 
 // A bounded public square. Do not use the operator's right to see a directed
@@ -46,11 +45,7 @@ export function square(posts: Posts) {
       reply: reply ? { author: reply.author, text: reply.content } : null,
     }]
   })
-  const note = [
-    unreadBoardNote(posts.unreadableSources),
-    posts.pageInfo.hasNextPage && '최근 공개·내부 글 일부만 표시합니다. 이전 글은 Board에서 확인하세요.',
-  ].filter(Boolean).join(' ') || null
-  return { posts: visible, note }
+  return { posts: visible, unreadableSources: posts.unreadableSources, hasNextPage: posts.pageInfo.hasNextPage }
 }
 
 export type Square = ReturnType<typeof square>

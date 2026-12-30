@@ -61,16 +61,20 @@ export function evidence(scene: Scene, pick: Selection | null): RecordView[] {
   return PLACES_IN_ORDER.flatMap(place => scene[place].records)
 }
 
-/** A missing read is different from a read of an empty place. */
-export function incomplete(scene: Scene, place: Place | undefined) {
-  return PLACES_IN_ORDER.filter(kind => {
+/** Capture the scope of this question alongside its evidence. A later
+ * refresh of the map cannot change the scope of an earlier report. */
+function omissions(scene: Scene, place: Place | undefined) {
+  return PLACES_IN_ORDER.flatMap(kind => {
     if (place && kind !== place) {
       const relevant = (place === 'turn' && (kind === 'task' || kind === 'goal'))
         || (place === 'task' && (kind === 'goal' || kind === 'turn'))
         || (place === 'goal' && kind === 'task')
-      if (!relevant) return false
+      if (!relevant) return []
     }
-    return scene[kind].state !== 'ready' || scene[kind].partial
+    const district = scene[kind]
+    const readGap = district.state !== 'ready' || !!district.readGap
+    const outsideView = !!district.outsideView
+    return readGap || outsideView ? [{ kind, readGap, outsideView }] : []
   })
 }
 
@@ -111,7 +115,8 @@ export function sameScene(previous: Scene, scene: Scene) {
     const before = previous[place]
     const now = scene[place]
     if (before === now) return true
-    if (before.state !== now.state || before.partial !== now.partial || before.records.length !== now.records.length) return false
+    if (before.state !== now.state || before.readGap !== now.readGap || before.outsideView !== now.outsideView
+      || before.records.length !== now.records.length) return false
     const rows = index(now)
     // Opening a tool warrants another edition, even though a question or
     // dated report about this same turn can stay on screen.
@@ -210,7 +215,7 @@ const taskStatus: Record<TaskStatus, string> = {
 export function materials(scene: Scene, pick: Selection | null) {
   const focus = pick?.collection ? null : pick
   return {
-    rows: evidence(scene, pick), focus, gaps: incomplete(scene, pick?.place),
+    rows: evidence(scene, pick), focus, gaps: omissions(scene, pick?.place),
     memoryPeriod: focus ? undefined : scene.memory.memoryPeriod,
   }
 }
@@ -219,8 +224,10 @@ export function narrate({ rows, focus, gaps, memoryPeriod }: ReturnType<typeof m
   theme: string, mode: Mode, question: string | null, signal: AbortSignal,
   report: (progress: ObservationProgress) => void) {
   const numbers = new Map(rows.map((row, i) => [row.key, i + 1]))
+  const outside = gaps.flatMap(gap => gap.outsideView ? [{ kind: gap.kind, read_gap: gap.readGap }] : [])
   return postObservation({
-    mode, theme, question, focus: focus ? 1 : null, incomplete: gaps,
+    mode, theme, question, focus: focus ? 1 : null, incomplete: gaps.map(gap => gap.kind),
+    ...(outside.length > 0 && { outside_view: outside }),
     memory_range: memoryPeriod && { ...memoryPeriod.bounds, missing_evidence: memoryPeriod.missing },
     ...(focus?.compareTo && { compare_to: 2 }),
     evidence: rows.map(row => row.place === 'memory' ? { kind: row.place, ...row.address } : ({

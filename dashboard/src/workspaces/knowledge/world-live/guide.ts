@@ -39,14 +39,17 @@ interface Edition {
   readonly question: string | null
   readonly started: number
   readonly count: number
-  readonly gaps: readonly Place[]
+  readonly gaps: ReturnType<typeof materials>['gaps']
   readonly memoryPeriod: Scene['memory']['memoryPeriod']
 }
 
-function Scope({ gaps }: { gaps: readonly Place[] }) {
-  return gaps.length === 0 ? null : html`<small className="wl-warning">
-    일부 기록을 확인하지 못했습니다 · ${gaps.map(place => PLACES[place]).join(', ')}
-  </small>`
+function Scope({ gaps }: Pick<Edition, 'gaps'>) {
+  const limited = gaps.filter(gap => gap.outsideView).map(gap => PLACES[gap.kind])
+  const unread = gaps.filter(gap => gap.readGap).map(gap => PLACES[gap.kind])
+  return html`
+    ${limited.length > 0 && html`<small>현재 목록 밖의 기록은 해설에 포함하지 않습니다 · ${limited.join(', ')}</small>`}
+    ${unread.length > 0 && html`<small className="wl-warning">일부 기록을 확인하지 못했습니다 · ${unread.join(', ')}</small>`}
+  `
 }
 
 // The catalog can contain every Task in the workspace. Build its preview

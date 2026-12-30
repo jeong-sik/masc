@@ -16,7 +16,9 @@ operator_surface: primary
 
 kind는 종류, state는 기록의 상태, ref는 공개 식별자, actor는 작성자 또는 담당자,
 at은 관측한 시각(Unix 밀리초), next는 턴 시작 당시 Task 또는 Task의 Goal 번호입니다.
-counts는 이번 장면에 들어온 종류별 상태 건수이며, incomplete는 일부를 읽지 못한 종류입니다.
+counts는 이번 장면에 들어온 종류별 상태 건수이며, incomplete는 빠진 기록이 있는 종류입니다.
+outside_view에는 현재 목록 밖에도 기록이 있는 종류가 나옵니다. read_gap이 참이면
+읽지 못한 자료도 있습니다. 목록 밖에 있는 기록의 내용은 추정하지 마세요.
 Board는 최근 목록입니다. memory의 scope가 change이면 기간 내 변경이고, current이면
 기간과 상관없이 지금 공유 중인 기억입니다. supporters는 기억을 제안한 Keeper들입니다.
 memory_range의 from_unix와 to_unix는 조회 구간입니다(Unix 초). first_change_ms와

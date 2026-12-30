@@ -44,7 +44,7 @@ export function report(district: District, place: Place) {
     case 'ready': {
       if (place === 'candle') return district.records[0]?.title ?? '원장 없음'
       const unit = place === 'turn' ? '명' : '건'
-      return `${district.note ? '확인 ' : ''}${district.records.length}${unit}`
+      return `${district.readGap ? '확인 ' : ''}${district.records.length}${unit}${district.outsideView ? '+' : ''}`
     }
   }
 }

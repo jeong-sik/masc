@@ -171,6 +171,10 @@
 }
 .wl-digest, .wl-queue { list-style: none; padding: 0; margin-bottom: var(--sp-2); }
 .wl-digest li, .wl-queue li { border-top: var(--wl-rule); }
+.wl-reading .wl-board-more {
+  display: inline-flex; align-items: center; padding-block: var(--sp-2);
+  color: var(--fg-1); font-size: var(--fs-13); text-decoration: underline; text-underline-offset: .2em;
+}
 .wl-reading :is(.wl-queue,.wl-digest) button {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-3); align-items: baseline; font: inherit; width: 100%; background: transparent;
@@ -362,6 +366,7 @@
 
 :where(:root[data-mobile="true"]) {
   .wl-world :is(button, select, input:not([type="checkbox"]), summary),
+  .wl-reading .wl-board-more,
   .wl-guide .wl-imagine {
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;

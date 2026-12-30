@@ -20,8 +20,9 @@ let row ?next ?(text = "기록") kind state title =
 ;;
 
 let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?period
-      ?missing ?(incomplete = []) rows =
+      ?missing ?(incomplete = []) ?outside_view rows =
   let comparison = match compare_to with None -> [] | Some n -> [ "compare_to", `Int n ] in
+  let limits = match outside_view with None -> [] | Some rows -> [ "outside_view", `List rows ] in
   let range = match period with
     | None -> []
     | Some (lo, hi) ->
@@ -32,7 +33,7 @@ let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?
     (`Assoc
        ([ "mode", `String mode; "theme", `String "사관"; "question", question; "focus", focus
         ; "evidence", `List rows; "incomplete", `List (List.map (fun k -> `String k) incomplete)
-        ] @ comparison @ range))
+        ] @ comparison @ range @ limits))
 ;;
 
 let sent call =
@@ -415,8 +416,15 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
        unchosen details take the scene beyond 64 KiB and never leave the host. *)
     let quiet = List.init 100 (fun i ->
       row ~text:(String.make 700 'p') "goal" "completed" (Printf.sprintf "goal-%d" i)) in
+    let limit kind gap = `Assoc [ "kind", `String kind; "read_gap", gap ] in
+    let older = limit "board" (`Bool true) and ended = limit "task" (`Bool false) in
+    List.iter (fun outside_view ->
+      ignore (request 400 (scene ~incomplete:[ "board"; "memory" ] ~outside_view [ board ]) []))
+      [ [ ended ]; [ limit "memory" (`Bool false) ]; [ limit "board" (`String "false") ]
+      ; [ older; limit "board" (`Bool false) ] ];
     let whole =
-      scene ~question:(`String "바다 팀은 무슨 일을 해?") ~incomplete:[ "board" ]
+      scene ~question:(`String "바다 팀은 무슨 일을 해?") ~incomplete:[ "board"; "task" ]
+        ~outside_view:[ older; ended ]
         (quiet @ [ row ~next:102 "turn" "tool" "tide"; row ~next:103 "task" "in_progress" "등불"
                  ; row "goal" "executing" "야간 운항" ])
     in
@@ -435,7 +443,13 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
        check string "review sees what the model wrote" "항구" (field "draft" judge);
        check string "state is independent of commentary" "executing" (field "state" (List.hd (entries "evidence" judge)));
        List.iter (fun input ->
-         check (list string) "source gaps" [ "board" ] (Json.filter_string (entries "incomplete" input));
+         check (list string) "source gaps" [ "board"; "task" ] (Json.filter_string (entries "incomplete" input));
+         let read_gap kind =
+           entries "outside_view" input |> List.find (fun row -> field "kind" row = kind)
+           |> Json.member "read_gap" |> Json.to_bool
+         in
+         check bool "older Board posts as well as an unreadable source" true (read_gap "board");
+         check bool "a current Task window with no read error" false (read_gap "task");
          let goals = List.filter (fun r -> field "kind" r = "goal") (entries "counts" input) in
          let count state = List.find (fun r -> field "state" r = state) goals |> Json.member "count" |> Json.to_int in
          check int "completed in the whole read" 100 (count "completed");

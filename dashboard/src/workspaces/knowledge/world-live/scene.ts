@@ -1,4 +1,5 @@
 import type { Observed } from '../../../core/resource-cache'
+import { unreadBoardNote } from '../../../lib/board-sources'
 import { TASK_STATUS_COPY } from '../../../lib/copy'
 import { formatTimestampKo, readInstantMs } from '../../../lib/format-time'
 import { entityPath, keeperPath, ROUTE } from '../../../routes/paths'
@@ -97,7 +98,9 @@ export interface District {
   readonly records: readonly RecordView[]
   readonly note: string | null
   readonly state: 'loading' | 'unavailable' | 'ready' | 'stale'
-  readonly partial?: boolean
+  /** Both can be true. A successful page read is not an exhaustive one. */
+  readonly readGap?: boolean
+  readonly outsideView?: boolean
   readonly observedKeepers?: ReadonlySet<string>
   /** A dated work observation can stay on screen. Only records from the
    * current read can open a destination or become new evidence. */
@@ -114,8 +117,9 @@ export function readingScene(scene: Scene): Scene {
   return { ...scene, turn: display(scene.turn), task: display(scene.task), goal: display(scene.goal) }
 }
 
-export const ready = (records: readonly RecordView[], note: string | null = null, partial = false): District =>
-  ({ records, note, state: 'ready', partial })
+export const ready = (records: readonly RecordView[], note: string | null = null,
+  { readGap = false, outsideView = false }: Pick<District, 'readGap' | 'outsideView'> = {}): District =>
+  ({ records, note, state: 'ready', readGap, outsideView })
 export function unread(state: Exclude<District['state'], 'ready'>): District {
   return { records: [], note: null, state }
 }
@@ -166,7 +170,7 @@ export function keepers({ turns, previews }: RunningTurnsRead): District {
       })
     }
     return {
-      ...ready(records.sort(recent), missing ? `Keeper ${missing}명의 활동은 확인하지 못했습니다.` : null, missing > 0),
+      ...ready(records.sort(recent), missing ? `Keeper ${missing}명의 활동은 확인하지 못했습니다.` : null, { readGap: missing > 0 }),
       observedKeepers,
     }
   })
@@ -184,7 +188,11 @@ export function tasks(obs: Observed<ExecutionTasks>): District {
       href: `#${entityPath(ROUTE.workTasks, task.id)}`,
       ...(task.goalId && { next: `goal:${task.goalId}`, detail: `Goal · ${task.goalId}` }),
     }))
-    return ready(records.sort(recent), data.omitted ? `목록에 없는 Task ${data.omitted}건이 있습니다.` : null, data.omitted > 0)
+    const note = [
+      data.omitted > 0 && `현재 목록에 포함되지 않은 Task가 ${data.omitted}건 있습니다.`,
+      data.unreadable > 0 && `응답에서 읽지 못한 Task가 ${data.unreadable}건 있습니다.`,
+    ].filter(Boolean).join(' ') || null
+    return ready(records.sort(recent), note, { readGap: data.unreadable > 0, outsideView: data.omitted > 0 })
   })
 }
 
@@ -198,14 +206,16 @@ export function goals(obs: Observed<PlanningTasks>): District {
 }
 
 export function board(obs: Observed<Square>): District {
-  return district(obs, ({ posts, note }) => ready(posts.map((post): RecordView => ({
+  return district(obs, ({ posts, unreadableSources, hasNextPage }) => ready(posts.map((post): RecordView => ({
     key: `board:${post.id}`, place: 'board', title: post.title,
     state: post.visibility, actor: post.author,
     version: JSON.stringify([post.title, post.author, post.updated, post.replies, post.reply]),
     line: `${post.author} · 댓글 ${post.replies}개`,
     detail: post.reply && `${post.reply.author}의 댓글 · ${post.reply.text}`,
     at: post.updated * 1000, href: `#${entityPath(ROUTE.knowledgeBoard, post.id)}`,
-  })).sort(recent), note, note !== null))
+  })).sort(recent), unreadBoardNote(unreadableSources), {
+    readGap: unreadableSources.length > 0, outsideView: hasNextPage,
+  }))
 }
 
 export function candle(obs: Observed<PulseCandleDigest>, opening: string | null): District {
@@ -271,11 +281,13 @@ export function archive(history: WorldMemoryHistory, sequence?: number): Distric
     first, last, missing: missingEvidence,
   }
   const notes = []
-  if (!memoryPeriod && sequence === undefined) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')
+  const missingPeriod = !memoryPeriod && sequence === undefined
+  if (missingPeriod) notes.push('변경 기록의 조회 기간을 확인할 수 없습니다.')
   if (missingEvidence) notes.push(sequence === undefined
     ? `이 기간에 근거가 남지 않은 변경 ${missingEvidence}건이 있습니다.` : '이 기록의 원문 근거를 더 이상 확인할 수 없습니다.')
   if (gaps) notes.push(`관계 ${gaps}건은 기록 당시의 두 문장을 확인할 수 없습니다.`)
-  return { ...ready(events.map(change), notes.join(' ') || null, notes.length > 0), memoryPeriod }
+  const readGap = missingPeriod || missingEvidence > 0 || gaps > 0
+  return { ...ready(events.map(change), notes.join(' ') || null, { readGap }), memoryPeriod }
 }
 
 /** Follow only the explicit turn → Task → Goal references. No title or author matching. */

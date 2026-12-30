@@ -13,7 +13,7 @@ export interface Draft {
     readonly records: readonly RecordView[]
     readonly range?: TimeWindow | 'current'
     readonly period?: Period
-    readonly partial?: boolean
+    readonly readGap?: boolean
   } | null
 }
 
@@ -24,7 +24,7 @@ export function memoryRange(scene: Scene): TimeWindow | 'current' {
 /** A collection is exactly the read the author saw, not a moving time window. */
 export function bind(scene: Scene, pick: Selection | null, rows: readonly RecordView[]): Draft['target'] {
   if (pick?.collection) return {
-    pick, records: rows, range: memoryRange(scene), period: scene.memory.memoryPeriod, partial: scene.memory.partial,
+    pick, records: rows, range: memoryRange(scene), period: scene.memory.memoryPeriod, readGap: scene.memory.readGap,
   }
   if (!pick || !rows[0]) return null
   return { pick: { ...pick, key: rows[0].key }, records: pick.compareTo ? rows : [rows[0]] }
@@ -51,7 +51,7 @@ function changed(scene: Scene, target: NonNullable<Draft['target']>, rows: reado
     return target.records.some((record, i) => !rows[i] || !sameRecord(record, rows[i]))
   }
   if (target.range !== memoryRange(scene) || !samePeriod(target.period, scene.memory.memoryPeriod)
-    || target.partial !== scene.memory.partial || target.records.length !== rows.length) return true
+    || target.readGap !== scene.memory.readGap || target.records.length !== rows.length) return true
   const current = new Map(rows.map(row => [row.key, row]))
   return target.records.some(record => {
     const latest = current.get(record.key)

@@ -73,6 +73,11 @@ async function query(url, init) {
     // The built app sends document IDs. Execute the same Relay documents
     // and variables against the schema used by the Board interaction tests.
     const board = fakeBoard([boardSearch.match, boardSearch.other])
+    if (request.op === worldBoard.params.name) {
+      board.posts.push(...Array.from({ length: 12 }, (_, i) => fakePost('log-' + i, {
+        title: '항구 관측 일지 ' + (i + 1), createdAtIso: '2026-12-22T05:00:00Z',
+      })))
+    }
     board.credits.set(boardSearch.match.author, boardSearch.credits.post)
     board.credits.set(boardSearch.match.comments[0].author, boardSearch.credits.comment)
     if (request.op === boardPost.params.name && request.vars?.postId === boardSearch.other.postId) {

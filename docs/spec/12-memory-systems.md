@@ -867,6 +867,14 @@ the removal. If another writer changed the ledger, the Curator rejects the
 pending transition under the writer lock and aborts its log batch. A final
 log append that fails after the ledger save can still leave the two apart.
 
+A `claim_shrank` change counts supporting facts, not distinct Keepers.
+For each Keeper losing evidence it records `vanished_keepers` when no
+support remains and `reduced_keepers` when another fact still supports
+the claim. A transfer to a revision of the same claim is a separate
+`claim_support_moved` change. A reader must have access to both groups
+to see the change. A record without the split identifies the affected
+Keepers but cannot establish who lost their last fact.
+
 The operator's `current_progress` follows one pass. Its `subjects` count
 comes from that read's operator-visible facts awaiting classification,
 including those waiting for a tick or set aside. A new wake does not

@@ -2366,7 +2366,8 @@ let test_startup_recovery_and_partial_member_survival () =
            `OK, F.openai_response (classification_response ~shared_claim:true body)))
     in
     publish_lane base_path [ server.base_url ];
-    commit_facts ~base_path ~keeper_id:"writer" [ "Build uses dune" ];
+    let extra = "Dune builds the workspace" in
+    commit_facts ~base_path ~keeper_id:"writer" [ "Build uses dune"; extra ];
     commit_facts ~base_path ~keeper_id:"reviewer" [ "Build uses dune" ];
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       let log_report =
@@ -2381,8 +2382,8 @@ let test_startup_recovery_and_partial_member_survival () =
       let ledger = get (Ledger.load ~base_path) in
       check int "two keepers consolidated into 1 claim" 1 (List.length (Ledger.claims ledger));
       let claim_id = fst (List.hd (Ledger.claims ledger)) in
-      check (option int) "claim has 2 supporting keepers" (Some 2)
-        (Option.map (fun (p : Ledger.claim_provenance) -> p.support_count)
+      check (option (pair int (list string))) "three facts from two Keepers" (Some (3, ["reviewer"; "writer"]))
+        (Option.map (fun (p : Ledger.claim_provenance) -> p.support_count, p.supporting_keepers)
            (Ledger.claim_provenance ledger ~claim_id));
       let logged = List.map (fun (entry : Log_store.change_entry) ->
         let open Yojson.Safe.Util in
@@ -2391,24 +2392,52 @@ let test_startup_recovery_and_partial_member_survival () =
           (Ledger.disposition ledger source = Some (Ledger.Claim_member claim_id));
         check string "the event points to the same claim" ("claim:" ^ claim_id) entry.fact_id;
         check string "the payload has the persisted ID" claim_id (member "claim_id" entry.payload |> to_string);
-        check string "both assignments carry the stage after joining"
+        check string "all assignments carry the stage after joining"
           (Ledger.corroboration_stage_to_string Ledger.Consolidated)
           (member "stage" entry.payload |> to_string);
         member "kind" entry.payload |> to_string) log_report.committed_changes in
-      check (list string) "the creator and the join share the final group"
-        ["claim_created"; "claim_joined"] logged;
-      (* Drop reviewer's fact -> partial member survival *)
-      let checkpoint =
-        match Curator.For_testing.await_idle ~base_path () with
-        | Curator.For_testing.Owner_idle c -> c
-        | Owner_stopped | Owner_missing -> fail "curator should be idle"
+      check (list string) "the creator and the joins share the final group"
+        ["claim_created"; "claim_joined"; "claim_joined"] logged;
+      let losses () =
+        let report = Log_store.recover_file ~path:log_path |> Result.map_error Log_store.error_to_string |> get in
+        List.filter (fun (entry : Log_store.change_entry) ->
+          member "kind" entry.payload = `String "claim_shrank") report.committed_changes
       in
-      retract_fixture ~base_path ~config ~keeper_id:"reviewer" "Build uses dune";
-      ignore (Curator.request ~base_path);
-      (match Curator.For_testing.await_idle ~after:checkpoint ~base_path () with
-       | Curator.For_testing.Owner_idle _ -> ()
-       | Owner_stopped | Owner_missing -> fail "curator should finish reconciliation");
+      let check_loss (entry : Log_store.change_entry) ~remaining ~gone ~reduced ~stage =
+        let names key = member key entry.payload |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string in
+        check string "the loss names the saved claim" ("claim:" ^ claim_id) entry.fact_id;
+        check int "remaining facts" remaining (member "support_count" entry.payload |> Yojson.Safe.Util.to_int);
+        check (list string) "only Keepers without any remaining support" gone (names "vanished_keepers");
+        check (list string) "a lost fact with another still present" reduced (names "reduced_keepers");
+        check string "the log uses the surviving group's stage" (Ledger.corroboration_stage_to_string stage)
+          (member "stage" entry.payload |> Yojson.Safe.Util.to_string);
+        (* This event must protect its own subjects even if no earlier
+           assignment in the report names them. *)
+        let visible reads_keeper =
+          let isolated = { log_report with committed_changes = [entry]; last_committed_seq = entry.seq } in
+          let shown = Log_store.for_reader ~reads_keeper isolated |> Result.map_error Log_store.error_to_string |> get in
+          shown.last_committed_seq
+        in
+        check int "all affected Keepers are readable" entry.seq (visible (Fun.const true));
+        List.iter (fun hidden ->
+          check int "either kind of loss is withheld with its Keeper" 0
+            (visible (fun name -> not (String.equal name hidden)))) (gone @ reduced)
+      in
+      let retract keeper_id claim =
+        after_pass ~clock base_path (fun () ->
+          retract_fixture ~base_path ~config ~keeper_id claim;
+          ignore (Curator.request ~base_path))
+      in
+      retract "writer" extra;
+      (match losses () with
+       | [partial] -> check_loss partial ~remaining:2 ~gone:[] ~reduced:["writer"] ~stage:Ledger.Consolidated
+       | _ -> fail "expected a single reduction");
+      (* The reviewer now loses its last supporting fact. *)
+      retract "reviewer" "Build uses dune";
       let ledger_after = get (Ledger.load ~base_path) in
+      (match losses () with
+       | [_; departed] -> check_loss departed ~remaining:1 ~gone:["reviewer"] ~reduced:[] ~stage:Ledger.Observed
+       | _ -> fail "expected a partial reduction and then a departure");
       check int "shared claim survives with 1 remaining keeper" 1
         (List.length (Ledger.claims ledger_after));
       check (option int) "support_count shrinks to 1" (Some 1)

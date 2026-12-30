@@ -180,6 +180,10 @@ type provenance_change =
   ; prior_stage : corroboration_stage
   ; prior_support_count : int
   ; vanished_keepers : string list
+        (** Lost their last supporting fact. *)
+  ; reduced_keepers : string list
+        (** Lost a fact but still support this claim. Transferred evidence
+            alone belongs to neither list. *)
   }
 
 val claim_provenance : t -> claim_id:string -> claim_provenance option

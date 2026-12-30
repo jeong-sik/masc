@@ -219,6 +219,11 @@ type t =
   ; updated_at : float
   }
 
+val counter_checkpoint : t -> Agent_core_sha256.t option
+(** Identifies the exact settled client turn and release history. A
+    transient release can restore an older turn id after sending input.
+    Comparing two checkpoints requires no timestamp ordering. *)
+
 type context_admission_error = Context_frontier_missing | Canonical_context_changed
 
 type claim_plan =

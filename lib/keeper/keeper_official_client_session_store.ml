@@ -811,6 +811,20 @@ let context_frontier_of_yojson json =
      | _ -> Error "invalid context frontier fields")
   | _ -> Error "invalid context frontier"
 
+(* Use the turn the vendor acknowledged. A release can restore that
+   identity after an interruption, so the exact release receipt belongs
+   to the comparison as well. No comparison of counts or elapsed times
+   can establish that two settlements are the same. *)
+let counter_checkpoint (binding : t) =
+  match binding.phase with
+  | Settled turn ->
+    Some (Agent_core_sha256.digest_string
+      (Yojson.Safe.to_string
+         (`List [ settlement_to_yojson turn
+                ; transient_release_record_opt_to_yojson binding.last_transient_release ])))
+  | Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ -> None
+;;
+
 let to_yojson binding =
   `Assoc
     [ ( "client_kind"

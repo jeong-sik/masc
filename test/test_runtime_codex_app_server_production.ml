@@ -927,6 +927,9 @@ let test_production_keeper_reports_codex_token_usage () =
    that the request-context branch keeps the newest request's counts and
    its output rather than the running total. *)
 let test_production_keeper_records_newest_codex_request_context () =
+  let replayed_usage =
+    {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":7800,"cachedInputTokens":7000,"cacheWriteInputTokens":0,"outputTokens":620,"reasoningOutputTokens":270,"totalTokens":8420},"last":{"inputTokens":800,"cachedInputTokens":600,"cacheWriteInputTokens":0,"outputTokens":40,"reasoningOutputTokens":10,"totalTokens":840},"modelContextWindow":272000}}}|}
+  in
   let base_path = temp_workspace "masc-codex-production-two-requests-" in
   Fun.protect
     ~finally:(fun () -> cleanup_tree base_path)
@@ -936,8 +939,10 @@ let test_production_keeper_records_newest_codex_request_context () =
          ; account_chatgpt
          ; thread_result
          ; turn_result
-         ; token_usage_updated
+         ; replayed_usage
          ; item_completed
+         ; replayed_usage
+         ; token_usage_updated
          ; second_token_usage_updated
          ; turn_completed
          ]
@@ -958,15 +963,20 @@ let test_production_keeper_records_newest_codex_request_context () =
                | Some { Runtime_observation.request_context = Some context; opening_request; _ } ->
                  (match opening_request with
                   | Some (Runtime_observation.Counter_request
-                      {first = {request; at_input; at_read}; next_distinct}) ->
-                    check int "opening request retained after a second response" 1200 request.input_tokens;
-                    check (option int) "opening read" (Some 1000)
+                      {first = {request; at_input; at_read; _}; next_distinct; conversation_id; response_id;
+                       previous_checkpoint}) ->
+                    check bool "a first turn has no earlier settlement" true
+                      (Option.is_none previous_checkpoint);
+                    check (pair string string) "the opening names the conversation and response"
+                      ("thread-1", "turn-1") (conversation_id, response_id);
+                    check int "first candidate stays available for cursor comparison" 800 request.input_tokens;
+                    check (option int) "repeated candidate read" (Some 600)
                       (Option.bind request.cache (fun cache -> cache.cache_read_input_tokens));
                     check (pair int int) "the opening carries its own simultaneous counter"
-                      (9000, 8000) (at_input, at_read);
+                      (7800, 7000) (at_input, at_read);
                     let next = Option.get next_distinct in
-                    check (triple int int int) "second measurement stays paired with its own total"
-                      (2000, 11000, 9500) (next.request.input_tokens, next.at_input, next.at_read)
+                    check (triple int int int) "model output cannot make a repeated counter a new request"
+                      (1200, 9000, 8000) (next.request.input_tokens, next.at_input, next.at_read)
                   | Some (Client_request _) | None -> fail "missing initial thread report");
                  check int "second request input, not the first or the thread total"
                    2000 context.input_tokens;

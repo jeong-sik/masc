@@ -122,7 +122,9 @@ let item_content host t (content : Notification.content) =
    adds nothing to a spend resolved from it. That count is reported
    here, where it is read, so a turn that later fails still leaves what
    it spent. [usage] folds the turn's frames: the newest [last]
-   for the turn result's context occupancy, [total] for its spend. *)
+   for the turn result's context occupancy, [total] for its spend. Message
+   and reasoning output may occur before or after the same repeated
+   count. Neither identifies a request or certifies a settlement. *)
 let usage host (turn : Notification.turn) t (frame : Runtime_codex_token_usage.t) =
   host.emit
     (Runtime_codex_turn.Usage_reported

@@ -284,7 +284,7 @@ const INDEX = '/api/v1/keepers/albini/prompt-captures?limit=60'
 const RECORDS = '/api/v1/keepers/albini/turn-records?limit=60'
 const resolvedTurn = {
   state: 'measured', scope: 'conversation_delta', position: 'fresh', runtime_id: 'runtime-a',
-  input_tokens: 668_816, cache_read_input_tokens: 547_559, cache_creation_input_tokens: 0,
+  turn_boundary: 'aligned', input_tokens: 668_816, cache_read_input_tokens: 547_559, cache_creation_input_tokens: 0,
   first_request: { input_tokens: 128_277, cache_read_input_tokens: 18_176, cache_creation_input_tokens: 0 },
 }
 
@@ -401,6 +401,8 @@ describe('Keeper → Prompt Time-Machine', () => {
     complete(jsonResponse(capture7({
       client_cache: {
         state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
+        position: 'resumed', turn_boundary: 'aligned',
+        first_request: { input_tokens: 172_764, cache_read_input_tokens: 158_783 },
         input_tokens: 3_077_585, cache_read_input_tokens: 3_049_233,
       },
     })))
@@ -787,6 +789,7 @@ describe('Keeper → Prompt Time-Machine', () => {
       index: () => jsonResponse({ ...page, entries: page.entries.map(entry => ({
         ...entry, client_cache: {
           state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a', position,
+          ...(position === 'resumed' ? { codex_resume: { system_refresh: 'full', blocks: [] } } : {}),
           input_tokens: entry.absolute_turn === 7 ? 0 : 100,
           cache_read_input_tokens: entry.absolute_turn === 7 ? 0 : 20,
         },
@@ -797,9 +800,50 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(container.querySelector('[role="meter"]')).toBeNull()
     expect(container.querySelector('[role="progressbar"]')).toBeNull()
     expect(container.querySelector('[data-turn-ref="trace-one#7"] [data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    expect(Boolean(container.querySelector('[data-codex-resume="full"]'))).toBe(position === 'resumed')
     click('[data-turn-ref="trace-one#6"]')
     await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('20'))
     expect(container.querySelector('[data-request="last"]')).toBeNull()
+  })
+
+  it.each([
+    { turn_boundary: 'discontinuous', first_request: null },
+    { turn_boundary: 'unverified', first_request: null },
+    { turn_boundary: undefined, first_request: { input_tokens: 20_000, cache_read_input_tokens: 10_000 } },
+    { turn_boundary: 'aligned', first_request: null },
+  ])('keeps session spend and delivery without a turn badge for $turn_boundary', async evidence => {
+    const page = indexTwoTurns()
+    const turns = measuredTurns()
+    const record = turns.entries[0]!.record
+    record.input_tokens = 251_771
+    record.cache_read_input_tokens = 218_140
+    const session = {
+      state: 'measured', scope: 'conversation_delta', runtime_id: record.runtime_profile, position: 'resumed',
+      input_tokens: 469_914, cache_read_input_tokens: 435_929, ...evidence,
+      codex_resume: { system_refresh: 'none', blocks: [{ id: 'dynamic_context', action: 'held' }] },
+    }
+    serve({
+      turnRecords: () => jsonResponse(turns),
+      index: () => jsonResponse({ ...page, entries: page.entries.map(entry => entry.absolute_turn === 7
+        ? { ...entry, client_cache: session } : entry) }),
+      capture7: () => jsonResponse(capture7({ client_cache: session })),
+    })
+    mount()
+    await waitFor(() => {
+      const panel = container.querySelector('[data-cache-range="session"]')
+      const meter = panel?.querySelector('[role="meter"]')
+      expect(meter?.getAttribute('aria-valuemax')).toBe('469914')
+      expect(meter?.getAttribute('aria-valuenow')).toBe('435929')
+      expect(panel?.querySelector('[data-codex-resume="none"] [data-action="held"]')).not.toBeNull()
+      expect(panel?.querySelector('[role="note"]')).not.toBeNull()
+      expect(panel?.querySelector('[data-request]')).toBeNull()
+      const chip = container.querySelector('[data-turn-ref="trace-one#7"][role="option"]')
+      expect(chip).not.toBeNull()
+      expect(chip?.querySelector('[data-testid="keeper-prompt-turn-cache-hit"]')).toBeNull()
+    })
+    click('[data-turn-ref="trace-one#6"]')
+    await waitFor(() => expect(container.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('0'))
+    expect(container.querySelector('[data-codex-resume]')).toBeNull()
   })
 
   it('refreshes a late client total without replacing the selected request or counting writes as hits', async () => {
@@ -851,7 +895,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     const turns = measuredTurns()
     const delta = {
       state: 'measured', scope: 'conversation_delta', runtime_id: 'runtime-a',
-      input_tokens: 600_000, cache_read_input_tokens: 250_000,
+      turn_boundary: 'aligned', input_tokens: 600_000, cache_read_input_tokens: 250_000,
       first_request: { input_tokens: 100_000, cache_read_input_tokens: 20_000 },
     }
     const page = indexTwoTurns()

@@ -18,7 +18,7 @@ const counts = (input, read, write) => ({
 const template = turns.entries[0].record
 const measured = { state: 'measured', runtime_id: template.runtime_profile }
 const readings = new Map([
-  [7, { ...measured, scope: 'conversation_delta', position: 'resumed',
+  [7, { ...measured, scope: 'conversation_delta', turn_boundary: 'aligned', position: 'resumed',
     ...counts(3_077_585, 3_049_233, 0), first_request: counts(172_764, 158_783, 0) }],
   [6, { state: 'unresolved', reason: 'baseline_missing' }],
   [5, { ...measured, scope: 'request_series', request_count: 3,
@@ -28,9 +28,9 @@ const readings = new Map([
       blocks: [{ id: 'memory_os_recall', action: 'held' }, { id: 'dynamic_context', action: 'partial' }] },
     ...counts(988_277, 67_893, 920_378) }],
   [3, { ...measured, scope: 'client_turn', ...counts(344_110, 184_552, 0) }],
-  [2, { ...measured, scope: 'conversation_delta', position: 'fresh', codex_start: 'binding_changed',
+  [2, { ...measured, scope: 'conversation_delta', turn_boundary: 'aligned', position: 'fresh', codex_start: 'binding_changed',
     ...counts(154_000, 76_000, 0), first_request: counts(77_000, 0, 0) }],
-  [1, { ...measured, scope: 'conversation_delta', position: 'resumed',
+  [1, { ...measured, scope: 'conversation_delta', turn_boundary: 'aligned', position: 'resumed',
     ...counts(400_000, 288_000, 0), first_request: counts(200_000, 99_000, 0),
     codex_resume: { system_refresh: 'none', blocks: [
       { id: 'memory_os_recall', action: 'partial' },
@@ -135,7 +135,7 @@ function nextTurn() {
     index,
     body: { ...captures[0].body, ...prepared },
     settled: { ...index, client_cache: {
-      ...measured, scope: 'conversation_delta', position: 'fresh',
+      ...measured, scope: 'conversation_delta', turn_boundary: 'aligned', position: 'fresh',
       ...counts(668_816, 547_559, 0), first_request: counts(128_277, 18_176, 0),
     } },
     records: {
@@ -366,6 +366,26 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert(await selectionInView())
   await panel.scrollIntoViewIfNeeded()
   await capture(page, size + '-keeper-prompt-settled')
+
+  // Same settlement window after an interruption. Keep the session
+  // delta available and withdraw the turn attribution on both viewports.
+  entries[0] = { ...next.settled, client_cache: {
+    ...measured, scope: 'conversation_delta', position: 'resumed', turn_boundary: 'discontinuous',
+    ...counts(469_914, 435_929, null), first_request: null,
+    codex_resume: { system_refresh: 'observations', blocks: [{ id: 'memory_os_recall', action: 'held' }] },
+  } }
+  announce()
+  await panel.locator('[role="meter"][aria-valuenow="435929"][aria-valuemax="469914"]').waitFor()
+  assert.equal(await panel.getAttribute('data-cache-range'), 'session')
+  assert.equal(await panel.locator('[data-request]').count(), 0)
+  assert.equal(await newTurn.getByTestId('keeper-prompt-turn-cache-hit').count(), 0)
+  assert.equal(await panel.locator('[data-codex-resume="observations"] [data-action="held"]').count(), 1)
+  assert.equal(await panel.evaluate(el => el.scrollWidth > el.clientWidth), false)
+  await capture(page, size + '-keeper-prompt-unverified')
+  entries[0] = next.settled
+  announce()
+  await panel.locator('[data-request="last"] data').waitFor()
+  assert.equal(await newTurn.locator('data').getAttribute('value'), await delta.getAttribute('value'))
 
   // A previous trace reused turn numbers. Only 52 preparations are
   // available across the 60, 180 and 500 record windows.

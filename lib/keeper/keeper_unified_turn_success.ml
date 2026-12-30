@@ -527,13 +527,18 @@ let handle
      response of the winner, and every attempt that lost to it, is spend
      beside it. *)
   let observed_at = Time_compat.now () in
+  let starting_cursor = lifecycle.KEC.updated_meta.runtime.usage_cursor in
   let turn_spend =
     Keeper_turn_spend.resolve_turn
-      ~cursor:lifecycle.KEC.updated_meta.runtime.usage_cursor
+      ~cursor:starting_cursor
       ~observed_at
       spend
   in
-  let usage_cursor = turn_spend.cursor in
+  let usage_cursor =
+    Keeper_turn_spend.confirm_counter turn_spend
+      ~settlement:result.official_client_settlement
+      ~terminal_usage:(if result.usage_reported then Some result.usage else None)
+  in
   let usage_resolution =
     match turn_spend.turn_reading with
     | Some turn_reading -> turn_reading.resolution
@@ -610,7 +615,7 @@ let handle
      metrics-updated meta flows through unchanged (no loop-detection rebind). *)
   let terminal_outcome = terminal_outcome_of_result result in
   let cache_window =
-    Keeper_prompt_cache_window.capture
+    Keeper_prompt_cache_window.capture ~starting_cursor
       ~attempt_count:(List.length spend)
       ~resolved:turn_spend
       ~runtime:result.runtime_observation

@@ -1177,18 +1177,24 @@ let failed_before_turn_start = function
    keeps its request context. A turn whose count a context-window fill replaced
    has no one count that measures it, so it reports no spend rather than the
    count that restarted from zero. *)
-let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
+let answer_of_turn ~previous_checkpoint (turn : Runtime_codex_turn.turn_result) : Finish.answer =
   let usage, cache, request_context, opening_request =
     match turn.usage with
     | Some (Runtime_codex_turn.Thread_count { last; thread_total; opening }) ->
       let frame (value : Runtime_codex_turn.request_frame) : Runtime_observation.counter_request =
         { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage value.request)
         ; at_input = value.cumulative.input_tokens
-        ; at_read = value.cumulative.cached_input_tokens }
+        ; at_read = value.cumulative.cached_input_tokens
+        ; at_write = value.cumulative.cache_write_input_tokens
+        ; at_output = value.cumulative.output_tokens }
       in
       let measured (opening : Runtime_codex_turn.opening) =
         Runtime_observation.Counter_request
-          { first = frame opening.first; next_distinct = Option.map frame opening.next_distinct }
+          { conversation_id = turn.thread_id
+          ; response_id = turn.turn_id
+          ; previous_checkpoint
+          ; first = frame opening.first
+          ; next_distinct = Option.map frame opening.next_distinct }
       in
       ( Some (api_usage_of_token_usage thread_total)
       , Some (reported_cache_usage_of_token_usage thread_total)
@@ -1951,12 +1957,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         | None -> Ok ()
         | Some detail -> Error (internal_error detail)
       in
+      let previous_checkpoint =
+        match thread_mode with
+        | Runtime_codex_config.Start -> None
+        | Runtime_codex_config.Resume _ ->
+          Option.bind stored_session Keeper_official_client_session_store.counter_checkpoint
+      in
       let+ result =
         Finish.completed ?client_session finish ~source:"codex_app_server"
           ~settle:(fun () ->
             settle ~holding:!settled_held_context ~session_id:turn.thread_id
               ~turn_id:turn.turn_id ())
-          (answer_of_turn turn)
+          (answer_of_turn ~previous_checkpoint turn)
       in
       on_results_ready
         (Some

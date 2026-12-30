@@ -104,17 +104,17 @@ type TurnCacheSource =
   | { readonly turnRef: string; readonly cache: ReturnType<typeof promptCacheReading> }
 
 export function TurnCachePanel(source: TurnCacheSource) {
-  const { record, main, aggregate, first, last, note, start, delivery } = 'cache' in source
+  const { record, main, range, first, last, note, start, delivery } = 'cache' in source
     ? source.cache : promptCacheReading(source.record, source.reading)
   if (!record && !main && !note) return null
   const turnRef = 'turnRef' in source ? source.turnRef : source.record.turn_ref
   return html`
-    <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${turnRef}>
+    <div className="kpt-ctx-box" data-testid="keeper-cache-panel" data-turn-ref=${turnRef} data-cache-range=${range}>
       <div className="kpt-ctx-head">
-        <span>Prompt Cache</span>
+        <span>${range === 'session' ? '세션 캐시 · 턴 범위 미확인' : 'Prompt Cache'}</span>
         <span className="kpt-badge" data-tone=${main ? turnCacheHitPromptBadgeTone(main.hitPct) : 'unchanged'}
           title=${main ? describeCachePoint(main) : undefined}>
-          ${main === null ? '읽기 미상' : aggregate
+          ${main === null ? '읽기 미상' : range !== 'record'
             ? html`읽기 <data value=${main.hitPct}>${formatSharePercent(main.hitPct)}</data>`
             : `읽기 ${formatSharePercent(main.hitPct)}`}
         </span>

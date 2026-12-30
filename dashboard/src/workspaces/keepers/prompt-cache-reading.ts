@@ -83,7 +83,7 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   }
   const requestOnly = (note?: string) => ({
     record, unreported: reading?.state === 'unreported',
-    main: fallback, aggregate: false, first: null, last: null, note, start: undefined, delivery: undefined,
+    main: fallback, range: 'record' as const, first: null, last: null, note, start: undefined, delivery: undefined,
   })
   if (reading?.state === 'unresolved') return requestOnly(unresolvedReasons[reading.reason])
   if (reading?.state === 'unreadable') return requestOnly('집계 기록을 확인할 수 없습니다.')
@@ -94,19 +94,38 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   if (!reading.runtime_id.trim() || (record && reading.runtime_id !== record.runtime_profile)) {
     return requestOnly('집계와 턴 기록의 런타임을 확인할 수 없습니다.')
   }
+  // Legacy payloads embed the delivery receipt in the measured row.
+  // Reject an impossible partition as a corrupt row. A valid 0 / 0
+  // still carries the host's decision, even though it has no ratio.
+  const counts = cacheInputCounts(reading)
+  if (!counts) return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
+  const session = {
+    start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
+      ? reading.codex_start : undefined,
+    delivery: reading.scope === 'client_turn' ? reading.claude_code_delivery
+      : reading.scope === 'conversation_delta' && reading.position === 'resumed' ? reading.codex_resume : undefined,
+  }
   // Old deltas predate the fresh/resumed field. A confirmed zero increase
   // rules out a positive request in this turn regardless of that field.
-  if (reading.scope === 'conversation_delta' && cacheInputCounts(reading)?.inputTokens === 0) {
-    return { ...requestOnly('세션의 입력 증가분이 0토큰이라 읽기 비율을 계산할 수 없습니다.'), main: null, record: null }
+  if (counts.inputTokens === 0 && reading.scope !== 'request_series') {
+    const note = reading.scope === 'conversation_delta'
+      ? '세션의 입력 증가분이 0토큰이라 읽기 비율을 계산할 수 없습니다.'
+      : '클라이언트가 보고한 입력이 0토큰이라 읽기 비율을 계산할 수 없습니다.'
+    return { ...requestOnly(note), ...session, main: null, record: null }
   }
   const main = point(scope(reading), reading)
-  const first = reading.first_request ? point('첫 실측 요청', reading.first_request) : null
-  const last = fallback?.scope === 'per_request' ? fallback : null
+  // A session delta may include an interrupted turn. Only the writer can
+  // reconcile its opening frame with the saved cursor. An old receipt or
+  // a missing opening proves neither continuity nor a previous interruption.
+  const sessionOnly = reading.scope === 'conversation_delta'
+    && (reading.turn_boundary !== 'aligned' || !reading.first_request)
+  const first = !sessionOnly && reading.first_request ? point('첫 실측 요청', reading.first_request) : null
+  const last = !sessionOnly && fallback?.scope === 'per_request' ? fallback : null
   const count = reading.scope === 'request_series' ? reading.request_count : null
   const attempts = reading.excluded_attempts ?? 0
   const previous = reading.excluded_readings ?? 0
   if (!main || !isCount(attempts) || !isCount(previous)
-    || (reading.first_request && (!first || !fits(main, first)))
+    || (!sessionOnly && reading.first_request && (!first || !fits(main, first)))
     || (count !== null && (!isCount(count) || count === 0 || !first
       || (count === 1 ? first.inputTokens !== main.inputTokens || first.cacheCreate !== main.cacheCreate
         : main.inputTokens - first.inputTokens < count - 1)))) {
@@ -117,6 +136,11 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
     previous > 0 && `앞선 사용량 기록 ${previous}건`,
   ].filter(Boolean)
   const notes = []
+  if (sessionOnly) {
+    notes.push(reading.turn_boundary === 'discontinuous'
+      ? '첫 요청과 직전 누적값이 맞지 않아 세션 증가분만 표시합니다. 이 턴의 캐시 비율은 알 수 없습니다.'
+      : '턴 시작 시점의 누적값을 확인할 수 없어 세션 증가분만 표시합니다.')
+  }
   if (!record) notes.push('현재 목록에는 이 집계에 대응하는 턴 기록이 없습니다.')
   if (exclusions.length) notes.push(`이번 집계에서 ${exclusions.join(', ')} 제외`)
   // With separate reads the last request can still belong to an earlier
@@ -127,11 +151,8 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   return {
     // A stale request cannot supply this turn's context fill or latency either.
     record: incompatible ? null : record, unreported: false,
-    main, aggregate: true,
-    start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
-      ? reading.codex_start : undefined,
-    delivery: reading.scope === 'client_turn' ? reading.claude_code_delivery
-      : reading.scope === 'conversation_delta' && reading.position === 'resumed' ? reading.codex_resume : undefined,
+    main, range: sessionOnly ? 'session' as const : 'aggregate' as const,
+    ...session,
     first: oneRequest ? null : first,
     last: oneRequest || incompatible ? null : last,
     note: notes.length ? notes.join(' ') : undefined,

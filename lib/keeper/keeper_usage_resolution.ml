@@ -42,14 +42,26 @@ module Cursor_map = Map.Make (struct
     | order -> order
 end)
 
-type cursors = cursor Cursor_map.t
+type stored_cursor =
+  { cursor : cursor
+  ; checkpoint : Agent_core_sha256.t option
+  }
+
+type cursors = stored_cursor Cursor_map.t
 
 let empty_cursors = Cursor_map.empty
 let find_cursor cursors ~runtime_id ~conversation_id =
-  Cursor_map.find_opt (runtime_id, conversation_id) cursors
+  Option.map (fun stored -> stored.cursor) (Cursor_map.find_opt (runtime_id, conversation_id) cursors)
 ;;
-let set_cursor cursors (cursor : cursor) =
-  Cursor_map.add (cursor.runtime_id, cursor.conversation_id) cursor cursors
+let set_cursor ?checkpoint cursors (cursor : cursor) =
+  Cursor_map.add (cursor.runtime_id, cursor.conversation_id) { cursor; checkpoint } cursors
+;;
+
+let confirmed_cursor cursors ~runtime_id ~conversation_id ~checkpoint =
+  match Cursor_map.find_opt (runtime_id, conversation_id) cursors with
+  | Some { cursor; checkpoint = Some saved } when Agent_core_sha256.equal saved checkpoint ->
+    Some cursor
+  | Some _ | None -> None
 ;;
 
 type status =
@@ -225,20 +237,36 @@ let basis_of_json = function
       Ok (Conversation_counter { runtime_id; conversation_id; position })
 ;;
 
-let cursor_to_json cursor =
-  `Assoc
+let stored_cursor_to_json { cursor; checkpoint } =
+  let fields =
     [ "runtime_id", `String cursor.runtime_id
     ; "conversation_id", `String cursor.conversation_id
     ; "cumulative", sample_to_json cursor.cumulative
     ]
+  in
+  match checkpoint with
+  | None -> `Assoc fields
+  | Some id -> `Assoc (("settlement_sha256", `String (Agent_core_sha256.to_hex id)) :: fields)
 ;;
 
-let cursor_of_json json =
+let cursor_to_json cursor = stored_cursor_to_json { cursor; checkpoint = None }
+
+let stored_cursor_of_json json =
   let* fields =
     Json_decode_fields.object_fields
       ~context:"usage cursor"
       ~required:[ "runtime_id"; "conversation_id"; "cumulative" ]
+      ~optional:[ "settlement_sha256" ]
       json
+  in
+  let* checkpoint =
+    match List.assoc_opt "settlement_sha256" fields with
+    | None -> Ok None
+    | Some (`String value) ->
+      (match Agent_core_sha256.of_hex value with
+       | Ok id -> Ok (Some id)
+       | Error _ -> Error "invalid usage cursor settlement digest")
+    | Some _ -> Error "invalid usage cursor settlement digest"
   in
   let* runtime_id = string_field "runtime_id" fields in
   let* conversation_id = string_field "conversation_id" fields in
@@ -250,30 +278,29 @@ let cursor_of_json json =
   let* cumulative = sample_of_json cumulative_json in
   if not (sample_is_valid cumulative)
   then Error "usage cursor cumulative sample must be non-negative and finite"
-  else Ok { runtime_id; conversation_id; cumulative }
+  else Ok { cursor = { runtime_id; conversation_id; cumulative }; checkpoint }
 ;;
+
+let cursor_of_json json = Result.map (fun stored -> stored.cursor) (stored_cursor_of_json json)
 
 let cursors_to_json cursors =
   match Cursor_map.bindings cursors with
   | [] -> `Null
-  | [_, cursor] -> cursor_to_json cursor
-  | bindings -> `List (List.map (fun (_, cursor) -> cursor_to_json cursor) bindings)
+  | [_, stored] -> stored_cursor_to_json stored
+  | bindings -> `List (List.map (fun (_, stored) -> stored_cursor_to_json stored) bindings)
 ;;
 
-let cursors_of_json = function
-  | `Null -> Ok empty_cursors
-  | `List entries ->
-    List.fold_left
-      (fun result entry ->
-         let* cursors = result in
-         let* cursor = cursor_of_json entry in
-         let key = cursor.runtime_id, cursor.conversation_id in
-         if Cursor_map.mem key cursors
-         then Error "duplicate usage cursor identity"
-         else Ok (set_cursor cursors cursor))
-      (Ok empty_cursors)
-      entries
-  | json -> Result.map (set_cursor empty_cursors) (cursor_of_json json)
+let cursors_of_json json =
+  let entries = match json with `Null -> [] | `List entries -> entries | entry -> [ entry ] in
+  List.fold_left
+    (fun result entry ->
+       let* cursors = result in
+       let* stored = stored_cursor_of_json entry in
+       let key = stored.cursor.runtime_id, stored.cursor.conversation_id in
+       if Cursor_map.mem key cursors
+       then Error "duplicate usage cursor identity"
+       else Ok (Cursor_map.add key stored cursors))
+    (Ok empty_cursors) entries
 ;;
 
 let status_of_string value =

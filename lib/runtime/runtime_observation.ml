@@ -23,11 +23,19 @@ type counter_request =
   { request : request_context
   ; at_input : int
   ; at_read : int
+  ; at_write : int option
+  ; at_output : int
   }
 
 type opening_request =
   | Client_request of request_context
-  | Counter_request of { first : counter_request; next_distinct : counter_request option }
+  | Counter_request of
+      { conversation_id : string
+      ; response_id : string
+      ; previous_checkpoint : Agent_core_sha256.t option
+      ; first : counter_request
+      ; next_distinct : counter_request option
+      }
 
 type codex_start =
   | Ephemeral_thread

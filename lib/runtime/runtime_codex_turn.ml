@@ -71,6 +71,13 @@ let frame_usage_of_breakdowns ~last ~thread_total =
     Counted { last; thread_total }
 ;;
 
+let same_counter (a : token_usage) (b : token_usage) =
+  a.input_tokens = b.input_tokens
+  && a.cached_input_tokens = b.cached_input_tokens
+  && a.output_tokens = b.output_tokens
+  && a.cache_write_input_tokens = b.cache_write_input_tokens
+;;
+
 (* The first measured frame can be the previous turn's usage replayed
    before the first response. Keep just the first change after that possible
    cursor. The resolved starting count is known only at settlement. *)
@@ -81,8 +88,7 @@ let observe_opening prior last cumulative =
   | None, Request_usage request ->
     Some { first = { request; cumulative }; next_distinct = None }
   | Some ({ first; next_distinct = None } as opening), Request_usage request ->
-    if cumulative.input_tokens = first.cumulative.input_tokens
-       && cumulative.cached_input_tokens = first.cumulative.cached_input_tokens
+    if same_counter cumulative first.cumulative
     then prior
     else Some { opening with next_distinct = Some { request; cumulative } }
 ;;

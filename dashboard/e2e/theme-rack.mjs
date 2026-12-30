@@ -292,6 +292,8 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
     assert.ok(layout.width > 0 && layout.overflow <= 1)
     assert.deepEqual(layout.outside, [])
   }
+  const viewport = page.viewportSize()
+  if (size === 'phone') await resizeDashboard(page, { width: 320, height: 568 })
   await page.getByTestId('pb-flow-chip-1').filter({ hasText: 'office-docs' }).click()
   const jump = page.getByRole('button', { name: '선택한 연결 보기' })
   const exposed = el => {
@@ -300,6 +302,7 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   }
   assert.ok(await jump.evaluate(exposed), 'A route press should reveal the settings jump without scrolling the list')
   await capture(page, size + '-rack-route-jump')
+  if (size === 'phone') await resizeDashboard(page, viewport)
   await jump.click()
   const edit = inspector.getByRole('button', { name: '이 연결 편집' })
   assert.ok(await edit.evaluate(el => {
@@ -380,6 +383,14 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
       'The settings panel must fit above the save bar at ' + state + ' ' + JSON.stringify({ panel, position }))
   }
   await checkPanel(initial, 'page top')
+  if (size === 'desktop') {
+    for (const button of [inspector.getByTestId('pb-cable-pulse'), save]) {
+      assert.ok(await button.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)))
+      }), 'The whole preview and save buttons should be reachable at the top of the office rack')
+    }
+  }
   await capture(page, size + '-rack-draft-start')
   assert.ok(await scrollTo(0.5) > start, 'The rack did not scroll')
   const middle = await checkDraftBar(bar, size, 'middle')
@@ -442,6 +453,20 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   assert.ok(await timing.getByTestId('pb-wake-STEER').isVisible())
   assert.equal(await timing.getByTestId('pb-wake-STEER').getAttribute('aria-pressed'), 'true')
   await fullscreen.click()
+  // Exercise the width where the inspector changes columns, and a short
+  // phone. Keep the same open draft through every resize.
+  try {
+    const sizes = size === 'phone' ? [[320, 568], [390, 844]] : [[1280, 720], [1366, 768]]
+    for (const [width, height] of sizes) {
+      await resizeDashboard(page, { width, height })
+      await checkFit()
+      await preview('open')
+      await checkDraftBar(bar, size, width + 'x' + height)
+      await capture(page, size + '-rack-preview-' + width + '-' + height)
+    }
+  } finally {
+    await resizeDashboard(page, viewport)
+  }
   const scale = await page.evaluate(() => {
     const style = document.documentElement.style
     const prior = style.getPropertyValue('--ui-scale')

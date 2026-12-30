@@ -71,7 +71,7 @@ export function usePatchSaves(input: {
     readonly refusals: readonly WalkRefusal[]
   } | null>(null)
   const fail = (message: string, toast = message) => {
-    setNotice(message)
+    writes.saveFailed(message)
     pushShellToast(toast, 'error')
     return false
   }

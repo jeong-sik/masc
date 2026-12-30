@@ -94,7 +94,8 @@ describe('the stages and pictures of a patch', () => {
     await act(async () => {
       fireEvent.click(onRack('pb-cable-unplug')!)
     })
-    expect(document.activeElement).toBe(rack.getByRole('heading', { name: '배선 랙' }))
+    const undo = rack.getByRole('button', { name: '해제 취소' })
+    expect(document.activeElement).toBe(undo)
     await waitFor(() => {
       expect(asked).toHaveLength(1)
     })
@@ -104,6 +105,18 @@ describe('the stages and pictures of a patch', () => {
       expect(onRack('pb-stage-empty')).not.toBeNull()
     })
     expect(onRack('pb-stage-card-domain:tasks')).toBeNull()
+
+    // Undo brings the saved stage and its wire back without saving or
+    // requesting another layout. Escape returns to the restored wire.
+    await act(async () => { fireEvent.click(undo) })
+    const restored = rack.getByTestId('pb-stage-wire-c1')
+    const settings = rack.getByRole('complementary', { name: '선택한 연결' })
+    expect(document.activeElement).toBe(settings)
+    expect(onRack('pb-draft-bar')).toBeNull()
+    expect(asked).toHaveLength(1)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(settings, { key: 'Escape' }) })
+    await waitFor(() => expect(document.activeElement).toBe(restored))
 
     await act(async () => {
       fireEvent.click(onRack('pb-view-shelf')!)

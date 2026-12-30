@@ -19,6 +19,7 @@ import {
   type PatchbayWalk,
 } from '../../patchbay/patchbay-model'
 import { utilityKey, walkKey } from './patchbay-rack-helpers'
+import type { CableSettings, DraftChange } from './patchbay-rack-draft'
 import type { WalkChange } from './patchbay-walk-form'
 
 const newControl = (kind: PatchbayControlKind, id: string): PatchbayUtility => (kind === 'GATE'
@@ -43,7 +44,7 @@ export function moduleEdits(input: {
   readonly locked: boolean
   /** The reader may write a walk now. */
   readonly writesWalks: boolean
-  readonly edit: (updater: (prev: PatchbayPatch) => PatchbayPatch) => void
+  readonly edit: (change: DraftChange) => void
   readonly closeWalkForm: () => void
 }) {
   const { draft, cables, focus, locked, writesWalks, edit } = input
@@ -113,16 +114,13 @@ export function moduleEdits(input: {
       putDownCableOf(new Set([walkKey(walkId)]))
     },
 
-    changePickedCable: (fields: Partial<PatchbayCable>) => {
+    changePickedCable: (fields: CableSettings) => {
       if (locked || selectedCableId === null) return
-      edit((prev) => ({
-        ...prev,
-        cables: prev.cables.map((c) => (c.id === selectedCableId ? { ...c, ...fields } : c)),
-      }))
+      edit({ kind: 'settings', id: selectedCableId, fields })
     },
     unplugPickedCable: () => {
       if (locked || selectedCableId === null) return
-      edit((prev) => ({ ...prev, cables: prev.cables.filter((c) => c.id !== selectedCableId) }))
+      edit({ kind: 'unplug', id: selectedCableId })
       selectCable(null)
     },
   }

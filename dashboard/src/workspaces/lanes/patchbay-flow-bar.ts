@@ -1,6 +1,6 @@
 /** The second bar of the rack: what the patch does, one chip a flow, or the cable the reader holds. */
 
-import type { Ref } from 'react'
+import { Fragment, useLayoutEffect, useRef, type Ref } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { CableFocus } from './patchbay-cable-focus'
@@ -58,6 +58,7 @@ export function ArmedBar(props: {
 
 export interface FlowBarProps {
   readonly chips: readonly FlowSummaryChip[]
+  readonly inspect?: () => void
   readonly cables: readonly PatchbayCable[]
   readonly states: ReadonlyMap<string, CableFlowState>
   readonly channelNamesFor: ChannelNamesForCable
@@ -87,6 +88,18 @@ export function FlowBar(props: FlowBarProps) {
   // Only a press on the summary itself pins the complete route.
   const { selectedCableId, hoveredCableId } = focus
   const current = selectedCableId === null ? undefined : chips.find(chip => chip.cableIds.includes(selectedCableId))
+  const selectedInList = visible.some(chip => chip.id === current?.id)
+  const opener = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    // A deliberate press on a route should expose the next action, even
+    // near the bottom of the phone screen. Hovering never moves the list.
+    if (focus.pinnedFlowId !== null) opener.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+  }, [focus.pinnedFlowId])
+  const inspect = props.inspect && html`
+    <button type="button" className="pb-btn pb-btn--quiet pb-deck-open-inspector"
+      ref=${opener} data-pb-cable-settings-opener="true"
+      onClick=${props.inspect}>선택한 연결 보기</button>
+  `
   return html`
     <div
       className=${`pb-bar2 pb-bar2--flows ${showsAll ? 'pb-bar2--expanded' : ''}`}
@@ -116,35 +129,38 @@ export function FlowBar(props: FlowBarProps) {
                 ...(actTip ? [actTip] : []),
               ].join(PATCH_STATUS_SEPARATOR)
               return html`
-                <button
-                  key=${chip.id}
-                  type="button"
-                  className="pb-flow-btn"
-                  data-testid=${`pb-flow-chip-${chip.index}`}
-                  data-signal=${chip.signal}
-                  data-state=${chipState}
-                  data-active=${isPinned || isHovered || current === chip ? 'true' : 'false'}
-                  aria-current=${current === chip ? 'true' : undefined}
-                  aria-pressed=${isPinned}
-                  title=${chipTip}
-                  onMouseEnter=${() => focus.hoverFlow(chip.id)}
-                  onMouseLeave=${() => focus.leaveFlow(chip.id)}
-                  onClick=${() => {
-                    if (isPinned) focus.selectCable(null)
-                    else focus.pinFlow(chip.id, chip.primaryCableId)
-                  }}
-                >
-                  <span className="pb-flow-num">${circledIndex(chip.index)}</span>
-                  <span className="pb-flow-text">
-                    <span className="pb-flow-end">${chip.from}</span>
-                    <span className="pb-flow-arrow">${' → '}</span>
-                    <span className="pb-flow-end">${chip.to}</span>
-                  </span>
-                  ${takes !== null && html`<span className="pb-flow-channels">${takes}</span>`}
-                  <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
-                </button>
+                <${Fragment} key=${chip.id}>
+                  <button
+                    type="button"
+                    className="pb-flow-btn"
+                    data-testid=${`pb-flow-chip-${chip.index}`}
+                    data-signal=${chip.signal}
+                    data-state=${chipState}
+                    data-active=${isPinned || isHovered || current?.id === chip.id ? 'true' : 'false'}
+                    aria-current=${current?.id === chip.id ? 'true' : undefined}
+                    aria-pressed=${isPinned}
+                    title=${chipTip}
+                    onMouseEnter=${() => focus.hoverFlow(chip.id)}
+                    onMouseLeave=${() => focus.leaveFlow(chip.id)}
+                    onClick=${() => {
+                      if (isPinned) focus.selectCable(null)
+                      else focus.pinFlow(chip.id, chip.primaryCableId)
+                    }}
+                  >
+                    <span className="pb-flow-num">${circledIndex(chip.index)}</span>
+                    <span className="pb-flow-text">
+                      <span className="pb-flow-end">${chip.from}</span>
+                      <span className="pb-flow-arrow">${' → '}</span>
+                      <span className="pb-flow-end">${chip.to}</span>
+                    </span>
+                    ${takes !== null && html`<span className="pb-flow-channels">${takes}</span>`}
+                    <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
+                  </button>
+                  ${current?.id === chip.id && inspect}
+                <//>
               `
             })}
+        ${!selectedInList && inspect}
         ${hiddenCount > 0 && !showsAll && html`
           <button
             type="button"
@@ -152,7 +168,7 @@ export function FlowBar(props: FlowBarProps) {
             data-testid="pb-flows-more"
             onClick=${() => props.onShowAll(true)}
           >
-            +${hiddenCount} 더보기${current && !visible.includes(current) ? ' · 선택한 연결 포함' : ''}
+            +${hiddenCount} 더보기${current && !selectedInList ? ' · 선택한 연결 포함' : ''}
           </button>
         `}
         ${showsAll && chips.length > VISIBLE_FLOW_CHIPS_DEFAULT && html`

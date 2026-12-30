@@ -41,8 +41,7 @@ import type { SignalWave } from './patchbay-signal-flow'
 import { FilterField } from './patchbay-cable-filters'
 import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
-
-type CableFields = Partial<PatchbayCable>
+import type { CableSettings } from './patchbay-rack-draft'
 
 type CableInspector =
   | { readonly kind: 'locked'; readonly reason: string | null }
@@ -108,7 +107,7 @@ export interface CableStripProps {
   readonly passages: PassageRecord | null
   /** The test id of the control the walkthrough's current step points at. */
   readonly walkthroughTarget: string | null
-  readonly onChange: (fields: CableFields) => void
+  readonly onChange: (fields: CableSettings) => void
   readonly onPreview: () => SignalWave | null
   readonly onUnplug: () => void
   readonly onClose: () => void
@@ -375,7 +374,7 @@ export function CableStrip(props: CableStripProps) {
       </div>
       ${inspector?.kind === 'edit' && html`
         <p className="pb-cable-hint" aria-live="polite">
-          ${inspector.save.disabled && !inspector.save.saving ? '저장할 변경이 없습니다.' : '다른 연결을 포함해 패치 전체의 변경 사항을 저장합니다.'}
+          ${!inspector.save.dirty ? '저장할 변경이 없습니다.' : '다른 연결을 포함해 패치 전체의 변경 사항을 저장합니다.'}
           ${!inspector.enabled && ' 패치를 켜고 저장해야 신호가 전달됩니다.'}
         </p>
       `}

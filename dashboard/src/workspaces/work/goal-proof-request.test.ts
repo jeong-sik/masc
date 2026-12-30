@@ -162,8 +162,8 @@ function phaseReply(action: string, goal: Record<string, unknown>, noop: boolean
 
 it.each(['phase', 'proof'] as const)('keeps the saved %s and reports a pending outbox without asking for a retry', async kind => {
   const { section, submit, view } = await open()
-  const task = () => view.getByLabelText<HTMLTextAreaElement>('할 일 ID')
-  const note = () => view.getByLabelText<HTMLInputElement>('단계 전환 메모')
+  const task = () => view.getByLabelText('할 일 ID') as HTMLTextAreaElement
+  const note = () => view.getByLabelText('단계 전환 메모') as HTMLInputElement
   fireEvent.change(task(), { target: { value: 't1' } })
   fireEvent.input(note(), { target: { value: 'wait' } })
   if (kind === 'proof') {
@@ -187,7 +187,7 @@ it('preserves proof sources on an unconfirmed delivery and never repeats the wri
   answer = () => Response.json(receipt(['task:t1'], id, { ...deferred, durable_retry: false }))
   fireEvent.click(submit)
   await view.findByText(/검증 접수를 확인하지 못했습니다/)
-  expect(view.getByLabelText<HTMLTextAreaElement>('할 일 ID').value).toBe('t1')
+  expect((view.getByLabelText('할 일 ID') as HTMLTextAreaElement).value).toBe('t1')
   expect(shellToasts.peek().map(t => t.tone)).toEqual(['error'])
   expect(calls).toHaveLength(1)
 })

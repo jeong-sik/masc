@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession } from '../core/auth'
 import { makeSignedInSession } from '../test-support/auth-session'
-import { generateUuidV7, sendArtifactDiscussion } from './artifact-drafts'
+import { uuidV7 as generateUuidV7 } from '../lib/uuid'
+import { sendArtifactDiscussion } from './artifact-drafts'
 
 const artifactId = 'artifact-' + 'b'.repeat(32)
 const target = { artifact_id: artifactId, generation: generateUuidV7() }

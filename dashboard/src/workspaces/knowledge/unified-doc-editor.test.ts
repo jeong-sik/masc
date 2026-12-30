@@ -4,7 +4,7 @@ import { storedUpload } from '../../test-support/attachment-upload'
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { generateUuidV7 } from '../../api/artifact-drafts'
+import { uuidV7 as generateUuidV7 } from '../../lib/uuid'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -735,6 +735,55 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         expected: 1, ops: [{ op: 'insert', at: { after: first.id }, body: { attachment: 'att_' + '2'.repeat(64) } }],
       })
     }
+  })
+
+  it('retains the edit without sending when IDs are unavailable and can save after recovery', async () => {
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    const id = generateUuidV7()
+    const next = generateUuidV7()
+    const sent: { request: string; ops: unknown[] }[] = []
+    const block = (rev: number, text: string) => ({
+      id, rev, parent: null, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
+      body: { kind: 'paragraph', text: [{ kind: 'text', text }] },
+    })
+    const fresh = block(2, 'still here')
+    const draft = {
+      mode: 'full', target, base_publication: 1, base_sha256: 'a'.repeat(64),
+      rev: 1, blocks: [block(1, 'before')], content: 'before', threads: [], next_request_id: next,
+    }
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      if (!String(input).endsWith('/saves')) return jsonResponse(draft)
+      const command = JSON.parse(String(init?.body))
+      sent.push(command)
+      Object.assign(draft, { rev: 2, blocks: [fresh], content: 'still here', next_request_id: generateUuidV7() })
+      return jsonResponse({
+        status: 'saved', ...savedCommand(command), rev: 2, blocks: [fresh], merged: [],
+        next_request_id: draft.next_request_id,
+      })
+    }))
+    const view = render(html`<${ArtifactDraftEditor}
+      artifactId=${ART_ID} artifactTitle="Draft" artifactRevision=${1}
+      onClose=${vi.fn()} onNavigate=${vi.fn()}
+    />`)
+    const input = await view.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'still here' } })
+    const save = view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement
+    const platform = globalThis.crypto
+    vi.stubGlobal('crypto', {})
+    fireEvent.click(save)
+    await view.findByTestId('artifact-draft-save-error')
+    expect(sent).toEqual([])
+    expect(input.value).toBe('still here')
+    await waitFor(() => expect(save.disabled).toBe(false))
+    vi.stubGlobal('crypto', platform)
+    fireEvent.click(save)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]?.ops).toMatchObject([{ op: 'update', id }])
+    await waitFor(() => expect((view.getByTestId('artifact-draft-publish-btn') as HTMLButtonElement).disabled).toBe(false))
+    expect(save.disabled).toBe(true)
+    expect(view.queryByTestId('artifact-draft-save-error')).toBeNull()
+    expect(sent).toHaveLength(1)
+    expect((view.getByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement).value).toBe('still here')
   })
 
   it.each([

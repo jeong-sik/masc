@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import { ArrowLeft, FileText, MessageCircleQuestion, Send, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -174,7 +173,8 @@ export function TimelineQuestions({ selection, view, reveal, loaded, personal = 
     if (modal) close()
     reveal(id)
   }
-  const panel = html`<${DialogOverlay} modal=${modal} labelledBy=${title} onClose=${close}
+  // Keep the checked text visible when the same panel changes its layout.
+  return html`<${DialogOverlay} modal=${modal} labelledBy=${title} onClose=${close}
     overlayClass=${modal ? 'ct-ask-overlay' : 'ct-ask-side'} panelClass="ct-ask-dialog"
     initialFocusRef=${modal ? undefined : input}>
     <div className="ct-ask-content" style=${height === null ? undefined : { height }}>
@@ -281,5 +281,4 @@ export function TimelineQuestions({ selection, view, reveal, loaded, personal = 
       </div>
     </div>
   <//>`
-  return modal ? createPortal(panel, document.body) : panel
 }

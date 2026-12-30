@@ -269,10 +269,11 @@ struct Lines: ViewModifier {
     let baseline = above + ((line - above - below) / 2).rounded(.down)
     if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
       // However high such a line is, its baseline is as far down as its letters are large.
-      Rows(line: line, down: baseline - size * face.scale) { content.lineHeight(.exact(points: line)) }
+      let rows = Rows(line: line, down: baseline - size * face.scale)
+      rows { content.lineHeight(.exact(points: line)) }
     } else {
-      let more = max(0, line - over - under)
-      Rows(line: line, down: baseline - over, apart: over + under + more, between: more) { content.lineSpacing(more) }
+      let more = max(0, line - over - under), rows = Rows(line: line, down: baseline - over, apart: over + under + more, between: more)
+      rows { content.lineSpacing(more) }
     }
   }
 }
